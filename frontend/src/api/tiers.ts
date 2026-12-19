@@ -11,6 +11,10 @@ export interface TierConfig {
   // Sent back as If-Match: a save made from an older version is refused (412).
   version: number;
   maxProjects: number;
+  // The project count that really limits the plan, and where it comes from: this row ("tier"), or the
+  // plan budget's PLANBUDGET_<PLAN>_MAX_PROJECTS ("planBudget"), which overrides the row while the budget is on.
+  maxProjectsInForce?: number;
+  maxProjectsSource?: 'tier' | 'planBudget';
   instances: number;
   // The most copies one database on the plan may run (EXC-952); 1 where choosing is off.
   maxCopies?: number;

@@ -597,3 +597,89 @@ func TestTierHandler_Update_MaxCopies(t *testing.T) {
 		}
 	}
 }
+
+// Bug 35: with the plan budget on, the tier row's max_projects is not what limits a plan. The admin must be told
+// which number applies and where it comes from.
+const (
+	sourcePlanBudget = "planBudget"
+	sourceTier       = "tier"
+)
+
+func projectsTierStore() *fakeTierStore {
+	return &fakeTierStore{m: map[domain.TierType]config.TierConfig{
+		domain.Free:       {Instances: 1, MaxProjects: 7, CPU: "0.5", Memory: "512Mi", StorageSize: "5Gi"},
+		domain.Enterprise: {Instances: 1, MaxProjects: 0, CPU: "2", Memory: "4Gi", StorageSize: "50Gi"},
+	}}
+}
+
+func listTiers(t *testing.T, h *TierHandler) map[domain.TierType]tierConfigDTO {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.List(rec, httptest.NewRequest("GET", "/", nil))
+	var out []tierConfigDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	byTier := map[domain.TierType]tierConfigDTO{}
+	for _, dto := range out {
+		byTier[dto.Tier] = dto
+	}
+	return byTier
+}
+
+func TestTierHandler_List_SaysThePlanBudgetOwnsTheProjectCap(t *testing.T) {
+	h := NewTierHandler(projectsTierStore())
+	h.SetProjectCap(func(_ context.Context, tier domain.TierType) (int, bool) {
+		return 1, tier == domain.Free
+	})
+	got := listTiers(t, h)
+	free := got[domain.Free]
+	if free.MaxProjects != 7 {
+		t.Errorf("the table's own number must still be shown, got %d", free.MaxProjects)
+	}
+	if free.MaxProjectsInForce == nil || *free.MaxProjectsInForce != 1 || free.MaxProjectsSource != sourcePlanBudget {
+		t.Errorf("free: got in force %v from %q, want 1 from planBudget", free.MaxProjectsInForce, free.MaxProjectsSource)
+	}
+	ent := got[domain.Enterprise]
+	if ent.MaxProjectsInForce == nil || *ent.MaxProjectsInForce != 0 || ent.MaxProjectsSource != sourceTier {
+		t.Errorf("a plan the budget does not cap: got %v from %q, want 0 from tier", ent.MaxProjectsInForce, ent.MaxProjectsSource)
+	}
+}
+
+// Control: with no budget cap wired, or the budget off, the table's number is the one in force.
+func TestTierHandler_List_TheTierRowOwnsTheProjectCapWhenTheBudgetIsOff(t *testing.T) {
+	for name, wire := range map[string]func(*TierHandler){
+		"no cap wired": func(*TierHandler) {},
+		"budget off": func(h *TierHandler) {
+			h.SetProjectCap(func(context.Context, domain.TierType) (int, bool) { return 0, false })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := NewTierHandler(projectsTierStore())
+			wire(h)
+			free := listTiers(t, h)[domain.Free]
+			if free.MaxProjectsInForce == nil || *free.MaxProjectsInForce != 7 || free.MaxProjectsSource != sourceTier {
+				t.Errorf("got %v from %q, want 7 from tier", free.MaxProjectsInForce, free.MaxProjectsSource)
+			}
+		})
+	}
+}
+
+// An edit that the budget overrides must say so in its own answer, not look like it worked.
+func TestTierHandler_Update_SaysWhenTheEditedProjectCapIsNotTheOneInForce(t *testing.T) {
+	h := NewTierHandler(&fakeTierStore{m: map[domain.TierType]config.TierConfig{}})
+	h.SetProjectCap(func(_ context.Context, tier domain.TierType) (int, bool) { return 1, tier == domain.Free })
+	body := `{"maxProjects":9,"maxCopies":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"50Gi","maxAppDiskSize":"20Gi","maxApps":5,"memory":"512Mi","cpu":"0.5","backupEnabled":false}`
+	rec := httptest.NewRecorder()
+	h.Update(rec, newTierReqWithParam("PUT", body, string(domain.Free)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var dto tierConfigDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
+		t.Fatal(err)
+	}
+	if dto.MaxProjects != 9 || dto.MaxProjectsInForce == nil || *dto.MaxProjectsInForce != 1 || dto.MaxProjectsSource != sourcePlanBudget {
+		t.Errorf("got saved %d, in force %v from %q", dto.MaxProjects, dto.MaxProjectsInForce, dto.MaxProjectsSource)
+	}
+}

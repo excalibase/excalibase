@@ -90,6 +90,15 @@ func planProjectCap(cfg config.AppConfig) service.ProjectCap {
 	}
 }
 
+// newTierHandler serves the plans to the admin console. It is given the plan budget's project count so a plan can say
+// which number really limits it while the budget is on.
+func newTierHandler(cfg config.AppConfig, store storage.TierConfigStore, nodes handler.NodePlacement) *handler.TierHandler {
+	h := handler.NewTierHandler(store)
+	h.SetNodePlacement(nodes)
+	h.SetProjectCap(planProjectCap(cfg))
+	return h
+}
+
 // recordFunctionRuntimes marks the projects that already run functions, so their
 // runtimes count against the plan from the first boot with the budget on.
 func recordFunctionRuntimes(cfg config.AppConfig, pg *pgstore.Store, functions edgefn.Store) {
