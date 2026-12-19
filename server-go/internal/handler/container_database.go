@@ -24,6 +24,9 @@ func (h *ContainerProjectHandler) SetDatabaseAdder(adder ContainerDatabaseAdder)
 
 // AddDatabase adds a database to a project (EXC-943). Only the project's own id names it; the caller
 // needs the right to create projects in the org, because the database spends the org's budget.
+// Behind the IAM gate (always on) a database id never gets here: the gate cannot pin a project to it and answers
+// 404 first (decision/scope.go; TestAddDatabaseRoute_IsMountedForTheProjectIdAndRefusesADatabaseId). The 409 below
+// is what a router without that gate says.
 func (h *ContainerProjectHandler) AddDatabase(w http.ResponseWriter, r *http.Request) {
 	if !domain.IsContainerID(chi.URLParam(r, snapshotProjectParam)) {
 		httpError(w, errDatabaseIDOnAdd, http.StatusConflict)
