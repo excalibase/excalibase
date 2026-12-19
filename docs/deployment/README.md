@@ -14,6 +14,9 @@ databases.
 To run without any cloud account (your own SMTP relay, manual vault unseal,
 bundled object store), see [self-host.md](./self-host.md).
 
+For what survives losing a server, and what an install needs for it, see
+[high-availability.md](./high-availability.md).
+
 For a production install of matrix 1 with the all-in-one Helm chart
 (`charts/platform-aio` in `excalibase-service`) — prerequisites, secrets,
 install order, day-2 and troubleshooting — follow
