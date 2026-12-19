@@ -46,7 +46,7 @@ type engineRoutes struct {
 }
 
 func (e *engineRoutes) mount(router chi.Router, wake *warmpool.WakeService) {
-	wait := 5 * time.Second
+	wait := 10 * time.Second
 	if v := os.Getenv("WAKER_ENGINE_WAKE_WAIT"); v != "" {
 		wait, _ = time.ParseDuration(v)
 	}

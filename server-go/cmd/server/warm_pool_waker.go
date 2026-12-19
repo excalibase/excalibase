@@ -25,7 +25,7 @@ const (
 	wakerListenWait = 15 * time.Second
 	wakerListenPoll = 250 * time.Millisecond
 	// engineWakeWait is how long the engine's ask for a wake waits before it is told to come back; the wake carries on.
-	engineWakeWait = 5 * time.Second
+	engineWakeWait = 10 * time.Second
 	// wakerTokenKeep is how long an accepted waker token is not reviewed again.
 	wakerTokenKeep = 30 * time.Second
 	// wakerServiceAccount is the chart's account for the waker DaemonSet.
