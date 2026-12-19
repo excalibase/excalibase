@@ -28,7 +28,7 @@ export function Notice({ children, testId }: { readonly children: React.ReactNod
 }
 
 // The tables of the Deploys, Variables and Access views: one look, the Design system's.
-export const tableWrap = 'overflow-x-auto rounded-[10px] border border-border-primary';
+export const tableWrap = 'relative overflow-x-auto rounded-[10px] border border-border-primary';
 export const tableClass = 'w-full min-w-[560px] border-collapse text-[13px]';
 export const headRow = 'bg-surface-card text-left text-text-tertiary';
 export const th = 'px-3 py-2 font-medium';

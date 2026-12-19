@@ -61,7 +61,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
       {members.isLoading && <SkeletonTable rows={3} cols={4} />}
       {members.isError && <ErrorState title="Could not load the members" onRetry={() => { void members.refetch(); }}>{serverErrorMessage(members.error, 'Nothing was changed; try again in a moment.')}</ErrorState>}
       {members.data && (
-        <div className="overflow-x-auto rounded-[10px] border border-border-primary">
+        <div className="relative overflow-x-auto rounded-[10px] border border-border-primary">
           <table className="w-full min-w-[44rem] border-collapse text-[13px]">
             <thead>
               <tr className="bg-surface-card text-left text-text-secondary">

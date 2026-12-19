@@ -65,7 +65,7 @@ export function OnboardingPage() {
   };
 
   return (
-    <main className="mx-auto grid w-full max-w-[940px] gap-6 px-5 py-8 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+    <main className="mx-auto grid w-full max-w-[940px] grid-cols-1 gap-6 px-5 py-8 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
       <section aria-label="Getting started" className="flex flex-col gap-3.5">
         <div>
           <h1 className={PAGE_TITLE_CLASS}>Your first API call</h1>
