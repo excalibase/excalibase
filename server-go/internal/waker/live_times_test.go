@@ -31,7 +31,7 @@ func TestLiveWakeTimes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rig.psqlAdmin(t, ctx, "CREATE TABLE t(id int); CREATE TABLE items(id int); INSERT INTO items SELECT generate_series(1, 1000)")
+	rig.psqlAdmin(t, ctx, "CREATE TABLE t(id int); INSERT INTO t SELECT generate_series(1, 1000); CREATE TABLE items(id int); INSERT INTO items SELECT generate_series(1, 1000)")
 	if _, err := rig.admin.ExecInPod(ctx, liveNS, livePod, "postgres", []string{"psql", "-U", "postgres", "-d", "app", "-c", "GRANT ALL ON items TO app"}); err != nil {
 		t.Fatal(err)
 	}
