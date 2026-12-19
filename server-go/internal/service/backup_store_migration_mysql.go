@@ -51,7 +51,7 @@ func (r *BackupCredentialRenewer) moveMySQLToStore(ctx context.Context, inst *do
 		return fmt.Errorf("repoint the backup policy: %w", err)
 	}
 	if err := r.cfg.Kube.UpdateSecret(ctx, inst.Namespace, held.secret, data); err != nil {
-		return fmt.Errorf("write backup credentials: %w", err)
+		return fmt.Errorf("write the MySQL backup credentials: %w", err)
 	}
 	metrics.SetBackupCredentialsExpiry(inst.ProjectID, creds.ExpiresAt)
 	log.Printf("backup store moved: MySQL project %s now backs up to bucket %q at %q (was bucket %q at %q); backups taken before stay in the old store, are not deleted and cannot be restored from the platform; point-in-time recovery restarts from the first full backup on the new store (%s)",
