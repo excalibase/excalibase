@@ -42,7 +42,7 @@ func TestWakeRenewsTheLeaseWhileTheWatchersRestart(t *testing.T) {
 		}
 		return nil
 	}
-	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
+	if err := wakeAndWait(t, w); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -62,7 +62,7 @@ func TestWakeStopsTheWatcherRestartWhenTheLeaseIsLost(t *testing.T) {
 			return nil
 		}
 	}
-	err := w.pool.Wake(context.Background(), testDatabase())
+	err := wakeAndWait(t, w)
 	if !stopped || err == nil {
 		t.Fatalf("restart stopped=%v err=%v", stopped, err)
 	}
@@ -99,7 +99,7 @@ func TestWakeDoesNotReportALostLeaseWhenTheRestartWorked(t *testing.T) {
 			return errors.New("no renewal was in flight")
 		}
 	}
-	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
+	if err := wakeAndWait(t, w); err != nil {
 		t.Fatalf("a restart that worked was reported as failed: %v", err)
 	}
 }
@@ -133,7 +133,7 @@ func TestWakeReportsARealLeaseLossThatLandsAfterTheRestartEnded(t *testing.T) {
 			return errors.New("no renewal was in flight")
 		}
 	}
-	err := w.pool.Wake(context.Background(), testDatabase())
+	err := wakeAndWait(t, w)
 	if !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
 		t.Fatalf("a real lease loss was dropped: %v", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 )
 
@@ -91,6 +92,9 @@ type PoolConfig struct {
 	// The control plane restarts the watchers there (part C). Optional: without
 	// it, a sleep that fails after stopping the watchers returns ErrWatchersStopped.
 	AfterWake func(ctx context.Context, db Database) error
+	// WatchersStopped hears a restart that failed after Wake had answered: the
+	// database serves without its watchers (ErrWatchersStopped). Optional: it is logged.
+	WatchersStopped func(db Database, err error)
 	// Room checks the server has room for a wake before it grows anything
 	// (EXC-995). Optional: without it a wake grows unchecked, as before.
 	Room RoomReserver
@@ -106,6 +110,8 @@ type RoomReserver interface {
 // holds the database's disk lease from start to end and renews it while it waits.
 type Pool struct {
 	cfg PoolConfig
+	// restarts counts the watcher restarts still running after a wake answered.
+	restarts sync.WaitGroup
 }
 
 // NewPool returns a Pool.
@@ -148,12 +154,56 @@ func (p *Pool) Cool(ctx context.Context, db Database) error {
 	return p.run(ctx, ActionCool, db, p.cool)
 }
 
-// Wake brings a sleeping database back at its full sold size, serves it, then
-// restarts its watchers through AfterWake.
+// Wake brings a sleeping database back at its full sold size and returns once
+// it serves. Its watchers restart through AfterWake afterwards, in the
+// background and under the same disk lease: the restart is a Helm install that
+// waits for the watcher pod, 14 of the 21 s of a wake on staging, and no client
+// needs it to run a query. A restart that fails goes to WatchersStopped.
 func (p *Pool) Wake(ctx context.Context, db Database) error {
-	return p.run(ctx, ActionWake, db, func(ctx context.Context, db Database, lease Lease) error {
-		return p.wake(ctx, db, lease, true)
-	})
+	if err := db.validate(); err != nil {
+		return err
+	}
+	started := p.cfg.Now()
+	lease, err := p.cfg.Leases.Take(ctx, db.Disk(), p.cfg.Holder)
+	if err == nil {
+		err = p.wake(ctx, db, lease, false)
+	}
+	handOver := err == nil && p.cfg.AfterWake != nil
+	if !handOver && lease.Token != 0 {
+		err = p.release(ctx, ActionWake, lease, err)
+	}
+	p.cfg.Record.Step(ctx, StepRecord{Action: ActionWake, DB: db, Token: lease.Token, Took: p.cfg.Now().Sub(started), Err: err})
+	if handOver {
+		p.restarts.Add(1)
+		go p.restartAfterWake(context.WithoutCancel(ctx), db, lease)
+	}
+	return err
+}
+
+// WaitWatchers returns once every watcher restart a wake left running is done.
+func (p *Pool) WaitWatchers() { p.restarts.Wait() }
+
+// watchersStopped wraps why a database's watchers did not restart.
+func watchersStopped(db Database, cause error) error {
+	return fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, cause)
+}
+
+// restartAfterWake restarts the watchers under the wake's lease, then gives it back.
+func (p *Pool) restartAfterWake(ctx context.Context, db Database, lease Lease) {
+	defer p.restarts.Done()
+	err := p.afterWake(ctx, db, lease)
+	if err != nil {
+		err = watchersStopped(db, err)
+	}
+	err = p.release(ctx, ActionWake, lease, err)
+	if err == nil {
+		return
+	}
+	if p.cfg.WatchersStopped != nil {
+		p.cfg.WatchersStopped(db, err)
+		return
+	}
+	log.Printf("ERROR: serverless warm pool: %v", err)
 }
 
 // WakeOnResume is Wake for a user's resume, which restarts the watchers itself
@@ -234,7 +284,7 @@ func (p *Pool) restartWatchers(ctx context.Context, db Database, lease Lease, ca
 		return errors.Join(cause, fmt.Errorf("%w: %s", ErrWatchersStopped, db.ProjectID))
 	}
 	if err := p.afterWake(context.WithoutCancel(ctx), db, lease); err != nil {
-		return errors.Join(cause, fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err))
+		return errors.Join(cause, watchersStopped(db, err))
 	}
 	return cause
 }
@@ -435,7 +485,7 @@ func (p *Pool) serve(ctx context.Context, db Database, lease Lease, watchers boo
 		return nil
 	}
 	if err := p.afterWake(ctx, db, lease); err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err)
+		return watchersStopped(db, err)
 	}
 	return nil
 }

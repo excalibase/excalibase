@@ -35,7 +35,7 @@ func TestWakeSaysTheWatchersStoppedWhenAfterWakeFails(t *testing.T) {
 	w := newPoolWorld(t, steps)
 	cause := errors.New("project busy")
 	w.pool.cfg.AfterWake = func(context.Context, Database) error { return cause }
-	err := w.pool.Wake(context.Background(), testDatabase())
+	err := wakeAndWait(t, w)
 	if !errors.Is(err, ErrWatchersStopped) || !errors.Is(err, cause) {
 		t.Fatalf("got %v", err)
 	}
