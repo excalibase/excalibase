@@ -29,6 +29,18 @@ func (h *TierHandler) shown(ctx context.Context, dto tierConfigDTO) tierConfigDT
 	if !h.appBuildsOn() {
 		dto.appBuildLimitsDTO = appBuildLimitsDTO{}
 	}
+	return h.withProjectCap(ctx, dto)
+}
+
+// withProjectCap names the project count in force and where it comes from.
+func (h *TierHandler) withProjectCap(ctx context.Context, dto tierConfigDTO) tierConfigDTO {
+	inForce, source := dto.MaxProjects, "tier"
+	if h.projectCap != nil {
+		if limit, ok := h.projectCap(ctx, dto.Tier); ok {
+			inForce, source = limit, "planBudget"
+		}
+	}
+	dto.MaxProjectsInForce, dto.MaxProjectsSource = &inForce, source
 	return dto
 }
 

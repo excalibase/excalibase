@@ -875,8 +875,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	adminHandler := handler.NewAdminHandler(provSvc, store, sqlStore, sqlStore, k8sClient, cfg.LokiURL, promClient)
 	adminHandler.SetProjectFacts(pgstore.NewAdminConsole(sqlStore.DB()).ProjectFacts)
-	tierHandler := handler.NewTierHandler(sqlStore)
-	tierHandler.SetNodePlacement(provSvc)
+	tierHandler := newTierHandler(cfg, sqlStore, provSvc)
 	planChanged := onPlanChange(appDeploySvc)
 	tierHandler.SetPlanChangeHook(planChanged)
 

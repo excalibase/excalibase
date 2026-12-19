@@ -161,7 +161,14 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
                   </td>
                   <td className="px-4 py-3"><NumInput label={`Max apps for ${t.tier}`} value={d.maxApps} disabled={!canMutate} min={0} onChange={(v) => setField(t.tier, d, { maxApps: v })} /></td>
                   <td className="px-4 py-3"><NumInput value={d.instances} disabled={!canMutate} min={1} onChange={(v) => setField(t.tier, d, { instances: v })} /></td>
-                  <td className="px-4 py-3"><NumInput value={d.maxProjects} disabled={!canMutate} min={0} onChange={(v) => setField(t.tier, d, { maxProjects: v })} /></td>
+                  <td className="px-4 py-3">
+                    <NumInput value={d.maxProjects} disabled={!canMutate} min={0} onChange={(v) => setField(t.tier, d, { maxProjects: v })} />
+                    {t.maxProjectsSource === 'planBudget' && (
+                      <p className="mt-1 text-xs text-warn-text" data-testid={`max-projects-source-${t.tier}`}>
+                        {t.maxProjectsInForce} in force: the plan budget sets it (PLANBUDGET_{t.tier}_MAX_PROJECTS), so this number has no effect.
+                      </p>
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <input
                       type="checkbox"

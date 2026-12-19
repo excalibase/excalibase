@@ -31,6 +31,13 @@ type TierHandler struct {
 	planChanged func()
 	// appBuilds says whether git builds of apps are offered here; the plan hides their limits while not.
 	appBuilds func() bool
+	// projectCap is the plan budget's project count while it is on; it overrides the tier row's max_projects.
+	projectCap func(ctx context.Context, tier domain.TierType) (int, bool)
+}
+
+// SetProjectCap wires the plan budget's project count, so the plan can say which number is really in force.
+func (h *TierHandler) SetProjectCap(projectCap func(ctx context.Context, tier domain.TierType) (int, bool)) {
+	h.projectCap = projectCap
 }
 
 // SetNodePlacement wires the check a multi-instance spec must pass.
@@ -58,7 +65,12 @@ type tierConfigDTO struct {
 	// Version is sent back as If-Match so a save from an older read is refused.
 	Version     int `json:"version"`
 	MaxProjects int `json:"maxProjects"`
-	Instances   int `json:"instances"`
+	// MaxProjectsInForce is the project count that really limits the plan, and MaxProjectsSource says where it
+	// comes from: "tier" (this row) or "planBudget" (PLANBUDGET_*_MAX_PROJECTS while the plan budget is on, which
+	// overrides the row). They are set on every read, so an edit of MaxProjects that the budget overrides is visible.
+	MaxProjectsInForce *int   `json:"maxProjectsInForce,omitempty"`
+	MaxProjectsSource  string `json:"maxProjectsSource,omitempty"`
+	Instances          int    `json:"instances"`
 	// MaxCopies is the most copies one database may run; left out keeps the plan's current value (EXC-952).
 	MaxCopies   *int   `json:"maxCopies"`
 	StorageSize string `json:"storageSize"`

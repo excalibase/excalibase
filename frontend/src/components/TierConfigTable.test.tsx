@@ -42,6 +42,12 @@ const standard = {
   appBuildMaxPerHour: 120,
 };
 
+function mockTiers(tiers: object[]) {
+  vi.mocked(api.get).mockImplementation((url: string) =>
+    Promise.resolve({ data: url === '/config' ? { deploymentMode: 'cloud', sites: true } : tiers } as never),
+  );
+}
+
 function renderTable({ sites = true, siteGitBuilds = false, sitePreviews = false, appGitBuilds = false, appPreviews = false } = {}) {
   vi.mocked(api.get).mockImplementation((url: string) =>
     Promise.resolve({
@@ -453,5 +459,26 @@ describe('TierConfigTable', () => {
       expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/tiers').length).toBeGreaterThan(listCalls),
     );
     alert.mockRestore();
+  });
+
+  // Bug 35: with the plan budget on, the plan budget's number limits projects, not this row's.
+  test('says when the plan budget, not this row, sets the project cap', async () => {
+    mockTiers([{ ...standard, maxProjects: 5, maxProjectsInForce: 1, maxProjectsSource: 'planBudget' }]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><TierConfigTable canMutate /></QueryClientProvider>);
+
+    const note = await screen.findByTestId('max-projects-source-STANDARD');
+    expect(note).toHaveTextContent(/1 in force/i);
+    expect(note).toHaveTextContent(/plan budget/i);
+    expect(note).toHaveTextContent(/PLANBUDGET_STANDARD_MAX_PROJECTS/);
+  });
+
+  test('shows no note when this row is the one in force', async () => {
+    mockTiers([{ ...standard, maxProjectsInForce: 5, maxProjectsSource: 'tier' }]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><TierConfigTable canMutate /></QueryClientProvider>);
+
+    await screen.findByDisplayValue('500Gi');
+    expect(screen.queryByTestId('max-projects-source-STANDARD')).not.toBeInTheDocument();
   });
 });
