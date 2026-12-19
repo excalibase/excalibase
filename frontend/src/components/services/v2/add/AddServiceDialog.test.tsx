@@ -68,7 +68,7 @@ describe('AddServiceDialog', () => {
 
   test('an app states the size it gets on the plan, not the database size', async () => {
     setup({ kind: 'app', fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' } });
-    expect(await screen.findByText(/each app gets 250m CPU · 256Mi memory/)).toBeInTheDocument();
+    expect(await screen.findByText(/each app gets 0\.25 vCPU · 256 MiB/)).toBeInTheDocument();
     expect(screen.queryByText(/0\.5 vCPU/)).toBeNull();
   });
 

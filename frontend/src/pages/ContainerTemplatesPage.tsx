@@ -29,6 +29,7 @@ import {
 import type { Tone } from '../components/containers/appCopy';
 import { TemplateInputs, inputsFilled } from '../components/containers/TemplateInputs';
 import { useHoldSecret } from '../hooks/useHoldSecret';
+import { formatAppSize } from '../components/services/v2/add/appSize';
 
 const SOURCE_TEXT: Record<TemplateVar['source'], string> = {
   literal: '',
@@ -58,7 +59,7 @@ function costLine(t: AppTemplate): string {
   const { fit } = t;
   const parts = [
     `Adds ${fit.appsNeeded} ${fit.appsNeeded === 1 ? 'app' : 'apps'} (${fit.appsHeld + fit.appsNeeded} of ${fit.appsAllowed} apps your ${fit.plan} plan allows)`,
-    `each copy runs with ${fit.appCpu} CPU and ${fit.appMemory} memory`,
+    `each copy runs with ${formatAppSize(fit.appCpu, fit.appMemory)}`,
   ];
   if (fit.diskBytes > 0)
     parts.push(`disks ${formatBytes(fit.diskBytes)} in total (your plan allows up to ${formatBytes(fit.diskCapBytes)} per app)`);

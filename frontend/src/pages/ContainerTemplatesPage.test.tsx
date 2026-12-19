@@ -163,7 +163,7 @@ describe('ContainerTemplatesPage', () => {
     const card = await screen.findByTestId('template-web-redis');
     expect(within(card).getByText('Web app + Redis starter')).toBeInTheDocument();
     expect(within(card).getByTestId('template-cost')).toHaveTextContent('2 of 2 apps your FREE plan allows');
-    expect(within(card).getByTestId('template-cost')).toHaveTextContent('250m CPU and 256Mi memory');
+    expect(within(card).getByTestId('template-cost')).toHaveTextContent('0.25 vCPU · 256 MiB');
     expect(within(card).getByTestId('template-network')).toHaveTextContent('Turns on');
     await userEvent.click(within(card).getByTestId('template-details-web-redis'));
     const details = within(card).getByTestId('template-apps');
