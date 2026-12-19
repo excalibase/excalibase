@@ -615,6 +615,18 @@ type AccessKeyStore interface {
 	RevokeAccessKey(ctx context.Context, keyID string, at time.Time) error
 }
 
+// ErrAccessKeyGone is returned when the key to shorten is unknown or revoked.
+var ErrAccessKeyGone = errors.New("access key is gone or revoked")
+
+// ShorteningAccessKeyStore ends an access key sooner. The expiry moves only
+// earlier, decided in the store in one step, so a rotation or another shortening
+// racing it can never leave the key living longer than any of them asked. It
+// returns the key's expiry afterwards and whether this call moved it; a key
+// already ending sooner is left alone (changed false).
+type ShorteningAccessKeyStore interface {
+	ShortenAccessKey(ctx context.Context, keyID string, until time.Time) (expiresAt *time.Time, changed bool, err error)
+}
+
 // ErrAccessKeyLimit is returned when a person already holds the most active
 // access keys they may.
 var ErrAccessKeyLimit = errors.New("access key limit reached")

@@ -32,6 +32,7 @@ const (
 	lockAccessKeysSQL        = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
 	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id, root_maker FROM access_tokens WHERE key_id = $1 FOR UPDATE`
 	revokeAccessKeySQL       = `UPDATE access_tokens SET status = 'revoked', revoked_at = COALESCE(revoked_at, $2) WHERE key_id = $1`
+	shortenAccessKeySQL      = `UPDATE access_tokens SET expires_at = $2 WHERE key_id = $1 AND status = 'active' AND (expires_at IS NULL OR expires_at > $2) RETURNING expires_at`
 	countActiveAccessKeysSQL = `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND key_id IS NOT NULL AND status = 'active' AND (expires_at IS NULL OR expires_at > $2)`
 )
 
@@ -275,6 +276,32 @@ func (s *Store) UpdateTokenExpiry(ctx context.Context, tokenHash string, expires
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE access_tokens SET expires_at = $2 WHERE token_hash = $1`, tokenHash, value)
 	return err
+}
+
+// ShortenAccessKey moves an active key's end to until when that is sooner than its own, in one statement: a
+// rotation or another shortening running at the same time waits for the row and then re-reads this condition,
+// so the key never ends later than any caller asked. A key already ending sooner is returned unchanged.
+func (s *Store) ShortenAccessKey(ctx context.Context, keyID string, until time.Time) (*time.Time, bool, error) {
+	var expiresAt sql.NullTime
+	err := s.db.QueryRowContext(ctx, shortenAccessKeySQL, keyID, until.UTC()).Scan(&expiresAt)
+	if err == nil {
+		return &expiresAt.Time, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, false, fmt.Errorf("shorten the access key: %w", err)
+	}
+	var status string
+	err = s.db.QueryRowContext(ctx, `SELECT status, expires_at FROM access_tokens WHERE key_id = $1`, keyID).Scan(&status, &expiresAt)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != domain.TokenStatusActive) {
+		return nil, false, storage.ErrAccessKeyGone
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read the access key: %w", err)
+	}
+	if !expiresAt.Valid {
+		return nil, false, nil
+	}
+	return &expiresAt.Time, false, nil
 }
 
 func (s *Store) TouchTokenLastUsed(ctx context.Context, tokenHash string, at time.Time) error {
