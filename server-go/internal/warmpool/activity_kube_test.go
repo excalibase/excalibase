@@ -92,7 +92,9 @@ func TestActivitySQL_ReadsOnlyTheAppDatabases(t *testing.T) {
 //     scrape query runs as this role), about 30 statements a minute per database.
 //   - cdc_watcher, excalibase_scheduler: the platform's own roles.
 //
-// cnpg_pooler_pgbouncer is not listed: the platform creates no CNPG Pooler.
+// cnpg_pooler_pgbouncer is not listed: CNPG 1.30's pooling docs say it only
+// connects to the postgres database (the auth_query lookup), which the query
+// already leaves out.
 func TestActivitySQL_LeavesThePlatformsRolesOut(t *testing.T) {
 	roles := []string{"postgres", "streaming_replica", "cnpg_metrics_exporter", "cdc_watcher", "excalibase_scheduler"}
 	quoted := make([]string, len(roles))
