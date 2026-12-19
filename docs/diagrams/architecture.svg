@@ -71,7 +71,7 @@
 <text x="1835.0" y="257.2" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#1e1e1e" text-anchor="middle" xml:space="preserve">Pages</text>
 <text x="1835.0" y="277.6" font-family="Helvetica, Arial, sans-serif" font-size="12.5" fill="#343a40" text-anchor="middle" xml:space="preserve">excalibase-website</text>
 <text x="1835.0" y="293.2" font-family="Helvetica, Arial, sans-serif" font-size="12.5" fill="#343a40" text-anchor="middle" xml:space="preserve">excalibase.io (apex) · www</text>
-<rect x="1985" y="235" width="270" height="100" rx="8" fill="#fff4e6" stroke="#f6821f" stroke-width="1.5"/>
+<rect x="1985" y="235" width="270" height="100" rx="8" fill="#fff9db" stroke="#f59f00" stroke-width="1.5" stroke-dasharray="7 5"/>
 <text x="2120.0" y="257.2" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#1e1e1e" text-anchor="middle" xml:space="preserve">Worker</text>
 <text x="2120.0" y="277.6" font-family="Helvetica, Arial, sans-serif" font-size="12.5" fill="#343a40" text-anchor="middle" xml:space="preserve">excalibase-docs-router</text>
 <text x="2120.0" y="293.2" font-family="Helvetica, Arial, sans-serif" font-size="12.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(route / hostname unverified)</text>
@@ -258,7 +258,7 @@
 <text x="1867.0" y="985.9" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#343a40" text-anchor="middle" xml:space="preserve">provisioning · Studio · auth · engine (Micronaut) · NATS · Loki · waker · tenant plane</text>
 <text x="1867.0" y="1000.9" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#343a40" text-anchor="middle" xml:space="preserve">platform-db CNPG with 3 copies (HA drills; see docs high-availability page)</text>
 <text x="1867.0" y="1015.9" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#343a40" text-anchor="middle" xml:space="preserve">barman plugin → excalibase-staging-backups (own R2 bucket + bucket-scoped key)</text>
-<text x="1867.0" y="1030.9" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#343a40" text-anchor="middle" xml:space="preserve">wiring of that bucket on staging: unverified (owner decision 12-19, bucket in inventory)</text>
+<text x="1867.0" y="1030.9" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#343a40" text-anchor="middle" xml:space="preserve">wired: staging switched to it 12-19, backups verified landing</text>
 <polyline points="1550.0,535.0 1550.0,640.0 1605.0,640.0 1605.0,730.0" fill="none" stroke="#d9480f" stroke-width="3" stroke-linejoin="round"/>
 <polygon points="1605.0,730.0 1600.7,719.9 1609.3,719.9" fill="#d9480f"/>
 <polyline points="1660.0,535.0 1660.0,610.0 1867.0,610.0 1867.0,730.0" fill="none" stroke="#d9480f" stroke-width="3" stroke-linejoin="round"/>
@@ -272,40 +272,34 @@
 <text x="1070.0" y="1366.2" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#f6821f" text-anchor="start" xml:space="preserve">CLOUDFLARE R2 — object storage (S3-compatible, same account)</text>
 <rect x="90" y="1380" width="680" height="92" rx="8" fill="#fff4e6" stroke="#f6821f" stroke-width="1.5"/>
 <text x="430.0" y="1400.8" font-family="Helvetica, Arial, sans-serif" font-size="13.5" fill="#1e1e1e" text-anchor="middle" xml:space="preserve">excalibase-backups</text>
-<text x="430.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">prod DB backups + WAL (barman plugin):</text>
-<text x="430.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">platform-db and tenant clusters.</text>
-<text x="430.0" y="1448.5" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">bucket per chart default is excalibase-platform-db-backups: name unverified</text>
-<rect x="790" y="1380" width="330" height="92" rx="8" fill="#fff4e6" stroke="#f6821f" stroke-width="1.5"/>
+<text x="430.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">prod DB backups + WAL</text>
+<text x="430.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(barman plugin, all 16 prod</text>
+<text x="430.0" y="1448.5" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">CNPG ObjectStores write here)</text>
+<rect x="790" y="1380" width="330" height="92" rx="8" fill="#e9ecef" stroke="#868e96" stroke-width="1.5"/>
 <text x="955.0" y="1400.8" font-family="Helvetica, Arial, sans-serif" font-size="13.5" fill="#1e1e1e" text-anchor="middle" xml:space="preserve">excalibase-loki</text>
-<text x="955.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">Loki chunks + index when</text>
-<text x="955.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">logs.objectStorage is on</text>
-<text x="955.0" y="1448.5" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(chart default off; prod unverified)</text>
-<rect x="1140" y="1380" width="300" height="92" rx="8" fill="#fff4e6" stroke="#f6821f" stroke-width="1.5"/>
+<text x="955.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">not wired in prod</text>
+<text x="955.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(unused / manual)</text>
+<rect x="1140" y="1380" width="300" height="92" rx="8" fill="#e9ecef" stroke="#868e96" stroke-width="1.5"/>
 <text x="1290.0" y="1400.8" font-family="Helvetica, Arial, sans-serif" font-size="13.5" fill="#1e1e1e" text-anchor="middle" xml:space="preserve">excalibase-media</text>
-<text x="1290.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">public via media.excalibase.io</text>
-<text x="1290.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(proxied, R2 custom domain)</text>
-<text x="1290.0" y="1448.5" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">consuming service unverified</text>
-<rect x="1460" y="1380" width="300" height="92" rx="8" fill="#fff4e6" stroke="#f6821f" stroke-width="1.5"/>
+<text x="1290.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">not wired in prod (unused / manual)</text>
+<text x="1290.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">public host media.excalibase.io</text>
+<rect x="1460" y="1380" width="300" height="92" rx="8" fill="#e9ecef" stroke="#868e96" stroke-width="1.5"/>
 <text x="1610.0" y="1400.8" font-family="Helvetica, Arial, sans-serif" font-size="13.5" fill="#1e1e1e" text-anchor="middle" xml:space="preserve">excalibase-escrow</text>
-<text x="1610.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">escrowed ops secrets (age-encrypted,</text>
-<text x="1610.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">runbooks/escrow-secrets.sh)</text>
-<text x="1610.0" y="1448.5" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">run status unverified</text>
+<text x="1610.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">not wired in prod</text>
+<text x="1610.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(unused / manual)</text>
 <rect x="1780" y="1380" width="474" height="92" rx="8" fill="#fff4e6" stroke="#f6821f" stroke-width="1.5"/>
 <text x="2017.0" y="1400.8" font-family="Helvetica, Arial, sans-serif" font-size="13.5" fill="#1e1e1e" text-anchor="middle" xml:space="preserve">excalibase-staging-backups</text>
 <text x="2017.0" y="1419.8" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">staging DB backups + WAL</text>
-<text x="2017.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(barman plugin on stg1-3)</text>
+<text x="2017.0" y="1434.2" font-family="Helvetica, Arial, sans-serif" font-size="11.5" fill="#343a40" text-anchor="middle" xml:space="preserve">(wired: switched 12-19, backups landed)</text>
 <polyline points="345.0,1285.0 345.0,1380.0" fill="none" stroke="#d9480f" stroke-width="2.5" stroke-linejoin="round"/>
 <polygon points="345.0,1380.0 340.7,1369.9 349.3,1369.9" fill="#d9480f"/>
 <text x="355.0" y="1330.5" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#d9480f" text-anchor="start" xml:space="preserve">tenant DB backups/WAL + files</text>
 <polyline points="730.0,1230.0 730.0,1380.0" fill="none" stroke="#d9480f" stroke-width="2.5" stroke-linejoin="round"/>
 <polygon points="730.0,1380.0 725.7,1369.9 734.3,1369.9" fill="#d9480f"/>
-<text x="740.0" y="1260.5" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#d9480f" text-anchor="start" xml:space="preserve">platform-db base + WAL</text>
-<polyline points="987.0,1230.0 987.0,1380.0" fill="none" stroke="#d9480f" stroke-width="2.5" stroke-linejoin="round"/>
-<polygon points="987.0,1380.0 982.7,1369.9 991.3,1369.9" fill="#d9480f"/>
-<text x="997.0" y="1260.5" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#d9480f" text-anchor="start" xml:space="preserve">logs (if on)</text>
+<text x="740.0" y="1260.5" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#d9480f" text-anchor="start" xml:space="preserve">prod DB backups + WAL</text>
 <polyline points="2017.0,1080.0 2017.0,1380.0" fill="none" stroke="#d9480f" stroke-width="2.5" stroke-linejoin="round"/>
 <polygon points="2017.0,1380.0 2012.7,1369.9 2021.3,1369.9" fill="#d9480f"/>
-<text x="2027.0" y="1260.5" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#d9480f" text-anchor="start" xml:space="preserve">staging backups</text>
+<text x="2027.0" y="1260.5" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#d9480f" text-anchor="start" xml:space="preserve">staging backups (wired)</text>
 <polyline points="70.0,131.0 32.0,131.0 32.0,690.0 630.0,690.0 630.0,730.0" fill="none" stroke="#e03131" stroke-width="2.5" stroke-dasharray="8 5" stroke-linejoin="round"/>
 <polygon points="630.0,730.0 625.7,719.9 634.3,719.9" fill="#e03131"/>
 <polyline points="370.0,164.0 370.0,182.0 50.0,182.0 50.0,768.0 90.0,768.0" fill="none" stroke="#e03131" stroke-width="2.5" stroke-dasharray="8 5" stroke-linejoin="round"/>
@@ -328,18 +322,20 @@
 <text x="634.0" y="1564.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">egress to an outside service</text>
 <rect x="870" y="1514" width="26" height="18" rx="4" fill="#fff4e6" stroke="#f6821f" stroke-width="1.5"/>
 <text x="904.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">Cloudflare</text>
-<rect x="1210" y="1514" width="26" height="18" rx="4" fill="#f3f9ff" stroke="#1971c2" stroke-width="1.5"/>
-<text x="1244.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">OVH server</text>
-<rect x="1550" y="1514" width="26" height="18" rx="4" fill="#f3f0ff" stroke="#7048e8" stroke-width="1.5"/>
-<text x="1584.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">control plane</text>
-<rect x="1890" y="1514" width="26" height="18" rx="4" fill="#e6fcf5" stroke="#0ca678" stroke-width="1.5"/>
-<text x="1924.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">engine</text>
-<rect x="870" y="1548" width="26" height="18" rx="4" fill="#e7f5ff" stroke="#1c7ed6" stroke-width="1.5"/>
-<text x="904.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">database</text>
-<rect x="1210" y="1548" width="26" height="18" rx="4" fill="#f1f3f5" stroke="#495057" stroke-width="1.5"/>
-<text x="1244.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">infra / edge</text>
-<rect x="1550" y="1548" width="26" height="18" rx="4" fill="#f8f0fc" stroke="#ae3ec9" stroke-width="1.5"/>
-<text x="1584.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">outside CF &amp; OVH</text>
-<rect x="1890" y="1548" width="26" height="18" rx="4" fill="#fff9db" stroke="#f59f00" stroke-width="1.5" stroke-dasharray="7 5"/>
-<text x="1924.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">unverified (dashed)</text>
+<rect x="1150" y="1514" width="26" height="18" rx="4" fill="#f3f9ff" stroke="#1971c2" stroke-width="1.5"/>
+<text x="1184.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">OVH server</text>
+<rect x="1430" y="1514" width="26" height="18" rx="4" fill="#f3f0ff" stroke="#7048e8" stroke-width="1.5"/>
+<text x="1464.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">control plane</text>
+<rect x="1710" y="1514" width="26" height="18" rx="4" fill="#e6fcf5" stroke="#0ca678" stroke-width="1.5"/>
+<text x="1744.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">engine</text>
+<rect x="1990" y="1514" width="26" height="18" rx="4" fill="#e7f5ff" stroke="#1c7ed6" stroke-width="1.5"/>
+<text x="2024.0" y="1526.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">database</text>
+<rect x="870" y="1548" width="26" height="18" rx="4" fill="#f1f3f5" stroke="#495057" stroke-width="1.5"/>
+<text x="904.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">infra / edge</text>
+<rect x="1150" y="1548" width="26" height="18" rx="4" fill="#f8f0fc" stroke="#ae3ec9" stroke-width="1.5"/>
+<text x="1184.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">outside CF &amp; OVH</text>
+<rect x="1430" y="1548" width="26" height="18" rx="4" fill="#fff9db" stroke="#f59f00" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="1464.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">unverified (dashed)</text>
+<rect x="1710" y="1548" width="26" height="18" rx="4" fill="#e9ecef" stroke="#868e96" stroke-width="1.5"/>
+<text x="1744.0" y="1560.4" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1e1e1e" text-anchor="start" xml:space="preserve">not wired in prod</text>
 </svg>
