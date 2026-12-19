@@ -146,7 +146,7 @@ export function ServiceAccountsSection({ orgId }: Readonly<{ orgId: string }>) {
       {refusal && <Alert>{refusal}</Alert>}
       {accounts.data?.length === 0 && <p className="text-[13px] text-text-secondary">No service accounts yet. A new one has no access and no key.</p>}
       {!!accounts.data?.length && (
-        <div className="overflow-x-auto rounded-[10px] border border-border-primary">
+        <div className="relative overflow-x-auto rounded-[10px] border border-border-primary">
           <table className="w-full min-w-[44rem] border-collapse text-[13px]">
             <thead><tr className="bg-surface-card text-left text-text-secondary"><th className={TH}>Name</th><th className={TH}>Attached policies</th><th className={TH}>Active keys</th><th className={TH}>Last used</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>

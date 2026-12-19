@@ -132,7 +132,7 @@ export function ObjectBrowserV2({ projectId, bucket, canWrite, onBucketDeleted }
       {objects.error && <Alert>{`The files could not be loaded: ${serverErrorMessage(objects.error, 'no reason given')}`}</Alert>}
       {objects.data?.objects.length === 0 && <p className="py-10 text-center text-sm text-text-tertiary">{canWrite ? 'No files yet. Choose Upload to add some.' : 'No files yet.'}</p>}
       {!!objects.data?.objects.length && (
-        <div className="overflow-x-auto rounded-lg border border-border-primary">
+        <div className="relative overflow-x-auto rounded-lg border border-border-primary">
           <table className="w-full text-sm">
             <caption className="sr-only">{`Files in ${bucket.name}`}</caption>
             <thead className="bg-surface-card text-xs text-text-secondary">
