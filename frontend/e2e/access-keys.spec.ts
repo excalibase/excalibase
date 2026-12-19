@@ -117,6 +117,21 @@ test.describe('Access keys', () => {
     expect(body).toEqual({ graceSeconds: 900 });
   });
 
+  test('expiring a key asks first and ends it by its ID, one second from now', async ({ page }) => {
+    await openKeys(page, { accesskeys: true });
+    let sent: { path: string; body: unknown } | undefined;
+    await page.route(`**/api/auth/tokens/${KEY_ID}/expire`, (route) => {
+      sent = { path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() };
+      return route.fulfill(json({ expiresAt: '2026-12-19T10:00:01Z', changed: true }));
+    });
+    await page.getByRole('button', { name: `Expire ci deploy (${KEY_ID})` }).click();
+    expect(sent).toBeUndefined();
+    await expect(page.getByTestId('confirm-modal')).toContainText(`"ci deploy" (${KEY_ID})`);
+    await expect(page.getByRole('radio', { name: 'Expire now' })).toBeChecked();
+    await page.getByTestId('modal-confirm').click();
+    await expect.poll(() => sent).toEqual({ path: `/api/auth/tokens/${KEY_ID}/expire`, body: { expiresInSeconds: 1 } });
+  });
+
   test('revoking names the key and deletes by its ID', async ({ page }) => {
     await openKeys(page, { accesskeys: true });
     let deleted = '';

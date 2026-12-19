@@ -19,11 +19,12 @@ interface Props {
   readonly projectName: (id: string) => string;
   readonly policyName: (id: string) => string | undefined;
   readonly onRotate: (token: AccessToken) => void;
+  readonly onExpire: (token: AccessToken) => void;
   readonly onDelete: (token: AccessToken) => void;
 }
 
 // The access keys board's table. Every column of the v1 table is here: the policy and the scope sit under the name.
-export function KeyTableV2({ tokens, projectName, policyName, onRotate, onDelete }: Props) {
+export function KeyTableV2({ tokens, projectName, policyName, onRotate, onExpire, onDelete }: Props) {
   return (
     <div className="overflow-x-auto rounded-[10px] border border-border-primary" data-testid="access-keys-scroll">
       <table className="w-full min-w-[60rem] border-collapse text-[13px]">
@@ -58,6 +59,7 @@ export function KeyTableV2({ tokens, projectName, policyName, onRotate, onDelete
                   <div className="flex gap-1.5">
                     {state === 'expired' && <span className="self-center px-1 text-xs text-text-secondary">Expired: create a new key</span>}
                     {isKey && state === 'active' && <button type="button" className={SMALL} onClick={() => onRotate(token)} aria-label={`Rotate ${token.name} (${id})`}>Rotate</button>}
+                    {isKey && state !== 'expired' && <button type="button" className={SMALL} onClick={() => onExpire(token)} aria-label={`Expire ${token.name} (${id})`}>Expire</button>}
                     <button type="button" className={`${SMALL} !border-bad-border !text-bad-text`} onClick={() => onDelete(token)} aria-label={`Delete ${token.name} (${id})`}>Delete</button>
                   </div>
                 </td>
