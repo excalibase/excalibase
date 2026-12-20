@@ -44,6 +44,12 @@ func (s *ProvisioningService) holdCreate(ctx context.Context, projectID string) 
 	return release, nil
 }
 
+// buildLostProject reports whether a build must stop: the project is gone, or its row is no longer being
+// built, because another pod settled a build whose lease was lost (bug 65).
+func buildLostProject(err error) bool {
+	return isProjectGone(err) || errors.Is(err, storage.ErrProjectStatusChanged)
+}
+
 // RecoverInterruptedCreates settles the creates whose process died: a project PROVISIONING with a database of
 // its own whose lease nobody holds. A build alive on another replica holds its lease and is left alone, as is
 // everything the other recoveries own (an add, a read replica, a restore).

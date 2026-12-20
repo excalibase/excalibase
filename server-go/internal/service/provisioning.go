@@ -528,8 +528,8 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 	ctx, abort := context.WithCancelCause(ctx)
 	defer abort(nil)
 	persist := func() {
-		if err := s.store.Update(inst); err != nil {
-			if isProjectGone(err) {
+		if err := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); err != nil {
+			if buildLostProject(err) {
 				log.Printf("provisioning of %s stops: %v", inst.ProjectID, err)
 				abort(err)
 				return
@@ -579,7 +579,7 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 	// A cancelled context outranks whatever the provisioner reported: the
 	// project stopped being ours to build, so nothing it produced may be
 	// registered. The failure handler runs the compensations.
-	if cause := context.Cause(ctx); cause != nil && isProjectGone(cause) {
+	if cause := context.Cause(ctx); cause != nil && buildLostProject(cause) {
 		metrics.ObserveProvision(start, cause)
 		return fail(ctx, inst, req, cause, pc), nil
 	}
@@ -962,9 +962,9 @@ func (s *ProvisioningService) recordProvisionFailure(
 
 // saveProvisionFailure persists the failed row and answers with it.
 func (s *ProvisioningService) saveProvisionFailure(inst *domain.DatabaseInstance) *domain.ProvisioningResponse {
-	if saveErr := s.store.Update(inst); saveErr != nil {
+	if saveErr := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); saveErr != nil {
 		// A refusal here is the expected outcome when a teardown claimed the
-		// project: the row is its to write now, and the compensations above
+		// project, or another pod settled a build that lost its lease (bug 65): the row is its to write now, and the compensations above
 		// have already undone what this pipeline built. Nothing else to do.
 		log.Printf(warnPersistFmt, saveErr)
 	}

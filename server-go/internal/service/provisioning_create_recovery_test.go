@@ -582,3 +582,45 @@ func TestARecoveryWaitsForASealedVault(t *testing.T) {
 		t.Fatalf("after the vault opened: %v", got)
 	}
 }
+
+// A pod that is alive can lose its lease: the platform database switched servers, or the connection broke.
+// Another pod then settles the build, and the build that still runs may not write over what it recorded.
+func TestABuildThatLostItsLeaseNeverWritesOverTheSettledProject(t *testing.T) {
+	f := newCreateFixture(t)
+	accepted, err := f.svc.ProvisionInBackground(context.Background(), postgresCreate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.claims.die(accepted.ProjectID)
+	if got := f.otherPod().RecoverInterruptedCreates(context.Background()); !slices.Equal(got, []string{accepted.ProjectID}) {
+		t.Fatalf("recovered %v", got)
+	}
+
+	f.builds[0]() // the first pod was alive all along and goes on
+
+	got := f.row(t, accepted.ProjectID)
+	if got.Status != "FAILED" || got.FailureReason != CreateInterruptedReason {
+		t.Fatalf("the build wrote over the settled project: %s %q", got.Status, got.FailureReason)
+	}
+	if f.mock.Namespaces[got.Namespace] {
+		t.Fatal("the build left a namespace behind a failed project")
+	}
+}
+
+func TestRegistrationRefusesARowThatIsNoLongerBuilding(t *testing.T) {
+	f := newCreateFixture(t)
+	row := f.startCut(t, postgresCreate())
+	settled := row.Clone()
+	settled.Status, settled.CurrentStage = "FAILED", domain.StageFailed
+	if err := f.store.Update(settled); err != nil {
+		t.Fatal(err)
+	}
+	row.Status, row.CurrentStage = string(domain.StatusActive), domain.StageCompleted
+	err := f.svc.persistProjectRow(context.Background(), row, RegistrationOptions{RowAlreadyCreated: true})
+	if !errors.Is(err, storage.ErrProjectStatusChanged) {
+		t.Fatalf("err = %v, want the status refusal", err)
+	}
+	if got := f.row(t, row.ProjectID); got.Status != "FAILED" {
+		t.Fatalf("status = %s", got.Status)
+	}
+}
