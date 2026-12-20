@@ -187,7 +187,7 @@ func Migrate(databaseURL string) error {
 }
 
 func migrateURL(databaseURL string) error {
-	db, err := sql.Open("postgres", databaseURL)
+	db, err := openPlatformDB(databaseURL)
 	if err != nil {
 		return fmt.Errorf("open postgres: %w", err)
 	}
