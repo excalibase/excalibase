@@ -1412,27 +1412,6 @@ func withWarning(body map[string]string, warning string) map[string]string {
 	return body
 }
 
-// RuntimeStatus reports whether the project's runtime is reachable, and
-// "restarting" while its pod is being replaced (EXC-569).
-func (h *FunctionHandler) RuntimeStatus(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	if h.runtimeRestarting(r.Context(), projectID) {
-		writeJSON(w, map[string]interface{}{"status": runtimeStatusRestart, "healthy": false})
-		return
-	}
-	client, err := h.runtimeClientFor(r.Context(), projectID)
-	if err != nil {
-		writeJSON(w, map[string]interface{}{"status": "unavailable", "healthy": false})
-		return
-	}
-	healthy, err := client.Health(r.Context())
-	status := "healthy"
-	if err != nil || !healthy {
-		status = "unavailable"
-	}
-	writeJSON(w, map[string]interface{}{"status": status, "healthy": healthy})
-}
-
 // --- Phase 2: export-metadata endpoints (SDK codegen + runtime callback) ---
 
 // runtimeTokenHeader names the shared-secret header used on the internal

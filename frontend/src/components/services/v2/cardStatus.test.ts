@@ -82,7 +82,8 @@ describe('functions card', () => {
     expect(functionsCardStatus({ status: 'healthy', healthy: true })).toEqual({ label: 'Running', tone: 'success' });
   });
   test('a restarting runtime is in progress', () => {
-    expect(functionsCardStatus({ status: 'restarting', healthy: false })).toEqual({ label: 'Restarting', tone: 'progress' });
+    expect(functionsCardStatus({ status: 'restarting', healthy: false })).toEqual({ label: 'Starting', tone: 'progress' });
+    expect(functionsCardStatus({ status: 'starting', healthy: false })).toEqual({ label: 'Starting', tone: 'progress' });
   });
   test('an unhealthy runtime is an error and an unknown one shows nothing', () => {
     expect(functionsCardStatus({ status: 'down', healthy: false })).toEqual({ label: 'Runtime down', tone: 'error' });

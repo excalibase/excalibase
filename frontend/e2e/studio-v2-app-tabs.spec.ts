@@ -50,6 +50,7 @@ async function mockWorld(page: Page): Promise<World> {
   await at('**/api/auth/me', { id: '1', username: 'admin', email: 'admin@test.com', role: 'admin' });
   await at('**/api/notices/active', { notice: null });
   await at('**/api/orgs', ORGS);
+  await at('**/api/orgs/org-1/members', []);
   await mockOrgAccess(page);
   await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);

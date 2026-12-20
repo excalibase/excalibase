@@ -25,14 +25,14 @@ export function OrgSwitcher() {
   }
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative min-w-0">
       <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={`Organization: ${org.name}, ${planLabel(org.tier)} plan`}
-        onClick={() => setOpen(!open)} className={BUTTON}>
-        {org.name} <span className="text-text-tertiary">· {planLabel(org.tier)}</span>
-        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+        onClick={() => setOpen(!open)} className={`${BUTTON} max-w-full`}>
+        <span className="max-md:truncate">{org.name}</span> <span className="text-text-tertiary max-md:hidden">· {planLabel(org.tier)}</span>
+        <ChevronDown className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-64 rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg">
+        <div className="absolute left-0 top-full z-30 mt-1 w-64 rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg max-md:fixed max-md:left-3 max-md:top-14">
         <ul role="listbox" aria-label="Organizations" className="max-h-72 overflow-y-auto">
           {orgs.map((o) => (
             <li key={o.id} role="option" aria-selected={o.id === org.id} tabIndex={0}

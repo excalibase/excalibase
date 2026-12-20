@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
-import { renderApp, setupApi, world } from './appTabKit';
+import { renderApp, route, setupApi, world } from './appTabKit';
 
 vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
@@ -31,7 +31,7 @@ describe('app Deploys tab', () => {
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(3);
     expect(within(rows[0]).getByText('Failed')).toBeInTheDocument();
-    expect(within(rows[0]).getByText('ci (CI)')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('Another account (CI)')).toBeInTheDocument();
     expect(within(rows[0]).getByRole('button', { name: /Retry/ })).toBeInTheDocument();
     expect(within(rows[1]).getByText('Live')).toBeInTheDocument();
     expect(within(rows[1]).getByRole('button', { name: /Redeploy/ })).toBeInTheDocument();
@@ -125,5 +125,39 @@ describe('why the app is stopped', () => {
     renderApp('deploys');
     expect(await screen.findByText(/stopped automatically: the project was idle/i)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('who deployed', () => {
+  const ID = '4a387d4644aec2c9921250fd6d63b6c9';
+  beforeEach(() => { world.deploys = [deploy(1, 'succeeded', { createdBy: ID })]; });
+  const members = (role: string) => {
+    vi.mocked(api.get).mockImplementation(((url: string) => {
+      if (url === '/orgs') return Promise.resolve({ data: role ? [{ id: 'org-1', name: 'Acme', role }] : [] });
+      if (url === '/orgs/org-1/members') return Promise.resolve({ data: [{ userId: ID, username: 'mai' }] });
+      return route(url);
+    }) as never);
+  };
+
+  test('a member of the organization reads the name from its member list', async () => {
+    members('viewer');
+    renderApp('deploys');
+    expect(await screen.findByRole('cell', { name: 'mai' })).toBeInTheDocument();
+    expect(screen.queryByText(ID)).not.toBeInTheDocument();
+  });
+
+  test('someone outside the organization never asks for its members and is shown no name', async () => {
+    members('');
+    renderApp('deploys');
+    expect(await screen.findByRole('cell', { name: 'Another account' })).toBeInTheDocument();
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).not.toContain('/orgs/org-1/members');
+    expect(screen.queryByText(ID)).not.toBeInTheDocument();
+  });
+
+  test('your own deploy carries your own name', async () => {
+    members('');
+    world.deploys = [deploy(1, 'succeeded', { createdBy: '1' })];
+    renderApp('deploys');
+    expect(await screen.findByRole('cell', { name: 'u' })).toBeInTheDocument();
   });
 });

@@ -35,7 +35,7 @@ api.interceptors.response.use(
       // /setup signs a sealed vault's admin in itself (EXC-579); /login would
       // bounce straight back there while the vault is sealed.
       // The account-deletion pages (EXC-989) say themselves what to do next: a deletion has just ended the session.
-      const signsInItself = ['/login', '/setup', '/oauth/complete', ...ACCOUNT_DELETION_PAGES].includes(globalThis.location.pathname);
+      const signsInItself = ['/login', '/register', '/setup', '/oauth/complete', ...ACCOUNT_DELETION_PAGES].includes(globalThis.location.pathname);
       if (!signsInItself) {
         globalThis.location.href = '/login';
       }

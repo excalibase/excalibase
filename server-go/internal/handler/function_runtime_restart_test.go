@@ -417,3 +417,36 @@ func TestSetSecret_RedeploysToARestartingRuntime(t *testing.T) {
 		t.Fatal("the redeploy did not reach the restarted runtime")
 	}
 }
+
+// A project still being set up has no runtime to judge: it is starting, not broken, and asking does not create one.
+func TestRuntimeStatus_SaysStartingWhileTheProjectIsSetUp(t *testing.T) {
+	f := setupRestartHandler(t)
+	insts := f.handler.instanceStore.(*inMemoryInstanceStore).insts
+	insts[testRestartProject].Status = domain.StatusProvisioning
+	insts[testRestartProject].Namespace = ""
+	if got := runtimeStatusOf(t, f); got["status"] != "starting" || got["healthy"] != false {
+		t.Fatalf("project being set up: %v, want starting", got)
+	}
+	for _, call := range f.k8s.Calls {
+		if strings.HasPrefix(call, "EnsureDenoRuntime") {
+			t.Fatalf("a status read created a runtime: %v", f.k8s.Calls)
+		}
+	}
+}
+
+// A first start that outlasts the wait is the rollout the next read reports, not a broken runtime.
+func TestRuntimeStatus_SaysRestartingWhenTheRuntimeDoesNotRollOutInTime(t *testing.T) {
+	f := setupRestartHandler(t)
+	f.handler.runtimeWait.coldStart = 30 * time.Millisecond
+	reads := 0
+	f.k8s.DenoRolloutFunc = func(string) (k8s.DenoRolloutState, error) {
+		reads++
+		if reads == 1 {
+			return k8s.DenoRuntimeAbsent, nil
+		}
+		return k8s.DenoRuntimeRollingOut, nil
+	}
+	if got := runtimeStatusOf(t, f); got["status"] != "restarting" || got["healthy"] != false {
+		t.Fatalf("slow first start: %v, want restarting", got)
+	}
+}

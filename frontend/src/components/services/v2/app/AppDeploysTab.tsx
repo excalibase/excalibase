@@ -14,6 +14,7 @@ import { VerifyAccountCard } from '../../../trust/VerifyAccountCard';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { DeployTable } from './DeployTable';
 import { deployRows, type DeployAction, type DeployRowView } from './deployRows';
+import { useAccountNames } from './useAccountNames';
 import { Notice, toneText } from '../sections';
 
 const POLL_MS = 2000;
@@ -65,6 +66,7 @@ function LiveState({ app, deploys, canDevelop, onError }: Props & { readonly can
 
 export function AppDeploysTab({ projectId, app, deploys }: Props) {
   const deployApp = useDeployApp(projectId, app.id);
+  const nameOf = useAccountNames(projectId);
   const redeploy = useRedeployApp(projectId, app.id);
   const { canDevelop, canAdmin, isLoading: roleLoading } = useProjectRole(projectId);
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
@@ -98,7 +100,7 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
       </div>
       {deploys.length === 0
         ? <p className="text-sm text-text-secondary">No deploys yet. Press Deploy to start the app.</p>
-        : <DeployTable rows={deployRows(deploys)} canAct={canDevelop} onAct={(row, action) => setAsking({ row, action })} />}
+        : <DeployTable rows={deployRows(deploys, nameOf)} canAct={canDevelop} onAct={(row, action) => setAsking({ row, action })} />}
       <p className="text-xs text-text-tertiary">Rollback redeploys an older image with the variables as they are now. Variables are not rolled back. A failed deploy never replaces the version that is live.</p>
       <AppGitBuilds projectId={projectId} appId={app.id} canDevelop={canDevelop} canAdmin={canAdmin} />
       <ConfirmModal

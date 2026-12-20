@@ -17,23 +17,19 @@ export function useIsPhone() {
 export const DRAWER_ID = 'project-nav-drawer';
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-interface MobileNavBarProps {
+interface MobileNavButtonProps {
   readonly open: boolean;
-  readonly label: string;
   readonly onToggle: () => void;
   readonly buttonRef: RefObject<HTMLButtonElement>;
 }
 
-// The phone's replacement for the rail: one row with the menu button and the current section.
-export function MobileNavBar({ open, label, onToggle, buttonRef }: MobileNavBarProps) {
+// The phone's replacement for the rail: the menu button, at the start of the project's tabs.
+export function MobileNavButton({ open, onToggle, buttonRef }: MobileNavButtonProps) {
   return (
-    <div className="flex items-center gap-3 border-b border-border-primary bg-surface-card px-4 py-1 flex-shrink-0">
-      <button ref={buttonRef} type="button" aria-label="Menu" aria-expanded={open} aria-controls={open ? DRAWER_ID : undefined} onClick={onToggle}
-        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary">
-        <Menu className="w-5 h-5" aria-hidden="true" />
-      </button>
-      <span className="truncate text-sm font-medium text-text-primary">{label}</span>
-    </div>
+    <button ref={buttonRef} type="button" aria-label="Menu" aria-expanded={open} aria-controls={open ? DRAWER_ID : undefined} onClick={onToggle}
+      className="inline-flex min-h-10 min-w-10 flex-shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary">
+      <Menu className="w-5 h-5" aria-hidden="true" />
+    </button>
   );
 }
 

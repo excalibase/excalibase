@@ -79,9 +79,9 @@ export function useInvokeEdgeFunction(projectId: string) {
   });
 }
 
-// A restarting runtime (EXC-569) is polled until it settles.
+// A starting or restarting runtime (EXC-569) is polled until it settles.
 export function runtimeStatusRefetchMs(status: RuntimeStatus | undefined): number {
-  return status?.status === 'restarting' ? 3000 : 30000;
+  return status?.status === 'starting' || status?.status === 'restarting' ? 3000 : 30000;
 }
 
 export const runtimeStatusKey = (projectId: string) => ['edge-functions-runtime', projectId];
