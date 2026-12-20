@@ -16,11 +16,9 @@ var keepaliveOptions = pgkeepalive.Options
 // withSessionKeepalives returns dsn asking for keepaliveOptions.
 func withSessionKeepalives(dsn string) string { return pgkeepalive.WithSession(dsn) }
 
-// platformDriver is the database/sql driver every platform pool opens.
-const platformDriver = "postgres"
-
-// openPlatformDB opens a pool whose sessions carry the keepalive options. It is
-// for the pools that hold a lock while a migration runs.
+// openPlatformDB opens a pool to the platform database: its sessions ask the
+// server for the keepalive options, and its own sockets give up on a server
+// that vanished (see pgkeepalive). Every platform pool is opened here.
 func openPlatformDB(databaseURL string) (*sql.DB, error) {
-	return sql.Open(platformDriver, withSessionKeepalives(databaseURL))
+	return pgkeepalive.OpenDB(withSessionKeepalives(databaseURL))
 }
