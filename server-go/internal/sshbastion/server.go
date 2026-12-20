@@ -386,6 +386,11 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, from source) {
 	if err != nil {
 		client := clientIP(conn.RemoteAddr())
 		s.logger.Debug("handshake failed", "client_ip", logField(client))
+		if probe, ok := conn.(*firstByteConn); ok && probe.silent() {
+			// A node or internal address that sent nothing is a kubelet probe,
+			// not a login attempt: no event, so no failed login under a router address.
+			return
+		}
 		s.events.add(eventKey{outcome: outcomeAuthFailed, reason: reasonNoLogin, clientIP: client}, s.now())
 		return
 	}

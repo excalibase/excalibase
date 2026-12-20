@@ -114,3 +114,59 @@ func TestBannedConnectionsFromANodeAddressStillRaiseTheAlarm(t *testing.T) {
 		t.Fatal("banned connections from a node address never turned the bastion unready")
 	}
 }
+
+// A probe is not a login attempt: nothing was said, so no failed-login event
+// carries the node's router address (staging 12-21: 100,000 such rows).
+func TestAProbeFromAnInternalAddressRecordsNoFailedLogin(t *testing.T) {
+	server, ln, stop := serveFrom(t, "10.42.0.5")
+	defer stop()
+	for range 5 {
+		connectAndClose(t, ln.Listener.Addr().String())
+	}
+	waitIdle(t, server)
+	if events := server.events.take(); len(events) != 0 {
+		t.Fatalf("probes recorded %+v", events)
+	}
+}
+
+// Controls: the same internal address that speaks and fails IS recorded, and a
+// public address that connects and hangs up IS recorded (a scanner).
+func TestSpeakingFromAnInternalAddressAndSilentFromAPublicOneStillRecord(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ip    string
+		speak bool
+	}{"internal speaks": {"10.42.0.5", true}, "public silent": {"203.0.113.7", false}} {
+		t.Run(name, func(t *testing.T) {
+			server, ln, stop := serveFrom(t, tc.ip)
+			defer stop()
+			conn, err := net.Dial("tcp", ln.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			_, _ = bufio.NewReader(conn).ReadString('\n')
+			if tc.speak {
+				_, _ = conn.Write([]byte("not ssh\r\n"))
+			}
+			_ = conn.Close()
+			waitIdle(t, server)
+			events := server.events.take()
+			if len(events) != 1 || events[0].ClientIP != tc.ip || events[0].Reason != reasonNoLogin {
+				t.Fatalf("events = %+v, want one no_login from %s", events, tc.ip)
+			}
+		})
+	}
+}
+
+// waitIdle waits until every connection the server accepted has finished.
+func waitIdle(t *testing.T, s *Server) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.pending.size() != 0 || s.slots.count(slotAllConnections) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("connections never finished")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+}
