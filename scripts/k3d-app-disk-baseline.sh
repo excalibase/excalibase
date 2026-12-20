@@ -12,7 +12,9 @@ cluster=${1:-b57}
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'k3d cluster delete "$cluster" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-image=${B57_IMAGE:-busybox:1.37.0}
+pinned=${B57_IMAGE:-busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e}
+# The nodes get it under a name of its own: an import keeps no digest to look it up by.
+image=b57-disk-tools:local
 
 flock -o /tmp/excalibase-heavy.lock k3d cluster create "$cluster" --servers 1 --agents 0 --no-lb --wait --timeout 300s \
   --kubeconfig-update-default=false --kubeconfig-switch-context=false
@@ -20,7 +22,8 @@ k3d kubeconfig get "$cluster" > "$work/admin.kubeconfig"
 chmod 600 "$work/admin.kubeconfig"
 export KUBECONFIG="$work/admin.kubeconfig"
 
-docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+docker image inspect "$pinned" >/dev/null 2>&1 || docker pull "$pinned"
+docker tag "$pinned" "$image"
 "$root/scripts/k3d-import-image.sh" "$cluster" "$image"
 
 kubectl apply -f - <<'YAML'
