@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -15,11 +16,30 @@ import (
 const (
 	defaultSourceWatchWindow  = 5 * time.Minute
 	defaultSourceWatchMinimum = 20
+	// sourceWatchMixPercent is the share of connections from a node, proxy or
+	// internal address that already means some path loses the client address.
+	sourceWatchMixPercent = 5
 
 	// msgNoClientAddress is the alert when every connection comes from a node,
 	// proxy or internal address: per-address limits and bans would then key on
 	// that one address and cut everyone behind it.
 	msgNoClientAddress = "bastion sees no client address: every recent connection came from a node, proxy or internal address; the Service must keep the client address (externalTrafficPolicy: Local)"
+)
+
+// msgMixedClientAddress is the alert when a few connections come from a node,
+// proxy or internal address among real clients: one entry address or server
+// replaces the client address while the others keep it. Bans never name such an
+// address, so the clients behind it escape them.
+const msgMixedClientAddress = "bastion sees some connections from a node, proxy or internal address among client addresses: a path to this pod loses the client address and those clients cannot be banned"
+
+// alarm is what a new connection changed in the watch: nothing, or the start of
+// an episode of one kind.
+type alarm int
+
+const (
+	alarmNone alarm = iota
+	alarmMixed
+	alarmNoClient
 )
 
 var errNoClientAddress = errors.New("no client address seen: the bastion would limit and ban by a node or proxy address")
@@ -34,6 +54,7 @@ type sourceWatch struct {
 	now     func() time.Time
 	buckets map[time.Time]*watchBucket
 	unready bool
+	mixed   bool
 }
 
 type watchBucket struct{ clients, others int }
@@ -52,9 +73,10 @@ func (w *sourceWatch) isClient(addr netip.Addr) bool {
 	return !slices.ContainsFunc(w.nodes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
 }
 
-// observe counts one connection and reports whether the bastion just turned
-// unready, so the alert is raised once per episode.
-func (w *sourceWatch) observe(addr netip.Addr) bool {
+// observe counts one connection and reports the alarm it just started: unready
+// (no client address at all) or mixed (a share of connections without one). Each
+// is raised once per episode.
+func (w *sourceWatch) observe(addr netip.Addr) alarm {
 	minute := w.now().Truncate(time.Minute)
 	client := w.isClient(addr)
 	w.mu.Lock()
@@ -69,22 +91,32 @@ func (w *sourceWatch) observe(addr netip.Addr) bool {
 	} else {
 		bucket.others++
 	}
-	was := w.unready
-	w.unready = w.judge() != nil
-	return w.unready && !was
+	wasUnready, wasMixed := w.unready, w.mixed
+	mixed, err := w.judge()
+	w.unready, w.mixed = err != nil, mixed
+	switch {
+	case w.unready && !wasUnready:
+		return alarmNoClient
+	case w.mixed && !wasMixed:
+		return alarmMixed
+	}
+	return alarmNone
 }
 
 // ready is nil unless the window holds at least minimum connections and not
-// one from a client address.
+// one from a client address. A mix alarms but does not fail readiness: the
+// clients that keep their address are still served and still banned.
 func (w *sourceWatch) ready() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	err := w.judge()
-	w.unready = err != nil
+	mixed, err := w.judge()
+	w.unready, w.mixed = err != nil, mixed
 	return err
 }
 
-func (w *sourceWatch) judge() error {
+// judge drops what left the window, then reports whether no connection came
+// from a client address and whether a share of them did not.
+func (w *sourceWatch) judge() (mixed bool, err error) {
 	cutoff := w.now().Add(-w.window)
 	clients, others := 0, 0
 	for minute, bucket := range w.buckets {
@@ -95,9 +127,10 @@ func (w *sourceWatch) judge() error {
 		clients, others = clients+bucket.clients, others+bucket.others
 	}
 	if clients == 0 && others >= w.minimum {
-		return errNoClientAddress
+		return false, errNoClientAddress
 	}
-	return nil
+	total := clients + others
+	return total >= w.minimum && others*100 >= total*sourceWatchMixPercent, nil
 }
 
 // watchSource counts a new connection and returns the connection to serve.
@@ -127,8 +160,11 @@ func (s *Server) countRefused(ip netip.Addr) {
 
 // countSource raises the alert when the bastion turns unready.
 func (s *Server) countSource(ip netip.Addr) {
-	if s.watch.observe(ip) {
+	switch s.watch.observe(ip) {
+	case alarmNoClient:
 		s.logger.Error(msgNoClientAddress)
+	case alarmMixed:
+		s.logger.Error(msgMixedClientAddress)
 	}
 }
 
@@ -136,12 +172,17 @@ func (s *Server) countSource(ip netip.Addr) {
 type firstByteConn struct {
 	net.Conn
 	once  sync.Once
+	spoke atomic.Bool
 	heard func()
 }
+
+// silent reports a peer that has sent nothing: a probe.
+func (c *firstByteConn) silent() bool { return !c.spoke.Load() }
 
 func (c *firstByteConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
+		c.spoke.Store(true)
 		c.once.Do(c.heard)
 	}
 	return n, err

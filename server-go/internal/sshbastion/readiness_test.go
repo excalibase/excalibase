@@ -128,3 +128,75 @@ func getCode(handler http.Handler, path string) int {
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	return w.Code
 }
+
+// A mix: most connections carry a client address, a few carry a node or router
+// address. Some client is being served by a path that loses its address.
+func TestAShareOfInternalAddressesRaisesTheMixedAlarmButStaysReady(t *testing.T) {
+	clock := newLockedClock()
+	watch := newWatch(clock)
+	observeN(watch, "203.0.113.7", 94)
+	if got := watch.observe(netip.MustParseAddr("10.42.1.181")); got != alarmNone {
+		t.Fatalf("1 of 95 raised %v", got)
+	}
+	var raised alarm
+	for range 5 {
+		if got := watch.observe(netip.MustParseAddr("10.42.1.181")); got != alarmNone {
+			raised = got
+		}
+	}
+	if raised != alarmMixed {
+		t.Fatalf("6 of 100 from a router address raised %v, want the mixed alarm", raised)
+	}
+	if err := watch.ready(); err != nil {
+		t.Fatalf("a mix pulled the bastion out of rotation: %v", err)
+	}
+}
+
+func TestAFewInternalAddressesAmongManyClientsRaiseNoAlarm(t *testing.T) {
+	clock := newLockedClock()
+	watch := newWatch(clock)
+	observeN(watch, "203.0.113.7", 97)
+	for range 3 {
+		if got := watch.observe(netip.MustParseAddr("10.42.1.181")); got != alarmNone {
+			t.Fatalf("3 of 100 raised %v", got)
+		}
+	}
+}
+
+func TestTheMixedAlarmNeedsEnoughConnectionsAndIsRaisedOncePerEpisode(t *testing.T) {
+	clock := newLockedClock()
+	watch := newWatch(clock)
+	observeN(watch, "203.0.113.7", 10)
+	if got := watch.observe(netip.MustParseAddr("10.0.0.9")); got != alarmNone {
+		t.Fatalf("11 connections are too few to judge: %v", got)
+	}
+	observeN(watch, "203.0.113.7", 19)
+	raised := 0
+	for range 10 {
+		if watch.observe(netip.MustParseAddr("10.0.0.9")) == alarmMixed {
+			raised++
+		}
+	}
+	if raised != 1 {
+		t.Fatalf("mixed alarm raised %d times in one episode, want once", raised)
+	}
+	clock.advance(6 * time.Minute)
+	observeN(watch, "203.0.113.7", 30)
+	if watch.observe(netip.MustParseAddr("203.0.113.8")) != alarmNone {
+		t.Fatal("alarm raised after the window emptied")
+	}
+}
+
+func TestAllInternalIsTheNoClientAlarmNotTheMixedOne(t *testing.T) {
+	clock := newLockedClock()
+	watch := newWatch(clock)
+	var last alarm
+	for range 20 {
+		if got := watch.observe(netip.MustParseAddr("10.42.0.5")); got != alarmNone {
+			last = got
+		}
+	}
+	if last != alarmNoClient {
+		t.Fatalf("20 of 20 internal raised %v, want the no-client alarm", last)
+	}
+}
