@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // ErrCopiesNotReady refuses a change of MySQL users while the primary cannot
@@ -87,11 +88,20 @@ func canCommit(out string) (bool, error) {
 	return clients >= waitFor, nil
 }
 
-// PrimaryCanCommit asks the primary whether a write would be confirmed now.
-func (p *MySQLProvisioner) PrimaryCanCommit(ctx context.Context, namespace, projectID string) (bool, error) {
+// readCluster reads the project's MySQL cluster object.
+func (p *MySQLProvisioner) readCluster(ctx context.Context, namespace, projectID string) (*unstructured.Unstructured, error) {
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
-		return false, fmt.Errorf(readClusterFmt, err)
+		return nil, fmt.Errorf(readClusterFmt, err)
+	}
+	return cluster, nil
+}
+
+// PrimaryCanCommit asks the primary whether a write would be confirmed now.
+func (p *MySQLProvisioner) PrimaryCanCommit(ctx context.Context, namespace, projectID string) (bool, error) {
+	cluster, err := p.readCluster(ctx, namespace, projectID)
+	if err != nil {
+		return false, err
 	}
 	limit := int(p.probeTimeout.Seconds()) + statementClientGraceSeconds
 	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", mysqlCommitProbeSQL}

@@ -297,9 +297,9 @@ func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID,
 	if err := p.RequireCommit(ctx, namespace, projectID); err != nil {
 		return err
 	}
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
+	cluster, err := p.readCluster(ctx, namespace, projectID)
 	if err != nil {
-		return fmt.Errorf("read MySQL cluster: %w", err)
+		return err
 	}
 	// The client in the pod ends with the wait too, so a give-up leaves no mysql process behind.
 	limit := int(p.statementTimeout.Seconds()) + statementClientGraceSeconds

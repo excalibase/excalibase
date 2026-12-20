@@ -167,10 +167,10 @@ func (lab *resetLab) load(ctx context.Context, doublings int) {
 		}
 	}
 	size, _ := lab.admin(ctx, pod, 120, "ANALYZE TABLE app.t; SELECT ROUND(data_length/1048576) FROM information_schema.tables WHERE table_schema='app' AND table_name='t'")
-	lab.logf("data loaded: %s MB", lastLine(size))
+	lab.logf("data loaded: %s MB", lastSQLRow(size))
 }
 
-func lastLine(out string) string {
+func lastSQLRow(out string) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	return lines[len(lines)-1]
 }
