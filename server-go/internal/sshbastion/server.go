@@ -315,6 +315,7 @@ func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn
 	conn = s.watchSource(conn)
 	if ip, ok := addrOf(conn.RemoteAddr()); ok && s.denied(ip) {
 		s.bannedConnections.Add(1)
+		s.countRefused(ip)
 		_ = conn.Close()
 		return
 	}

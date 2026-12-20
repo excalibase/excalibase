@@ -98,3 +98,19 @@ func TestConnectionsThatSpeakFromANodeAddressStillRaiseTheAlarm(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A banned connection is closed before it can send anything. A ban on a node
+// address (a public one is not spared) must not hide that the client address
+// was lost: everyone behind it is being refused.
+func TestBannedConnectionsFromANodeAddressStillRaiseTheAlarm(t *testing.T) {
+	server, ln, stop := serveFrom(t, "10.42.0.1")
+	defer stop()
+	server.applyDenyPage(DenyPage{Cursor: "1", Snapshot: true, Entries: []DenyEntry{{CIDR: "10.42.0.1/32", ExpiresAt: time.Now().Add(time.Hour)}}})
+	for range defaultSourceWatchMinimum {
+		connectAndClose(t, ln.Listener.Addr().String())
+	}
+	stop()
+	if server.Ready() == nil {
+		t.Fatal("banned connections from a node address never turned the bastion unready")
+	}
+}

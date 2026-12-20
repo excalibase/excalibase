@@ -116,6 +116,15 @@ func (s *Server) watchSource(conn net.Conn) net.Conn {
 	return &firstByteConn{Conn: conn, heard: func() { s.countSource(ip) }}
 }
 
+// countRefused counts a banned connection from a node or internal address: it
+// is closed before it sends anything, and clients' own addresses were counted
+// on arrival.
+func (s *Server) countRefused(ip netip.Addr) {
+	if !s.watch.isClient(ip) {
+		s.countSource(ip)
+	}
+}
+
 // countSource raises the alert when the bastion turns unready.
 func (s *Server) countSource(ip netip.Addr) {
 	if s.watch.observe(ip) {
