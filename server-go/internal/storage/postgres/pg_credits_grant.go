@@ -251,14 +251,17 @@ func writeTrialGrant(ctx context.Context, tx *sql.Tx, grant trialGrantParams) (i
 	return entryID, nil
 }
 
+// creditTrialEligible is who may be given the sign-up credit: a verified, active person in good standing with a free org.
+const creditTrialEligible = `u.email_verified_at IS NOT NULL AND u.active
+		   AND NOT EXISTS (SELECT 1 FROM abuse_suspensions a WHERE a.user_id = u.id)
+		   AND EXISTS (SELECT 1 FROM orgs o WHERE o.owner_id = u.id AND UPPER(o.tier) = 'FREE')`
+
 // PendingCreditTrialUsers are verified people with a free org who accepted the
 // terms and hold no claim, oldest acceptance first.
 func (s *Store) PendingCreditTrialUsers(ctx context.Context, termsVersion string, limit int) ([]string, error) {
 	return s.userIDs(ctx,
 		`SELECT t.user_id FROM credit_terms_acceptances t JOIN users u ON u.id = t.user_id
-		 WHERE t.terms_version = $1 AND u.email_verified_at IS NOT NULL AND u.active
-		   AND NOT EXISTS (SELECT 1 FROM abuse_suspensions a WHERE a.user_id = u.id)
-		   AND EXISTS (SELECT 1 FROM orgs o WHERE o.owner_id = u.id AND UPPER(o.tier) = 'FREE')
+		 WHERE t.terms_version = $1 AND `+creditTrialEligible+`
 		   AND NOT EXISTS (SELECT 1 FROM credit_grant_claims c WHERE c.claim_kind = 'user' AND c.claim_value = u.id)
 		 ORDER BY t.accepted_at, t.user_id LIMIT $2`, termsVersion, limit)
 }
@@ -280,7 +283,7 @@ func (s *Store) userIDs(ctx context.Context, query string, args ...any) ([]strin
 	return ids, rows.Err()
 }
 
-// CreditTrialState is where the person stands: granted, refused or none.
+// CreditTrialState is where the person stands: granted, refused or none, and whether a grant can come at all.
 func (s *Store) CreditTrialState(ctx context.Context, userID string) (credits.TrialState, error) {
 	var entry sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT entry_id FROM credit_grant_claims WHERE claim_kind = 'user' AND claim_value = $1`, userID).Scan(&entry)
@@ -292,5 +295,9 @@ func (s *Store) CreditTrialState(ctx context.Context, userID string) (credits.Tr
 	case !errors.Is(err, sql.ErrNoRows):
 		return credits.TrialState{}, err
 	}
-	return credits.TrialState{State: "none"}, nil
+	var eligible bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND `+creditTrialEligible+`)`, userID).Scan(&eligible); err != nil {
+		return credits.TrialState{}, err
+	}
+	return credits.TrialState{State: "none", Blocked: !eligible}, nil
 }
