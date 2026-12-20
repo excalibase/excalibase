@@ -252,7 +252,7 @@ func TestSweep_ACopyStillNotReadyIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestSweep_AReadyCopyReplaysFirstThenEndsOnlySessionsOpenedBeforeTheReset(t *testing.T) {
+func TestSweep_AReadyCopyReplaysFirstThenEndsEverySessionOfTheRoles(t *testing.T) {
 	h, pending := lateCopyHarness(t)
 	pendingFor(h, pending, lateReplica)
 	h.setHealthy(rotPrimary, rotProject+"-postgres-2", lateReplica)
@@ -270,8 +270,9 @@ func TestSweep_AReadyCopyReplaysFirstThenEndsOnlySessionsOpenedBeforeTheReset(t 
 	if replay < 0 || end < 0 || replay > end || !strings.Contains(script, rotPrimaryLSN) {
 		t.Errorf("the copy must replay past %s before any session ends:\n%s", rotPrimaryLSN, script)
 	}
-	if !strings.Contains(script, "backend_start < '"+lateCutoff+"'::timestamptz") {
-		t.Errorf("only sessions opened before the reset may end:\n%s", script)
+	// Until it replayed the change the copy took the old password, also after the reset: the reset's time says nothing here.
+	if strings.Contains(script, "backend_start") {
+		t.Errorf("a session opened after the reset with the old password must end too:\n%s", script)
 	}
 	if rows, _ := pending.PendingSessionEnds(context.Background(), rotProject); len(rows) != 0 {
 		t.Errorf("the row must clear once the sessions ended: %+v", rows)
@@ -322,8 +323,8 @@ func TestSweep_ACopyPromotedByFailoverEndsOldSessionsAfterCheckingItHasTheChange
 	}
 	scripts := sessionScripts(h.kube)
 	if len(scripts) != 1 || !strings.Contains(scripts[0], "pg_current_wal_lsn() >= '"+rotPrimaryLSN+"'") ||
-		strings.Contains(scripts[0], "pg_last_wal_replay_lsn") || !strings.Contains(scripts[0], "backend_start < '"+lateCutoff+"'") {
-		t.Fatalf("a promoted copy must prove it holds the change, not replay, then end only older sessions:\n%v", scripts)
+		strings.Contains(scripts[0], "pg_last_wal_replay_lsn") || strings.Contains(scripts[0], "backend_start") || !strings.Contains(scripts[0], "pg_terminate_backend") {
+		t.Fatalf("a promoted copy must prove it holds the change, not replay, then end every session of the roles:\n%v", scripts)
 	}
 	if rows, _ := pending.PendingSessionEnds(context.Background(), rotProject); len(rows) != 0 {
 		t.Error("the row must clear")

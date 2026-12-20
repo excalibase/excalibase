@@ -47,19 +47,7 @@ func terminateRoleSessionsSQL(roles ...string) string {
 		"WHERE usename IN (%s) AND pid <> pg_catalog.pg_backend_pid();\n", terminateWaitMillis, strings.Join(literals, ", "))
 }
 
-// terminateOlderSessionsSQL ends the roles' sessions opened before cutoff only: a session opened after the
-// reset holds the new password and is never cut.
-func terminateOlderSessionsSQL(cutoff time.Time, roles ...string) string {
-	literals := make([]string, len(roles))
-	for i, role := range roles {
-		literals[i] = sqlTextLiteral(role)
-	}
-	return fmt.Sprintf("SELECT count(pg_catalog.pg_terminate_backend(pid, %d)) FROM pg_catalog.pg_stat_activity "+
-		"WHERE usename IN (%s) AND pid <> pg_catalog.pg_backend_pid() AND backend_start < '%s'::timestamptz;\n",
-		terminateWaitMillis, strings.Join(literals, ", "), cutoff.UTC().Format(cutoffLayout))
-}
-
-// cutoffLayout is the cutoff as the primary prints and reads it, to the microsecond.
+// cutoffLayout is the primary's clock as primaryMarkSQL prints it, to the microsecond.
 const cutoffLayout = "2006-01-02T15:04:05.000000Z"
 
 // awaitReplaySQL fails unless the standby replays up to position within the bound.

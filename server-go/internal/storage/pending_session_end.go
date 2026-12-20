@@ -9,8 +9,8 @@ import (
 // PendingSessionEnd is the old sessions a password reset has still to end on one
 // database copy that was not ready when the passwords changed (bug 58). The copy
 // must first replay past Position, the primary's write position after the
-// change, and then ends the Roles' sessions opened before ResetAt, the
-// primary's clock after the last password changed. A session opened later holds the new password.
+// change, and then ends every session of the Roles: until then it took the old password. ResetAt, the
+// primary's clock after the last password changed, tells a later reset's row from this one.
 type PendingSessionEnd struct {
 	ProjectID string
 	Pod       string

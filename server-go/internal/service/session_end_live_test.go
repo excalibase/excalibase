@@ -18,7 +18,8 @@ import (
 )
 
 // Bug 58 on a real CloudNativePG cluster. Needs a k3d cluster with the operator and a three-copy Cluster
-// b58-postgres (database app, owner app) in namespace bug58-lab; KUBECONFIG names it and LIVE_NODE the k3d node container.
+// b58-postgres (database app, owner app) in namespace bug58-lab; KUBECONFIG names it and liveNode is its k3d node container.
+// Give the Cluster spec.probes.liveness.failureThreshold 60, or kubelet restarts the copy while its manager is stopped.
 //
 //	go test ./internal/service -tags=livesessions -run TestLiveLateCopyReset -v -count=1 -timeout 15m
 
@@ -104,6 +105,12 @@ func liveSignal(t *testing.T, sig, pid string) {
 	}
 }
 
+// liveReplay pauses or resumes the replay of the primary's changes on a copy.
+func liveReplay(t *testing.T, pod, verb string) {
+	t.Helper()
+	liveKubectl(t, "-n", liveNS, "exec", pod, "-c", "postgres", "--", "psql", "-U", "postgres", "-d", "postgres", "-tAc", "select pg_wal_replay_"+verb+"()")
+}
+
 func TestLiveLateCopyReset(t *testing.T) {
 	if os.Getenv("KUBECONFIG") == "" {
 		t.Skip("KUBECONFIG names the k3d cluster")
@@ -163,6 +170,15 @@ func TestLiveLateCopyReset(t *testing.T) {
 	liveWaitFor(t, late+" to leave the healthy list", 2*time.Minute, func() bool { return !strings.Contains(liveHealthy(t), late) })
 	t.Logf("copy not ready; healthy = %s", liveHealthy(t))
 
+	// The copy falls behind too, so it does not learn the new password until replay resumes.
+	liveReplay(t, late, "pause")
+	replaying := false
+	t.Cleanup(func() {
+		if !replaying {
+			liveReplay(t, late, "resume")
+		}
+	})
+
 	// 3. Reset: it succeeds, shows the new password and says a copy is catching up.
 	started := time.Now()
 	answer, err := svc.RotateCredentials(ctx, liveProject)
@@ -186,7 +202,13 @@ func TestLiveLateCopyReset(t *testing.T) {
 	}
 	t.Logf("queued: %s roles=%v position=%s cutoff=%s", rows[0].Pod, rows[0].Roles, rows[0].Position, rows[0].ResetAt.Format(time.RFC3339Nano))
 
-	// 4. Bring the copy back; once it replayed the change, open a session with the NEW password on it.
+	// The copy still takes the old password after the reset; that session must not outlive the sweep.
+	liveOpenSession(t, late, oldPassword, "old-after-reset")
+	t.Log("the copy let the old password in after the reset")
+
+	// 4. Bring the copy back; once it replayed the change, the new password opens it.
+	liveReplay(t, late, "resume")
+	replaying = true
 	liveWaitFor(t, late+" healthy again", 2*time.Minute, func() bool { return strings.Contains(liveHealthy(t), late) })
 	liveWaitFor(t, "the new password to open the copy", 2*time.Minute, func() bool {
 		_, err := exec.Command("kubectl", "-n", liveNS, "exec", late, "-c", "postgres", "--", "env", "PGPASSWORD="+answer.Password,
@@ -196,22 +218,24 @@ func TestLiveLateCopyReset(t *testing.T) {
 	if n := liveSessionCount(t, late, "old-on-copy"); n != 1 {
 		t.Fatalf("the old session on the copy ended before the sweep ran: %d", n)
 	}
-	liveOpenSession(t, late, answer.Password, "new-on-copy")
-	t.Log("copy is ready and replayed; opened a new-password session on it; the old one is still there")
+	t.Log("copy is ready and replayed; both old sessions are still there")
 
-	// 5. The real loop (leader, project lease, 3 s tick) now ends only the old session.
+	// 5. The real loop (leader, project lease, 3 s tick) now ends both old sessions.
 	reconciler := NewCopiesReconciler(CopiesReconcilerConfig{Instances: pending, Kube: kube, Claimer: svc, LateSessions: svc,
 		CopiesOn: func(context.Context) bool { return false }, LateEvery: 3 * time.Second})
 	stop := reconciler.Start(ctx, copiesLeader{leads: true}, time.Hour)
 	defer stop()
 	liveWaitFor(t, "the old session on the copy to end", 90*time.Second, func() bool { return liveSessionCount(t, late, "old-on-copy") == 0 })
+	liveWaitFor(t, "the old session opened after the reset to end", 20*time.Second, func() bool { return liveSessionCount(t, late, "old-after-reset") == 0 })
 	liveWaitFor(t, "the row to clear", 30*time.Second, func() bool {
 		rows, _ := pending.PendingSessionEnds(ctx, liveProject)
 		return len(rows) == 0
 	})
+	// With the row gone nothing is cut any more: a session opened with the new password stays.
+	liveOpenSession(t, late, answer.Password, "new-on-copy")
 	time.Sleep(8 * time.Second)
 	if n := liveSessionCount(t, late, "new-on-copy"); n != 1 {
-		t.Fatalf("the session opened with the new password was cut: %d", n)
+		t.Fatalf("a session opened after the sweep was cut: %d", n)
 	}
-	t.Log("old session on the copy ended; new-password session on the copy stayed; row cleared")
+	t.Log("both old sessions on the copy ended; row cleared; a new-password session stays")
 }

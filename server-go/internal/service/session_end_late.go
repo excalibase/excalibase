@@ -77,13 +77,15 @@ func (s *ProvisioningService) endLateCopy(ctx context.Context, queue storage.Pen
 	if !slices.Contains(healthy, row.Pod) || primary == "" || !walPosition.MatchString(row.Position) {
 		return nil
 	}
-	end := terminateOlderSessionsSQL(row.ResetAt, row.Roles...)
+	// Every session, not only those opened before the reset: until it replayed the change the copy still took the old
+	// password. An app already on the new one reconnects once, as it does on a ready copy.
+	end := terminateRoleSessionsSQL(row.Roles...)
 	script := awaitReplaySQL(row.Position) + end
 	if row.Pod == primary {
 		script = requirePositionSQL(row.Position) + end
 	}
 	if _, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, row.Pod, postgresContainer, sessionPsql, script); err != nil {
-		return fmt.Errorf("end sessions opened before %s: %w", row.ResetAt.UTC().Format(time.RFC3339), err)
+		return fmt.Errorf("end sessions left by the reset of %s: %w", row.ResetAt.UTC().Format(time.RFC3339), err)
 	}
 	return queue.ClearPendingSessionEnd(ctx, row.ProjectID, row.Pod, row.ResetAt)
 }
