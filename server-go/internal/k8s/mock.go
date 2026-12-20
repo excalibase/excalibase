@@ -64,8 +64,8 @@ type MockClient struct {
 	// off, it returns every pod of the namespace, which older tests rely on.
 	ApplyPodSelectors bool
 	ListPVCsError     error // if non-nil, ListPVCs returns this error
-	// VolumeExpansionError is what ClusterVolumesExpandable returns; nil means expandable.
-	VolumeExpansionError error
+	// VolumeExpansionError and GrowVolumesError are what ClusterVolumesExpandable and GrowClusterVolumes return; nil means success.
+	VolumeExpansionError, GrowVolumesError error
 
 	// Wildcards — used when tests don't know the generated project ID upfront.
 	WildcardPodReady bool // IsPodReady returns true for any pod not in PodReady

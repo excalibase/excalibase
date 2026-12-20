@@ -10,10 +10,12 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // ErrVolumeExpansionUnsupported refuses a disk resize the cluster's storage
@@ -222,6 +224,41 @@ func (c *Client) ClusterVolumesExpandable(ctx context.Context, namespace, cluste
 	for _, name := range names {
 		if err := c.storageClassExpandable(ctx, name); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// GrowClusterVolumes asks every volume claim of the cluster for size. A claim
+// that already asks for that much or more is left alone (a volume cannot
+// shrink); one deleted since the list (an instance being replaced) is skipped,
+// since CloudNativePG makes its new claim from the Cluster's size. The first
+// other error stops the loop so the caller does not go on to the Cluster.
+func (c *Client) GrowClusterVolumes(ctx context.Context, namespace, clusterName, size string) error {
+	want, err := resource.ParseQuantity(size)
+	if err != nil {
+		return fmt.Errorf("volume size %q: %w", size, err)
+	}
+	claims, err := c.clientset.CoreV1().PersistentVolumeClaims(namespace).List(ctx,
+		metav1.ListOptions{LabelSelector: clusterVolumeSelector(clusterName)})
+	if err != nil {
+		return fmt.Errorf("list the database's volumes: %w", err)
+	}
+	if len(claims.Items) == 0 {
+		return fmt.Errorf("%w: no volumes found for %s", ErrVolumeExpansionUnsupported, clusterName)
+	}
+	patch := []byte(fmt.Sprintf(`{"spec":{"resources":{"requests":{"storage":%q}}}}`, want.String()))
+	for _, claim := range claims.Items {
+		if have := claim.Spec.Resources.Requests[corev1.ResourceStorage]; have.Cmp(want) >= 0 {
+			continue
+		}
+		_, err := c.clientset.CoreV1().PersistentVolumeClaims(namespace).Patch(ctx, claim.Name,
+			types.MergePatchType, patch, metav1.PatchOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("grow volume %s to %s: %w", claim.Name, size, err)
 		}
 	}
 	return nil

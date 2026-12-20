@@ -166,6 +166,48 @@ func TestResizeStorageGrowsTheClustersVolume(t *testing.T) {
 	}
 }
 
+// A full database cannot be grown through its Cluster alone, so the volumes
+// are asked first and the Cluster after.
+func TestResizeStorageGrowsTheVolumesBeforeTheCluster(t *testing.T) {
+	svc, _, mock := setupClusterChangeTest(t)
+	if err := svc.ResizeStorage(context.Background(), testOpsDB, "5Gi"); err != nil {
+		t.Fatalf("ResizeStorage: %v", err)
+	}
+	grow, update := -1, -1
+	for i, call := range mock.Calls {
+		if strings.HasPrefix(call, "GrowClusterVolumes:") && strings.HasSuffix(call, ":5Gi") {
+			grow = i
+		}
+		if strings.HasPrefix(call, "UpdateCRD:") && update < 0 {
+			update = i
+		}
+	}
+	if grow < 0 {
+		t.Fatalf("the volumes were never asked for 5Gi: %v", mock.Calls)
+	}
+	if update < 0 || grow > update {
+		t.Errorf("volumes at call %d, cluster at call %d: the volumes must come first", grow, update)
+	}
+}
+
+func TestResizeStorageStopsBeforeTheClusterWhenAVolumeFails(t *testing.T) {
+	svc, store, mock := setupClusterChangeTest(t)
+	mock.GrowVolumesError = errors.New("patch refused")
+	before := opsCluster(t, mock)
+	beforeInst, _ := store.FindByProjectID(testOpsDB)
+	recorded := beforeInst.StorageSize
+	if err := svc.ResizeStorage(context.Background(), testOpsDB, "5Gi"); !errors.Is(err, mock.GrowVolumesError) {
+		t.Fatalf("err = %v, want the volume error", err)
+	}
+	if !equalUnstructured(before.Object, opsCluster(t, mock).Object) {
+		t.Error("the cluster changed although a volume was not grown")
+	}
+	afterInst, _ := store.FindByProjectID(testOpsDB)
+	if got := afterInst.StorageSize; got != recorded {
+		t.Errorf("recorded disk = %q, want %q put back", got, recorded)
+	}
+}
+
 func TestResizeStorageRefusals(t *testing.T) {
 	cases := []struct {
 		name, size string

@@ -8,10 +8,13 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func freeCluster(t *testing.T) *unstructured.Unstructured {
@@ -243,5 +246,110 @@ func TestWithTierMovesSynchronousReplicationWithTheInstanceCount(t *testing.T) {
 	params, _, _ := unstructured.NestedStringMap(up.Object, "spec", "postgresql", "parameters")
 	if params["work_mem"] != "4MB" {
 		t.Errorf("tenant parameters were lost: %v", params)
+	}
+}
+
+func claimOfSize(name, cluster, size string) *corev1.PersistentVolumeClaim {
+	pvc := claim(name, "ns", cluster, "csi")
+	pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(size)}
+	return pvc
+}
+
+func claimRequest(t *testing.T, c *Client, name string) string {
+	t.Helper()
+	pvc, err := c.clientset.CoreV1().PersistentVolumeClaims("ns").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get claim %s: %v", name, err)
+	}
+	size := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+	return size.String()
+}
+
+// A full database cannot be grown through its Cluster (CloudNativePG leaves the
+// claims alone while the disk is full), so every claim is asked for the size.
+func TestGrowClusterVolumesPatchesEveryClaimOfTheCluster(t *testing.T) {
+	client := newFakeClient(
+		claimOfSize("p1-postgres-1", "p1-postgres", "5Gi"),
+		claimOfSize("p1-postgres-2", "p1-postgres", "5Gi"),
+		claimOfSize("other-postgres-1", "other-postgres", "5Gi"),
+	)
+	if err := client.GrowClusterVolumes(context.Background(), "ns", "p1-postgres", "8Gi"); err != nil {
+		t.Fatalf("GrowClusterVolumes: %v", err)
+	}
+	for _, name := range []string{"p1-postgres-1", "p1-postgres-2"} {
+		if got := claimRequest(t, client, name); got != "8Gi" {
+			t.Errorf("%s asks for %s, want 8Gi", name, got)
+		}
+	}
+	if got := claimRequest(t, client, "other-postgres-1"); got != "5Gi" {
+		t.Errorf("another cluster's claim changed to %s", got)
+	}
+}
+
+// A claim that already asks for the size or more is left alone: a volume cannot shrink.
+func TestGrowClusterVolumesLeavesLargerClaimsAlone(t *testing.T) {
+	client := newFakeClient(
+		claimOfSize("p1-postgres-1", "p1-postgres", "10Gi"),
+		claimOfSize("p1-postgres-2", "p1-postgres", "5Gi"),
+	)
+	if err := client.GrowClusterVolumes(context.Background(), "ns", "p1-postgres", "8Gi"); err != nil {
+		t.Fatalf("GrowClusterVolumes: %v", err)
+	}
+	if got := claimRequest(t, client, "p1-postgres-1"); got != "10Gi" {
+		t.Errorf("a larger claim was changed to %s", got)
+	}
+	if got := claimRequest(t, client, "p1-postgres-2"); got != "8Gi" {
+		t.Errorf("the smaller claim asks for %s, want 8Gi", got)
+	}
+}
+
+func TestGrowClusterVolumesRefusesAClusterWithoutClaims(t *testing.T) {
+	client := newFakeClient()
+	if err := client.GrowClusterVolumes(context.Background(), "ns", "p1-postgres", "8Gi"); !errors.Is(err, ErrVolumeExpansionUnsupported) {
+		t.Fatalf("err = %v, want ErrVolumeExpansionUnsupported", err)
+	}
+}
+
+func TestGrowClusterVolumesRefusesASizeItCannotRead(t *testing.T) {
+	client := newFakeClient(claimOfSize("p1-postgres-1", "p1-postgres", "5Gi"))
+	if err := client.GrowClusterVolumes(context.Background(), "ns", "p1-postgres", "lots"); err == nil {
+		t.Fatal("an unreadable size was accepted")
+	}
+}
+
+// A claim deleted between the list and the patch (an instance being replaced)
+// is skipped; CloudNativePG makes its new claim from the Cluster's size.
+func TestGrowClusterVolumesSkipsAClaimThatVanished(t *testing.T) {
+	client := newFakeClient(
+		claimOfSize("p1-postgres-1", "p1-postgres", "5Gi"),
+		claimOfSize("p1-postgres-2", "p1-postgres", "5Gi"),
+	)
+	clientset := client.clientset.(*fake.Clientset)
+	clientset.PrependReactor("patch", "persistentvolumeclaims", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.PatchAction).GetName() == "p1-postgres-1" {
+			return true, nil, apierrors.NewNotFound(corev1.Resource("persistentvolumeclaims"), "p1-postgres-1")
+		}
+		return false, nil, nil
+	})
+	if err := client.GrowClusterVolumes(context.Background(), "ns", "p1-postgres", "8Gi"); err != nil {
+		t.Fatalf("GrowClusterVolumes: %v", err)
+	}
+	if got := claimRequest(t, client, "p1-postgres-2"); got != "8Gi" {
+		t.Errorf("the other claim asks for %s, want 8Gi", got)
+	}
+}
+
+func TestGrowClusterVolumesStopsAtTheFirstPatchError(t *testing.T) {
+	client := newFakeClient(
+		claimOfSize("p1-postgres-1", "p1-postgres", "5Gi"),
+		claimOfSize("p1-postgres-2", "p1-postgres", "5Gi"),
+	)
+	clientset := client.clientset.(*fake.Clientset)
+	boom := errors.New("forbidden")
+	clientset.PrependReactor("patch", "persistentvolumeclaims", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, boom
+	})
+	if err := client.GrowClusterVolumes(context.Background(), "ns", "p1-postgres", "8Gi"); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the patch error", err)
 	}
 }
