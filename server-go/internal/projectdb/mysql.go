@@ -3,6 +3,7 @@ package projectdb
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"math"
@@ -60,7 +61,7 @@ func (o *Opener) openMySQLAs(_ context.Context, projectID, key, role string, scr
 		if err != nil {
 			return nil, err
 		}
-		connector, err := mysql.NewConnector(config)
+		connector, err := o.refreshingMySQL(config, projectID, role)
 		if err != nil {
 			return nil, fmt.Errorf("open database for %s: %w", projectID, err)
 		}
@@ -68,6 +69,32 @@ func (o *Opener) openMySQLAs(_ context.Context, projectID, key, role string, scr
 		o.connectors[db] = connector
 		return db, nil
 	})
+}
+
+// refreshingMySQL rereads the role's password from the vault when a login is
+// refused: another replica may have rotated it since this pool was opened.
+func (o *Opener) refreshingMySQL(config *mysql.Config, projectID, role string) (driver.Connector, error) {
+	build := func(password string) (driver.Connector, error) {
+		next := config.Clone()
+		next.Passwd = password
+		return mysql.NewConnector(next)
+	}
+	inner, err := build(config.Passwd)
+	if err != nil {
+		return nil, err
+	}
+	reread := func(ctx context.Context) (string, error) {
+		creds, err := vaultGetWithin(ctx, o.vault, credentialsPath(projectID, role))
+		if err != nil {
+			return "", fmt.Errorf(readCredentialsFailed, role, projectID, err)
+		}
+		if creds["password"] == "" {
+			return "", fmt.Errorf("the %s record of %s carries no password", role, projectID)
+		}
+		return creds["password"], nil
+	}
+	label := fmt.Sprintf("project %s role %s", projectID, role)
+	return &reauthConnector{build: build, reread: reread, label: label, inner: inner, dsn: config.Passwd}, nil
 }
 
 // KillMySQLQuery stops a statement running on one of this opener's MySQL
