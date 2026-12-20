@@ -21,8 +21,12 @@ import (
 
 func documentRealtimeRouter(t *testing.T, walLevel string, inst *domain.DatabaseInstance) *chi.Mux {
 	t.Helper()
+	return documentRealtimeRouterOn(t, walLevel, inst, k8s.NewMockClient())
+}
+
+func documentRealtimeRouterOn(t *testing.T, walLevel string, inst *domain.DatabaseInstance, mock *k8s.MockClient) *chi.Mux {
+	t.Helper()
 	store, _ := storage.NewFileSystemStore(t.TempDir())
-	mock := k8s.NewMockClient()
 	mock.ExecAnswer = func(cmd []string) (string, error) {
 		if strings.Contains(strings.Join(cmd, " "), "SHOW wal_level") {
 			return walLevel + "\n", nil
@@ -104,5 +108,16 @@ func TestDocumentDBRealtimeHidesAnInternalFailure(t *testing.T) {
 	}
 	if got := documentDBRealtimeStatus(errors.New("psql: connection refused")); got != http.StatusInternalServerError {
 		t.Fatalf("status %d", got)
+	}
+}
+
+// A full cluster answers the set-up as it answers a new database: 400 and the short reason.
+func TestDocumentDBRealtimeOnAFullClusterAnswersTheReason(t *testing.T) {
+	mock := k8s.NewMockClient()
+	mock.Capacity = fullCluster()
+	mock.Capacity.RequestedCPUMilli = mock.Capacity.AllocatableCPUMilli
+	w := postDocumentRealtime(documentRealtimeRouterOn(t, "logical", realtimeDocumentProject("rt-7"), mock), "rt-7", "")
+	if w.Code != http.StatusBadRequest || strings.TrimSpace(w.Body.String()) != capacityAnswer {
+		t.Fatalf("answered %d %s, want 400 %s", w.Code, w.Body.String(), capacityAnswer)
 	}
 }
