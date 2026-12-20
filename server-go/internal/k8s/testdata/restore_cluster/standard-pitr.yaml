@@ -71,6 +71,8 @@ spec:
   primaryUpdateMethod: switchover
   primaryUpdateStrategy: unsupervised
   probes:
+    liveness:
+      terminationGracePeriodSeconds: 5
     readiness:
       failureThreshold: 5
       periodSeconds: 1

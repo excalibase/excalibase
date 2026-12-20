@@ -81,3 +81,22 @@ func TestPostgreSQLResume_LeavesARunningClusterSpecAlone(t *testing.T) {
 		t.Error("resume of an awake cluster added probes, which would roll its pods")
 	}
 }
+
+// The same write gives it the liveness kill's grace period, so a hung manager
+// does not keep a woken database one copy short for the operator's 1800 s.
+func TestPostgreSQLResume_GivesAClusterMadeBeforeTheLivenessGrace(t *testing.T) {
+	mock := k8s.NewMockClient()
+	cluster := newHibernationTestCluster(1)
+	cluster.SetAnnotations(map[string]string{hibernationAnnotation: hibernationOn})
+	mock.CRDs[pauseTestClusterKey] = cluster
+	prov := NewPostgreSQLProvisioner(&readyAfterClient{MockClient: mock, readyAfter: 1}, "")
+	prov.resumeTimeout, prov.resumePoll = time.Second, time.Millisecond
+
+	if err := prov.Resume(context.Background(), pauseTestNS, pauseTestProject); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	grace, found, _ := unstructured.NestedInt64(storedCluster(t, mock).Object, "spec", "probes", "liveness", "terminationGracePeriodSeconds")
+	if !found || grace != 5 {
+		t.Errorf("liveness grace after resume = %d (found %v), want 5", grace, found)
+	}
+}
