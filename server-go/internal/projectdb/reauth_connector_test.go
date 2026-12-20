@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/lib/pq"
 )
 
@@ -265,5 +266,15 @@ func waitUntil(t *testing.T, condition func() bool) {
 			t.Fatal("condition never held")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// MySQL reports a refused login as error 1045; any other server error is not one.
+func TestIsAuthFailure_MySQL(t *testing.T) {
+	if !isAuthFailure(&mysql.MySQLError{Number: 1045, Message: "Access denied"}) {
+		t.Error("access denied is a refused login")
+	}
+	if isAuthFailure(&mysql.MySQLError{Number: 1040, Message: "Too many connections"}) {
+		t.Error("a busy server did not refuse the login")
 	}
 }

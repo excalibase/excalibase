@@ -7,6 +7,7 @@ import (
 	"log"
 	"sync"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/lib/pq"
 )
 
@@ -15,6 +16,8 @@ import (
 // replica rotates a project's credential in the shared vault, so this
 // replica's pool can hold the old one until it is next opened; without the
 // retry every statement on it fails until then.
+// The string build and reread deal in is whatever identifies the credential: a
+// Postgres connection string, a MySQL password.
 type reauthConnector struct {
 	build  func(dsn string) (driver.Connector, error)
 	reread func(ctx context.Context) (string, error)
@@ -118,8 +121,16 @@ func (c *reauthConnector) Driver() driver.Driver {
 	return c.inner.Driver()
 }
 
-// isAuthFailure is a login the server refused: class 28, invalid authorization.
+// mysqlAccessDenied is MySQL's ER_ACCESS_DENIED_ERROR.
+const mysqlAccessDenied = 1045
+
+// isAuthFailure is a login the server refused: Postgres class 28, invalid
+// authorization, or MySQL's access denied.
 func isAuthFailure(err error) bool {
 	var pgErr *pq.Error
-	return errors.As(err, &pgErr) && pgErr.Code.Class() == "28"
+	if errors.As(err, &pgErr) {
+		return pgErr.Code.Class() == "28"
+	}
+	var myErr *mysql.MySQLError
+	return errors.As(err, &myErr) && myErr.Number == mysqlAccessDenied
 }

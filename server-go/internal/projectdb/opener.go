@@ -316,7 +316,7 @@ func (o *Opener) cached(projectID, key, role string, open func(creds map[string]
 	}
 	creds, err := o.vault.Get(credentialsPath(projectID, role))
 	if err != nil {
-		return nil, fmt.Errorf("read %s credentials for %s: %w", role, projectID, err)
+		return nil, fmt.Errorf(readCredentialsFailed, role, projectID, err)
 	}
 	db, err := open(creds)
 	if err != nil {
@@ -340,7 +340,7 @@ func (o *Opener) openPostgresFor(inst *domain.DatabaseInstance, projectID, role 
 	reread := func(ctx context.Context) (string, error) {
 		creds, err := vaultGetWithin(ctx, o.vault, credentialsPath(projectID, role))
 		if err != nil {
-			return "", fmt.Errorf("read %s credentials for %s: %w", role, projectID, err)
+			return "", fmt.Errorf(readCredentialsFailed, role, projectID, err)
 		}
 		return dsnFrom(creds)
 	}
@@ -377,6 +377,9 @@ func vaultGetWithin(ctx context.Context, v vaultclient.VaultClient, path string)
 		return nil, ctx.Err()
 	}
 }
+
+// readCredentialsFailed wraps a vault read of a role's record.
+const readCredentialsFailed = "read %s credentials for %s: %w"
 
 func credentialsPath(projectID, role string) string {
 	return fmt.Sprintf("projects/%s/credentials/%s", projectID, role)
