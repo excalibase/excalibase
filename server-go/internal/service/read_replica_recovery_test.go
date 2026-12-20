@@ -179,15 +179,16 @@ func TestARecoveryWhoseRemovalFailsLeavesTheReplicaForTheNextPass(t *testing.T) 
 	if settled := pod.RecoverInterruptedReplicas(context.Background()); len(settled) != 0 {
 		t.Fatalf("settled %v with its namespace still there", settled)
 	}
-	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StatusProvisioning) {
-		t.Fatalf("a removal that did not finish was recorded as %s", row.Status)
+	// The row is fenced FAILED before anything is removed, and says the removal is not done.
+	if row := f.row(t, replica.ProjectID); !removalPending(row) {
+		t.Fatalf("a removal that did not finish is %s / %q", row.Status, row.RollbackLog)
 	}
 	f.kube.DeleteNamespaceError = nil
 	if settled := pod.RecoverInterruptedReplicas(context.Background()); len(settled) != 1 {
 		t.Fatalf("the next pass settled %v", settled)
 	}
-	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StageFailed) {
-		t.Fatalf("row %s", row.Status)
+	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StageFailed) || removalPending(row) {
+		t.Fatalf("row %s, removal pending %v", row.Status, removalPending(row))
 	}
 }
 
@@ -204,7 +205,7 @@ func TestARecoveryWhoseSourceLoginCannotBeTakenOffLeavesTheReplicaForTheNextPass
 	if len(f.kube.ReplicaAccess) != 1 {
 		t.Fatal("the test did not leave a login on the source")
 	}
-	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StatusProvisioning) {
+	if row := f.row(t, replica.ProjectID); !removalPending(row) {
 		t.Fatalf("row %s", row.Status)
 	}
 }
@@ -473,5 +474,74 @@ func TestARecoveryThatCannotReadTheRowSettlesNothing(t *testing.T) {
 	pod.store = flakyReplicaStore{InstanceStore: f.svc.store, hideRows: true}
 	if settled := pod.RecoverInterruptedReplicas(context.Background()); len(settled) != 0 {
 		t.Fatalf("settled %v", settled)
+	}
+}
+
+// A build and a project create hold an advisory lock on one database connection. A failover of the platform
+// database drops it while the build lives. The recovery then settles the replica; the build that is in fact
+// alive must not be able to make the row ACTIVE after its namespace was removed.
+
+func TestABuildWhoseLockWasLostCannotMakeTheReplicaActiveAfterItWasSettled(t *testing.T) {
+	f := newReplicaRecoveryFixture(t)
+	replica := f.accept(t)
+	f.madeByTheBuild(t, replica)
+	f.claims.die(replicaBuildKey(replica.ProjectID)) // the lock went with the connection; the build lives on
+	f.pod().RecoverInterruptedReplicas(context.Background())
+
+	builder := f.svc.replicaBuilder.(*kubeReplicaBuilder)
+	err := builder.activate(context.Background(), replica, f.row(t, replicaSrcID))
+	if !errors.Is(err, errReplicaBuildEnded) {
+		t.Fatalf("the live build was not stopped: %v", err)
+	}
+	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StageFailed) {
+		t.Fatalf("row %s: a replica with no namespace is %s", row.Status, row.Status)
+	}
+	// And its own wait stops at the next row write.
+	if err := builder.touch(replica.ProjectID); !errors.Is(err, errReplicaBuildEnded) {
+		t.Fatalf("touch %v", err)
+	}
+}
+
+func TestAnUnsettledBuildStillActivatesWhenItsLockHolds(t *testing.T) {
+	f := newReplicaRecoveryFixture(t)
+	replica := f.accept(t)
+	f.madeByTheBuild(t, replica)
+	builder := f.svc.replicaBuilder.(*kubeReplicaBuilder)
+	if err := builder.activate(context.Background(), replica, f.row(t, replicaSrcID)); err != nil {
+		t.Fatalf("the control build did not activate: %v", err)
+	}
+	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StatusActive) {
+		t.Fatalf("row %s", row.Status)
+	}
+}
+
+// activatesFirst is a store where the build writes ACTIVE between the recovery's read and its fence.
+type activatesFirst struct{ storage.InstanceStore }
+
+func (s activatesFirst) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
+	if expected == string(domain.StatusProvisioning) && inst.Status == string(domain.StageFailed) {
+		row, _ := s.InstanceStore.FindByProjectID(inst.ProjectID)
+		active := row.Clone()
+		active.Status, active.CurrentStage = string(domain.StatusActive), domain.StageCompleted
+		_ = s.InstanceStore.Update(active)
+	}
+	return s.InstanceStore.UpdateIfStatus(inst, expected)
+}
+
+func TestARecoveryThatLosesTheRaceToTheBuildsActivationRemovesNothing(t *testing.T) {
+	f := newReplicaRecoveryFixture(t)
+	replica := f.accept(t)
+	f.madeByTheBuild(t, replica)
+	f.claims.die(replicaBuildKey(replica.ProjectID))
+	pod := f.pod()
+	pod.store = activatesFirst{f.svc.store}
+	if settled := pod.RecoverInterruptedReplicas(context.Background()); len(settled) != 0 {
+		t.Fatalf("settled %v", settled)
+	}
+	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StatusActive) {
+		t.Fatalf("row %s", row.Status)
+	}
+	if !f.kube.Namespaces[replica.Namespace] || len(f.kube.ReplicaAccess) != 1 {
+		t.Fatal("what an active replica runs on was removed")
 	}
 }

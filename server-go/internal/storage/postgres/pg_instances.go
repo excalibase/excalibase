@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -395,6 +396,16 @@ func explainRefusedUpdate(q execQuerier, projectID, expectedStatus string) error
 // BeginDeletion claims the project for teardown in one conditional write. See
 // storage.InstanceStore.
 func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, error) {
+	return s.beginDeletion(projectID, deleteBackups, nil)
+}
+
+// BeginDeletionIfStatus is BeginDeletion that claims the row only while its status, read under the row lock, is
+// one of allowed; any other status is ErrProjectStatusChanged and nothing is written.
+func (s *Store) BeginDeletionIfStatus(projectID string, deleteBackups *bool, allowed ...string) (bool, error) {
+	return s.beginDeletion(projectID, deleteBackups, allowed)
+}
+
+func (s *Store) beginDeletion(projectID string, deleteBackups *bool, allowed []string) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("begin deletion claim: %w", err)
@@ -415,6 +426,9 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 	}
 	if err != nil {
 		return false, fmt.Errorf("lock project row: %w", err)
+	}
+	if len(allowed) > 0 && !slices.Contains(allowed, status) {
+		return false, fmt.Errorf("%w: %s is %s", storage.ErrProjectStatusChanged, projectID, status)
 	}
 	if err := storage.CheckNotBuilding(projectID, status, replica, lastMoved, time.Now()); err != nil {
 		return false, err

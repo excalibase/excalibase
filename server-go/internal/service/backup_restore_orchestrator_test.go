@@ -20,6 +20,9 @@ type fakeRestoreJobStore struct {
 	jobs map[string]domain.RestoreJob
 	// clock lets a test age a heartbeat without sleeping.
 	clock func() time.Time
+	// findErr and settleErr make the look and the settling of an abandoned job fail; fences counts the fences taken.
+	findErr, settleErr error
+	fences             int
 	// beats, when set, is signalled on every heartbeat so a test can wait
 	// for one rather than sleeping.
 	beats chan struct{}
@@ -50,7 +53,7 @@ func (f *fakeRestoreJobStore) UpdateRunningRestoreJob(_ context.Context, j *doma
 	}
 	j.Owner = owner
 	j.CreatedAt = stored.CreatedAt
-	j.HeartbeatAt = f.now().UTC().Format(time.RFC3339)
+	j.HeartbeatAt = f.now().UTC().Format(time.RFC3339Nano)
 	j.UpdatedAt = j.HeartbeatAt
 	f.jobs[j.ID] = *j
 	return true, nil
@@ -67,7 +70,7 @@ func (f *fakeRestoreJobStore) HeartbeatRestoreJob(_ context.Context, id, owner s
 	if !ok || stored.Status != domain.RestoreStatusRunning || stored.Owner != owner {
 		return false, nil
 	}
-	stored.HeartbeatAt = f.now().UTC().Format(time.RFC3339)
+	stored.HeartbeatAt = f.now().UTC().Format(time.RFC3339Nano)
 	f.jobs[id] = stored
 	if f.beats != nil {
 		select {
@@ -107,7 +110,7 @@ func (f *fakeRestoreJobStore) status(id string) string {
 func (f *fakeRestoreJobStore) UpsertRestoreJob(_ context.Context, j *domain.RestoreJob) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	j.UpdatedAt = f.now().UTC().Format(time.RFC3339)
+	j.UpdatedAt = f.now().UTC().Format(time.RFC3339Nano)
 	j.HeartbeatAt = j.UpdatedAt
 	if existing, ok := f.jobs[j.ID]; !ok {
 		j.CreatedAt = j.UpdatedAt
@@ -396,8 +399,11 @@ func TestOrchestrator_RefusesAnUnallocatedTargetID(t *testing.T) {
 	}
 }
 
-// FindAbandonedRestoreJobs and FailAbandonedRestoreJob make the fake a storage.AbandonedRestoreJobs.
+// The next three make the fake a storage.AbandonedRestoreJobs.
 func (f *fakeRestoreJobStore) FindAbandonedRestoreJobs(_ context.Context, owner string, staleAfter time.Duration) ([]domain.RestoreJob, error) {
+	if f.findErr != nil {
+		return nil, f.findErr
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	cutoff := f.now().Add(-staleAfter)
@@ -406,7 +412,7 @@ func (f *fakeRestoreJobStore) FindAbandonedRestoreJobs(_ context.Context, owner 
 		if j.Status != domain.RestoreStatusRunning || j.Owner == owner {
 			continue
 		}
-		if beat, err := time.Parse(time.RFC3339, j.HeartbeatAt); err == nil && beat.After(cutoff) {
+		if beat, err := time.Parse(time.RFC3339Nano, j.HeartbeatAt); err == nil && beat.After(cutoff) {
 			continue
 		}
 		found = append(found, j)
@@ -414,17 +420,41 @@ func (f *fakeRestoreJobStore) FindAbandonedRestoreJobs(_ context.Context, owner 
 	return found, nil
 }
 
-func (f *fakeRestoreJobStore) FailAbandonedRestoreJob(_ context.Context, id, owner string, staleAfter time.Duration, reason string) (bool, error) {
+func (f *fakeRestoreJobStore) FenceRestoreJob(_ context.Context, id, owner, heartbeat, fencedBy string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	j, ok := f.jobs[id]
-	if !ok || j.Status != domain.RestoreStatusRunning || j.Owner == owner {
+	if !ok || j.Status != domain.RestoreStatusRunning || j.Owner != owner || j.HeartbeatAt != heartbeat {
 		return false, nil
 	}
-	if beat, err := time.Parse(time.RFC3339, j.HeartbeatAt); err == nil && beat.After(f.now().Add(-staleAfter)) {
+	j.Owner, j.HeartbeatAt = fencedBy, f.now().UTC().Format(time.RFC3339Nano)
+	f.jobs[id] = j
+	f.fences++
+	return true, nil
+}
+
+func (f *fakeRestoreJobStore) SettleFencedRestoreJob(_ context.Context, id, fencedBy, status, reason string) (bool, error) {
+	if f.settleErr != nil {
+		return false, f.settleErr
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j, ok := f.jobs[id]
+	if !ok || j.Status != domain.RestoreStatusRunning || j.Owner != fencedBy {
 		return false, nil
 	}
-	j.Status, j.FailureReason = domain.RestoreStatusFailed, reason
+	j.Status, j.FailureReason = status, reason
 	f.jobs[id] = j
 	return true, nil
+}
+
+// beat is the owner's heartbeat, as the store takes it.
+func (f *fakeRestoreJobStore) beatAs(owner, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j := f.jobs[id]
+	if j.Owner == owner && j.Status == domain.RestoreStatusRunning {
+		j.HeartbeatAt = f.now().UTC().Format(time.RFC3339Nano)
+		f.jobs[id] = j
+	}
 }

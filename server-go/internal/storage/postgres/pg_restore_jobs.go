@@ -183,16 +183,30 @@ func (r *RestoreJobsStore) FindAbandonedRestoreJobs(ctx context.Context, owner s
 		owner, staleInterval(staleAfter))
 }
 
-// FailAbandonedRestoreJob fails one job under the same condition as FailAbandonedRestoreJobs, so a job whose
-// owner beat again between the look and the write is left running.
-func (r *RestoreJobsStore) FailAbandonedRestoreJob(ctx context.Context, id, owner string, staleAfter time.Duration, reason string) (bool, error) {
+// FenceRestoreJob takes a job from its owner. See storage.AbandonedRestoreJobs. The heartbeat is compared as
+// the exact value the look read, so an owner that beat in between keeps its job.
+func (r *RestoreJobsStore) FenceRestoreJob(ctx context.Context, id, owner, heartbeat, fencedBy string) (bool, error) {
 	res, err := r.s.db.ExecContext(ctx, `
 		UPDATE restore_jobs
-		SET status = 'FAILED', failure_reason = $1, updated_at = NOW()
-		WHERE id = $2 AND status = 'RUNNING' AND owner <> $3 AND heartbeat_at < NOW() - $4::interval`,
-		reason, id, owner, staleInterval(staleAfter))
+		SET owner = $4, heartbeat_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND status = 'RUNNING' AND owner = $2 AND heartbeat_at = $3::timestamptz`,
+		id, owner, heartbeat, fencedBy)
 	if err != nil {
-		return false, fmt.Errorf("fail abandoned restore job: %w", err)
+		return false, fmt.Errorf("fence restore job: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// SettleFencedRestoreJob ends a job the caller fenced. See storage.AbandonedRestoreJobs.
+func (r *RestoreJobsStore) SettleFencedRestoreJob(ctx context.Context, id, fencedBy, status, reason string) (bool, error) {
+	res, err := r.s.db.ExecContext(ctx, `
+		UPDATE restore_jobs
+		SET status = $3, failure_reason = $4, updated_at = NOW()
+		WHERE id = $1 AND status = 'RUNNING' AND owner = $2`,
+		id, fencedBy, status, reason)
+	if err != nil {
+		return false, fmt.Errorf("settle fenced restore job: %w", err)
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
@@ -270,7 +284,7 @@ func scanPgRestoreJob(s scannable) (*domain.RestoreJob, error) {
 	if owner.Valid {
 		j.Owner = owner.String
 	}
-	j.HeartbeatAt = heartbeat.UTC().Format(time.RFC3339)
+	j.HeartbeatAt = heartbeat.UTC().Format(time.RFC3339Nano)
 	j.CreatedAt = created.UTC().Format(time.RFC3339)
 	j.UpdatedAt = updated.UTC().Format(time.RFC3339)
 	return &j, nil

@@ -496,15 +496,20 @@ type RestoreJobStore interface {
 	FailAbandonedRestoreJobs(ctx context.Context, owner string, staleAfter time.Duration, reason string) ([]domain.RestoreJob, error)
 }
 
-// AbandonedRestoreJobs is a job store that can look at the jobs a dead process left before failing them, so
-// what they made is removed first and a removal that did not finish is tried again by the next pass (EXC-1036).
-// A store without it fails them as FailAbandonedRestoreJobs does.
+// AbandonedRestoreJobs is a job store that lets a sweep look at the jobs a silent process left, take one away
+// from its owner, and finish it only after what it made is removed (EXC-1036). A store without it fails them
+// as FailAbandonedRestoreJobs does.
 type AbandonedRestoreJobs interface {
-	// FindAbandonedRestoreJobs lists the RUNNING jobs not owned by owner whose heartbeat is older than staleAfter.
+	// FindAbandonedRestoreJobs lists the RUNNING jobs not owned by owner whose heartbeat is older than
+	// staleAfter, with the owner and the exact heartbeat stamp each was seen with.
 	FindAbandonedRestoreJobs(ctx context.Context, owner string, staleAfter time.Duration) ([]domain.RestoreJob, error)
-	// FailAbandonedRestoreJob fails one such job, and reports whether it did: false means the job moved on (its
-	// owner beat again, or it ended) and nothing was written.
-	FailAbandonedRestoreJob(ctx context.Context, id, owner string, staleAfter time.Duration, reason string) (bool, error)
+	// FenceRestoreJob takes the job away from its owner in one conditional write: it lands only while the job
+	// is RUNNING, owned by owner and its heartbeat is still the stamp that was seen. The owner's next beat or
+	// write is then refused. The job stays RUNNING, owned by fencedBy, so it does not read as finished.
+	FenceRestoreJob(ctx context.Context, id, owner, heartbeat, fencedBy string) (bool, error)
+	// SettleFencedRestoreJob ends a job the caller fenced, as status (COMPLETED or FAILED) with reason. It
+	// lands only while the job is still RUNNING and owned by fencedBy.
+	SettleFencedRestoreJob(ctx context.Context, id, fencedBy, status, reason string) (bool, error)
 }
 
 // UserStore persists users for auth.

@@ -17,4 +17,7 @@ type DeprovisionOptions struct {
 	// dueAt, set only by the deletion sweep, makes the teardown proceed only
 	// if the row it re-reads under the lease is still due at that time.
 	dueAt *time.Time
+	// onlyStatuses, set only by the settling of an abandoned restore, makes the claim itself conditional: the
+	// row moves to DELETING in the same write that checks its status is still one of these.
+	onlyStatuses []string
 }

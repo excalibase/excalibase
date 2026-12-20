@@ -54,6 +54,9 @@ type RestoreOrchestrator struct {
 
 	// settler removes what an abandoned restore into a new project made (EXC-1036); nil keeps the older sweep.
 	settler RestoreTargetSettler
+	// looks are the first sightings of silent heartbeats (see sweepSettling); memory only.
+	looksMu sync.Mutex
+	looks   map[string]restoreLook
 
 	mu    sync.Mutex
 	steps []RestoreStep
@@ -285,40 +288,89 @@ func (o *RestoreOrchestrator) SweepAbandoned(ctx context.Context) error {
 // the job. Without one, or on a store that cannot look before it fails, the sweep fails the job and marks the target.
 func (o *RestoreOrchestrator) SetTargetSettler(s RestoreTargetSettler) { o.settler = s }
 
-// sweepSettling looks at the jobs a dead process left, removes what each restore into a new project made, and
-// only then fails the job: a removal that did not finish leaves the job for the next pass.
+// restoreLook is the first time a silent heartbeat was seen: the same owner, the same stamp.
+type restoreLook struct {
+	owner, stamp string
+	first        time.Time
+}
+
+// sweepSettling looks at the jobs whose heartbeat is old. An old heartbeat alone is not death: after an outage
+// of the platform database every live job has one until its owner beats again. A job is taken for dead only
+// when a later look, at least two beat intervals after the first, finds the same stamp, and every look in
+// between was answered by the database. The first look is kept in memory only; a restart starts over.
 func (o *RestoreOrchestrator) sweepSettling(ctx context.Context, finder storage.AbandonedRestoreJobs) error {
 	jobs, err := finder.FindAbandonedRestoreJobs(ctx, o.instance, o.stale)
+	o.looksMu.Lock()
 	if err != nil {
+		// A look that was not answered says nothing, and neither does the silence around it.
+		o.looks = nil
+		o.looksMu.Unlock()
 		return fmt.Errorf("find abandoned restore jobs: %w", err)
 	}
-	for _, job := range jobs {
+	dead := o.confirmedSilent(jobs)
+	o.looksMu.Unlock()
+	for _, job := range dead {
 		o.settleAbandoned(ctx, finder, job)
 	}
 	return nil
 }
 
+// confirmedSilent records this look and returns the jobs whose silence it confirms. looksMu is held.
+func (o *RestoreOrchestrator) confirmedSilent(jobs []domain.RestoreJob) []domain.RestoreJob {
+	now := o.now()
+	seen := make(map[string]restoreLook, len(jobs))
+	var dead []domain.RestoreJob
+	for _, job := range jobs {
+		prev, known := o.looks[job.ID]
+		if !known || prev.owner != job.Owner || prev.stamp != job.HeartbeatAt {
+			seen[job.ID] = restoreLook{owner: job.Owner, stamp: job.HeartbeatAt, first: now}
+			continue
+		}
+		seen[job.ID] = prev
+		if now.Sub(prev.first) >= 2*o.heartbeat {
+			dead = append(dead, job)
+		}
+	}
+	o.looks = seen
+	return dead
+}
+
+// fencedBy is the owner a job is given while a sweep removes what it made.
+func (o *RestoreOrchestrator) fencedBy() string { return "settling-" + o.instance }
+
+// settleAbandoned takes a silent job from its owner (a write that lands only while its heartbeat is still the
+// stamp seen), removes what a restore into a new project made, and only then ends the job. The job stays
+// RUNNING while that is done, so a removal that fails is found again by the next pass, here or on another pod.
 func (o *RestoreOrchestrator) settleAbandoned(ctx context.Context, finder storage.AbandonedRestoreJobs, job domain.RestoreJob) {
-	reason := abandonedRestoreReason
+	fenced, err := finder.FenceRestoreJob(ctx, job.ID, job.Owner, job.HeartbeatAt, o.fencedBy())
+	switch {
+	case err != nil:
+		o.logger.Printf("restore %s: take the silent job from %s: %v", job.ID, job.Owner, err)
+		return
+	case !fenced:
+		o.logger.Printf("restore %s: its owner beat again; left running", job.ID)
+		return
+	}
+	status, reason := domain.RestoreStatusFailed, abandonedRestoreReason
 	if job.Mode != domain.RestoreModeInPlace {
 		served, err := o.settler.SettleAbandonedRestore(ctx, job)
 		if err != nil {
-			o.logger.Printf("restore %s: settle the abandoned target %s (tried again next pass): %v", job.ID, job.NewProjectID, err)
+			o.logger.Printf("restore %s: settle the abandoned target %s (tried again by the next pass): %v", job.ID, job.NewProjectID, err)
 			return
 		}
-		reason = abandonedNewProjectReason
+		status, reason = domain.RestoreStatusFailed, abandonedNewProjectReason
 		if served {
-			reason = abandonedServingReason
+			status, reason = domain.RestoreStatusCompleted, ""
 		}
 	}
-	failed, err := finder.FailAbandonedRestoreJob(ctx, job.ID, o.instance, o.stale, reason)
+	ended, err := finder.SettleFencedRestoreJob(ctx, job.ID, o.fencedBy(), status, reason)
 	switch {
 	case err != nil:
-		o.logger.Printf("restore %s: fail the abandoned job: %v", job.ID, err)
-	case !failed:
-		o.logger.Printf("restore %s: the job moved on while it was being settled", job.ID)
+		o.logger.Printf("restore %s: end the settled job (tried again by the next pass): %v", job.ID, err)
+	case !ended:
+		o.logger.Printf("restore %s: another pod took the settling over", job.ID)
 	default:
-		o.logger.Printf("restore %s: owner stopped responding for %s; marked FAILED", job.ID, o.stale)
+		o.logger.Printf("restore %s: owner stopped responding for %s; ended %s", job.ID, o.stale, status)
 		if job.Mode == domain.RestoreModeInPlace {
 			o.markTargetInterrupted(job)
 		}
@@ -423,15 +475,18 @@ const panicFailureReason = "the restore stopped on an unexpected internal error;
 // the lie — the job is recorded FAILED, and the target project stays
 // RESTORING, which means it is not served and can be deleted.
 func (o *RestoreOrchestrator) drive(ctx context.Context, j *domain.RestoreJob) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancelCause := context.WithCancelCause(ctx)
+	defer cancelCause(nil)
+	// Losing the job is said in the cause, so a step that stops for it knows the sweep, not this process, now
+	// removes what the restore made.
+	cancel := func() { cancelCause(ErrRestoreJobTaken) }
 	defer func() {
 		r := recover()
 		if r == nil {
 			return
 		}
 		o.logger.Printf("restore %s: step %q panicked: %v\n%s", j.ID, j.CurrentStep, r, debug.Stack())
-		cancel()
+		cancelCause(nil)
 		j.Status = domain.RestoreStatusFailed
 		j.FailureReason = panicFailureReason
 		o.write(ctx, j, "record panic")
@@ -457,6 +512,11 @@ func (o *RestoreOrchestrator) run(ctx context.Context, cancel context.CancelFunc
 	stopBeating := o.beat(ctx, j.ID, cancel)
 	defer stopBeating()
 
+	held := func(ctx context.Context) bool {
+		ok, err := o.jobs.HeartbeatRestoreJob(ctx, j.ID, o.instance)
+		return err != nil || ok // a store that cannot be reached is not a loss
+	}
+	ctx = context.WithValue(ctx, restoreHeldKey{}, held)
 	progressCtx := context.WithValue(ctx, restoreProgressKey{}, func(phase string) {
 		j.CurrentStep = phase
 		if o.write(ctx, j, "record phase "+phase) == writeLost {
@@ -544,6 +604,27 @@ func (o *RestoreOrchestrator) beat(ctx context.Context, id string, lost context.
 		}
 	}()
 	return stop
+}
+
+// ErrRestoreJobTaken stops a restore whose job was taken from it: a sweep judged its process silent and now
+// removes what it made. The restore writes nothing more and removes nothing itself.
+var ErrRestoreJobTaken = errors.New("the restore's job was taken over by a sweep")
+
+// restoreHeldKey carries the check that the running job is still this process's.
+type restoreHeldKey struct{}
+
+// ConfirmRestoreHeld is asked right before a restore does what cannot be undone, making its project ACTIVE.
+// It writes through the job (a conditional write that only its owner's lands), so a restore whose job was
+// taken is told here, whatever its last beat was. Outside a restore job it is nil.
+func ConfirmRestoreHeld(ctx context.Context) error {
+	if cause := context.Cause(ctx); errors.Is(cause, ErrRestoreJobTaken) {
+		return ErrRestoreJobTaken
+	}
+	held, ok := ctx.Value(restoreHeldKey{}).(func(context.Context) bool)
+	if !ok || held(ctx) {
+		return nil
+	}
+	return ErrRestoreJobTaken
 }
 
 // restoreProgressKey carries the running job's phase reporter.

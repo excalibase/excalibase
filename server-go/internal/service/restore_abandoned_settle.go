@@ -23,9 +23,9 @@ import (
 const (
 	// abandonedNewProjectReason is what a caller reads on a restore into a new project that was settled.
 	abandonedNewProjectReason = "the process running this restore stopped, so what it had made was removed and nothing was changed on the source; start the restore again from the same backup"
-	// abandonedServingReason is the same stop after the copy was complete and checked.
-	abandonedServingReason = "the process running this restore stopped after the new project was complete; the project is running, and there is nothing to start again"
 )
+
+const readTargetFormat = "read the restore's target: %w"
 
 // RestoreTargetSettler removes what an abandoned restore into a new project made. It reports served when the
 // target turned out to be complete and running, which is then left as it is.
@@ -41,12 +41,12 @@ func (s *ProvisioningService) SettleAbandonedRestore(ctx context.Context, job do
 	}
 	row, err := s.store.FindByProjectID(job.NewProjectID)
 	if err != nil {
-		return false, fmt.Errorf("read the restore's target: %w", err)
+		return false, fmt.Errorf(readTargetFormat, err)
 	}
 	if row != nil {
 		return s.settleTargetRow(ctx, job, row)
 	}
-	return false, s.removeUnfiledRestore(ctx, job)
+	return s.removeUnfiledRestore(ctx, job)
 }
 
 // settleTargetRow handles a target whose row exists. Only a copy this job was making is removed; a project
@@ -59,24 +59,47 @@ func (s *ProvisioningService) settleTargetRow(ctx context.Context, job domain.Re
 	case string(domain.StatusActive):
 		return true, nil
 	case string(domain.StatusRestoring), string(domain.StageFailed):
-		return false, s.Deprovision(ctx, row.ProjectID)
+		// The claim is conditional on the status, under the project's own lease: a copy the owner made ACTIVE
+		// in the meantime is never claimed.
+		err := s.DeprovisionWithOptions(ctx, row.ProjectID, DeprovisionOptions{
+			onlyStatuses: []string{string(domain.StatusRestoring), string(domain.StageFailed)}})
+		if errors.Is(err, storage.ErrProjectStatusChanged) {
+			return s.targetServes(row.ProjectID)
+		}
+		return false, err
 	default:
 		// A delete or a pause owns it now.
 		return false, nil
 	}
 }
 
+// targetServes reports whether the target, read again, is a complete running project.
+func (s *ProvisioningService) targetServes(projectID string) (bool, error) {
+	row, err := s.store.FindByProjectID(projectID)
+	if err != nil {
+		return false, fmt.Errorf(readTargetFormat, err)
+	}
+	return row != nil && row.Status == string(domain.StatusActive), nil
+}
+
 // removeUnfiledRestore removes what a restore made before it filed the copy's row: on a cluster, its namespace
 // (which holds the cluster and the object-store secret); on a single host, its containers and port.
-func (s *ProvisioningService) removeUnfiledRestore(ctx context.Context, job domain.RestoreJob) error {
+func (s *ProvisioningService) removeUnfiledRestore(ctx context.Context, job domain.RestoreJob) (bool, error) {
 	source, err := s.store.FindByProjectID(job.SourceProjectID)
 	if err != nil {
-		return fmt.Errorf("read the restore's source: %w", err)
+		return false, fmt.Errorf("read the restore's source: %w", err)
 	}
 	if source == nil {
 		// Nothing says which organisation or host the copy was made on.
 		log.Printf("restore %s: the source is gone; what the copy %s made before its row cannot be named", job.ID, job.NewProjectID)
-		return nil
+		return false, nil
+	}
+	// The job is fenced, so the owner files nothing more it can finish; but it may have filed the row since the
+	// caller looked. Read again right before removing anything: a row means the project's own teardown.
+	if row, err := s.store.FindByProjectID(job.NewProjectID); err != nil {
+		return false, fmt.Errorf(readTargetFormat, err)
+	} else if row != nil {
+		return s.settleTargetRow(ctx, job, row)
 	}
 	cleanupCtx, cancel := provisioner.CleanupContext(ctx)
 	defer cancel()
@@ -84,15 +107,15 @@ func (s *ProvisioningService) removeUnfiledRestore(ctx context.Context, job doma
 	case domain.ModeDocker:
 		prov, ok := s.factory.Get(source.DBType)
 		if !ok {
-			return fmt.Errorf(noProvisionerFormat, source.DBType)
+			return false, fmt.Errorf(noProvisionerFormat, source.DBType)
 		}
-		return prov.Deprovision(cleanupCtx, provisioner.DatabaseContainerName(job.NewProjectID), job.NewProjectID)
+		return false, prov.Deprovision(cleanupCtx, provisioner.DatabaseContainerName(job.NewProjectID), job.NewProjectID)
 	case "", domain.ModeK8s:
 		if s.k8sClient == nil {
-			return errors.New("no cluster client to remove the restore's namespace")
+			return false, errors.New("no cluster client to remove the restore's namespace")
 		}
-		return s.k8sClient.DeleteNamespace(cleanupCtx, fmt.Sprintf(namespaceFormat, source.OrgID, job.NewProjectID))
+		return false, s.k8sClient.DeleteNamespace(cleanupCtx, fmt.Sprintf(namespaceFormat, source.OrgID, job.NewProjectID))
 	default:
-		return storage.CheckDeploymentMode(source.ProjectID, source.DeploymentMode)
+		return false, storage.CheckDeploymentMode(source.ProjectID, source.DeploymentMode)
 	}
 }

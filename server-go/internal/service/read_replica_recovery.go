@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -25,6 +26,40 @@ const OperationReplicaBuild ProjectOperation = "read replica build"
 // the cluster, so a customer reads it. A failed replica still counts against the plan's replicas per source,
 // so the way on is to delete it and make another.
 const ReplicaInterruptedReason = "the replica's build was interrupted by a restart of the platform and what it had made was removed; delete this replica and create it again"
+
+// replicaRemovalCleanup names, in the failed row's rollback log, the removal of what an interrupted build made.
+// While it is not done the log says so, and the next pass finishes it.
+const replicaRemovalCleanup = "remove what the interrupted read replica made"
+
+// pendingRemoval is the rollback log of a replica whose settling is fenced but whose removal is not done.
+func pendingRemoval() (string, error) {
+	return provisioner.EncodeCleanupResults([]provisioner.CleanupResult{{Name: replicaRemovalCleanup, OK: false, Error: "not finished"}})
+}
+
+func doneRemoval() (string, error) {
+	return provisioner.EncodeCleanupResults([]provisioner.CleanupResult{{Name: replicaRemovalCleanup, OK: true}})
+}
+
+// removalPending reports a FAILED replica whose interrupted build is not yet removed.
+func removalPending(inst *domain.DatabaseInstance) bool {
+	if inst.Status != string(domain.StageFailed) {
+		return false
+	}
+	for _, result := range parseRollbackLog(inst.RollbackLog) {
+		if result.Name == replicaRemovalCleanup && !result.OK {
+			return true
+		}
+	}
+	return false
+}
+
+// admitReplicaRecovery admits a replica still building or one failed with its removal pending.
+func admitReplicaRecovery(projectID, status string) error {
+	if status == string(domain.StatusProvisioning) || status == string(domain.StageFailed) {
+		return nil
+	}
+	return requireBuilding(projectID, status)
+}
 
 // replicaBuildKey is the lease key of a replica's build.
 func replicaBuildKey(replicaID string) string { return replicaID + "/build" }
@@ -57,7 +92,7 @@ func (s *ProvisioningService) RecoverInterruptedReplicas(ctx context.Context) []
 	}
 	var recovered []string
 	for _, inst := range all {
-		if !inst.IsReadReplica() || inst.Status != string(domain.StatusProvisioning) {
+		if !inst.IsReadReplica() || (inst.Status != string(domain.StatusProvisioning) && !removalPending(inst)) {
 			continue
 		}
 		if s.recoverInterruptedReplica(ctx, inst.ProjectID) {
@@ -80,7 +115,7 @@ func (s *ProvisioningService) recoverInterruptedReplica(ctx context.Context, rep
 	}
 	defer releaseBuild()
 	// The project's own lease: a delete that holds it owns the replica now.
-	inst, release, err := s.holdProject(ctx, replicaID, OperationReplicaBuild, requireBuilding)
+	inst, release, err := s.holdProject(ctx, replicaID, OperationReplicaBuild, admitReplicaRecovery)
 	if err != nil {
 		if !errors.Is(err, ErrProjectOperationRunning) && !errors.Is(err, storage.ErrProjectStatusChanged) {
 			log.Printf("recover interrupted replica %s: %v", replicaID, err)
@@ -88,7 +123,7 @@ func (s *ProvisioningService) recoverInterruptedReplica(ctx context.Context, rep
 		return false
 	}
 	defer release()
-	if !inst.IsReadReplica() {
+	if !inst.IsReadReplica() || (inst.Status != string(domain.StatusProvisioning) && !removalPending(inst)) {
 		return false
 	}
 	// The login is removed from the vault; a sealed one cannot, so the pass waits for it to open.
@@ -99,19 +134,53 @@ func (s *ProvisioningService) recoverInterruptedReplica(ctx context.Context, rep
 	if !ok {
 		return false
 	}
+	if inst.Status == string(domain.StatusProvisioning) && !s.fenceReplicaBuild(inst) {
+		return false
+	}
+	return s.finishReplicaRemoval(ctx, inst, undoer)
+}
+
+// finishReplicaRemoval removes what the interrupted build made and records that it is removed. Every step can
+// run again, so a pass cut anywhere is finished by the next one.
+func (s *ProvisioningService) finishReplicaRemoval(ctx context.Context, inst *domain.DatabaseInstance, undoer replicaInterruptedUndoer) bool {
+	replicaID := inst.ProjectID
 	// A pass cut by a stop must still end its removal, as a pass that began is finished.
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replicaUndoLimit)
 	defer cancel()
 	if err := undoer.UndoInterruptedReplica(cleanupCtx, inst); err != nil {
-		log.Printf("ERROR: remove what the interrupted replica %s made: %v", replicaID, err)
+		log.Printf("ERROR: remove what the interrupted replica %s made: %v (tried again by the next pass)", replicaID, err)
+		return false
+	}
+	done, err := doneRemoval()
+	if err != nil {
+		log.Printf("ERROR: encode the removal of replica %s: %v", replicaID, err)
+		return false
+	}
+	inst.RollbackLog = done
+	if err := s.store.UpdateIfStatus(inst, string(domain.StageFailed)); err != nil {
+		log.Printf("ERROR: record the removal of the interrupted replica %s: %v", replicaID, err)
+		return false
+	}
+	return true
+}
+
+// fenceReplicaBuild turns a PROVISIONING replica into FAILED, with its removal pending, before anything is
+// removed. The build's own writes (touch, activate) land only on a PROVISIONING row, so a build whose lease was
+// lost with a database connection, and that is in fact still alive, can no longer make the row ACTIVE after its
+// namespace is gone; and if it wrote ACTIVE first, this write is refused and nothing is removed.
+func (s *ProvisioningService) fenceReplicaBuild(inst *domain.DatabaseInstance) bool {
+	pending, err := pendingRemoval()
+	if err != nil {
+		log.Printf("ERROR: encode the removal of replica %s: %v", inst.ProjectID, err)
 		return false
 	}
 	inst.FailureReason = ReplicaInterruptedReason
 	inst.FailureStage, inst.FailureStep = inst.CurrentStage, inst.CurrentStep
+	inst.RollbackLog = pending
 	inst.Status = string(domain.StageFailed)
 	inst.CurrentStage = domain.StageFailed
 	if err := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); err != nil {
-		log.Printf("ERROR: record the interrupted replica %s as failed: %v", replicaID, err)
+		log.Printf("recover interrupted replica %s: the build moved on first: %v", inst.ProjectID, err)
 		return false
 	}
 	return true

@@ -218,3 +218,26 @@ func TestApplyBeginDeletionOnATimestamplessBuildProceeds(t *testing.T) {
 
 // FlexNow is the current time in the shape the instance row stores.
 func FlexNow() *domain.FlexTime { return &domain.FlexTime{Time: time.Now()} }
+
+func TestFileSystemStoreClaimsOnlyAStatusItIsToldTo(t *testing.T) {
+	store, err := NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst := liveRow() // ACTIVE
+	if err := store.Create(inst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BeginDeletionIfStatus(inst.ProjectID, nil, "RESTORING", "FAILED"); !errors.Is(err, ErrProjectStatusChanged) {
+		t.Fatalf("an ACTIVE project was claimed: %v", err)
+	}
+	if got, _ := store.FindByProjectID(inst.ProjectID); got.Status != "ACTIVE" {
+		t.Fatalf("a refused claim wrote the row: %s", got.Status)
+	}
+	if _, err := store.BeginDeletionIfStatus(inst.ProjectID, nil, "ACTIVE"); err != nil {
+		t.Fatalf("a project in an allowed status was refused: %v", err)
+	}
+	if got, _ := store.FindByProjectID(inst.ProjectID); got.Status != "DELETING" {
+		t.Fatalf("status %s", got.Status)
+	}
+}

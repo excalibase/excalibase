@@ -22,6 +22,7 @@ const (
 )
 
 type settleFixture struct {
+	fs     *storage.FileSystemStore
 	svc    *ProvisioningService
 	mock   *k8s.MockClient
 	jobs   *fakeRestoreJobStore
@@ -45,7 +46,7 @@ func newSettleFixture(t *testing.T) *settleFixture {
 	jobs.clock = clock.now
 	orch := ownedOrchestrator(jobs, "live-replica", clock)
 	orch.SetTargetSettler(svc)
-	return &settleFixture{svc: svc, mock: mock, jobs: jobs, orch: orch, clock: clock, source: source}
+	return &settleFixture{fs: store, svc: svc, mock: mock, jobs: jobs, orch: orch, clock: clock, source: source}
 }
 
 // abandoned files a RUNNING job of a dead process and lets the heartbeat go stale.
@@ -57,6 +58,15 @@ func (f *settleFixture) abandoned(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	f.clock.advance(2 * defaultRestoreHeartbeatStale)
+}
+
+// sweep is a sweep that is allowed to settle: a first look, two beat intervals, a second look.
+func (f *settleFixture) sweep() error {
+	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+		return err
+	}
+	f.clock.advance(2 * defaultRestoreHeartbeat)
+	return f.orch.SweepAbandoned(context.Background())
 }
 
 func (f *settleFixture) job(t *testing.T) *domain.RestoreJob {
@@ -78,7 +88,7 @@ func TestAnAbandonedRestoreBeforeItsRowRemovesTheNamespaceItMade(t *testing.T) {
 	f.mock.Namespaces["org1-"+settleTarget] = true // the namespace and cluster, no row yet
 	f.abandoned(t, domain.RestoreModeNewProject)
 
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if f.mock.Namespaces["org1-"+settleTarget] {
@@ -110,7 +120,7 @@ func TestAnAbandonedRestoreWhoseRowIsRestoringRemovesTheCopyWithTheProjectTeardo
 	f.mock.Namespaces["org1-"+settleTarget] = true
 	f.abandoned(t, domain.RestoreModeNewProject)
 
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if row, _ := f.svc.store.FindByProjectID(settleTarget); row != nil {
@@ -135,7 +145,7 @@ func TestAnAbandonedRestoreWhoseCopyWasCompleteIsLeftRunning(t *testing.T) {
 	f.mock.Namespaces["org1-"+settleTarget] = true
 	f.abandoned(t, domain.RestoreModeNewProject)
 
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if row, _ := f.svc.store.FindByProjectID(settleTarget); row == nil || row.Status != string(domain.StatusActive) {
@@ -144,8 +154,8 @@ func TestAnAbandonedRestoreWhoseCopyWasCompleteIsLeftRunning(t *testing.T) {
 	if !f.mock.Namespaces["org1-"+settleTarget] {
 		t.Error("the running copy's namespace was removed")
 	}
-	if got := f.job(t); got.FailureReason != abandonedServingReason {
-		t.Errorf("reason %q", got.FailureReason)
+	if got := f.job(t); got.Status != domain.RestoreStatusCompleted {
+		t.Errorf("a finished copy's job is %s", got.Status)
 	}
 }
 
@@ -155,14 +165,15 @@ func TestAnAbandonedRestoreWhoseRemovalFailsIsTriedAgainByTheNextSweep(t *testin
 	f.abandoned(t, domain.RestoreModeNewProject)
 
 	f.mock.DeleteNamespaceError = errors.New("api server unreachable")
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.job(t); got.Status != domain.RestoreStatusRunning {
 		t.Fatalf("a job whose removal did not finish was failed: %s", got.Status)
 	}
 	f.mock.DeleteNamespaceError = nil
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	f.clock.advance(2 * defaultRestoreHeartbeatStale) // the fenced job is silent in its turn
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.job(t); got.Status != domain.RestoreStatusFailed || f.mock.Namespaces["org1-"+settleTarget] {
@@ -179,7 +190,7 @@ func TestARestoreAliveOnAnotherPodIsNeverSettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.advance(defaultRestoreHeartbeatStale / 3) // its heartbeat is fresh
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if !f.mock.Namespaces["org1-"+settleTarget] || f.job(t).Status != domain.RestoreStatusRunning {
@@ -191,7 +202,7 @@ func TestAnAbandonedInPlaceRestoreKeepsTheCarefulHandling(t *testing.T) {
 	f := newSettleFixture(t)
 	f.mock.Namespaces["org1-"+settleTarget] = true
 	f.abandoned(t, domain.RestoreModeInPlace)
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if !f.mock.Namespaces["org1-"+settleTarget] {
@@ -209,7 +220,7 @@ func TestSettlingNeverRemovesAProjectThatIsNotThisRestoresCopy(t *testing.T) {
 	}
 	f.mock.Namespaces["org1-"+settleTarget] = true
 	f.abandoned(t, domain.RestoreModeNewProject)
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if row, _ := f.svc.store.FindByProjectID(settleTarget); row == nil || !f.mock.Namespaces["org1-"+settleTarget] {
@@ -226,7 +237,7 @@ func TestSettlingLeavesATargetThatIsBeingDeletedToTheDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.abandoned(t, domain.RestoreModeNewProject)
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if row, _ := f.svc.store.FindByProjectID(settleTarget); row == nil || row.Status != string(domain.StatusDeleting) {
@@ -244,7 +255,7 @@ func TestSettlingWithASourceThatIsGoneRemovesNothingItCannotName(t *testing.T) {
 	}
 	f.mock.Namespaces["org1-"+settleTarget] = true
 	f.abandoned(t, domain.RestoreModeNewProject)
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if !f.mock.Namespaces["org1-"+settleTarget] {
@@ -285,7 +296,7 @@ func TestAnAbandonedSingleHostRestoreRemovesItsContainersAndPortBeforeItsRow(t *
 		t.Fatal(err)
 	}
 	f.abandoned(t, domain.RestoreModeNewProject)
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if len(docker.removed) != 1 || docker.removed[0][1] != settleTarget {
@@ -305,7 +316,7 @@ func TestASingleHostRemovalThatFailsLeavesTheJobForTheNextSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.abandoned(t, domain.RestoreModeNewProject)
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.job(t); got.Status != domain.RestoreStatusRunning {
@@ -322,7 +333,7 @@ func TestSettlingAnUnknownDeploymentModeIsAnErrorAndRemovesNothing(t *testing.T)
 	}
 	f.abandoned(t, domain.RestoreModeNewProject)
 	f.mock.Namespaces["org1-"+settleTarget] = true
-	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+	if err := f.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	if !f.mock.Namespaces["org1-"+settleTarget] || f.job(t).Status != domain.RestoreStatusRunning {
@@ -351,45 +362,38 @@ func TestSettlingWithASingleHostSourceThatHasNoProvisionerIsAnError(t *testing.T
 	}
 }
 
-// jobsThatFail is a job store whose look or whose failing write is refused.
+// jobsThatFail is a job store whose fence is refused or errs.
 type jobsThatFail struct {
 	*fakeRestoreJobStore
-	findErr, failErr error
-	failedNothing    bool
+	fenceErr    error
+	fenceMisses bool
 }
 
-func (j jobsThatFail) FindAbandonedRestoreJobs(ctx context.Context, owner string, stale time.Duration) ([]domain.RestoreJob, error) {
-	if j.findErr != nil {
-		return nil, j.findErr
+func (j jobsThatFail) FenceRestoreJob(ctx context.Context, id, owner, heartbeat, fencedBy string) (bool, error) {
+	if j.fenceErr != nil {
+		return false, j.fenceErr
 	}
-	return j.fakeRestoreJobStore.FindAbandonedRestoreJobs(ctx, owner, stale)
-}
-
-func (j jobsThatFail) FailAbandonedRestoreJob(ctx context.Context, id, owner string, stale time.Duration, reason string) (bool, error) {
-	if j.failErr != nil {
-		return false, j.failErr
-	}
-	if j.failedNothing {
+	if j.fenceMisses {
 		return false, nil
 	}
-	return j.fakeRestoreJobStore.FailAbandonedRestoreJob(ctx, id, owner, stale, reason)
+	return j.fakeRestoreJobStore.FenceRestoreJob(ctx, id, owner, heartbeat, fencedBy)
 }
 
 func TestASweepThatCannotLookAtTheJobsReportsIt(t *testing.T) {
 	f := newSettleFixture(t)
-	f.orch.jobs = jobsThatFail{fakeRestoreJobStore: f.jobs, findErr: errors.New("db down")}
+	f.jobs.findErr = errors.New("db down")
 	if err := f.orch.SweepAbandoned(context.Background()); err == nil {
 		t.Fatal("a store that could not be read was not reported")
 	}
 }
 
-func TestAJobThatMovedOnOrCannotBeWrittenIsLeftAlone(t *testing.T) {
+func TestAJobThatMovedOnOrCannotBeFencedIsLeftAlone(t *testing.T) {
 	for name, jobs := range map[string]func(*fakeRestoreJobStore) jobsThatFail{
-		"write refused": func(j *fakeRestoreJobStore) jobsThatFail {
-			return jobsThatFail{fakeRestoreJobStore: j, failErr: errors.New("db down")}
+		"fence refused": func(j *fakeRestoreJobStore) jobsThatFail {
+			return jobsThatFail{fakeRestoreJobStore: j, fenceErr: errors.New("db down")}
 		},
-		"moved on": func(j *fakeRestoreJobStore) jobsThatFail {
-			return jobsThatFail{fakeRestoreJobStore: j, failedNothing: true}
+		"owner beat again": func(j *fakeRestoreJobStore) jobsThatFail {
+			return jobsThatFail{fakeRestoreJobStore: j, fenceMisses: true}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -397,11 +401,11 @@ func TestAJobThatMovedOnOrCannotBeWrittenIsLeftAlone(t *testing.T) {
 			f.mock.Namespaces["org1-"+settleTarget] = true
 			f.abandoned(t, domain.RestoreModeNewProject)
 			f.orch.jobs = jobs(f.jobs)
-			if err := f.orch.SweepAbandoned(context.Background()); err != nil {
+			if err := f.sweep(); err != nil {
 				t.Fatal(err)
 			}
-			if f.job(t).Status != domain.RestoreStatusRunning {
-				t.Fatal("the job was failed")
+			if f.job(t).Status != domain.RestoreStatusRunning || !f.mock.Namespaces["org1-"+settleTarget] {
+				t.Fatal("a job that was not taken was touched")
 			}
 		})
 	}
@@ -427,7 +431,7 @@ func TestSettlingWithASourceThatCannotBeReadIsAnError(t *testing.T) {
 	f := newSettleFixture(t)
 	job := domain.RestoreJob{ID: "j", SourceProjectID: settleSource, NewProjectID: settleTarget}
 	f.svc.store = sourceReadFails{f.svc.store}
-	if err := f.svc.removeUnfiledRestore(context.Background(), job); err == nil {
+	if _, err := f.svc.removeUnfiledRestore(context.Background(), job); err == nil {
 		t.Fatal("an unreadable source was settled")
 	}
 }

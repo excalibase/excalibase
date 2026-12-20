@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -135,12 +136,26 @@ func (s *FileSystemStore) Update(inst *domain.DatabaseInstance) error {
 
 // BeginDeletion claims the project for teardown. See InstanceStore.
 func (s *FileSystemStore) BeginDeletion(projectID string, deleteBackups *bool) (bool, error) {
+	return s.beginDeletion(projectID, deleteBackups, nil)
+}
+
+const statusIsFormat = "%w: %s is %s"
+
+// BeginDeletionIfStatus is BeginDeletion that claims the row only while its status is one of allowed.
+func (s *FileSystemStore) BeginDeletionIfStatus(projectID string, deleteBackups *bool, allowed ...string) (bool, error) {
+	return s.beginDeletion(projectID, deleteBackups, allowed)
+}
+
+func (s *FileSystemStore) beginDeletion(projectID string, deleteBackups *bool, allowed []string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	existing, ok := s.cache[projectID]
 	if !ok {
 		return false, ErrProjectNotFound
+	}
+	if len(allowed) > 0 && !slices.Contains(allowed, existing.Status) {
+		return false, fmt.Errorf(statusIsFormat, ErrProjectStatusChanged, projectID, existing.Status)
 	}
 	if err := CheckNoReplicas(s.cache, projectID); err != nil {
 		return false, err
