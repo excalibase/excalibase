@@ -34,6 +34,10 @@ func (h *ProvisioningHandler) EnableDocumentDBRealtime(w http.ResponseWriter, r 
 			httpError(w, "realtime could not be set up; try again later", status)
 			return
 		}
+		if errors.Is(err, service.ErrNotEnoughCapacity) {
+			writeNotEnoughCapacity(w)
+			return
+		}
 		httpError(w, safeError(err), status)
 		return
 	}
@@ -45,6 +49,8 @@ func documentDBRealtimeStatus(err error) int {
 	case errors.Is(err, service.ErrDocumentDBRealtimeNotDocumentDB), errors.Is(err, service.ErrDocumentDBRealtimeNeedsRestart),
 		errors.Is(err, service.ErrDocumentDBNotDecodingLogically), errors.Is(err, service.ErrKubernetesOnly):
 		return http.StatusConflict
+	case errors.Is(err, service.ErrNotEnoughCapacity):
+		return capacityRefusalStatus
 	}
 	return unsettledOr(err, http.StatusInternalServerError)
 }

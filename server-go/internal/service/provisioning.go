@@ -1911,9 +1911,9 @@ func (s *ProvisioningService) execRoleSQL(ctx context.Context, namespace, primar
 func boolPtr(b bool) *bool { return &b }
 func intPtr(i int) *int    { return &i }
 
-// errNotEnoughCapacity is the short refusal a caller gets when the cluster
+// ErrNotEnoughCapacity is the short refusal a caller gets when the cluster
 // lacks room; the numbers go to the server log only.
-var errNotEnoughCapacity = errors.New("not enough capacity right now — try again later or contact support")
+var ErrNotEnoughCapacity = errors.New("not enough capacity right now — try again later or contact support")
 
 // checkClusterCapacity refuses the provision if the cluster lacks headroom
 // for `tier.Instances` postgres pods of (tier.CPU, tier.Memory) plus the
@@ -1964,12 +1964,12 @@ func (s *ProvisioningService) checkClusterCapacity(tier config.TierConfig, docum
 		// no allocatable counts, no signal about cluster sizing.
 		log.Printf("INFO: provision refused (CPU): tier=%s need=%dm free=%dm allocatable=%dm requested=%dm headroom=%d%%",
 			tier.CPUString(), cpu, cap.FreeCPUMilli(), cap.AllocatableCPUMilli, cap.RequestedCPUMilli, cap.HeadroomPercent)
-		return errNotEnoughCapacity
+		return ErrNotEnoughCapacity
 	}
 	if cap.FreeMemBytes() < mem {
 		log.Printf("INFO: provision refused (memory): tier=%s need=%d free=%d allocatable=%d requested=%d headroom=%d%%",
 			tier.MemoryString(), mem, cap.FreeMemBytes(), cap.AllocatableMemBytes, cap.RequestedMemBytes, cap.HeadroomPercent)
-		return errNotEnoughCapacity
+		return ErrNotEnoughCapacity
 	}
 	return nil
 }

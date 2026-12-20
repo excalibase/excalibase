@@ -31,10 +31,10 @@ func TestRestorePlanRefusesWhenTheClusterHasNoRoom(t *testing.T) {
 			_, err := svc.RestorePlan(context.Background(), &domain.DatabaseInstance{
 				ProjectID: "src", OrgID: "org1", StorageSize: "50Gi", Infra: domain.NewInfraNames("src")})
 
-			if !errors.Is(err, errNotEnoughCapacity) {
-				t.Fatalf("err: got %v, want errNotEnoughCapacity", err)
+			if !errors.Is(err, ErrNotEnoughCapacity) {
+				t.Fatalf("err: got %v, want ErrNotEnoughCapacity", err)
 			}
-			if got := publicRestoreFailure(err); got != errNotEnoughCapacity.Error() {
+			if got := publicRestoreFailure(err); got != ErrNotEnoughCapacity.Error() {
 				t.Errorf("the user reads %q", got)
 			}
 		})

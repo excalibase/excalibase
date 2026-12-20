@@ -133,6 +133,17 @@ describe('AddServiceDialog', () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
+  test("a full cluster's refusal shows the server's reason, not a generic line", async () => {
+    const reason = 'not enough capacity right now — try again later or contact support';
+    const { user, onCreated } = setup();
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 400, data: { error: reason, status: 400 } } });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText('Engine and version'), 'pg:16');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   test('a password that is too short is refused before anything is sent', async () => {
     const { user } = setup();
     await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
