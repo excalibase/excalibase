@@ -40,7 +40,8 @@ func TestRevokeOrgThenSignInCreatesNoOrg(t *testing.T) {
 		t.Fatalf("upgrade org: %v", err)
 	}
 
-	h := NewAdminHandler(nil, &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{}}, store, &captureAudit{}, nil, "", nil)
+	instances := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{}}
+	h := NewAdminHandler(newDockerProvSvc(t, instances), instances, store, &captureAudit{}, nil, "", nil)
 	// Revoking suspends the owner through the console's own operation (EXC-757).
 	h.SetOwnerSuspender(adminconsole.NewSuspensionService(postgres.NewAdminConsole(store.DB()), noApps{}, &captureAudit{}))
 	w := httptest.NewRecorder()
