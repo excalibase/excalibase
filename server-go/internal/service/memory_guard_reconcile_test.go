@@ -23,6 +23,9 @@ func (h *rotationHarness) seedOlderCluster(memory string, tenant map[string]stri
 	for _, name := range []string{"max_parallel_workers_per_gather", "hash_mem_multiplier"} {
 		unstructured.RemoveNestedField(cluster.Object, "spec", "postgresql", "parameters", name)
 	}
+	if _, chose := tenant["work_mem"]; !chose {
+		unstructured.RemoveNestedField(cluster.Object, "spec", "postgresql", "parameters", "work_mem")
+	}
 	if _, chose := tenant["jit"]; !chose {
 		unstructured.RemoveNestedField(cluster.Object, "spec", "postgresql", "parameters", "jit")
 	}

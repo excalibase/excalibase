@@ -129,6 +129,7 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	applyFastWakeProbes(spec)
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
+	raiseConnections(params, ClusterConnectionLimit(cluster), tier)
 	// The plan owns the upload interval: one that names none gets the operator's, not the last plan's.
 	delete(params, archiveTimeoutParameter)
 	maps.Copy(params, tierPlatformParameters(tier))

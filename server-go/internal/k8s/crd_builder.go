@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -40,6 +41,10 @@ var (
 )
 
 type PostgreSQLClusterOpts struct {
+	// AtLeastConnections is the max_connections of the database this cluster
+	// is made from (a restore) or follows (a replica): it never runs fewer,
+	// because Postgres refuses to recover or replicate into fewer.
+	AtLeastConnections int
 	// Infra holds the stored names the cluster and its Secrets are built with.
 	Infra        domain.InfraNames
 	ProjectID    string
@@ -488,7 +493,7 @@ func buildPostgresql(opts PostgreSQLClusterOpts) map[string]interface{} {
 			params[k] = v
 		}
 	}
-	params["max_connections"] = "100"
+	params["max_connections"] = strconv.Itoa(max(opts.Tier.ConnectionLimit(), opts.AtLeastConnections))
 	maps.Copy(params, tierPlatformParameters(opts.Tier))
 	if opts.QueryStats {
 		maps.Copy(params, queryStatsParameters())

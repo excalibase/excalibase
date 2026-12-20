@@ -15,7 +15,8 @@ import (
 
 const documentDBContainer = "excalibase-p1-postgres"
 
-var realtimeTier = config.TierConfig{Memory: "512Mi", CPU: "0.5", StorageSize: "10Gi"}
+// A plan of 4Gi: a small plan is restarted once more at creation for its max_connections (bug 56), which these tests about realtime do not count.
+var realtimeTier = config.TierConfig{Memory: "4Gi", CPU: "0.5", StorageSize: "10Gi"}
 
 // answerWALLevel makes SHOW wal_level answer level until a restart, then logical.
 func answerWALLevel(engine *fakeEngine, level string) {

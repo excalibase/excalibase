@@ -3,7 +3,9 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -17,7 +19,55 @@ const (
 
 // guardSettingsSQL reads each guard setting's value and where it comes from.
 // pg_catalog is named in full: the container's own superuser runs it.
-const guardSettingsSQL = `SELECT name OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) setting OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) COALESCE(sourcefile, '') FROM pg_catalog.pg_settings WHERE name OPERATOR(pg_catalog.=) ANY (ARRAY['%s']) ORDER BY name;`
+const guardSettingsSQL = `SELECT name OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) pg_catalog.current_setting(name) OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) COALESCE(sourcefile, '') FROM pg_catalog.pg_settings WHERE name OPERATOR(pg_catalog.=) ANY (ARRAY['%s']) ORDER BY name;`
+
+// creationSettings are what a new container is started with that a running one
+// is not given: the plan's max_connections, which Postgres reads only at start
+// (bug 56), and the memory guard's settings. A plan that keeps Postgres's 100
+// and has no guard needs none.
+func creationSettings(tier config.TierConfig) []string {
+	settings := k8s.MemoryGuardSettings(tier)
+	if tier.ConnectionLimit() == config.DefaultMaxConnections && len(settings) == 0 {
+		return nil
+	}
+	statements := []string{"max_connections = " + quoteSQLString(strconv.Itoa(tier.ConnectionLimit()))}
+	for _, name := range k8s.MemoryGuardNames {
+		if value, ok := settings[name]; ok {
+			statements = append(statements, name+" = "+quoteSQLString(value))
+		}
+	}
+	return statements
+}
+
+// setCreationSettings writes creationSettings into the new container's
+// postgresql.auto.conf and restarts it once, so max_connections takes. Only a
+// container this platform has just made is restarted: the pass over existing
+// ones (SetMemoryGuard) never touches max_connections.
+func (p *DockerPostgreSQLProvisioner) setCreationSettings(ctx context.Context, containerID, dbName string, tier config.TierConfig, timeout time.Duration) error {
+	settings := creationSettings(tier)
+	if len(settings) == 0 {
+		return nil
+	}
+	// ALTER SYSTEM refuses a transaction block: each setting gets a -c of its own.
+	cmd := []string{"psql", "-U", defaultPostgresSuperuser, "-v", psqlStopOnError}
+	for _, setting := range settings {
+		cmd = append(cmd, "-c", "ALTER SYSTEM SET "+setting)
+	}
+	code, err := p.docker.ExecInContainer(ctx, containerID, cmd)
+	if err != nil {
+		return fmt.Errorf("set the plan's settings: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("set the plan's settings: psql exited %d", code)
+	}
+	if err := p.docker.StopContainer(ctx, containerID); err != nil {
+		return fmt.Errorf("stop for the plan's max_connections: %w", err)
+	}
+	if err := p.StartHoldingPort(ctx, containerID); err != nil {
+		return fmt.Errorf("start with the plan's max_connections: %w", err)
+	}
+	return p.waitForPostgresReady(ctx, containerID, dbName, timeout)
+}
 
 // SetMemoryGuard gives a running project the settings its plan names (bug 56)
 // and reports whether it had to change any. A plan of 2Gi or more takes back
