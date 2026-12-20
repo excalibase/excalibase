@@ -62,6 +62,7 @@ describe('PublicPortCard', () => {
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/projects/p-1/db-endpoint', { publicEnabled: true }),
     );
+    expect(await screen.findByTestId('public-port-just-opened')).toHaveTextContent(/up to 30 seconds/);
   });
 
   test('an open port shows its address and can be closed', async () => {
@@ -70,10 +71,12 @@ describe('PublicPortCard', () => {
     expect(await screen.findByTestId('public-port-state')).toHaveTextContent(
       'p-1.db.example.com:30001',
     );
+    expect(screen.queryByTestId('public-port-just-opened')).toBeNull();
     await userEvent.click(screen.getByTestId('public-port-toggle'));
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/projects/p-1/db-endpoint', { publicEnabled: false }),
     );
+    expect(screen.queryByTestId('public-port-just-opened')).toBeNull();
   });
 
   test('shows the control plane reason when a change is refused', async () => {
@@ -84,6 +87,7 @@ describe('PublicPortCard', () => {
     await userEvent.click(await screen.findByTestId('public-port-toggle'));
     await userEvent.click(screen.getByTestId('public-port-confirm'));
     expect(await screen.findByRole('alert')).toHaveTextContent('admin role required');
+    expect(screen.queryByTestId('public-port-just-opened')).toBeNull();
   });
 
   test('says so when the installation offers no public ports', async () => {

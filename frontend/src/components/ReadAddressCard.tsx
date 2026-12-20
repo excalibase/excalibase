@@ -2,6 +2,7 @@ import { BookOpen, Loader2 } from 'lucide-react';
 import { useReadAddress, useSetReadAddress, type ReadAddress } from '../api/readAddress';
 import { refusalMessage } from '../api/clusterSettings';
 import { useHostsApps } from '../hooks/useHostsApps';
+import { useJustOpened } from '../hooks/useJustOpened';
 import { Button } from './Button';
 import { AppsConnectionNote } from './AppsConnectionNote';
 
@@ -124,6 +125,7 @@ function PublicReadPort({
   readonly view: ReadAddress;
 }) {
   const change = useSetReadAddress(projectId);
+  const justOpened = useJustOpened(change.isSuccess && change.variables);
   if (!view.publicOffered) {
     return (
       <p className="text-xs text-text-tertiary">
@@ -163,6 +165,11 @@ function PublicReadPort({
           </Button>
         )}
       </div>
+      {justOpened && (
+        <p className="text-xs text-text-tertiary mt-2" data-testid="read-address-just-opened">
+          Just opened. It can take up to 30 seconds before the first connection works.
+        </p>
+      )}
       {!view.enabled && !view.publicOpen && (
         <p className="text-xs text-text-tertiary mt-2" data-testid="read-address-needs-public">
           Open the public database port first; the read port sits beside it.
