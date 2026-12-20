@@ -193,7 +193,7 @@ func TestLiveLateCopyReset(t *testing.T) {
 		t.Fatalf("answer: password set=%v changed=%v copiesCatchingUp=%d oldSessionsOpen=%v", answer.Password != "", answer.Password != oldPassword, answer.CopiesCatchingUp, answer.OldSessionsOpen)
 	}
 	t.Logf("reset answered: new password shown (%d chars), copiesCatchingUp=%d, oldSessionsOpen=%v", len(answer.Password), answer.CopiesCatchingUp, answer.OldSessionsOpen)
-	if n := liveSessionCount(t, liveProject+"-postgres-1", "old-on-primary"); n != 0 {
+	if liveSessionCount(t, liveProject+"-postgres-1", "old-on-primary") != 0 {
 		t.Errorf("the old session on the primary survived the reset")
 	}
 	rows, _ := pending.PendingSessionEnds(ctx, liveProject)

@@ -31,17 +31,17 @@ const hasStale = (stale: Stale) => hasReplicaStale(stale) || stale.copiesCatchin
 function OldSessionsNotice({ stale }: { readonly stale: Stale }) {
   if (stale.copiesCatchingUp === 0 && !stale.oldSessionsOpen) return null;
   return (
-    <div role="status" data-testid="old-sessions" className="rounded-lg border border-color-warning/40 bg-color-warning/10 p-3 text-sm text-text-primary space-y-1">
+    <output data-testid="old-sessions" className="block rounded-lg border border-color-warning/40 bg-color-warning/10 p-3 text-sm text-text-primary space-y-1">
       {stale.oldSessionsOpen && (
-        <p>The password was reset, but connections opened with the old password could not all be closed. Reset again to close them.</p>
+        <span className="block">The password was reset, but connections opened with the old password could not all be closed. Reset again to close them.</span>
       )}
       {stale.copiesCatchingUp > 0 && (
-        <p>
+        <span className="block">
           The password was reset. {stale.copiesCatchingUp === 1 ? 'One copy of the database is' : `${stale.copiesCatchingUp} copies of the database are`} still
           catching up. Connections on {stale.copiesCatchingUp === 1 ? 'it' : 'them'} that were opened with the old password are closed as soon as {stale.copiesCatchingUp === 1 ? 'it is' : 'they are'} ready.
-        </p>
+        </span>
       )}
-    </div>
+    </output>
   );
 }
 

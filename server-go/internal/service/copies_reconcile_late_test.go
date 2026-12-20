@@ -38,7 +38,7 @@ func TestLateSessions_OnlyTheLeaderEndsThem(t *testing.T) {
 			_, store, _ := setupClusterChangeTest(t)
 			late := &lateEnder{projects: []string{testOpsDB}}
 			lateReconciler(store, late, newInProcessOperationClaimer()).endLateIfLeader(context.Background(), leader)
-			if got := len(late.ended) == 1; got != leader.leads {
+			if (len(late.ended) == 1) != leader.leads {
 				t.Errorf("ended %v, leader=%v", late.ended, leader.leads)
 			}
 		})
@@ -85,5 +85,49 @@ func TestLateSessions_StartRunsThemOnTheirOwnTick(t *testing.T) {
 			t.Fatal("the late sessions were never ended on their tick")
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+// failingFinds answers every read of one project with an error.
+type failingFinds struct {
+	storage.InstanceStore
+	err error
+}
+
+func (f failingFinds) FindByProjectID(string) (*domain.DatabaseInstance, error) { return nil, f.err }
+
+// What cannot be read is reported and tried again at the next pass; a project deleted since the list is not a failure.
+func TestLateSessions_WhatCannotBeReadIsReported(t *testing.T) {
+	_, store, _ := setupClusterChangeTest(t)
+	waiting := func() *lateEnder { return &lateEnder{projects: []string{testOpsDB}} }
+	for name, c := range map[string]struct {
+		late    *lateEnder
+		store   storage.InstanceStore
+		claimer ProjectOperationClaimer
+		failed  int
+	}{
+		"the list":          {&lateEnder{err: errors.New("down")}, store, newInProcessOperationClaimer(), 1},
+		"the lease":         {waiting(), store, failingClaimer{err: errors.New("lease table down")}, 1},
+		"the project":       {waiting(), failingFinds{store, errors.New("down")}, newInProcessOperationClaimer(), 1},
+		"a deleted project": {waiting(), failingFinds{store, storage.ErrProjectNotFound}, newInProcessOperationClaimer(), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reconciler := lateReconciler(c.store, c.late, c.claimer)
+			if got := reconciler.EndLateOnce(context.Background()).Failed; len(got) != c.failed {
+				t.Errorf("failed %v, want %d", got, c.failed)
+			}
+			reconciler.endLateIfLeader(context.Background(), copiesLeader{leads: true})
+			if len(c.late.ended) != 0 {
+				t.Errorf("ended %v", c.late.ended)
+			}
+		})
+	}
+}
+
+func TestLateSessions_WithoutAnEnderThePassDoesNothing(t *testing.T) {
+	_, store, _ := setupClusterChangeTest(t)
+	reconciler := NewCopiesReconciler(CopiesReconcilerConfig{Instances: store, Claimer: failingClaimer{err: errors.New("lease table down")}})
+	if report := reconciler.EndLateOnce(context.Background()); len(report.Failed) != 0 {
+		t.Errorf("failed %v", report.Failed)
 	}
 }

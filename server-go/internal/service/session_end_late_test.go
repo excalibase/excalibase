@@ -356,3 +356,69 @@ func TestSweep_ARowReplacedWhileSweepingIsNotCleared(t *testing.T) {
 		t.Fatal(fmt.Sprint("the newer reset's row was cleared: ", rows))
 	}
 }
+
+// Without a primary to ask for its position and its clock the late copy cannot be judged later, so the reset shows the
+// new password, queues nothing and says old sessions stay open.
+func TestReset_APrimaryThatCannotBeJudgedQueuesNothing(t *testing.T) {
+	for name, breakIt := range map[string]func(*rotationHarness){
+		"no primary reported": func(h *rotationHarness) { h.setPrimary("") },
+		"cluster unreadable": func(h *rotationHarness) {
+			delete(h.kube.CRDs, rotNamespace+"/"+rotProject+postgresClusterSuffix)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, pending := lateCopyHarness(t)
+			breakIt(h)
+			inst, err := h.store.FindByProjectID(rotProject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outcome, err := h.svc.endRoleSessions(context.Background(), inst, []string{"owner"})
+			if err == nil || outcome.catchingUp != 0 {
+				t.Errorf("outcome %+v, err %v; want an error and no copy counted", outcome, err)
+			}
+			if rows, _ := pending.PendingSessionEnds(context.Background(), rotProject); len(rows) != 0 {
+				t.Errorf("queued %+v", rows)
+			}
+		})
+	}
+}
+
+func TestPrimaryMark_RefusesAnAnswerWithoutAPositionOrAClock(t *testing.T) {
+	if _, at, err := primaryMark("3\n" + lateCutoff + "\n" + rotPrimaryLSN + "\n"); err != nil || at.Format(cutoffLayout) != lateCutoff {
+		t.Fatalf("a whole answer: %v %v", at, err)
+	}
+	for _, out := range []string{"", "3\n" + lateCutoff + "\n", rotPrimaryLSN + "\n", "soon\n" + rotPrimaryLSN + "\n"} {
+		if _, _, err := primaryMark(out); err == nil {
+			t.Errorf("accepted %q", out)
+		}
+	}
+}
+
+// A store that keeps no such rows (a single-host install) has no late copy: a reset that meets one says so, and the sweep does nothing.
+func TestLateSessions_AStoreWithoutTheQueue(t *testing.T) {
+	h, _ := lateCopyHarness(t)
+	h.svc.store = struct{ storage.InstanceStore }{h.store}
+	if projects, err := h.svc.ProjectsWithLateSessions(context.Background()); err != nil || len(projects) != 0 {
+		t.Errorf("projects %v, %v", projects, err)
+	}
+	if err := sweepOnce(h); err != nil {
+		t.Errorf("sweep: %v", err)
+	}
+	if err := h.svc.queueLateCopy(context.Background(), storage.PendingSessionEnd{}); err == nil {
+		t.Error("a copy that cannot be queued was reported as queued")
+	}
+}
+
+func TestLateSessions_ListsTheProjectsAndSkipsOneWithNothingQueued(t *testing.T) {
+	h, pending := lateCopyHarness(t)
+	if err := sweepOnce(h); err != nil || len(sessionScripts(h.kube)) != 0 {
+		t.Fatalf("nothing queued: %v, %d scripts", err, len(sessionScripts(h.kube)))
+	}
+	if err := pending.SavePendingSessionEnd(context.Background(), pendingFor(h, pending, lateReplica)); err != nil {
+		t.Fatal(err)
+	}
+	if projects, err := h.svc.ProjectsWithLateSessions(context.Background()); err != nil || len(projects) != 1 || projects[0] != rotProject {
+		t.Errorf("projects %v, %v", projects, err)
+	}
+}
