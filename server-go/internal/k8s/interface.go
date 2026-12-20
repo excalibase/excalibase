@@ -370,6 +370,10 @@ type DenoRuntimeSpec struct {
 	// allowlist by host name, instead of a NetworkPolicy that opens every public
 	// address on the allowlisted ports (EXC-558). Needs Cilium.
 	CiliumFQDN bool
+	// ExtraDenyCIDRs are the install's own off-cluster ranges (its nodes' and load balancers'
+	// addresses, APP_EGRESS_EXTRA_DENY_CIDRS), closed to the runtime whatever name the allowlist
+	// holds: a customer's DNS name can point at them. Both fences carry it.
+	ExtraDenyCIDRs []string
 	// ProvisioningURL is provisioning's in-cluster address, which ctx.storage
 	// and the export-metadata callback call with the project's runtime token.
 	ProvisioningURL string

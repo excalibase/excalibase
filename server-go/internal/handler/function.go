@@ -85,10 +85,10 @@ type FunctionHandler struct {
 	runtimeEdge k8s.EdgePeer
 	// runtimeCiliumFQDN fences each runtime by host name (EXC-558).
 	runtimeCiliumFQDN bool
-	// runtimeClass is the sandbox RuntimeClass the runtime pod runs under.
+	// runtimeClass is the sandbox RuntimeClass the runtime pod runs under; sandbox caches the check of its handler.
 	runtimeClass string
-	// sandbox caches the check of that class's handler.
 	sandbox      *sandboxGate
+	egressDeny   egressDenyList
 	runtimeURLFn func(namespace string) string // tests override; nil → cluster DNS
 	clientMu     sync.Mutex
 	clients      map[string]*edgefn.RuntimeClient // keyed by projectId

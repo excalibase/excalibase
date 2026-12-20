@@ -159,6 +159,10 @@ func (h *FunctionHandler) PutEgress(w http.ResponseWriter, r *http.Request) {
 		httpError(w, safeError(err), http.StatusBadRequest)
 		return
 	}
+	if err := h.refuseInstallHosts(r.Context(), hosts); err != nil {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := h.egressStore.SetEgressHosts(projectID, hosts); err != nil {
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return
@@ -212,6 +216,7 @@ func (h *FunctionHandler) denoRuntimeSpecFor(projectID string) k8s.DenoRuntimeSp
 		PlatformHosts:   h.platformHosts(),
 		Edge:            h.runtimeEdge,
 		CiliumFQDN:      h.runtimeCiliumFQDN,
+		ExtraDenyCIDRs:  h.egressDeny.cidrs,
 		ProvisioningURL: h.runtimeProvisioningURL,
 		RuntimeClass:    h.runtimeClass,
 		// The cap follows the plan; the runtime takes it when it is created or next updated (EXC-899).

@@ -150,7 +150,7 @@ func TestEdgeOffNodesOpensNoNode(t *testing.T) {
 				t.Errorf("%s: %+v", name, rule)
 			}
 		}
-		for _, rule := range buildDenoEgressPolicy(egressNS, nil, edge).Spec.Egress {
+		for _, rule := range buildDenoEgressPolicy(egressNS, nil, edge, nil).Spec.Egress {
 			for _, peer := range rule.To {
 				if peer.IPBlock != nil {
 					t.Errorf("%s: %+v", name, rule)
@@ -164,7 +164,7 @@ func TestEdgeOffNodesOpensNoNode(t *testing.T) {
 func TestEdgeOnNodesNetworkPolicyNamesTheAddresses(t *testing.T) {
 	edge := edgeOnNodes(netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("2001:db8::7"))
 	var got []networkingv1.NetworkPolicyEgressRule
-	for _, rule := range buildDenoEgressPolicy(egressNS, nil, edge).Spec.Egress {
+	for _, rule := range buildDenoEgressPolicy(egressNS, nil, edge, nil).Spec.Egress {
 		if rule.To[0].IPBlock != nil {
 			got = append(got, rule)
 		}
@@ -178,7 +178,7 @@ func TestEdgeOnNodesNetworkPolicyNamesTheAddresses(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("node rules = %+v, want %+v", got, want)
 	}
-	for _, rule := range buildDenoEgressPolicy(egressNS, nil, edgeOnNodes()).Spec.Egress {
+	for _, rule := range buildDenoEgressPolicy(egressNS, nil, edgeOnNodes(), nil).Spec.Egress {
 		// A rule with no peer would open every address.
 		if len(rule.To) == 0 {
 			t.Errorf("no addresses must render no node rule: %+v", rule)
