@@ -21,6 +21,7 @@ const settings: ClusterSettings = {
   canChange: true,
   instances: 1,
   maxCopies: 3,
+  growRestartsPrimary: false,
   readLoginOffered: false,
   serverless: false,
   serverlessOffered: false,
@@ -78,20 +79,43 @@ describe('copies control', () => {
     );
   });
 
-  test('the confirmation says how long writes fail when copies go down', async () => {
+  test('the confirmation says the primary is not restarted when copies go down', async () => {
     const user = userEvent.setup();
     renderCard({ ...settings, instances: 3 });
     await user.selectOptions(await screen.findByTestId('copies-select'), '1');
     await user.click(screen.getByTestId('copies-apply-btn'));
-    expect(await screen.findByText(/Writes fail for about 20 seconds/)).toBeInTheDocument();
+    expect(await screen.findByText(/The primary keeps running/)).toBeInTheDocument();
+    expect(screen.queryByText(/restarts/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/20 seconds/)).not.toBeInTheDocument();
   });
 
-  test('the confirmation says three copies restart the primary once when they are ready', async () => {
+  test('growing a database made with the rule says the primary keeps running and does not promise a restart', async () => {
     const user = userEvent.setup();
     renderCard(settings);
     await user.selectOptions(await screen.findByTestId('copies-select'), '3');
     await user.click(screen.getByTestId('copies-apply-btn'));
-    expect(await screen.findByText(/fails writes for about 10 seconds/)).toBeInTheDocument();
+    expect(await screen.findByText(/The primary keeps running/)).toBeInTheDocument();
+    expect(screen.queryByText(/restarts its primary/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/10 seconds/)).not.toBeInTheDocument();
+  });
+
+  test('growing an older database warns that its first growth restarts the primary once', async () => {
+    const user = userEvent.setup();
+    renderCard({ ...settings, growRestartsPrimary: true });
+    await user.selectOptions(await screen.findByTestId('copies-select'), '2');
+    await user.click(screen.getByTestId('copies-apply-btn'));
+    expect(await screen.findByText(/restarts its primary once/)).toBeInTheDocument();
+    expect(screen.getByText(/for about 10 to 15 seconds/)).toBeInTheDocument();
+    expect(screen.queryByText(/The primary keeps running/)).not.toBeInTheDocument();
+  });
+
+  test('the older-database warning is not shown for a shrink', async () => {
+    const user = userEvent.setup();
+    renderCard({ ...settings, instances: 3, growRestartsPrimary: true });
+    await user.selectOptions(await screen.findByTestId('copies-select'), '1');
+    await user.click(screen.getByTestId('copies-apply-btn'));
+    expect(await screen.findByText(/The primary keeps running/)).toBeInTheDocument();
+    expect(screen.queryByText(/restarts its primary once/)).not.toBeInTheDocument();
   });
 
   test('the same count cannot be applied', async () => {

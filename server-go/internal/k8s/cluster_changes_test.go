@@ -117,13 +117,13 @@ func TestWithTierResizesAndSpreadsACopyAndKeepsTheStorageClass(t *testing.T) {
 	}
 }
 
-func TestWithTierToOneInstanceDropsTheSpreadRule(t *testing.T) {
+func TestWithTierToOneInstanceKeepsTheSpreadRule(t *testing.T) {
 	opts := clusterOpts("p1", "org-p1")
 	spread := BuildPostgreSQLCluster(opts)
 	free := config.TierConfig{Instances: 1, StorageSize: "500Gi", Memory: "512Mi", CPU: "0.5", StatementTimeout: "15s"}
 	moved := WithTier(spread, free, "500Gi")
-	if _, found, _ := unstructured.NestedMap(moved.Object, "spec", "affinity"); found {
-		t.Error("a single-instance cluster kept the one-per-node rule")
+	if _, found, _ := unstructured.NestedMap(moved.Object, "spec", "affinity"); !found {
+		t.Error("a single-instance cluster lost the one-per-node rule, so growing again would replace its primary")
 	}
 }
 
@@ -194,8 +194,8 @@ func TestWithSizingOfRestoresTheSizeButKeepsTheDisk(t *testing.T) {
 		specString(t, back, "primaryUpdateMethod") != "restart" {
 		t.Errorf("size not put back: %v", back.Object["spec"])
 	}
-	if _, found, _ := unstructured.NestedMap(back.Object, "spec", "affinity"); found {
-		t.Error("the one-per-node rule of the failed plan was kept")
+	if _, found, _ := unstructured.NestedMap(back.Object, "spec", "affinity"); !found {
+		t.Error("the rule the one-copy cluster had was lost")
 	}
 }
 

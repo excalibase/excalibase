@@ -19,6 +19,8 @@ export interface ClusterSettings {
   instances: number;
   // The most copies one database may run on the organization's plan; 0 while choosing copies is off (EXC-952).
   maxCopies: number;
+  // True for a one-copy database made before the one-per-machine rule was set at its first copy: growing it restarts the primary once (EXC-1025).
+  growRestartsPrimary: boolean;
   // Whether an Admin may add the read-only login: it is switched on and the project has none (EXC-955).
   readLoginOffered: boolean;
   // Whether the database sleeps when idle, and whether this platform and database allow the choice (EXC-996).

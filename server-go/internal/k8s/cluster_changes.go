@@ -121,7 +121,6 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 		spec = map[string]interface{}{}
 	}
 	storageClass, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
-	delete(spec, "affinity")
 	applyTierSizing(spec, tier, storageClass, ready)
 	holdRequiredRule(cluster, spec, tier.Instances)
 	// A plan change rolls the pods anyway, so a cluster made before the fast
@@ -306,10 +305,7 @@ func WithCopies(cluster *unstructured.Unstructured, copies int) *unstructured.Un
 		spec = map[string]interface{}{}
 	}
 	spec["instances"] = int64(copies)
-	delete(spec, "affinity")
-	if copies > 1 {
-		spec["affinity"] = oneInstancePerNode()
-	}
+	setOneInstancePerNode(spec)
 	applyUpdatePolicy(spec, copies)
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
 	applyReplicationGuarantee(spec, copies, int(ready))
@@ -374,3 +370,12 @@ const (
 	syncMethodField     = "method"
 	synchronousField    = "synchronous"
 )
+
+// SpreadsFromTheFirstCopy is whether the cluster already carries the required
+// one-copy-per-server rule, so growing it leaves the primary's pod alone. A cluster
+// made before the rule was set at the first copy does not: its first growth adds the
+// rule, and the operator replaces the primary once.
+func SpreadsFromTheFirstCopy(cluster *unstructured.Unstructured) bool {
+	affinity, _, _ := unstructured.NestedMap(cluster.Object, "spec", "affinity")
+	return affinity["enablePodAntiAffinity"] == true && affinity["podAntiAffinityType"] == "required"
+}

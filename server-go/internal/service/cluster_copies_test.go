@@ -459,3 +459,34 @@ func TestSetCopies_AReadAddressThatCannotFollowIsReportedAsRetryable(t *testing.
 		t.Fatalf("err = %v, want the retryable error without the inner detail", err)
 	}
 }
+
+// EXC-1025: Studio warns about a restart only where growing really restarts the primary:
+// a cluster made before the one-per-node rule was set at the first copy.
+func TestClusterSettings_SaysWhetherGrowingRestartsThePrimary(t *testing.T) {
+	svc, _, mock := setupCopiesTest(t)
+	got, err := svc.ClusterSettings(context.Background(), testOpsDB)
+	if err != nil {
+		t.Fatalf("ClusterSettings: %v", err)
+	}
+	if got.GrowRestartsPrimary {
+		t.Error("a cluster that carries the rule from its first copy was reported as restarting when it grows")
+	}
+	legacy := opsCluster(t, mock)
+	unstructured.RemoveNestedField(legacy.Object, "spec", "affinity")
+	if err := mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, legacy); err != nil {
+		t.Fatal(err)
+	}
+	got, err = svc.ClusterSettings(context.Background(), testOpsDB)
+	if err != nil {
+		t.Fatalf("ClusterSettings: %v", err)
+	}
+	if !got.GrowRestartsPrimary {
+		t.Error("a one-copy cluster without the rule was not reported as restarting when it grows")
+	}
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatalf("SetCopies: %v", err)
+	}
+	if got, _ = svc.ClusterSettings(context.Background(), testOpsDB); got.GrowRestartsPrimary {
+		t.Error("a cluster that already runs three copies was reported as restarting when it grows")
+	}
+}
