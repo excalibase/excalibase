@@ -135,7 +135,7 @@ jobs:
             echo "| patched candidate | $after_all | $after_fixable |"
             echo ''
             echo "Server, extensions and pgdg packages: identical (diff of the inventory is empty)."
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "fixable Critical after: $after_fixable"
           [ "$after_fixable" -eq 0 ] || { echo "::error::$after_fixable fixable Critical remain after the patch"; exit 1; }
 
