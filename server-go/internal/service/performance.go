@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -36,10 +37,24 @@ func NewPerformanceService(store storage.InstanceStore, client k8s.KubeClient) *
 	return &PerformanceService{store: store, k8sClient: client}
 }
 
-func (s *PerformanceService) GetSummary(ctx context.Context, projectID string) (*domain.PerformanceSummary, error) {
+// runningInstance is the project's row when its database is running. A paused,
+// pausing or resuming project has no database pod to ask: it answers the same
+// not-servable error the other database routes do (EXC-1055).
+func (s *PerformanceService) runningInstance(projectID string) (*domain.DatabaseInstance, error) {
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
+	}
+	if !domain.IsActive(inst.Status) {
+		return nil, projectdb.ErrNotServable
+	}
+	return inst, nil
+}
+
+func (s *PerformanceService) GetSummary(ctx context.Context, projectID string) (*domain.PerformanceSummary, error) {
+	inst, err := s.runningInstance(projectID)
+	if err != nil {
+		return nil, err
 	}
 
 	summary := &domain.PerformanceSummary{Available: true}
@@ -109,9 +124,9 @@ func (s *PerformanceService) queryFloat(ctx context.Context, inst *domain.Databa
 // GetTopQueries is the project's own statements, read as the slow-queries
 // page reads them (EXC-654).
 func (s *PerformanceService) GetTopQueries(ctx context.Context, projectID string, limit int) ([]domain.QueryStat, error) {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
+	inst, err := s.runningInstance(projectID)
+	if err != nil {
+		return nil, err
 	}
 	statements, err := s.projectStatements(ctx, inst, queryRows(limit))
 	if err != nil {
@@ -169,9 +184,9 @@ func (s *PerformanceService) readStatements(ctx context.Context, inst *domain.Da
 }
 
 func (s *PerformanceService) GetWaitEvents(ctx context.Context, projectID string) ([]domain.WaitEvent, error) {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
+	inst, err := s.runningInstance(projectID)
+	if err != nil {
+		return nil, err
 	}
 
 	sql := `SELECT wait_event_type, wait_event, count(*) FROM pg_stat_activity WHERE wait_event IS NOT NULL GROUP BY wait_event_type, wait_event ORDER BY count DESC`

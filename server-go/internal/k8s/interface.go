@@ -58,11 +58,6 @@ type KubeClient interface {
 	// otherwise an error wrapping ErrVolumeExpansionUnsupported, or the
 	// lookup's own error.
 	ClusterVolumesExpandable(ctx context.Context, namespace, clusterName string) error
-	// GrowClusterVolumes asks every volume claim of the named CNPG cluster for
-	// size (a claim already that large or larger is left alone). CloudNativePG
-	// leaves the claims alone while a database's disk is full, so a grow that
-	// only changes the Cluster never brings a full database back.
-	GrowClusterVolumes(ctx context.Context, namespace, clusterName, size string) error
 	GetPods(ctx context.Context, namespace, labelSelector string) ([]corev1.Pod, error)
 	IsPodReady(ctx context.Context, namespace, name string) (bool, error)
 	// PodLogTail is the last lines of one container's log.

@@ -717,12 +717,10 @@ func (s *DBEndpointService) addPublicEndpoint(
 			return fmt.Errorf("read database endpoint state: %w", err)
 		}
 	}
-	postgresStrings := domain.DBEndpointConnectionStrings(host, endpoint.Port, inst.Username, inst.DatabaseName)
 	view.Enabled = endpoint.PublicEnabled
 	view.Host = host
 	view.Port = endpoint.Port
-	view.Connection.RequireTLS = postgresStrings.RequireTLS
-	view.Connection.AllowPlaintext = postgresStrings.AllowPlaintext
+	setPublicPostgresStrings(view, inst, host, endpoint.Port)
 	if err := s.addIPv6View(ctx, inst, view); err != nil {
 		return err
 	}

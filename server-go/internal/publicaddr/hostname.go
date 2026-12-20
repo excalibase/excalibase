@@ -36,13 +36,8 @@ func ValidateHostSyntax(host string) error {
 	if name == "" || len(name) > maxHostnameLen || !strings.Contains(name, ".") {
 		return fmt.Errorf("%w: %q", ErrInvalidHost, host)
 	}
-	if slices.Contains(internalNames, name) {
+	if IsInternalName(host) {
 		return fmt.Errorf("%w: %q resolves inside the platform network", ErrInvalidHost, host)
-	}
-	for _, suffix := range internalSuffixes {
-		if strings.HasSuffix(name, suffix) {
-			return fmt.Errorf("%w: %q resolves inside the platform network", ErrInvalidHost, host)
-		}
 	}
 	for _, label := range strings.Split(name, ".") {
 		if !validLabel(label) {
@@ -50,6 +45,15 @@ func ValidateHostSyntax(host string) error {
 		}
 	}
 	return nil
+}
+
+// IsInternalName reports whether a hostname is one that only resolves inside
+// the platform network (a cluster service name, .local, localhost, ...).
+func IsInternalName(host string) bool {
+	name := canonicalName(host)
+	return slices.Contains(internalNames, name) || slices.ContainsFunc(internalSuffixes, func(suffix string) bool {
+		return strings.HasSuffix(name, suffix)
+	})
 }
 
 // looksLikeAddress catches malformed literals (zone ids, mixed notation) so

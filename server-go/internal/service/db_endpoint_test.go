@@ -333,8 +333,15 @@ func TestRequireTLSSurvivesTurningTheEndpointOffAndOn(t *testing.T) {
 	if view.RequireTLS {
 		t.Fatal("the TLS choice belongs to the project, not to the port")
 	}
-	if !strings.Contains(view.Connection.RequireTLS, "verify-full") {
-		t.Fatal("both strings must still be shown so the customer sees what they chose")
+	if view.Connection.RequireTLS != "" || view.Connection.AllowPlaintext != "" {
+		t.Fatalf("a closed port has no address to show (EXC-1055): %+v", view.Connection)
+	}
+	reopened, err := h.svc.SetPublic(ctx, endpointProject, true)
+	if err != nil {
+		t.Fatalf("re-enable: %v", err)
+	}
+	if reopened.RequireTLS || !strings.Contains(reopened.Connection.AllowPlaintext, "sslmode=prefer") {
+		t.Fatalf("the choice must come back with the port: %+v", reopened)
 	}
 }
 

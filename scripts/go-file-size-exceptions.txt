@@ -27,7 +27,6 @@
 871 server-go/internal/dockerbuilds/runner_test.go
 868 server-go/internal/service/backup_adapter_docker_test.go
 829 server-go/internal/k8s/client.go
-802 server-go/internal/service/db_endpoint.go
 824 server-go/internal/service/project_registration.go
 848 server-go/cmd/server/route_policy_coverage_test.go
 813 server-go/internal/apppreviews/service.go
