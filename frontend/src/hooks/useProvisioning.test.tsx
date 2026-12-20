@@ -108,6 +108,18 @@ describe('useProvisioning hooks', () => {
     expect(api.delete).toHaveBeenCalledWith('/provision/proj-1', { headers: { Prefer: 'respond-async' } });
   });
 
+  test('useDeprovisionDatabase sends the backups choice the window told, and only that', async () => {
+    vi.mocked(api.delete).mockResolvedValue({} as never);
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useDeprovisionDatabase(), { wrapper: Wrapper });
+    result.current.mutate({ projectId: 'p1', lastDatabase: true, confirmDeleteBackups: true });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(api.delete).toHaveBeenLastCalledWith('/provision/p1', { headers: { Prefer: 'respond-async' }, data: { lastDatabase: true, confirmDeleteBackups: true } });
+    result.current.mutate({ projectId: 'p2', confirmDeleteBackups: false });
+    await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(2));
+    expect(api.delete).toHaveBeenLastCalledWith('/provision/p2', { headers: { Prefer: 'respond-async' }, data: { confirmDeleteBackups: false } });
+  });
+
   test('useConfigureBackup POSTs the schedule', async () => {
     vi.mocked(api.post).mockResolvedValueOnce({ data: {} } as never);
     const { Wrapper } = makeWrapper();

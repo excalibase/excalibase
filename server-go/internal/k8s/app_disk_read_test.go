@@ -88,8 +88,8 @@ func TestStreamAppDiskExec_TarsTheDiskInAPodThatMountsItReadOnly(t *testing.T) {
 		t.Fatalf("the reader mounts the app's claim read-only: %+v", pod.Volumes)
 	}
 	security := pod.Containers[0].SecurityContext
-	if security.RunAsUser == nil || *security.RunAsUser != 0 || len(security.Capabilities.Add) != 1 || security.Capabilities.Add[0] != "DAC_READ_SEARCH" {
-		t.Fatalf("root with only the read capability: %+v", security)
+	if security.RunAsUser == nil || *security.RunAsUser != 0 || len(security.Capabilities.Add) != 1 || security.Capabilities.Add[0] != "DAC_OVERRIDE" {
+		t.Fatalf("root with only DAC_OVERRIDE (baseline admits it, DAC_READ_SEARCH it refuses): %+v", security)
 	}
 	assertDiskJobPod(t, pod)
 	if jobsLeft(t, clientset) != 0 {
@@ -223,5 +223,115 @@ func TestStreamAppDiskExec_TarsExitStatusIsNotAJobFault(t *testing.T) {
 	recordExec(c, "", errors.New("exec: connection reset"))
 	if err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, testDiskJobs, []string{"sh"}, io.Discard); !errors.Is(err, ErrAppDiskJob) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// failedCreate plays the Job controller of a cluster whose pod security or quota refuses the Job's pod: no pod, and a
+// FailedCreate event on the Job.
+func failedCreate(clientset *fake.Clientset, message string) {
+	clientset.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		job := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+		event := &corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Name: job.Name + ".1", Namespace: job.Namespace},
+			InvolvedObject: corev1.ObjectReference{Kind: "Job", Name: job.Name, Namespace: job.Namespace, UID: job.UID},
+			Type:           corev1.EventTypeWarning, Reason: "FailedCreate", Message: message,
+		}
+		return false, nil, clientset.Tracker().Add(event)
+	})
+}
+
+const podSecurityRefusal = `Error creating: pods "app-disk-read-x-abc12" is forbidden: violates PodSecurity "baseline:latest": non-default capabilities (container "disk" must not include "DAC_READ_SEARCH" in securityContext.capabilities.add)`
+
+// A pod the cluster refuses is reported at once, with a reason that names nothing of the cluster, and the job is removed.
+func TestStreamAppDiskExec_ARefusedPodFailsAtOnceWithItsReason(t *testing.T) {
+	cases := []struct {
+		name, event string
+		kind        RefusedPodKind
+	}{
+		{"pod security", podSecurityRefusal, RefusedBySecurity},
+		{"quota", `Error creating: pods "app-disk-read-x-abc12" is forbidden: exceeded quota: tenant-quota, requested: pods=1, used: pods=20, limited: pods=20`, RefusedByQuota},
+		{"anything else", `Error creating: admission webhook "x.internal" denied the request`, RefusedOther},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { assertRefusedAtOnce(t, tc.event, tc.kind) })
+	}
+}
+
+func assertRefusedAtOnce(t *testing.T, event string, kind RefusedPodKind) {
+	t.Helper()
+	c, clientset := newLifecycleFakeClient()
+	app := diskApp()
+	deployedApp(t, c, app)
+	failedCreate(clientset, event)
+	calls := recordExec(c, "x", nil)
+	started := time.Now()
+	err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, testDiskJobs, []string{"sh"}, io.Discard)
+	var refused *PodRefusedError
+	if !errors.As(err, &refused) || refused.Kind != kind || !errors.Is(err, ErrAppDiskJob) {
+		t.Fatalf("err = %v", err)
+	}
+	if time.Since(started) > time.Second || len(*calls) != 0 || jobsLeft(t, clientset) != 0 {
+		t.Fatalf("after %s, %d execs, %d jobs left", time.Since(started), len(*calls), jobsLeft(t, clientset))
+	}
+	for _, internal := range []string{"app-disk-read", testNamespace, "tenant-quota", "x.internal", "DAC_READ_SEARCH"} {
+		if strings.Contains(refused.Error(), internal) {
+			t.Errorf("%q leaks %q to the customer", refused.Error(), internal)
+		}
+	}
+	if refused.Detail == "" {
+		t.Error("the cluster's own words are kept for the log")
+	}
+}
+
+// The control: the same Job with no refusal and a pod that runs is read, and an event of an older Job of the same name
+// (a retry) is not this Job's.
+func TestStreamAppDiskExec_AnEventOfAnEarlierJobOfTheSameNameIsNotRead(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	app := diskApp()
+	deployedApp(t, c, app)
+	jobPodsRunAs(clientset, corev1.PodRunning)
+	old := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "old", Namespace: testNamespace},
+		InvolvedObject: corev1.ObjectReference{Kind: "Job", Name: diskJobReadPrefix + app.ID, UID: "an-earlier-job"},
+		Reason:         "FailedCreate", Message: podSecurityRefusal,
+	}
+	if err := clientset.Tracker().Add(old); err != nil {
+		t.Fatal(err)
+	}
+	clientset.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		action.(k8stesting.CreateAction).GetObject().(*batchv1.Job).UID = "this-job"
+		return false, nil, nil
+	})
+	recordExec(c, "x", nil)
+	if err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, testDiskJobs, []string{"sh"}, io.Discard); err != nil {
+		t.Fatalf("a refusal of an earlier Job failed this one: %v", err)
+	}
+}
+
+// The reader pod needs no network: its data leaves through exec. It is fenced from all egress, in the namespace's
+// policies, before it starts.
+func TestStreamAppDiskExec_FencesTheReaderPodFromAllEgress(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	app := diskApp()
+	deployedApp(t, c, app)
+	jobPodsRunAs(clientset, corev1.PodRunning)
+	recordExec(c, "x", nil)
+	if err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, testDiskJobs, []string{"sh"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := clientset.NetworkingV1().NetworkPolicies(testNamespace).Get(context.Background(), diskJobEgressPolicy, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("no egress policy for the disk jobs: %v", err)
+	}
+	if len(policy.Spec.Egress) != 0 || len(policy.Spec.PolicyTypes) != 1 || policy.Spec.PolicyTypes[0] != "Egress" {
+		t.Fatalf("it must deny all egress and say nothing of ingress: %+v", policy.Spec)
+	}
+	job := diskJob(testNamespace, "n", app.ID, testDiskJobs, "x", nil, nil, &corev1.SecurityContext{})
+	selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
+	if err != nil || !selector.Matches(labelSet(job.Spec.Template.Labels)) {
+		t.Fatalf("the policy selects the disk jobs' pods: %v", err)
+	}
+	if selector.Matches(labelSet(map[string]string{"app.kubernetes.io/name": "postgres"})) {
+		t.Fatal("the policy selects only disk jobs")
 	}
 }

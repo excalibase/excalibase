@@ -171,7 +171,7 @@ describe('SettingsPage — after a deletion', () => {
     await userEvent.type(screen.getByTestId('confirm-input'), 'p-1');
     await userEvent.click(screen.getByTestId('modal-confirm'));
 
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/provision/p-1', RESPOND_ASYNC));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/provision/p-1', { ...RESPOND_ASYNC, data: { confirmDeleteBackups: false } }));
     expect(await screen.findByTestId('projects-list-page')).toBeInTheDocument();
   });
 });

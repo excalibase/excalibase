@@ -23,6 +23,9 @@ import (
 // A held backup reads an app's disk (EXC-944) from a short pod that mounts the claim read-only in the app's sandbox,
 // with the tools image: the disk holds what the tenant wrote, so it is never read in the platform's own pod. The pod only
 // sleeps; the platform runs tar in it through exec and streams stdout, since a job's log is not safe for binary data.
+// capDACOverride lets root read and open files whatever their owner and mode. Baseline admits it; DAC_READ_SEARCH it refuses.
+const capDACOverride corev1.Capability = "DAC_OVERRIDE"
+
 const (
 	diskJobReadPrefix = "app-disk-read-"
 	// A pod that holds the claim is waited for this long to stop, and then this long to start.
@@ -58,12 +61,17 @@ func (c *Client) StreamAppDiskExec(ctx context.Context, namespace, appID string,
 	if err := c.waitForNoAppPod(ctx, namespace, appID); err != nil {
 		return err
 	}
+	// Only DAC_OVERRIDE, which the namespaces' baseline pod security level admits (DAC_READ_SEARCH it refuses): root
+	// reads files of any owner and mode, and the claim is mounted read-only, so nothing can be written through it.
+	if err := c.ensureDiskJobEgressPolicy(ctx, namespace); err != nil {
+		return err
+	}
 	root := int64(0)
 	job := diskJob(namespace, diskJobReadPrefix+appID, appID, opts, "sleep "+strconv.FormatInt(int64(opts.Timeout/time.Second), 10),
 		[]corev1.Volume{claimVolume("disk", claim, true)},
 		[]corev1.VolumeMount{{Name: "disk", MountPath: diskMountPath, ReadOnly: true}},
 		&corev1.SecurityContext{RunAsUser: &root, Capabilities: &corev1.Capabilities{
-			Drop: []corev1.Capability{"ALL"}, Add: []corev1.Capability{"DAC_READ_SEARCH"},
+			Drop: []corev1.Capability{"ALL"}, Add: []corev1.Capability{capDACOverride},
 		}})
 	return c.execInDiskJob(ctx, namespace, job, cmd, dst)
 }
@@ -75,7 +83,8 @@ func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batch
 	if err := c.deleteDiskJob(ctx, namespace, job.Name, diskReadCleanupWait); err != nil {
 		return err
 	}
-	if _, err := c.clientset.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil {
+	created, err := c.clientset.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
+	if err != nil {
 		return fmt.Errorf("start %s: %w", job.Name, err)
 	}
 	defer func() {
@@ -84,7 +93,7 @@ func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batch
 			log.Printf("app disk read %s/%s: the reader job is not gone yet: %v", namespace, job.Name, cleanErr)
 		}
 	}()
-	pod, err := c.waitForJobPodRunning(ctx, namespace, job.Name)
+	pod, err := c.waitForJobPodRunning(ctx, namespace, created)
 	if err != nil {
 		return err
 	}
@@ -122,7 +131,8 @@ func (c *Client) waitForNoAppPod(ctx context.Context, namespace, appID string) e
 }
 
 // waitForJobPodRunning is the name of the job's pod once its container runs.
-func (c *Client) waitForJobPodRunning(ctx context.Context, namespace, jobName string) (string, error) {
+func (c *Client) waitForJobPodRunning(ctx context.Context, namespace string, job *batchv1.Job) (string, error) {
+	jobName := job.Name
 	var name string
 	err := wait.PollUntilContextTimeout(ctx, appRolloutPollInterval, diskReadStartTimeout, true, func(ctx context.Context) (bool, error) {
 		pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + jobName})
@@ -139,10 +149,18 @@ func (c *Client) waitForJobPodRunning(ctx context.Context, namespace, jobName st
 				return false, fmt.Errorf("%w: the pod of %s ended before it was read: %s", ErrAppDiskJob, jobName, pod.Status.Reason)
 			}
 		}
-		return false, nil
+		if len(pods.Items) > 0 {
+			return false, nil
+		}
+		// No pod: the cluster may have refused to make it. That is said at once, not after the start timeout.
+		return false, c.podRefusal(ctx, namespace, job)
 	})
 	if err != nil {
 		log.Printf("app disk read %s/%s: %v", namespace, jobName, err)
+		var refused *PodRefusedError
+		if errors.As(err, &refused) {
+			return "", err
+		}
 		if errors.Is(err, ErrAppDiskJob) {
 			return "", err
 		}

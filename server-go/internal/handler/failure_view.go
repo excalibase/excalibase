@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
@@ -90,5 +91,13 @@ func deletionErrorForCaller(ctx context.Context, raw, namespace string) string {
 	if user := auth.GetUser(ctx); user != nil && auth.SeesRawProvisioningText(user.Role) {
 		return domain.ScrubClusterText(raw, namespace)
 	}
+	if sentence := heldDiskRefusedPattern.FindString(raw); sentence != "" {
+		return sentence
+	}
 	return deletionStopped
 }
+
+// heldDiskRefusedPattern finds our own sentence for a copy of an app's disk the cluster would not start, with only its
+// kind free; it is the one cause of a stopped deletion a customer reads.
+var heldDiskRefusedPattern = regexp.MustCompile(strings.Replace(regexp.QuoteMeta(service.HeldDiskRefusedFormat), "%s",
+	"(?:"+strings.Join([]string{regexp.QuoteMeta(string(k8s.RefusedBySecurity)), regexp.QuoteMeta(string(k8s.RefusedByQuota)), regexp.QuoteMeta(string(k8s.RefusedOther))}, "|")+")", 1))

@@ -91,7 +91,7 @@ func (w *HeldAppDiskWriter) Write(ctx context.Context, inst *domain.DatabaseInst
 	var failures []error
 	for _, app := range apps {
 		if err := w.holdApp(ctx, inst, container.ID, app); err != nil {
-			failures = append(failures, fmt.Errorf("hold the disk of app %s: %w", app.ID, err))
+			failures = append(failures, fmt.Errorf("hold the disk of app %s: %w", app.ID, refusalForCustomer(inst.ProjectID, app.ID, err)))
 		}
 	}
 	return errors.Join(failures...)
@@ -313,4 +313,20 @@ func (w *HeldAppDiskWriter) produce(ctx context.Context, inst *domain.DatabaseIn
 		return err
 	}
 	return zipped.Close()
+}
+
+// HeldDiskRefusedFormat is what a customer reads when the cluster would not start the pod that copies an app's disk
+// (pod security, quota): our own sentence, the kind only. The project is kept, since nothing is deleted without the
+// copy unless the caller chose to delete the backups.
+const HeldDiskRefusedFormat = "the project was kept: the copy of an app's disk could not be made, because the cluster refused to start it (%s). Try again later, or delete the project with its backups"
+
+// refusalForCustomer swaps a refused pod's error for the sentence above, keeping the transient class so the removal
+// retries, and logs the cluster's own words. Any other error passes as it is.
+func refusalForCustomer(projectID, appID string, err error) error {
+	var refused *k8s.PodRefusedError
+	if !errors.As(err, &refused) {
+		return err
+	}
+	log.Printf("held backup of app %s of %s: the cluster refused the reader pod: %s", appID, projectID, refused.Detail)
+	return classified(errHeldTransient, fmt.Errorf(HeldDiskRefusedFormat, refused.Kind))
 }

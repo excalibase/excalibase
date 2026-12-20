@@ -114,6 +114,8 @@ export const useProvisionDatabase = () => {
 export interface DeleteTarget {
   readonly projectId: string;
   readonly lastDatabase?: boolean;
+  // What the window told the user about the backups: true deletes them with the project, false keeps them 14 days.
+  readonly confirmDeleteBackups?: boolean;
 }
 
 // A project holding data is stopped (backup first) before its grace period;
@@ -124,9 +126,11 @@ export const useDeprovisionDatabase = (followMs = PROJECT_FOLLOW_MS) => {
 
   return useMutation({
     mutationFn: async (target: string | DeleteTarget) => {
-      const { projectId, lastDatabase } = typeof target === 'string' ? { projectId: target, lastDatabase: undefined } : target;
+      const { projectId, lastDatabase, confirmDeleteBackups } = typeof target === 'string' ? { projectId: target, lastDatabase: undefined, confirmDeleteBackups: undefined } : target;
       // What the page told the user about the project's other databases; the server refuses a delete that finds otherwise.
-      const config = lastDatabase === undefined ? RESPOND_ASYNC : { ...RESPOND_ASYNC, data: { lastDatabase } };
+      // What it told the user about the backups goes the same way; absent leaves the server's recorded choice as it is.
+      const data = { ...(lastDatabase === undefined ? {} : { lastDatabase }), ...(confirmDeleteBackups === undefined ? {} : { confirmDeleteBackups }) };
+      const config = Object.keys(data).length === 0 ? RESPOND_ASYNC : { ...RESPOND_ASYNC, data };
       const response = await api.delete<{ status?: string }>(`/provision/${projectId}`, config);
       return settleProject(projectId, 'deletion', response, followMs);
     },
