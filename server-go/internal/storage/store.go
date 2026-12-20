@@ -299,6 +299,13 @@ func ApplyBeginDeletion(inst *domain.DatabaseInstance, deleteBackups *bool) (boo
 	inst.DeletionStep = ""
 	inst.DeletionError = ""
 	inst.DeletionHeldBy = ""
+	// The claim is when the deletion is owed. A scheduled project keeps its own
+	// date; any other row gets now, so the deletion sweep finishes a teardown
+	// that a restart cut short instead of leaving the row in DELETING for ever.
+	if inst.DeletionDueAt == nil {
+		due := time.Now().UTC()
+		inst.DeletionDueAt = &due
+	}
 	inst.UpdatedAt = &domain.FlexTime{Time: time.Now()}
 	return effective, nil
 }

@@ -108,7 +108,7 @@ test.describe('admin console tables', () => {
     await dialog.getByLabel('Reason').fill('abandoned load-test projects');
     await dialog.getByRole('button', { name: 'Delete' }).click();
 
-    await expect(page.getByText('Deleted 2 of 2 projects.')).toBeVisible();
+    await expect(page.getByText('Started deleting 2 of 2 projects.')).toBeVisible();
     expect(drops.map((d) => d.path).sort()).toEqual(['/api/admin/projects/proj-88', '/api/admin/projects/proj-89']);
     expect(drops.every((d) => (d.body as { reason: string }).reason === 'abandoned load-test projects')).toBe(true);
   });

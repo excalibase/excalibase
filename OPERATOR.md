@@ -751,6 +751,15 @@ Find rows waiting for a retry with
 202 once the project is `DELETING` and tears it down in the background; the
 row is gone when it finishes, or stays `DELETING` with `deletion_step` and
 `deletion_error`. A teardown never depends on the request staying connected.
+Without the header the call waits for the end: a MySQL project can take
+minutes, longer than an edge proxy waits (about 50 s), so a script that
+cannot wait should send it and read `GET /api/admin/projects` until the
+project is gone. That list shows a stopped delete's `deletionStep` and
+`deletionError`, and the admin console reads it every 3 s while a project is
+`DELETING`. Starting a delete records it as due at once, so a restart of
+provisioning does not lose it: the deletion sweep (leader replica, every
+15 minutes unless `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` says otherwise) finishes any `DELETING` row whose due time has passed, and tries a
+stopped one again on every tick.
 
 **Where a restore reads from:** the K8s restore adapter resolves endpoint,
 bucket, region and credentials through `ProvisioningService.BackupStorage()`

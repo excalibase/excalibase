@@ -250,3 +250,36 @@ func TestInstances_UpdateIfStatusPinsTheWrite(t *testing.T) {
 		t.Errorf("episode backup not persisted: %+v", reloaded)
 	}
 }
+
+// A claim records when the deletion is owed, so the sweep finishes a teardown a
+// restart cut short; a scheduled project keeps the date it was given.
+func TestInstances_BeginDeletionRecordsWhenTheDeletionIsOwed(t *testing.T) {
+	store := testStore(t)
+	live := instanceRow("proj-due0001", "org-due")
+	scheduled := instanceRow("proj-due0002", "org-due")
+	for _, inst := range []*domain.DatabaseInstance{live, scheduled} {
+		if err := store.Create(inst); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+	}
+	given := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	scheduled.Status = string(domain.StatusPendingDeletion)
+	scheduled.DeletionDueAt = &given
+	if err := store.Update(scheduled); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	for _, id := range []string{live.ProjectID, scheduled.ProjectID} {
+		if _, err := store.BeginDeletion(id, nil); err != nil {
+			t.Fatalf("BeginDeletion %s: %v", id, err)
+		}
+	}
+	got, _ := store.FindByProjectID(live.ProjectID)
+	if got.DeletionDueAt == nil || time.Since(*got.DeletionDueAt) > time.Minute {
+		t.Errorf("live project: DeletionDueAt = %v, want the claim time", got.DeletionDueAt)
+	}
+	kept, _ := store.FindByProjectID(scheduled.ProjectID)
+	if kept.DeletionDueAt == nil || !kept.DeletionDueAt.Equal(given) {
+		t.Errorf("scheduled project: DeletionDueAt = %v, want %v", kept.DeletionDueAt, given)
+	}
+}
