@@ -3,7 +3,7 @@ import type { Org } from '../../../api/orgs';
 import type { TierConfig } from '../../../api/tiers';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { useOrgCredits } from '../../../api/credits';
-import { dollars } from '../../../pages/usage/creditsFormat';
+import { creditOnItsWay, dollars } from '../../../pages/usage/creditsFormat';
 import { planMemory, tierLabel } from '../../../pages/provision/provisionModel';
 import { PlanBudgetLeft } from '../../PlanBudgetLeft';
 
@@ -40,6 +40,7 @@ export function PlanSummary({ orgs, org, onOrgChange, plan, mysql, orgError }: P
       {plan && <div className={ROW}><span className="text-text-tertiary">Instances</span><span className="text-text-primary">{plan.instances}</span></div>}
       {plan?.backupEnabled && <div className={ROW}><span className="text-text-tertiary">Backups</span><span className="text-text-primary">Included</span></div>}
       {credit && (<><div className="h-px bg-border-primary" /><div className={ROW}><span className="text-text-tertiary">Credits left</span><span className="text-text-primary">{dollars(credit.balanceMicros)}</span></div></>)}
+      {credit?.trial?.state === 'pending' && <p className="text-xs text-text-tertiary">{creditOnItsWay(credit.trial.amountMicros)}</p>}
       <PlanBudgetLeft orgId={org?.id} />
       <div className="text-xs text-text-tertiary">Projects take their organization&apos;s plan. Limits per plan are listed in <Link to="/usage" className="text-purple-300 hover:underline">Usage &amp; credits</Link>.</div>
     </aside>

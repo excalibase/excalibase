@@ -68,6 +68,10 @@ export interface CreditOverview {
   zero?: CreditZero | null;
 }
 
+// A grant still on its way is read again, so a page left open catches up by itself.
+export const creditsPollInterval = (overview: CreditOverview | undefined): number | false =>
+  overview?.trial?.state === 'pending' ? 10_000 : false;
+
 export const creditsKey = (orgId: string | undefined) => ['credits', orgId] as const;
 
 export function useOrgCredits(orgId: string | undefined, enabled: boolean) {
@@ -76,6 +80,7 @@ export function useOrgCredits(orgId: string | undefined, enabled: boolean) {
     queryFn: async () => (await api.get<CreditOverview>(`/orgs/${orgId}/credits/`)).data,
     enabled: enabled && Boolean(orgId),
     staleTime: 30_000,
+    refetchInterval: (query) => creditsPollInterval(query.state.data),
   });
 }
 

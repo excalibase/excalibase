@@ -34,6 +34,10 @@ export function daysLeft(expiresAt: string | null, now: Date): number | null {
   return Math.max(0, Math.ceil((at - now.getTime()) / DAY_MS));
 }
 
+// Said while the sign-up credit has been asked for and is not yet in the balance.
+export const creditOnItsWay = (micros: number): string =>
+  `Your ${dollars(micros)} sign-up credit is being added. It is not in the balance yet.`;
+
 // The UTC month a statement is for, as YYYY-MM.
 export function utcMonth(now: Date): string {
   return now.toISOString().slice(0, 7);

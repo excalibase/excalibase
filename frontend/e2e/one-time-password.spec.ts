@@ -131,6 +131,7 @@ test.describe('Database password, shown once', () => {
     await expect(page.getByTestId('otp-password')).toHaveText(RESET_PASSWORD, { timeout: FIRST_RENDER });
     expect(rotateBody).toBeNull();
     await page.getByRole('button', { name: "I've saved it" }).click();
+    await page.getByRole('button', { name: 'Close anyway' }).click();
     await expect(page.getByTestId('otp-password')).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText(RESET_PASSWORD);
 

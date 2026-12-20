@@ -11,6 +11,7 @@ interface Props {
   readonly apiUrl: string;
   readonly projectId: string;
   readonly table?: string;
+  readonly columns?: readonly string[];
   // The key typed in the snippets: its value when made here, a placeholder when it already existed, none before step 4.
   readonly keyValue?: string;
   readonly keyReady: boolean;
@@ -19,9 +20,9 @@ interface Props {
 
 function codeFor(tab: Tab, props: Props): string {
   const key = props.keyValue ?? 'esk_pub_...';
-  if (tab === 'JavaScript') return sdkSnippet(props.apiUrl, props.projectId, props.table, key);
-  if (tab === 'curl') return curlSnippet(props.apiUrl, props.projectId, props.table, key);
-  return graphqlSnippet(props.apiUrl, props.projectId, key);
+  if (tab === 'JavaScript') return sdkSnippet(props.apiUrl, props.projectId, props.table, key, props.columns);
+  if (tab === 'curl') return curlSnippet(props.apiUrl, props.projectId, props.table, key, props.columns);
+  return graphqlSnippet(props.apiUrl, props.projectId, key, props.table, props.columns);
 }
 
 function statusText({ called, keyReady }: Pick<Props, 'called' | 'keyReady'>): string {

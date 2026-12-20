@@ -444,6 +444,13 @@ describe('ContainerDetailPage', () => {
     expect(screen.getByRole('link', { name: url })).toHaveAttribute('href', url);
   });
 
+  test('while the certificate is being issued it says what a browser does meanwhile (EXC-1035 U21)', async () => {
+    renderPage({ deploys: [], app: { url: 'https://web-1.apps.example.com' }, certificate: { status: 'issuing' } });
+    expect(await screen.findByTestId('host-certificate-wait')).toHaveTextContent(
+      'This address is not ready for HTTPS yet: until its certificate is issued, a browser may warn that it is not secure.',
+    );
+  });
+
   test('a certificate that failed says why', async () => {
     renderPage({
       deploys: [],

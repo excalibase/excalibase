@@ -63,22 +63,19 @@ export function ProjectServicesPage() {
   );
   const reason = add.kind && !dialog ? unavailableReason(add.kind, services) : null;
   const notice = reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />;
-  if (isEmptyProject(services)) {
-    return (
-      <>
-        {notice}
-        <EmptyServices services={services} />
-        {dialog}
-        <div className="mx-auto max-w-2xl space-y-1 text-center">
-          {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
-          <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />
-        </div>
-      </>
-    );
-  }
+  const empty = (
+    <>
+      {notice}
+      <EmptyServices services={services} />
+      <div className="mx-auto max-w-2xl space-y-1 text-center">
+        {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
+        <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />
+      </div>
+    </>
+  );
 
   const pick = (next: ServiceRef) => to(next);
-  return (
+  const filled = (
     <div className="flex min-h-full flex-col md:h-full md:min-h-0" data-testid="project-services">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-primary px-5 py-3">
         <div>
@@ -110,11 +107,17 @@ export function ProjectServicesPage() {
       ) : (
         <ServicesCanvas projectId={projectId} services={services} to={pick} />
       )}
-      {dialog}
       <div className="px-5">
         {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
         <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />
       </div>
     </div>
+  );
+  // The dialog keeps one place in the tree: the project stops being empty while it is still working.
+  return (
+    <>
+      {isEmptyProject(services) ? empty : filled}
+      {dialog}
+    </>
   );
 }

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Copy } from 'lucide-react';
 import { useApiUrl } from '../hooks/useDeploymentMode';
-import { useTables } from '../hooks/useSchemaTables';
+import { useColumns, useTables } from '../hooks/useSchemaTables';
+import { GraphqlNameHint } from './GraphqlNameHint';
 import { connectEndpoints, curlSnippet, sdkInstall, sdkSnippet } from '../utils/connectSnippets';
 import { cn } from '../utils/cn';
 
@@ -43,6 +44,7 @@ export function ConnectSnippets({ projectId }: ConnectSnippetsProps) {
   const { apiUrl, isLoading } = useApiUrl();
   const tables = useTables(projectId);
   const [tab, setTab] = useState<Tab>('sdk');
+  const columns = useColumns(projectId, tables.data?.[0]?.name ?? '');
   if (isLoading) return null;
   if (!apiUrl) {
     return (
@@ -57,7 +59,8 @@ export function ConnectSnippets({ projectId }: ConnectSnippetsProps) {
   }
   const table = tables.data?.[0]?.name;
   const urls = connectEndpoints(apiUrl, projectId);
-  const code = tab === 'sdk' ? sdkSnippet(apiUrl, projectId, table) : curlSnippet(apiUrl, projectId, table);
+  const names = columns.data?.map?.((column) => column.name);
+  const code = tab === 'sdk' ? sdkSnippet(apiUrl, projectId, table, undefined, names) : curlSnippet(apiUrl, projectId, table, undefined, names);
   return (
     <div className="space-y-3" data-testid="connect-snippets">
       <Endpoint label="Project ID" value={projectId} />
@@ -92,6 +95,7 @@ export function ConnectSnippets({ projectId }: ConnectSnippetsProps) {
           <CopyButton value={code} label="Copy snippet" />
         </div>
       </div>
+      <GraphqlNameHint table={table} />
     </div>
   );
 }

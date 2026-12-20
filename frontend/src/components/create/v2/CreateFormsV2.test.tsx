@@ -126,7 +126,7 @@ describe('NewProjectV2', () => {
     expect(screen.getByText(/cannot be added later/)).toBeInTheDocument();
     await pick(user, 'DocumentDB');
     expect(screen.getByText(/cannot be added later/)).toBeInTheDocument();
-    const docs = within(await screen.findByLabelText('DocumentDB version'));
+    const docs = within(await screen.findByLabelText('Postgres version for DocumentDB'));
     expect(docs.getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a version', '16', '17 · Not published yet']);
     await pick(user, 'Empty project');
     expect(screen.queryByText(/cannot be added later/)).not.toBeInTheDocument();
@@ -158,6 +158,7 @@ describe('NewProjectV2', () => {
     expect(confirm).toHaveBeenCalledOnce();
     confirm.mockRestore();
     await user.click(await screen.findByRole('button', { name: /saved|done|continue/i }));
+    await user.click(screen.getByRole('button', { name: 'Close anyway' }));
     await waitFor(() => expect(useHeldSecret.getState().holders).toEqual([]));
   });
 
@@ -319,5 +320,20 @@ describe('NewSiteV2', () => {
     renderAt('/project/p1/sites/new', route, <NewSiteV2 />);
     expect(await screen.findByTestId('site-create-not-allowed')).toBeInTheDocument();
     expect(screen.queryByTestId('site-name')).not.toBeInTheDocument();
+  });
+});
+
+describe('New project with DocumentDB and no version (EXC-1035 U17)', () => {
+  test('says the version to choose is a Postgres version', async () => {
+    serve();
+    const user = userEvent.setup();
+    renderAt('/provision', '/provision', <NewProjectV2 />);
+    await screen.findByLabelText('Postgres version');
+    await user.click(screen.getByRole('radio', { name: 'DocumentDB' }));
+    expect(screen.getByText('Postgres version')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Project name'), 'docs');
+    await user.click(screen.getByTestId('provision-submit'));
+    expect(await screen.findByTestId('version-error')).toHaveTextContent('Choose a Postgres version for DocumentDB.');
+    expect(api.post).not.toHaveBeenCalled();
   });
 });

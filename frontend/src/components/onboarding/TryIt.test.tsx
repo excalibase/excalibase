@@ -30,3 +30,15 @@ describe('TryIt tabs', () => {
     expect(screen.getByRole('tab', { name: 'JavaScript', selected: true })).toHaveFocus();
   });
 });
+
+describe('TryIt GraphQL example (EXC-1035 U11)', () => {
+  test('asks for the table with the columns it is given', async () => {
+    const user = userEvent.setup();
+    render(<TryIt apiUrl="https://api.example.test" projectId="p1" table="notes" columns={['id', 'body']} keyReady called={false} />);
+    for (const tab of ['GraphQL', 'curl']) {
+      await user.click(screen.getByRole('tab', { name: tab }));
+      expect(screen.getByTestId('try-code').textContent).toContain('{ publicNotes { id body } }');
+    }
+  });
+});
+

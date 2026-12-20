@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { QueryResult, SqlFinding } from '../types/schema';
 import { runsOutsideTransaction } from '../utils/sqlOutsideTransaction';
@@ -21,7 +21,15 @@ async function runThroughDdlRoute(projectId: string, sql: string): Promise<Query
 }
 
 export function useExecuteQuery(projectId: string) {
+  const qc = useQueryClient();
   return useMutation({
+    // Any statement may have made, changed or dropped a table (a DO block or a function too), and a failed one
+    // may have done part of it, so the table lists are read again after every run.
+    onSettled: () => {
+      for (const key of ['schema-tables', 'schema-columns', 'schema-relationships']) {
+        void qc.invalidateQueries({ queryKey: [key, projectId] });
+      }
+    },
     mutationFn: async (query: string) => {
       if (runsOutsideTransaction(query)) return runThroughDdlRoute(projectId, query);
       const res = await api.post<QueryResult>(`/schema/${projectId}/query`, { query });

@@ -25,6 +25,7 @@ interface Props {
 export function AddServiceDialog({ projectId, services, kind, step, onChange, onClose, onCreated }: Props) {
   const [name, setName] = useState('');
   const [locked, setLocked] = useState(false);
+  const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const onApp = step === 2 && kind === 'app';
   const nameMissing = onApp && !isValidAppName(name);
@@ -38,6 +39,11 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
     navigate(`/project/${projectId}/containers/${app.id}/edit`);
   };
 
+  const deployFailed = (app: App, message: string) => {
+    toast.error(message);
+    onCreated({ kind: 'app', id: app.id });
+  };
+
   return (
     <DialogFrame
       titleId="add-title"
@@ -46,6 +52,7 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
       onBack={onApp ? () => onChange('app', 1) : undefined}
       onClose={onClose}
       locked={locked}
+      busy={busy}
     >
       {onApp && !nameMissing ? (
         <AppStep
@@ -57,6 +64,8 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
           onCancel={onClose}
           onCreated={(app) => onCreated({ kind: 'app', id: app.id })}
           onPartial={partial}
+          onDeployFailed={deployFailed}
+          onBusy={setBusy}
         />
       ) : (
         <ChoiceStep projectId={projectId} services={services} kind={kind} name={name} onName={setName} onKind={(next) => onChange(next, 1)} onCancel={onClose} onApp={() => onChange('app', 2)} onCreated={onCreated} onSecret={setLocked} />

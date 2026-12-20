@@ -34,3 +34,21 @@ describe('Home credits widget', () => {
     expect(credits.queryByText('Credit balance')).not.toBeInTheDocument();
   });
 });
+
+describe('Home credits widget while the sign-up credit is on its way (EXC-1035 U3)', () => {
+  const pending = creditOverview({ balanceMicros: 0, lots: [], entries: [], trial: { state: 'pending', amountMicros: 300_000_000, days: 90 } });
+
+  test('says the credit is being added, and never counts it in the balance', async () => {
+    mountWith({ projects: [], features: { credits: true }, credits: pending }, <HomePage />);
+    const credits = await widget();
+    expect(await credits.findByText('Your $300.00 sign-up credit is being added. It is not in the balance yet.')).toBeInTheDocument();
+    expect(credits.getByText('Credit balance').nextSibling).toHaveTextContent('$0.00');
+  });
+
+  test('says nothing of the kind once it has been granted', async () => {
+    mountWith({ projects: [project('p1')], features: { credits: true }, credits: creditOverview() }, <HomePage />);
+    const credits = await widget();
+    expect(await credits.findByText('$300.00')).toBeInTheDocument();
+    expect(credits.queryByText(/being added/)).not.toBeInTheDocument();
+  });
+});

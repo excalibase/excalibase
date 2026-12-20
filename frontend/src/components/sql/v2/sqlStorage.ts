@@ -10,7 +10,7 @@ export interface SqlTab {
   readonly result: QueryResult | null;
 }
 
-const firstTab = (): SqlTab[] => [{ id: '1', title: 'Query 1', content: 'SELECT * FROM users;', result: null }];
+const firstTab = (): SqlTab[] => [{ id: '1', title: 'Query 1', content: 'SELECT now();', result: null }];
 
 // One person's tabs and history in one project.
 export interface SqlScope {

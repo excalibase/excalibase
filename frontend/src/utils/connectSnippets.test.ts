@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { connectEndpoints, curlSnippet, sdkInstall, sdkSnippet } from './connectSnippets';
+import { connectEndpoints, graphqlName, graphqlSnippet, curlSnippet, sdkInstall, sdkSnippet } from './connectSnippets';
 
 const base = 'https://api.example.test';
 const project = 'proj-abc123';
@@ -70,5 +70,32 @@ describe('connect snippets', () => {
     expect(sdkSnippet(base, project, 'my table!')).toContain("db.rest.get('/my%20table!?limit=10')");
     expect(curlSnippet(base, project, 'my table!')).toContain('/api/v1/my%20table!?limit=10');
     expect(curlSnippet(base, project, "it's")).not.toContain("it's");
+  });
+});
+
+describe('the GraphQL example uses the table the person made (EXC-1035 U11)', () => {
+  const api = 'https://api.example.test';
+  const columns = ['id', 'body'];
+
+  test('the engine name carries the schema: public.notes is publicNotes', () => {
+    expect(graphqlName('notes')).toBe('publicNotes');
+    expect(graphqlName('order_items')).toBe('publicOrderItems');
+  });
+
+  test('curl, GraphQL and SDK ask for the table with its columns', () => {
+    for (const code of [curlSnippet(api, 'p1', 'notes', 'k', columns), graphqlSnippet(api, 'p1', 'k', 'notes', columns)]) {
+      expect(code).toContain('-d \'{"query":"{ publicNotes { id body } }"}\'');
+    }
+    expect(sdkSnippet(api, 'p1', 'notes', 'k', columns)).toContain("db.graphql.query('{ publicNotes { id body } }')");
+  });
+
+  test('without a table or its columns it asks only for __typename, which always answers', () => {
+    expect(curlSnippet(api, 'p1')).toContain('{ __typename }');
+    expect(curlSnippet(api, 'p1', 'notes', 'k', [])).toContain('{ __typename }');
+  });
+
+  test('a name GraphQL cannot spell is left out rather than written wrong', () => {
+    expect(curlSnippet(api, 'p1', 'my table', 'k', ['id'])).toContain('{ __typename }');
+    expect(curlSnippet(api, 'p1', 'notes', 'k', ['it\'s', 'id'])).toContain('{ publicNotes { id } }');
   });
 });

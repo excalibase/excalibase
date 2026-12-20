@@ -44,6 +44,7 @@ describe('ResetPasswordButton', () => {
     expect(api.post).toHaveBeenCalledWith('/provision/p-1/credentials/rotate');
     expect(await screen.findByTestId('otp-password')).toHaveTextContent(GENERATED);
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
+    await user.click(screen.getByRole('button', { name: 'Close anyway' }));
     expect(document.body.innerHTML).not.toContain(GENERATED);
   });
 
@@ -110,6 +111,7 @@ describe('ResetPasswordButton', () => {
     expect(late).toHaveTextContent(/had not caught up.*sessions opened with the old password/i);
     expect(late).not.toHaveTextContent(/still has the old password/i);
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
+    await user.click(screen.getByRole('button', { name: 'Close anyway' }));
     expect(screen.getByTestId('stale-replicas')).toHaveTextContent('proj-rep-2');
     await user.click(screen.getByRole('button', { name: /dismiss/i }));
     expect(screen.queryByTestId('stale-replicas')).not.toBeInTheDocument();
@@ -137,6 +139,7 @@ describe('ResetPasswordButton', () => {
     expect(screen.getByTestId('old-sessions')).toHaveTextContent(/still catching up/i);
     expect(screen.getByTestId('old-sessions')).toHaveTextContent(/closed as soon as it is ready/i);
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
+    await user.click(screen.getByRole('button', { name: 'Close anyway' }));
     expect(screen.getByTestId('old-sessions')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /dismiss/i }));
     expect(screen.queryByTestId('old-sessions')).not.toBeInTheDocument();

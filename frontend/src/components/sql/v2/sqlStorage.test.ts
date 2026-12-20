@@ -35,7 +35,7 @@ describe('editor storage scope', () => {
     expect(loadTabs(alice)[0].content).toBe('SELECT 1');
     expect(loadHistory(alice)).toEqual(['SELECT 1']);
     for (const other of [{ userId: 'u2', projectId: 'p1' }, { userId: 'u1', projectId: 'p2' }]) {
-      expect(loadTabs(other)[0].content).toBe('SELECT * FROM users;');
+      expect(loadTabs(other)[0].content).toBe('SELECT now();');
       expect(loadHistory(other)).toEqual([]);
     }
   });
@@ -43,7 +43,7 @@ describe('editor storage scope', () => {
   test('the old global keys are never read', () => {
     localStorage.setItem('sql_editor_tabs', JSON.stringify(tab('SELECT secret')));
     localStorage.setItem('sql_editor_history', JSON.stringify(['SELECT secret']));
-    expect(loadTabs(alice)[0].content).toBe('SELECT * FROM users;');
+    expect(loadTabs(alice)[0].content).toBe('SELECT now();');
     expect(loadHistory(alice)).toEqual([]);
   });
 

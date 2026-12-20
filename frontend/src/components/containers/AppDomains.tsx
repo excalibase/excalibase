@@ -48,6 +48,11 @@ export function HostCertificateBadge({
     <>
       <ToneBadge label={status.label} tone={status.tone} testId="host-certificate" />
       {data.failureReason && <span className="text-xs text-red-400">{data.failureReason}</span>}
+      {data.status === 'issuing' && (
+        <span data-testid="host-certificate-wait" className="basis-full text-xs text-text-secondary">
+          This address is not ready for HTTPS yet: until its certificate is issued, a browser may warn that it is not secure.
+        </span>
+      )}
     </>
   );
 }

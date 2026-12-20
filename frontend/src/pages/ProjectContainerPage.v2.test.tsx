@@ -83,6 +83,7 @@ describe('ProjectContainerPage on the canvas', () => {
     expect(await screen.findByTestId('otp-password')).toHaveTextContent(SECRET);
     expect(useHeldSecret.getState().holders).toContain('db-password');
     fireEvent.click(await screen.findByRole('button', { name: /saved/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close anyway' }));
     await waitFor(() => expect(useHeldSecret.getState().holders).not.toContain('db-password'));
   });
 });

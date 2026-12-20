@@ -79,6 +79,7 @@ async function mockWorld(page: Page): Promise<{ problems: string[]; world: World
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/projects/p1/functions/runtime/status', { status: 'healthy', healthy: true });
   await at('**/api/schema/p1/tables*', [{ name: 'orders' }]);
+  await at('**/api/schema/p1/tables/orders/columns*', [{ name: 'id' }]);
   await at('**/api/projects/p1/metrics-keys', []);
   await at('**/api/provision/p1/cluster', { instances: 1, synchronousReplication: false, canChange: true });
   await at('**/api/provision/p1/permissions/', { tables: [] });

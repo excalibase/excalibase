@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react';
-import { PartialSaveError, apiErrorMessage, useCreateApp, type App } from '../../../../api/apps';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { PartialSaveError, apiErrorMessage, deployApp, useCreateApp, type App } from '../../../../api/apps';
 import { useRegistryCredentials, useSetRegistryCredential } from '../../../../api/registryCredentials';
 import { isTrustRequired } from '../../../../api/trust';
 import { hasErrors, initialValues, toAppSubmission, validateAppForm, type AppFormErrors, type EnvRow } from '../../../containers/appFormModel';
@@ -23,13 +24,18 @@ interface Props {
   readonly onCreated: (app: App) => void;
   // The container exists but one secret was not stored: finish it on its edit page.
   readonly onPartial: (app: App, message: string) => void;
+  // The app exists but its first deploy was refused.
+  readonly onDeployFailed: (app: App, message: string) => void;
+  // True while a request is out, so the dialog cannot be closed under it.
+  readonly onBusy?: (busy: boolean) => void;
 }
 
 const LOGIN_MISSING = 'Enter the username and the password or token for this login.';
 const NO_LOGIN: NewLogin = { registry: '', username: '', password: '' };
 
 // Step 2 of adding an app from an image: what to run, how to reach it, and what it starts with.
-export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel, onCreated, onPartial }: Props) {
+export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel, onCreated, onPartial, onDeployFailed, onBusy }: Props) {
+  const queryClient = useQueryClient();
   const [values, setValues] = useState(() => ({ ...initialValues(), name }));
   const [command, setCommand] = useState('');
   const [choice, setChoice] = useState(PUBLIC_IMAGE);
@@ -41,12 +47,33 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
   const saved = useRegistryCredentials(projectId).data ?? [];
   const saveLogin = useSetRegistryCredential(projectId);
   const create = useCreateApp(projectId);
-  const busy = create.isPending || saveLogin.isPending;
+  const [deploying, setDeploying] = useState(false);
+  const busy = create.isPending || saveLogin.isPending || deploying;
+  useEffect(() => {
+    onBusy?.(busy);
+    return () => onBusy?.(false);
+  }, [busy, onBusy]);
   const set = (patch: Partial<typeof values>) => setValues((current) => ({ ...current, ...patch }));
 
   const chooseLogin = (next: string) => {
     setChoice(next);
     if (next === ADD_LOGIN && login.registry === '') setLogin({ ...login, registry: imageRegistry(values.image) });
+  };
+
+  // The button says "Deploy app", so the app it creates is deployed at once.
+  const deploy = async (app: App) => {
+    setDeploying(true);
+    try {
+      await deployApp(projectId, app.id);
+    } catch (err) {
+      onDeployFailed(app, `The app was created, but the deploy did not start: ${apiErrorMessage(err, 'try Deploy on the app')}`);
+      return;
+    } finally {
+      setDeploying(false);
+      // The new app's card may already have read an empty list, which it would keep showing.
+      void queryClient.invalidateQueries({ queryKey: ['apps', projectId, app.id, 'deploys'] });
+    }
+    onCreated(app);
   };
 
   const submit = async (event: FormEvent) => {
@@ -65,7 +92,7 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
     try {
       if (choice === ADD_LOGIN) await saveLogin.mutateAsync({ registry: login.registry.trim(), username: login.username.trim(), password: login.password.trim() });
       const { input, secrets } = toAppSubmission(all, databaseName);
-      onCreated(await create.mutateAsync({ input: start.args.length > 0 ? { ...input, args: start.args } : input, secrets }));
+      await deploy(await create.mutateAsync({ input: start.args.length > 0 ? { ...input, args: start.args } : input, secrets }));
     } catch (err) {
       if (err instanceof PartialSaveError) onPartial(err.app, err.message);
       else setFailure(err);
@@ -98,8 +125,8 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
         {failure != null && !isTrustRequired(failure) && <ErrorState title={apiErrorMessage(failure, 'The app could not be created')}>Nothing was deployed. Fix the problem and deploy again.</ErrorState>}
       </div>
       <div className="flex items-center gap-2 border-t border-border-primary px-5 py-3.5">
-        <button type="button" className="btn ml-auto shrink-0 whitespace-nowrap" onClick={onBack}>Back</button>
-        <button type="button" className="btn shrink-0 whitespace-nowrap" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn ml-auto shrink-0 whitespace-nowrap" onClick={onBack} disabled={busy}>Back</button>
+        <button type="button" className="btn shrink-0 whitespace-nowrap" onClick={onCancel} disabled={busy}>Cancel</button>
         <button type="submit" className="pri shrink-0 whitespace-nowrap disabled:opacity-60" disabled={busy}>{busy ? 'Deploying…' : 'Deploy app'}</button>
       </div>
     </form>

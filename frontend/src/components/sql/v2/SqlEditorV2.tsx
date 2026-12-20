@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Loader2, Play, Plus, X } from 'lucide-react';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorState, Prec } from '@codemirror/state';
+import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { sql } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { basicSetup } from 'codemirror';
@@ -61,6 +61,9 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
   const [history, setHistory] = useState<string[]>(() => loadHistory(scope));
   const editorHost = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const language = useRef(new Compartment());
+  const resultArea = useRef<HTMLDivElement>(null);
+  const [runsShown, setRunsShown] = useState(0);
   const execute = useAdvisedQuery(projectId);
   const tables = useTables(projectId);
   const { data: project } = useInstance(projectId);
@@ -86,8 +89,14 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
   }, [scope]);
 
   const showResult = useCallback((result: QueryResult) => {
+    setRunsShown((count) => count + 1);
     updateTabs((previous) => previous.map((tab) => (tab.id === activeTabId ? { ...tab, result, content: view.current?.state.doc.toString() ?? tab.content } : tab)));
   }, [activeTabId, updateTabs]);
+
+  // A run's answer, or the warning that holds it back, is brought into view: under the editor it can start below the fold.
+  useEffect(() => {
+    if (runsShown > 0 || execute.held) resultArea.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [runsShown, execute.held]);
 
   const runHandlers = {
     onSuccess: showResult,
@@ -120,7 +129,7 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
         doc: activeTab?.content ?? '',
         extensions: [
           basicSetup,
-          sql({ dialect, schema: schemaMap }),
+          language.current.of(sql({ dialect, schema: schemaMap })),
           oneDark,
           EditorView.contentAttributes.of({ 'aria-label': 'SQL query' }),
           // Ahead of basicSetup, whose Mod-Enter inserts a blank line.
@@ -136,9 +145,14 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
     });
     view.current = editor;
     return () => editor.destroy();
-    // The editor is rebuilt for another tab, schema or dialect; the tab's text is read once, on that rebuild.
+    // The editor is rebuilt for another tab; the tab's text is read once, on that rebuild.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTabId, schemaMap, dialect]);
+  }, [activeTabId]);
+
+  // A changed table list only swaps the completion, so the cursor and undo history stay.
+  useEffect(() => {
+    view.current?.dispatch({ effects: language.current.reconfigure(sql({ dialect, schema: schemaMap })) });
+  }, [schemaMap, dialect]);
 
   const replaceText = (text: string) => {
     const editor = view.current;
@@ -236,17 +250,19 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
             {!embedded && runButton}
             {blocked && <p data-testid="sql-readonly" className="text-xs text-text-secondary">{blocked}</p>}
           </div>
-          {execute.held && (
-            <SqlAdvicePanel
-              held={execute.held}
-              onUseSafe={(safeQuery) => { execute.dismiss(); replaceText(safeQuery); }}
-              onRunAnyway={() => execute.runHeld(runHandlers)}
-              onDismiss={execute.dismiss}
-              onRunAsBackfill={backfills ? (offer) => { execute.dismiss(); setBackfillOffer(offer); } : undefined}
-            />
-          )}
+          <div ref={resultArea} className="space-y-3 empty:hidden">
+            {execute.held && (
+              <SqlAdvicePanel
+                held={execute.held}
+                onUseSafe={(safeQuery) => { execute.dismiss(); replaceText(safeQuery); }}
+                onRunAnyway={() => execute.runHeld(runHandlers)}
+                onDismiss={execute.dismiss}
+                onRunAsBackfill={backfills ? (offer) => { execute.dismiss(); setBackfillOffer(offer); } : undefined}
+              />
+            )}
+            <div aria-live="polite">{activeTab?.result && <ResultPanel result={activeTab.result} />}</div>
+          </div>
           {backfills && <BackfillPanel projectId={projectId} getSql={() => selectedOrWhole(view.current)} offer={backfillOffer} />}
-          <div aria-live="polite">{activeTab?.result && <ResultPanel result={activeTab.result} />}</div>
           {embedded && <p className="text-xs text-text-tertiary">Select text to run only that part.</p>}
         </section>
       </div>

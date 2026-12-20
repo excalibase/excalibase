@@ -7,7 +7,7 @@ import { useApiUrl } from '../../hooks/useDeploymentMode';
 import { usePermissionDocument } from '../../hooks/usePermissions';
 import { useProjectRole } from '../../hooks/useProjectRole';
 import { useInstance } from '../../hooks/useProvisioning';
-import { useTables } from '../../hooks/useSchemaTables';
+import { useColumns, useTables } from '../../hooks/useSchemaTables';
 import { PAGE_TITLE_CLASS } from '../ui/v2/pageStyles';
 import { AccessStep } from './AccessStep';
 import { KeyStep } from './KeyStep';
@@ -45,6 +45,7 @@ export function OnboardingPage() {
   const current = steps.find((step) => !step.done)?.key;
   const waiting = doneKey('key') && !doneKey('call');
   const table = firstTable(tables.data);
+  const columns = useColumns(projectId, table?.name ?? '', table?.schema);
   const publishable = keys.data?.find((key) => key.keyType === 'publishable');
 
   useEffect(() => {
@@ -83,7 +84,7 @@ export function OnboardingPage() {
         <Link to={`/project/${projectId}`} className="text-[13px] text-accent-primary hover:text-accent-primary-hover">Skip, I'll explore on my own</Link>
       </section>
       {apiUrl ? (
-        <TryIt apiUrl={apiUrl} projectId={projectId} table={table?.name} keyValue={shown ?? (publishable ? PLACEHOLDER_KEY : undefined)} keyReady={shown !== null || publishable !== undefined} called={doneKey('call')} />
+        <TryIt apiUrl={apiUrl} projectId={projectId} table={table?.name} columns={columns.data?.map?.((column) => column.name)} keyValue={shown ?? (publishable ? PLACEHOLDER_KEY : undefined)} keyReady={shown !== null || publishable !== undefined} called={doneKey('call')} />
       ) : (
         <p className="self-start text-[13px] text-text-secondary">This installation does not report its public API address, so no code can be shown. The administrator sets it with PUBLIC_BASE_URL.</p>
       )}
