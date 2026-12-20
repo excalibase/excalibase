@@ -42,8 +42,8 @@ export function LoginPage() {
     // This sign-in is for the invite, not the change of address.
     forgetHeldConfirmToken();
     try {
-      await api.post('/orgs/invites/accept', { token: inviteToken });
-      navigate('/orgs', { replace: true });
+      const accepted = await api.post<{ orgId?: string }>('/orgs/invites/accept', { token: inviteToken });
+      navigate('/orgs', { replace: true, state: { joinedOrgId: accepted.data?.orgId ?? '' } });
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: { error?: string } } };
       setMfaToken(null);

@@ -1,4 +1,4 @@
-import { useAppHostingEnabled, useFunctionsOffered, useSitesEnabled } from '../../../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useFunctionsOffered, useSitesEnabled, useStorageOffered } from '../../../hooks/useDeploymentMode';
 import { useInstance } from '../../../hooks/useProvisioning';
 import { useApps, type App } from '../../../api/apps';
 import { useSites, type Site } from '../../../api/sites';
@@ -38,12 +38,14 @@ export function useProjectServices(projectId: string): ProjectServices {
   const instance = useInstance(projectId);
   const apps = useApps(projectId, appHosting);
   const sites = useSites(sitesOn ? projectId : '');
-  const buckets = useBuckets(projectId);
+  // An install with no file storage says so in its config: its routes are not mounted, so they are not asked.
+  const storage = useStorageOffered();
+  const buckets = useBuckets(storage.offered && !storage.isLoading ? projectId : '');
   // An install with no function runtime says so in its config: its list is not asked for, so it cannot fail.
   const runtime = useFunctionsOffered();
   const functions = useEdgeFunctions(projectId, runtime.offered && !runtime.isLoading);
   const project = instance.data;
-  const storageOffered = !isNotOffered(buckets.error);
+  const storageOffered = storage.offered && !isNotOffered(buckets.error);
   const functionsOffered = runtime.offered && !runtime.isLoading && !functions.isLoading && !isNotOffered(functions.error);
 
   return {
@@ -57,7 +59,7 @@ export function useProjectServices(projectId: string): ProjectServices {
     sitesOn,
     storageOffered,
     functionsOffered,
-    loading: hostingLoading || sitesConfigLoading || instance.isLoading || apps.isLoading || sites.isLoading || buckets.isLoading || functions.isLoading,
+    loading: hostingLoading || sitesConfigLoading || storage.isLoading || instance.isLoading || apps.isLoading || sites.isLoading || buckets.isLoading || functions.isLoading,
     error: instance.error ?? apps.error ?? sites.error ?? (storageOffered ? buckets.error : undefined) ?? (isNotOffered(functions.error) ? undefined : functions.error),
   };
 }

@@ -18,13 +18,14 @@ const PROJECTS = [
   { projectId: 'p2', orgId: 'org-1', tier: 'FREE', status: 'ACTIVE', databaseType: 'POSTGRESQL' },
 ];
 
-function renderShell(path: string) {
+function renderShell(path: string, projectError?: unknown) {
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'd@e.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'u1', role: 'owner' }] }) as never;
     if (url === '/provision') return Promise.resolve({ data: PROJECTS }) as never;
     if (url === '/projects') return Promise.resolve({ data: [] }) as never;
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) as never;
+    if (projectError && url.startsWith('/provision/')) return Promise.reject(projectError) as never;
     return Promise.resolve({ data: PROJECTS[0] }) as never;
   });
   render(
@@ -72,6 +73,24 @@ describe('ProjectShell', () => {
     expect(within(tabs).getByRole('link', { name: 'Logs' })).toHaveAttribute('href', '/project/p1/monitoring/logs');
     expect(within(tabs).getByRole('link', { name: 'Shared variables' })).toHaveAttribute('href', '/project/p1/variables');
     expect(within(tabs).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/project/p1/settings');
+  });
+
+  test('a project the server does not show gets one not-found page, not a project shell', async () => {
+    renderShell('/project/proj-doesnotexist', { response: { status: 404, data: { error: 'not found' } } });
+    expect(await screen.findByRole('heading', { name: 'Project not found' })).toBeInTheDocument();
+    expect(screen.getByText('This project was not found.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to projects' })).toHaveAttribute('href', '/instances');
+    expect(screen.queryByRole('navigation', { name: 'Project' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
+    expect(screen.queryByText('services page')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  test('a project that could not be read for another reason keeps its shell, to try again', async () => {
+    renderShell('/project/p1', { response: { status: 500, data: {} } });
+    expect(await screen.findByRole('navigation', { name: 'Project' })).toBeInTheDocument();
+    expect(screen.getByText('services page')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Project not found' })).not.toBeInTheDocument();
   });
 
   test('activeTab matches sub-paths and leaves unlisted pages unmarked', () => {

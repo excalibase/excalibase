@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAuthStore } from '../stores/auth-store';
 import { api } from '../api/client';
 import { AuthAlert, AuthButton, AuthHeading, AuthLink, AUTH_INPUT, AUTH_LABEL } from '../components/auth/v2/AuthParts';
 import { NewPasswordFields, newPasswordReady } from '../components/auth/NewPasswordFields';
@@ -10,7 +12,16 @@ import { useCreditTerms } from '../hooks/useDeploymentMode';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { USERNAME_RULE, usernameError } from '../utils/names';
 
+// An invite link opened by someone who is signed in joins that account: no second one is offered.
 export function RegisterPage() {
+  const [searchParams] = useSearchParams();
+  const inviteToken = searchParams.get('invite') ?? '';
+  const email = useAuthStore((s) => s.user?.email);
+  if (inviteToken && email !== undefined) return <SignedInInvite token={inviteToken} email={email} />;
+  return <SignUpForm />;
+}
+
+function SignUpForm() {
   useDocumentTitle('Sign up');
   const [searchParams] = useSearchParams();
   const inviteToken = searchParams.get('invite') ?? '';
@@ -127,6 +138,47 @@ export function RegisterPage() {
         Already have an account? <AuthLink to={signInPath}>Sign in</AuthLink>
       </p>
     </div>
+  );
+}
+
+function SignedInInvite({ token, email }: { readonly token: string; readonly email: string }) {
+  useDocumentTitle('Invite');
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { clearAuth, logout } = useAuthStore();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const accept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const accepted = await api.post<{ orgId?: string }>('/orgs/invites/accept', { token });
+      await queryClient.invalidateQueries();
+      navigate('/orgs', { replace: true, state: { joinedOrgId: accepted.data?.orgId ?? '' } });
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { status?: number; data?: { error?: string } } };
+      // The session had already ended: the sign-up form and its "Sign in" link still carry the invite.
+      if (axiosErr.response?.status === 401) clearAuth();
+      else setError(axiosErr.response?.data?.error || 'Could not accept the invite');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={(e) => void accept(e)} className="flex flex-col gap-4">
+      <AuthHeading title="Join the organization" />
+      <p data-testid="invite-signed-in" className="m-0 text-sm text-text-secondary">
+        You have been invited to an organization. You are signed in as <strong className="break-all text-text-primary">{email}</strong>.
+      </p>
+      {error && <AuthAlert>{error}</AuthAlert>}
+      <AuthButton type="submit" disabled={busy} busy={busy} label="Accept invite" busyLabel="Joining..." />
+      <p className="m-0 text-center text-[13px] text-text-tertiary">
+        Invited at another address?{' '}
+        <button type="button" className="text-purple-400 hover:underline" onClick={() => void logout()}>Sign out</button>
+      </p>
+    </form>
   );
 }
 

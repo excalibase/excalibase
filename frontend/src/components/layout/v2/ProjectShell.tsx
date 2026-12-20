@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { PROJECT_NAV, deriveSection, sectionLabel } from '../navigation';
 import { ProjectPages } from './ProjectPages';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { TopBar } from './TopBar';
 import { NoticeBar } from './NoticeBar';
-import { ProjectCrumb, ProjectTabs } from './ProjectBar';
+import { activeTab, ProjectCrumb, ProjectTabs } from './ProjectBar';
+import { PROJECT_NAV, deriveSection, sectionLabel } from '../navigation';
+import { MissingProject, useProjectMissing } from './MissingProject';
 import { CommandPalette } from './CommandPalette';
-import { MobileNavBar, NavDrawer, useIsPhone } from './MobileNav';
+import { MobileNavButton, NavDrawer, useIsPhone } from './MobileNav';
 
 // A project's pages under the console top bar: Org / Project ▾, then the tabs.
 // There is no side menu: services open in a panel on the canvas, the other pages are reached from the search (⌘K), and on a phone from the menu.
 export function ProjectShell() {
   const projectId = useRouteProjectId();
+  const missing = useProjectMissing(projectId);
   useDocumentTitle(projectId);
   const { pathname } = useLocation();
   const [searching, setSearching] = useState(false);
-  const section = deriveSection(pathname);
   const phone = useIsPhone();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -45,20 +46,24 @@ export function ProjectShell() {
     if (wasSearching.current && !searching) searchOpener.current?.focus();
     wasSearching.current = searching;
   }, [searching]);
-  const current = PROJECT_NAV.find((s) => s.key === section);
-  const currentLabel = current ? sectionLabel(current) : 'Menu';
+  // A page under no tab is named, since nothing else in the header says where it is.
+  const section = PROJECT_NAV.find((s) => s.key === deriveSection(pathname));
+  const sectionName = activeTab(pathname, projectId) === undefined && section ? sectionLabel(section) : undefined;
   const fullBleed = !phone && pathname.replace(/\/$/, '') === `/project/${projectId}`;
   let padding = 'p-6';
   if (phone) padding = 'p-4';
   else if (fullBleed) padding = 'p-0';
+  // Nothing of a project the server does not show is drawn: no tabs, menu or breadcrumb that would imply it.
+  if (missing) return <MissingProject />;
   return (
     <div data-testid="studio-shell" className="flex h-screen flex-col overflow-hidden bg-bg-primary">
       <TopBar left={<ProjectCrumb />} onSearch={() => changeSearching(true)} />
       <NoticeBar />
-      <ProjectTabs />
-      {phone && (
-        <MobileNavBar open={drawerShown} label={currentLabel}
-          onToggle={() => setDrawerOpen((o) => !o)} buttonRef={menuButton} />
+      <ProjectTabs leading={phone && (
+        <MobileNavButton open={drawerShown} onToggle={() => setDrawerOpen((o) => !o)} buttonRef={menuButton} />
+      )} />
+      {phone && sectionName && (
+        <p className="flex-shrink-0 truncate border-b border-border-primary bg-surface-card px-4 py-1 text-xs font-medium text-text-primary"><span>{sectionName}</span></p>
       )}
       <div className="flex min-h-0 flex-1">
         <main className={`min-w-0 flex-1 overflow-y-auto ${padding}`}><Outlet /></main>

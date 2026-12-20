@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { sectionLabel, visibleNavItems, visibleProjectNav, type NavCapabilities } from '../navigation';
-import { useAppHostingEnabled, useFeatures, useFunctionsOffered, useSitesEnabled, type Feature } from '../../../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useFeatures, useFunctionsOffered, useSitesEnabled, useStorageOffered, type Feature } from '../../../hooks/useDeploymentMode';
 import { useInstance } from '../../../hooks/useProvisioning';
 import { useProjectIsDocumentDB } from '../../../hooks/useDocuments';
 import { isMySQLProject } from '../../../utils/engine';
@@ -36,13 +36,14 @@ export function useProjectPages(projectId: string | undefined): Destination[] {
   const { enabled: appHosting } = useAppHostingEnabled();
   const { enabled: sites } = useSitesEnabled();
   const { offered: functions } = useFunctionsOffered();
+  const { offered: storage } = useStorageOffered();
   const { data: project } = useInstance(projectId ?? '');
   const { data: documentDb = false } = useProjectIsDocumentDB(projectId ?? '');
   const features = useFeatures();
   const { canDevelop, canAdmin } = useProjectRole(projectId ?? '');
   const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
   return useMemo(
-    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff, projectAdmin: canAdmin, functions }, documentDb, features, canDevelop),
-    [projectId, appHosting, sites, functions, project, platformStaff, canAdmin, documentDb, features, canDevelop],
+    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff, projectAdmin: canAdmin, functions, storage }, documentDb, features, canDevelop),
+    [projectId, appHosting, sites, functions, storage, project, platformStaff, canAdmin, documentDb, features, canDevelop],
   );
 }

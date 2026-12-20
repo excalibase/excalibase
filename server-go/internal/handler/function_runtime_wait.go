@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/go-chi/chi/v5"
 )
 
 // EXC-569: a secret or allowlist change can replace the project's runtime
@@ -42,6 +44,8 @@ const (
 	msgRuntimeDidNotAnswer = "the function runtime did not answer"
 	runtimeRetryAfter      = "5"
 	runtimeStatusRestart   = "restarting"
+	runtimeStatusStarting  = "starting"
+	runtimeHealthyKey      = "healthy"
 )
 
 // errRuntimeNotRolledOut: the runtime did not finish rolling out in time.
@@ -91,6 +95,51 @@ func (h *FunctionHandler) runtimeRestarting(ctx context.Context, projectID strin
 		return false
 	}
 	return state == k8s.DenoRuntimeRollingOut
+}
+
+// projectBeingSetUp reports a project whose provisioning has not finished. A
+// row that cannot be read is not reported as one.
+func (h *FunctionHandler) projectBeingSetUp(projectID string) bool {
+	if h.instanceStore == nil {
+		return false
+	}
+	inst, err := h.instanceStore.FindByProjectID(projectID)
+	return err == nil && inst != nil && inst.Status == domain.StatusProvisioning
+}
+
+// RuntimeStatus reports whether the project's runtime is reachable, and
+// "restarting" while its pod is being replaced (EXC-569).
+func (h *FunctionHandler) RuntimeStatus(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, projectParam)
+	// A project still being set up has no runtime to judge yet (EXC-1035).
+	if h.projectBeingSetUp(projectID) {
+		writeRuntimeStatus(w, runtimeStatusStarting, false)
+		return
+	}
+	if h.runtimeRestarting(r.Context(), projectID) {
+		writeRuntimeStatus(w, runtimeStatusRestart, false)
+		return
+	}
+	client, err := h.runtimeClientFor(r.Context(), projectID)
+	if err != nil {
+		status := "unavailable"
+		// The next read finds it still rolling out, so this one says the same.
+		if errors.Is(err, errRuntimeNotRolledOut) {
+			status = runtimeStatusRestart
+		}
+		writeRuntimeStatus(w, status, false)
+		return
+	}
+	healthy, err := client.Health(r.Context())
+	status := "healthy"
+	if err != nil || !healthy {
+		status = "unavailable"
+	}
+	writeRuntimeStatus(w, status, healthy)
+}
+
+func writeRuntimeStatus(w http.ResponseWriter, status string, healthy bool) {
+	writeJSON(w, map[string]interface{}{statusKey: status, runtimeHealthyKey: healthy})
 }
 
 // writeRuntimeFailure answers a call the runtime could not take for a

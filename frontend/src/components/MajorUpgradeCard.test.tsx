@@ -127,7 +127,7 @@ describe('MajorUpgradeCard', () => {
     expect(api.post).not.toHaveBeenCalled();
 
     await user.click(button);
-    await user.type(screen.getByTestId('confirm-input'), 'shop');
+    await user.type(screen.getByTestId('confirm-input'), 'p-1');
     await user.click(screen.getByTestId('modal-confirm'));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(UPGRADE_URL, { targetVersion: '16', confirm: true }),
@@ -180,9 +180,11 @@ describe('MajorUpgradeCard', () => {
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
 
-    await user.type(screen.getByTestId('confirm-input'), 'sho');
+    // The project ID, as for a delete and a restore: the name does not confirm.
+    await user.type(screen.getByTestId('confirm-input'), 'shop');
     expect(screen.getByTestId('modal-confirm')).toBeDisabled();
-    await user.type(screen.getByTestId('confirm-input'), 'p');
+    await user.clear(screen.getByTestId('confirm-input'));
+    await user.type(screen.getByTestId('confirm-input'), 'p-1');
     await user.click(screen.getByTestId('modal-confirm'));
 
     await waitFor(() =>
@@ -201,7 +203,7 @@ describe('MajorUpgradeCard', () => {
     const button = await screen.findByTestId('major-upgrade-btn');
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
-    await user.type(screen.getByTestId('confirm-input'), 'shop');
+    await user.type(screen.getByTestId('confirm-input'), 'p-1');
     await user.click(screen.getByTestId('modal-confirm'));
 
     const error = await screen.findByTestId('major-upgrade-start-error');
@@ -311,7 +313,7 @@ describe('MajorUpgradeCard', () => {
     vi.mocked(api.post).mockRejectedValue(refusal(409, { error: 'a major upgrade of this project is already running' }));
     const { invalidate } = renderCard();
     await user.click(await screen.findByTestId('major-upgrade-btn'));
-    await user.type(screen.getByTestId('confirm-input'), 'shop');
+    await user.type(screen.getByTestId('confirm-input'), 'p-1');
     await user.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByTestId('major-upgrade-start-error')).toHaveTextContent('already running');
     expect(invalidate).toHaveBeenCalledWith({ queryKey: expect.arrayContaining(['p-1']) });

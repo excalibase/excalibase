@@ -82,15 +82,16 @@ describe('backups tab', () => {
     expect(await screen.findByRole('button', { name: 'Restore to Point in Time' })).toBeInTheDocument();
   });
 
-  test('the restore starts as "this database" and stays disabled until the project name is typed', async () => {
+  test('the restore starts as "this database" and stays disabled until the project ID is typed, as a delete does', async () => {
     open({ projectName: 'Shop' });
     expect(await screen.findByRole('radio', { name: /This project/ })).toBeChecked();
     const replace = screen.getByRole('button', { name: "Replace this project's data" });
     expect(replace).toBeDisabled();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText(/Type Shop to confirm/), 'Sho');
+    await userEvent.type(screen.getByLabelText(/Type p1 to confirm/), 'Shop');
     expect(replace).toBeDisabled();
-    await userEvent.type(screen.getByLabelText(/Type Shop to confirm/), 'p');
+    await userEvent.clear(screen.getByLabelText(/Type p1 to confirm/));
+    await userEvent.type(screen.getByLabelText(/Type p1 to confirm/), 'p1');
     expect(replace).toBeEnabled();
     await userEvent.click(replace);
     expect(api.post).toHaveBeenCalledWith('/provision/p1/backup/restore', expect.objectContaining({ mode: 'in_place', confirmReplace: true }));
@@ -117,7 +118,7 @@ describe('backups tab', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Restore b-old' }));
     expect(screen.getByText(/Restoring from backup b-old/)).toBeInTheDocument();
     expect(screen.queryByLabelText(/Target Time/)).not.toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText(/Type Shop to confirm/), 'Shop');
+    await userEvent.type(screen.getByLabelText(/Type p1 to confirm/), 'p1');
     await userEvent.click(screen.getByRole('button', { name: "Replace this project's data" }));
     expect(api.post).toHaveBeenCalledWith('/provision/p1/backup/restore', { mode: 'in_place', confirmReplace: true, targetTime: undefined, backupId: 'b-old' });
     await userEvent.click(screen.getByRole('button', { name: 'Use the latest backup instead' }));

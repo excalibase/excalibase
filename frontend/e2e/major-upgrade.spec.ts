@@ -77,9 +77,9 @@ test.describe('Major version upgrade', () => {
     await expect(page.getByTestId('major-upgrade-warning')).toContainText('cannot be undone');
 
     await page.getByTestId('major-upgrade-btn').click();
-    await page.getByTestId('confirm-input').fill('sho');
-    await expect(page.getByTestId('modal-confirm')).toBeDisabled();
     await page.getByTestId('confirm-input').fill('shop');
+    await expect(page.getByTestId('modal-confirm')).toBeDisabled();
+    await page.getByTestId('confirm-input').fill(PROJECT_ID);
     await page.getByTestId('modal-confirm').click();
 
     await expect(page.getByTestId('major-upgrade-running')).toContainText('Checking');
