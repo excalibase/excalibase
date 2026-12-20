@@ -12,7 +12,8 @@ import {
 import { Button } from '../Button';
 import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
 import { serverErrorMessage } from '../../utils/serverError';
-import { inputClass, type RestoreWindow } from './RestoreForm';
+import { inputClass, type LatestBackup, type RestoreWindow } from './RestoreForm';
+import { formatInstant } from '../../utils/instant';
 
 // What a copy's job reports while it runs; other steps are not shown.
 const STEP_TEXT: Record<string, string> = {
@@ -26,7 +27,11 @@ const POINTS: ReadonlyArray<{ value: CopyPoint; label: string; hint: string }> =
   { value: 'time', label: 'A point in time', hint: 'Any time the backups reach.' },
 ];
 
-function PointChoice({ point, onChange }: { readonly point: CopyPoint; readonly onChange: (point: CopyPoint) => void }) {
+function hintOf(value: CopyPoint, fallback: string, latest?: LatestBackup): string {
+  return value === 'latest' && latest ? `The most recent backup this database already has, from ${formatInstant(latest.at)}.` : fallback;
+}
+
+function PointChoice({ point, onChange, latest }: { readonly point: CopyPoint; readonly onChange: (point: CopyPoint) => void; readonly latest?: LatestBackup }) {
   return (
     <fieldset className="space-y-2">
       <legend className="text-xs text-text-secondary mb-1">Copy the data</legend>
@@ -35,7 +40,7 @@ function PointChoice({ point, onChange }: { readonly point: CopyPoint; readonly 
           <input type="radio" name="copy-point" value={value} checked={point === value} onChange={() => onChange(value)} className="mt-1" />
           <span>
             {label}
-            <span className="block text-xs text-text-secondary">{hint}</span>
+            <span className="block text-xs text-text-secondary">{hintOf(value, hint, latest)}</span>
           </span>
         </label>
       ))}
@@ -79,10 +84,11 @@ interface CopyDatabaseFormProps {
   // A MySQL copy at a time stays inside the backup window (ADR 0041).
   readonly engine?: 'mysql';
   readonly restoreWindow?: RestoreWindow;
+  readonly latestBackup?: LatestBackup;
 }
 
 // Copies this database into a new project in the same organisation (EXC-667).
-export function CopyDatabaseForm({ projectId, engine, restoreWindow }: CopyDatabaseFormProps) {
+export function CopyDatabaseForm({ projectId, engine, restoreWindow, latestBackup }: CopyDatabaseFormProps) {
   const copy = useCopyDatabase(projectId);
   const [name, setName] = useState('');
   const [point, setPoint] = useState<CopyPoint>('now');
@@ -126,7 +132,7 @@ export function CopyDatabaseForm({ projectId, engine, restoreWindow }: CopyDatab
           <label htmlFor="copy-name" className="text-xs text-text-secondary block mb-1">New project name *</label>
           <input id="copy-name" required aria-required="true" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. orders staging" className={inputClass} />
         </div>
-        <PointChoice point={point} onChange={setPoint} />
+        <PointChoice point={point} onChange={setPoint} latest={latestBackup} />
         {atTime && (
           <div>
             <label htmlFor="copy-target-time" className="text-xs text-text-secondary block mb-1">Copy at</label>

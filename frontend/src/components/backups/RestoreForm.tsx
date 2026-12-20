@@ -108,6 +108,12 @@ function ModeChoice({ mode, onChange }: { readonly mode: RestoreMode; readonly o
   );
 }
 
+// The backup a restore with nothing chosen goes back to.
+export interface LatestBackup {
+  readonly id: string;
+  readonly at: string;
+}
+
 export interface RestoreWindow {
   readonly earliest: string;
   readonly latest: string;
@@ -124,6 +130,21 @@ interface RestoreFormProps {
   readonly confirmName?: string;
   // Restore from this backup rather than the latest or a time.
   readonly backupId?: string;
+  // The newest completed backup; null when there is none, undefined while that is not known yet.
+  readonly latestBackup?: LatestBackup | null;
+}
+
+// Says, before the click, which backup the restore goes back to.
+function LatestBackupNote({ latest, inPlace }: { readonly latest: LatestBackup | null; readonly inPlace: boolean }) {
+  if (latest === null) {
+    return <p data-testid="restore-latest-none" role="alert" className="text-sm text-red-400">No backup has completed yet, so there is nothing to go back to. Take a backup first, or restore to a time.</p>;
+  }
+  return (
+    <p data-testid="restore-latest" className="text-sm text-text-primary">
+      Goes back to the backup from {formatInstant(latest.at)} <span className="font-mono text-xs text-text-secondary">{latest.id}</span>.
+      {inPlace ? ' Everything written after that time is lost.' : ' Changes made after that time are not in the copy.'}
+    </p>
+  );
 }
 
 function MySQLWindowNote({ window }: { readonly window?: RestoreWindow }) {
@@ -167,7 +188,7 @@ function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
 
 // Restores this project's backups into a new project, or into this project
 // itself, which a plan with no free project slot can still do.
-export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId }: RestoreFormProps) {
+export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId, latestBackup }: RestoreFormProps) {
   const mysql = engine === 'mysql';
   const restore = useRestoreFromBackup(projectId);
   const [mode, setMode] = useState<RestoreMode>(initialMode);
@@ -184,7 +205,10 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
   const isPitr = !backupId && targetTime.trim() !== '';
   const inPlace = mode === 'in_place';
   const understood = confirmName === undefined ? confirmed : typedName !== '' && typedName === confirmName;
-  const ready = inPlace ? understood : newProjectName.trim() !== '';
+  // With no time and no backup chosen, the restore needs a completed backup to go back to.
+  const leftToLatest = !backupId && !isPitr;
+  const nothingToGoBackTo = leftToLatest && latestBackup === null;
+  const ready = (inPlace ? understood : newProjectName.trim() !== '') && !nothingToGoBackTo;
 
   function chooseMode(next: RestoreMode) {
     setMode(next);
@@ -235,6 +259,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
         )}
 
         {!backupId && <TargetTimeField value={targetTime} onChange={setTargetTime} mysql={mysql} window={restoreWindow} />}
+        {leftToLatest && latestBackup !== undefined && <LatestBackupNote latest={latestBackup} inPlace={inPlace} />}
 
         {inPlace && confirmName !== undefined && (
           <div>

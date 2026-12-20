@@ -411,6 +411,13 @@ var (
 // InPlace reports whether the restore replaces the source project's database.
 func (r RestoreRequest) InPlace() bool { return r.Mode == RestoreModeInPlace }
 
+// AsksForLatestBackup reports whether the request names no backup and no
+// point: the caller left "which one" to the platform, which means the newest
+// completed backup, never the end of the archive.
+func (r RestoreRequest) AsksForLatestBackup() bool {
+	return r.BackupID == "" && r.TargetTime == nil && r.TargetXID == "" && r.TargetLSN == "" && r.TargetName == "" && !r.CopyNow
+}
+
 // ModeOrDefault is the mode a job records: new_project unless in_place.
 func (r RestoreRequest) ModeOrDefault() string {
 	if r.InPlace() {

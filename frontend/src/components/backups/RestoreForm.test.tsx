@@ -191,3 +191,27 @@ describe('RestoreForm on a MySQL project', () => {
     expect(screen.getByRole('button', { name: /Replace this project's data/i })).toBeDisabled();
   });
 });
+
+describe('RestoreForm with nothing chosen says which backup it goes back to', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const LATEST = { id: 'proj-backup-20261220-073953', at: '2026-12-20T07:40:20Z' };
+
+  test('names the backup and says later changes are lost, before the click', () => {
+    renderPage({ initialMode: 'in_place', confirmName: 'desk-pg', latestBackup: LATEST });
+    const note = screen.getByTestId('restore-latest');
+    expect(note).toHaveTextContent(LATEST.id);
+    expect(note).toHaveTextContent(/Everything written after that time is lost/);
+  });
+
+  test('with no completed backup the restore cannot be started', async () => {
+    renderPage({ initialMode: 'in_place', confirmName: 'desk-pg', latestBackup: null });
+    expect(screen.getByTestId('restore-latest-none')).toHaveTextContent(/nothing to go back to/);
+    await userEvent.type(screen.getByLabelText(/Type desk-pg to confirm/i), 'desk-pg');
+    expect(screen.getByRole('button', { name: /Replace this project's data/i })).toBeDisabled();
+  });
+
+  test('a chosen time or backup does not show it', async () => {
+    renderPage({ initialMode: 'in_place', confirmName: 'desk-pg', latestBackup: LATEST, backupId: 'older' });
+    expect(screen.queryByTestId('restore-latest')).toBeNull();
+  });
+});
