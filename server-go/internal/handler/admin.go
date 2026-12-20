@@ -176,6 +176,9 @@ func (h *AdminHandler) projectRows(ctx context.Context, entries []projectEntry) 
 			"ownerStatus":        fact.OwnerStatus,
 			"ownerSuspended":     fact.OwnerStatus == adminconsole.StatusSuspended,
 		}
+		if inst.DeletionError != "" {
+			row["deletionStep"], row["deletionError"] = inst.DeletionStep, inst.DeletionError
+		}
 		h.addUsage(ctx, row, inst, fact)
 		out = append(out, row)
 	}

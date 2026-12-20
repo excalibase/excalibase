@@ -108,6 +108,27 @@ describe('ProjectsAdminTable', () => {
     await waitFor(() => expect(lastParams('/admin/projects')).toMatchObject({ sort: 'created', order: 'asc' }));
   });
 
+  test('a drop answers at once: the dialog closes and the project reads Deleting while the teardown runs', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: { status: 'DELETING' }, status: 202 } as never);
+    renderWith(<ProjectsAdminTable canMutate />);
+    await screen.findByText('Project 1');
+    await userEvent.click(screen.getAllByRole('button', { name: /Drop/ })[0]);
+    await userEvent.type(within(screen.getByRole('dialog')).getByLabelText('Reason'), 'abandoned test project');
+    vi.mocked(api.get).mockImplementation(() => Promise.resolve({ data: { items: [project(1, { status: 'DELETING' })], total: 1 } } as never));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Drop' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.get).not.toHaveBeenCalledWith('/provision/p-1');
+  });
+
+  test('a delete that stopped shows the step and the reason on the row', async () => {
+    vi.mocked(api.get).mockImplementation(() => Promise.resolve({
+      data: { items: [project(1, { status: 'DELETING', deletionStep: 'DELETE_RESOURCES', deletionError: 'namespace still present' })], total: 1 },
+    } as never));
+    renderWith(<ProjectsAdminTable canMutate />);
+    expect(await screen.findByText('Delete stopped at DELETE_RESOURCES: namespace still present')).toBeInTheDocument();
+    expect(within(screen.getByTestId('projects-admin-table')).getAllByText('Deleting').length).toBeGreaterThan(0);
+  });
+
   test('bulk delete asks for a reason, then drops each project with it', async () => {
     vi.mocked(api.delete).mockResolvedValue({ data: {}, status: 202 } as never);
     renderWith(<ProjectsAdminTable canMutate />);
@@ -120,7 +141,7 @@ describe('ProjectsAdminTable', () => {
     expect(confirm).toBeDisabled();
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'abandoned test projects');
     await userEvent.click(confirm);
-    expect(await screen.findByText('Deleted 2 of 2 projects.')).toBeInTheDocument();
+    expect(await screen.findByText('Started deleting 2 of 2 projects.')).toBeInTheDocument();
     expect(api.delete).toHaveBeenCalledTimes(2);
     expect(vi.mocked(api.delete).mock.calls[0]).toEqual(['/admin/projects/p-1', expect.objectContaining({ data: { reason: 'abandoned test projects' } })]);
   });
@@ -135,7 +156,7 @@ describe('ProjectsAdminTable', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete…' }));
     await userEvent.type(screen.getByLabelText('Reason'), 'cleaning up the demo org');
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
-    expect(await screen.findByText('Deleted 1 of 2 projects.')).toBeInTheDocument();
+    expect(await screen.findByText('Started deleting 1 of 2 projects.')).toBeInTheDocument();
     expect(screen.getByText('Project 1: a teardown is already running')).toBeInTheDocument();
   });
 

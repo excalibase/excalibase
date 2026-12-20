@@ -430,7 +430,7 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 	if _, err := tx.Exec(`
 		UPDATE database_instances
 		SET status = $2, current_stage = $2, deletion_step = '', deletion_error = '', deletion_held_by = '',
-		    deletion_delete_backups = $3, updated_at = NOW()
+		    deletion_delete_backups = $3, deletion_due_at = LEAST(deletion_due_at, NOW()), updated_at = NOW()
 		WHERE project_id = $1`,
 		projectID, string(domain.StatusDeleting), effective); err != nil {
 		return false, fmt.Errorf("claim project for deletion: %w", err)

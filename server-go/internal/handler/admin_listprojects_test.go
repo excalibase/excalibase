@@ -240,3 +240,20 @@ func TestAdmin_ListAllProjects_FallsBackToTheStoredMetricsWhenPrometheusIsAbsent
 		t.Fatalf("a project without a sample shows no usage: %v", rows["proj-2"])
 	}
 }
+
+// A delete that stopped says where and why on the list, so the console shows
+// the reason without the admin opening logs.
+func TestAdmin_ListAllProjects_ShowsWhyADeleteStopped(t *testing.T) {
+	store := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{
+		"proj-d": {ProjectID: "proj-d", ProjectName: "D", OrgID: "org-1", Status: string(domain.StatusDeleting),
+			DeletionStep: domain.DeletionStepDeleteResources, DeletionError: "namespace still present"},
+		"proj-a": {ProjectID: "proj-a", ProjectName: "A", OrgID: "org-1", Status: "ACTIVE"},
+	}}
+	rows := listRows(t, NewAdminHandler(nil, store, nil, nil, nil, "", nil))
+	if rows["proj-d"]["deletionStep"] != domain.DeletionStepDeleteResources || rows["proj-d"]["deletionError"] != "namespace still present" {
+		t.Fatalf("proj-d = %v", rows["proj-d"])
+	}
+	if _, ok := rows["proj-a"]["deletionError"]; ok {
+		t.Errorf("a live project carries no deletion error: %v", rows["proj-a"])
+	}
+}

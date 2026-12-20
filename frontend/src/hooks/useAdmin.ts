@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { PROJECT_FOLLOW_MS, RESPOND_ASYNC, settleProject } from './projectFollow';
+import { PROJECT_FOLLOW_MS, RESPOND_ASYNC } from './projectFollow';
 
 // AdminProject is the cross-org row returned by /api/admin/projects.
 // cpuCores/memBytes are absent when Prometheus isn't wired in the backend.
@@ -23,6 +23,9 @@ export interface AdminProject {
   ownerEmail?: string;
   ownerStatus?: string;
   ownerSuspended?: boolean;
+  // Present while a delete has stopped: the step it stopped at and why.
+  deletionStep?: string;
+  deletionError?: string;
 }
 
 // ClusterCapacity mirrors the JSON shape from /api/capacity. The "tiers"
@@ -88,12 +91,16 @@ export interface AdminProjectPage {
   total: number;
 }
 
-export const useAdminProjectsPage = (query: AdminProjectQuery) =>
+// A delete outlasts the request that started it, so the list is read again
+// while any project on the page is still being deleted, until it is gone or
+// shows why it stopped.
+export const useAdminProjectsPage = (query: AdminProjectQuery, followMs = PROJECT_FOLLOW_MS) =>
   useQuery({
     queryKey: ['admin', 'projects', 'page', query],
     queryFn: async () => (await api.get<AdminProjectPage>('/admin/projects', { params: query })).data,
     placeholderData: keepPreviousData,
     staleTime: 10_000,
+    refetchInterval: (q) => (q.state.data?.items.some((p) => p.status === 'DELETING') ? followMs : false),
   });
 
 export const useClusterCapacity = () =>
@@ -103,15 +110,15 @@ export const useClusterCapacity = () =>
     staleTime: 30_000,
   });
 
-// The teardown outlasts what the edge waits for one request, so the answer
-// comes once the project is DELETING and the project is followed until gone.
-export const useForceDropProject = (followMs = PROJECT_FOLLOW_MS) => {
+// The teardown outlasts what the edge waits for one request, so the server
+// answers once the project is DELETING. The admin console is no member of the
+// tenant's project, so the owner's project route cannot follow it: the project
+// list does, and shows the step and reason of a delete that stopped.
+export const useForceDropProject = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ projectId, reason }: { projectId: string; reason: string }) => {
-      const response = await api.delete<{ status?: string }>(`/admin/projects/${projectId}`, { ...RESPOND_ASYNC, data: { reason } });
-      return settleProject(projectId, 'deletion', response, followMs);
-    },
+    mutationFn: async ({ projectId, reason }: { projectId: string; reason: string }) =>
+      (await api.delete<{ status?: string }>(`/admin/projects/${projectId}`, { ...RESPOND_ASYNC, data: { reason } })).data,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin', 'projects'] });
       qc.invalidateQueries({ queryKey: ['admin', 'capacity'] });

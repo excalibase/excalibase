@@ -44,7 +44,15 @@ export function projectColumns(): Column<AdminProject>[] {
       cell: (p) => (<div><div>{p.ownerEmail ?? '—'}</div>{p.ownerSuspended && <AccountStatusBadge status="suspended" />}</div>),
     },
     { id: 'plan', header: 'Plan', sortValue: serverSorted, cell: (p) => planName(p.tier) },
-    { id: 'status', header: 'Status', sortValue: serverSorted, cell: (p) => <StatusBadge status={p.status} /> },
+    {
+      id: 'status', header: 'Status', sortValue: serverSorted,
+      cell: (p) => (
+        <div>
+          <StatusBadge status={p.status} />
+          {p.deletionError && <div className="mt-1 text-xs text-text-tertiary">Delete stopped at {p.deletionStep}: {p.deletionError}</div>}
+        </div>
+      ),
+    },
     { id: 'cpu', header: 'CPU', cell: (p) => formatCpu(p.cpuCores) },
     { id: 'memory', header: 'Memory', cell: (p) => formatMemory(p.memBytes) },
     { id: 'flags', header: 'Flags', cell: (p) => (p.deletionProtection ? 'Deletion protected' : '') },
@@ -137,7 +145,7 @@ export function ProjectsAdminTable({ canMutate }: { readonly canMutate: boolean 
       description: 'Bypasses deletion protection and cannot be undone.',
       confirmLabel: 'Delete', danger: true, items: selected,
       act: (project, reason) => api.delete(`/admin/projects/${project.projectId}`, { ...RESPOND_ASYNC, data: { reason } }),
-      label: (project) => project.projectName || project.projectId, verb: 'Deleted', noun: 'projects',
+      label: (project) => project.projectName || project.projectId, verb: 'Started deleting', noun: 'projects',
       onSettled: settled(clear),
     });
   };

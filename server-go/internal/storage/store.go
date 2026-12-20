@@ -299,6 +299,12 @@ func ApplyBeginDeletion(inst *domain.DatabaseInstance, deleteBackups *bool) (boo
 	inst.DeletionStep = ""
 	inst.DeletionError = ""
 	inst.DeletionHeldBy = ""
+	// The deletion is owed from the claim at the latest, also for a project
+	// still in its grace period, so the deletion sweep finishes a teardown that
+	// a restart cut short instead of leaving the row in DELETING.
+	if now := time.Now().UTC(); inst.DeletionDueAt == nil || inst.DeletionDueAt.After(now) {
+		inst.DeletionDueAt = &now
+	}
 	inst.UpdatedAt = &domain.FlexTime{Time: time.Now()}
 	return effective, nil
 }

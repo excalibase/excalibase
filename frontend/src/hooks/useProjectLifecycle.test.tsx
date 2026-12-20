@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useDeprovisionDatabase, usePauseProject, useResumeProject } from './useProvisioning';
-import { useForceDropProject } from './useAdmin';
+import { useAdminProjectsPage, useForceDropProject } from './useAdmin';
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({
@@ -128,12 +128,32 @@ describe('project lifecycle follows the project', () => {
     expect((result.current.error as Error).message).toMatch(/vault is sealed/);
   });
 
-  test('a force drop does not wait on the teardown and is followed until the project is gone', async () => {
+  // The admin console is not a member of the tenant's project: the owner's
+  // project route answers it 404, which a follow would read as "gone".
+  test('a force drop is done once the server accepts it, and never reads the project through the owner route', async () => {
     vi.mocked(api.delete).mockResolvedValueOnce({ status: 202, data: { projectId: 'p1', status: 'DELETING' } } as never);
-    vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 404 } });
-    const { result } = renderHook(() => useForceDropProject(1), { wrapper: wrapper() });
+    const { result } = renderHook(() => useForceDropProject(), { wrapper: wrapper() });
     result.current.mutate({ projectId: 'p1', reason: 'abandoned and holding a node' });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(api.delete).toHaveBeenCalledWith('/admin/projects/p1', { ...RESPOND_ASYNC, data: { reason: 'abandoned and holding a node' } });
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  test('a force drop the server refuses fails at once with its reason', async () => {
+    vi.mocked(api.delete).mockRejectedValueOnce({ response: { status: 409, data: { error: 'project busy' } } });
+    const { result } = renderHook(() => useForceDropProject(), { wrapper: wrapper() });
+    result.current.mutate({ projectId: 'p1', reason: 'abandoned and holding a node' });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+
+  test('the admin project list is read again while a project is deleting, and stops when none is', async () => {
+    const page = (status: string) => ({ data: { items: [{ projectId: 'p1', status }], total: 1 } }) as never;
+    vi.mocked(api.get).mockResolvedValueOnce(page('DELETING')).mockResolvedValueOnce(page('DELETING')).mockResolvedValue({ data: { items: [], total: 0 } } as never);
+    const { result } = renderHook(() => useAdminProjectsPage({ limit: 25, offset: 0 }, 1), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.data?.total).toBe(0));
+    const reads = vi.mocked(api.get).mock.calls.length;
+    expect(reads).toBe(3);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(vi.mocked(api.get).mock.calls.length).toBe(reads);
   });
 });

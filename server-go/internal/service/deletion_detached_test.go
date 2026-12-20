@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -131,5 +132,30 @@ func TestResume_CallerHangingUpStillResumes(t *testing.T) {
 	}
 	if got := status(); got != "ACTIVE" {
 		t.Fatalf("status %s, want ACTIVE", got)
+	}
+}
+
+// A restart drops the background run. The row it left in DELETING must not
+// wait for someone to send DELETE again: the deletion sweep owes it the end.
+func TestDeprovisionInBackground_ARestartBeforeTheRunLeavesADeleteTheSweepFinishes(t *testing.T) {
+	svc, store, _ := setupDeletionTest(t)
+	svc.SetBackgroundRunner(func(func()) {}) // the process ends before the run starts
+
+	if err := svc.DeprovisionInBackground(context.Background(), testDeletingProj, DeprovisionOptions{}); err != nil {
+		t.Fatalf("DeprovisionInBackground: %v", err)
+	}
+	if inst, _ := store.FindByProjectID(testDeletingProj); inst == nil || inst.Status != string(domain.StatusDeleting) {
+		t.Fatalf("row after the answer: %+v, want DELETING", inst)
+	}
+
+	// The new process: the lease died with the old one, the sweep runs later.
+	svc.SetOperationClaimer(newInProcessOperationClaimer())
+	svc.SetDeletionClock(func() time.Time { return time.Now().Add(time.Minute) })
+	report := svc.RunDueDeletions(context.Background())
+	if len(report.Deleted) != 1 || report.Deleted[0] != testDeletingProj {
+		t.Fatalf("sweep report %+v, want %s deleted", report, testDeletingProj)
+	}
+	if inst, _ := store.FindByProjectID(testDeletingProj); inst != nil {
+		t.Fatalf("row left behind as %s at %s", inst.Status, inst.DeletionStep)
 	}
 }
