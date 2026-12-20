@@ -84,6 +84,7 @@ describe('ReadAddressCard', () => {
       'p-1.db.example.com:31002',
     );
     expect(screen.getByTestId('read-address-toggle')).toHaveTextContent('Close read port');
+    expect(screen.getByTestId('read-address-just-opened')).toHaveTextContent(/up to 30 seconds/);
   });
 
   test('closing is offered on an open port', async () => {
@@ -92,6 +93,7 @@ describe('ReadAddressCard', () => {
     expect(await screen.findByTestId('read-address-public')).toHaveTextContent(
       '(not answering right now)',
     );
+    expect(screen.queryByTestId('read-address-just-opened')).not.toBeInTheDocument();
     await userEvent.click(screen.getByTestId('read-address-toggle'));
     expect(api.put).toHaveBeenCalledWith(URL, { enabled: false });
   });

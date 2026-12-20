@@ -4,6 +4,7 @@ import { useProjectEndpoint, useSetProjectEndpointPublic } from '../api/projectE
 import { useAllowedSources } from '../api/allowedSources';
 import { refusalMessage } from '../api/clusterSettings';
 import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useJustOpened } from '../hooks/useJustOpened';
 import { DatabaseAllowList } from './DatabaseAllowList';
 import { DatabaseBans } from './DatabaseBans';
 import { Button } from './Button';
@@ -28,6 +29,7 @@ const notOffered = (error: unknown): boolean =>
 export function PublicPortCard({ projectId, status, footer }: PublicPortCardProps) {
   const endpoint = useProjectEndpoint(projectId);
   const change = useSetProjectEndpointPublic(projectId);
+  const justOpened = useJustOpened(change.isSuccess && change.variables);
   const [confirming, setConfirming] = useState(false);
   const active = status === 'ACTIVE';
   const offered = endpoint.data?.publicOffered !== false;
@@ -125,6 +127,11 @@ export function PublicPortCard({ projectId, status, footer }: PublicPortCardProp
             </button>
           )}
         </div>
+      )}
+      {current && justOpened && (
+        <p className="text-xs text-text-tertiary mt-2" data-testid="public-port-just-opened">
+          Just opened. It can take up to 30 seconds before the first connection works.
+        </p>
       )}
       {current && canChange && needsChoice && (
         <p className="text-xs text-text-tertiary mt-2">Choose who may connect below before opening the port.</p>
