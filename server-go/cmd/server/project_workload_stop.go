@@ -17,6 +17,7 @@ func wireProjectWorkloadStop(cfg config.AppConfig, k8sClient k8s.KubeClient, pro
 		return false
 	}
 	appDeploySvc.SetAppRoutes(cfg.AppHostingEnabled)
+	appDeploySvc.SetNamespaceProber(k8sClient)
 	provSvc.SetProjectWorkloadStopper(appDeploySvc)
 	return true
 }

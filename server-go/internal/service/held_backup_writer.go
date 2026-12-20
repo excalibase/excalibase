@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -85,6 +86,8 @@ type HeldBackupWriter struct {
 	waker     SleepingDatabaseWaker
 	starter   StoppedDatabaseStarter
 	wakeAfter time.Duration
+	// namespaces confirms a project's namespace is gone before its last copy; nil never does.
+	namespaces k8s.NamespaceProber
 }
 
 func NewHeldBackupWriter(records storage.HeldServiceBackupWriter, homes databaseHomes, backups BackupStorageSource, open ObjectUploaderFactory, flags features.Flags) *HeldBackupWriter {
@@ -180,6 +183,10 @@ func (w *HeldBackupWriter) begin(ctx context.Context, containerID, databaseID st
 
 // dumpAndRecord streams the dump into the object and ends the record either way.
 func (w *HeldBackupWriter) dumpAndRecord(ctx context.Context, inst *domain.DatabaseInstance, target heldTarget, start storage.HeldServiceBackupStart) error {
+	if namespaceGoneFor(ctx, w.namespaces, inst) {
+		log.Printf("held backup %s of %s not taken: its namespace %s is gone", start.ID, inst.ProjectID, inst.Namespace)
+		return w.records.FailHeldServiceBackup(ctx, start.ID, heldFinalPrefix+errHeldDatabaseNamespaceGone.Error())
+	}
 	size, err := w.upload(ctx, inst, target, start)
 	if err == nil {
 		return w.records.FinishHeldServiceBackup(ctx, start.ID, size)

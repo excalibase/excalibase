@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // Release is the teardown step: the Service goes, the port goes into
@@ -36,9 +37,8 @@ func (s *DBEndpointService) Release(ctx context.Context, inst *domain.DatabaseIn
 	return s.endpoints.DeleteDatabaseEndpoint(ctx, inst.ProjectID)
 }
 
-// namespaceGone reports a namespace confirmed absent: nothing in it can still
+// namespaceGone reports a namespace confirmed absent (k8s.NamespaceGone): nothing in it can still
 // answer, and calls into it are refused because the RoleBinding went with it.
 func (s *DBEndpointService) namespaceGone(ctx context.Context, namespace string) bool {
-	exists, err := s.kube.NamespaceExists(ctx, namespace)
-	return err == nil && !exists
+	return k8s.NamespaceGone(ctx, s.kube, namespace)
 }

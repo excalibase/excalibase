@@ -29,7 +29,7 @@ func (s *AppDeployService) StopProjectWorkloads(ctx context.Context, projectID s
 }
 
 func (s *AppDeployService) stopServing(ctx context.Context, projectID string) error {
-	namespace, err := s.namespaceFor(projectID)
+	namespace, err := s.namespaceForTeardown(ctx, projectID)
 	if errors.Is(err, errNoAppNamespace) {
 		return nil
 	}

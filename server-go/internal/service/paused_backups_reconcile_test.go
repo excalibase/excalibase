@@ -253,3 +253,30 @@ func TestReconcilePausedBackups_KeepsTheScheduleOffWhileTheClusterIsFenced(t *te
 		t.Fatal("backups were turned on against a fenced cluster")
 	}
 }
+
+// A project being deleted whose namespace is confirmed gone is left alone: listing its backups answers Forbidden for
+// ever. Anything short of that confirmation, and a live project, keeps its failure in the report.
+func TestReconcilePausedBackups_LeavesADeletedProjectWhoseNamespaceIsGoneAlone(t *testing.T) {
+	cases := map[string]struct {
+		status  string
+		arrange func(h *rotationHarness)
+		failed  int
+	}{
+		"being deleted, namespace gone":         {string(domain.StatusDeleting), func(h *rotationHarness) { h.kube.Namespaces = map[string]bool{} }, 0},
+		"being deleted, namespace there":        {string(domain.StatusDeleting), func(h *rotationHarness) { h.kube.Namespaces = map[string]bool{rotNamespace: true} }, 1},
+		"being deleted, lookup forbidden":       {string(domain.StatusDeleting), func(h *rotationHarness) { h.kube.NamespaceExistsError = errNamespaceForbidden }, 1},
+		"live project, namespace gone":          {string(domain.StatusActive), func(h *rotationHarness) { h.kube.Namespaces = map[string]bool{} }, 1},
+		"awaiting backup purge, namespace gone": {string(domain.StatusBackupsPendingDelete), func(h *rotationHarness) { h.kube.Namespaces = map[string]bool{} }, 0},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newRotationHarness(t)
+			h.seedSchedule(t, tc.status)
+			tc.arrange(h)
+			h.svc.k8sClient = &listFailsClient{MockClient: h.kube, failList: true, failGet: true}
+			if report := h.svc.ReconcilePausedBackups(context.Background()); len(report.Failed) != tc.failed {
+				t.Fatalf("failed = %v, want %d", report.Failed, tc.failed)
+			}
+		})
+	}
+}

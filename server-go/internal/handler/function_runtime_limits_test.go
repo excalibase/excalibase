@@ -170,3 +170,30 @@ func TestARuntimeIsLeftAloneWhenItsPlanCannotBeRead(t *testing.T) {
 		t.Errorf("cap %d: a paid project's runtime must not be rolled to the Free cap on a database blip", got)
 	}
 }
+
+// A project being deleted whose namespace is confirmed gone has no runtime to cap, and every call into the namespace
+// answers Forbidden: the pass leaves it alone. Short of that, and for a live project, it keeps trying and logging.
+func TestARuntimeOfADeletedProjectWhoseNamespaceIsGoneIsLeftAlone(t *testing.T) {
+	cases := map[string]struct {
+		status  domain.ProvisioningStage
+		present bool
+		capped  bool
+	}{
+		"deleting, namespace gone":       {domain.StatusDeleting, false, false},
+		"deleting, namespace there":      {domain.StatusDeleting, true, true},
+		"live project, namespace absent": {domain.StatusActive, false, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h, mock := runtimeLimitsHandler(t, features.NewStatic(features.FreeLimits), domain.Free, fixedCaps{}, 0)
+			h.instanceStore.(*inMemoryInstanceStore).insts["proj_a"].Status = string(tc.status)
+			if tc.present {
+				mock.Namespaces = map[string]bool{runtimeLimitsNS: true}
+			}
+			h.EnforceRuntimeLimits(context.Background())
+			if got := liveCapOf(mock) != 0; got != tc.capped {
+				t.Fatalf("capped = %v, want %v", got, tc.capped)
+			}
+		})
+	}
+}

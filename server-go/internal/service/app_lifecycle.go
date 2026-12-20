@@ -284,9 +284,9 @@ func (s *AppDeployService) releaseAppReferences(ctx context.Context, projectID, 
 	return nil
 }
 
-// deleteWorkload treats a project with no namespace as holding no workload: nothing was ever deployed into it.
+// deleteWorkload treats a project with no namespace, or one confirmed gone, as holding no workload.
 func (s *AppDeployService) deleteWorkload(ctx context.Context, projectID, appID string) error {
-	namespace, err := s.namespaceFor(projectID)
+	namespace, err := s.namespaceForTeardown(ctx, projectID)
 	if errors.Is(err, errNoAppNamespace) {
 		return nil
 	}

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -49,6 +50,13 @@ func replicaSetup(t *testing.T, builder ReplicaBuilder, changes ...func(*domain.
 	}
 	if err := store.Create(source); err != nil {
 		t.Fatal(err)
+	}
+	// A running source has its namespace; one the API server does not know is a source that is gone.
+	if kube, ok := svc.k8sClient.(*k8s.MockClient); ok {
+		if kube.Namespaces == nil {
+			kube.Namespaces = map[string]bool{}
+		}
+		kube.Namespaces[source.Namespace] = true
 	}
 	return svc, source.ProjectID
 }
