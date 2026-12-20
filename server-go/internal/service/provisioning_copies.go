@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 var (
@@ -20,6 +21,8 @@ var (
 	// ErrWritePauseNotAccepted refuses growing a MySQL database until the caller has agreed to the
 	// write pause and to the one-way change (owner question Q7 is still open).
 	ErrWritePauseNotAccepted = errors.New("growing a MySQL database may make writes stall while the new copies fill, and MOCO cannot remove copies afterwards; repeat the request with acceptWritePause set to accept both")
+	// ErrCopiesNotReady refuses a MySQL password change while the primary cannot commit because copies are being added.
+	ErrCopiesNotReady = provisioner.ErrCopiesNotReady
 	// ErrCopiesSingleHost refuses more than one copy on a single Docker or Podman host (ADR 0038).
 	ErrCopiesSingleHost = errors.New("a single host runs one copy of each database; more copies need a Kubernetes cluster with a node per copy")
 )

@@ -363,7 +363,10 @@ func TestMySQLEnsurePlatformUsers_SendsPasswordsOnStdinToThePrimary(t *testing.T
 func TestMySQLEnsurePlatformUsers_ErrorsNeverCarryThePassword(t *testing.T) {
 	mock, prov := newMySQLTest(t)
 	applyTestCluster(t, mock, mysqlFree)
-	mock.WildcardExecError = errors.New("ERROR 1064 near 'IDENTIFIED BY 'secret-admin''")
+	// The statements fail; the probe before them (no password in it) answers.
+	mock.ExecAnswerStdin = func(string) (string, error) {
+		return "", errors.New("ERROR 1064 near 'IDENTIFIED BY 'secret-admin''")
+	}
 	err := prov.EnsurePlatformUsers(context.Background(), mysqlTestNS, mysqlTestProject, "app",
 		MySQLPasswords{Admin: "secret-admin", App: "a", AuthAdmin: "b", Watcher: "c"})
 	if err == nil || strings.Contains(err.Error(), "secret-admin") {

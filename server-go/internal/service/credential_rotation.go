@@ -118,6 +118,11 @@ func (s *ProvisioningService) RotateCredentialsTo(ctx context.Context, projectID
 		return nil, err
 	}
 	defer release()
+	// Before any record or statement: while copies are added the primary cannot commit, and an ALTER USER would
+	// hold the lock new logins wait behind.
+	if err := s.requireMySQLCommit(ctx, inst); err != nil {
+		return nil, err
+	}
 
 	filed, err := s.filedCredentialPaths(projectID)
 	if err != nil {
@@ -341,6 +346,12 @@ func (s *ProvisioningService) applyAndVerify(ctx context.Context, inst *domain.D
 	verifyErr := s.credVerifier.VerifyRole(ctx, inst, target.username, password, target.serverCA)
 	if verifyErr == nil {
 		return nil
+	}
+	if errors.Is(alterErr, provisioner.ErrStatementUnconfirmed) {
+		// The statement was sent and not seen to end: it may land later, whatever the recorded credential opens now,
+		// so the pending record is the only place that holds the password the database may come to require.
+		log.Printf("WARN: the %s password change of %s was not confirmed: %v", target.role, inst.ProjectID, verifyErr)
+		return fmt.Errorf("%w; the new password is kept as pending and the next reset finishes it", alterErr)
 	}
 	if !s.recordedCredentialStillOpensTheDatabase(ctx, inst, target) {
 		return fmt.Errorf("rotated %s credential could not be proved and neither could the recorded one, "+
@@ -625,4 +636,16 @@ func rotatedPassword(role string) string {
 		return provisioner.NewOwnerPassword()
 	}
 	return generatePassword(rotatedPasswordLength)
+}
+
+// requireMySQLCommit refuses, for a MySQL project, while its primary cannot commit; other engines pass.
+func (s *ProvisioningService) requireMySQLCommit(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if inst.DBType != domain.MySQL {
+		return nil
+	}
+	mysql, err := s.mysqlServerOf()
+	if err != nil {
+		return err
+	}
+	return mysql.RequireCommit(ctx, inst.Namespace, inst.ProjectID)
 }
