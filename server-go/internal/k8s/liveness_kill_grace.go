@@ -36,7 +36,7 @@ const livenessGraceField = "terminationGracePeriodSeconds"
 // applyLivenessKillGrace sets the liveness probe's grace period in spec,
 // keeping the rest of the probe and a value already there.
 func applyLivenessKillGrace(spec map[string]interface{}) {
-	probes, _, _ := unstructured.NestedMap(spec, "probes")
+	probes, _, _ := unstructured.NestedMap(spec, probesField)
 	if probes == nil {
 		probes = map[string]interface{}{}
 	}
@@ -48,7 +48,7 @@ func applyLivenessKillGrace(spec map[string]interface{}) {
 		liveness[livenessGraceField] = int64(livenessKillGraceSeconds)
 	}
 	probes["liveness"] = liveness
-	spec["probes"] = probes
+	spec[probesField] = probes
 }
 
 // WithLivenessKillGrace is a copy of the cluster with the liveness kill's grace
@@ -60,9 +60,9 @@ func WithLivenessKillGrace(cluster *unstructured.Unstructured) (*unstructured.Un
 	if spec == nil {
 		spec = map[string]interface{}{}
 	}
-	before, _, _ := unstructured.NestedMap(spec, "probes")
+	before, _, _ := unstructured.NestedMap(spec, probesField)
 	applyLivenessKillGrace(spec)
-	if reflect.DeepEqual(before, spec["probes"]) {
+	if reflect.DeepEqual(before, spec[probesField]) {
 		return cluster, false
 	}
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
