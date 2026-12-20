@@ -22,6 +22,10 @@ paths = [
   '''server-go/internal/k8s/testdata/app_workload/.*\.yaml''',
   '''server-go/internal/config/sites_git_test\.go''',
   '''server-go/cmd/server/abuse_triage_wiring_test\.go''',
+  # Private key markers with no key behind them: the SSH key form must refuse them (EXC-966).
+  '''frontend/e2e/studio-v2-ssh\.spec\.ts''',
+  '''frontend/src/pages/SshKeysPage\.test\.tsx''',
+  '''frontend/src/utils/sshKeyText\.test\.ts''',
 ]
 # A made-up password in test fixtures that EXC-759 replaced; it stays in history.
 # The made-up SSH key id a handler test uses (EXC-966).
