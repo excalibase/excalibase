@@ -20,6 +20,7 @@ const settings: ClusterSettings = {
   canChange: true,
   instances: 1,
   maxCopies: 0,
+  growRestartsPrimary: false,
   readLoginOffered: false,
   serverless: false,
   serverlessOffered: false,

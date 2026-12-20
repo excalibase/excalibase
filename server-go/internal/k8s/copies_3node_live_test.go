@@ -94,7 +94,7 @@ i=0
 while true; do
   i=$((i+1))
   if psql -v ON_ERROR_STOP=1 -qAt -c "insert into w values ($i, now())" >/dev/null 2>&1; then echo "ok $i $(date +%s.%N)"; else echo "fail $i $(date +%s.%N)"; fi
-  sleep 0.2
+  sleep 0.05
 done
 `
 
@@ -109,7 +109,7 @@ spec:
   nodeSelector: {kubernetes.io/hostname: %s}
   containers:
   - name: w
-    image: ghcr.io/cloudnative-pg/postgresql@sha256:9f9286957d1030e0b5964804b557c635603a296d26c6212372f9d416ebb6f168
+    image: ghcr.io/cloudnative-pg/postgresql:17@sha256:9f9286957d1030e0b5964804b557c635603a296d26c6212372f9d416ebb6f168
     command: ["bash","-c"]
     args: [%q]
     env:
@@ -178,19 +178,35 @@ func haPrimary(t *testing.T) string {
 
 func haSetUpOneCopy(t *testing.T, client *Client) {
 	t.Helper()
+	haCreateOneCopy(t, client, true)
+}
+
+// haSetUpOneCopyOn creates the one copy without cordoning anything or starting a writer.
+func haSetUpOneCopyOn(t *testing.T, client *Client) {
+	t.Helper()
+	haCreateOneCopy(t, client, false)
+}
+
+func haCreateOneCopy(t *testing.T, client *Client, withWriter bool) {
+	t.Helper()
 	tier, _ := config.GetTierConfig(domain.Standard)
 	tier.Instances, tier.CPU, tier.Memory, tier.StorageSize = 1, "250m", "512Mi", "1Gi"
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: haProject, Namespace: haNamespace, Tier: tier, StorageClass: "local-path",
-		ImageName: "ghcr.io/cloudnative-pg/postgresql@sha256:9f9286957d1030e0b5964804b557c635603a296d26c6212372f9d416ebb6f168", AllowPlaintext: true,
+		Infra: domain.NewInfraNames(haProject), ProjectID: haProject, Namespace: haNamespace, Tier: tier, StorageClass: "local-path",
+		ImageName: "ghcr.io/cloudnative-pg/postgresql:17@sha256:9f9286957d1030e0b5964804b557c635603a296d26c6212372f9d416ebb6f168", AllowPlaintext: true,
 	})
 	_, _ = kubectlTry("create", "namespace", haNamespace)
 	// The first copy lands on an agent: the control-plane node must outlive the machine we stop.
-	kubectlOut(t, "cordon", os.Getenv("HA_WRITER_NODE"))
+	if withWriter {
+		kubectlOut(t, "cordon", os.Getenv("HA_WRITER_NODE"))
+	}
 	if err := client.ApplyCRD(context.Background(), CNPGClusterGVR, haNamespace, cluster); err != nil {
 		t.Fatalf("create the cluster: %v", err)
 	}
 	haWaitReady(t, client, 1, 6*time.Minute)
+	if !withWriter {
+		return
+	}
 	kubectlOut(t, "uncordon", os.Getenv("HA_WRITER_NODE"))
 	haStartWriter(t)
 	time.Sleep(10 * time.Second)

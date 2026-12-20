@@ -66,6 +66,11 @@ type ClusterSettings struct {
 	// MaxCopies is the most copies one database may run on the organization's
 	// plan; 0 while per-database copies are off, when Studio offers no choice.
 	MaxCopies int `json:"maxCopies"`
+	// GrowRestartsPrimary is true for a one-copy database made before the
+	// one-per-server rule was set at the first copy: its first growth adds the
+	// rule, and the operator replaces the primary once (writes stop for seconds).
+	// Every other database grows without touching its primary (EXC-1025).
+	GrowRestartsPrimary bool `json:"growRestartsPrimary"`
 	// ReadLoginOffered is true when an Admin may add the read-only login: it is
 	// switched on and the project has none yet (EXC-955).
 	ReadLoginOffered bool `json:"readLoginOffered"`
@@ -121,7 +126,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		ProjectID: projectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: size.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		StorageUsedBytes: s.databasesSize(ctx, inst, cluster),
-		Instances:        instances, MaxCopies: maxCopies, ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
+		Instances:        instances, MaxCopies: maxCopies, GrowRestartsPrimary: instances <= 1 && !k8s.SpreadsFromTheFirstCopy(cluster), ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
 	}, nil

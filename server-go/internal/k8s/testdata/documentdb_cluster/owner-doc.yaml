@@ -6,6 +6,10 @@ metadata:
   name: proj-hba00001-postgres
   namespace: org-a-proj-hba00001
 spec:
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
   bootstrap:
     initdb:
       database: appdb

@@ -12,15 +12,18 @@ const MEANING: Record<number, string> = {
   3: 'two standbys: automatic failover, and once all three copies are ready no acknowledged write is lost',
 };
 
-// Measured on a three-node cluster: dropping to one copy restarts the primary,
-// and three copies restart it once more when all are ready.
-function writeNote(from: number, to: number): string {
+// Measured on a three-node cluster (EXC-1025): adding or removing copies does not
+// restart the primary, and writes pause for under two seconds. The exception is a
+// database made before the one-per-machine rule was set at its first copy: its first
+// growth adds the rule, so its primary restarts once and writes fail for 10 to 15 seconds.
+function writeNote(from: number, to: number, growRestartsPrimary: boolean): string {
   if (to < from) {
-    return 'The extra copies and their disks are removed. Writes fail for about 20 seconds while the primary restarts.';
+    return 'The extra copies and their disks are removed. The primary keeps running; writes may pause for a moment.';
   }
-  return to === 3
-    ? 'New copies take time to catch up. Once all three are ready the database restarts its primary once, which fails writes for about 10 seconds.'
-    : 'New copies take time to catch up.';
+  if (growRestartsPrimary) {
+    return 'New copies take time to catch up. This database was created before copies could be added without a restart, so adding its first copy restarts its primary once: writes fail for about 10 to 15 seconds. Changing the copies afterwards does not restart it.';
+  }
+  return 'New copies take time to catch up. The primary keeps running; writes may pause for a moment.';
 }
 
 const copiesWord = (count: number) => (count === 1 ? 'copy' : 'copies');
@@ -88,7 +91,7 @@ export function ClusterCopies({ projectId, settings, busy }: ClusterCopiesProps)
           change.mutate(wanted);
         }}
         title={`Run ${wanted} ${copiesWord(wanted)}`}
-        message={`The database goes from ${settings.instances} to ${wanted} ${copiesWord(wanted)} of ${settings.cpu} CPU and ${settings.memory} memory each, one per machine, while it keeps running. ${writeNote(settings.instances, wanted)}`}
+        message={`The database goes from ${settings.instances} to ${wanted} ${copiesWord(wanted)} of ${settings.cpu} CPU and ${settings.memory} memory each, one per machine, while it keeps running. ${writeNote(settings.instances, wanted, settings.growRestartsPrimary)}`}
         confirmLabel="Change"
         loading={change.isPending}
       />

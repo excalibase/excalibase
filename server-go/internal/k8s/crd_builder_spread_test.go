@@ -20,12 +20,6 @@ func TestMultiInstanceClusterRequiresOneInstancePerNode(t *testing.T) {
 	}
 }
 
-func TestSingleInstanceClusterHasNoAntiAffinityRule(t *testing.T) {
-	if _, found, _ := unstructured.NestedMap(BuildPostgreSQLCluster(clusterOpts("dst", "org-dst")).Object, "spec", "affinity"); found {
-		t.Error("a single instance has nothing to spread; its cluster names no affinity")
-	}
-}
-
 // EXC-497 made a restore render through the same sizing as a provision; this
 // pins that the spread rule comes along with the tier's instances.
 func TestRestoredMultiInstanceClusterKeepsTheSpreadRule(t *testing.T) {

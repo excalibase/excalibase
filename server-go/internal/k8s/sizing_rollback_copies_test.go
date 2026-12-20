@@ -52,7 +52,7 @@ func TestWithCopiesSetsTheCountTheSpreadAndTheRule(t *testing.T) {
 	shrunk := WithCopies(rollbackCluster(t, 3, 3, "required"), 1)
 	instances, _, _ = unstructured.NestedInt64(shrunk.Object, "spec", "instances")
 	_, hasAffinity, _ = unstructured.NestedMap(shrunk.Object, "spec", "affinity")
-	if instances != 1 || hasAffinity || durabilityOf(t, shrunk) != "" {
-		t.Errorf("shrunk: instances %d affinity %v rule %q; want 1, false, none", instances, hasAffinity, durabilityOf(t, shrunk))
+	if instances != 1 || !hasAffinity || durabilityOf(t, shrunk) != "" {
+		t.Errorf("shrunk: instances %d affinity %v rule %q; want 1, true, none", instances, hasAffinity, durabilityOf(t, shrunk))
 	}
 }

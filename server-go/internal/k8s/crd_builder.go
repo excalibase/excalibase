@@ -165,9 +165,7 @@ func applyTierSizing(spec map[string]interface{}, tier config.TierConfig, storag
 		"requests": tierBounds(tier),
 		"limits":   tierBounds(tier),
 	}
-	if tier.Instances > 1 {
-		spec["affinity"] = oneInstancePerNode()
-	}
+	setOneInstancePerNode(spec)
 	applyUpdatePolicy(spec, tier.Instances)
 	applyReplicationGuarantee(spec, tier.Instances, readyInstances)
 }
@@ -230,6 +228,21 @@ func oneInstancePerNode() map[string]interface{} {
 		"podAntiAffinityType":   "required",
 		"topologyKey":           "kubernetes.io/hostname",
 	}
+}
+
+// setOneInstancePerNode puts the rule on the spec at every copy count, the first
+// included: the operator replaces a running primary whenever its pod changes, and
+// the rule is part of the pod, so a rule added only when growing would restart the
+// database it is growing (EXC-1025). One instance is never kept apart from itself,
+// so a one-copy cluster still starts on a one-server install. The affinity is
+// rebuilt as it always was; only the node failure tolerations, which the client
+// puts there, are carried over so a rebuilt spec does not briefly lose them.
+func setOneInstancePerNode(spec map[string]interface{}) {
+	affinity := oneInstancePerNode()
+	if previous, _ := spec["affinity"].(map[string]interface{}); previous != nil && previous[tolerationsField] != nil {
+		affinity[tolerationsField] = previous[tolerationsField]
+	}
+	spec["affinity"] = affinity
 }
 
 func tierBounds(tier config.TierConfig) map[string]interface{} {
