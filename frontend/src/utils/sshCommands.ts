@@ -18,7 +18,7 @@ export interface SshTarget {
 
 // The key file the steps make and use. Its own name, so no key already on the machine is overwritten.
 export const KEY_FILE = '~/.ssh/excalibase_ed25519';
-const WINDOWS_KEY_FILE = '$HOME\\.ssh\\excalibase_ed25519';
+const WINDOWS_KEY_FILE = String.raw`$HOME\.ssh\excalibase_ed25519`;
 
 const LOCAL_PORTS: Record<SshEngine, number> = { postgres: 15432, mysql: 13306, documentdb: 10260 };
 
@@ -27,7 +27,7 @@ export const localPort = (engine: SshEngine): number => LOCAL_PORTS[engine];
 export function makeKeyCommands(system: SshSystem): { readonly make: string; readonly show: string } {
   if (system === 'windows') {
     return {
-      make: `New-Item -ItemType Directory -Force "$HOME\\.ssh" | Out-Null; ssh-keygen -t ed25519 -f "${WINDOWS_KEY_FILE}"`,
+      make: String.raw`New-Item -ItemType Directory -Force "$HOME\.ssh" | Out-Null; ssh-keygen -t ed25519 -f "${WINDOWS_KEY_FILE}"`,
       show: `Get-Content "${WINDOWS_KEY_FILE}.pub"`,
     };
   }
@@ -52,8 +52,10 @@ export function signCommand(system: SshSystem, challenge: string, namespace: str
   return `printf '%s' '${challenge}' | ssh-keygen -Y sign -f ${KEY_FILE} -n ${namespace}`;
 }
 
+// ServerAliveInterval: without it an open tunnel hangs when the server at the other end is lost; with it ssh ends
+// after three unanswered checks, about 45 seconds.
 export function tunnelCommand(address: SshAddress, target: SshTarget): string {
-  return `ssh -N -o ExitOnForwardFailure=yes -o IdentitiesOnly=yes -i ${KEY_FILE} `
+  return `ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o IdentitiesOnly=yes -i ${KEY_FILE} `
     + `-L 127.0.0.1:${localPort(target.engine)}:${target.host}:${target.port} -p ${address.port} ${address.user}@${address.host}`;
 }
 

@@ -7,7 +7,7 @@ const TARGET = { engine: 'postgres' as const, host: 'proj-abcdefghij', port: 543
 describe('tunnelCommand', () => {
   test('names the real host, port, user and target', () => {
     expect(tunnelCommand(ACCESS, TARGET)).toBe(
-      'ssh -N -o ExitOnForwardFailure=yes -o IdentitiesOnly=yes -i ~/.ssh/excalibase_ed25519 -L 127.0.0.1:15432:proj-abcdefghij:5432 -p 2222 tunnel@203.0.113.10');
+      'ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o IdentitiesOnly=yes -i ~/.ssh/excalibase_ed25519 -L 127.0.0.1:15432:proj-abcdefghij:5432 -p 2222 tunnel@203.0.113.10');
   });
   test('each engine has its own local port', () => {
     expect([localPort('postgres'), localPort('mysql'), localPort('documentdb')]).toEqual([15432, 13306, 10260]);
