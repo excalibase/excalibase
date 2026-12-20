@@ -122,3 +122,25 @@ func TestAddDatabase_WithoutPreferIsAnsweredWhenTheDatabaseIsBuilt(t *testing.T)
 		t.Fatalf("body %s, want the project ACTIVE", w.Body.String())
 	}
 }
+
+// EXC-1045: more than the plan's backups is a 400 with a plain reason, and nothing is built.
+func TestAddDatabase_BackupsPastThePlanLimitAnswer400(t *testing.T) {
+	f, builds := asyncAddDatabaseFixture(t)
+	for name, backup := range map[string]string{
+		"30 days": `{"enabled":true,"schedule":"0 2 * * *","retention":30}`,
+		"hourly":  `{"enabled":true,"schedule":"0 * * * *","retention":7}`,
+	} {
+		w := postAddDatabase(f, "apps-only", `{"databaseType":"POSTGRESQL","postgresVersion":"17","backup":`+backup+`}`, "")
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "7 days at most") && !strings.Contains(w.Body.String(), "once a day at most") {
+			t.Errorf("%s: got %d %s, want 400 naming the limit", name, w.Code, w.Body.String())
+		}
+	}
+	// The control: inside the limit the answer is not the limit's (this fixture's FREE plan has its own refusal).
+	w := postAddDatabase(f, "apps-only", `{"databaseType":"POSTGRESQL","postgresVersion":"17","backup":{"enabled":true,"schedule":"0 2 * * *","retention":7}}`, "")
+	if strings.Contains(w.Body.String(), "at most") {
+		t.Errorf("7 days daily was refused by the limit: %d %s", w.Code, w.Body.String())
+	}
+	if len(*builds) != 0 {
+		t.Errorf("a refused add started %d builds", len(*builds))
+	}
+}

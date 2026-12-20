@@ -165,7 +165,7 @@ func (s *ProvisioningService) checkAddRequest(req domain.ProvisioningRequest) er
 		return ErrAddDatabaseRequest
 	}
 	if err := validateDatabaseRequest(req); err != nil {
-		return fmt.Errorf(wrappedPair, ErrDatabaseRequestInvalid, err)
+		return fmt.Errorf(wrappedPair, ErrDatabaseRequestInvalid, s.hostedRefusal(err))
 	}
 	return s.requireDocumentDBInstalled(req)
 }
@@ -253,6 +253,9 @@ func (s *ProvisioningService) admitNewContainerDatabase(ctx context.Context, con
 func (s *ProvisioningService) prepareContainerDatabase(ctx context.Context, container *domain.Project, req *domain.ProvisioningRequest) (*domain.DatabaseInstance, provisioner.DatabaseProvisioner, config.TierConfig, error) {
 	tierType, err := s.orgTier(ctx, container.OrgID)
 	if err != nil {
+		return nil, nil, config.TierConfig{}, err
+	}
+	if err := s.refuseAddBackupLimits(*req, tierType); err != nil {
 		return nil, nil, config.TierConfig{}, err
 	}
 	tier, err := s.databaseTier(ctx, req, tierType)

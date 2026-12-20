@@ -263,6 +263,9 @@ func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain
 		}
 	}
 	start := time.Now()
+	if err := s.refuseAddBackupLimits(req, inst.Tier); err != nil {
+		return nil, err
+	}
 	tier, err := s.databaseTier(ctx, &req, inst.Tier)
 	if err != nil {
 		if errors.Is(err, config.ErrTenantParameter) || errors.Is(err, ErrBackupStoreChosenByPlatform) {

@@ -339,6 +339,7 @@ func (s *ProvisioningService) RestorePlan(ctx context.Context, source *domain.Da
 	if req.Backup != nil {
 		// The target exists; the restore mints its own credentials from it.
 		req.Backup.S3 = nil
+		req.Backup.Schedule, req.Backup.Retention = s.platformBackupPlan(tierType, req.Backup.Schedule, req.Backup.Retention)
 	}
 	return RestorePlan{Tier: tierType, Config: tier, Backup: req.Backup}, nil
 }
@@ -625,7 +626,7 @@ func (s *ProvisioningService) buildLimit() time.Duration {
 // prepareProvisioning validates the request and creates the initial instance record.
 func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *domain.ProvisioningRequest) (*domain.DatabaseInstance, provisioner.DatabaseProvisioner, config.TierConfig, error) {
 	if err := validateProvisioningRequest(*req); err != nil {
-		return nil, nil, config.TierConfig{}, err
+		return nil, nil, config.TierConfig{}, s.hostedRefusal(err)
 	}
 	// An engine this platform does not create is refused before any row, credential or capacity is touched.
 	if !s.creates(req.DBType) {
@@ -636,6 +637,9 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 	}
 	tierType, err := s.orgTier(ctx, req.OrgID)
 	if err != nil {
+		return nil, nil, config.TierConfig{}, err
+	}
+	if err := s.checkBackupLimits(*req, tierType); err != nil {
 		return nil, nil, config.TierConfig{}, err
 	}
 	tier, err := s.databaseTier(ctx, req, tierType)
@@ -741,6 +745,9 @@ func (s *ProvisioningService) admitBackups(ctx context.Context, req *domain.Prov
 	tier config.TierConfig, projectRef string) error {
 	s.applyBackupDefaults(req, tier)
 	if err := s.enforceBackupTierPolicy(req, tierType, tier); err != nil {
+		return err
+	}
+	if err := s.settleBackupRetention(req, tierType); err != nil {
 		return err
 	}
 	if err := s.settleBackupSchedule(req); err != nil {
@@ -866,31 +873,6 @@ func (s *ProvisioningService) vaultBackupStorage() (*domain.S3Credentials, bool)
 		return nil, false
 	}
 	return target, true
-}
-
-// settleBackupSchedule gives an enabled backup that names no schedule the
-// platform's, and refuses one CloudNativePG would not run as written. A
-// Docker project's backups are scheduled by the platform itself, so an empty
-// schedule is left empty there.
-func (s *ProvisioningService) settleBackupSchedule(req *domain.ProvisioningRequest) error {
-	if req.Backup == nil || !req.Backup.Enabled {
-		return nil
-	}
-	if req.Backup.Schedule == "" && s.backupDefaults != nil {
-		req.Backup.Schedule = s.backupDefaults.Schedule
-	}
-	if req.Backup.Schedule == "" && s.defaultDeploymentMode == domain.ModeDocker {
-		req.Backup.Schedule = defaultBackupSchedule
-	}
-	return k8s.ValidateBackupSchedule(req.Backup.Schedule)
-}
-
-// enforceBackupTierPolicy rejects backup requests on tiers that do not support backup.
-func (s *ProvisioningService) enforceBackupTierPolicy(req *domain.ProvisioningRequest, tierType domain.TierType, tier config.TierConfig) error {
-	if req.Backup != nil && req.Backup.Enabled && !tier.BackupEnabled && !s.selfHostedMode {
-		return fmt.Errorf("backups are not available on %s tier", tierType)
-	}
-	return nil
 }
 
 // handleProvisionFailure captures the failing stage/step, runs all registered

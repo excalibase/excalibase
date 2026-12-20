@@ -534,6 +534,10 @@ func generatePassword(length int) string {
 // both DNS-style slugs and UUIDs (which include hyphens) pass through.
 var orgIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
+// errBackupRetentionRange is the one retention ceiling every install has; a hosted platform's own limit is lower
+// and says so (see hostedRefusal).
+var errBackupRetentionRange = errors.New("backup retention must be 365 days or fewer")
+
 // validateProvisioningRequest performs cheap preflight checks that catch bad input
 // before any side effect. Fails return plain errors (not StageError) because no
 // project record exists yet — callers surface them as 400 Bad Request.
@@ -594,7 +598,7 @@ func validateDatabaseRequest(req domain.ProvisioningRequest) error {
 			return fmt.Errorf("backup retention must be non-negative")
 		}
 		if req.Backup.Retention > 365 {
-			return fmt.Errorf("backup retention must be 365 days or fewer")
+			return errBackupRetentionRange
 		}
 	}
 	return validateOwnerAndTags(req)

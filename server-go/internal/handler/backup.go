@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -22,6 +23,8 @@ type BackupHandler struct {
 	documentDBEnabled bool
 	// audit records started copies (EXC-667); nil records nothing.
 	audit auditWriter
+	// hosted holds a saved schedule to the plan's backup limit (EXC-1045); a self-hosted install is not.
+	hosted bool
 }
 
 func NewBackupHandler(svc *service.BackupService) *BackupHandler {
@@ -45,6 +48,12 @@ func (h *BackupHandler) SetDocumentDBEnabled(enabled bool) { h.documentDBEnabled
 
 // DocumentDBEnabled reports whether this installation runs DocumentDB.
 func (h *BackupHandler) DocumentDBEnabled() bool { return h.documentDBEnabled }
+
+// SetHosted holds the schedules this handler saves to the plan's backup limit: one backup a day, kept 7 days.
+func (h *BackupHandler) SetHosted(hosted bool) { h.hosted = hosted }
+
+// Hosted reports whether saved schedules are held to the plan's limit.
+func (h *BackupHandler) Hosted() bool { return h.hosted }
 
 // Service exposes the underlying BackupService so the platform can
 // share it across HTTP handlers and the scheduler.
@@ -431,6 +440,9 @@ func (h *BackupHandler) UpsertSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "scheduler not configured", http.StatusServiceUnavailable)
 		return
 	}
+	if !h.settleScheduleLimits(w, projectID, &body.RetentionDays, body.Cron) {
+		return
+	}
 	sch := &domain.BackupSchedule{
 		ProjectID:     projectID,
 		Cron:          body.Cron,
@@ -443,6 +455,31 @@ func (h *BackupHandler) UpsertSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, sch)
+}
+
+// settleScheduleLimits holds a hosted project's schedule to its plan's limit: a retention or a frequency past it
+// is a 400, and a retention left out is the plan's, never "keep forever". It reports whether the request goes on.
+func (h *BackupHandler) settleScheduleLimits(w http.ResponseWriter, projectID string, retentionDays *int, cron string) bool {
+	if !h.hosted || h.svc == nil {
+		return true
+	}
+	inst, err := h.svc.GetInstance(projectID)
+	if err != nil || inst == nil {
+		httpError(w, errNotFound, http.StatusNotFound)
+		return false
+	}
+	limit, err := config.BackupLimitFor(inst.Tier)
+	if err != nil {
+		log.Printf("backup schedule for %s: %v", projectID, err)
+		httpError(w, "the backup schedule could not be saved; try again in a moment", http.StatusInternalServerError)
+		return false
+	}
+	if err := errors.Join(limit.CheckRetention(*retentionDays), limit.CheckSchedule(cron)); err != nil {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	*retentionDays = limit.SettleRetention(*retentionDays)
+	return true
 }
 
 // DeleteSchedule removes the persistent schedule + the live cron job.
