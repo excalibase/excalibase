@@ -761,6 +761,15 @@ provisioning does not lose it: the deletion sweep (leader replica, every
 15 minutes unless `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` says otherwise) finishes any `DELETING` row whose due time has passed, and tries a
 stopped one again on every tick.
 
+**Where a restore reads from:** the K8s restore adapter resolves endpoint,
+bucket, region and credentials through `ProvisioningService.BackupStorage()`
+— the exact source the backup write path uses (env `BACKUP_DEFAULT_*` /
+`R2_*` first, then vault `backup/s3`). There is no separate restore
+default and no localstack fallback: with neither configured, `POST
+/backup/restore` fails with `backup storage not configured` before touching
+the cluster. A localstack/floci endpoint is only used when it is the
+configured backup endpoint (tests/CI).
+
 **Deleting a whole organisation** (`DELETE /api/admin/orgs/{orgId}?cascade=true`,
 reason required) suspends the owner, then removes every project of the org the
 way a project delete does: each database through its normal teardown, then the
@@ -775,15 +784,6 @@ restart is finished by sending it again: the databases it had started are
 finished by the deletion sweep, the rest is done by the repeated call, and an
 org that an older version left with an empty project row is finished the same
 way.
-
-**Where a restore reads from:** the K8s restore adapter resolves endpoint,
-bucket, region and credentials through `ProvisioningService.BackupStorage()`
-— the exact source the backup write path uses (env `BACKUP_DEFAULT_*` /
-`R2_*` first, then vault `backup/s3`). There is no separate restore
-default and no localstack fallback: with neither configured, `POST
-/backup/restore` fails with `backup storage not configured` before touching
-the cluster. A localstack/floci endpoint is only used when it is the
-configured backup endpoint (tests/CI).
 
 ### Docker mode (in-process backup adapter)
 
