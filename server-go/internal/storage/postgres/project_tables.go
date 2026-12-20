@@ -47,6 +47,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"project_ssh_tunnel":                ScopeDatabase,
 	"migration_records":                 ScopeDatabase,
 	"nats_credentials":                  ScopeDatabase,
+	"pending_session_ends":              ScopeDatabase,
 	"permission_versions":               ScopeDatabase,
 	"project_activity":                  ScopeDatabase,
 	"project_auth_hook_secrets":         ScopeDatabase,

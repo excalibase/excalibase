@@ -18,9 +18,32 @@ type Step =
 interface Stale {
   readonly replicas: readonly StaleReplica[];
   readonly unchecked: boolean;
+  // Copies that were not ready when the passwords changed: the reset worked, and their old sessions end once they are ready.
+  readonly copiesCatchingUp: number;
+  // The passwords changed, but the primary or a ready copy could not end the sessions opened with the old ones.
+  readonly oldSessionsOpen: boolean;
 }
 
-const hasStale = (stale: Stale) => stale.replicas.length > 0 || stale.unchecked;
+const hasReplicaStale = (stale: Stale) => stale.replicas.length > 0 || stale.unchecked;
+const hasStale = (stale: Stale) => hasReplicaStale(stale) || stale.copiesCatchingUp > 0 || stale.oldSessionsOpen;
+
+// What the reset left open on the database's own copies, apart from the read replicas.
+function OldSessionsNotice({ stale }: { readonly stale: Stale }) {
+  if (stale.copiesCatchingUp === 0 && !stale.oldSessionsOpen) return null;
+  return (
+    <output data-testid="old-sessions" className="block rounded-lg border border-color-warning/40 bg-color-warning/10 p-3 text-sm text-text-primary space-y-1">
+      {stale.oldSessionsOpen && (
+        <span className="block">The password was reset, but connections opened with the old password could not all be closed. Reset again to close them.</span>
+      )}
+      {stale.copiesCatchingUp > 0 && (
+        <span className="block">
+          The password was reset. {stale.copiesCatchingUp === 1 ? 'One copy of the database is' : `${stale.copiesCatchingUp} copies of the database are`} still
+          catching up. Connections on {stale.copiesCatchingUp === 1 ? 'it' : 'them'} that were opened with the old password are closed as soon as {stale.copiesCatchingUp === 1 ? 'it is' : 'they are'} ready.
+        </span>
+      )}
+    </output>
+  );
+}
 
 // What each reason code means to the person reading it, and what is still wrong: a login that could not be
 // saved still has the old password, while a replica that had not caught up only still has old sessions open.
@@ -80,7 +103,7 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
       const answer = await reset.mutateAsync(chosen);
       reset.reset();
       setChosen('');
-      setStep({ kind: 'shown', password: answer.password, stale: { replicas: answer.staleReplicas ?? [], unchecked: answer.replicasUnchecked ?? false } });
+      setStep({ kind: 'shown', password: answer.password, stale: { replicas: answer.staleReplicas ?? [], unchecked: answer.replicasUnchecked ?? false, copiesCatchingUp: answer.copiesCatchingUp ?? 0, oldSessionsOpen: answer.oldSessionsOpen ?? false } });
     } catch {
       // shown below from reset.error
     }
@@ -90,15 +113,21 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
     const afterSaved = () => (hasStale(step.stale) ? setStep({ kind: 'stale', stale: step.stale }) : close());
     return (
       <div className="basis-full space-y-3">
-        {hasStale(step.stale) && <StaleReplicasWarning stale={step.stale} />}
+        <OldSessionsNotice stale={step.stale} />
+        {hasReplicaStale(step.stale) && <StaleReplicasWarning stale={step.stale} />}
         <ProjectPasswordPanel projectId={projectId} password={step.password} onDone={afterSaved} />
       </div>
     );
   }
   if (step.kind === 'stale') {
     return (
-      <div className="basis-full">
-        <StaleReplicasWarning stale={step.stale} onDismiss={close} />
+      <div className="basis-full space-y-3">
+        <OldSessionsNotice stale={step.stale} />
+        {hasReplicaStale(step.stale) ? (
+          <StaleReplicasWarning stale={step.stale} onDismiss={close} />
+        ) : (
+          <Button type="button" variant="secondary" size="sm" onClick={close}>Dismiss</Button>
+        )}
       </div>
     );
   }

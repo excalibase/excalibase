@@ -418,7 +418,7 @@ func (s *ProvisioningService) issuePromotedCredentials(ctx context.Context, prom
 		}
 		changed = append(changed, target.username)
 	}
-	if err := s.endRotatedSessions(ctx, promoted, changed); err != nil {
+	if _, err := s.endRotatedSessions(ctx, promoted, changed); err != nil {
 		log.Printf("replica %s: promoted, but old sessions remain: %v", promoted.ProjectID, err)
 	}
 	return nil

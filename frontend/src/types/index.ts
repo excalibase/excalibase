@@ -167,6 +167,11 @@ export interface CredentialsResponse {
   staleReplicas?: StaleReplica[];
   // Set instead when the replicas could not be listed, so nothing is known of them.
   replicasUnchecked?: boolean;
+  // Database copies that were not ready when a reset changed the passwords: the reset worked, and their
+  // sessions opened with the old password end as soon as each is ready. Absent when none.
+  copiesCatchingUp?: number;
+  // Set when the passwords changed but the primary or a ready copy could not end the old sessions.
+  oldSessionsOpen?: boolean;
 }
 
 // A database password is in exactly two answers, shown once: creating (or

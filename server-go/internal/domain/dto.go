@@ -167,6 +167,12 @@ type CredentialsResponse struct {
 	// not be listed at all, so nothing is known of them.
 	StaleReplicas     []StaleReplica `json:"staleReplicas,omitempty"`
 	ReplicasUnchecked bool           `json:"replicasUnchecked,omitempty"`
+	// CopiesCatchingUp counts database copies that were not ready when the passwords changed. The reset
+	// succeeded; sessions on those copies opened with the old password end as soon as each is ready.
+	CopiesCatchingUp int `json:"copiesCatchingUp,omitempty"`
+	// OldSessionsOpen is set when the passwords changed but the primary or a ready copy could not end the sessions
+	// opened with the old ones; resetting again tries once more.
+	OldSessionsOpen bool `json:"oldSessionsOpen,omitempty"`
 }
 
 // The reasons a replica is stale after a rotation. They are fixed codes, never prose.
