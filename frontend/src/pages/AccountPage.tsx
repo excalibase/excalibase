@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
-import { KeyRound } from 'lucide-react';
+import { KeyRound, Terminal } from 'lucide-react';
 import { useMe } from '../api/account';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useAuthStore } from '../stores/auth-store';
 import { PageHeader } from '../components/ui/v2/PageParts';
 import { Section } from './usage/UsageParts';
@@ -14,6 +15,7 @@ export function AccountPage() {
   useDocumentTitle('Account');
   const stored = useAuthStore((s) => s.user);
   const me = useMe();
+  const sshOffered = useFeatureEnabled('sshbastion').enabled;
   const profile = me.data ?? stored;
   const verified = me.data === undefined ? null : Boolean(me.data.emailVerifiedAt);
   return (
@@ -35,6 +37,14 @@ export function AccountPage() {
         </Section>
       )}
       {profile && <AccountSections profile={{ email: profile.email, verified }} />}
+      {sshOffered && (
+        <Section title="SSH keys">
+          <p className="text-text-secondary">Keys that open an SSH tunnel to your databases.</p>
+          <Link to="/account/ssh-keys" className="inline-flex items-center gap-2 text-purple-400 hover:text-purple-300">
+            <Terminal className="h-4 w-4" aria-hidden="true" /> Manage SSH keys
+          </Link>
+        </Section>
+      )}
       <Section title="Access keys">
         <p className="text-text-secondary">Keys for the CLI, CI and coding tools. Each acts with your own role.</p>
         <Link to="/account/tokens" className="inline-flex items-center gap-2 text-purple-400 hover:text-purple-300">

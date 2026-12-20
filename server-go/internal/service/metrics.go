@@ -223,11 +223,11 @@ func (s *MetricsService) collectCNPGMetrics(ctx context.Context, inst *domain.Da
 	// Idle connections
 	metrics.IdleConnections = intPtr(sumMetricFiltered(labeled, "cnpg_backends_total", "\"idle\""))
 
-	// Max connections
+	// Max connections is the database's own (60 on the smallest plan made
+	// after bug 56, 100 on older ones): when the exporter does not report it,
+	// it is unknown, never a guessed 100.
 	if v, ok := labeled["cnpg_pg_settings_setting{name=\"max_connections\"}"]; ok {
 		metrics.MaxConnections = intPtr(int(v))
-	} else {
-		metrics.MaxConnections = intPtr(100)
 	}
 
 	if size, ok := databaseSizeBytes(labeled, inst.DatabaseName, inst.DocumentDB); ok {

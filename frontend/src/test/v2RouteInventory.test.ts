@@ -11,6 +11,7 @@ const app = readFileSync(join(SRC, 'App.tsx'), 'utf8');
 
 const ON_THE_CANVAS: Record<string, string> = {
   LoginPage: 'PR 6', RegisterPage: 'PR 6', VerifyEmailPage: 'PR 6', ForgotPasswordPage: 'PR 6', ResetPasswordPage: 'PR 6',
+  SshKeysPage: 'EXC-966 (no canvas screen; built like the Account pages)', SshKeyConfirmPage: 'EXC-966 (no canvas screen; built like the mail link pages)',
   SetupPage: 'PR 10', OAuthCompletePage: 'PR 10', EmailChangeConfirmPage: 'PR 10', EmailChangeRevertPage: 'PR 10',
   CancelDeletionPage: 'PR 10', ConfirmDeletionPage: 'PR 10', DeletionScheduledPage: 'PR 10',
   DashboardPage: 'PR 1 (home)', OrgsPage: 'PR 9', OrgDetailPage: 'PR 5',

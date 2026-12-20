@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -33,6 +34,9 @@ func olderCluster(tenant map[string]string) *unstructured.Unstructured {
 	older := clusterOf(smallPostgresPlan, tenant)
 	unstructured.RemoveNestedField(older.Object, "spec", "postgresql", "parameters", parallelWorkersParameter)
 	unstructured.RemoveNestedField(older.Object, "spec", "postgresql", "parameters", hashMemParameter)
+	if _, tenants := tenant[workMemParameter]; !tenants {
+		unstructured.RemoveNestedField(older.Object, "spec", "postgresql", "parameters", workMemParameter)
+	}
 	if _, tenants := tenant[jitParameter]; !tenants {
 		unstructured.RemoveNestedField(older.Object, "spec", "postgresql", "parameters", jitParameter)
 	}
@@ -90,7 +94,7 @@ func TestTheTenantCannotRaiseTheSmallPlansParallelism(t *testing.T) {
 func TestTheTenantsOwnJITIsRespectedEverywhere(t *testing.T) {
 	built := clusterOf(smallPostgresPlan, map[string]string{jitParameter: "on"})
 	wantSetting(t, built, jitParameter, "on")
-	if len(platformDefaults(built)) != 0 {
+	if slices.Contains(platformDefaults(built), jitParameter) {
 		t.Errorf("the tenant's jit is listed as the platform's: %v", platformDefaults(built))
 	}
 
@@ -147,8 +151,8 @@ func TestThePlatformsJITIsNotTheTenantsSetting(t *testing.T) {
 	wantSetting(t, chosen, jitParameter, "on")
 	cleared = WithTenantParameters(chosen, map[string]string{})
 	wantSetting(t, cleared, jitParameter, "off")
-	if len(platformDefaults(cleared)) != 1 {
-		t.Errorf("platform defaults = %v, want jit", platformDefaults(cleared))
+	if got := platformDefaults(cleared); len(got) != 2 || got[0] != jitParameter {
+		t.Errorf("platform defaults = %v, want jit and work_mem", got)
 	}
 }
 
@@ -203,11 +207,79 @@ func TestThePlatformDefaultsNoteKeepsOtherAnnotations(t *testing.T) {
 	opts.Tier = smallPostgresPlan
 	opts.Backup = &BackupOpts{Bucket: "b", SecretName: "s", Schedule: "0 0 * * *", RetentionDays: 7}
 	cluster := BuildPostgreSQLCluster(opts)
-	if cluster.GetAnnotations()[SkipEmptyWalArchiveCheckAnnotation] != "enabled" || cluster.GetAnnotations()[platformDefaultsAnnotation] != "jit" {
+	if cluster.GetAnnotations()[SkipEmptyWalArchiveCheckAnnotation] != "enabled" || cluster.GetAnnotations()[platformDefaultsAnnotation] != "jit,work_mem" {
 		t.Fatalf("annotations = %v, want both", cluster.GetAnnotations())
 	}
-	chosen := WithTenantParameters(cluster, map[string]string{jitParameter: "off"})
+	chosen := WithTenantParameters(cluster, map[string]string{jitParameter: "off", "work_mem": "4MB"})
 	if got := chosen.GetAnnotations(); got[SkipEmptyWalArchiveCheckAnnotation] != "enabled" || len(got) != 1 {
 		t.Errorf("annotations after the tenant chose jit = %v, want only the backup one", got)
+	}
+}
+
+// Bug 56, second half: with 60 connections the heavy load was still killed in
+// some runs, so a small plan also runs with a work_mem of 2MB, a default of the
+// tenant's list like jit.
+func TestASmallPlanDefaultsWorkMemTo2MB(t *testing.T) {
+	cluster := clusterOf(smallPostgresPlan, nil)
+	wantSetting(t, cluster, "work_mem", "2MB")
+	if got := platformDefaults(cluster); len(got) != 2 || got[0] != jitParameter || got[1] != "work_mem" {
+		t.Errorf("platform defaults = %v, want jit and work_mem", got)
+	}
+	if got := TenantParameters(cluster); len(got) != 0 {
+		t.Errorf("the platform's work_mem is shown as the tenant's: %v", got)
+	}
+	wantSetting(t, clusterOf(largePostgresPlan, nil), "work_mem", "")
+}
+
+func TestATenantsOwnWorkMemAlwaysWins(t *testing.T) {
+	for _, own := range []string{"4MB", "1MB", "16MB"} {
+		built := clusterOf(smallPostgresPlan, map[string]string{"work_mem": own})
+		wantSetting(t, built, "work_mem", own)
+		wantSetting(t, WithTier(built, smallPostgresPlan, "5Gi"), "work_mem", own)
+		wantSetting(t, WithTier(built, largePostgresPlan, "50Gi"), "work_mem", own)
+		reconciled, _ := WithMemoryGuard(olderCluster(map[string]string{"work_mem": own}), smallPostgresPlan)
+		wantSetting(t, reconciled, "work_mem", own)
+		if got := TenantParameters(reconciled); got["work_mem"] != own {
+			t.Errorf("tenant parameters = %v, want work_mem=%s", got, own)
+		}
+	}
+}
+
+func TestAnOlderSmallClusterGetsWorkMemWithoutARestart(t *testing.T) {
+	older := olderCluster(nil)
+	wantSetting(t, older, "work_mem", "")
+	guarded, changed := WithClusterMemoryGuard(older)
+	if !changed {
+		t.Fatal("the reconcile pass did not add work_mem")
+	}
+	wantSetting(t, guarded, "work_mem", "2MB")
+	if _, again := WithClusterMemoryGuard(guarded); again {
+		t.Error("a second pass changed the cluster again")
+	}
+}
+
+func TestAPlanChangeToALargerPlanTakesTheDefaultWorkMemBack(t *testing.T) {
+	grown := WithTier(clusterOf(smallPostgresPlan, nil), largePostgresPlan, "50Gi")
+	wantSetting(t, grown, "work_mem", "")
+	wantSetting(t, WithTier(grown, smallPostgresPlan, "5Gi"), "work_mem", "2MB")
+}
+
+func TestTheTenantsOwnChoiceReplacesThePlatformsWorkMem(t *testing.T) {
+	cluster := clusterOf(smallPostgresPlan, nil)
+	chosen := WithTenantParameters(cluster, map[string]string{"work_mem": "8MB"})
+	wantSetting(t, chosen, "work_mem", "8MB")
+	cleared := WithTenantParameters(chosen, map[string]string{})
+	wantSetting(t, cleared, "work_mem", "2MB")
+}
+
+// The tenant bound is a sixteenth of the plan's memory: 32MB on 512Mi. The
+// default is far inside it, and the bound still refuses more.
+func TestTheTenantWorkMemBoundStillHolds(t *testing.T) {
+	plan := config.TierConfig{Memory: "512Mi"}
+	if err := config.ValidateTenantParameters(map[string]string{"work_mem": "32MB"}, plan); err != nil {
+		t.Errorf("32MB is refused: %v", err)
+	}
+	if err := config.ValidateTenantParameters(map[string]string{"work_mem": "33MB"}, plan); err == nil {
+		t.Error("33MB is accepted on 512Mi")
 	}
 }

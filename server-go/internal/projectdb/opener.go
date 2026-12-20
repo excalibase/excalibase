@@ -167,8 +167,8 @@ type PoolLimits struct {
 
 // Defaults chosen so one replica's worst case stays small: 64 pools x 2
 // connections = 128 connections and file descriptors, against a tenant
-// database whose default max_connections is 100 and which sees at most
-// MaxOpenConns from this replica.
+// database whose max_connections is 100, or 60 on a smallest-plan database made
+// after bug 56, and which sees at most MaxOpenConns from this replica.
 const (
 	defaultMaxOpenConns    = 2
 	defaultMaxPools        = 64

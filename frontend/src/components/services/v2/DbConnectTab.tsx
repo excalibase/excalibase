@@ -1,6 +1,7 @@
 import { useProjectEndpoint } from '../../../api/projectEndpoint';
 import { ConnectionStrings } from '../../ConnectionStrings';
 import { PublicPortCard } from '../../PublicPortCard';
+import { SshTunnelCard } from '../../sshkeys/SshTunnelCard';
 import { ReadAddressCard } from '../../ReadAddressCard';
 import { isMySQLProject } from '../../../utils/engine';
 import type { DatabaseInstance } from '../../../types';
@@ -26,6 +27,7 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
       </ConnectCard>
       <PublicPortCard projectId={project.projectId} status={project.status} footer={<PsqlLine endpoint={endpoint.data} />} />
       <PasswordCard projectId={project.projectId} />
+      <SshTunnelCard projectId={project.projectId} />
       <div className="empty:hidden">
         <ReadAddressCard projectId={project.projectId} status={project.status} />
       </div>

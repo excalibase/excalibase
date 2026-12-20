@@ -170,3 +170,24 @@ func TestBuiltInTiers_OnlyFreeShipsWALHourly(t *testing.T) {
 		}
 	}
 }
+
+// Bug 56: 512Mi cannot hold 100 busy sessions, so Free allows 60 and the plans
+// that have the memory keep Postgres's 100. The number is the plan's.
+func TestEachPlanNamesItsConnectionLimit(t *testing.T) {
+	for tier, want := range map[domain.TierType]int{domain.Free: 60, domain.Standard: 100, domain.Enterprise: 100} {
+		plan, err := GetTierConfig(tier)
+		if err != nil {
+			t.Fatalf("GetTierConfig(%s): %v", tier, err)
+		}
+		if got := plan.ConnectionLimit(); got != want {
+			t.Errorf("%s allows %d connections, want %d", tier, got, want)
+		}
+	}
+}
+
+// A plan that names none (a stored row, a test plan) is Postgres's own 100.
+func TestAPlanWithoutALimitKeepsPostgresDefault(t *testing.T) {
+	if got := (TierConfig{}).ConnectionLimit(); got != 100 || DefaultMaxConnections != 100 {
+		t.Errorf("limit of an unnamed plan = %d, want 100", got)
+	}
+}

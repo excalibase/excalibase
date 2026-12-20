@@ -335,7 +335,8 @@ func (a *K8sBackupAdapter) Restore(ctx context.Context, inst *domain.DatabaseIns
 	}
 	err = target.render(inst, recoveryTarget, clusterIdentity{image: image, altNames: altNames, queryStats: a.queryStats,
 		// The source's database holds the pgaudit extension, so the copy needs the library preloaded.
-		auditLog: inst.Parameters[k8s.AuditLogParameter]})
+		auditLog:           inst.Parameters[k8s.AuditLogParameter],
+		atLeastConnections: connectionFloor(ctx, a.k8sClient, inst.Namespace, inst.Infra.PostgresCluster())})
 	if err != nil {
 		return nil, fmt.Errorf("restore %s at tier %s: %w", inst.ProjectID, plan.Tier, err)
 	}
@@ -415,6 +416,9 @@ type clusterIdentity struct {
 	altNames   []string
 	queryStats bool
 	auditLog   string
+	// atLeastConnections is the source's max_connections: the restored cluster
+	// never runs fewer, or Postgres refuses to recover.
+	atLeastConnections int
 }
 
 // render builds the cluster a new project with the source's settings and the
@@ -424,18 +428,19 @@ type clusterIdentity struct {
 // namespace.
 func (target *restoreTarget) render(src *domain.DatabaseInstance, recoveryTarget map[string]interface{}, id clusterIdentity) error {
 	cluster := k8s.PostgreSQLClusterOpts{
-		ProjectID:         target.project,
-		Infra:             domain.NewInfraNames(target.project),
-		Namespace:         target.namespace,
-		Tier:              target.plan.Config,
-		StorageClass:      src.StorageClass,
-		ImageName:         id.image,
-		DatabaseName:      src.DatabaseName,
-		MasterUsername:    src.Username,
-		Parameters:        src.Parameters,
-		ServerAltDNSNames: id.altNames,
-		QueryStats:        id.queryStats,
-		AuditLog:          id.auditLog,
+		ProjectID:          target.project,
+		Infra:              domain.NewInfraNames(target.project),
+		Namespace:          target.namespace,
+		Tier:               target.plan.Config,
+		StorageClass:       src.StorageClass,
+		ImageName:          id.image,
+		DatabaseName:       src.DatabaseName,
+		MasterUsername:     src.Username,
+		Parameters:         src.Parameters,
+		AtLeastConnections: id.atLeastConnections,
+		ServerAltDNSNames:  id.altNames,
+		QueryStats:         id.queryStats,
+		AuditLog:           id.auditLog,
 		// The same DocumentDB cluster creation builds: preload, pg_cron and
 		// the gateway plugin are fixed when a cluster is created.
 		DocumentDB:             src.DocumentDB,

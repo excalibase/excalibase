@@ -20,7 +20,9 @@ export type Feature =
   // Unverified accounts cannot run containers until they verify with GitHub (EXC-899).
   | 'limitedtrial'
   // The plan is a CPU/RAM/disk budget every growth step is held to (EXC-901).
-  | 'planbudget';
+  | 'planbudget'
+  // SSH tunnels to databases through the platform's bastion (EXC-966).
+  | 'sshbastion';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

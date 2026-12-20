@@ -7,10 +7,12 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/sshhostkey"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -26,6 +28,7 @@ func mountDatabaseDoors(r *chi.Mux, sqlStore storage.OrgStore, store storage.Ins
 // while sshbastion is off.
 func mountSSHTunnelSwitch(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	tunnelSwitch := newSSHTunnelSwitchHandler(sqlStore)
+	tunnelSwitch.SetAccess(d.sshBastion.access)
 	r.Route("/api/projects/{projectId}/ssh-tunnel", func(r chi.Router) {
 		r.Use(features.Require(d.features, features.SSHBastion))
 		r.Use(custommw.TenantContext)
@@ -51,6 +54,28 @@ func newSSHTunnelSwitchHandler(sqlStore any) *handler.SSHTunnelSwitchHandler {
 		return handler.NewSSHTunnelSwitchHandler(nil, audit)
 	}
 	return handler.NewSSHTunnelSwitchHandler(switches, audit)
+}
+
+// withAccess adds what the switch's answers say about connecting (EXC-966):
+// the configured public address and the stored host key's fingerprint.
+func (p sshBastionParts) withAccess(secrets sshhostkey.Secrets, projects storage.InstanceStore) sshBastionParts {
+	p.access = sshAccessSource(secrets, projects)
+	return p
+}
+
+func sshAccessSource(secrets sshhostkey.Secrets, projects storage.InstanceStore) handler.SSHAccessSource {
+	host, port := config.LoadSSHBastionPublic()
+	source := handler.SSHAccessSource{Host: host, Port: port, Projects: projects}
+	if secrets != nil {
+		source.HostKey = func() (handler.SSHHostKey, error) {
+			key, err := sshhostkey.Read(secrets)
+			if err != nil {
+				return nil, err
+			}
+			return key, nil
+		}
+	}
+	return source
 }
 
 // sessionOnlyWrites lets reads through and refuses a change made with anything
