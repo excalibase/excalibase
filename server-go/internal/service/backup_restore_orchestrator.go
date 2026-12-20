@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
@@ -296,7 +297,7 @@ type restoreLook struct {
 
 // sweepSettling looks at the jobs whose heartbeat is old. An old heartbeat alone is not death: after an outage
 // of the platform database every live job has one until its owner beats again. A job is taken for dead only
-// when a later look, at least two beat intervals after the first, finds the same stamp, and every look in
+// when a later look, at least restoreSilenceMargin after the first, finds the same stamp, and every look in
 // between was answered by the database. The first look is kept in memory only; a restart starts over.
 func (o *RestoreOrchestrator) sweepSettling(ctx context.Context, finder storage.AbandonedRestoreJobs) error {
 	jobs, err := finder.FindAbandonedRestoreJobs(ctx, o.instance, o.stale)
@@ -315,6 +316,15 @@ func (o *RestoreOrchestrator) sweepSettling(ctx context.Context, finder storage.
 	return nil
 }
 
+// restoreSilenceMargin is how long the same heartbeat stamp must stay unchanged between two looks before its job
+// counts as dead: two beat intervals, plus two pgkeepalive.UnackedTimeout. After a platform database failover a
+// live owner's first beat can come late: its pooled connection to the vanished server gives up only after
+// UnackedTimeout, and database/sql may try a second dead connection before a fresh one. The constant is used, not
+// its value, so the margin follows it (80 s with the default 15 s beat).
+func restoreSilenceMargin(heartbeat time.Duration) time.Duration {
+	return 2*heartbeat + 2*pgkeepalive.UnackedTimeout
+}
+
 // confirmedSilent records this look and returns the jobs whose silence it confirms. looksMu is held.
 func (o *RestoreOrchestrator) confirmedSilent(jobs []domain.RestoreJob) []domain.RestoreJob {
 	now := o.now()
@@ -327,7 +337,7 @@ func (o *RestoreOrchestrator) confirmedSilent(jobs []domain.RestoreJob) []domain
 			continue
 		}
 		seen[job.ID] = prev
-		if now.Sub(prev.first) >= 2*o.heartbeat {
+		if now.Sub(prev.first) >= restoreSilenceMargin(o.heartbeat) {
 			dead = append(dead, job)
 		}
 	}

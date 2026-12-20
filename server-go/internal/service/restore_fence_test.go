@@ -57,7 +57,7 @@ func TestAnOutageOfFiveMinutesDoesNotKillALiveRestoreWhenTheSweeperAnswersFirst(
 	f.sweepOnce(t) // the other pod answers first: every live job looks silent
 	f.untouched(t)
 	f.jobs.beatAs(livePeer, "job1") // the owner's next beat
-	f.clock.advance(2 * defaultRestoreHeartbeat)
+	f.clock.advance(restoreSilenceMargin(defaultRestoreHeartbeat))
 	f.sweepOnce(t)
 	f.untouched(t)
 }
@@ -76,7 +76,7 @@ func TestAnOutageBetweenTwoLooksIsNotSilence(t *testing.T) {
 	f.jobs.findErr = nil
 	f.sweepOnce(t) // the database answers: the same stamp, but the outage lay between the looks
 	f.untouched(t)
-	f.clock.advance(2 * defaultRestoreHeartbeat)
+	f.clock.advance(restoreSilenceMargin(defaultRestoreHeartbeat))
 	f.jobs.beatAs(livePeer, "job1")
 	f.sweepOnce(t)
 	f.untouched(t)
@@ -87,10 +87,10 @@ func TestARestoreWhoseOwnerReallyDiedIsSettledAfterTwoLooksAndSaysHowLong(t *tes
 	f.mock.Namespaces["org1-"+settleTarget] = true
 	f.abandoned(t, domain.RestoreModeNewProject) // silent for longer than the stale bound already
 	f.sweepOnce(t)                               // first look
-	f.clock.advance(2*defaultRestoreHeartbeat - time.Second)
-	f.sweepOnce(t) // one second short of two beats: still only a look
+	f.clock.advance(restoreSilenceMargin(defaultRestoreHeartbeat) - time.Second)
+	f.sweepOnce(t) // one second short of the margin: still only a look
 	if f.job(t).Status != domain.RestoreStatusRunning || !f.mock.Namespaces["org1-"+settleTarget] {
-		t.Fatal("a job was taken before two beat intervals had passed")
+		t.Fatal("a job was taken before the margin had passed")
 	}
 	f.clock.advance(time.Second)
 	f.sweepOnce(t)
@@ -104,7 +104,7 @@ func TestARestartOfTheSweeperStartsTheLooksOver(t *testing.T) {
 	f.mock.Namespaces["org1-"+settleTarget] = true
 	f.abandoned(t, domain.RestoreModeNewProject)
 	f.sweepOnce(t)
-	f.clock.advance(2 * defaultRestoreHeartbeat)
+	f.clock.advance(restoreSilenceMargin(defaultRestoreHeartbeat))
 	fresh := ownedOrchestrator(f.jobs, "restarted-replica", f.clock) // memory gone
 	fresh.SetTargetSettler(f.svc)
 	if err := fresh.SweepAbandoned(context.Background()); err != nil {
@@ -226,7 +226,7 @@ func TestARemovalThatFailsOnceIsFinishedByAnotherPod(t *testing.T) {
 	if err := other.SweepAbandoned(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	f.clock.advance(2 * defaultRestoreHeartbeat)
+	f.clock.advance(restoreSilenceMargin(defaultRestoreHeartbeat))
 	if err := other.SweepAbandoned(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAnInPlaceJobIsTakenOnlyAfterTwoLooksAndItsTargetIsThenMarked(t *testing
 	if f.job(t).Status != domain.RestoreStatusRunning {
 		t.Fatal("an in-place job was failed on one look")
 	}
-	f.clock.advance(2 * defaultRestoreHeartbeat)
+	f.clock.advance(restoreSilenceMargin(defaultRestoreHeartbeat))
 	f.sweepOnce(t)
 	if got := f.job(t); got.Status != domain.RestoreStatusFailed || got.FailureReason != abandonedRestoreReason {
 		t.Fatalf("job %s / %q", got.Status, got.FailureReason)
@@ -384,3 +384,20 @@ func (*stubRegistrar) CarryRestoredSettings(context.Context, *provisioner.Provis
 type probeOK struct{}
 
 func (probeOK) Probe(context.Context, string) error { return nil }
+
+// After a platform database failover a live owner's first beat can come late: its pooled connection to the
+// vanished server gives up only after pgkeepalive.UnackedTimeout and database/sql may try a second dead one.
+func TestAnOwnerWhoseFirstBeatAfterAnOutageIsSeventySecondsLateKeepsItsRestore(t *testing.T) {
+	f := newSettleFixture(t)
+	f.mock.Namespaces["org1-"+settleTarget] = true
+	f.liveJob(t)
+	f.clock.advance(2 * defaultRestoreHeartbeatStale)
+	f.sweepOnce(t) // first look
+	f.clock.advance(70 * time.Second)
+	f.sweepOnce(t) // second look, the owner is still waiting for its connection
+	f.untouched(t)
+	f.jobs.beatAs(livePeer, "job1") // its first beat lands
+	f.clock.advance(time.Second)
+	f.sweepOnce(t)
+	f.untouched(t)
+}

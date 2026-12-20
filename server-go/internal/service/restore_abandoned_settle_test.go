@@ -60,12 +60,12 @@ func (f *settleFixture) abandoned(t *testing.T, mode string) {
 	f.clock.advance(2 * defaultRestoreHeartbeatStale)
 }
 
-// sweep is a sweep that is allowed to settle: a first look, two beat intervals, a second look.
+// sweep is a sweep that is allowed to settle: a first look, the silence margin, a second look.
 func (f *settleFixture) sweep() error {
 	if err := f.orch.SweepAbandoned(context.Background()); err != nil {
 		return err
 	}
-	f.clock.advance(2 * defaultRestoreHeartbeat)
+	f.clock.advance(restoreSilenceMargin(defaultRestoreHeartbeat))
 	return f.orch.SweepAbandoned(context.Background())
 }
 
