@@ -312,7 +312,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // connection cap has room, the early drop spares it and a pending-handshake
 // slot is free, both in total and for its source; it drops it otherwise.
 func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn) {
-	s.watchSource(conn.RemoteAddr())
+	conn = s.watchSource(conn)
 	if ip, ok := addrOf(conn.RemoteAddr()); ok && s.denied(ip) {
 		s.bannedConnections.Add(1)
 		_ = conn.Close()

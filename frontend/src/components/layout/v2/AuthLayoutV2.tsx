@@ -1,9 +1,10 @@
+import type { ReactNode } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sun, Moon } from 'lucide-react';
 import { useDarkMode } from '../../../hooks/useDarkMode';
 
 // The auth pages of the console layout: the wordmark, then one card (sign in, sign up, reset, verify).
-export function AuthLayoutV2() {
+export function AuthLayoutV2({ children }: { readonly children?: ReactNode }) {
   const { dark, toggle } = useDarkMode();
   return (
     <div data-testid="auth-layout-v2" className="relative flex min-h-screen flex-col items-center justify-center gap-5 bg-bg-primary px-4 py-8 text-text-primary">
@@ -16,7 +17,7 @@ export function AuthLayoutV2() {
         Excalibase
       </div>
       <main className="flex w-full max-w-[400px] flex-col gap-4 rounded-[14px] border border-border-primary bg-surface-card p-7 text-sm">
-        <Outlet />
+        {children ?? <Outlet />}
       </main>
     </div>
   );

@@ -100,16 +100,42 @@ func (w *sourceWatch) judge() error {
 	return nil
 }
 
-// watchSource counts a new connection and raises the alert when the bastion
-// turns unready.
-func (s *Server) watchSource(addr net.Addr) {
-	ip, ok := addrOf(addr)
+// watchSource counts a new connection and returns the connection to serve.
+// A client's address counts at once. A node or internal address counts only
+// once it has sent something: kubelet's probes of the SSH port connect and
+// hang up, and would otherwise raise the alert on any quiet bastion.
+func (s *Server) watchSource(conn net.Conn) net.Conn {
+	ip, ok := addrOf(conn.RemoteAddr())
 	if !ok {
-		return
+		return conn
 	}
+	if s.watch.isClient(ip) {
+		s.countSource(ip)
+		return conn
+	}
+	return &firstByteConn{Conn: conn, heard: func() { s.countSource(ip) }}
+}
+
+// countSource raises the alert when the bastion turns unready.
+func (s *Server) countSource(ip netip.Addr) {
 	if s.watch.observe(ip) {
 		s.logger.Error(msgNoClientAddress)
 	}
+}
+
+// firstByteConn calls heard once, when the peer first sends data.
+type firstByteConn struct {
+	net.Conn
+	once  sync.Once
+	heard func()
+}
+
+func (c *firstByteConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.once.Do(c.heard)
+	}
+	return n, err
 }
 
 // addrOf is the client's address without its port or zone.

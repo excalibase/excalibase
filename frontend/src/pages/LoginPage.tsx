@@ -8,7 +8,8 @@ import { SecondStepForm } from '../components/auth/SecondStepForm';
 import { isMfaChallenge, type MfaChallenge } from '../api/studioMfa';
 import { AuthAlert, AuthButton, AuthHeading, AuthLink, AuthNotice, AUTH_INPUT, AUTH_LABEL } from '../components/auth/v2/AuthParts';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH, forgetHeldConfirmToken } from '../api/account';
+import { confirmTokenHeld, forgetHeldConfirmToken } from '../api/account';
+import { afterSignInPath } from '../utils/afterSignIn';
 
 interface LoginResponse {
   user: AuthUser;
@@ -36,7 +37,7 @@ export function LoginPage() {
     // profile is kept here.
     setAuth(user);
     if (!inviteToken) {
-      navigate(confirmTokenHeld() ? EMAIL_CHANGE_CONFIRM_PATH : '/', { replace: true });
+      navigate(afterSignInPath(), { replace: true });
       return;
     }
     // This sign-in is for the invite, not the change of address.
