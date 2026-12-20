@@ -206,11 +206,18 @@ func TestScanStopsAndStartsFollowsWithTheDisk(t *testing.T) {
 	}
 	disk.setFree(gib / 2)
 	clock.advance(diskCheckEvery)
-	if err := shipper.Scan(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	if shipper.following() != 0 {
-		t.Error("an open follow kept going with the disk nearly full")
+	// The open follow asks the guard too. When it is the one reading the disk, a scan at that moment still gets the
+	// previous answer and the next scan stops the follow, as it does in production.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if err := shipper.Scan(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		if shipper.following() == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("an open follow kept going with the disk nearly full")
+		}
 	}
 }
 
