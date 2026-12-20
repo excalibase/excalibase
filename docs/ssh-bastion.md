@@ -24,11 +24,24 @@ principal.
 | `SSH_BASTION_KEY_MAX_STALE_SECONDS` | no | `120` | How long the key list is trusted after the last good pull. Must be longer than the pull interval. |
 | `SSH_BASTION_RECHECK_SECONDS` | no | `30` | How often live tunnels are rechecked. |
 | `SSH_BASTION_RECHECK_MAX_MISSED` | no | `3` | Failed rechecks in a row after which every tunnel is closed. |
-| `SSH_BASTION_NODE_CIDRS` | no | | The cluster's node addresses, comma separated. When 20 or more connections in 5 minutes all come from them or from internal ranges, the client address is being lost and readiness fails. |
+| `SSH_BASTION_NODE_CIDRS` | no | | The cluster's node addresses, comma separated. When 20 or more connections in 5 minutes all come from them or from internal ranges, and none from anywhere else, the client address is being lost and readiness fails. A node or internal connection that sends nothing (a TCP probe) is not counted. |
 | `SSH_BASTION_HEALTH_ADDR` | no | | Where `/healthz` and `/readyz` are served. Unset serves neither. |
 
 Timings are whole numbers from 1 to 86400 (the missed count: 1 to 100). Any
 other value stops the bastion at start.
+
+## What Studio is told
+
+The control plane (not the bastion) reads these two, and Studio shows them with
+the fingerprint of the stored host key:
+
+| Variable | Meaning |
+|---|---|
+| `SSH_BASTION_PUBLIC_HOST` | Host name or address customers reach the bastion at. |
+| `SSH_BASTION_PUBLIC_PORT` | Its public port. |
+
+With either unset (or not a plain host and port) Studio says SSH is not set up
+and shows no command.
 
 ## The token's capabilities
 
@@ -91,6 +104,7 @@ The bastion's own egress policy (the chart) is the second layer.
 - The control plane's internal listener is plain HTTP, so the host key and the
   token cross the cluster network unencrypted. The plan calls for TLS on this
   path; until then, network policy is what keeps other pods off it.
-- There is no push to live tunnels yet (the plan's `/internal/ssh/events`
-  long-poll). A revoke, role drop or suspension reaches a live tunnel at the
-  next recheck, within `SSH_BASTION_RECHECK_SECONDS`.
+- There is no push to live tunnels yet: the control plane serves the
+  `/internal/ssh/events` long-poll, but the bastion does not call it. A revoke,
+  role drop, suspension or switch-off reaches a live tunnel at the next recheck,
+  within `SSH_BASTION_RECHECK_SECONDS`.

@@ -6,6 +6,7 @@ import { PlatformLayoutSwitch } from './components/layout/v2/LayoutSwitch';
 import { DatabaseRequired } from './components/DatabaseRequired';
 import { DatabaseRunning } from './components/DatabaseRunning';
 import { FeatureGate } from './components/FeatureGate';
+import { SshKeysGate } from './components/sshkeys/SshKeysGate';
 import { AdminRouteGuard } from './components/admin/AdminRouteGuard';
 import { ProjectNotFoundPage } from './pages/ProjectNotFoundPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -44,6 +45,8 @@ const SitesPage = lazy(() => import('./pages/SitesPage').then(m => ({ default: m
 const ContainerPipelinePage = lazy(() => import('./pages/ContainerPipelinePage').then(m => ({ default: m.ContainerPipelinePage })));
 const AccessKeysPage = lazy(() => import('./pages/AccessKeysPage').then(m => ({ default: m.AccessKeysPage })));
 const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage').then(m => ({ default: m.AccountSecurityPage })));
+const SshKeysPage = lazy(() => import('./pages/SshKeysPage').then(m => ({ default: m.SshKeysPage })));
+const SshKeyConfirmPage = lazy(() => import('./pages/SshKeyConfirmPage').then(m => ({ default: m.SshKeyConfirmPage })));
 const CancelDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.CancelDeletionPage })));
 const ConfirmDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.ConfirmDeletionPage })));
 const DeletionScheduledPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.DeletionScheduledPage })));
@@ -88,12 +91,23 @@ export default function App() {
             {/* Outside the guard: signed out, the page keeps its token for the sign-in and comes back. */}
             <Route path="/account/email-change/confirm" element={<EmailChangeConfirmPage />} />
             <Route path="/oauth/complete" element={<OAuthCompletePage />} />
+            {/* SSH key mail link (EXC-966): outside the guard, as the email change link is. */}
+            <Route path="/account/ssh-keys/confirm" element={<SshKeyConfirmPage />} />
             {/* Account deletion (EXC-989): public, since a pending deletion has ended every session. */}
             <Route path="/account/delete/cancel" element={<CancelDeletionPage />} />
             <Route path="/account/delete/confirm" element={<ConfirmDeletionPage />} />
             <Route path="/account/delete/scheduled" element={<DeletionScheduledPage />} />
             {/* A URL no page serves, signed in or out: say so, not a blank page. */}
             <Route path="*" element={<NotFoundPage />} />
+          </Route>
+
+          {/* SSH keys (EXC-966): an unknown page while the bastion is off. */}
+          <Route element={<SshKeysGate />}>
+            <Route element={<AuthGuard />}>
+              <Route element={<PlatformLayoutSwitch />}>
+                <Route path="/account/ssh-keys" element={<SshKeysPage />} />
+              </Route>
+            </Route>
           </Route>
 
           {/* Platform pages */}

@@ -5,7 +5,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
-import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH, forgetHeldConfirmToken } from '../api/account';
+import { forgetHeldConfirmToken } from '../api/account';
+import { afterSignInPath } from '../utils/afterSignIn';
 
 // The provider sign-in ends here with the session cookie already set; the
 // account is read back through it.
@@ -18,7 +19,7 @@ export function OAuthCompletePage() {
   const joinedByProvider = searchParams.has('joined');
   // The provider vouched for who this is, but the account asks for a code: no session exists yet.
   const needsSecondStep = searchParams.get('mfa') === 'required';
-  const home = confirmTokenHeld() ? EMAIL_CHANGE_CONFIRM_PATH : '/';
+  const home = afterSignInPath();
   const destination = toOrgs ? '/orgs' : home;
 
   useEffect(() => {

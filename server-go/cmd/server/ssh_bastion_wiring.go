@@ -37,6 +37,8 @@ type sshBastionParts struct {
 	service  *sshtunnel.Service
 	events   *sshtunnel.Events
 	closures *sshtunnel.PostgresStore
+	// access is what Studio is told about connecting; it needs no wired bastion.
+	access handler.SSHAccessSource
 }
 
 const (
