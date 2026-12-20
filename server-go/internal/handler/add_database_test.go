@@ -2,13 +2,16 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
 func addDatabaseRouterFixture(t *testing.T) *clusterChangeFixture {
@@ -124,5 +127,96 @@ func TestAddDatabaseAnswersBusyWhileAFailedAddIsBeingRemoved(t *testing.T) {
 		strings.NewReader(`{"databaseType":"POSTGRESQL","postgresVersion":"17"}`)))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "still being removed") {
 		t.Fatalf("got %d %s, want 409", w.Code, w.Body.String())
+	}
+}
+
+// fullCluster has too little CPU left for a FREE database and its sidecars.
+func fullCluster() k8s.ClusterCapacity {
+	return k8s.ClusterCapacity{
+		AllocatableCPUMilli: 1560, RequestedCPUMilli: 1400,
+		AllocatableMemBytes: 8 << 30, RequestedMemBytes: 1 << 30,
+		AllocatablePods: 50, Pods: 5,
+	}
+}
+
+const capacityAnswer = `{"error":"not enough capacity right now — try again later or contact support","status":400}`
+
+// One full cluster gives one answer: adding a database says what creating a
+// project says (400, the short reason), sync or async, and a refused add
+// leaves the project as it was.
+func TestAddDatabaseOnAFullClusterAnswersTheReasonLikeCreate(t *testing.T) {
+	for name, prefer := range map[string]string{"sync": "", "async": "respond-async"} {
+		t.Run(name, func(t *testing.T) {
+			f := addDatabaseRouterFixture(t)
+			withBackupTarget(t, f.svc)
+			f.mock.Capacity = fullCluster()
+			req := httptest.NewRequest(http.MethodPost, "/api/provision/apps-only/database",
+				strings.NewReader(`{"databaseType":"POSTGRESQL","postgresVersion":"17"}`))
+			if prefer != "" {
+				req.Header.Set("Prefer", prefer)
+			}
+			w := httptest.NewRecorder()
+			f.router.ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest || strings.TrimSpace(w.Body.String()) != capacityAnswer {
+				t.Fatalf("add answered %d %s, want 400 %s", w.Code, w.Body.String(), capacityAnswer)
+			}
+			assertRefusedAddLeftNothing(t, f)
+		})
+	}
+}
+
+// Creating a project answers a full cluster the same way (the Provision
+// handler's own mapping), so the two answers are one.
+func TestCreateAndAddAnswerAFullClusterAlike(t *testing.T) {
+	create := httptest.NewRecorder()
+	if !writeProjectCreationError(create, service.ErrNotEnoughCapacity) {
+		httpError(create, safeError(service.ErrNotEnoughCapacity), http.StatusBadRequest)
+	}
+	add := httptest.NewRecorder()
+	writeAddDatabaseError(add, "apps-only", service.ErrNotEnoughCapacity)
+	if create.Code != add.Code || create.Body.String() != add.Body.String() || add.Code != http.StatusBadRequest {
+		t.Fatalf("create %d %s, add %d %s", create.Code, create.Body.String(), add.Code, add.Body.String())
+	}
+}
+
+func assertRefusedAddLeftNothing(t *testing.T, f *clusterChangeFixture) {
+	t.Helper()
+	row, err := f.store.FindByProjectID("apps-only")
+	if err != nil || row == nil || !row.NoDatabase || row.Status != "ACTIVE" || row.FailureReason != "" {
+		t.Fatalf("a refused add changed the project: %+v err=%v", row, err)
+	}
+	for _, call := range f.mock.Calls {
+		if strings.HasPrefix(call, "CreateProjectNamespace:") || strings.HasPrefix(call, "CreateDatabaseNamespace:") {
+			t.Fatalf("a refused add created %s", call)
+		}
+	}
+	if len(f.mock.CRDs) != 1 {
+		t.Fatalf("a refused add applied cluster objects: %d, want only the fixture's", len(f.mock.CRDs))
+	}
+}
+
+// The same add on a cluster with room still goes through: the refusal is the
+// capacity, not the request.
+func TestAddDatabaseOnAClusterWithRoomIsNotRefusedForCapacity(t *testing.T) {
+	f := addDatabaseRouterFixture(t)
+	withBackupTarget(t, f.svc)
+	f.mock.Capacity = k8s.ClusterCapacity{AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30}
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/provision/apps-only/database",
+		strings.NewReader(`{"databaseType":"POSTGRESQL","postgresVersion":"17"}`)))
+	if strings.Contains(w.Body.String(), "not enough capacity") {
+		t.Fatalf("refused for capacity with room: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestEveryCapacityRefusalIsAnsweredWithTheShortReason(t *testing.T) {
+	wrapped := fmt.Errorf("add database to apps-only on node-7 (4000m): %w", service.ErrNotEnoughCapacity)
+	add := httptest.NewRecorder()
+	writeAddDatabaseError(add, "apps-only", wrapped)
+	if add.Code != http.StatusBadRequest || strings.Contains(add.Body.String(), "node-7") || strings.Contains(add.Body.String(), "4000") {
+		t.Fatalf("add: %d %s", add.Code, add.Body.String())
+	}
+	if got := documentDBRealtimeStatus(wrapped); got != http.StatusBadRequest {
+		t.Fatalf("realtime status %d, want 400", got)
 	}
 }

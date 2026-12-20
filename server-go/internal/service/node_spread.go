@@ -85,7 +85,7 @@ func (s *ProvisioningService) RequireNodeSpread(ctx context.Context, tierType do
 	}
 	if roomy < tier.Instances {
 		log.Printf("INFO: provision refused (per-node room): tier=%s instances=%d nodes with room=%d", tierType, tier.Instances, roomy)
-		return errNotEnoughCapacity
+		return ErrNotEnoughCapacity
 	}
 	return nil
 }

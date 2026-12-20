@@ -26,7 +26,7 @@ func (a *K8sBackupAdapter) placementWatch(namespace string) func(context.Context
 		}
 		if unplaced += a.poller.Interval; unplaced >= unschedulableRestoreLimit {
 			log.Printf("restore into %s: pods unschedulable for %s", namespace, unplaced)
-			return errNotEnoughCapacity
+			return ErrNotEnoughCapacity
 		}
 		return nil
 	}

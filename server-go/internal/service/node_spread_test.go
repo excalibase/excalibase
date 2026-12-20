@@ -84,6 +84,18 @@ func TestRequireNodeSpread(t *testing.T) {
 	}
 }
 
+// Enough nodes but too little room on one of them: refused for capacity, not for the node count.
+func TestRequireNodeSpread_ANodeWithoutRoomIsACapacityRefusal(t *testing.T) {
+	svc, _, mock := setupProvisioningTest(t)
+	mock.Capacity = roomyNodes(3)
+	mock.Capacity.Nodes[2].RequestedCPUMilli = mock.Capacity.Nodes[2].AllocatableCPUMilli
+	standard, _ := config.GetTierConfig(domain.Standard)
+
+	if err := svc.RequireNodeSpread(context.Background(), domain.Standard, standard); !errors.Is(err, ErrNotEnoughCapacity) {
+		t.Fatalf("err = %v, want ErrNotEnoughCapacity", err)
+	}
+}
+
 // ADR 0038: a single Docker/Podman host is one node. A tier with more copies
 // is refused before anything is created, as on a cluster too small for it.
 func TestRequireNodeCount_SingleHostIsOneNode(t *testing.T) {

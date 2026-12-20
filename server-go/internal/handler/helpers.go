@@ -198,6 +198,16 @@ func safeErrorIn(err error, namespaces ...string) string {
 // credentials could not be issued; the cause is in the log.
 const errBackupsUnavailable = "backups cannot be set up right now; try again later"
 
+// capacityRefusalStatus is the status of a full cluster. Creating a project
+// has always answered it so, and every path that needs room answers the same.
+const capacityRefusalStatus = http.StatusBadRequest
+
+// writeNotEnoughCapacity answers a full cluster with the short public reason
+// alone: the numbers and the nodes are in the server log only.
+func writeNotEnoughCapacity(w http.ResponseWriter) {
+	httpError(w, service.ErrNotEnoughCapacity.Error(), capacityRefusalStatus)
+}
+
 func writeProjectCreationError(w http.ResponseWriter, err error) bool {
 	var limitErr *service.OrgProjectLimitError
 	switch {
@@ -210,6 +220,8 @@ func writeProjectCreationError(w http.ResponseWriter, err error) bool {
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrNoPodSlots):
 		httpError(w, service.ErrNoPodSlots.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, service.ErrNotEnoughCapacity):
+		writeNotEnoughCapacity(w)
 	case isCopiesConflict(err):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled):
