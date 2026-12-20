@@ -52,8 +52,10 @@ export function signCommand(system: SshSystem, challenge: string, namespace: str
   return `printf '%s' '${challenge}' | ssh-keygen -Y sign -f ${KEY_FILE} -n ${namespace}`;
 }
 
+// ServerAliveInterval: without it an open tunnel hangs when the server at the other end is lost; with it ssh ends
+// after three unanswered checks, about 45 seconds.
 export function tunnelCommand(address: SshAddress, target: SshTarget): string {
-  return `ssh -N -o ExitOnForwardFailure=yes -o IdentitiesOnly=yes -i ${KEY_FILE} `
+  return `ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o IdentitiesOnly=yes -i ${KEY_FILE} `
     + `-L 127.0.0.1:${localPort(target.engine)}:${target.host}:${target.port} -p ${address.port} ${address.user}@${address.host}`;
 }
 
