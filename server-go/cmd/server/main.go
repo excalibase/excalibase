@@ -845,7 +845,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		wireTeardownFiles(sqlStore, provSvc, cfg.Features(), storageSvc)
 		storageHandler = handler.NewStorageHandler(storageSvc, store)
 		// Phase 10: ctx.storage internal routes share the Deno runtime secret; empty disables them.
-		storageHandler.SetRuntimeSecret(cfg.DenoRuntimeSecret)
+		wireStorageRuntimeCallbacks(storageHandler, cfg, store, sqlStore)
 		// Resumable (tus) uploads over the same R2 backend; skipped when R2 isn't configured.
 		if err := storageHandler.EnableResumableUploads(storageSvc.TusComposer()); err != nil {
 			log.Printf("WARN: resumable uploads disabled: %v", err)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 	"github.com/go-chi/chi/v5"
@@ -42,6 +43,7 @@ type StorageHandler struct {
 	store         storage.InstanceStore // looks up project tier for quota enforcement
 	runtimeSecret string                // shared secret for /internal/storage/* (Phase 10)
 	tusd          *tusd.Handler         // resumable/multipart uploads; nil = feature disabled
+	orgGuard      *orgguard.Guard       // refuses a runtime callback for a project that may not run
 }
 
 func NewStorageHandler(svc *storagesvc.Service, store storage.InstanceStore) *StorageHandler {
@@ -55,6 +57,10 @@ func NewStorageHandler(svc *storagesvc.Service, store storage.InstanceStore) *St
 func (h *StorageHandler) SetRuntimeSecret(secret string) {
 	h.runtimeSecret = secret
 }
+
+// SetOrgGuard makes the /internal/storage/* routes refuse a project that may
+// not run (suspended owner, being deleted or restored), as invoke does.
+func (h *StorageHandler) SetOrgGuard(guard *orgguard.Guard) { h.orgGuard = guard }
 
 // ctxStorageBucket is the per-project conventional bucket name used to
 // back `ctx.storage`. Convex models all uploaded blobs as members of a
@@ -416,7 +422,8 @@ func (h *StorageHandler) requireRuntimeToken(w http.ResponseWriter, r *http.Requ
 		httpError(w, errUnauthorized, http.StatusUnauthorized)
 		return false
 	}
-	return true
+	// A pod that outlived its project still holds a valid token (EXC-1050).
+	return requireProjectRunning(w, r.Context(), h.orgGuard, h.store, projectID, "storage callback")
 }
 
 // ensureCtxStorageBucket auto-provisions the conventional `_ctx_storage`

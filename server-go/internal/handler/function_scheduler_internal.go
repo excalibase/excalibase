@@ -62,6 +62,9 @@ func (h *FunctionHandler) InternalSchedule(w http.ResponseWriter, r *http.Reques
 	if !h.authorizeRuntimeToken(w, r, projectID) {
 		return
 	}
+	if !requireProjectRunning(w, r.Context(), h.orgGuard, h.instanceStore, projectID, "scheduler callback") {
+		return
+	}
 	ops, err := decodeScheduleOps(w, r)
 	if err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
