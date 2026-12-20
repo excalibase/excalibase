@@ -1,4 +1,4 @@
-import { useEffect, useRef, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { Button } from '../Button';
 import { useDatabaseSiblings, type DatabaseSiblings } from '../../api/projectDatabases';
@@ -11,7 +11,8 @@ interface DeleteDatabaseModalProps {
   readonly legacyMessage: string;
   readonly onClose: () => void;
   // lastDatabase is what this modal told the user; undefined when it said nothing of the project's other databases.
-  readonly onConfirm: (told: { readonly lastDatabase?: boolean }) => void | Promise<unknown>;
+  // confirmDeleteBackups is the checkbox: false unless the user ticked it.
+  readonly onConfirm: (told: { readonly lastDatabase?: boolean; readonly confirmDeleteBackups: boolean }) => void | Promise<unknown>;
   readonly loading: boolean;
 }
 
@@ -33,6 +34,42 @@ function severalMessage(siblings: DatabaseSiblings, projectId: string): string {
   );
 }
 
+const KEPT_DAYS = 14;
+
+// What the checkbox does, in both of its states. A project goes with its apps: their disks are copied first and the
+// copy is kept like a backup, unless the backups are deleted too, and then no copy is made. One database of several
+// goes alone: the apps and their disks stay either way.
+function backupsEffect(deleteBackups: boolean, leavesApps: boolean): string {
+  if (leavesApps) {
+    return deleteBackups
+      ? 'Its backups are deleted with it. The project\'s apps and their disks stay.'
+      : `Its backups are kept for ${KEPT_DAYS} days after the deletion, then deleted. The project's apps and their disks stay.`;
+  }
+  return deleteBackups
+    ? 'The backups are deleted with the project, and the disks of its apps are deleted with the apps. No copy of any app\'s disk is made.'
+    : `A backup is kept for ${KEPT_DAYS} days after the deletion, then deleted: the project's backups, and a copy of the disk of each app that has one.`;
+}
+
+interface BackupsChoiceProps {
+  readonly checked: boolean;
+  readonly onChange: (checked: boolean) => void;
+  readonly leavesApps: boolean;
+}
+
+function BackupsChoice({ checked, onChange, leavesApps }: Readonly<BackupsChoiceProps>) {
+  return (
+    <div className="space-y-2">
+      <label className="flex items-start gap-2 text-sm text-text-primary">
+        <input type="checkbox" className="mt-1" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        <span>Also delete the backups. This can&apos;t be undone.</span>
+      </label>
+      <p className="text-xs text-text-secondary" data-testid="delete-backups-effect">
+        {backupsEffect(checked, leavesApps)}
+      </p>
+    </div>
+  );
+}
+
 // The last database of a project: the project goes with it.
 const lastMessage = (legacy: string): string =>
   `${legacy} This is the project's last database: the project's apps, files and members go with it.`;
@@ -49,6 +86,11 @@ export function DeleteDatabaseModal({
   loading,
 }: DeleteDatabaseModalProps) {
   const found = useDatabaseSiblings(project.projectId, open);
+  const [deleteBackups, setDeleteBackups] = useState(false);
+  // The choice is made again each time the window opens.
+  useEffect(() => {
+    if (!open) setDeleteBackups(false);
+  }, [open]);
   if (found.state === 'loading' || found.state === 'error') {
     return (
       <Unknown
@@ -65,14 +107,16 @@ export function DeleteDatabaseModal({
       <ConfirmModal
         open={open}
         onClose={onClose}
-        onConfirm={() => onConfirm({ lastDatabase: false })}
+        onConfirm={() => onConfirm({ lastDatabase: false, confirmDeleteBackups: deleteBackups })}
         title={`Delete database ${siblings.self.name}`}
         message={severalMessage(siblings, project.projectId)}
         confirmText={siblings.self.name}
         confirmLabel="Delete database"
         destructive
         loading={loading}
-      />
+      >
+        <BackupsChoice checked={deleteBackups} onChange={setDeleteBackups} leavesApps />
+      </ConfirmModal>
     );
   }
   const last = found.state === 'ready';
@@ -81,14 +125,16 @@ export function DeleteDatabaseModal({
     <ConfirmModal
       open={open}
       onClose={onClose}
-      onConfirm={() => onConfirm(last ? { lastDatabase: true } : {})}
+      onConfirm={() => onConfirm(last ? { lastDatabase: true, confirmDeleteBackups: deleteBackups } : { confirmDeleteBackups: deleteBackups })}
       title="Delete Project"
       message={holdsMore ? lastMessage(legacyMessage) : legacyMessage}
       confirmText={project.projectId}
       confirmLabel="Delete Project"
       destructive
       loading={loading}
-    />
+    >
+      <BackupsChoice checked={deleteBackups} onChange={setDeleteBackups} leavesApps={false} />
+    </ConfirmModal>
   );
 }
 

@@ -193,16 +193,79 @@ describe('DeleteDatabaseModal', () => {
     expect(document.body.textContent).not.toMatch(/The project shop stays/);
     fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
     fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
-    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true });
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false });
   });
 
   test('several databases: tells the server it is not the last', async () => {
     const onConfirm = open('db-2');
     fireEvent.change(await screen.findByPlaceholderText('ledger'), { target: { value: 'ledger' } });
     fireEvent.click(screen.getByRole('button', { name: /Delete database/ }));
-    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false });
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false, confirmDeleteBackups: false });
   });
 
+
+  describe('the backups checkbox', () => {
+    const box = () => screen.getByRole('checkbox', { name: /Also delete the backups\. This can't be undone\./ }) as HTMLInputElement;
+
+    test('is off by default, and says what is kept when it stays off', async () => {
+      world.services = [two[0], two[2]];
+      const onConfirm = open('db-1');
+      await screen.findByPlaceholderText('db-1');
+      expect(box().checked).toBe(false);
+      const text = screen.getByTestId('delete-backups-effect').textContent ?? '';
+      expect(text).toMatch(/copy of the disk of each app/);
+      expect(text).toMatch(/kept for 14 days/);
+      fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+      fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+      expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false });
+    });
+
+    test('ticked it says no copy is made and sends the choice', async () => {
+      world.services = [two[0], two[2]];
+      const onConfirm = open('db-1');
+      await screen.findByPlaceholderText('db-1');
+      fireEvent.click(box());
+      const text = screen.getByTestId('delete-backups-effect').textContent ?? '';
+      expect(text).toMatch(/No copy of any app's disk is made/);
+      expect(text).toMatch(/deleted with the project/);
+      expect(text).not.toMatch(/kept for 14 days/);
+      fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+      fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+      expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: true });
+    });
+
+    test('one database of several: the apps and their disks stay in both cases', async () => {
+      const onConfirm = open('db-2');
+      await screen.findByPlaceholderText('ledger');
+      expect(screen.getByTestId('delete-backups-effect').textContent).toMatch(/apps and their disks stay/);
+      fireEvent.click(box());
+      expect(screen.getByTestId('delete-backups-effect').textContent).toMatch(/apps and their disks stay/);
+      fireEvent.change(screen.getByPlaceholderText('ledger'), { target: { value: 'ledger' } });
+      fireEvent.click(screen.getByRole('button', { name: /Delete database/ }));
+      expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false, confirmDeleteBackups: true });
+    });
+
+    test('a reopened window starts off again', async () => {
+      world.services = [two[0], two[2]];
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const view = (isOpen: boolean) => (
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <DeleteDatabaseModal open={isOpen} project={{ projectId: 'db-1', projectName: 'db-1' } as DatabaseInstance}
+              legacyMessage={LEGACY_MESSAGE} onClose={() => undefined} onConfirm={vi.fn()} loading={false} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const { rerender } = render(view(true));
+      await screen.findByPlaceholderText('db-1');
+      fireEvent.click(box());
+      expect(box().checked).toBe(true);
+      rerender(view(false));
+      rerender(view(true));
+      await screen.findByPlaceholderText('db-1');
+      expect(box().checked).toBe(false);
+    });
+  });
 
   test('while the project is loading nothing can be confirmed', async () => {
     vi.mocked(api.get).mockImplementation((url: string) => {
@@ -243,7 +306,7 @@ describe('DeleteDatabaseModal', () => {
     const onConfirm = open('db-2', vi.fn(), onClose);
     fireEvent.change(await screen.findByPlaceholderText('ledger'), { target: { value: 'ledger' } });
     fireEvent.click(screen.getByRole('button', { name: /Delete database/ }));
-    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false });
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false, confirmDeleteBackups: false });
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -337,7 +400,7 @@ describe('DeleteDatabaseModal', () => {
     expect(await screen.findByText(/last database/)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText('db-2'), { target: { value: 'db-2' } });
     fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
-    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true });
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false });
   });
 
   test('the apps are read from a database that is not leaving, so deleting the others is not blocked', async () => {

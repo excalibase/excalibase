@@ -506,3 +506,27 @@ func TestADiskNothingCouldReadIsRecordedAsSkippedSoARetryLeavesItBe(t *testing.T
 		}
 	}
 }
+
+// A cluster that refuses the reader pod (pod security, quota) stops the step with a reason a customer may read, and
+// keeps the project: no final record, no object, and the cluster's own words stay out of the error.
+func TestAPodTheClusterRefusesStopsTheStepWithASafeReasonAndKeepsTheProject(t *testing.T) {
+	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	f.k8s.err = fmt.Errorf("read the disk of app x: %w", &k8s.PodRefusedError{Kind: k8s.RefusedBySecurity,
+		Detail: `pods "app-disk-read-x-abc" is forbidden: violates PodSecurity "baseline:latest" in namespace org1-p1`})
+	err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s))
+	if err == nil || !errors.Is(err, errHeldTransient) {
+		t.Fatalf("the step fails so the project is kept and the removal retries: %v", err)
+	}
+	want := fmt.Sprintf(HeldDiskRefusedFormat, k8s.RefusedBySecurity)
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %q, want it to say %q", err, want)
+	}
+	for _, internal := range []string{"app-disk-read", "PodSecurity", "org1-p1", "baseline"} {
+		if strings.Contains(err.Error(), internal) {
+			t.Errorf("%q leaks %q", err, internal)
+		}
+	}
+	if record := f.records.only(t); record.status != "RUNNING" || f.uploader.key != "" {
+		t.Fatalf("no final record and no object, so a retry still takes the copy: %+v", record)
+	}
+}

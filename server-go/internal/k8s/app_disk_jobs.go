@@ -202,7 +202,7 @@ func (c *Client) CopyAppDisk(ctx context.Context, namespace string, app *apphost
 		[]corev1.VolumeMount{{Name: "from", MountPath: "/from", ReadOnly: true}, {Name: "to", MountPath: "/to"}},
 		&corev1.SecurityContext{RunAsUser: &root, Capabilities: &corev1.Capabilities{
 			Drop: []corev1.Capability{"ALL"},
-			Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID"},
+			Add:  []corev1.Capability{"CHOWN", capDACOverride, "FOWNER", "FSETID"},
 		}})
 	if _, err := c.runDiskJob(ctx, namespace, job, opts.Timeout); err != nil {
 		if delErr := c.deleteClaimAndWait(ctx, namespace, target.Name, opts.Timeout); delErr != nil {

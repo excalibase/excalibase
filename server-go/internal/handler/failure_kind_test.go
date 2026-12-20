@@ -273,3 +273,19 @@ func TestAnInPlaceRestoreErrorWithItsCauseIsNotACustomerMessage(t *testing.T) {
 		}
 	}
 }
+
+// A stopped copy of an app's disk says so to a customer, in our own sentence; the cluster's words stay out.
+func TestADeletionStoppedByARefusedDiskCopyIsShownToACustomerAsOurSentence(t *testing.T) {
+	sentence := fmt.Sprintf(service.HeldDiskRefusedFormat, "pod security rules")
+	raw := "deletion step WRITE_HELD_APP_DISKS: hold the disk of app a-1: " + sentence + " in namespace org1-p1"
+	inst := &domain.DatabaseInstance{ProjectID: "p1", Namespace: "org1-p1", Status: "DELETE_FAILED", DeletionStep: "WRITE_HELD_APP_DISKS", DeletionError: raw}
+	got := visibleTo(userContext("user"), inst).DeletionError
+	if got != sentence {
+		t.Errorf("customer deletionError = %q, want %q", got, sentence)
+	}
+	// The control: a sentence that is not ours is still withheld.
+	inst.DeletionError = "deletion step WRITE_HELD_APP_DISKS: the project was kept: " + rawDeletionCause
+	if got := visibleTo(userContext("user"), inst).DeletionError; got != deletionStopped {
+		t.Errorf("an unknown cause = %q", got)
+	}
+}
