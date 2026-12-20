@@ -271,6 +271,8 @@ export interface BackupList {
   schedule: string;
   retentionDays: number;
   restoreWindow?: { earliest: string; latest: string };
+  // The newest completed backup: where a restore with no time and no backup chosen goes back to.
+  latestBackup?: { id: string; at: string } | null;
 }
 
 export const useListBackups = (projectId: string) => {

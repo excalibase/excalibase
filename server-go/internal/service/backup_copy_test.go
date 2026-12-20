@@ -20,12 +20,18 @@ type copyAdapter struct {
 	backupID   string
 	backupErr  error
 	backups    int
-	restored   []domain.RestoreRequest
+	// listed are the backups the source has; a copy of the latest goes back to the newest completed one.
+	listed   []BackupRef
+	restored []domain.RestoreRequest
 	// phases are the restore phases reported when each call was made.
 	phases []string
 }
 
 func (a *copyAdapter) BackupsConfigured() bool { return a.configured }
+
+func (a *copyAdapter) List(context.Context, *domain.DatabaseInstance) ([]BackupRef, error) {
+	return a.listed, nil
+}
 
 func (a *copyAdapter) TakeSafetyBackup(context.Context, *domain.DatabaseInstance) (string, error) {
 	a.backups++
@@ -185,15 +191,20 @@ func TestRestoreSubmittedCopy_NowRechecksTheSource(t *testing.T) {
 }
 
 func TestRestoreSubmittedCopy_LatestTakesNoBackup(t *testing.T) {
-	adapter := &copyAdapter{configured: true, backupID: "b"}
+	adapter := &copyAdapter{configured: true, backupID: "b", listed: []BackupRef{
+		{ID: "old", Status: backupStatusCompleted, StartedAt: "2026-12-20T06:00:00Z"},
+		{ID: "newest", Status: backupStatusCompleted, StartedAt: "2026-12-20T07:00:00Z"},
+		{ID: "running", Status: backupStatusInProgress, StartedAt: "2026-12-20T08:00:00Z"},
+	}}
 	svc, _ := copyService(t, adapter, nil)
 
 	req := domain.RestoreRequest{NewProjectName: "copy", TargetProjectID: "dst"}
 	if err := svc.RestoreSubmittedCopy(context.Background(), "src", req); err != nil {
 		t.Fatalf("RestoreSubmittedCopy: %v", err)
 	}
-	if adapter.backups != 0 || len(adapter.restored) != 1 || adapter.restored[0].BackupID != "" {
-		t.Errorf("backups=%d restores=%+v, want a plain restore", adapter.backups, adapter.restored)
+	// No new backup is taken, and the copy is the newest completed one as it was, not the end of the archive.
+	if adapter.backups != 0 || len(adapter.restored) != 1 || adapter.restored[0].BackupID != "newest" {
+		t.Errorf("backups=%d restores=%+v, want a restore of the newest completed backup", adapter.backups, adapter.restored)
 	}
 }
 

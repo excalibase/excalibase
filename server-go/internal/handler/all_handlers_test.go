@@ -470,7 +470,7 @@ func TestAuditGetLogsHandler(t *testing.T) {
 func TestBackupRestoreHandler(t *testing.T) {
 	r, store, mock := fullRouter(t)
 	seedInstance(store, mock)
-
+	seedCompletedBackup(mock) // "latest" is the newest completed backup
 	w := doRequest(r, "POST", "/api/provision/test-db/backup/restore", `{"newProjectName":"restored-db"}`)
 	if w.Code != 200 {
 		t.Errorf("restore: %d, body: %s", w.Code, w.Body.String())

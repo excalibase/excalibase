@@ -52,8 +52,10 @@ func TestBackupServiceRestoreInPlaceRunsTheRestore(t *testing.T) {
 	svc, world := backupServiceWith(t, adapter)
 	svc.SetInPlaceRestore(NewInPlaceRestore(InPlaceRestoreConfig{Projects: world, Instances: world.instances, Probe: world}))
 	world.holdErr = ErrProjectOperationRunning
+	chosen := restoreAt()
+	chosen.BackupID = "a-backup"
 
-	if err := svc.RestoreInPlace(context.Background(), "proj-a", restoreAt()); !errors.Is(err, ErrProjectOperationRunning) {
+	if err := svc.RestoreInPlace(context.Background(), "proj-a", chosen); !errors.Is(err, ErrProjectOperationRunning) {
 		t.Fatalf("the restore must run (and here be refused by the busy project), got %v", err)
 	}
 	if !svc.SupportsInPlaceRestore(domain.ModeK8s) || svc.SupportsInPlaceRestore(domain.ModeDocker) {

@@ -133,6 +133,10 @@ func (s *BackupService) RestoreInPlace(ctx context.Context, projectID string, re
 	if !ok {
 		return ErrInPlaceRestoreUnsupported
 	}
+	// Before the safety backup exists, so it can never be the answer.
+	if req, err = s.PinLatestBackup(ctx, inst, req); err != nil {
+		return err
+	}
 	if err := s.CheckInPlaceRestorePoint(ctx, projectID, req); err != nil {
 		return err
 	}
@@ -476,6 +480,12 @@ func (s *BackupService) copySource(ctx context.Context, projectID string, req do
 	}
 	if req.TargetProjectID == "" {
 		return nil, nil, req, ErrTargetProjectIDMissing
+	}
+	// A source with backups off is refused further on, in its own words.
+	if backupsOn(inst) {
+		if req, err = s.PinLatestBackup(ctx, inst, req); err != nil {
+			return nil, nil, req, err
+		}
 	}
 	view, adjusted, err := s.restorePoint(ctx, inst, adapter, req)
 	if err != nil {

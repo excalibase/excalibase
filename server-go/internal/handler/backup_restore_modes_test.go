@@ -173,7 +173,7 @@ func TestRestoreInPlaceInTheRequestAnswersItsFailure(t *testing.T) {
 	bh := NewBackupHandler(service.NewBackupService(store, k8s.NewMockClient(), dir, testBackupStorage()))
 	router := chi.NewRouter()
 	router.Route("/api/provision/{projectId}/backup", func(r chi.Router) { bh.Routes(r) })
-	req := httptest.NewRequest("POST", "/api/provision/p1/backup/restore", strings.NewReader(`{"mode":"in_place","confirmReplace":true}`))
+	req := httptest.NewRequest("POST", "/api/provision/p1/backup/restore", strings.NewReader(`{"mode":"in_place","confirmReplace":true,"backupId":"b1"}`))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), service.ErrInPlaceRestoreNotConfigured.Error()) {

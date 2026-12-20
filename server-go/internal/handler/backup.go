@@ -110,6 +110,14 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 		if window != nil {
 			body["restoreWindow"] = window
 		}
+		// What a restore with nothing chosen goes back to; null when no backup completed, absent when it could not be read.
+		if point, err := h.svc.LatestRestorePoint(r.Context(), projectID); err != nil {
+			log.Printf("backup list %s: latest restore point: %v", projectID, err)
+		} else if point != nil {
+			body["latestBackup"] = map[string]string{"id": point.ID, "at": backupInstant(*point)}
+		} else {
+			body["latestBackup"] = nil
+		}
 	}
 	writeJSON(w, body)
 }
@@ -166,6 +174,30 @@ func (h *BackupHandler) Restore(w http.ResponseWriter, r *http.Request) {
 		h.restoreInPlace(w, r, inst, req)
 		return
 	}
+	h.restoreIntoNewProject(w, r, inst, req)
+}
+
+// pinLatest names the backup a restore with nothing chosen goes back to,
+// answering the caller itself when there is none.
+func (h *BackupHandler) pinLatest(w http.ResponseWriter, r *http.Request, inst *domain.DatabaseInstance, req domain.RestoreRequest) (domain.RestoreRequest, bool) {
+	if inst.BackupEnabled == nil || !*inst.BackupEnabled {
+		return req, true // refused further on, in its own words
+	}
+	pinned, err := h.svc.PinLatestBackup(r.Context(), inst, req)
+	switch {
+	case err == nil:
+		return pinned, true
+	case errors.Is(err, service.ErrNoCompletedBackup):
+		httpError(w, err.Error(), http.StatusConflict)
+	default:
+		log.Printf("restore: find the latest backup: %v", err)
+		httpError(w, safeError(err), http.StatusInternalServerError)
+	}
+	return req, false
+}
+
+func (h *BackupHandler) restoreIntoNewProject(w http.ResponseWriter, r *http.Request, inst *domain.DatabaseInstance, req domain.RestoreRequest) {
+	projectID := inst.ProjectID
 	// A restore creates a project, so the organisation must have a slot for
 	// it. Asked here as well as in the service so an async restore is refused
 	// at submission rather than by a job that fails minutes later.
@@ -183,6 +215,10 @@ func (h *BackupHandler) Restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.TargetProjectID = targetID
+	req, ok := h.pinLatest(w, r, inst, req)
+	if !ok {
+		return
+	}
 
 	if h.orchestrator != nil {
 		// Async path: orchestrator returns RUNNING immediately. The
@@ -233,6 +269,12 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	req.TargetProjectID = inst.ProjectID
+	// Left to the platform, "latest" is the newest backup that has completed
+	// now: decided here, before any job or safety backup exists.
+	req, ok := h.pinLatest(w, r, inst, req)
+	if !ok {
+		return
+	}
 	if err := h.svc.CheckInPlaceRestorePoint(r.Context(), inst.ProjectID, req); err != nil {
 		if errors.Is(err, service.ErrRestorePointBeforeMajorUpgrade) {
 			httpError(w, err.Error(), http.StatusConflict)
@@ -415,4 +457,12 @@ func (h *BackupHandler) DeleteSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// backupInstant is the time shown for a backup: when it finished, else when it started.
+func backupInstant(ref service.BackupRef) string {
+	if ref.FinishedAt != "" {
+		return ref.FinishedAt
+	}
+	return ref.StartedAt
 }

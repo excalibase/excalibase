@@ -46,8 +46,9 @@ func newUpgradedK8sWorld(t *testing.T) upgradedK8sWorld {
 	runs.runs["mu-1"] = &domain.MajorUpgrade{ID: "mu-1", ProjectID: "src", FromVersion: "16", ToVersion: "17",
 		Status: domain.MajorUpgradeCompleted, Converted: true, WritesStoppedAt: &stopped, ConvertedAt: &converted}
 	svc.SetMajorUpgradeArchives(NewMajorUpgradeArchives(runs))
+	// The backup after the upgrade is the newer one.
 	for name, major := range map[string]int64{"before": 16, "after": 17} {
-		backup := cnpgBackup(name, "src-postgres", "completed", "barman-"+name)
+		backup := timedBackup(name, "completed", "2026-09-26T22:"+map[string]string{"before": "00", "after": "36"}[name]+":00Z", "2026-09-26T22:"+map[string]string{"before": "01", "after": "37"}[name]+":00Z")
 		_ = unstructured.SetNestedField(backup.Object, major, "status", "majorVersion")
 		mock.CRDs["org-src/"+name] = backup
 	}

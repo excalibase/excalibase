@@ -48,6 +48,11 @@ func (h *BackupHandler) Copy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// "Latest backup" is the newest completed one, named now so a copy with
+	// none is refused here and not by a job that fails later.
+	if req, ok = h.pinLatest(w, r, inst, req); !ok {
+		return
+	}
 	if h.orchestrator == nil {
 		httpError(w, copiesUnavailable, http.StatusServiceUnavailable)
 		return
