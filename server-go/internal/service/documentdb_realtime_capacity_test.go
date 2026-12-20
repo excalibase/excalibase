@@ -53,7 +53,7 @@ func TestADocumentWatcherIsCountedInTheCapacityCheck(t *testing.T) {
 			svc, _, mock := setupProvisioningTest(t)
 			mock.Capacity = capacity(exactlyOneProject())
 			err := svc.checkClusterCapacity(freeTier, true)
-			if !errors.Is(err, errNotEnoughCapacity) && !errors.Is(err, ErrNoPodSlots) {
+			if !errors.Is(err, ErrNotEnoughCapacity) && !errors.Is(err, ErrNoPodSlots) {
 				t.Fatalf("err %v, want a refusal: the document watcher does not fit", err)
 			}
 		})
@@ -79,7 +79,7 @@ func TestSettingUpAClusterWithNoRoomForTheWatcherIsRefused(t *testing.T) {
 		AllocatableCPUMilli: 1000, RequestedCPUMilli: 960,
 		AllocatableMemBytes: 1024 * 1024 * 1024, RequestedMemBytes: 512 * 1024 * 1024,
 	}
-	if _, err := h.svc.EnableDocumentDBRealtime(context.Background(), inst.ProjectID, false); !errors.Is(err, errNotEnoughCapacity) {
+	if _, err := h.svc.EnableDocumentDBRealtime(context.Background(), inst.ProjectID, false); !errors.Is(err, ErrNotEnoughCapacity) {
 		t.Fatalf("err %v, want the capacity refusal", err)
 	}
 	if ranRealtimeSQL(h.kube.ExecCommands) || len(h.kube.HelmReleases) != 0 {

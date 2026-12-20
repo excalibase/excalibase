@@ -123,8 +123,8 @@ func failRestore(ctx context.Context, pc *provisioner.ProvisionContext, store st
 	if errors.As(err, &limit) {
 		return limit
 	}
-	if errors.Is(err, errNotEnoughCapacity) {
-		return errNotEnoughCapacity
+	if errors.Is(err, ErrNotEnoughCapacity) {
+		return ErrNotEnoughCapacity
 	}
 	return ErrRestoreNotObserved
 }

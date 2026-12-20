@@ -215,7 +215,7 @@ func (s *ProvisioningService) requireRoomForDocumentWatcher(ctx context.Context,
 	if capacity.FreeCPUMilli() < documentWatcherCPUMilli || capacity.FreeMemBytes() < documentWatcherMemBytes {
 		log.Printf("INFO: documentdb realtime refused for %s: no room for the document watcher (free %dm, %d bytes)",
 			inst.ProjectID, capacity.FreeCPUMilli(), capacity.FreeMemBytes())
-		return errNotEnoughCapacity
+		return ErrNotEnoughCapacity
 	}
 	return nil
 }
