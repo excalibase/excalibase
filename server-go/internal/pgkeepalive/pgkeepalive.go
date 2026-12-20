@@ -4,16 +4,20 @@
 // seconds instead of the OS default of two hours.
 //
 // The numbers are the ones excalibase#1069 chose for the pools: idle 10s, then
-// 3 probes 5s apart.
+// 3 probes 5s apart. Probes only run while nothing sent is waiting for an
+// acknowledgement, so the client's sockets also carry UnackedTimeout.
 package pgkeepalive
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // The keepalive numbers.
@@ -22,6 +26,14 @@ const (
 	Interval = 5 * time.Second
 	Count    = 3
 )
+
+// UnackedTimeout is how long bytes this side sent may stay unacknowledged
+// before the socket gives up (Linux TCP_USER_TIMEOUT). Without it the kernel
+// retransmits to a vanished server for about 16 minutes (EXC-1039). It counts
+// what the server's kernel has not acknowledged, never how long a statement or
+// a lock wait takes. It equals the time the probes take, so a silent server is
+// given up on equally soon with a send pending or without.
+const UnackedTimeout = Idle + Count*Interval
 
 // Options are the startup options a session asks the server for, so Postgres
 // ends the session of a client that vanished and frees its advisory locks.
@@ -50,13 +62,25 @@ func WithSession(dsn string) string {
 	return strings.TrimSpace(dsn) + " options='" + Options + "'"
 }
 
-// Dialer is a lib/pq dialer whose sockets probe an idle server with the same
-// numbers, so a client notices a dead server as soon as the server would notice
-// a dead client. Options only reach the server's side of the socket.
+// OpenDB opens a lib/pq pool to the platform database whose sockets come from
+// Dialer. The dsn is used as given; see WithSession.
+func OpenDB(dsn string) (*sql.DB, error) {
+	connector, err := pq.NewConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	connector.Dialer(Dialer{})
+	return sql.OpenDB(connector), nil
+}
+
+// Dialer is a lib/pq dialer whose sockets notice a dead server as soon as the
+// server would notice a dead client: idle ones by probing it, ones with bytes
+// in flight (and ones still connecting) by UnackedTimeout. Options only reach
+// the server's side of the socket.
 type Dialer struct{}
 
 func (Dialer) netDialer(timeout time.Duration) *net.Dialer {
-	return &net.Dialer{Timeout: timeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: Idle, Interval: Interval, Count: Count}}
+	return &net.Dialer{Timeout: timeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: Idle, Interval: Interval, Count: Count}, Control: limitUnacked}
 }
 
 // Dial implements pq.Dialer.

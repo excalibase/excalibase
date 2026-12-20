@@ -1028,6 +1028,17 @@ holds only images waiting to be pushed, so let running publishes finish first.
 4. Once somebody has checked that nothing on it is needed, delete the claim by hand:
    `kubectl -n <namespace> delete pvc provisioning-data`. Only this step cannot be undone.
 
+### Losing the platform database's server
+
+A server that vanishes (power loss, a cut network) closes no connection. On
+Linux every platform database connection, pooled or `LISTEN`, gives up on it
+about 25 seconds after it stops answering, whether it was waiting for a reply
+or had just sent something, and dials again. The limit counts bytes the server
+has not acknowledged and unanswered keepalive probes, never how long a query, a
+migration or a lock wait takes. It is not a setting. A statement cut this way is
+not sent again: the server may already have committed it. Elsewhere than Linux
+a connection with a send pending waits for the operating system to give up.
+
 ### Platform database pool sizing
 
 Every control-plane replica opens one pool against the platform database,
