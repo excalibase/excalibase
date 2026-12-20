@@ -68,7 +68,7 @@ func startCopiesReconciler(cfg config.AppConfig, sqlStore storage.PlatformStore,
 			// a single host runs one copy, which has nothing to raise
 		}
 	}
-	reconciler := service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: store, Kube: k8sClient, CopiesOn: provSvc.PerDatabaseCopies, Claimer: provSvc})
+	reconciler := service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: store, Kube: k8sClient, CopiesOn: provSvc.PerDatabaseCopies, Claimer: provSvc, LateSessions: provSvc})
 	log.Printf("Copies reconcile started (every %s)", copiesReconcileInterval)
 	return reconciler.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, copiesReconcileLockID)), copiesReconcileInterval)
 }

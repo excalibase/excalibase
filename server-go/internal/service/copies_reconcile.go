@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -22,6 +23,20 @@ type CopiesReconcilerConfig struct {
 	CopiesOn func(ctx context.Context) bool
 	// Claimer is the lease user operations hold; a project it refuses is skipped this pass.
 	Claimer ProjectOperationClaimer
+	// LateSessions ends the old sessions of copies a password reset found not ready (bug 58); nil does nothing.
+	LateSessions LateSessionEnder
+	// LateEvery is how often they are looked for; it defaults to DefaultLateSessionsEvery.
+	LateEvery time.Duration
+}
+
+// DefaultLateSessionsEvery is how soon after a copy is ready its old sessions end: the work is one cheap
+// read of the pending rows, so it runs far more often than the copies pass.
+const DefaultLateSessionsEvery = 20 * time.Second
+
+// LateSessionEnder is the service side of ending a late copy's old sessions.
+type LateSessionEnder interface {
+	ProjectsWithLateSessions(ctx context.Context) ([]string, error)
+	EndLateSessions(ctx context.Context, inst *domain.DatabaseInstance) error
 }
 
 // CopiesReconciler keeps what a database records about its copies true to its
@@ -140,16 +155,24 @@ func (r *CopiesReconciler) recordCopies(inst *domain.DatabaseInstance, running i
 // Start reconciles at once and then every interval while this replica leads.
 func (r *CopiesReconciler) Start(ctx context.Context, leader LeaderChecker, every time.Duration) func() {
 	ctx, cancel := context.WithCancel(ctx)
+	lateEvery := r.cfg.LateEvery
+	if lateEvery <= 0 {
+		lateEvery = DefaultLateSessionsEvery
+	}
 	go func() {
 		r.reconcileIfLeader(ctx, leader)
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
+		lateTicker := time.NewTicker(lateEvery)
+		defer lateTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				r.reconcileIfLeader(ctx, leader)
+			case <-lateTicker.C:
+				r.endLateIfLeader(ctx, leader)
 			}
 		}
 	}()
@@ -181,3 +204,60 @@ func (r *CopiesReconciler) reconcileIfLeader(ctx context.Context, leader LeaderC
 const OperationCopiesReconcile ProjectOperation = "copies reconcile"
 
 const errProjectFmt = "project %s: %w"
+
+func (r *CopiesReconciler) endLateIfLeader(ctx context.Context, leader LeaderChecker) {
+	ok, err := leader.IsLeader(ctx)
+	if err != nil {
+		log.Printf("ERROR: late sessions: leadership check: %v", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	for _, err := range r.EndLateOnce(ctx).Failed {
+		log.Printf("ERROR: late sessions: %v", err)
+	}
+}
+
+// EndLateOnce ends the old sessions of every project that has a copy waiting. A project that is not running is
+// left as it is; one whose lease is held (a reset under way) waits for the next pass.
+func (r *CopiesReconciler) EndLateOnce(ctx context.Context) CopiesReport {
+	var report CopiesReport
+	if r.cfg.LateSessions == nil {
+		return report
+	}
+	projects, err := r.cfg.LateSessions.ProjectsWithLateSessions(ctx)
+	if err != nil {
+		report.Failed = append(report.Failed, fmt.Errorf("list copies waiting: %w", err))
+		return report
+	}
+	for _, projectID := range projects {
+		if err := r.endLateClaimed(ctx, projectID); err != nil {
+			report.Failed = append(report.Failed, fmt.Errorf(errProjectFmt, projectID, err))
+		}
+	}
+	return report
+}
+
+func (r *CopiesReconciler) endLateClaimed(ctx context.Context, projectID string) error {
+	release, claimed, err := r.cfg.Claimer.Claim(ctx, projectID, OperationCopiesReconcile)
+	if err != nil {
+		return fmt.Errorf("claim the project: %w", err)
+	}
+	if !claimed {
+		return nil
+	}
+	defer release()
+	// Read under the lease: a project paused, deleted or changed since the list is judged as it is now.
+	inst, err := r.cfg.Instances.FindByProjectID(projectID)
+	if errors.Is(err, storage.ErrProjectNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find the project to end sessions on: %w", err)
+	}
+	if inst == nil || !runsOwnCluster(inst) {
+		return nil
+	}
+	return r.cfg.LateSessions.EndLateSessions(ctx, inst)
+}

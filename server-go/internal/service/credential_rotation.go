@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"strconv"
@@ -132,14 +133,23 @@ func (s *ProvisioningService) RotateCredentialsTo(ctx context.Context, projectID
 	// Only once every password has changed, so a copy that cannot end its
 	// sessions never holds a role back on its old password; a later role
 	// failing still ends the sessions of those already rotated.
-	if err := errors.Join(rotateErr, s.endRotatedSessions(ctx, inst, rotated)); err != nil {
-		return nil, err
+	ended, endErr := s.endRotatedSessions(ctx, inst, rotated)
+	if rotateErr != nil {
+		return nil, errors.Join(rotateErr, endErr)
 	}
 	answer, err := s.rotationAnswer(ctx, projectID)
-	if err == nil {
-		answer.StaleReplicas, answer.ReplicasUnchecked = replicas.Stale, replicas.Unchecked
+	if err != nil {
+		return nil, err
 	}
-	return answer, err
+	answer.StaleReplicas, answer.ReplicasUnchecked = replicas.Stale, replicas.Unchecked
+	answer.CopiesCatchingUp = ended.catchingUp
+	// Every password has changed and is shown, this once. Sessions the primary or a ready copy could not end are
+	// no clean success: the answer says so, and the error is logged for the operator.
+	if endErr != nil {
+		log.Printf("ERROR: rotation of %s changed the passwords but left old sessions open: %v", projectID, endErr)
+		answer.OldSessionsOpen = true
+	}
+	return answer, nil
 }
 
 // rotateTargets replaces each role's password in order and stops at the first
@@ -181,14 +191,15 @@ func (s *ProvisioningService) rotationAnswer(ctx context.Context, projectID stri
 }
 
 // endRotatedSessions ends the sessions opened with the rotated roles' old passwords.
-func (s *ProvisioningService) endRotatedSessions(ctx context.Context, inst *domain.DatabaseInstance, rotated []string) error {
+func (s *ProvisioningService) endRotatedSessions(ctx context.Context, inst *domain.DatabaseInstance, rotated []string) (sessionEndOutcome, error) {
 	if len(rotated) == 0 || !s.endsSessionsOnRotation(ctx) {
-		return nil
+		return sessionEndOutcome{}, nil
 	}
-	if err := s.endRoleSessions(ctx, inst, rotated); err != nil {
-		return fmt.Errorf("the passwords changed but the sessions opened with the old ones were not all ended: %w", err)
+	outcome, err := s.endRoleSessions(ctx, inst, rotated)
+	if err != nil {
+		return outcome, fmt.Errorf("the passwords changed but the sessions opened with the old ones were not all ended: %w", err)
 	}
-	return nil
+	return outcome, nil
 }
 
 // authenticatesByCertificate reports whether a platform role's record carries

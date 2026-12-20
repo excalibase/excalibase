@@ -664,9 +664,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 		return
 	}
 	h.auditPasswordReset(r, projectID, body.Password != "")
-	if len(creds.StaleReplicas) > 0 || creds.ReplicasUnchecked {
-		h.auditStaleReplicas(r, projectID, creds.StaleReplicas, creds.ReplicasUnchecked)
-	}
+	h.auditRotationLeftovers(r, projectID, creds)
 	writeJSON(w, creds)
 }
 

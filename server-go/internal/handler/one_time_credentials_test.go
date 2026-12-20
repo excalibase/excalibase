@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"context"
@@ -95,8 +96,16 @@ func rotateRouter(t *testing.T, audit *recordingAudit) (chi.Router, *fakeVault) 
 
 // rotateRouterSeeded is the rotation router after seed has added to the project's store and vault.
 func rotateRouterSeeded(t *testing.T, audit *recordingAudit, seed func(*inMemoryInstanceStore, *fakeVault)) (chi.Router, *fakeVault) {
+	return rotateRouterWithKube(t, audit, seed, nil)
+}
+
+// rotateRouterWithKube is rotateRouterSeeded after tune has shaped the fake cluster.
+func rotateRouterWithKube(t *testing.T, audit *recordingAudit, seed func(*inMemoryInstanceStore, *fakeVault), tune func(*k8s.MockClient)) (chi.Router, *fakeVault) {
 	t.Helper()
 	mock := k8s.NewMockClient()
+	if tune != nil {
+		defer tune(mock)
+	}
 	mock.ExecOutput["org1-rot-proj/rot-proj-postgres-1"] = "ALTER ROLE"
 	mock.Secrets["org1-rot-proj/rot-proj-postgres-app"] = map[string][]byte{"username": []byte("owner"), "password": []byte("generated-at-create")}
 	mock.CRDs["org1-rot-proj/rot-proj-postgres"] = &unstructured.Unstructured{Object: map[string]any{
@@ -256,5 +265,42 @@ func TestRotateSaysSoWhenTheReplicasCouldNotBeChecked(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("audit %+v", audit.entries)
+	}
+}
+
+// Bug 58: sessions the primary could not end do not hide the new password; the answer flags it and the audit log says so.
+func TestRotateShowsThePasswordAndFlagsOldSessionsThatCouldNotBeEnded(t *testing.T) {
+	audit := &recordingAudit{}
+	r, _ := rotateRouterWithKube(t, audit, nil, func(mock *k8s.MockClient) {
+		mock.ExecAnswerStdin = func(stdin string) (string, error) {
+			if strings.Contains(stdin, "pg_terminate_backend") {
+				return "", errors.New("exec failed")
+			}
+			return "ALTER ROLE", nil
+		}
+	})
+	w := rotatePost(r, "")
+	var answer map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &answer)
+	if w.Code != http.StatusOK || answer["password"] == "" || answer["password"] == nil || answer["oldSessionsOpen"] != true {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	found := false
+	for _, entry := range audit.entries {
+		found = found || (entry.Action == auditDBOldSessionsOpen && !strings.Contains(entry.Details, fmt.Sprint(answer["password"])))
+	}
+	if !found {
+		t.Fatalf("audit %+v", audit.entries)
+	}
+}
+
+// A clean reset carries neither new field.
+func TestRotateCleanAnswerCarriesNoSessionFields(t *testing.T) {
+	r, _ := rotateRouterSeeded(t, nil, nil)
+	var answer map[string]any
+	w := rotatePost(r, "")
+	_ = json.Unmarshal(w.Body.Bytes(), &answer)
+	if _, ok := answer["oldSessionsOpen"]; ok || answer["copiesCatchingUp"] != nil {
+		t.Fatalf("%s", w.Body)
 	}
 }

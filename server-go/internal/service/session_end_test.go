@@ -37,7 +37,7 @@ func (h *rotationHarness) clusterWithReplicas() {
 	h.kube.CRDs[rotNamespace+"/"+rotProject+postgresClusterSuffix] = cluster
 	h.kube.ExecAnswerInPod = func(pod string, _ []string) (string, error) {
 		if pod == rotPrimary {
-			return "2\n" + rotPrimaryLSN + "\n", nil
+			return "2\n" + lateCutoff + "\n" + rotPrimaryLSN + "\n", nil
 		}
 		return "1\n", nil
 	}
@@ -66,14 +66,14 @@ func TestRotationChangesEveryPasswordBeforeEndingSessions(t *testing.T) {
 	h.readRoleOn()
 	h.kube.ExecAnswerInPod = func(pod string, _ []string) (string, error) {
 		if pod == rotPrimary {
-			return rotPrimaryLSN + "\n", nil
+			return lateCutoff + "\n" + rotPrimaryLSN + "\n", nil
 		}
 		return "", errors.New("the replica has not replayed the password change")
 	}
 
-	_, err := h.svc.RotateCredentials(context.Background(), rotProject)
-	if err == nil || !strings.Contains(err.Error(), "-postgres-2") || !strings.Contains(err.Error(), "-postgres-3") {
-		t.Fatalf("err = %v, want both replicas reported", err)
+	answer, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || !answer.OldSessionsOpen || answer.Password == "" {
+		t.Fatalf("answer = %+v, err = %v, want the new password with the old sessions flagged open", answer, err)
 	}
 	for path, role := range map[string]string{rotAuthCurrent: roleAuthAdmin, rotAppCurrent: roleApp, rotAdminCurrent: rotOwner} {
 		if h.vault.data[path]["password"] == testutil.FixturePassword(role) {
@@ -86,20 +86,21 @@ func TestRotationChangesEveryPasswordBeforeEndingSessions(t *testing.T) {
 }
 
 // A replica CNPG does not report healthy (pending, lagging, failed) is not
-// waited on: it is reported, and the healthy ones still end their sessions.
+// waited on: the reset succeeds and says it is catching up (bug 58), and the healthy ones still end their sessions.
 func TestRotationSkipsAndReportsAReplicaThatIsNotReady(t *testing.T) {
 	h := newRotationHarness(t)
 	h.clusterWithReplicas()
 	h.readRoleOn()
+	h.svc.store = &pendingEnds{InstanceStore: h.store}
 	cluster := h.kube.CRDs[rotNamespace+"/"+rotProject+postgresClusterSuffix]
 	_ = unstructured.SetNestedField(cluster.Object, map[string]any{
 		"healthy": []any{rotPrimary, rotProject + "-postgres-2"},
 		"failed":  []any{rotProject + "-postgres-3"},
 	}, "status", "instancesStatus")
 
-	_, err := h.svc.RotateCredentials(context.Background(), rotProject)
-	if err == nil || !strings.Contains(err.Error(), rotProject+"-postgres-3") {
-		t.Fatalf("err = %v, want the unready replica reported", err)
+	answer, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || answer.CopiesCatchingUp != 1 || answer.OldSessionsOpen {
+		t.Fatalf("answer = %+v, err = %v, want a success naming one copy still catching up", answer, err)
 	}
 	if h.vault.data[rotAdminCurrent]["password"] == testutil.FixturePassword(rotOwner) {
 		t.Error("the owner kept its old password")
@@ -117,7 +118,7 @@ func TestRotationSkipsAndReportsAReplicaThatIsNotReady(t *testing.T) {
 }
 
 // The password is already promoted when its sessions cannot all be ended;
-// the caller learns that, and a retry rotates again.
+// the caller still gets it, flagged, and a retry rotates again.
 func TestRotationReportsSessionsAReplicaCouldNotEnd(t *testing.T) {
 	h := newRotationHarness(t)
 	h.clusterWithReplicas()
@@ -125,16 +126,16 @@ func TestRotationReportsSessionsAReplicaCouldNotEnd(t *testing.T) {
 	h.kube.ExecAnswerInPod = func(pod string, _ []string) (string, error) {
 		switch pod {
 		case rotPrimary:
-			return rotPrimaryLSN + "\n", nil
+			return lateCutoff + "\n" + rotPrimaryLSN + "\n", nil
 		case rotProject + "-postgres-3":
 			return "", errors.New("the replica has not replayed the password change")
 		}
 		return "", nil
 	}
 
-	_, err := h.svc.RotateCredentials(context.Background(), rotProject)
-	if err == nil || !strings.Contains(err.Error(), "sessions") {
-		t.Fatalf("err = %v, want one about the old sessions", err)
+	answer, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || answer == nil || !answer.OldSessionsOpen || answer.Password == "" {
+		t.Fatalf("answer = %+v, err = %v, want the new password with the old sessions flagged open", answer, err)
 	}
 	if h.vault.data[rotAuthCurrent]["password"] == testutil.FixturePassword(roleAuthAdmin) {
 		t.Error("the proved password was not kept as current")
@@ -225,7 +226,7 @@ func TestRotationEndsRotatedRolesSessionsWhenALaterRoleFails(t *testing.T) {
 	h.kube.ExecAnswerInPod = func(pod string, _ []string) (string, error) {
 		switch pod {
 		case rotPrimary:
-			return rotPrimaryLSN + "\n", nil
+			return lateCutoff + "\n" + rotPrimaryLSN + "\n", nil
 		case rotProject + "-postgres-3":
 			return "", errors.New("the replica has not replayed the password change")
 		}

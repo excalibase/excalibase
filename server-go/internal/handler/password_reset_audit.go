@@ -14,6 +14,8 @@ const (
 	// auditDBReplicaCredentialStale is a rotation that left replicas holding the old read-only password.
 	auditDBReplicaCredentialStale = "database.replica_credential.stale"
 	auditDBReaderLoginCreated     = "database.read_login.create"
+	// auditDBOldSessionsOpen is a reset whose passwords changed but whose old sessions the primary or a ready copy could not end.
+	auditDBOldSessionsOpen = "database.password.old_sessions_open"
 	// maxPasswordBodyBytes bounds a reset body: a password and a little JSON.
 	maxPasswordBodyBytes = 4 << 10
 )
@@ -61,5 +63,29 @@ func (h *ProvisioningHandler) auditStaleReplicas(r *http.Request, projectID stri
 		ResourceID: projectID, ProjectID: projectID, Details: string(details), IPAddress: clientIP(r), Timestamp: &now}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
 		log.Printf("ERROR: audit %s on %s: %v", auditDBReplicaCredentialStale, safeLog(projectID), err)
+	}
+}
+
+// auditOldSessionsOpen records a reset that changed the passwords but could not end every old session, never a password.
+func (h *ProvisioningHandler) auditOldSessionsOpen(r *http.Request, projectID string) {
+	log.Printf("ERROR: reset of %s changed the passwords but left sessions opened with the old ones", safeLog(projectID))
+	if h.audit == nil {
+		return
+	}
+	now := time.Now()
+	entry := &domain.AuditEntry{UserID: actorID(r), Action: auditDBOldSessionsOpen, Resource: "database",
+		ResourceID: projectID, ProjectID: projectID, Details: "{}", IPAddress: clientIP(r), Timestamp: &now}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit %s on %s: %v", auditDBOldSessionsOpen, safeLog(projectID), err)
+	}
+}
+
+// auditRotationLeftovers records what a rotation that changed the passwords could not finish.
+func (h *ProvisioningHandler) auditRotationLeftovers(r *http.Request, projectID string, creds *domain.CredentialsResponse) {
+	if len(creds.StaleReplicas) > 0 || creds.ReplicasUnchecked {
+		h.auditStaleReplicas(r, projectID, creds.StaleReplicas, creds.ReplicasUnchecked)
+	}
+	if creds.OldSessionsOpen {
+		h.auditOldSessionsOpen(r, projectID)
 	}
 }

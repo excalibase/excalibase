@@ -12,7 +12,7 @@ vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: t
 const GENERATED = 'Gen3rated-Pass-9x2Kq';
 const CHOSEN = 'my chosen passphrase here';
 
-function mockApi(staleReplicas?: StaleReplica[], replicasUnchecked?: boolean) {
+function mockApi(staleReplicas?: StaleReplica[], replicasUnchecked?: boolean, extra: Record<string, unknown> = {}) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } } as never;
     if (url === '/provision/p-1/credentials') {
@@ -21,7 +21,7 @@ function mockApi(staleReplicas?: StaleReplica[], replicasUnchecked?: boolean) {
     return { data: [] } as never;
   });
   vi.mocked(api.post).mockImplementation(async (_url: string, body?: unknown) => ({
-    data: { projectId: 'p-1', password: (body as { password?: string } | undefined)?.password ?? GENERATED, staleReplicas, replicasUnchecked },
+    data: { projectId: 'p-1', password: (body as { password?: string } | undefined)?.password ?? GENERATED, staleReplicas, replicasUnchecked, ...extra },
   }) as never);
 }
 
@@ -125,5 +125,39 @@ describe('ResetPasswordButton', () => {
     const warning = screen.getByTestId('stale-replicas');
     expect(warning).toHaveTextContent(/could not be checked/i);
     expect(warning.querySelector('li')).toBeNull();
+  });
+
+  test('a copy still catching up: the reset shows its password and says the old connections close when it is ready', async () => {
+    mockApi(undefined, undefined, { copiesCatchingUp: 1 });
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    expect(await screen.findByTestId('otp-password')).toHaveTextContent(GENERATED);
+    expect(screen.getByTestId('old-sessions')).toHaveTextContent(/still catching up/i);
+    expect(screen.getByTestId('old-sessions')).toHaveTextContent(/closed as soon as it is ready/i);
+    await user.click(screen.getByRole('button', { name: /i've saved it/i }));
+    expect(screen.getByTestId('old-sessions')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /dismiss/i }));
+    expect(screen.queryByTestId('old-sessions')).not.toBeInTheDocument();
+  });
+
+  test('old sessions that could not be closed are said, with the new password still shown', async () => {
+    mockApi(undefined, undefined, { oldSessionsOpen: true });
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    expect(await screen.findByTestId('otp-password')).toHaveTextContent(GENERATED);
+    expect(screen.getByTestId('old-sessions')).toHaveTextContent(/could not all be closed/i);
+  });
+
+  test('a clean reset shows no notice', async () => {
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    await screen.findByTestId('otp-password');
+    expect(screen.queryByTestId('old-sessions')).not.toBeInTheDocument();
   });
 });
