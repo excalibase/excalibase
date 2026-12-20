@@ -129,6 +129,25 @@ func TestStore_SessionsCarryTheKeepaliveSettings(t *testing.T) {
 	}
 }
 
+// The pools opened to migrate (the turn lock and golang-migrate's own lock live
+// on them) must carry the settings too: a pod that dies mid-migration would
+// otherwise keep every other pod waiting for two hours.
+func TestOpenMigrationDB_SessionsCarryTheKeepaliveSettings(t *testing.T) {
+	store := testStore(t)
+	db, err := openPlatformDB(store.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var idle, interval, count string
+	if err := db.QueryRow(`SELECT current_setting('tcp_keepalives_idle'), current_setting('tcp_keepalives_interval'), current_setting('tcp_keepalives_count')`).Scan(&idle, &interval, &count); err != nil {
+		t.Fatal(err)
+	}
+	if idle != "10" || interval != "5" || count != "3" {
+		t.Errorf("keepalives idle/interval/count = %s/%s/%s, want 10/5/3", idle, interval, count)
+	}
+}
+
 // buildLeaderHolder compiles testdata/leaderholder for the container (static, linux).
 func buildLeaderHolder(t *testing.T) string {
 	t.Helper()
