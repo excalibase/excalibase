@@ -37,6 +37,8 @@ export function orgUsage(projects: readonly DatabaseInstance[], tier: TierConfig
   const { appsOn = true, ready = true } = options;
   const selfHosted = ready && options.selfHosted === true;
   const plan = ready ? tier : undefined;
+  // The server may enforce another count than the one saved on the plan; an older server names only the saved one.
+  const cap = plan?.maxProjectsInForce ?? plan?.maxProjects ?? 0;
   const live = projects.filter((p) => !GONE.has(p.status));
   const perProject = live.map((p) => ({
     projectId: p.projectId,
@@ -46,7 +48,7 @@ export function orgUsage(projects: readonly DatabaseInstance[], tier: TierConfig
   }));
   const sizes = perProject.map((p) => p.storageGiB).filter((v): v is number => v !== null);
   return {
-    projects: { used: live.length, limit: !selfHosted && plan && plan.maxProjects > 0 ? plan.maxProjects : null },
+    projects: { used: live.length, limit: !selfHosted && cap > 0 ? cap : null },
     databases: live.filter((p) => p.noDatabase !== true).length,
     storageGiB: sizes.length > 0 ? sizes.reduce((a, b) => a + b, 0) : null,
     storagePartial: live.some((p) => p.noDatabase !== true && parseGiB(p.storageSize) === null),
