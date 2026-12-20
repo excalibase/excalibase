@@ -13,7 +13,7 @@ import (
 // max_connections; a customer database's cost nothing there.
 var platformPools = map[string]int{
 	"internal/storage/postgres/store.go":                  5, // main, lifecycle locks, inner locks, readiness, and the migrator's (closed after boot)
-	"internal/storage/postgres/migrate_ahead.go":          2, // the migrate command's pools, closed when it ends
+	"internal/storage/postgres/migrate_ahead.go":          1, // the migrate command's pool, closed when it ends
 	"internal/storage/postgres/pg_session_keepalive.go":   1, // openPlatformDB itself
 	"internal/pgkeepalive/pgkeepalive.go":                 1, // pgkeepalive.OpenDB itself
 	"internal/storage/postgres/container_test_support.go": 1, // tests only
