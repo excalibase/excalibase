@@ -42,6 +42,8 @@ type SSHTunnelSwitches interface {
 type SSHTunnelSwitchHandler struct {
 	switches SSHTunnelSwitches
 	audit    auditWriter
+	// access says how to connect; nil leaves it out of the answers.
+	access *SSHAccessSource
 }
 
 func NewSSHTunnelSwitchHandler(switches SSHTunnelSwitches, audit auditWriter) *SSHTunnelSwitchHandler {
@@ -60,6 +62,8 @@ type sshTunnelSwitchResponse struct {
 	TunnelIgnoresAllowList bool    `json:"tunnelIgnoresAllowList"`
 	UpdatedAt              *string `json:"updatedAt,omitempty"`
 	CanChange              bool    `json:"canChange"`
+	// Access is how to connect, when wired.
+	Access *sshTunnelAccess `json:"access,omitempty"`
 }
 
 // sshTunnelSwitchRequest names both settings every time: a missing one is
@@ -79,7 +83,7 @@ func (h *SSHTunnelSwitchHandler) get(w http.ResponseWriter, r *http.Request) {
 		writeSSHTunnelSwitchError(w, projectID, err)
 		return
 	}
-	writeJSON(w, sshTunnelSwitchResponseFor(r, state))
+	writeJSON(w, h.response(r, state))
 }
 
 func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +120,7 @@ func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
 		writeSSHTunnelSwitchError(w, projectID, err)
 		return
 	}
-	writeJSON(w, sshTunnelSwitchResponseFor(r, saved))
+	writeJSON(w, h.response(r, saved))
 }
 
 // errSSHTunnelSwitchStaffOffOnly answers platform staff who are not an admin
@@ -175,6 +179,14 @@ func sshTunnelSwitchResponseFor(r *http.Request, state domain.SSHTunnelSwitchSta
 	if state.UpdatedAt != nil {
 		at := state.UpdatedAt.UTC().Format(time.RFC3339)
 		out.UpdatedAt = &at
+	}
+	return out
+}
+
+func (h *SSHTunnelSwitchHandler) response(r *http.Request, state domain.SSHTunnelSwitchState) sshTunnelSwitchResponse {
+	out := sshTunnelSwitchResponseFor(r, state)
+	if h.access != nil {
+		out.Access = h.access.describe(state.ProjectID)
 	}
 	return out
 }
