@@ -24,6 +24,11 @@ describe('orgUsage', () => {
     expect(usage.databases).toBe(1);
   });
 
+  test('the limit the server enforces wins over the number saved on the plan', () => {
+    expect(orgUsage([], tier({ maxProjects: 2, maxProjectsInForce: 1 }), new Map()).projects.limit).toBe(1);
+    expect(orgUsage([], tier({ maxProjects: 2, maxProjectsInForce: 0 }), new Map()).projects.limit).toBeNull();
+  });
+
   test('a limit of 0 means unlimited', () => {
     expect(orgUsage([proj('a')], tier({ maxProjects: 0 }), new Map()).projects.limit).toBeNull();
   });
