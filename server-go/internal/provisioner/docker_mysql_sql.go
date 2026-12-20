@@ -111,3 +111,6 @@ func (p *DockerMySQLProvisioner) ClientWork(ctx context.Context, namespace, _ st
 	}
 	return work, nil
 }
+
+// RequireCommit is always nil: a single host runs one copy, which commits alone.
+func (p *DockerMySQLProvisioner) RequireCommit(context.Context, string, string) error { return nil }

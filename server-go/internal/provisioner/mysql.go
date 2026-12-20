@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +46,10 @@ const (
 	defaultMySQLPoll         = 5 * time.Second
 )
 
+// defaultMySQLStatementTimeout is how long a user statement is waited for. A statement that waits for a copy's
+// confirmation cannot be taken back (KILL leaves it waiting), so this bounds our wait, not the server's.
+const defaultMySQLStatementTimeout = 30 * time.Second
+
 // mysqlDatabaseName is a plain identifier, so it is safe to quote into SQL.
 var mysqlDatabaseName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,63}$`)
 
@@ -66,6 +71,9 @@ type MySQLProvisioner struct {
 	// publicDomainSuffix is the suffix public endpoint names hang off; empty
 	// when the platform offers no public endpoints.
 	publicDomainSuffix string
+	// statementTimeout bounds how long a user statement is waited for, probeTimeout the question before it.
+	statementTimeout time.Duration
+	probeTimeout     time.Duration
 }
 
 func NewMySQLProvisioner(client k8s.KubeClient) *MySQLProvisioner {
@@ -73,6 +81,9 @@ func NewMySQLProvisioner(client k8s.KubeClient) *MySQLProvisioner {
 		client:      client,
 		readyPoller: NewPoller(defaultMySQLPoll, defaultMySQLReadyTimeout),
 		stopPoller:  NewPoller(defaultDeletionPoll, defaultDeletionTimeout),
+
+		statementTimeout: defaultMySQLStatementTimeout,
+		probeTimeout:     defaultMySQLProbeTimeout,
 	}
 }
 
@@ -81,6 +92,9 @@ func NewMySQLProvisioner(client k8s.KubeClient) *MySQLProvisioner {
 func (p *MySQLProvisioner) SetPollers(ready, stop Poller) {
 	p.readyPoller, p.stopPoller = ready, stop
 }
+
+// SetStatementTimeout overrides how long a user statement is waited for.
+func (p *MySQLProvisioner) SetStatementTimeout(limit time.Duration) { p.statementTimeout = limit }
 
 func (p *MySQLProvisioner) SupportedType() domain.DatabaseType { return domain.MySQL }
 
@@ -280,12 +294,19 @@ func (p *MySQLProvisioner) SetUserPasswords(ctx context.Context, namespace, proj
 // mysql echoes a failed statement, so the error is logged with the secrets
 // scrubbed and reported only as a failure.
 func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID, statements string, secrets ...string) error {
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
-	if err != nil {
-		return fmt.Errorf("read MySQL cluster: %w", err)
+	if err := p.RequireCommit(ctx, namespace, projectID); err != nil {
+		return err
 	}
-	cmd := []string{"mysql", "--defaults-extra-file=" + mysqlAdminCnf, "--batch"}
-	if _, err := p.client.ExecInPodStdin(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd, statements); err != nil {
+	cluster, err := p.readCluster(ctx, namespace, projectID)
+	if err != nil {
+		return err
+	}
+	// The client in the pod ends with the wait too, so a give-up leaves no mysql process behind.
+	limit := int(p.statementTimeout.Seconds()) + statementClientGraceSeconds
+	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag}
+	runCtx, cancel := context.WithTimeout(ctx, p.statementTimeout)
+	defer cancel()
+	if _, err := p.client.ExecInPodStdin(runCtx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd, statements); err != nil {
 		reported := err.Error()
 		for _, secret := range secrets {
 			if secret != "" {
@@ -293,6 +314,9 @@ func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID,
 			}
 		}
 		log.Printf("WARN: mysql on %s/%s: %s", namespace, k8s.MySQLPrimaryPod(cluster), reported)
+		if runCtx.Err() != nil {
+			return ErrStatementUnconfirmed
+		}
 		return errors.New("the statements were refused or could not be run on the primary")
 	}
 	return nil

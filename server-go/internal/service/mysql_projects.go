@@ -97,6 +97,8 @@ type mysqlServer interface {
 	ReloadTLS(ctx context.Context, namespace, projectID string) error
 	// GrantQueryStats lets the platform login read the statement digests (EXC-654).
 	GrantQueryStats(ctx context.Context, namespace, projectID string) error
+	// RequireCommit is nil when the primary can commit now, ErrCopiesNotReady while copies are being added.
+	RequireCommit(ctx context.Context, namespace, projectID string) error
 }
 
 var (

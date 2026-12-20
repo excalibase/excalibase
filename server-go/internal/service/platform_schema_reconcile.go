@@ -78,7 +78,8 @@ func (s *ProvisioningService) reconcileMySQLRuntimeInto(ctx context.Context, ins
 			report.Reconciled++
 		}
 	}
-	if err != nil {
+	// Copies being added is no failure: nothing was sent, and the next pass finds the project pending again.
+	if err != nil && !errors.Is(err, ErrCopiesNotReady) {
 		report.Failed = append(report.Failed, fmt.Errorf("project %s: %w", inst.ProjectID, err))
 	}
 }

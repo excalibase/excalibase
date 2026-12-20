@@ -651,7 +651,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 		httpError(w, safeError(err), http.StatusBadRequest)
 		return
 	}
-	if errors.Is(err, service.ErrResetUnfinished) {
+	if errors.Is(err, service.ErrResetUnfinished) || errors.Is(err, service.ErrCopiesNotReady) {
 		httpError(w, err.Error(), http.StatusConflict)
 		return
 	}
