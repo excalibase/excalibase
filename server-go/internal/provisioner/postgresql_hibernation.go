@@ -90,6 +90,7 @@ func (p *PostgreSQLProvisioner) flipHibernation(ctx context.Context, namespace, 
 		// Only a hibernated cluster's pods are created afresh on wake; a retried
 		// Resume on a running cluster must not change its spec and roll it.
 		cluster, _ = k8s.WithFastWakeProbes(cluster)
+		cluster, _ = k8s.WithLivenessKillGrace(cluster)
 	}
 	annotations[hibernationAnnotation] = value
 	cluster.SetAnnotations(annotations)

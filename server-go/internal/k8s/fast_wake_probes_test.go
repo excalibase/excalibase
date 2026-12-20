@@ -35,8 +35,13 @@ func assertFastWakeProbes(t *testing.T, cluster *unstructured.Unstructured) {
 	if threshold, _ := probeField(t, cluster, "readiness", "failureThreshold"); threshold != 5 {
 		t.Errorf("readiness failureThreshold = %d, want 5 (five missed 1 s probes)", threshold)
 	}
-	if _, found, _ := unstructured.NestedMap(cluster.Object, "spec", "probes", "liveness"); found {
-		t.Error("liveness probe must stay on the operator's defaults")
+	// Its period and threshold stay the operator's; only the grace period of a
+	// kill is set (liveness_kill_grace_test.go).
+	liveness, _, _ := unstructured.NestedMap(cluster.Object, "spec", "probes", "liveness")
+	for field := range liveness {
+		if field != "terminationGracePeriodSeconds" {
+			t.Errorf("liveness probe sets %s: it must stay on the operator's defaults", field)
+		}
 	}
 }
 

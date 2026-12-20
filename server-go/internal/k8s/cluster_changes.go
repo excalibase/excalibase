@@ -126,6 +126,7 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	// A plan change rolls the pods anyway, so a cluster made before the fast
 	// probes picks them up here at no extra restart.
 	applyFastWakeProbes(spec)
+	applyLivenessKillGrace(spec)
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
 	raiseConnections(params, ClusterConnectionLimit(cluster), tier)

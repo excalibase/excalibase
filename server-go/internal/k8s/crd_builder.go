@@ -450,6 +450,7 @@ func buildClusterSpec(opts PostgreSQLClusterOpts) map[string]interface{} {
 		spec["stopDelay"] = int64(documentDBStopDelaySeconds)
 		spec["smartShutdownTimeout"] = int64(documentDBSmartShutdownSeconds)
 	}
+	applyLivenessKillGrace(spec)
 
 	if initdb := buildInitDB(opts); len(initdb) > 0 {
 		spec["bootstrap"] = map[string]interface{}{"initdb": initdb}
@@ -705,7 +706,12 @@ const (
 
 // SetServerlessProbes gives a Cluster the one-second probes a serverless database is created with.
 func SetServerlessProbes(cluster *unstructured.Unstructured) error {
-	return unstructured.SetNestedField(cluster.Object, serverlessProbes(), "spec", probesField)
+	if err := unstructured.SetNestedField(cluster.Object, serverlessProbes(), "spec", probesField); err != nil {
+		return err
+	}
+	spec, _, _ := unstructured.NestedMap(cluster.Object, "spec")
+	applyLivenessKillGrace(spec)
+	return unstructured.SetNestedMap(cluster.Object, spec, "spec")
 }
 
 // HasOnePodClaims reports whether the Cluster's claim template makes its disks ReadWriteOncePod.
