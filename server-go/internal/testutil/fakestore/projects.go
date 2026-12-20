@@ -353,3 +353,13 @@ func (p *Projects) ContainerHoldsReplica(_ context.Context, containerID string) 
 }
 
 var _ storage.ContainerReplicaChecker = (*Projects)(nil)
+
+// ForgetDatabase drops a database from its container, as deleting the database row does in Postgres.
+func (p *Projects) ForgetDatabase(databaseID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.databases, databaseID)
+	delete(p.replicas, databaseID)
+	delete(p.stubs, databaseID)
+	delete(p.namespace, databaseID)
+}

@@ -761,6 +761,21 @@ provisioning does not lose it: the deletion sweep (leader replica, every
 15 minutes unless `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` says otherwise) finishes any `DELETING` row whose due time has passed, and tries a
 stopped one again on every tick.
 
+**Deleting a whole organisation** (`DELETE /api/admin/orgs/{orgId}?cascade=true`,
+reason required) suspends the owner, then removes every project of the org the
+way a project delete does: each database through its normal teardown, then the
+project container once it is empty (its service backups are kept for the
+retention period, never dropped with the row), then the owner's closure mail
+(sent once), and the org row last. The work runs on its own, not on the
+request: a caller that hangs up, or the edge's 50 s limit, stops nothing. Send
+`Prefer: respond-async` to be answered 202 at once and read the result from
+`GET /api/admin/projects` and the org list. A second delete of an org whose
+delete is running answers 202 and starts nothing. A delete cut short by a
+restart is finished by sending it again: the databases it had started are
+finished by the deletion sweep, the rest is done by the repeated call, and an
+org that an older version left with an empty project row is finished the same
+way.
+
 **Where a restore reads from:** the K8s restore adapter resolves endpoint,
 bucket, region and credentials through `ProvisioningService.BackupStorage()`
 — the exact source the backup write path uses (env `BACKUP_DEFAULT_*` /
