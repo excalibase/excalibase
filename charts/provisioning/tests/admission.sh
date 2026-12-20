@@ -44,6 +44,11 @@ namespace() { # namespace <name> [enforce]
     printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n' "$1"
   fi
 }
+# Each policy takes effect on its own, so this one is waited for too.
+for _ in $(seq 1 30); do
+  namespace admission-probe privileged | as_prov create --dry-run=server -f - >/dev/null 2>&1 || break
+  sleep 2
+done
 namespace admission-probe baseline | as_prov create --dry-run=server -f - >/dev/null 2>&1 || bad "a baseline namespace was refused"
 namespace admission-probe restricted | as_prov create --dry-run=server -f - >/dev/null 2>&1 || bad "a restricted namespace was refused"
 namespace admission-probe privileged | as_prov create --dry-run=server -f - >/dev/null 2>&1 && bad "a privileged namespace was admitted"
