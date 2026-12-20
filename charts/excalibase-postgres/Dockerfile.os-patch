@@ -1,0 +1,39 @@
+# Debian security patch layer for a published excalibase/postgresql image (EXC-1053).
+#
+# Why a layer and not a rebuild: the Dockerfile next to this one installs PostGIS,
+# pg_cron and friends from the PostgreSQL apt repository, which keeps only the newest
+# build of each. Rebuilding it today would ship PostGIS 3.7 and pgvector 1.0 under
+# tenants that run 3.6.4 and 0.8.6, and moving an extension version is a data decision
+# (ALTER EXTENSION ... UPDATE), not a security patch. This layer starts from the image
+# that is already pinned in postgres_catalog.yaml and moves only Debian packages from
+# the Debian security archive. Every package that came from the PostgreSQL apt
+# repository (version contains "pgdg") is put on hold first, so the server, the
+# extensions and their libraries cannot move; the build fails if any of them did, or
+# if the upgrade would remove a package.
+#
+# IMAGE is the digest-pinned image to patch, for example the `image:` of one major in
+# server-go/internal/config/postgres_catalog.yaml. The result is a new digest that the
+# catalogue then pins in its place.
+ARG IMAGE
+FROM ${IMAGE}
+
+USER root
+
+RUN set -eux; \
+    pgdg_before=$(dpkg-query -W -f '${Package} ${Version}\n' | grep 'pgdg' | sort); \
+    postgres_before=$(postgres --version); \
+    printf '%s\n' "$pgdg_before" | cut -d' ' -f1 | xargs apt-mark hold > /dev/null; \
+    apt-get update; \
+    if apt-get -s upgrade | grep -q '^Remv'; then \
+        echo "the security upgrade would remove a package; refusing" >&2; exit 1; \
+    fi; \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends; \
+    printf '%s\n' "$pgdg_before" | cut -d' ' -f1 | xargs apt-mark unhold > /dev/null; \
+    pgdg_after=$(dpkg-query -W -f '${Package} ${Version}\n' | grep 'pgdg' | sort); \
+    test "$pgdg_before" = "$pgdg_after"; \
+    test "$postgres_before" = "$(postgres --version)"; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+
+# CNPG refuses to start a cluster whose image runs as root.
+USER 26
