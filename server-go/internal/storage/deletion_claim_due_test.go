@@ -33,3 +33,16 @@ func TestApplyBeginDeletion_KeepsTheScheduledDate(t *testing.T) {
 		t.Fatalf("DeletionDueAt = %v, want the scheduled %v", inst.DeletionDueAt, due)
 	}
 }
+
+// An admin can delete a project that is still in its grace period. Its date is days away, and the sweep would leave a
+// teardown cut short by a restart half done until then.
+func TestApplyBeginDeletion_AClaimInsideTheGraceIsOwedNow(t *testing.T) {
+	due := time.Now().Add(5 * 24 * time.Hour).UTC()
+	inst := &domain.DatabaseInstance{ProjectID: "proj-due", Status: string(domain.StatusPendingDeletion), DeletionDueAt: &due}
+	if _, err := ApplyBeginDeletion(inst, nil); err != nil {
+		t.Fatal(err)
+	}
+	if inst.DeletionDueAt == nil || inst.DeletionDueAt.After(time.Now().Add(time.Second)) {
+		t.Fatalf("DeletionDueAt = %v, want now", inst.DeletionDueAt)
+	}
+}
