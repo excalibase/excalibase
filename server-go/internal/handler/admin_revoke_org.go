@@ -140,7 +140,7 @@ func (h *AdminHandler) cascadeOrg(ctx context.Context, run revokeRun) revokeOutc
 	left, err := h.provSvc.RemoveOrgContainers(ctx, orgID, idSet(failed))
 	if err != nil {
 		log.Printf("action=revoke_org org=%s status=failed err=%v", orgID, err)
-		return revokeOutcome{status: http.StatusInternalServerError, failure: "projects could not be listed; nothing was deleted"}
+		return revokeOutcome{status: http.StatusInternalServerError, failure: "the databases are gone but the project list could not be read; delete again to finish"}
 	}
 	failed = append(failed, left...)
 

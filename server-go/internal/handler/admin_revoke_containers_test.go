@@ -340,3 +340,29 @@ func TestRevokeOrg_KeepsTheServiceBackupsOfARemovedContainer(t *testing.T) {
 		t.Fatalf("retained choice %v (held: %v), want the backups kept", choice, ok)
 	}
 }
+
+// unlistedContainers fails the listing of an org's containers.
+type unlistedContainers struct{ storage.ProjectWriteStore }
+
+func (unlistedContainers) ProjectsOfOrg(context.Context, string) ([]domain.Project, error) {
+	return nil, errors.New("connection lost")
+}
+
+// The databases are gone by the time the containers are listed, so the answer must not say nothing was deleted.
+func TestAdmin_RevokeOrg_ContainerListFailureDoesNotClaimNothingWasDeleted(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "proj-a", OrgID: "org-9", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, Namespace: "ctr-a"}
+	rig := newContainerRig(t, inst)
+	rig.h.provSvc.SetContainerStore(unlistedContainers{rig.containers})
+
+	w := rig.revoke(false)
+
+	if w.Code != http.StatusInternalServerError || len(rig.store.insts) != 0 {
+		t.Fatalf("revoke: %d %s, databases left %d; want 500 with the database gone", w.Code, w.Body, len(rig.store.insts))
+	}
+	if body := w.Body.String(); strings.Contains(body, "nothing was deleted") || !strings.Contains(body, "delete again") {
+		t.Fatalf("answer %s must say to delete again and not that nothing was deleted", body)
+	}
+	if rig.orgs.adminOrgStore.deleted || len(rig.sus.closures) != 0 {
+		t.Fatal("the org row and the closure mail must wait")
+	}
+}
