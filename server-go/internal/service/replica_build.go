@@ -216,6 +216,8 @@ func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *
 	if err != nil {
 		return err
 	}
+	// A replica never runs fewer connections than its primary (Postgres refuses to replicate into fewer).
+	opts.Cluster.AtLeastConnections = connectionFloor(ctx, b.s.k8sClient, source.Namespace, source.Infra.PostgresCluster())
 	cluster, err := k8s.BuildReadReplicaCluster(opts)
 	if err != nil {
 		return err

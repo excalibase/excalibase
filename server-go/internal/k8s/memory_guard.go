@@ -16,7 +16,9 @@ import (
 // the whole database with it (bug 56). Measured on that plan with 5 sessions
 // running sorts and hash joins: 230 MiB of the 512 MiB went to them with the
 // defaults, 54 MiB with the three settings below, and the plan was killed at
-// 10 such sessions before and survived 60 after. In short:
+// 10 such sessions before. After, it was alive at 40 in every run but killed at 60
+// in 2 of 4 runs (part 1, max_connections 100), so the three settings alone do
+// not hold 60: see work_mem below. In short:
 //   - parallel workers: each worker of a query takes a work_mem of its own, and
 //     the half CPU of the plan makes them no faster;
 //   - jit: compiling a query keeps the compiler's memory for the session;
@@ -25,6 +27,7 @@ const (
 	parallelWorkersParameter = "max_parallel_workers_per_gather"
 	jitParameter             = "jit"
 	hashMemParameter         = "hash_mem_multiplier"
+	workMemParameter         = "work_mem"
 
 	// platformDefaultsAnnotation lists the settings of the tenant's own list that
 	// the platform wrote because the tenant had chosen none. They are not the
@@ -37,9 +40,15 @@ const (
 	resourceMemory = "memory"
 )
 
+// smallPlanWorkMem is the work_mem a small plan starts with, half of
+// Postgres's 4MB. With max_connections 60 neither was killed in 15 runs each,
+// but 4MB peaked at 391 of the 512 MiB and 2MB at 246, so this is the margin
+// (bug 56). One big hash aggregate takes about a quarter longer with it.
+const smallPlanWorkMem = "2MB"
+
 // MemoryGuardNames are every setting the guard may write, for a caller that
 // puts a running database back on its plan's settings.
-var MemoryGuardNames = []string{parallelWorkersParameter, jitParameter, hashMemParameter}
+var MemoryGuardNames = []string{parallelWorkersParameter, jitParameter, hashMemParameter, workMemParameter}
 
 // MemoryGuardSettings are the settings a plan runs with: none for a plan of
 // smallPlanMemory or more, which keeps Postgres's own. A plan whose memory
@@ -49,7 +58,7 @@ func MemoryGuardSettings(tier config.TierConfig) map[string]string {
 	if err != nil || memory.Cmp(resource.MustParse(smallPlanMemory)) >= 0 {
 		return nil
 	}
-	return map[string]string{parallelWorkersParameter: "0", jitParameter: "off", hashMemParameter: "1"}
+	return map[string]string{parallelWorkersParameter: "0", jitParameter: "off", hashMemParameter: "1", workMemParameter: smallPlanWorkMem}
 }
 
 // WithMemoryGuard is a copy of the cluster with the memory guard its plan

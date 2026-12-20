@@ -38,6 +38,8 @@ func TestTierConfig_ExportedWrapperPrefersStoreRow(t *testing.T) {
 	}
 	// The tier table has no archive column; Free's hourly upload comes from the built-in plan (EXC-784).
 	edited.ArchiveTimeout = "1h"
+	// Nor a connection column (bug 56): Free's 60 comes from the built-in plan.
+	edited.MaxConnections = 60
 	if got != edited {
 		t.Fatalf("expected the admin-edited row %+v, got %+v", edited, got)
 	}

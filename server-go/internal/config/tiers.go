@@ -16,7 +16,10 @@ type TierConfig struct {
 	MaxCopies int
 	// MaxReplicas is how many read replicas one database on the plan may have (EXC-956).
 	MaxReplicas int
-	StorageSize string
+	// MaxConnections is what the plan's database allows in max_connections;
+	// 0 names none, which is Postgres's own 100 (see ConnectionLimit).
+	MaxConnections int
+	StorageSize    string
 	// MaxStorageSize is the largest disk a project on the tier may grow to;
 	// StorageSize is the disk it starts with (EXC-492).
 	MaxStorageSize string
@@ -98,6 +101,21 @@ func siteLimits(maxSites, deploysPerHour, customDomains, previews int, server se
 // so error messages don't leak the raw struct field name.
 func (t TierConfig) CPUString() string { return t.CPU }
 
+// DefaultMaxConnections is Postgres's own max_connections, which every database
+// had until the smallest plan was given less (bug 56).
+const DefaultMaxConnections = 100
+
+// ConnectionLimit is the max_connections a new database on the plan is made with.
+func (t TierConfig) ConnectionLimit() int {
+	if t.MaxConnections > 0 {
+		return t.MaxConnections
+	}
+	return DefaultMaxConnections
+}
+
+// freePlanMemory is the smallest plan's memory.
+const freePlanMemory = "512Mi"
+
 // MemoryString returns Memory as configured (e.g. "512Mi", "4Gi").
 func (t TierConfig) MemoryString() string { return t.Memory }
 
@@ -112,17 +130,20 @@ const freeArchiveTimeout = "1h"
 // Counts are odd on purpose: engines that elect by quorum need it.
 var tiers = map[domain.TierType]TierConfig{
 	domain.Free: {
-		MaxProjects:        1,
-		Instances:          1,
-		MaxCopies:          1,
-		MaxReplicas:        0,
-		StorageSize:        "5Gi",
-		MaxStorageSize:     "5Gi",
-		MaxAppDiskSize:     "1Gi",
-		MaxApps:            2,
-		MaxAppPreviews:     1,
-		Memory:             "512Mi",
-		CPU:                "0.5",
+		MaxProjects:    1,
+		Instances:      1,
+		MaxCopies:      1,
+		MaxReplicas:    0,
+		StorageSize:    "5Gi",
+		MaxStorageSize: "5Gi",
+		MaxAppDiskSize: "1Gi",
+		MaxApps:        2,
+		MaxAppPreviews: 1,
+		Memory:         freePlanMemory,
+		CPU:            "0.5",
+		// 512Mi cannot hold 100 busy sessions (bug 56): Supabase allows 60 at
+		// this size, the Neon and Amazon formula gives about 56.
+		MaxConnections:     60,
 		BackupEnabled:      true,
 		StatementTimeout:   "15s",
 		ArchiveTimeout:     freeArchiveTimeout,

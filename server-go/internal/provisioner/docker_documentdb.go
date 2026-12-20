@@ -191,6 +191,9 @@ func (p *DockerPostgreSQLProvisioner) provisionDocumentDB(ctx context.Context, r
 	if err := p.startDatabase(ctx, containerID, dbName, documentDBReadyTimeout); err != nil {
 		return nil, err
 	}
+	if err := p.setCreationSettings(ctx, containerID, dbName, tier, documentDBReadyTimeout); err != nil {
+		return nil, err
+	}
 	cb(domain.StageCredentialGeneration)
 	if err := p.enableArchive(ctx, req, containerID, dbName, DocumentDBImageOwner, documentDBReadyTimeout, tier); err != nil {
 		return nil, err

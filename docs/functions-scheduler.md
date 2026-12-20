@@ -171,9 +171,11 @@ Each project pool is capped at `EXCALIBASE_PROJECT_DB_MAX_CONNS` (default 2,
 one idle) with a 5-minute idle timeout and a 30-minute lifetime, and at most
 `EXCALIBASE_PROJECT_DB_MAX_POOLS` (default 64) pools are cached per replica,
 the least recently used being closed first. Worst case per replica:
-64 × 2 = **128 connections and file descriptors**. Per tenant database, the
-control plane takes at most 2 connections per replica — 6 across three
-replicas, against a default `max_connections` of 100. A project that stops
+64 × 2 = **128 connections and file descriptors**. Per tenant database the control plane's pools
+(functions, scheduler, Studio's SQL editor and the owner login, in two caches) may
+hold up to 8 connections per replica, 24 across three replicas, against the
+database's own `max_connections` (60 on a smallest-plan database made after bug 56,
+100 otherwise). A project that stops
 being reachable has its pool closed immediately — a teardown claim, and any
 pause, resume or restore transition that writes a status whose database is
 not running — and

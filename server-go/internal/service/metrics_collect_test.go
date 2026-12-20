@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,5 +190,31 @@ func TestGetCurrentMetricsLastBackupNoneWhenNoCompleted(t *testing.T) {
 	}
 	if m.LastBackupTime != nil {
 		t.Fatalf("expected nil, got %v", m.LastBackupTime)
+	}
+}
+
+// Bug 56: the limit shown is the database's own. A database made on the
+// smallest plan allows 60, an older one 100, so the number is never a constant:
+// an exporter that does not report it leaves it unknown, not 100.
+func TestGetCurrentMetrics_ShowsTheDatabasesOwnConnectionLimit(t *testing.T) {
+	svc, mock := setupMetricsCollectTest(t)
+	key := "org-m-db/" + domain.NewInfraNames("m-db").PostgresPrimaryPod()
+	mock.ExecOutput[key] = strings.ReplaceAll(mock.ExecOutput[key], `name="max_connections"} 100`, `name="max_connections"} 60`)
+	m, err := svc.GetCurrentMetrics(context.Background(), "m-db")
+	if err != nil || m.MaxConnections == nil || *m.MaxConnections != 60 {
+		t.Fatalf("limit = %v err %v, want the database's 60", m.MaxConnections, err)
+	}
+}
+
+func TestGetCurrentMetrics_AnUnreportedConnectionLimitIsUnknownNotAHundred(t *testing.T) {
+	svc, mock := setupMetricsCollectTest(t)
+	key := "org-m-db/" + domain.NewInfraNames("m-db").PostgresPrimaryPod()
+	mock.ExecOutput[key] = strings.ReplaceAll(mock.ExecOutput[key], `cnpg_pg_settings_setting{name="max_connections"} 100`, "")
+	m, err := svc.GetCurrentMetrics(context.Background(), "m-db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.MaxConnections != nil {
+		t.Errorf("limit = %d, want unknown", *m.MaxConnections)
 	}
 }

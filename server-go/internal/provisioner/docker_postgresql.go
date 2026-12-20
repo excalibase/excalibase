@@ -191,6 +191,9 @@ func (p *DockerPostgreSQLProvisioner) Provision(ctx context.Context, req domain.
 	if err := p.startDatabase(ctx, containerID, dbName, postgresReadyTimeout); err != nil {
 		return nil, err
 	}
+	if err := p.setCreationSettings(ctx, containerID, dbName, tier, postgresReadyTimeout); err != nil {
+		return nil, err
+	}
 	if p.queryStats {
 		if err := p.EnableQueryStats(ctx, containerID); err != nil {
 			return nil, err

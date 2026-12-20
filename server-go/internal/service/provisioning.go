@@ -273,16 +273,6 @@ func (s *ProvisioningService) tierConfig(ctx context.Context, tier domain.TierTy
 	return withArchiveTimeoutGuard(tier, tc), nil
 }
 
-// withArchiveTimeoutGuard gives the tier its built-in upload interval, which
-// the tier_configs table has no column for (EXC-784).
-func withArchiveTimeoutGuard(tier domain.TierType, tc config.TierConfig) config.TierConfig {
-	tc.ArchiveTimeout = ""
-	if builtin, err := config.GetTierConfig(tier); err == nil {
-		tc.ArchiveTimeout = builtin.ArchiveTimeout
-	}
-	return tc
-}
-
 func (s *ProvisioningService) storedTierConfig(ctx context.Context, tier domain.TierType) (config.TierConfig, error) {
 	if s.tierStore == nil {
 		return config.GetTierConfig(tier)

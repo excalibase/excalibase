@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -35,7 +36,7 @@ func archiveDirIn(t *testing.T, stream []byte) *tar.Header {
 // have; the provisioner creates it for the server's user before archiving.
 func TestDockerPostgresBackedUpProjectArchivesIntoADirectoryItsServerOwns(t *testing.T) {
 	docker := newMockDocker()
-	if _, err := NewDockerPostgreSQLProvisioner(docker).Provision(context.Background(), archivedRequest("shop"), testTier, func(domain.ProvisioningStage) {}); err != nil {
+	if _, err := NewDockerPostgreSQLProvisioner(docker).Provision(context.Background(), archivedRequest("shop"), config.TierConfig{Memory: "4Gi", CPU: "2"}, func(domain.ProvisioningStage) {}); err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
 	dir := archiveDirIn(t, docker.copied["/"])
@@ -58,7 +59,7 @@ func TestDockerPostgresBackedUpProjectArchivesIntoADirectoryItsServerOwns(t *tes
 func TestDockerPostgresRefusesAProjectWhoseArchiveCannotBeConfigured(t *testing.T) {
 	docker := newMockDocker()
 	docker.execCode = 1
-	_, err := NewDockerPostgreSQLProvisioner(docker).Provision(context.Background(), archivedRequest("shop"), testTier, func(domain.ProvisioningStage) {})
+	_, err := NewDockerPostgreSQLProvisioner(docker).Provision(context.Background(), archivedRequest("shop"), config.TierConfig{Memory: "4Gi", CPU: "2"}, func(domain.ProvisioningStage) {})
 	if err == nil || !strings.Contains(err.Error(), "WAL archiving") {
 		t.Fatalf("err = %v", err)
 	}
