@@ -196,7 +196,7 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
           info.downtime,
           'A backup is taken first. The upgrade cannot be undone in place.',
         ].filter(Boolean).join(' ')}
-        confirmText={confirmName}
+        confirmText={project.projectId}
         confirmLabel="Upgrade"
         destructive
         loading={start.isPending}

@@ -51,3 +51,24 @@ func TestServeConfig_SaysWhetherFunctionsAreOffered(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1035: Studio learns whether file storage is mounted, so it does not ask a route that answers 404.
+func TestServeConfig_SaysWhetherFileStorageIsOffered(t *testing.T) {
+	complete := config.FileStorageConfig{AccessKeyID: "id", SecretAccessKey: "key", Endpoint: "http://s3:9000", Bucket: "files"}
+	for name, tc := range map[string]struct {
+		files config.FileStorageConfig
+		want  bool
+	}{"configured": {complete, true}, "not configured": {config.FileStorageConfig{}, false}} {
+		w := httptest.NewRecorder()
+		serveConfig(config.AppConfig{FileStorage: tc.files}, features.NewStatic())(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		var body struct {
+			Storage *bool `json:"storage"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Storage == nil || *body.Storage != tc.want {
+			t.Errorf("%s: storage = %v, want %v", name, body.Storage, tc.want)
+		}
+	}
+}

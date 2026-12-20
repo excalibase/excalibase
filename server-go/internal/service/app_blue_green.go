@@ -589,6 +589,9 @@ func (s *AppDeployService) RetireExpiredStandbys(ctx context.Context, now time.T
 			continue
 		}
 		seen[inst.Namespace] = true
+		if k8s.DeletedProjectNamespaceGone(ctx, s.namespaces, inst) {
+			continue // its namespace is confirmed gone and nothing there can answer
+		}
 		if _, err := slots.StampUnmarkedStandbys(ctx, inst.Namespace, now, s.standbyWindow(0)); err != nil {
 			log.Printf("standby sweep: stamp %s: %v", inst.Namespace, err)
 		}

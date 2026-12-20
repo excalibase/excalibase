@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, Database } from 'lucide-react';
 import { cn } from '../../../utils/cn';
@@ -8,7 +9,7 @@ import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { projectPath } from '../ProjectSwitcher';
 import { usePopup } from './TopBar';
 import { ContainerBackLink, containerPath } from '../../containers/ContainerNav';
-import { useProjectContainers } from '../../../api/projectContainers';
+import { containerOfDatabase, useProjectContainers } from '../../../api/projectContainers';
 import { useKnownSiblings } from '../../../api/projectDatabases';
 
 // Org / Project ▾: the project list holds only projects of the person's own orgs.
@@ -18,6 +19,7 @@ export function ProjectCrumb() {
   const { data: projects } = useMyProjects();
   const { containers } = useProjectContainers();
   const siblings = useKnownSiblings(projectId);
+  const container = containerOfDatabase(containers, projectId);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { open, setOpen, ref } = usePopup();
@@ -26,17 +28,18 @@ export function ProjectCrumb() {
   // A project that holds several databases names the one open beside its id, so none is mistaken for a sibling.
   const name = siblings && siblings.others.length > 0 ? `${projectName} (database ${siblings.self.name})` : projectName;
   return (
-    <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-text-tertiary">
-      <GuardedLink to="/instances" className="hover:text-text-primary">{org?.name ?? 'Organization'}</GuardedLink>
-      <span aria-hidden="true">/</span>
+    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm text-text-tertiary">
+      {/* On a phone a third crumb does not fit: the container's link already leads up. */}
+      <GuardedLink to="/instances" className={cn('hover:text-text-primary max-md:max-w-[35%] max-md:truncate', container && 'max-md:hidden')}>{org?.name ?? 'Organization'}</GuardedLink>
+      <span aria-hidden="true" className={cn(container && 'max-md:hidden')}>/</span>
       <ContainerBackLink databaseId={projectId} separated />
-      <div ref={ref} className="relative">
+      <div ref={ref} className="relative min-w-0">
         <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={`Project: ${name}`} onClick={() => setOpen(!open)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border-primary bg-bg-secondary px-3 min-h-9 text-text-primary">
-          <Database className="w-4 h-4 text-purple-400" aria-hidden="true" /> {name} <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border-primary bg-bg-secondary px-3 min-h-9 text-text-primary">
+          <Database className="w-4 h-4 flex-shrink-0 text-purple-400" aria-hidden="true" /> <span className="max-md:truncate">{name}</span> <ChevronDown className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
         </button>
         {open && (
-          <ul role="listbox" aria-label="Projects" className="absolute left-0 top-full z-30 mt-1 w-64 max-h-72 overflow-y-auto rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg">
+          <ul role="listbox" aria-label="Projects" className="absolute left-0 top-full z-30 mt-1 w-64 max-h-72 overflow-y-auto rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg max-md:fixed max-md:left-3 max-md:top-14">
             {projects.map((p) => (
               <li key={p.projectId} role="option" aria-selected={p.projectId === projectId} tabIndex={0}
                 onClick={() => { setOpen(false); if (mayLeave()) navigate(projectPath(pathname, projectId, p.projectId)); }}
@@ -79,18 +82,22 @@ function tabPath(projectId: string, to: string): string {
   return to ? `/project/${projectId}/${to}` : `/project/${projectId}`;
 }
 
-export function ProjectTabs() {
+// On a phone the menu button leads the same row, so the header stays two rows high.
+export function ProjectTabs({ leading }: { readonly leading?: ReactNode }) {
   const projectId = useRouteProjectId();
   const { pathname } = useLocation();
   const active = activeTab(pathname, projectId);
   return (
-    <nav aria-label="Project" className="flex flex-wrap gap-1 border-b border-border-primary bg-surface-card px-4">
-      {TABS.map((tab) => (
-        <GuardedLink key={tab.label} to={tabPath(projectId, tab.to)} aria-current={active === tab.to ? 'page' : undefined}
-          className={cn('border-b-2 px-3 py-3 text-sm', active === tab.to ? 'border-purple-500 text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary')}>
-          {tab.label}
-        </GuardedLink>
-      ))}
-    </nav>
+    <div className="flex flex-shrink-0 items-center border-b border-border-primary bg-surface-card max-md:pl-1">
+      {leading}
+      <nav aria-label="Project" className="flex min-w-0 flex-1 flex-wrap gap-1 px-4 max-md:flex-nowrap max-md:gap-0 max-md:overflow-x-auto max-md:px-0">
+        {TABS.map((tab) => (
+          <GuardedLink key={tab.label} to={tabPath(projectId, tab.to)} aria-current={active === tab.to ? 'page' : undefined}
+            className={cn('whitespace-nowrap border-b-2 px-3 py-3 text-sm max-md:px-2', active === tab.to ? 'border-purple-500 text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary')}>
+            {tab.label}
+          </GuardedLink>
+        ))}
+      </nav>
+    </div>
   );
 }

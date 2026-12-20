@@ -43,6 +43,7 @@ func wireHeldBackupWriter(sqlStore storage.PlatformStore, provSvc *service.Provi
 	}
 	if k8sClient != nil {
 		writer.SetDumpStreamer(domain.ModeK8s, service.NewPodDumpStreamer(k8sClient))
+		writer.SetNamespaceProber(k8sClient)
 	}
 	if raw, ok := dockerClient.(interface{ RawClient() *client.Client }); ok && raw.RawClient() != nil {
 		writer.SetDumpStreamer(domain.ModeDocker, service.NewContainerDumpStreamer(service.NewDockerStreamer(raw.RawClient())))
@@ -78,6 +79,9 @@ func wireHeldAppDisks(sqlStore storage.PlatformStore, provSvc *service.Provision
 	writer := service.NewHeldAppDiskWriter(records, records, apps, provSvc, heldUploaderFactory(), flags)
 	if pods, ok := sources.kube.(service.AppDiskPods); ok {
 		writer.SetStreamer(domain.ModeK8s, service.NewPodAppDiskStreamer(pods, sources.opts))
+	}
+	if sources.kube != nil {
+		writer.SetNamespaceProber(sources.kube)
 	}
 	if sources.runtime != nil {
 		writer.SetStreamer(domain.ModeDocker, sources.runtime)

@@ -107,7 +107,7 @@ function RestoreSections({ project, backupId, onUseLatest }: { readonly project:
           </p>
         )}
         <RestoreForm key={backupId ?? 'latest'} projectId={project.projectId} engine={engine} restoreWindow={restoreWindow}
-          latestBackup={data?.latestBackup} initialMode="in_place" confirmName={project.projectName?.trim() || project.projectId} backupId={backupId ?? undefined} />
+          latestBackup={data?.latestBackup} initialMode="in_place" confirmName={project.projectId} backupId={backupId ?? undefined} />
       </Section>
       <Section id="db-copy" title="Copy into a new project">
         <CopyDatabaseForm projectId={project.projectId} engine={engine} restoreWindow={restoreWindow} latestBackup={data?.latestBackup ?? undefined} />

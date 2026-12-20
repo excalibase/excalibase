@@ -29,6 +29,11 @@ describe('project pages in the palette follow the navigation', () => {
     expect(pages).toContain('Monitoring: Metrics');
   });
 
+  test('no Storage where the server says the install has none', () => {
+    expect(labels(projectPages('p1', { ...BASE, storage: false }, false, {}))).not.toContain('Storage');
+    expect(labels(projectPages('p1', BASE, false, {}))).toContain('Storage');
+  });
+
   test('links point under the project', () => {
     expect(projectPages('p1', BASE, false, {}).find((p) => p.label === 'Settings')?.to).toBe('/project/p1/settings');
   });

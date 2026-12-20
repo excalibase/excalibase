@@ -20,10 +20,14 @@ export interface DeployRowView {
 
 const MOVING = new Set<Deploy['status']>(['pending', 'rolling', 'canary']);
 
-function who(deploy: Deploy): string {
+// The name of an account the viewer may see, by its id.
+export type NameOf = (userId: string) => string | undefined;
+
+function who(deploy: Deploy, nameOf: NameOf): string {
   if (deploy.source === 'image-watcher') return 'Image watcher';
   if (deploy.source === 'git-build') return 'Git build';
-  return deploy.source === 'api' ? `${deploy.createdBy} (CI)` : deploy.createdBy;
+  const name = nameOf(deploy.createdBy) ?? 'Another account';
+  return deploy.source === 'api' ? `${name} (CI)` : name;
 }
 
 function describe(deploy: Deploy, serving: boolean, liveBefore: boolean): { status: string; tone: Tone; note: string } {
@@ -46,7 +50,7 @@ function actionFor(deploy: Deploy, serving: boolean, allowed: boolean): DeployAc
 
 // The history, newest first, as the Deploys table shows it. The live version is
 // the newest deploy that succeeded; a failed one never replaces it.
-export function deployRows(deploys: readonly Deploy[]): DeployRowView[] {
+export function deployRows(deploys: readonly Deploy[], nameOf: NameOf = () => undefined): DeployRowView[] {
   const list = [...deploys];
   const servingId = list.find((d) => d.status === 'succeeded')?.id;
   const windowed = onPlatformRegistry(list);
@@ -55,7 +59,7 @@ export function deployRows(deploys: readonly Deploy[]): DeployRowView[] {
     const liveBefore = servingId !== undefined && list.findIndex((d) => d.id === servingId) > index;
     const allowed = canRollBack(index, serving, windowed(deploy));
     return {
-      id: deploy.id, revision: deploy.revision, image: deploy.image, who: who(deploy), createdAt: deploy.createdAt,
+      id: deploy.id, revision: deploy.revision, image: deploy.image, who: who(deploy, nameOf), createdAt: deploy.createdAt,
       ...describe(deploy, serving, liveBefore), action: actionFor(deploy, serving, allowed),
     };
   });

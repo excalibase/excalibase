@@ -81,6 +81,8 @@ export interface NavCapabilities {
   postgres?: boolean;
   // False when the install runs no function runtime (EXC-965); unset keeps the page.
   functions?: boolean;
+  // False when the install has no file storage; unset keeps the page.
+  storage?: boolean;
 }
 
 // Why a database page is not offered on a MySQL project (ADR 0041 decision 9).
@@ -133,7 +135,7 @@ export const PROJECT_NAV: NavSection[] = [
   // Temporarily hidden — pending integration with excalibase-rest/watcher/serverless
   // { key: 'api', label: 'API', icon: Globe, to: 'api' },
   // { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime' },
-  { key: 'storage', label: 'Storage', icon: FolderOpen, to: 'storage' },
+  { key: 'storage', label: 'Storage', icon: FolderOpen, to: 'storage', unlessOff: 'storage' },
   { key: 'api-keys', label: 'API Keys', icon: KeyRound, to: 'api-keys', postgresOnly: true },
   { key: 'ai-tools', label: 'AI Tools', icon: Bot, to: 'ai-tools' },
   {

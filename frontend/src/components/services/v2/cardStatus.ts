@@ -58,7 +58,8 @@ export const bucketCardDetail = (bucket: { public: boolean }): string =>
 export function functionsCardStatus(runtime: RuntimeStatus | undefined): CardStatus | undefined {
   if (!runtime) return undefined;
   if (runtime.healthy) return { label: 'Running', tone: 'success' };
-  if (runtime.status === 'restarting') return { label: 'Restarting', tone: 'progress' };
+  // A first start and a restart look the same from here, so the word is true of both.
+  if (runtime.status === 'starting' || runtime.status === 'restarting') return { label: 'Starting', tone: 'progress' };
   return { label: `Runtime ${runtime.status}`, tone: 'error' };
 }
 

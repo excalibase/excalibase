@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // Deprovision tears the project's Kubernetes resources down and returns only
@@ -24,8 +25,8 @@ func (p *PostgreSQLProvisioner) Deprovision(ctx context.Context, namespace, proj
 	}
 	// A namespace already absent holds nothing to tear down, and calls into it
 	// are forbidden because the RoleBinding went with it.
-	present, lookupErr := p.client.NamespaceExists(ctx, namespace)
-	if err := p.teardown(ctx, namespace, projectID); err != nil && (lookupErr != nil || present) {
+	gone := k8s.NamespaceGone(ctx, p.client, namespace)
+	if err := p.teardown(ctx, namespace, projectID); err != nil && !gone {
 		return err
 	}
 	return nil

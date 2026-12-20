@@ -12,8 +12,8 @@ import (
 // store's are what pgstore.ConnectionsPerReplica and OPERATOR.md count against
 // max_connections; a customer database's cost nothing there.
 var platformPools = map[string]int{
-	"internal/storage/postgres/store.go":                  5, // main, lifecycle locks, inner locks, readiness; and the migrator's, closed after boot
-	"internal/storage/postgres/migrate_ahead.go":          1, // the migrate command
+	"internal/storage/postgres/store.go":                  4, // main, lifecycle locks, inner locks, readiness
+	"internal/storage/postgres/pg_session_keepalive.go":   1, // openPlatformDB: the migrate command's pool and the migrator's, closed after boot
 	"internal/storage/postgres/container_test_support.go": 1, // tests only
 	"internal/sshtunnel/listen.go":                        1, // the SSH tunnel push listener, only while sshbastion is on; cmd/server's listenerConnections adds it to the budget
 	"internal/projectdb/mysql.go":                         1, // customer database
@@ -22,7 +22,7 @@ var platformPools = map[string]int{
 	"internal/service/database_probe.go":                  1, // customer database
 }
 
-var poolOpeners = []string{"sql.Open", "sql.OpenDB", "pq.NewListener", "pgx.Connect", "pgxpool.New", "pgxpool.NewWithConfig"}
+var poolOpeners = []string{"sql.Open", "sql.OpenDB", "pq.NewListener", "pq.NewDialListener", "pgx.Connect", "pgxpool.New", "pgxpool.NewWithConfig"}
 
 // storePoolLimits are the limits ConnectionsPerReplica adds up.
 var storePoolLimits = []string{"db: maxOpen", "innerLockDB: InnerLockConns(maxOpen)", "lockDB: LifecycleLockConns(maxOpen)", "probeDB: 1"}

@@ -195,7 +195,7 @@ test.describe('database panel: Backups, Metrics, Logs', () => {
     await panel.getByRole('button', { name: 'Restore b1' }).click();
     await expect(panel.getByText(/Restoring from backup b1/)).toBeVisible();
     await expect(panel.getByRole('button', { name: "Replace this project's data" })).toBeDisabled();
-    await panel.getByLabel(/Type Shop to confirm/).fill('Shop');
+    await panel.getByLabel(/Type p1 to confirm/).fill('p1');
     await expect(panel.getByRole('button', { name: "Replace this project's data" })).toBeEnabled();
     await page.screenshot({ path: test.info().outputPath('backups.png') });
     expect(world.problems).toEqual([]);

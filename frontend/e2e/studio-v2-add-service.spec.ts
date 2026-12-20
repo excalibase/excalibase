@@ -40,6 +40,7 @@ async function mockWorld(page: Page, world: World) {
     return route.fulfill(json({}));
   });
   await at('**/api/orgs', () => [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
+  await at('**/api/orgs/org-1/members', () => []);
   await mockOrgAccess(page);
   await at('**/api/projects', () => []);
   await at('**/api/provision', () => [PROJECT]);

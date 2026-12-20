@@ -138,3 +138,32 @@ describe('OrgsPage — create', () => {
     expect(await screen.findByText(/each account can own one free organization/)).toBeInTheDocument();
   });
 });
+
+describe('OrgsPage — after accepting an invite', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    serveConfig('cloud');
+    vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-9', name: 'Guest desk', slug: 'g', tier: 'FREE', role: 'developer' }] as never);
+  });
+  const arrive = (state: unknown) => render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[{ pathname: '/orgs', state }]}><OrgsPage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  test('says which organization was joined', async () => {
+    arrive({ joinedOrgId: 'org-9' });
+    expect(await screen.findByText('You joined Guest desk as developer.')).toBeInTheDocument();
+  });
+
+  test('a provider sign-in, which names no organization, still says the invite was accepted', async () => {
+    arrive({ joinedOrgId: '' });
+    expect(await screen.findByTestId('joined-org')).toHaveTextContent('Your invite was accepted.');
+  });
+
+  test('says nothing on an ordinary visit', async () => {
+    arrive(undefined);
+    expect(await screen.findByText('Guest desk')).toBeInTheDocument();
+    expect(screen.queryByTestId('joined-org')).not.toBeInTheDocument();
+  });
+});

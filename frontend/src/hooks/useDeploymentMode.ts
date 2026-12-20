@@ -51,6 +51,8 @@ interface ConfigResponse {
   serverless?: boolean;
   // False when this install runs no function runtime (a single host without one, EXC-965).
   functions?: boolean;
+  // False when this install has no file storage: its routes are not mounted.
+  storage?: boolean;
   // The longest standby an app may ask for after a blue-green switch, in minutes (EXC-918).
   standbyMaxMinutes?: number;
 }
@@ -78,6 +80,12 @@ export function useStandbyMaxMinutes(): number {
 export function useFunctionsOffered(): { offered: boolean; isLoading: boolean } {
   const { data, isLoading } = useStudioConfig();
   return { offered: data?.functions !== false, isLoading };
+}
+
+// File storage is offered until the server says it has none, so an older server keeps its page.
+export function useStorageOffered(): { offered: boolean; isLoading: boolean } {
+  const { data, isLoading } = useStudioConfig();
+  return { offered: data?.storage !== false, isLoading };
 }
 
 // Whether this is a single-host install, from the server's own mode.

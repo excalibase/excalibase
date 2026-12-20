@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { listMyOrgs } from '../api/orgs';
 import { ErrorState } from '../components/ui/v2/ErrorState';
 import { PageHeader } from '../components/ui/v2/PageParts';
@@ -33,10 +33,22 @@ function OrgsBody({ onCreate, canCreate }: { readonly onCreate: () => void; read
   return <OrgList orgs={orgs.data} />;
 }
 
+// Said once on arrival from an invite: which organization was joined, when the answer named it.
+function JoinedNotice({ orgId }: { readonly orgId: string }) {
+  const orgs = useQuery({ queryKey: ['orgs', 'mine'], queryFn: listMyOrgs });
+  const org = orgs.data?.find((o) => o.id === orgId);
+  return (
+    <output data-testid="joined-org" className="block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-primary">
+      {org ? `You joined ${org.name}${org.role ? ` as ${org.role}` : ''}.` : 'Your invite was accepted.'}
+    </output>
+  );
+}
+
 export function OrgsPage() {
   useDocumentTitle('Organizations');
   // ?new=1 (linked from the create-project form) opens the create form.
   const [searchParams] = useSearchParams();
+  const joinedOrgId = (useLocation().state as { joinedOrgId?: string } | null)?.joinedOrgId;
   const wantsCreate = searchParams.get('new') === '1';
   const [showCreate, setShowCreate] = useState(wantsCreate);
   const [linked, setLinked] = useState(wantsCreate);
@@ -55,6 +67,7 @@ export function OrgsPage() {
         description="Manage your organizations and projects"
         actions={canCreate ? <button type="button" className="pri" onClick={() => setShowCreate(true)}>New Organization</button> : undefined}
       />
+      {joinedOrgId !== undefined && <JoinedNotice orgId={joinedOrgId} />}
       {!canCreate && (
         <p data-testid="orgs-single-org" className="text-sm text-text-secondary">
           This install has one organization. To join it, ask its admin for an invite.

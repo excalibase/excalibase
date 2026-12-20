@@ -14,7 +14,7 @@ const FUNCTIONS_UNAVAILABLE = 'functions are not available on this install';
 
 function runtimeTone(status: string | undefined, healthy: boolean | undefined): BadgeTone {
   if (healthy) return 'ok';
-  return status === 'restarting' ? 'warn' : 'bad';
+  return status === 'restarting' || status === 'starting' ? 'warn' : 'bad';
 }
 
 function Links({ projectId }: { readonly projectId: string }) {

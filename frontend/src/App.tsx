@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthGuard } from './components/auth/AuthGuard';
 import { VaultGuard } from './components/auth/VaultGuard';
 import { PlatformLayoutSwitch } from './components/layout/v2/LayoutSwitch';
@@ -103,6 +103,8 @@ export default function App() {
             <Route path="/orgs" element={<OrgsPage />} />
             <Route path="/orgs/:orgId" element={<OrgDetailPage />} />
             <Route path="/instances" element={<InstancesPage />} />
+            {/* The list is called Projects, so /projects typed by hand lands on it. */}
+            <Route path="/projects" element={<Navigate to="/instances" replace />} />
             <Route path="/projects/:projectId" element={<ProjectContainerPage />} />
             <Route path="/provision" element={<NewProjectRoute />} />
             <Route path="/admin" element={<AdminRouteGuard><PlatformAdminPage /></AdminRouteGuard>} />

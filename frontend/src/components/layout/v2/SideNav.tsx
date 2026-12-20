@@ -7,7 +7,7 @@ import { useCurrentOrg } from '../../../hooks/useMemberOrgs';
 import { useAdminRouteRule, useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { ADMIN_CONSOLE, ADMIN_HOST, PLATFORM_ADMIN_ROLES, shellNav, type ShellNavItem } from './navV2';
 
-const LINK = 'flex flex-shrink-0 items-center whitespace-nowrap gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors';
+const LINK = 'flex flex-shrink-0 items-center whitespace-nowrap gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors max-md:gap-1 max-md:px-2 max-md:text-[13px]';
 
 export function Item({ item }: { readonly item: ShellNavItem }) {
   const Icon = item.icon;
@@ -15,7 +15,7 @@ export function Item({ item }: { readonly item: ShellNavItem }) {
   if (item.external) {
     return (
       <a href={item.to} target="_blank" rel="noreferrer" className={cn(LINK, 'text-text-secondary hover:bg-surface-hover hover:text-text-primary')}>
-        <Icon className="w-[18px] h-[18px]" aria-hidden="true" /> {item.label} <ExternalLink className="w-3 h-3 ml-auto" aria-hidden="true" />
+        <Icon className="w-[18px] h-[18px] max-md:hidden" aria-hidden="true" /> {item.label} <ExternalLink className="w-3 h-3 ml-auto" aria-hidden="true" />
       </a>
     );
   }
@@ -27,7 +27,7 @@ export function Item({ item }: { readonly item: ShellNavItem }) {
         const current = tabbed ? `${location.pathname}${location.search}` === item.to : isActive || (item.alsoOn !== undefined && location.pathname.startsWith(item.alsoOn));
         return cn(LINK, current ? 'bg-purple-500/10 text-purple-400' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary');
       }}>
-      <Icon className="w-[18px] h-[18px]" aria-hidden="true" /> {item.label}
+      <Icon className="w-[18px] h-[18px] max-md:hidden" aria-hidden="true" /> {item.label}
     </NavLink>
   );
 }

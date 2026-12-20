@@ -239,3 +239,42 @@ describe('InviteLinkNotice', () => {
     expect(screen.getByTestId('invite-link-notice')).toHaveTextContent('Send this one-time link to carol@x.test');
   });
 });
+
+describe('an invite link opened while already signed in', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthStore.getState().clearAuth();
+    useAuthStore.getState().setAuth(user);
+    vi.mocked(api.get).mockResolvedValue({ data: { providers: [] } } as never);
+  });
+
+  test('offers to join with this account instead of a sign-up form, and joins only on the press', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { orgId: 'org-9', role: 'developer' } } as never);
+    renderAt('/register?invite=tok123');
+    expect(screen.getByText(user.email)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create account/i })).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
+    expect(api.post).toHaveBeenCalledWith('/orgs/invites/accept', { token: 'tok123' });
+    expect(await screen.findByTestId('orgs')).toBeInTheDocument();
+  });
+
+  test('shows why an invite is refused and lets the person sign out to use another account', async () => {
+    vi.mocked(api.post).mockImplementation(((url: string) => url === '/orgs/invites/accept'
+      ? Promise.reject({ response: { status: 403, data: { error: 'this invite is for another address' } } })
+      : Promise.resolve({ data: {} })) as never);
+    renderAt('/register?invite=tok123');
+    await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
+    expect(await screen.findByText('this invite is for another address')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('button', { name: /create account/i })).toBeInTheDocument();
+  });
+
+  test('a session that has ended falls back to the sign-up form, keeping the invite', async () => {
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 401, data: {} } });
+    renderAt('/register?invite=tok123');
+    await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
+    expect(await screen.findByTestId('invite-banner')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create account/i })).toBeInTheDocument();
+  });
+});

@@ -30,8 +30,18 @@ describe('deployRows', () => {
   });
 
   test('who names the CI source and the person otherwise', () => {
-    const rows = deployRows([deploy(3, 'succeeded', { source: 'api', createdBy: 'ci-token' }), deploy(2, 'succeeded', { source: 'image-watcher' }), deploy(1, 'succeeded')]);
+    const rows = deployRows([deploy(3, 'succeeded', { source: 'api', createdBy: 'ci-token' }), deploy(2, 'succeeded', { source: 'image-watcher' }), deploy(1, 'succeeded')], (id) => id);
     expect(rows.map((r) => r.who)).toEqual(['ci-token (CI)', 'Image watcher', 'admin']);
+  });
+
+  test('who is a name, never an account id', () => {
+    const names = new Map([['4a387d4644aec2c9', 'mai']]);
+    const rows = deployRows([
+      deploy(3, 'succeeded', { createdBy: '4a387d4644aec2c9' }),
+      deploy(2, 'succeeded', { createdBy: '4a387d4644aec2c9', source: 'api' }),
+      deploy(1, 'succeeded', { createdBy: 'ffffffffffffffff' }),
+    ], (id) => names.get(id));
+    expect(rows.map((r) => r.who)).toEqual(['mai', 'mai (CI)', 'Another account']);
   });
 
   test('a deploy still moving has no action', () => {

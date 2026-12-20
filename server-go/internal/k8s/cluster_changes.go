@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -133,14 +134,19 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	maps.Copy(params, tierPlatformParameters(tier))
 	setPostgresParameters(spec, params)
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
-	return changed
+	guarded, _ := WithMemoryGuard(changed, tier)
+	return guarded
 }
 
 // TenantParameters are the tenant-tunable settings the cluster carries.
 func TenantParameters(cluster *unstructured.Unstructured) map[string]string {
 	params, _, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", "parameters")
 	tenant := map[string]string{}
+	defaults := platformDefaults(cluster)
 	for name, value := range params {
+		if slices.Contains(defaults, name) {
+			continue
+		}
 		if text, ok := value.(string); ok && config.TenantTunableParameter(name) {
 			tenant[name] = text
 		}
@@ -170,7 +176,11 @@ func WithTenantParameters(cluster *unstructured.Unstructured, params map[string]
 	}
 	setPostgresParameters(spec, current)
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
-	return changed
+	// Every setting of the tenant's list is now the tenant's, so none is the
+	// platform's until the guard says so again.
+	setPlatformDefaults(changed, nil)
+	guarded, _ := WithMemoryGuard(changed, clusterPlan(changed))
+	return guarded
 }
 
 func postgresParameters(spec map[string]interface{}) map[string]interface{} {

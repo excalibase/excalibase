@@ -44,6 +44,21 @@ describe('an unknown project page', () => {
   }, 30_000);
 });
 
+describe('the projects list typed by hand', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('/projects opens the projects list, not "Page not found"', async () => {
+    serve();
+    const base = vi.mocked(api.get).getMockImplementation();
+    vi.mocked(api.get).mockImplementation(((url: string) => url === '/orgs'
+      ? Promise.resolve({ data: [{ id: 'o1', name: 'Acme', slug: 'a', tier: 'FREE', role: 'owner' }] })
+      : base?.(url)) as never);
+    renderAt('/projects');
+    expect(await screen.findByRole('heading', { name: 'Projects' }, SLOW)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument();
+  }, 30_000);
+});
+
 describe('an unknown top-level URL', () => {
   beforeEach(() => vi.clearAllMocks());
 

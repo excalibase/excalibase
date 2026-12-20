@@ -420,6 +420,10 @@ func (b *kubeReplicaBuilder) RemoveReplicaAccess(ctx context.Context, replica *d
 		// A source that is gone took its cluster, and so the access, with it.
 		return nil
 	}
+	if k8s.NamespaceGone(ctx, b.s.k8sClient, source.Namespace) {
+		// The namespace took the replica's login, line and policy with it, and calls into it answer Forbidden.
+		return nil
+	}
 	access, err := replicaStreaming(replica, source)
 	if err != nil {
 		return err

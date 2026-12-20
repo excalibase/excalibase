@@ -244,14 +244,15 @@ func tierQueryGuard(tier config.TierConfig) map[string]interface{} {
 
 // BuildPostgreSQLCluster builds a CloudNativePG Cluster CRD as unstructured.
 func BuildPostgreSQLCluster(opts PostgreSQLClusterOpts) *unstructured.Unstructured {
-	return &unstructured.Unstructured{
+	cluster, _ := WithMemoryGuard(&unstructured.Unstructured{
 		Object: map[string]interface{}{
 			"apiVersion": cnpgAPIVersion,
 			"kind":       "Cluster",
 			"metadata":   buildClusterMetadata(opts),
 			"spec":       buildClusterSpec(opts),
 		},
-	}
+	}, opts.Tier)
+	return cluster
 }
 
 // buildClusterMetadata builds the metadata section of a CNPG Cluster CRD.

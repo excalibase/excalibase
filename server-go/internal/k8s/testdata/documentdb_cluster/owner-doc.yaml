@@ -1,6 +1,8 @@
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
+  annotations:
+    excalibase.io/platform-defaults: jit
   name: proj-hba00001-postgres
   namespace: org-a-proj-hba00001
 spec:
@@ -41,7 +43,10 @@ spec:
       cron.database_name: postgres
       cron.host: /controller/run
       documentdb.localhost_connection_string: host=/controller/run
+      hash_mem_multiplier: "1"
+      jit: "off"
       max_connections: "100"
+      max_parallel_workers_per_gather: "0"
       max_slot_wal_keep_size: 1024MB
     pg_hba:
     - host all documentdb 127.0.0.1/32 trust

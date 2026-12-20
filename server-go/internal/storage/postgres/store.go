@@ -217,7 +217,7 @@ func newMigrator(databaseURL string) (*migrate.Migrate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("migration source: %w", err)
 	}
-	migrationDB, err := sql.Open(platformDriver, databaseURL)
+	migrationDB, err := openPlatformDB(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("migration pool: %w", err)
 	}

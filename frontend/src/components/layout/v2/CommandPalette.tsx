@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useMatch, useNavigate } from 'react-router-dom';
 import { Command } from 'cmdk';
 import { mayLeave } from '../../../stores/held-secret';
 import { BookOpen, Boxes, Database, Compass } from 'lucide-react';
@@ -13,9 +13,18 @@ const ITEM = 'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-s
 const GROUP = '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-text-tertiary';
 
 // ⌘K / Ctrl+K: searches the person's own projects and where they can go.
-export function CommandPalette({ open, onOpenChange }: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void }) {
+interface PaletteProps {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  // The address names a project that cannot be shown: offer none of its pages.
+  readonly noProject?: boolean;
+}
+
+export function CommandPalette({ open, onOpenChange, noProject = false }: PaletteProps) {
   const navigate = useNavigate();
-  const { projectId } = useParams<{ projectId: string }>();
+  // Only /project/:id names a database. /projects/:id names a project container, which these pages know nothing of.
+  const match = useMatch('/project/:projectId/*');
+  const projectId = noProject ? undefined : match?.params.projectId;
   const { data: projects } = useMyProjects();
   const { org } = useCurrentOrg();
   const { containers } = useProjectContainers();

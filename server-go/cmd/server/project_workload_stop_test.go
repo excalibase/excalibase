@@ -53,6 +53,7 @@ func TestProjectWorkloadStop_TouchesAppRoutesOnlyWithAppHosting(t *testing.T) {
 	for _, hosting := range []bool{true, false} {
 		kube := k8s.NewMockClient()
 		kube.WithdrawErr = errors.New("stop here")
+		kube.Namespaces = map[string]bool{"ns-1": true}
 		instances := fakestore.NewInstances()
 		instances.Items["proj-1"] = &domain.DatabaseInstance{ProjectID: "proj-1", Namespace: "ns-1"}
 		deploys := service.NewAppDeployService(nil, nil, kube, instances, nil, k8s.AppRenderOptions{})
@@ -63,5 +64,24 @@ func TestProjectWorkloadStop_TouchesAppRoutesOnlyWithAppHosting(t *testing.T) {
 		if len(kube.WithdrawOptions) != 1 || kube.WithdrawOptions[0].AppRoutes != hosting {
 			t.Fatalf("app hosting %t: withdraw options %v", hosting, kube.WithdrawOptions)
 		}
+	}
+}
+
+// The wiring hands the deletion the cluster's answer about the project's namespace: one the API server confirms gone
+// holds nothing to stop, and provisioning's rights in it went with it, so no call is made into it.
+func TestProjectWorkloadStop_ANamespaceThatIsGoneIsNotAskedFor(t *testing.T) {
+	kube := k8s.NewMockClient()
+	kube.WithdrawErr = errors.New("forbidden: the namespace is gone")
+	instances := fakestore.NewInstances()
+	instances.Items["proj-1"] = &domain.DatabaseInstance{ProjectID: "proj-1", Namespace: "ns-gone"}
+	deploys := service.NewAppDeployService(nil, nil, kube, instances, nil, k8s.AppRenderOptions{})
+	prov := service.NewProvisioningService(fakestore.NewInstances(), nil, nil)
+	wireProjectWorkloadStop(config.AppConfig{ProvisionerMode: "k8s", AppHostingEnabled: true}, kube, prov, deploys)
+
+	if err := deploys.StopProjectWorkloads(context.Background(), "proj-1"); err != nil {
+		t.Fatalf("StopProjectWorkloads: %v", err)
+	}
+	if len(kube.WithdrawOptions) != 0 {
+		t.Fatalf("asked a namespace that is gone: %v", kube.WithdrawOptions)
 	}
 }

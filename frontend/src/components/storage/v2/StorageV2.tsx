@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { FolderPlus, Globe, KeyRound, Loader2, Lock } from 'lucide-react';
 import { useBuckets } from '../../../hooks/useStorage';
+import { useStorageOffered } from '../../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { cn } from '../../../utils/cn';
@@ -23,7 +24,8 @@ interface StorageV2Props {
 // The project's file storage: buckets on the left, the chosen bucket's files beside them.
 export function StorageV2({ initialBucket, embedded = false }: StorageV2Props = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
-  const buckets = useBuckets(projectId);
+  const storage = useStorageOffered();
+  const buckets = useBuckets(storage.offered && !storage.isLoading ? projectId : '');
   const { canDevelop, isLoading: roleLoading } = useProjectRole(projectId);
   const [chosen, setChosen] = useState<string | null>(initialBucket ?? null);
   const [creating, setCreating] = useState(false);
@@ -32,6 +34,8 @@ export function StorageV2({ initialBucket, embedded = false }: StorageV2Props = 
   const list = buckets.data ?? [];
   const current = list.find((bucket) => bucket.name === chosen) ?? (chosen === null ? list[0] : undefined);
   const choose = (name: string | null) => { setChosen(name); setShowS3(false); };
+
+  if (!storage.offered) return <p className="text-sm text-text-secondary">File storage is not offered on this install.</p>;
 
   return (
     <div className="space-y-4" data-testid="storage-page">
