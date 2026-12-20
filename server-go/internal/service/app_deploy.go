@@ -71,8 +71,9 @@ type AppDeployService struct {
 	// render carries the sandbox runtime class and extra egress deny ranges.
 	render k8s.AppRenderOptions
 	// databases names the container whose every database an app's fence opens; nil is the project's own namespace.
-	databases *AppDatabases
-	timeout   time.Duration
+	databases  *AppDatabases
+	namespaces k8s.NamespaceProber // confirms a project's namespace is gone, so a teardown asks nothing of it; nil never does
+	timeout    time.Duration
 	// stopTimeout bounds a pause's and a deletion's wait for the pods to be gone.
 	stopTimeout time.Duration
 	// deployLeaseWait is how long a deploy queues behind another operation on the app.
@@ -147,9 +148,8 @@ type AppDeployService struct {
 	claimHolder map[string]uint64
 	releasing   atomic.Bool   // set once this replica is stopping: no renewal may take a claim back
 	releaseWait time.Duration // how long ReleaseClaims waits for watches to wind down
-
-	mu     sync.Mutex
-	active map[string]*activeRollout // keyed by app id
+	mu          sync.Mutex
+	active      map[string]*activeRollout // keyed by app id
 	// gapMeters measure the switch of disk apps' deploys, keyed by deploy id; gapPoll is the sampling interval.
 	gapMu       sync.Mutex
 	gapMeters   map[string]*gapMeter

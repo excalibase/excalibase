@@ -30,6 +30,9 @@ func (s *AppDeployService) SweepCanaries(ctx context.Context, now time.Time) int
 			continue
 		}
 		seen[inst.Namespace] = true
+		if k8s.DeletedProjectNamespaceGone(ctx, s.namespaces, inst) {
+			continue // its namespace is confirmed gone and nothing there can answer
+		}
 		list, err := canaries.Canaries(ctx, inst.Namespace, now)
 		if err != nil {
 			// One unreadable app must not keep the others' canaries running: the readable ones are still swept.

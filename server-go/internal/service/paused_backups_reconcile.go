@@ -40,6 +40,9 @@ func (s *ProvisioningService) ReconcilePausedBackups(ctx context.Context) Paused
 		if inst == nil || inst.DBType != domain.PostgreSQL || inst.NoDatabase || inst.Namespace == "" {
 			continue
 		}
+		if k8s.DeletedProjectNamespaceGone(ctx, s.k8sClient, inst) {
+			continue // being removed, namespace confirmed gone: its backups cannot be listed or changed
+		}
 		if err := s.reconcileBackupsOf(ctx, inst, &report); err != nil {
 			report.Failed = append(report.Failed, fmt.Errorf("project %s: %w", inst.ProjectID, err))
 		}

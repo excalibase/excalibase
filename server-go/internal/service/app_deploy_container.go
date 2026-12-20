@@ -37,3 +37,22 @@ func (s *AppDeployService) namespaceFor(projectID string) (string, error) {
 	}
 	return inst.Namespace, nil
 }
+
+// SetNamespaceProber lets a teardown tell a namespace that is gone from one it may not read. Without one, no namespace
+// is ever confirmed gone and every call into it keeps its own error.
+func (s *AppDeployService) SetNamespaceProber(prober k8s.NamespaceProber) { s.namespaces = prober }
+
+// namespaceForTeardown is namespaceFor for what removes or stops a project's workloads: a namespace the API server
+// confirms gone holds none, and provisioning's rights in it went with it, so every call into it answers Forbidden. It
+// reports errNoAppNamespace for it, as for a project that never had one. Anything short of that confirmation (forbidden,
+// a timeout, a namespace still Terminating) leaves the namespace as it was and the caller's own error stands.
+func (s *AppDeployService) namespaceForTeardown(ctx context.Context, projectID string) (string, error) {
+	namespace, err := s.namespaceFor(projectID)
+	if err != nil {
+		return "", err
+	}
+	if k8s.NamespaceGone(ctx, s.namespaces, namespace) {
+		return "", errNoAppNamespace
+	}
+	return namespace, nil
+}

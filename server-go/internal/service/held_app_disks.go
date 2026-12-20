@@ -57,6 +57,8 @@ type HeldAppDiskWriter struct {
 	flags     features.Flags
 	streamers map[domain.DeploymentMode]AppDiskStreamer
 	maxBytes  int64
+	// namespaces confirms a project's namespace is gone before its last copy; nil never does.
+	namespaces k8s.NamespaceProber
 }
 
 func NewHeldAppDiskWriter(records storage.HeldServiceBackupWriter, homes databaseHomes, apps heldApps, backups BackupStorageSource, open ObjectUploaderFactory, flags features.Flags) *HeldAppDiskWriter {
@@ -101,6 +103,9 @@ func (w *HeldAppDiskWriter) holdApp(ctx context.Context, inst *domain.DatabaseIn
 	completed, err := w.records.SettleHeldServiceBackups(ctx, HeldBackupKindAppDisk, app.ID)
 	if err != nil || completed {
 		return err
+	}
+	if app.Disk != nil && namespaceGoneFor(ctx, w.namespaces, inst) {
+		return w.recordAppDiskLost(ctx, inst, containerID, app)
 	}
 	streamer := w.streamers[modeOf(inst)]
 	hasDisk, probeErr := w.hasDisk(ctx, inst, app, streamer)

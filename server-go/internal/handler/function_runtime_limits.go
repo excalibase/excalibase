@@ -4,6 +4,8 @@ import (
 	"context"
 	"log"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // runtimeLimitPause is the wait after a runtime whose cap changed: its pod rolls, so one at a time.
@@ -30,6 +32,9 @@ func (h *FunctionHandler) EnforceRuntimeLimits(ctx context.Context) {
 			continue
 		}
 		seen[inst.ProjectID] = true
+		if k8s.DeletedProjectNamespaceGone(ctx, h.k8sClient, inst) {
+			continue // being removed, its namespace is confirmed gone: no runtime there to cap
+		}
 		if changedLast {
 			h.pauseBetweenRuntimes(ctx)
 		}

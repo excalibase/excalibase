@@ -761,6 +761,21 @@ provisioning does not lose it: the deletion sweep (leader replica, every
 15 minutes unless `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` says otherwise) finishes any `DELETING` row whose due time has passed, and tries a
 stopped one again on every tick.
 
+A project whose Kubernetes namespace is already gone (removed by hand, or by a
+teardown a restart cut short) finishes deleting. A namespace counts as gone
+only when the API server answers NotFound for the namespace itself: Forbidden,
+a timeout, or a namespace still `Terminating` is never taken for gone, and the
+step keeps its own error and is tried again. Provisioning's rights live inside
+each project namespace, so once it is gone every call into it answers
+Forbidden; with the namespace confirmed gone the app stop, the app removals
+and the held copies no longer call into it. A held copy that could not be
+written because the namespace went first is recorded `FAILED` with the reason
+"the project's namespace was gone before the last copy ... could be written";
+copies made earlier are untouched. The background loops (canary and standby
+sweeps, function runtime caps, paused-project backups) skip a project that is
+being deleted and whose namespace is confirmed gone; a live project that lost
+its namespace keeps reporting its errors.
+
 **Where a restore reads from:** the K8s restore adapter resolves endpoint,
 bucket, region and credentials through `ProvisioningService.BackupStorage()`
 — the exact source the backup write path uses (env `BACKUP_DEFAULT_*` /
