@@ -71,8 +71,9 @@ type MySQLProvisioner struct {
 	// publicDomainSuffix is the suffix public endpoint names hang off; empty
 	// when the platform offers no public endpoints.
 	publicDomainSuffix string
-	// statementTimeout bounds how long a user statement is waited for.
+	// statementTimeout bounds how long a user statement is waited for, probeTimeout the question before it.
 	statementTimeout time.Duration
+	probeTimeout     time.Duration
 }
 
 func NewMySQLProvisioner(client k8s.KubeClient) *MySQLProvisioner {
@@ -82,6 +83,7 @@ func NewMySQLProvisioner(client k8s.KubeClient) *MySQLProvisioner {
 		stopPoller:  NewPoller(defaultDeletionPoll, defaultDeletionTimeout),
 
 		statementTimeout: defaultMySQLStatementTimeout,
+		probeTimeout:     defaultMySQLProbeTimeout,
 	}
 }
 

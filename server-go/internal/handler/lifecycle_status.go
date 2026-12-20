@@ -21,7 +21,8 @@ func unsettledOr(err error, fallback int) int {
 
 // unavailableOr answers 503 for a database the platform could not reach (retry later), else fallback.
 func unavailableOr(err error, fallback int) int {
-	if errors.Is(err, service.ErrDatabaseUnavailable) || errors.Is(err, provisioner.ErrStatementUnconfirmed) {
+	if errors.Is(err, service.ErrDatabaseUnavailable) || errors.Is(err, provisioner.ErrStatementUnconfirmed) ||
+		errors.Is(err, provisioner.ErrPrimaryNotAnswering) {
 		return http.StatusServiceUnavailable
 	}
 	return fallback

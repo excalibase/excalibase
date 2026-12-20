@@ -95,6 +95,16 @@ func TestAnUnconfirmedStatementAnswersServiceUnavailable(t *testing.T) {
 	}
 }
 
+// A primary that takes no login right now is a try-again-later answer, and says that nothing was changed.
+func TestAPrimaryThatDoesNotAnswerIsServiceUnavailable(t *testing.T) {
+	if got := unavailableOr(fmt.Errorf("rotate: %w", provisioner.ErrPrimaryNotAnswering), http.StatusInternalServerError); got != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", got)
+	}
+	if got := safeError(provisioner.ErrPrimaryNotAnswering); !strings.Contains(got, "nothing was changed") {
+		t.Errorf("answer %q does not say that nothing was changed", got)
+	}
+}
+
 // Every route that creates or changes a login answers the same conflict while copies fill.
 func TestCopiesNotReadyIsAConflictOnEveryLoginRoute(t *testing.T) {
 	err := fmt.Errorf("grant the statement digests: %w", service.ErrCopiesNotReady)

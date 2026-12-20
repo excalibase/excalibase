@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -24,6 +25,13 @@ var ErrCopiesNotReady = errors.New("copies are being added to this database and 
 // effect once the copies are ready, or have taken effect already; a caller records the new value before sending and
 // finishes from that record on the next try.
 var ErrStatementUnconfirmed = errors.New("the change was sent to the database but not confirmed in time; it may or may not have taken effect, try again in a few minutes")
+
+// ErrPrimaryNotAnswering is a primary that did not say in time whether it can commit: it takes no new login, because it
+// is restarting or an earlier user statement still holds the lock. Nothing was sent.
+var ErrPrimaryNotAnswering = errors.New("the database did not answer in time and nothing was changed; try again in a few minutes")
+
+// defaultMySQLProbeTimeout is how long the primary is given to say whether it can commit.
+const defaultMySQLProbeTimeout = 10 * time.Second
 
 // statementClientGraceSeconds is how long the client in the pod outlives our own wait, so ours ends first.
 const statementClientGraceSeconds = 5
@@ -85,9 +93,15 @@ func (p *MySQLProvisioner) PrimaryCanCommit(ctx context.Context, namespace, proj
 	if err != nil {
 		return false, fmt.Errorf(readClusterFmt, err)
 	}
-	cmd := []string{mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", mysqlCommitProbeSQL}
-	out, err := p.client.ExecInPod(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd)
+	limit := int(p.probeTimeout.Seconds()) + statementClientGraceSeconds
+	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", mysqlCommitProbeSQL}
+	askCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
+	defer cancel()
+	out, err := p.client.ExecInPod(askCtx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd)
 	if err != nil {
+		if ctx.Err() == nil && askCtx.Err() != nil {
+			return false, ErrPrimaryNotAnswering
+		}
 		return false, fmt.Errorf("ask the primary whether it can commit: %w", err)
 	}
 	return canCommit(out)
