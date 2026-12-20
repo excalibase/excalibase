@@ -486,98 +486,11 @@ func (s *ProvisioningService) Provision(ctx context.Context, req domain.Provisio
 	if err != nil {
 		return nil, err
 	}
+	defer admitted.release()
 	// The caller waits for the answer but does not own the build: a closed
 	// connection must not cancel it half-way and leave a FAILED project
 	// holding the organisation's slot.
 	return admitted.build(context.WithoutCancel(ctx))
-}
-
-// ProvisionInBackground admits the project as Provision does and answers as
-// soon as its row exists, PROVISIONING; the build then runs detached from the
-// request, and its outcome — ACTIVE, or FAILED with the reason — is on the
-// project's status. A build takes longer than a browser waits for one request.
-func (s *ProvisioningService) ProvisionInBackground(ctx context.Context, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
-	if err := s.orgGuard.CheckOrg(ctx, req.OrgID); err != nil {
-		return nil, err
-	}
-	if req.NoDatabase {
-		return s.provisionWithoutDatabase(ctx, req)
-	}
-	admitted, err := s.admitProject(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	accepted := acceptedResponse(admitted.inst)
-	buildCtx := context.WithoutCancel(ctx)
-	s.startInBackground(func() {
-		if _, err := admitted.build(buildCtx); err != nil {
-			log.Printf("provisioning of %s did not finish: %v", accepted.ProjectID, err)
-		}
-	})
-	return accepted, nil
-}
-
-// startInBackground runs an accepted build detached from its request. Nothing
-// is left to catch a panic there, and it would take the whole control plane.
-func (s *ProvisioningService) startInBackground(f func()) {
-	guarded := func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("ERROR: background work panicked: %v\n%s", r, debug.Stack())
-			}
-		}()
-		f()
-	}
-	if s.runInBackground != nil {
-		s.runInBackground(guarded)
-		return
-	}
-	go guarded()
-}
-
-// SetBackgroundRunner replaces how accepted builds are started (tests).
-func (s *ProvisioningService) SetBackgroundRunner(run func(func())) { s.runInBackground = run }
-
-// admittedProject is a project whose row exists and whose database is still to be built.
-type admittedProject struct {
-	svc   *ProvisioningService
-	start time.Time
-	inst  *domain.DatabaseInstance
-	req   domain.ProvisioningRequest
-	prov  provisioner.DatabaseProvisioner
-	tier  config.TierConfig
-	fail  provisionFailureHandler
-	opts  RegistrationOptions
-}
-
-func (a *admittedProject) build(ctx context.Context) (*domain.ProvisioningResponse, error) {
-	return a.svc.buildDatabase(ctx, a)
-}
-
-// admitProject validates the request and creates the project's row, which is
-// what admits it to the organisation, before any cluster resource exists.
-func (s *ProvisioningService) admitProject(ctx context.Context, req domain.ProvisioningRequest) (*admittedProject, error) {
-	// Pass req by pointer so prepareProvisioning's defaults (e.g. R2
-	// backup config injected when req.Backup is nil) propagate to the
-	// downstream prov.Provision call. Otherwise the mutated copy is
-	// scoped to the helper and the cluster comes up without backup.
-	start := time.Now()
-	inst, prov, tier, err := s.prepareProvisioning(ctx, &req)
-	if err != nil {
-		metrics.ObserveProvision(start, err)
-		return nil, err
-	}
-
-	// From this point on, req.ProjectName is replaced with the generated opaque
-	// ref so the provisioner and all downstream callers use the K8s-safe ID.
-	// The user's display name is preserved on inst.ProjectName.
-	req.ProjectName = inst.ProjectID
-
-	if err := s.createProjectRow(ctx, inst, inst.Tier); err != nil {
-		return nil, err
-	}
-	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
-		fail: s.handleProvisionFailure}, nil
 }
 
 // provisionFailureHandler records a failed database build on the row and
@@ -615,8 +528,8 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 	ctx, abort := context.WithCancelCause(ctx)
 	defer abort(nil)
 	persist := func() {
-		if err := s.store.Update(inst); err != nil {
-			if isProjectGone(err) {
+		if err := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); err != nil {
+			if buildLostProject(err) {
 				log.Printf("provisioning of %s stops: %v", inst.ProjectID, err)
 				abort(err)
 				return
@@ -666,7 +579,7 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 	// A cancelled context outranks whatever the provisioner reported: the
 	// project stopped being ours to build, so nothing it produced may be
 	// registered. The failure handler runs the compensations.
-	if cause := context.Cause(ctx); cause != nil && isProjectGone(cause) {
+	if cause := context.Cause(ctx); cause != nil && buildLostProject(cause) {
 		metrics.ObserveProvision(start, cause)
 		return fail(ctx, inst, req, cause, pc), nil
 	}
@@ -1049,9 +962,9 @@ func (s *ProvisioningService) recordProvisionFailure(
 
 // saveProvisionFailure persists the failed row and answers with it.
 func (s *ProvisioningService) saveProvisionFailure(inst *domain.DatabaseInstance) *domain.ProvisioningResponse {
-	if saveErr := s.store.Update(inst); saveErr != nil {
+	if saveErr := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); saveErr != nil {
 		// A refusal here is the expected outcome when a teardown claimed the
-		// project: the row is its to write now, and the compensations above
+		// project, or another pod settled a build that lost its lease (bug 65): the row is its to write now, and the compensations above
 		// have already undone what this pipeline built. Nothing else to do.
 		log.Printf(warnPersistFmt, saveErr)
 	}

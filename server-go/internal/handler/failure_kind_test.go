@@ -197,7 +197,7 @@ func TestAHealthyProjectsLifecycleErrorHasNoEmptyFailureFields(t *testing.T) {
 func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 	safe := []string{
 		service.ErrPauseBackupNotCompleted.Error(), service.ErrPauseNotObserved.Error(), service.ErrResumeNotObserved.Error(),
-		service.AddInterruptedReason,
+		service.AddInterruptedReason, service.CreateInterruptedReason,
 		service.RestoreStoppedReason,
 		fmt.Sprintf(service.RestoreFirewallDownFormat, "b-1"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "backup_2024.11:25-x"),

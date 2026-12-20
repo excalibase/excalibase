@@ -213,7 +213,7 @@ func (s *ProvisioningService) announceRegisteredProject(ctx context.Context, ins
 // not: the slot was taken when the provision pipeline inserted the row.
 func (s *ProvisioningService) persistProjectRow(ctx context.Context, inst *domain.DatabaseInstance, opts RegistrationOptions) error {
 	if opts.RowAlreadyCreated {
-		return s.store.Update(inst)
+		return s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)) // not one another pod settled
 	}
 	tier, err := s.orgTier(ctx, inst.OrgID)
 	if err != nil {

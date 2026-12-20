@@ -1,0 +1,121 @@
+package service
+
+import (
+	"context"
+	"log"
+	"runtime/debug"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+)
+
+// ProvisionInBackground admits the project as Provision does and answers as
+// soon as its row exists, PROVISIONING; the build then runs detached from the
+// request, and its outcome — ACTIVE, or FAILED with the reason — is on the
+// project's status. A build takes longer than a browser waits for one request.
+func (s *ProvisioningService) ProvisionInBackground(ctx context.Context, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
+	if err := s.orgGuard.CheckOrg(ctx, req.OrgID); err != nil {
+		return nil, err
+	}
+	if req.NoDatabase {
+		return s.provisionWithoutDatabase(ctx, req)
+	}
+	admitted, err := s.admitProject(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	accepted := acceptedResponse(admitted.inst)
+	buildCtx := context.WithoutCancel(ctx)
+	s.startInBackground(func() {
+		// The lease is the proof the build is alive: it is given back when the build ends, and is lost
+		// with the process, which is what lets another pod settle a create that died.
+		defer admitted.release()
+		if _, err := admitted.build(buildCtx); err != nil {
+			log.Printf("provisioning of %s did not finish: %v", accepted.ProjectID, err)
+		}
+	})
+	return accepted, nil
+}
+
+// startInBackground runs an accepted build detached from its request. Nothing
+// is left to catch a panic there, and it would take the whole control plane.
+func (s *ProvisioningService) startInBackground(f func()) {
+	guarded := func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("ERROR: background work panicked: %v\n%s", r, debug.Stack())
+			}
+		}()
+		f()
+	}
+	if s.runInBackground != nil {
+		s.runInBackground(guarded)
+		return
+	}
+	go guarded()
+}
+
+// SetBackgroundRunner replaces how accepted builds are started (tests).
+func (s *ProvisioningService) SetBackgroundRunner(run func(func())) { s.runInBackground = run }
+
+// admittedProject is a project whose row exists and whose database is still to be built.
+type admittedProject struct {
+	svc   *ProvisioningService
+	start time.Time
+	inst  *domain.DatabaseInstance
+	req   domain.ProvisioningRequest
+	prov  provisioner.DatabaseProvisioner
+	tier  config.TierConfig
+	fail  provisionFailureHandler
+	opts  RegistrationOptions
+	// leaseRelease gives back the lease a create holds for its whole build. Nil where the caller holds
+	// the lease itself (an add, a retry).
+	leaseRelease func()
+}
+
+// release gives the create's lease back. Safe on a project whose lease the caller holds.
+func (a *admittedProject) release() {
+	if a.leaseRelease != nil {
+		a.leaseRelease()
+	}
+}
+
+func (a *admittedProject) build(ctx context.Context) (*domain.ProvisioningResponse, error) {
+	return a.svc.buildDatabase(ctx, a)
+}
+
+// admitProject validates the request and creates the project's row, which is
+// what admits it to the organisation, before any cluster resource exists.
+func (s *ProvisioningService) admitProject(ctx context.Context, req domain.ProvisioningRequest) (*admittedProject, error) {
+	// Pass req by pointer so prepareProvisioning's defaults (e.g. R2
+	// backup config injected when req.Backup is nil) propagate to the
+	// downstream prov.Provision call. Otherwise the mutated copy is
+	// scoped to the helper and the cluster comes up without backup.
+	start := time.Now()
+	inst, prov, tier, err := s.prepareProvisioning(ctx, &req)
+	if err != nil {
+		metrics.ObserveProvision(start, err)
+		return nil, err
+	}
+
+	// From this point on, req.ProjectName is replaced with the generated opaque
+	// ref so the provisioner and all downstream callers use the K8s-safe ID.
+	// The user's display name is preserved on inst.ProjectName.
+	req.ProjectName = inst.ProjectID
+
+	// The lease is taken before the row exists, so a row anyone can see is one whose builder holds it:
+	// a PROVISIONING project whose lease is free is a build that died. It covers the image pull too.
+	release, err := s.holdCreate(ctx, inst.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.createProjectRow(ctx, inst, inst.Tier); err != nil {
+		release()
+		return nil, err
+	}
+	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
+		fail: s.handleProvisionFailure, leaseRelease: release}, nil
+}
