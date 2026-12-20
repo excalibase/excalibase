@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
@@ -48,6 +49,9 @@ type AdminHandler struct {
 	// teardownStore and teardownRemover finish a container the old binary left marked DELETED; nil answers 503.
 	teardownStore   ContainerTeardownStore
 	teardownRemover StuckServiceRemover
+	// orgCascades are the orgs whose delete is running in this process; detached starts one's work (nil: a goroutine).
+	orgCascades sync.Map
+	detached    func(func())
 }
 
 // ProjectFactsLookup reads every project's org, owner and latest stored usage.
@@ -271,114 +275,6 @@ func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, map[string]string{"status": "deprovisioned", "projectId": projectID})
-}
-
-// RevokeOrg cascade-deprovisions every project owned by the org, then deletes
-// the org row. Used to evict abusive tenants. ?cascade=true is required to
-// avoid foot-guns; without it we refuse so operators can't accidentally
-// orphan projects.
-func (h *AdminHandler) RevokeOrg(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("cascade") != "true" {
-		httpError(w, "?cascade=true is required to confirm intent", http.StatusBadRequest)
-		return
-	}
-	body, err := decodeAdminDropBody(r)
-	reason := cleanAdminReason(body.Reason)
-	if err != nil || reason == "" {
-		httpError(w, errAdminReasonRequired, http.StatusBadRequest)
-		return
-	}
-	orgID := chi.URLParam(r, "orgId")
-	userID := extractUserID(r)
-
-	if h.orgStore == nil {
-		httpError(w, "org store unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
-	if err != nil || org == nil {
-		httpError(w, "org not found", http.StatusNotFound)
-		return
-	}
-
-	// The owner is blocked first and the block stands whatever the teardown
-	// does: an org must never be destroyed while its owner can sign in again.
-	// Teardown spans the cluster, so it cannot share a database transaction;
-	// ordering is what keeps the two from disagreeing.
-	if !h.suspendOwner(w, r, org, reason) {
-		return
-	}
-
-	dropped, failed, err := h.deprovisionOrgProjects(r.Context(), orgID)
-	if err != nil {
-		// Without the project list the cascade cannot know what it would be
-		// leaving behind, so nothing is deleted.
-		log.Printf("action=revoke_org org=%s status=failed err=%v", orgID, err)
-		httpError(w, "projects could not be listed; nothing was deleted", http.StatusInternalServerError)
-		return
-	}
-
-	// The owner is told once the projects are really gone, and before the org
-	// row goes: if some drops failed, nothing is sent and the mail stays owed
-	// for the revoke that finishes the job. If the mail fails the org row is
-	// kept: it is what lets a second revoke find the org, re-claim and send.
-	if len(failed) == 0 && org.OwnerID != "" && h.suspender != nil {
-		if err := h.suspender.NotifyOrgClosed(r.Context(), org.OwnerID, orgID); err != nil {
-			log.Printf("ERROR: revoke org %s: closure notice: %v", orgID, err)
-			h.writeClosureNoticePending(w, r, org, dropped, err)
-			return
-		}
-	}
-
-	// Delete org row last — only after all projects are gone, so org listing
-	// stays consistent if a project drop fails midway.
-	if len(failed) == 0 {
-		if err := h.orgStore.DeleteOrg(r.Context(), orgID); err != nil {
-			httpError(w, "delete org: "+safeError(err), http.StatusInternalServerError)
-			return
-		}
-	}
-
-	h.auditFireAndForget(r, &domain.AuditEntry{
-		UserID:     userID,
-		Action:     "admin.revoke_org",
-		Resource:   "org",
-		ResourceID: orgID,
-		Details:    fmt.Sprintf("dropped=%d failed=%d slug=%s reason=%q", dropped, len(failed), org.Slug, reason),
-	})
-	status := http.StatusOK
-	if len(failed) > 0 {
-		status = http.StatusMultiStatus
-	}
-	writeJSONStatus(w, status, map[string]interface{}{
-		"orgId":   orgID,
-		"dropped": dropped,
-		"failed":  failed,
-	})
-}
-
-// writeClosureNoticePending answers a revoke whose projects are gone but whose
-// owner is not yet told, either because the send failed or because another
-// revoke is sending it. The org is kept so revoking again finishes the job; the
-// revoke is audited, as the projects it dropped are gone.
-func (h *AdminHandler) writeClosureNoticePending(w http.ResponseWriter, r *http.Request, org *domain.Org, dropped int, cause error) {
-	note, message := "not_sent", "organisation closed but the notice email was not sent; revoke again to retry"
-	if errors.Is(cause, adminconsole.ErrClosureNoticeInFlight) {
-		note, message = "in_flight", "organisation closed; the notice email is being sent by another revoke, revoke again to finish"
-	}
-	h.auditFireAndForget(r, &domain.AuditEntry{
-		UserID:     extractUserID(r),
-		Action:     "admin.revoke_org",
-		Resource:   "org",
-		ResourceID: org.ID,
-		Details:    fmt.Sprintf("dropped=%d failed=0 slug=%s notice=%s", dropped, org.Slug, note),
-	})
-	writeJSONStatus(w, http.StatusMultiStatus, map[string]interface{}{
-		"orgId":   org.ID,
-		"dropped": dropped,
-		"failed":  []string{},
-		"message": message,
-	})
 }
 
 // suspendOwner blocks the org owner's account and answers the request itself

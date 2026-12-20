@@ -32,8 +32,8 @@ func TestAdmin_RevokeOrg_TearsAddedDatabasesDownBeforeTheProjectsOwn(t *testing.
 	}
 	first := &domain.DatabaseInstance{ProjectID: "proj-first", OrgID: "org-9", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, Namespace: "ctr-first", CreatedAt: made(1)}
 	added := &domain.DatabaseInstance{ProjectID: "proj-added", OrgID: "org-9", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, Namespace: "ctr-added", CreatedAt: made(2)}
-	inner := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{first.ProjectID: first, added.ProjectID: added}}
 	containers := fakestore.NewProjects()
+	inner := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{first.ProjectID: first, added.ProjectID: added}, hooks: &deleteHooks{deletes: map[string]int{}, onDelete: containers.ForgetDatabase}}
 	project := &domain.Project{OrgID: "org-9", Name: "shop", Namespace: first.Namespace, Status: domain.ProjectActive}
 	err := containers.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
 		if err := w.CreateProject(context.Background(), project); err != nil {
@@ -80,8 +80,8 @@ func (c *containerReads) ProjectForDatabase(ctx context.Context, databaseID stri
 func TestAdmin_RevokeOrg_ReadsOnlyTheRevokedOrgsContainers(t *testing.T) {
 	own := &domain.DatabaseInstance{ProjectID: "proj-own", OrgID: "org-9", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, Namespace: "ctr-own"}
 	other := &domain.DatabaseInstance{ProjectID: "proj-other", OrgID: "org-7", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, Namespace: "ctr-other"}
-	inner := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{own.ProjectID: own, other.ProjectID: other}}
 	projects := fakestore.NewProjects()
+	inner := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{own.ProjectID: own, other.ProjectID: other}, hooks: &deleteHooks{deletes: map[string]int{}, onDelete: projects.ForgetDatabase}}
 	for _, inst := range []*domain.DatabaseInstance{own, other} {
 		seedContainer(t, projects, inst)
 	}

@@ -33,10 +33,17 @@ type fakeOwnerSuspender struct {
 	// whenClosed is how many orgs were deleted when the closure mail was asked.
 	orgs             *adminOrgStore
 	deletedAtClosure []bool
+	// onClosure runs when the closure mail is asked, to see what the cascade had done by then.
+	onClosure func()
+	// onSuspend runs when the owner is suspended.
+	onSuspend func()
 }
 
 func (f *fakeOwnerSuspender) NotifyOrgClosed(_ context.Context, userID, orgID string) error {
 	f.closures = append(f.closures, userID+"/"+orgID)
+	if f.onClosure != nil {
+		f.onClosure()
+	}
 	if f.orgs != nil {
 		f.deletedAtClosure = append(f.deletedAtClosure, f.orgs.deleted)
 	}
@@ -45,6 +52,9 @@ func (f *fakeOwnerSuspender) NotifyOrgClosed(_ context.Context, userID, orgID st
 
 func (f *fakeOwnerSuspender) Suspend(_ context.Context, _ adminconsole.Actor, userID string, reason adminconsole.Reason) (*adminconsole.Result, error) {
 	f.calls++
+	if f.onSuspend != nil {
+		f.onSuspend()
+	}
 	f.userID, f.reason, f.closed = userID, reason.Text, reason.OrgClosed
 	return &adminconsole.Result{}, f.err
 }

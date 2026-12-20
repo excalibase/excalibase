@@ -102,6 +102,7 @@ type inMemoryInstanceStore struct {
 	findAllErr error
 	// findReplicasErr makes FindReplicasOf fail.
 	findReplicasErr error
+	hooks           *deleteHooks // see admin_revoke_containers_test.go
 }
 
 func (s *inMemoryInstanceStore) Create(inst *domain.DatabaseInstance) error {
@@ -162,7 +163,6 @@ func (s *inMemoryInstanceStore) FindByOwner(ownerID string) ([]*domain.DatabaseI
 	}
 	return out, nil
 }
-func (s *inMemoryInstanceStore) Delete(id string) error { delete(s.insts, id); return nil }
 
 func setupFunctionHandler(t *testing.T) (*chi.Mux, *edgefn.FunctionStore, *inMemoryInstanceStore, *fakeVault) {
 	t.Helper()

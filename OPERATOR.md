@@ -785,6 +785,21 @@ default and no localstack fallback: with neither configured, `POST
 the cluster. A localstack/floci endpoint is only used when it is the
 configured backup endpoint (tests/CI).
 
+**Deleting a whole organisation** (`DELETE /api/admin/orgs/{orgId}?cascade=true`,
+reason required) suspends the owner, then removes every project of the org the
+way a project delete does: each database through its normal teardown, then the
+project container once it is empty (its service backups are kept for the
+retention period, never dropped with the row), then the owner's closure mail
+(sent once), and the org row last. The work runs on its own, not on the
+request: a caller that hangs up, or the edge's 50 s limit, stops nothing. Send
+`Prefer: respond-async` to be answered 202 at once and read the result from
+`GET /api/admin/projects` and the org list. A second delete of an org whose
+delete is running answers 202 and starts nothing. A delete cut short by a
+restart is finished by sending it again: the databases it had started are
+finished by the deletion sweep, the rest is done by the repeated call, and an
+org that an older version left with an empty project row is finished the same
+way.
+
 ### Docker mode (in-process backup adapter)
 
 > Status: Phases 0–3 landed (May 2026). PITR end-to-end verified
