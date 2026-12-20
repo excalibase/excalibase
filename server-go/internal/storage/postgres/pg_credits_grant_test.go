@@ -250,3 +250,37 @@ func TestTheAcceptedTermsVersionIsReadBackAndEmptyForSomeoneWhoNeverAccepted(t *
 		t.Fatalf("a later acceptance replaces the earlier one: %q", version)
 	}
 }
+
+// The state must agree with the sweep: whoever the sweep would not grant is blocked.
+func TestTheTrialStateIsBlockedForWhoeverTheSweepPassesOver(t *testing.T) {
+	store := testStore(t)
+	ctx := credgen.Unchecked(context.Background())
+	for id, change := range map[string]string{
+		"ready":      "",
+		"unverified": `UPDATE users SET email_verified_at = NULL WHERE id = 'unverified'`,
+		"inactive":   `UPDATE users SET active = false WHERE id = 'inactive'`,
+		"paid":       `UPDATE orgs SET tier = 'PRO' WHERE id = 'org-paid'`,
+	} {
+		creditPerson(t, store, id)
+		if change == "" {
+			continue
+		}
+		if _, err := store.seed().Exec(change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := store.PendingCreditTrialUsers(ctx, creditsTerms, 10)
+	if err != nil || len(pending) != 1 || pending[0] != "ready" {
+		t.Fatalf("pending %v %v", pending, err)
+	}
+	for id, blocked := range map[string]bool{"ready": false, "unverified": true, "inactive": true, "paid": true} {
+		state, err := store.CreditTrialState(ctx, id)
+		if err != nil || state.State != "none" || state.Blocked != blocked {
+			t.Errorf("%s: %+v %v, want blocked %v", id, state, err, blocked)
+		}
+	}
+	grant(t, store, "ready")
+	if state, err := store.CreditTrialState(ctx, "ready"); err != nil || state.State != "granted" || state.Blocked {
+		t.Errorf("granted: %+v %v", state, err)
+	}
+}

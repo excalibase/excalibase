@@ -30,6 +30,7 @@ async function mockWorld(page: Page, world: World) {
   await at('**/api/notices/active', () => ({ notice: null }));
   await at('**/api/projects/p1/functions/runtime/status', () => ({ status: 'healthy', healthy: true }));
   await at('**/api/schema/p1/tables*', () => [{ name: 'orders', schema: 'public', type: 'table', comment: null }]);
+  await at('**/api/schema/p1/tables/orders/columns*', () => [{ name: 'id' }]);
   await at('**/api/projects/p1/metrics-keys', () => []);
   await at('**/api/provision/p1/cluster', () => ({ instances: 1, synchronousReplication: false, canChange: true }));
   await at('**/api/provision/p1/permissions/', () => ({ projectId: 'p1', version: 1, tables: world.reads.map((role) => ({ table: 'public.orders', role, select: { columns: '*' } })), functions: [], functionPermissions: [] }));
@@ -54,6 +55,7 @@ async function mockWorld(page: Page, world: World) {
   });
   await at('**/api/projects/p1/apps/api', () => APP);
   await at('**/api/projects/p1/apps/api/deploys*', () => []);
+  await at('**/api/projects/p1/apps/api/deploy', () => ({ id: 'd1', appId: 'api', revision: 1, image: APP.image, status: 'pending', createdAt: '2026-10-02T00:00:00Z' }));
   await at('**/api/projects/p1/registry-credentials/', () => [{ registry: 'ghcr.io' }]);
   await at('**/api/projects/p1/app-templates/', () => [{ id: 'web', fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' } }]);
   await at('**/api/projects/p1/sites/', () => []);
@@ -126,6 +128,7 @@ test.describe('Add service and the first API call', () => {
     const sent = world.posts.find((post) => post.url.endsWith('/apps/'));
     expect(sent?.body).toContain('"args":["node","server.js"]');
     expect(sent?.body).toContain('"healthCheckPath":"/healthz"');
+    expect(world.posts.some((post) => post.url.endsWith('/apps/api/deploy'))).toBe(true);
     expect(problems).toEqual([]);
   });
 

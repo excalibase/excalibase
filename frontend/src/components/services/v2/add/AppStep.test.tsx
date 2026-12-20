@@ -11,7 +11,7 @@ vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), p
 
 const created = { id: 'api', projectId: 'p1', name: 'api', image: 'x', env: [], port: 8080, replicas: 1, tier: 'FREE', status: 'PROVISIONING', version: 1 };
 
-function setup(over: { registries?: string[]; databaseName?: string; createError?: unknown; fit?: unknown } = {}) {
+function setup(over: { registries?: string[]; databaseName?: string; createError?: unknown; deployError?: unknown; fit?: unknown } = {}) {
   vi.clearAllMocks();
   vi.mocked(api.get).mockImplementation((async (url: string) => {
     if (url.includes('registry-credentials')) return { data: (over.registries ?? []).map((registry) => ({ registry })) };
@@ -20,10 +20,11 @@ function setup(over: { registries?: string[]; databaseName?: string; createError
   }) as never);
   vi.mocked(api.post).mockImplementation((async (url: string) => {
     if (over.createError && url.endsWith('/apps/')) throw over.createError;
+    if (over.deployError && url.endsWith('/deploy')) throw over.deployError;
     return { data: created };
   }) as never);
   vi.mocked(api.put).mockResolvedValue({ data: {} } as never);
-  const props = { onBack: vi.fn(), onCancel: vi.fn(), onCreated: vi.fn(), onPartial: vi.fn() };
+  const props = { onBack: vi.fn(), onCancel: vi.fn(), onCreated: vi.fn(), onPartial: vi.fn(), onDeployFailed: vi.fn() };
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
@@ -214,5 +215,47 @@ describe('AppStep', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('"Deploy app" deploys the app (EXC-1035 U19)', () => {
+  const deploys = () => vi.mocked(api.post).mock.calls.filter(([url]) => String(url).endsWith('/deploy'));
+  const fill = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/api:1.4');
+    await user.click(screen.getByRole('button', { name: 'Deploy app' }));
+  };
+
+  test('creates the app and then starts its first deploy', async () => {
+    const { user, onCreated } = setup();
+    await fill(user);
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(deploys().map(([url]) => url)).toEqual(['/projects/p1/apps/api/deploy']);
+  });
+
+  test('a create that is refused deploys nothing', async () => {
+    const { user } = setup({ createError: new Error('no room') });
+    await fill(user);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(deploys()).toHaveLength(0);
+  });
+
+  test('a deploy that is refused still opens the app that now exists, and says why', async () => {
+    const { user, onCreated, onPartial, onDeployFailed } = setup({ deployError: { response: { status: 409, data: { error: 'no capacity right now' } } } });
+    await fill(user);
+    await waitFor(() => expect(onDeployFailed).toHaveBeenCalledWith(expect.objectContaining({ id: 'api' }), 'The app was created, but the deploy did not start: no capacity right now'));
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(onPartial).not.toHaveBeenCalled();
+  });
+});
+
+describe('the deploy list after "Deploy app" (EXC-1035 U19)', () => {
+  test('is read again, so the new app does not keep saying it was never deployed', async () => {
+    const stale = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const { user, onCreated } = setup();
+    await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/api:1.4');
+    await user.click(screen.getByRole('button', { name: 'Deploy app' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(stale).toHaveBeenCalledWith({ queryKey: ['apps', 'p1', 'api', 'deploys'] });
+    stale.mockRestore();
   });
 });

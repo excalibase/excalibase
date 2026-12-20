@@ -8,7 +8,7 @@ import { usePostgresCatalog, findMajor, type PostgresMajor } from '../../api/pos
 import { useMySQLCatalog } from '../../api/mysqlCatalog';
 import { useMySQLOffered, useServerlessOffered, useSingleHost } from '../../hooks/useDeploymentMode';
 import { passwordProblem } from '../../utils/databasePassword';
-import { validateFields, type Engine } from './provisionModel';
+import { validateFields, versionEngineLabel, type Engine } from './provisionModel';
 
 interface Options {
   // The organization to start on when the person belongs to it; otherwise the only org, or none.
@@ -117,7 +117,7 @@ export function useProvisionForm({ preferredOrgId, landing }: Options = {}) {
     if (preferred) setOrgId(preferred.id);
   }, [orgs, preferredOrgId, orgChosen]);
 
-  const engineLabel = isMySQL ? 'MySQL' : 'PostgreSQL';
+  const engineLabel = versionEngineLabel(isMySQL, isDocumentDbEngine || documentDb);
   const fieldErrors = attempted
     ? validateFields({ projectName, orgId, postgresVersion: chosenVersion, needsVersion: !withoutDatabase, engineLabel })
     : {};

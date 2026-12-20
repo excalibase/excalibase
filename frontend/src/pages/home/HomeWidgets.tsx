@@ -7,7 +7,7 @@ import { planLabel } from '../../hooks/useMemberOrgs';
 import type { OrgUsage } from '../usage/usageModel';
 import { projectsValue } from '../usage/UsageParts';
 import type { CreditOverview } from '../../api/credits';
-import { dollars, daysLeft } from '../usage/creditsFormat';
+import { creditOnItsWay, dollars, daysLeft } from '../usage/creditsFormat';
 import { cpuText, memoryText, type PlanBudget } from '../../api/planBudget';
 
 export function Widget({ title, children }: { readonly title: string; readonly children: ReactNode }) {
@@ -79,7 +79,9 @@ function creditNotes(credit: CreditOverview, now: Date): { expires?: string; war
   let warning: string | undefined;
   if (credit.balanceMicros === 0 && credit.entries.length > 0) warning = 'Your credit is used up.';
   else if (granted > 0 && credit.balanceMicros < granted * LOW_CREDIT_SHARE) warning = 'Your credit is running low.';
-  const offer = credit.trial.state === 'needs_terms' ? `Accept the credit terms to get ${dollars(credit.trial.amountMicros)}.` : undefined;
+  let offer: string | undefined;
+  if (credit.trial?.state === 'needs_terms') offer = `Accept the credit terms to get ${dollars(credit.trial.amountMicros)}.`;
+  if (credit.trial?.state === 'pending') offer = creditOnItsWay(credit.trial.amountMicros);
   return { expires: dayCount(left), warning, offer };
 }
 

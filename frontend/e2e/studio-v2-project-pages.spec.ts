@@ -41,6 +41,7 @@ async function mockWorld(page: Page) {
   await at('**/api/projects/p1/functions/runtime/status', { status: 'healthy', healthy: true });
   await at('**/api/projects/p1/metrics-keys', []);
   await at('**/api/schema/p1/tables*', [{ name: 'orders' }]);
+  await at('**/api/schema/p1/tables/orders/columns*', [{ name: 'id' }]);
   await at('**/api/projects/p1/sdk-keys/', { keys: [{ id: 7, keyPrefix: 'abc12345', keyType: 'publishable', name: 'web app', createdAt: '2026-10-01T00:00:00Z' }] });
   await at('**/api/projects/p1/cors', { allowedOrigins: [], allowWildcard: false, canChange: true });
   await at('**/api/projects/p1/db-endpoint', { projectId: 'p1', publicOffered: true, publicEnabled: false, available: false, host: '', port: 0, requireTls: true, database: 'app', username: 'excalibase_app', connectionStrings: { requireTls: '', allowPlaintext: '' }, caCertificate: '', canChange: true });

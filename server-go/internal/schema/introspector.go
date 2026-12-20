@@ -351,11 +351,20 @@ func (i *Introspector) TestConnection(ctx context.Context, db *sql.DB) bool {
 
 // --- SQL queries ---
 
+// tablesQuery leaves out the views an extension owns (pg_stat_statements on
+// every new database): nobody made them, and they read as the person's tables.
 const tablesQuery = `
 SELECT table_name, table_schema, table_type
 FROM information_schema.tables
 WHERE table_schema = $1
 AND table_type IN ('BASE TABLE', 'VIEW')
+AND NOT (table_type = 'VIEW' AND EXISTS (
+    SELECT 1 FROM pg_depend d
+    JOIN pg_class c ON c.oid = d.objid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'e'
+      AND n.nspname = table_schema AND c.relname = table_name
+))
 ORDER BY table_name`
 
 // columnsQuery flags a column unique only when a UNIQUE constraint covers it

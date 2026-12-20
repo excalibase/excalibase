@@ -172,6 +172,7 @@ describe('ProjectContainerPage', () => {
     expect(globalThis.location.href).not.toContain(SECRET);
     expect(JSON.stringify(log.mock.calls)).not.toContain(SECRET);
     fireEvent.click(screen.getByRole('button', { name: /saved it/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close anyway' }));
     await waitFor(() => expect(screen.queryByText(SECRET)).toBeNull());
   });
 

@@ -92,6 +92,8 @@ type Statement struct {
 // TrialState is where a person stands with the sign-up credit.
 type TrialState struct {
 	State string `json:"state"`
+	// Blocked is set on a person without a claim whom the sweep would pass over: no grant is on its way.
+	Blocked bool `json:"-"`
 }
 
 // Ledger is the credit store. Every method that changes money runs in one

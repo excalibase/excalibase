@@ -31,12 +31,18 @@ export interface HostCertificate {
   failureReason?: string;
 }
 
+// A new app has its address before its certificate exists, so "none" is asked about again too, less often.
+export const hostCertificatePollMs = (status: HostCertificate['status'] | undefined, pollMs: number): number | false => {
+  if (status === 'issuing') return pollMs;
+  return status === 'none' ? 15_000 : false;
+};
+
 export const useAppHostCertificate = (projectId: string, appId: string, pollMs = 5000) =>
   useQuery({
     queryKey: ['apps', projectId, appId, 'certificate'] as const,
     queryFn: async () =>
       (await api.get<HostCertificate>(`/projects/${projectId}/apps/${appId}/certificate`)).data,
-    refetchInterval: (query) => (query.state.data?.status === 'issuing' ? pollMs : false),
+    refetchInterval: (query) => hostCertificatePollMs(query.state.data?.status, pollMs),
   });
 
 const useDomainMutation = <T>(

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSdkKeys } from '../../../../api/sdkKeys';
 import { useApiUrl } from '../../../../hooks/useDeploymentMode';
-import { useTables } from '../../../../hooks/useSchemaTables';
+import { useColumns, useTables } from '../../../../hooks/useSchemaTables';
+import { GraphqlNameHint } from '../../../GraphqlNameHint';
 import { connectEndpoints, curlSnippet, sdkInstall, sdkSnippet } from '../../../../utils/connectSnippets';
 import { cn } from '../../../../utils/cn';
 import { ConnectCard, Note, WARN_BADGE } from './ConnectCard';
@@ -32,6 +33,7 @@ export function ConnectApiCard({ projectId }: { readonly projectId: string }) {
   const keys = useSdkKeys(projectId);
   const tables = useTables(projectId);
   const [snippet, setSnippet] = useState<Snippet>('curl');
+  const columns = useColumns(projectId, tables.data?.[0]?.name ?? '');
   if (isLoading) return <ConnectCard title="API: GraphQL and REST"><span className="h-24 animate-pulse rounded-md bg-bg-tertiary" /></ConnectCard>;
   const noKey = keys.data?.every((key) => key.keyType !== 'publishable') === true;
   if (!apiUrl) {
@@ -45,7 +47,8 @@ export function ConnectApiCard({ projectId }: { readonly projectId: string }) {
   }
   const urls = connectEndpoints(apiUrl, projectId);
   const table = tables.data?.[0]?.name;
-  const code = snippet === 'curl' ? curlSnippet(apiUrl, projectId, table) : `${sdkInstall}\n\n${sdkSnippet(apiUrl, projectId, table)}`;
+  const names = columns.data?.map?.((column) => column.name);
+  const code = snippet === 'curl' ? curlSnippet(apiUrl, projectId, table, undefined, names) : `${sdkInstall}\n\n${sdkSnippet(apiUrl, projectId, table, undefined, names)}`;
   return (
     <ConnectCard title="API: GraphQL and REST" aside={noKey && <span className={WARN_BADGE}>Setup needed: no publishable key</span>}>
       <p className="text-text-tertiary">Your tables become an API the moment you allow a role to read them. Call it from a browser with a publishable key.</p>
@@ -67,6 +70,7 @@ export function ConnectApiCard({ projectId }: { readonly projectId: string }) {
         </pre>
         <CopyButton value={code} label="Copy snippet" />
       </div>
+      <GraphqlNameHint table={table} />
       <Note>A table answers once its API permissions let the caller&apos;s role read it.</Note>
     </ConnectCard>
   );

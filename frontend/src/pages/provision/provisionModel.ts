@@ -28,13 +28,19 @@ export interface FormFields {
 
 export type FieldErrors = Partial<Record<'projectName' | 'orgId' | 'postgresVersion', string>>;
 
+// Whose version is being asked for: DocumentDB runs on a Postgres version.
+export function versionEngineLabel(mysql: boolean, documentDb: boolean): string {
+  if (mysql) return 'MySQL';
+  return documentDb ? 'Postgres' : 'PostgreSQL';
+}
+
 export function validateFields({ projectName, orgId, postgresVersion, needsVersion, engineLabel }: FormFields): FieldErrors {
   const errors: FieldErrors = {};
   const name = projectName.trim();
   if (!name) errors.projectName = 'Enter a project name.';
   else if (name.length > PROJECT_NAME_MAX) errors.projectName = `Project name must be ${PROJECT_NAME_MAX} characters or fewer.`;
   if (!orgId) errors.orgId = 'Choose an organization for the project.';
-  if (needsVersion && !postgresVersion) errors.postgresVersion = `Choose a ${engineLabel} version.`;
+  if (needsVersion && !postgresVersion) errors.postgresVersion = engineLabel === 'Postgres' ? 'Choose a Postgres version for DocumentDB.' : `Choose a ${engineLabel} version.`;
   return errors;
 }
 

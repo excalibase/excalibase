@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -49,5 +49,22 @@ describe('ConnectSnippets', () => {
     expect(await screen.findByTestId('connect-unavailable')).toHaveTextContent(/PUBLIC_BASE_URL/);
     expect(screen.queryByTestId('connect-code')).toBeNull();
     expect(screen.queryByText(/excalibase\.io/)).toBeNull();
+  });
+});
+
+describe('ConnectSnippets GraphQL example (EXC-1035 U11)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('queries the first table by its GraphQL name and says how the two APIs name it', async () => {
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url === '/config') return { data: { deploymentMode: 'cloud', apiUrl: 'https://api.example.test' } } as never;
+      if (url === '/schema/proj-1/tables') return { data: [{ name: 'notes' }] } as never;
+      if (url === '/schema/proj-1/tables/notes/columns') return { data: [{ name: 'id' }, { name: 'body' }] } as never;
+      return { data: [] } as never;
+    });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><ConnectSnippets projectId="proj-1" /></MemoryRouter></QueryClientProvider>);
+    await userEvent.click(await screen.findByRole('tab', { name: /curl/i }));
+    await waitFor(() => expect(screen.getByTestId('connect-code').textContent).toContain('{ publicNotes { id body } }'));
+    expect(screen.getByTestId('graphql-name-hint')).toHaveTextContent('GraphQL calls the table notes publicNotes (the schema name comes first). REST calls it notes.');
   });
 });

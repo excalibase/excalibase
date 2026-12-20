@@ -441,3 +441,27 @@ describe('ProjectServicesPage', () => {
     });
   });
 });
+
+describe('the add dialog while the project gets its first service (EXC-1035 U19)', () => {
+  test('stays where it is when the project stops being empty', async () => {
+    const world: World = { project: project({ noDatabase: true }) };
+    stub(world);
+    vi.mocked(api.post).mockImplementation((async (url: string) => {
+      if (url.endsWith('/deploy')) return new Promise(() => {});
+      world.apps = [app];
+      return { data: app };
+    }) as never);
+    renderAt('/project/p1?add=app');
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('Name'), 'api');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.type(screen.getByLabelText('Image'), 'ghcr.io/me/api:1');
+    await user.click(screen.getByRole('button', { name: 'Deploy app' }));
+    expect(await screen.findByRole('list', { name: 'Services' })).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'App from an image' });
+    expect(within(dialog).getByRole('button', { name: 'Deploying…' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Back' })).toBeDisabled();
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+  });
+});

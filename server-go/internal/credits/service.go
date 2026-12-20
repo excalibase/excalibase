@@ -120,9 +120,10 @@ func (s *Service) trialFor(ctx context.Context, userID string) (TrialView, error
 	if err != nil {
 		return view, err
 	}
-	if accepted != s.rules.TermsVersion {
+	switch {
+	case accepted != s.rules.TermsVersion:
 		view.State = "needs_terms"
-	} else {
+	case !state.Blocked:
 		view.State = "pending"
 	}
 	return view, nil

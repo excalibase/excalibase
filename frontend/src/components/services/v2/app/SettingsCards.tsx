@@ -5,6 +5,8 @@ import { internalAddresses } from '../../../../pages/ContainerDetailPage';
 import { describeTier } from '../../../containers/appCopy';
 import { Section } from '../sections';
 import { imageRegistry } from '../add/registryHost';
+import { HostCertificateBadge } from '../../../containers/AppDomains';
+import { useCustomDomainsEnabled } from '../../../../hooks/useDeploymentMode';
 
 // Which saved login a deploy uses: the project's one for the registry the image is on.
 export function registryLine(image: string, saved: readonly string[] | undefined): string {
@@ -36,6 +38,7 @@ export function ResourcesCard({ app }: { readonly app: App }) {
 }
 
 export function AddressCard({ app }: { readonly app: App }) {
+  const customDomains = useCustomDomainsEnabled();
   const inside = internalAddresses(app);
   const args = app.args?.join(' ');
   return (
@@ -45,6 +48,7 @@ export function AddressCard({ app }: { readonly app: App }) {
       ) : (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           {app.url ? <a href={app.url} target="_blank" rel="noreferrer"><code>{app.url}</code></a> : <span className="text-text-secondary">No address yet: it appears after the first deploy.</span>}
+          {app.url && customDomains && <HostCertificateBadge projectId={app.projectId} appId={app.id} />}
         </p>
       )}
       <dl className="space-y-1 text-sm">

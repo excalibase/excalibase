@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { OneTimePasswordPanel } from './OneTimePasswordPanel';
@@ -62,6 +62,8 @@ describe('OneTimePasswordPanel', () => {
   test('drops the password from the page once saved', async () => {
     const user = userEvent.setup();
     const { container } = render(<Harness address={PUBLIC} />);
+    recordClipboard();
+    await user.click(screen.getByRole('button', { name: 'Copy password' }));
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
     expect(screen.getByText('saved')).toBeInTheDocument();
     expect(container.innerHTML).not.toContain(PASSWORD);
@@ -115,5 +117,61 @@ describe('OneTimePasswordPanel', () => {
     render(<Harness address={{ kind: 'none' }} />);
     const csv = decodeURIComponent(screen.getByRole('link', { name: /download csv/i }).getAttribute('href')!);
     expect(csv.split('\n')[1].startsWith('"Not reachable from the internet","",')).toBe(true);
+  });
+});
+
+describe('closing before the password was saved (EXC-1035 U4)', () => {
+  const done = () => screen.getByRole('button', { name: "I've saved it" });
+
+  test('asks first when the password was neither copied nor downloaded', async () => {
+    const user = userEvent.setup();
+    render(<Harness address={PUBLIC} />);
+    await user.click(done());
+    expect(screen.getByRole('dialog', { name: 'Close without a copy?' })).toBeInTheDocument();
+    expect(screen.getByTestId('otp-password')).toHaveTextContent(PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Close anyway' }));
+    expect(screen.getByText('saved')).toBeInTheDocument();
+  });
+
+  test('keeps the password on screen when the person goes back', async () => {
+    const user = userEvent.setup();
+    render(<Harness address={PUBLIC} />);
+    await user.click(done());
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByTestId('otp-password')).toHaveTextContent(PASSWORD);
+  });
+
+  test('closes at once after the copy button', async () => {
+    const user = userEvent.setup();
+    render(<Harness address={PUBLIC} />);
+    recordClipboard();
+    await user.click(screen.getByRole('button', { name: 'Copy password' }));
+    await user.click(done());
+    expect(screen.getByText('saved')).toBeInTheDocument();
+  });
+
+  test('closes at once after the password was copied by hand', async () => {
+    const user = userEvent.setup();
+    render(<Harness address={PUBLIC} />);
+    fireEvent.copy(screen.getByTestId('otp-password'));
+    await user.click(done());
+    expect(screen.getByText('saved')).toBeInTheDocument();
+  });
+
+  test('closes at once after the CSV was downloaded', async () => {
+    const user = userEvent.setup();
+    render(<Harness address={PUBLIC} />);
+    await user.click(screen.getByRole('link', { name: /download csv/i }));
+    await user.click(done());
+    expect(screen.getByText('saved')).toBeInTheDocument();
+  });
+
+  test('a copy button that fails does not count as a copy', async () => {
+    const user = userEvent.setup();
+    render(<Harness address={PUBLIC} />);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('blocked')) } });
+    await user.click(screen.getByRole('button', { name: 'Copy password' }));
+    await user.click(done());
+    expect(screen.getByRole('dialog', { name: 'Close without a copy?' })).toBeInTheDocument();
   });
 });

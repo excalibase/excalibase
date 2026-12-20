@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
 import { renderApp, renderNode, setupApi, world } from './appTabKit';
 import { AppSettingsTab } from './AppSettingsTab';
+import { hostCertificatePollMs } from '../../../../api/appDomains';
 import { DeleteAppCard } from './DeleteAppCard';
 
 vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
@@ -253,5 +254,38 @@ describe('a background version bump', () => {
     renderNode(<AppSettingsTab {...props} app={world.app as never} />);
     await screen.findByLabelText('Image');
     expect(screen.queryByText(/The app changed since/)).not.toBeInTheDocument();
+  });
+});
+
+describe('the public address in Settings (EXC-1035 U21)', () => {
+  const serve = (status: string) => {
+    const base = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(((url: string) => {
+      if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, customDomains: true, features: {} } });
+      if (url.endsWith('/apps/api/certificate')) return Promise.resolve({ data: { status } });
+      return base(url);
+    }) as never);
+  };
+
+  test('says the address is not ready for HTTPS while its certificate is being issued', async () => {
+    serve('issuing');
+    renderApp('settings');
+    expect(await screen.findByTestId('host-certificate-wait')).toHaveTextContent('not ready for HTTPS yet');
+  });
+
+  test('says nothing of the kind once the certificate is there', async () => {
+    serve('active');
+    renderApp('settings');
+    expect(await screen.findByTestId('host-certificate')).toHaveTextContent('HTTPS');
+    expect(screen.queryByTestId('host-certificate-wait')).not.toBeInTheDocument();
+  });
+});
+
+describe('an address whose certificate does not exist yet (EXC-1035 U21)', () => {
+  test('is asked about again, so the message appears without a reload', () => {
+    expect(hostCertificatePollMs('none', 5000)).toBe(15_000);
+    expect(hostCertificatePollMs('issuing', 5000)).toBe(5000);
+    expect(hostCertificatePollMs('active', 5000)).toBe(false);
+    expect(hostCertificatePollMs(undefined, 5000)).toBe(false);
   });
 });

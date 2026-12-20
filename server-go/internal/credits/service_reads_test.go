@@ -280,3 +280,14 @@ func TestTheOverviewSaysWhetherUsageIsBilledYet(t *testing.T) {
 		}
 	}
 }
+
+// Saying "pending" to someone the sweep passes over would promise a credit that never comes.
+func TestTheTrialIsNotPendingForSomeoneWhoCannotBeGranted(t *testing.T) {
+	for accepted, want := range map[string]string{"terms-1": "none", "": "needs_terms"} {
+		ledger := &readLedger{trial: TrialState{State: "none", Blocked: true}, acceptedTerms: accepted}
+		overview, err := newReadService(ledger).Overview(context.Background(), "o1", "u1")
+		if err != nil || overview.Trial.State != want {
+			t.Errorf("accepted %q: %q %v, want %q", accepted, overview.Trial.State, err, want)
+		}
+	}
+}

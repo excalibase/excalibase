@@ -49,7 +49,7 @@ export function NewProjectForm() {
     if (card !== 'postgres' && card !== 'documentdb') return null;
     return (
       <>
-        <VersionSelect label={card === 'postgres' ? 'Postgres version' : 'DocumentDB version'} versions={majors} value={f.postgresVersion} onChange={f.chooseVersion}
+        <VersionSelect label={card === 'postgres' ? 'Postgres version' : 'Postgres version for DocumentDB'} text={card === 'postgres' ? 'Version' : 'Postgres version'} versions={majors} value={f.postgresVersion} onChange={f.chooseVersion}
           isLoading={f.catalog.isLoading} error={f.catalog.error} placeholder="Choose a version" testId="pg-version-error" />
         <span data-testid="documentdb-permanence" className="text-xs text-text-tertiary">{PERMANENCE}</span>
       </>

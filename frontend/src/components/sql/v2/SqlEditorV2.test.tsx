@@ -167,7 +167,7 @@ describe('SqlEditorV2', () => {
     first.unmount();
     const second = renderPage({}, '/project/p2/sql');
     await waitFor(() => expect(run()).toBeEnabled());
-    expect(editorText(second.container)).toBe('SELECT * FROM users;');
+    expect(editorText(second.container)).toBe('SELECT now();');
     expect(localStorage.getItem(sqlTabsKey('u1', 'p2'))).toBeNull();
   });
 
@@ -176,7 +176,7 @@ describe('SqlEditorV2', () => {
     useAuthStore.getState().setAuth({ id: 'u2', username: 'b', email: 'b@x.test', role: 'user' });
     const { container } = renderPage();
     await waitFor(() => expect(run()).toBeEnabled());
-    expect(editorText(container)).toBe('SELECT * FROM users;');
+    expect(editorText(container)).toBe('SELECT now();');
   });
 
   test('the page has its own test id', async () => {
@@ -189,7 +189,7 @@ describe('SqlEditorV2', () => {
     await waitFor(() => expect(run()).toBeEnabled());
     typeIntoEditor(container, 'SELECT only_p1');
     await userEvent.click(screen.getByRole('link', { name: 'other project' }));
-    await waitFor(() => expect(editorText(container)).toBe('SELECT * FROM users;'));
+    await waitFor(() => expect(editorText(container)).toBe('SELECT now();'));
     typeIntoEditor(container, 'SELECT only_p2');
     await userEvent.click(screen.getByRole('button', { name: 'New query' }));
     expect(localStorage.getItem(sqlTabsKey('u1', 'p2'))).toContain('only_p2');
@@ -384,3 +384,67 @@ describe('SqlEditorV2 backfill offer', () => {
   });
 
 });
+
+describe('SqlEditorV2 results and tables (EXC-1035 U8, U9, U10)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
+  });
+
+  test('the result sits above the batch card and is scrolled to after a run', async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this); };
+    vi.mocked(api.post).mockResolvedValue({ data: { columns: [{ name: 'one', dataType: 'INT4' }], rows: [[1]] } } as never);
+    renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    expect(scrolled).toHaveLength(0);
+    await userEvent.click(run());
+    const result = await screen.findByTestId('query-results');
+    expect(result.compareDocumentPosition(screen.getByTestId('backfill-panel')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(scrolled.some((node) => node.contains(result))).toBe(true));
+  });
+
+  test('a table created by a run appears in the list without a reload, and the editor is not rebuilt', async () => {
+    const tables = [{ name: 'users', schema: 'public', type: 'table', comment: null }];
+    vi.mocked(api.post).mockImplementation((async () => {
+      tables.push({ name: 'notes', schema: 'public', type: 'table', comment: null });
+      return { data: { command: 'EXEC', affectedRows: 0 } };
+    }) as never);
+    const { container } = renderPage({ tables: [...tables] });
+    const served = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(((url: string) => (url === '/schema/p1/tables' ? Promise.resolve({ data: [...tables] }) : served(url))) as never);
+    await screen.findByRole('button', { name: 'users' });
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, 'select create_notes()');
+    const editor = container.querySelector('.cm-content');
+    await userEvent.click(run());
+    expect(await screen.findByRole('button', { name: 'notes' })).toBeInTheDocument();
+    expect(container.querySelector('.cm-content')).toBe(editor);
+    expect(editorText(container)).toBe('select create_notes()');
+  });
+
+  test('a new editor starts with a query that works on an empty database', async () => {
+    const { container } = renderPage({ tables: [] });
+    await waitFor(() => expect(run()).toBeEnabled());
+    expect(editorText(container)).toBe('SELECT now();');
+  });
+});
+
+describe('SqlEditorV2 warning before a risky statement (EXC-1035 U8)', () => {
+  test('is scrolled to as well, or Run looks like it did nothing', async () => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this); };
+    vi.mocked(api.post).mockResolvedValue({ data: { advice: [{ code: 'x', severity: 'warning', message: 'This locks the table', statement: 'drop table users' }] } } as never);
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, 'drop table users');
+    await userEvent.click(run());
+    const warning = await screen.findByText(/This locks the table/);
+    await waitFor(() => expect(scrolled.some((node) => node.contains(warning))).toBe(true));
+  });
+});
+

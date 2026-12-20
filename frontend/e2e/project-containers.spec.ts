@@ -46,6 +46,7 @@ test.describe('project container page', () => {
     expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(SECRET);
     expect(page.url()).not.toContain(SECRET);
     await page.getByRole('button', { name: /saved it/i }).click();
+    await page.getByRole('button', { name: 'Close anyway' }).click();
     await expect(page.getByText(SECRET)).toHaveCount(0);
     await expect(page.getByTestId('service-row').first()).toContainText('Provisioning');
     state.row = container([{ kind: 'database', id: 'db-1', name: 'main', status: 'ACTIVE' }, web]);
