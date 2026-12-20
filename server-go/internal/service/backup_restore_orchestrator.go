@@ -52,6 +52,9 @@ type RestoreOrchestrator struct {
 	// orgGuard refuses a restore or copy for a suspended owner's organisation (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
 
+	// settler removes what an abandoned restore into a new project made (EXC-1036); nil keeps the older sweep.
+	settler RestoreTargetSettler
+
 	mu    sync.Mutex
 	steps []RestoreStep
 }
@@ -263,6 +266,10 @@ const (
 // fresh. That is what makes it safe during a rolling deploy: a restarting
 // replica sees its peers' restores as live and leaves them running.
 func (o *RestoreOrchestrator) SweepAbandoned(ctx context.Context) error {
+	finder, ok := o.jobs.(storage.AbandonedRestoreJobs)
+	if ok && o.settler != nil {
+		return o.sweepSettling(ctx, finder)
+	}
 	failed, err := o.jobs.FailAbandonedRestoreJobs(ctx, o.instance, o.stale, abandonedRestoreReason)
 	if err != nil {
 		return fmt.Errorf("fail abandoned restore jobs: %w", err)
@@ -272,6 +279,50 @@ func (o *RestoreOrchestrator) SweepAbandoned(ctx context.Context) error {
 		o.markTargetInterrupted(job)
 	}
 	return nil
+}
+
+// SetTargetSettler makes the sweep remove what an abandoned restore into a new project made before it fails
+// the job. Without one, or on a store that cannot look before it fails, the sweep fails the job and marks the target.
+func (o *RestoreOrchestrator) SetTargetSettler(s RestoreTargetSettler) { o.settler = s }
+
+// sweepSettling looks at the jobs a dead process left, removes what each restore into a new project made, and
+// only then fails the job: a removal that did not finish leaves the job for the next pass.
+func (o *RestoreOrchestrator) sweepSettling(ctx context.Context, finder storage.AbandonedRestoreJobs) error {
+	jobs, err := finder.FindAbandonedRestoreJobs(ctx, o.instance, o.stale)
+	if err != nil {
+		return fmt.Errorf("find abandoned restore jobs: %w", err)
+	}
+	for _, job := range jobs {
+		o.settleAbandoned(ctx, finder, job)
+	}
+	return nil
+}
+
+func (o *RestoreOrchestrator) settleAbandoned(ctx context.Context, finder storage.AbandonedRestoreJobs, job domain.RestoreJob) {
+	reason := abandonedRestoreReason
+	if job.Mode != domain.RestoreModeInPlace {
+		served, err := o.settler.SettleAbandonedRestore(ctx, job)
+		if err != nil {
+			o.logger.Printf("restore %s: settle the abandoned target %s (tried again next pass): %v", job.ID, job.NewProjectID, err)
+			return
+		}
+		reason = abandonedNewProjectReason
+		if served {
+			reason = abandonedServingReason
+		}
+	}
+	failed, err := finder.FailAbandonedRestoreJob(ctx, job.ID, o.instance, o.stale, reason)
+	switch {
+	case err != nil:
+		o.logger.Printf("restore %s: fail the abandoned job: %v", job.ID, err)
+	case !failed:
+		o.logger.Printf("restore %s: the job moved on while it was being settled", job.ID)
+	default:
+		o.logger.Printf("restore %s: owner stopped responding for %s; marked FAILED", job.ID, o.stale)
+		if job.Mode == domain.RestoreModeInPlace {
+			o.markTargetInterrupted(job)
+		}
+	}
 }
 
 // markTargetInterrupted leaves the reason on the project the restore was

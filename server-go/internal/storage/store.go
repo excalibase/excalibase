@@ -496,6 +496,17 @@ type RestoreJobStore interface {
 	FailAbandonedRestoreJobs(ctx context.Context, owner string, staleAfter time.Duration, reason string) ([]domain.RestoreJob, error)
 }
 
+// AbandonedRestoreJobs is a job store that can look at the jobs a dead process left before failing them, so
+// what they made is removed first and a removal that did not finish is tried again by the next pass (EXC-1036).
+// A store without it fails them as FailAbandonedRestoreJobs does.
+type AbandonedRestoreJobs interface {
+	// FindAbandonedRestoreJobs lists the RUNNING jobs not owned by owner whose heartbeat is older than staleAfter.
+	FindAbandonedRestoreJobs(ctx context.Context, owner string, staleAfter time.Duration) ([]domain.RestoreJob, error)
+	// FailAbandonedRestoreJob fails one such job, and reports whether it did: false means the job moved on (its
+	// owner beat again, or it ended) and nothing was written.
+	FailAbandonedRestoreJob(ctx context.Context, id, owner string, staleAfter time.Duration, reason string) (bool, error)
+}
+
 // UserStore persists users for auth.
 type UserStore interface {
 	CreateUser(ctx context.Context, user *domain.User) error

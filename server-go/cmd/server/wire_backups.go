@@ -48,6 +48,10 @@ func wireRestoreOrchestrator(cfg config.AppConfig, sqlStore storage.PlatformStor
 		Slots: slots,
 	})
 	orchestrator.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
+	// A restore into a new project whose process stopped has what it made removed, so it can be started again.
+	if settler, ok := slots.(service.RestoreTargetSettler); ok {
+		orchestrator.SetTargetSettler(settler)
+	}
 	backupSvc := deps.backupHandler.Service()
 	backupSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	// Wrap the existing synchronous adapter.Restore as a single

@@ -395,3 +395,36 @@ func TestOrchestrator_RefusesAnUnallocatedTargetID(t *testing.T) {
 		t.Error("no job row may be written for a restore that cannot start")
 	}
 }
+
+// FindAbandonedRestoreJobs and FailAbandonedRestoreJob make the fake a storage.AbandonedRestoreJobs.
+func (f *fakeRestoreJobStore) FindAbandonedRestoreJobs(_ context.Context, owner string, staleAfter time.Duration) ([]domain.RestoreJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cutoff := f.now().Add(-staleAfter)
+	found := []domain.RestoreJob{}
+	for _, j := range f.jobs {
+		if j.Status != domain.RestoreStatusRunning || j.Owner == owner {
+			continue
+		}
+		if beat, err := time.Parse(time.RFC3339, j.HeartbeatAt); err == nil && beat.After(cutoff) {
+			continue
+		}
+		found = append(found, j)
+	}
+	return found, nil
+}
+
+func (f *fakeRestoreJobStore) FailAbandonedRestoreJob(_ context.Context, id, owner string, staleAfter time.Duration, reason string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j, ok := f.jobs[id]
+	if !ok || j.Status != domain.RestoreStatusRunning || j.Owner == owner {
+		return false, nil
+	}
+	if beat, err := time.Parse(time.RFC3339, j.HeartbeatAt); err == nil && beat.After(f.now().Add(-staleAfter)) {
+		return false, nil
+	}
+	j.Status, j.FailureReason = domain.RestoreStatusFailed, reason
+	f.jobs[id] = j
+	return true, nil
+}

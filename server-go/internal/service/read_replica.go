@@ -87,13 +87,26 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 	if err != nil {
 		return nil, err
 	}
-	replica, err := s.admitReplicaRow(source, name, req.OwnerID, maxReplicas)
+	// The lease is taken before the row exists, so a row anyone can see is one whose builder holds it.
+	ref, err := s.generateUniqueProjectRef()
 	if err != nil {
+		return nil, err
+	}
+	release, err := s.holdReplicaBuild(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	replica, err := s.admitReplicaRow(source, name, req.OwnerID, ref, maxReplicas)
+	if err != nil {
+		release()
 		return nil, err
 	}
 	builder := s.replicaBuilder
 	buildCtx := context.WithoutCancel(ctx)
-	s.startInBackground(func() { s.buildReplica(buildCtx, builder, replica, source) })
+	s.startInBackground(func() {
+		defer release()
+		s.buildReplica(buildCtx, builder, replica, source)
+	})
 	return replica, nil
 }
 
@@ -137,14 +150,10 @@ func (s *ProvisioningService) replicasOf(sourceID string) ([]*domain.DatabaseIns
 	return replicas, nil
 }
 
-func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, name, ownerID string, maxReplicas int) (*domain.DatabaseInstance, error) {
+func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, name, ownerID, ref string, maxReplicas int) (*domain.DatabaseInstance, error) {
 	admitter, ok := s.store.(storage.ReplicaAdmitter)
 	if !ok {
 		return nil, ErrReplicaStoreUnsupported
-	}
-	ref, err := s.generateUniqueProjectRef()
-	if err != nil {
-		return nil, err
 	}
 	copies := 1
 	replica := &domain.DatabaseInstance{

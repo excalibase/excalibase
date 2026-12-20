@@ -191,6 +191,10 @@ func (s *ProvisioningService) RunCreateRecovery(ctx context.Context, interval ti
 		if ids := s.RecoverInterruptedCreates(context.WithoutCancel(ctx)); len(ids) > 0 {
 			log.Printf("settled interrupted project creates: %v", ids)
 		}
+		// Read replicas (EXC-1036) are looked for in the same pass: the same lease, the same look.
+		if ids := s.RecoverInterruptedReplicas(context.WithoutCancel(ctx)); len(ids) > 0 {
+			log.Printf("settled interrupted read replicas: %v", ids)
+		}
 		select {
 		case <-ctx.Done():
 			return

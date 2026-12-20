@@ -185,3 +185,54 @@ func TestRestoreJobs_SweepSparesLiveOwnersAndFailsSilentOnes(t *testing.T) {
 		t.Errorf("swept job: %+v", got)
 	}
 }
+
+func seedAbandonedCandidates(t *testing.T, rs *RestoreJobsStore) {
+	t.Helper()
+	for _, id := range []string{"quiet", "alive"} {
+		if err := rs.UpsertRestoreJob(context.Background(), &domain.RestoreJob{ID: id, SourceProjectID: "src", NewProjectID: "dst-" + id,
+			Status: domain.RestoreStatusRunning, Mode: domain.RestoreModeNewProject, TargetKind: "latest", Owner: "replica-a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRestoreJobs_FindAbandonedListsOnlyWhatIsStaleAndNotOwn(t *testing.T) {
+	rs := NewRestoreJobs(testStore(t))
+	ctx := context.Background()
+	seedAbandonedCandidates(t, rs)
+	if found, err := rs.FindAbandonedRestoreJobs(ctx, "replica-b", time.Hour); err != nil || len(found) != 0 {
+		t.Fatalf("fresh heartbeats listed: %v %v", found, err)
+	}
+	if found, _ := rs.FindAbandonedRestoreJobs(ctx, "replica-a", 0); len(found) != 0 {
+		t.Fatalf("own jobs listed: %v", found)
+	}
+	found, err := rs.FindAbandonedRestoreJobs(ctx, "replica-b", 0)
+	if err != nil || len(found) != 2 || found[0].Mode != domain.RestoreModeNewProject || found[0].NewProjectID == "" {
+		t.Fatalf("listed %v %v", found, err)
+	}
+	if got, _ := rs.FindRestoreJob(ctx, "src", "quiet"); got.Status != domain.RestoreStatusRunning {
+		t.Fatalf("listing failed a job: %s", got.Status)
+	}
+}
+
+func TestRestoreJobs_FailAbandonedJobFailsOnlyThatJobOnlyOnce(t *testing.T) {
+	rs := NewRestoreJobs(testStore(t))
+	ctx := context.Background()
+	seedAbandonedCandidates(t, rs)
+	if ok, err := rs.FailAbandonedRestoreJob(ctx, "quiet", "replica-b", time.Hour, "x"); err != nil || ok {
+		t.Fatalf("a fresh job was failed: %v %v", ok, err)
+	}
+	if ok, err := rs.FailAbandonedRestoreJob(ctx, "quiet", "replica-b", 0, "settled"); err != nil || !ok {
+		t.Fatalf("fail: %v %v", ok, err)
+	}
+	if ok, _ := rs.FailAbandonedRestoreJob(ctx, "quiet", "replica-b", 0, "again"); ok {
+		t.Fatal("a failed job was failed twice")
+	}
+	got, _ := rs.FindRestoreJob(ctx, "src", "quiet")
+	if got.Status != domain.RestoreStatusFailed || got.FailureReason != "settled" {
+		t.Fatalf("job %+v", got)
+	}
+	if other, _ := rs.FindRestoreJob(ctx, "src", "alive"); other.Status != domain.RestoreStatusRunning {
+		t.Fatalf("the other job was failed: %s", other.Status)
+	}
+}

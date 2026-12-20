@@ -171,6 +171,33 @@ func (r *RestoreJobsStore) FailAbandonedRestoreJobs(ctx context.Context, owner s
 	return failed, rows.Err()
 }
 
+var _ storage.AbandonedRestoreJobs = (*RestoreJobsStore)(nil)
+
+func staleInterval(staleAfter time.Duration) string {
+	return fmt.Sprintf("%d milliseconds", staleAfter.Milliseconds())
+}
+
+// FindAbandonedRestoreJobs lists the jobs FailAbandonedRestoreJobs would fail, without failing them.
+func (r *RestoreJobsStore) FindAbandonedRestoreJobs(ctx context.Context, owner string, staleAfter time.Duration) ([]domain.RestoreJob, error) {
+	return queryRestoreJobs(ctx, r.s.db, restoreJobColumns+` WHERE status = 'RUNNING' AND owner <> $1 AND heartbeat_at < NOW() - $2::interval ORDER BY created_at`,
+		owner, staleInterval(staleAfter))
+}
+
+// FailAbandonedRestoreJob fails one job under the same condition as FailAbandonedRestoreJobs, so a job whose
+// owner beat again between the look and the write is left running.
+func (r *RestoreJobsStore) FailAbandonedRestoreJob(ctx context.Context, id, owner string, staleAfter time.Duration, reason string) (bool, error) {
+	res, err := r.s.db.ExecContext(ctx, `
+		UPDATE restore_jobs
+		SET status = 'FAILED', failure_reason = $1, updated_at = NOW()
+		WHERE id = $2 AND status = 'RUNNING' AND owner <> $3 AND heartbeat_at < NOW() - $4::interval`,
+		reason, id, owner, staleInterval(staleAfter))
+	if err != nil {
+		return false, fmt.Errorf("fail abandoned restore job: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // FindRestoreJob resolves a job within one project. The row names two
 // projects — the source that was dumped and the new project it was restored
 // into — and both are legitimate readers of their own restore, so either side
