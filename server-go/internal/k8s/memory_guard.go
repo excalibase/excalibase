@@ -41,8 +41,9 @@ const (
 )
 
 // smallPlanWorkMem is the work_mem a small plan starts with, half of
-// Postgres's 4MB: at 60 sessions the heavy load was still killed in some runs
-// with 4MB (bug 56, MEASUREMENTS-2).
+// Postgres's 4MB. With max_connections 60 neither was killed in 15 runs each,
+// but 4MB peaked at 391 of the 512 MiB and 2MB at 246, so this is the margin
+// (bug 56). One big hash aggregate takes about a quarter longer with it.
 const smallPlanWorkMem = "2MB"
 
 // MemoryGuardNames are every setting the guard may write, for a caller that
