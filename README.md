@@ -154,7 +154,7 @@ curl -X POST http://localhost:24005/api/provision \
     "projectName": "my-db",
     "orgId": "myorg",
     "databaseType": "POSTGRESQL",
-    "backup": {"enabled": true, "schedule": "0 2 * * *", "retention": 30},
+    "backup": {"enabled": true, "schedule": "0 2 * * *", "retention": 7},
     "parameters": {"work_mem": "16MB"}
   }'
 ```

@@ -19,3 +19,14 @@ func TestTheDocumentDBSettingReachesProvisioningAndRestore(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1045: the hosted platform limits the schedules it saves; a self-hosted install does not.
+func TestTheHostedModeReachesTheBackupSchedules(t *testing.T) {
+	for mode, want := range map[string]bool{"cloud": true, "selfhosted": false, "": false} {
+		backups := handler.NewBackupHandler(nil)
+		wireDocumentDBInstalled(config.AppConfig{DeploymentMode: mode}, service.NewProvisioningService(nil, nil, nil), backups)
+		if backups.Hosted() != want {
+			t.Errorf("DEPLOYMENT_MODE=%q: hosted = %v, want %v", mode, backups.Hosted(), want)
+		}
+	}
+}

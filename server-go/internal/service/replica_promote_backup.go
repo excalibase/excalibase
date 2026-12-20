@@ -48,6 +48,7 @@ func (s *ProvisioningService) promotionBackupPlan(ctx context.Context, replica *
 	if defaults := s.backupDefaults; defaults != nil {
 		plan.schedule, plan.retentionDays = defaults.Schedule, defaults.RetentionDays
 	}
+	plan.schedule, plan.retentionDays = s.platformBackupPlan(replica.Tier, plan.schedule, plan.retentionDays)
 	return plan, nil
 }
 

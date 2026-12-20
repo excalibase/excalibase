@@ -25,6 +25,9 @@ func (s *ProvisioningService) admitMySQLBackups(ctx context.Context, req *domain
 	if req.Backup == nil || !req.Backup.Enabled {
 		return nil
 	}
+	if err := s.settleBackupRetention(req, tierType); err != nil {
+		return err
+	}
 	schedule, err := config.MySQLBackupSchedule(tierType)
 	if err != nil {
 		return err

@@ -476,10 +476,13 @@ func buildPausers(cfg config.AppConfig, factory *provisioner.Factory) (
 }
 
 // wireDocumentDBInstalled hands the installation's DocumentDB setting to
-// provisioning and restore, which refuse DocumentDB without it (EXC-394).
+// provisioning and restore, which refuse DocumentDB without it (EXC-394). It
+// also tells the backup schedules whether this is the hosted platform, whose
+// plans limit them (EXC-1045; provisioning reads the same mode).
 func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.ProvisioningService, backups *handler.BackupHandler) {
 	provSvc.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
 	backups.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
+	backups.SetHosted(cfg.IsCloud())
 }
 
 // wireDocumentPermissions lets the permission writes and the collection
