@@ -629,6 +629,14 @@ s3://excalibase-backups/{projectId}/cloud/{base,wals}/...
   image by digest. They go through the Barman Cloud plugin (ObjectStore
   `platform-db-backups`, ScheduledBackup `platform-db-backup`), so the plugin
   must be installed before platform-base when backups are enabled.
+  **Retention is 10 days** (`platformDb.backup.retention=10d`, was 30): a
+  deleted account's personal data leaves the live database on day 7 and its
+  last backup is pruned after the next daily backup, so it is gone by about
+  day 18, inside the 20-day deletion limit. A restore can therefore reach back
+  10 days only. After any restore that gives the cluster a new `serverName`,
+  delete the old lineage's prefix from the bucket once the new cluster is
+  verified: the Barman Cloud plugin prunes only the current `serverName`
+  (plugin-barman-cloud issue 1253), so the old copy would otherwise stay for ever.
 
 #### R2 layout (Barman convention)
 
