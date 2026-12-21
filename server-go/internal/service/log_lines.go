@@ -1,0 +1,65 @@
+package service
+
+import (
+	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
+)
+
+// maxLogLines is the most lines one search returns, from Loki or the pod log.
+const maxLogLines = 5000
+
+// clampLogLines is how many lines one search returns, from Loki or the pod log.
+func clampLogLines(lines int) int {
+	if lines <= 0 {
+		return 100
+	}
+	return min(lines, maxLogLines)
+}
+
+// logFetchLines is how many lines a read asks a source for. A search with a term asks for the whole cap, because
+// the term filters after the lines are redacted and may drop most of them; the answer is cut to the lines asked
+// for once it is filtered.
+func logFetchLines(search LogSearch) int {
+	if search.Term != "" {
+		return maxLogLines
+	}
+	return clampLogLines(search.Lines)
+}
+
+// publicLogLines is what a customer may read of a source's raw lines: the platform's object store is redacted
+// first, then the term filters what is left, so a search cannot tell a hidden word from an absent one (EXC-1072).
+// newestFirst says which end of the lines is the newest, the end the cut keeps.
+func publicLogLines(raw string, search LogSearch, newestFirst bool) string {
+	shown := filterLogLines(logsafe.RedactObjectStore(raw), search.Term)
+	return cutLogLines(shown, clampLogLines(search.Lines), newestFirst)
+}
+
+// filterLogLines keeps the lines containing term, ignoring case.
+func filterLogLines(logs, term string) string {
+	if term == "" {
+		return logs
+	}
+	needle := strings.ToLower(term)
+	var sb strings.Builder
+	for _, line := range strings.Split(logs, "\n") {
+		if line != "" && strings.Contains(strings.ToLower(line), needle) {
+			sb.WriteString(line)
+			sb.WriteByte('\n')
+		}
+	}
+	return sb.String()
+}
+
+// cutLogLines keeps at most n lines: the first n when the newest come first, else the last n.
+func cutLogLines(logs string, n int, newestFirst bool) string {
+	lines := strings.SplitAfter(strings.TrimSuffix(logs, "\n"), "\n")
+	if len(lines) <= n {
+		return logs
+	}
+	kept := lines[:n]
+	if !newestFirst {
+		kept = lines[len(lines)-n:]
+	}
+	return strings.TrimSuffix(strings.Join(kept, ""), "\n") + "\n"
+}

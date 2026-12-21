@@ -19,8 +19,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// A search term is a literal, case-insensitive line filter: quotes, braces and
-// regex metacharacters stay inside the LogQL string and match themselves.
+// A search term is a literal, case-insensitive line filter, applied here after redaction and not sent to Loki:
+// quotes, braces and regex metacharacters match themselves.
 func TestLogSearchTermIsALiteralCaseInsensitiveLineFilter(t *testing.T) {
 	for _, term := range []string{
 		"relation does not exist",
@@ -31,29 +31,14 @@ func TestLogSearchTermIsALiteralCaseInsensitiveLineFilter(t *testing.T) {
 		"`backtick`",
 	} {
 		t.Run(term, func(t *testing.T) {
-			logql := projectLogQL(postgresLogSelector("org1-proj-a", domain.NewInfraNames("proj-a")), term)
-			selector := `{namespace="org1-proj-a",cnpg_io_cluster="proj-a-postgres"}`
-			if !strings.HasPrefix(logql, selector+" |~ ") {
-				t.Fatalf("logql = %s, want the project selector then one line filter", logql)
-			}
-			pattern, err := strconv.Unquote(strings.TrimPrefix(logql, selector+" |~ "))
-			if err != nil {
-				t.Fatalf("the filter is not one quoted string: %v (%s)", err, logql)
-			}
-			filter, err := regexp.Compile(pattern)
-			if err != nil {
-				t.Fatalf("filter %q does not compile: %v", pattern, err)
-			}
-			if !filter.MatchString("before " + strings.ToUpper(term) + " after") {
-				t.Fatalf("filter %q misses a line containing the term", pattern)
-			}
-			if filter.MatchString("a line without it") {
-				t.Fatalf("filter %q matches a line without the term", pattern)
+			logs := "before " + strings.ToUpper(term) + " after\na line without it\n"
+			if got := filterLogLines(logs, term); got != "before "+strings.ToUpper(term)+" after\n" {
+				t.Fatalf("filtered %q", got)
 			}
 		})
 	}
-	if got := projectLogQL(postgresLogSelector("org1-proj-a", domain.NewInfraNames("proj-a")), ""); got != `{namespace="org1-proj-a",cnpg_io_cluster="proj-a-postgres"}` {
-		t.Fatalf("no term: %s", got)
+	if got := filterLogLines("one\ntwo\n", ""); got != "one\ntwo\n" {
+		t.Fatalf("no term: %q", got)
 	}
 }
 
@@ -136,7 +121,7 @@ func TestLogSearchReadsOnlyTheProjectsOwnLogs(t *testing.T) {
 		t.Fatalf("project A's search returned %q", logs)
 	}
 	want := `{namespace="` + testOpsDBNS + `",cnpg_io_cluster="` + testOpsDB + `-postgres"}`
-	if len(loki.queries) != 1 || !strings.HasPrefix(loki.queries[0], want+" |~ ") {
+	if len(loki.queries) != 1 || loki.queries[0] != want {
 		t.Fatalf("queries = %q, want A's selector", loki.queries)
 	}
 }
@@ -233,8 +218,8 @@ func TestMySQLLogSearchReadsTheMysqldStream(t *testing.T) {
 	if logs != "[ERROR] [MY-010584] Replica SQL: marker\n" {
 		t.Fatalf("logs = %q", logs)
 	}
-	want := `{namespace="org1-my-a",app_kubernetes_io_instance="my-a-mysql",container="mysqld"} |~ `
-	if len(loki.queries) != 1 || !strings.HasPrefix(loki.queries[0], want) {
+	want := `{namespace="org1-my-a",app_kubernetes_io_instance="my-a-mysql",container="mysqld"}`
+	if len(loki.queries) != 1 || loki.queries[0] != want {
 		t.Fatalf("queries = %q, want %s", loki.queries, want)
 	}
 }
