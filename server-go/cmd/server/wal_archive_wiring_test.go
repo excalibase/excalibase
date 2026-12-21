@@ -214,6 +214,7 @@ func expiryWiringRun(t *testing.T, cfg config.AppConfig) []string {
 	}
 	alerts := service.NewAlertingService(t.TempDir())
 	if sampler := backupExpirySampler(cfg, kube, instances, alerts, nil); sampler != nil {
+		sampler.(interface{ SetStartupGrace(time.Duration) }).SetStartupGrace(0)
 		sampler.Sample(context.Background())
 	}
 	var metrics []string

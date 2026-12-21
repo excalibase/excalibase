@@ -35,46 +35,93 @@ type BackupCredentialExpiryMonitor struct {
 	notifier    AlertNotifier
 	renewWithin time.Duration
 	now         func() time.Time
-	lastRead    time.Time
+	// readLimit bounds one Secret read, sampleBudget one sample, readsPerSample how many projects a
+	// sample reads: a hung API call or a large fleet must not stall the shared metrics loop or spend
+	// the client's request rate. A cycle over every project is spread across samples.
+	readLimit, sampleBudget time.Duration
+	readsPerSample          int
+	// startupGrace holds back every raise after this replica starts: a rollout meets logins minted under
+	// the old, shorter life, all below the late line until the renewer's first pass has converted them.
+	startupGrace time.Duration
+	started      time.Time
+	cycleStart   time.Time
+	queue        []*domain.DatabaseInstance
+	watched      map[string]bool
+	cycling      bool
 }
 
+const (
+	expiryReadLimit    = 3 * time.Second
+	expirySampleBudget = 20 * time.Second
+	expiryReadsPerTick = 100
+	expiryStartupGrace = 30 * time.Minute
+)
+
 func NewBackupCredentialExpiryMonitor(instances storage.InstanceStore, kube k8s.KubeClient, alerts *AlertingService, renewWithin time.Duration, now func() time.Time) *BackupCredentialExpiryMonitor {
-	return &BackupCredentialExpiryMonitor{instances: instances, kube: kube, alerts: alerts, renewWithin: renewWithin, now: now}
+	return &BackupCredentialExpiryMonitor{instances: instances, kube: kube, alerts: alerts, renewWithin: renewWithin, now: now,
+		readLimit: expiryReadLimit, sampleBudget: expirySampleBudget, readsPerSample: expiryReadsPerTick, startupGrace: expiryStartupGrace}
 }
 
 // SetNotifier sends every raised or resolved alert on; without one it is only recorded.
 func (m *BackupCredentialExpiryMonitor) SetNotifier(notifier AlertNotifier) { m.notifier = notifier }
 
-// Sample checks once. A project list or a secret that cannot be read raises and resolves nothing.
+// SetStartupGrace sets how long after startup nothing is raised.
+func (m *BackupCredentialExpiryMonitor) SetStartupGrace(grace time.Duration) { m.startupGrace = grace }
+
+// Sample reads the next slice of projects. A project list or a secret that cannot be read raises and
+// resolves nothing; an unreadable secret is logged, since the renewer alerts on a missing one.
 func (m *BackupCredentialExpiryMonitor) Sample(ctx context.Context) {
 	now := m.now()
-	if !m.lastRead.IsZero() && now.Sub(m.lastRead) < expiryReadEvery {
+	if m.started.IsZero() {
+		m.started = now
+	}
+	if !m.cycling && !m.beginCycle(now) {
 		return
 	}
-	m.lastRead = now
-	instances, err := m.instances.FindAll()
-	if err != nil {
-		log.Printf("ERROR: backup credential expiry: list projects: %v", err)
-		return
-	}
-	watched := map[string]bool{}
-	for _, inst := range instances {
-		if !archivesToObjectStore(inst) {
-			continue
-		}
-		watched[inst.ProjectID] = true
-		expiry, ok := m.expiryOf(ctx, inst)
-		if ok {
+	budget, cancel := context.WithTimeout(ctx, m.sampleBudget)
+	defer cancel()
+	for reads := 0; reads < m.readsPerSample && len(m.queue) > 0 && budget.Err() == nil; reads++ {
+		inst := m.queue[0]
+		m.queue = m.queue[1:]
+		if expiry, ok := m.expiryOf(budget, inst); ok {
 			m.track(ctx, inst.ProjectID, expiry, now)
 		}
 	}
-	m.resolveGone(ctx, watched)
+	if len(m.queue) == 0 {
+		m.resolveGone(ctx, m.watched)
+		m.cycling = false
+	}
+}
+
+// beginCycle takes the projects of the next cycle, at most once per expiryReadEvery.
+func (m *BackupCredentialExpiryMonitor) beginCycle(now time.Time) bool {
+	if !m.cycleStart.IsZero() && now.Sub(m.cycleStart) < expiryReadEvery {
+		return false
+	}
+	m.cycleStart = now
+	instances, err := m.instances.FindAll()
+	if err != nil {
+		log.Printf("ERROR: backup credential expiry: list projects: %v", err)
+		return false
+	}
+	m.queue, m.watched = nil, map[string]bool{}
+	for _, inst := range instances {
+		if archivesToObjectStore(inst) {
+			m.queue = append(m.queue, inst)
+			m.watched[inst.ProjectID] = true
+		}
+	}
+	m.cycling = true
+	return true
 }
 
 // expiryOf is when the project's login stops working; false when it cannot be read this time.
 func (m *BackupCredentialExpiryMonitor) expiryOf(ctx context.Context, inst *domain.DatabaseInstance) (time.Time, bool) {
-	data, err := m.kube.GetSecret(ctx, inst.Namespace, credentialsOf(inst).secret)
+	readCtx, cancel := context.WithTimeout(ctx, m.readLimit)
+	defer cancel()
+	data, err := m.kube.GetSecret(readCtx, inst.Namespace, credentialsOf(inst).secret)
 	if err != nil {
+		log.Printf("backup credential expiry: project %s: read its backup credential: %v", inst.ProjectID, err)
 		return time.Time{}, false
 	}
 	expiry, err := k8s.BackupCredentialsExpiry(data)
@@ -88,6 +135,9 @@ func (m *BackupCredentialExpiryMonitor) expiryOf(ctx context.Context, inst *doma
 func (m *BackupCredentialExpiryMonitor) track(ctx context.Context, project string, expiry, now time.Time) {
 	left := expiry.Sub(now)
 	late := left < m.renewWithin/2
+	if late && now.Sub(m.started) < m.startupGrace && !m.isOpen(project) {
+		return
+	}
 	change := m.alerts.Track("", expiryMetricPrefix+project, late, func() domain.Alert {
 		return domain.Alert{
 			ID: fmt.Sprintf(expiryIDFormat, expiryMetricPrefix, project, now.UnixNano()), Severity: alertSeverityCritical,
@@ -121,4 +171,13 @@ func (m *BackupCredentialExpiryMonitor) notify(ctx context.Context, change Alert
 	if m.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		m.notifier.Notify(ctx, change)
 	}
+}
+
+func (m *BackupCredentialExpiryMonitor) isOpen(project string) bool {
+	for _, open := range m.alerts.GetActiveAlerts() {
+		if open.ProjectID == "" && open.Metric == expiryMetricPrefix+project {
+			return true
+		}
+	}
+	return false
 }

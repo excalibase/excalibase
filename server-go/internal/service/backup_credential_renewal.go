@@ -136,9 +136,18 @@ func (r *BackupCredentialRenewer) renewOne(ctx context.Context, inst *domain.Dat
 
 // finishPass raises the pass's alerts and says how many logins are still on an older key.
 func (r *BackupCredentialRenewer) finishPass(ctx context.Context, report *RenewalReport) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("ERROR: backup credential renewal: closing the pass panicked: %v\n%s", recovered, debug.Stack())
+		}
+	}()
 	report.OnOlderKey = int(r.olderKey.Load())
-	if report.listed {
+	// 0 is published only by a pass that looked at every login: a count of what a pass could read is a
+	// lower bound, so it stands when positive and is unknown otherwise.
+	if report.listed && (len(report.Failed) == 0 || report.OnOlderKey > 0) {
 		metrics.SetBackupLoginsOnOlderKey(report.OnOlderKey)
+	} else {
+		metrics.ClearBackupLoginsOnOlderKey()
 	}
 	if report.OnOlderKey > 0 {
 		log.Printf("backup credential renewal: %d login(s) found signed with a key other than the current one; the older key must stay in the object store until a pass finds none", report.OnOlderKey)
@@ -169,6 +178,12 @@ func (r *BackupCredentialRenewer) listProjects(ctx context.Context) ([]*domain.D
 	answer := make(chan listed, 1)
 	go func() {
 		defer r.listing.Store(false)
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Printf("ERROR: backup credential renewal: project list panicked: %v\n%s", recovered, debug.Stack())
+				answer <- listed{err: fmt.Errorf("project list panicked: %v", recovered)}
+			}
+		}()
 		instances, err := r.cfg.Instances.FindAll()
 		answer <- listed{instances, err}
 	}()
@@ -311,8 +326,9 @@ func (r *BackupCredentialRenewer) Start(ctx context.Context, leader LeaderChecke
 func (r *BackupCredentialRenewer) renewIfLeader(ctx context.Context, leader LeaderChecker) {
 	ctx, cancel := r.bounded(ctx)
 	defer cancel()
-	if ok, err := leader.IsLeader(ctx); err != nil || !ok {
+	if ok, err := safeIsLeader(ctx, leader); err != nil || !ok {
 		metrics.ResetBackupCredentialsExpiry()
+		metrics.ClearBackupLoginsOnOlderKey()
 		if err != nil {
 			log.Printf("ERROR: backup credential renewal: leadership check: %v", err)
 		}
@@ -325,4 +341,15 @@ func (r *BackupCredentialRenewer) renewIfLeader(ctx context.Context, leader Lead
 	if report.Renewed > 0 {
 		log.Printf("backup credential renewal: renewed %d project credential(s)", report.Renewed)
 	}
+}
+
+// safeIsLeader is the leadership check with a panic turned into an error.
+func safeIsLeader(ctx context.Context, leader LeaderChecker) (leading bool, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("ERROR: backup credential renewal: leadership check panicked: %v\n%s", recovered, debug.Stack())
+			leading, err = false, fmt.Errorf("leadership check panicked: %v", recovered)
+		}
+	}()
+	return leader.IsLeader(ctx)
 }

@@ -17,6 +17,7 @@ func expiryLab(t *testing.T) (*renewalLab, *AlertingService, *walNotifier, *Back
 	notifier := &walNotifier{}
 	monitor := NewBackupCredentialExpiryMonitor(lab.store, lab.mock, alerts, 6*time.Hour, func() time.Time { return lab.now })
 	monitor.SetNotifier(notifier)
+	monitor.startupGrace = 0
 	return lab, alerts, notifier, monitor
 }
 

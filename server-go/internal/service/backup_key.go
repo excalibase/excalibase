@@ -26,16 +26,27 @@ func (d *BackupDefaults) credentials() *domain.S3Credentials {
 // unlike an environment variable. A pair that cannot be read whole (mid-update, mount gone) answers
 // with the last good one, so the platform is never left with half a key; none yet answers false.
 func BackupKeyFromDir(dir string) func() (string, string, bool) {
+	return backupKeyFromReader(func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) })
+}
+
+// backupKeyFromReader reads the pair twice and takes it only when both reads agree: the two files are
+// updated together but read one after the other, so a single read can pair an old id with a new secret.
+func backupKeyFromReader(read func(name string) ([]byte, error)) func() (string, string, bool) {
 	var mu sync.Mutex
 	var last [2]string
+	pair := func() (string, string, bool) {
+		id, idErr := read("access-key-id")
+		secret, secretErr := read("secret-access-key")
+		trimmedID, trimmedSecret := strings.TrimSpace(string(id)), strings.TrimSpace(string(secret))
+		return trimmedID, trimmedSecret, idErr == nil && secretErr == nil && trimmedID != "" && trimmedSecret != ""
+	}
 	return func() (string, string, bool) {
 		mu.Lock()
 		defer mu.Unlock()
-		id, idErr := os.ReadFile(filepath.Join(dir, "access-key-id"))
-		secret, secretErr := os.ReadFile(filepath.Join(dir, "secret-access-key"))
-		trimmedID, trimmedSecret := strings.TrimSpace(string(id)), strings.TrimSpace(string(secret))
-		if idErr == nil && secretErr == nil && trimmedID != "" && trimmedSecret != "" {
-			last = [2]string{trimmedID, trimmedSecret}
+		firstID, firstSecret, firstOK := pair()
+		secondID, secondSecret, secondOK := pair()
+		if firstOK && secondOK && firstID == secondID && firstSecret == secondSecret {
+			last = [2]string{firstID, firstSecret}
 		}
 		return last[0], last[1], last[0] != ""
 	}

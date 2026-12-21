@@ -89,3 +89,29 @@ func TestRenewalCountsTheLoginsStillOnAnOlderKey(t *testing.T) {
 		t.Fatalf("after renewing: %+v, want none left", again)
 	}
 }
+
+// A Secret updated between the read of the id and the read of the secret must not give the platform an
+// old id with a new secret: the pair is read twice and used only when both reads agree.
+func TestBackupKeyPairIsNeverReadHalfUpdated(t *testing.T) {
+	reads := [][2]string{
+		{"id-old", "secret-new"}, // the update lands between the two files
+		{"id-new", "secret-new"},
+		{"id-new", "secret-new"},
+		{"id-new", "secret-new"},
+	}
+	next := 0
+	read := backupKeyFromReader(func(name string) ([]byte, error) {
+		pass := next / 2
+		next++
+		if name == "access-key-id" {
+			return []byte(reads[pass][0]), nil
+		}
+		return []byte(reads[pass][1]), nil
+	})
+	if id, secret, ok := read(); ok {
+		t.Fatalf("a mixed pair was accepted: %q %q", id, secret)
+	}
+	if id, secret, ok := read(); !ok || id != "id-new" || secret != "secret-new" {
+		t.Fatalf("the settled pair: %q %q %v", id, secret, ok)
+	}
+}
