@@ -29,7 +29,7 @@ func platformPaths(t *testing.T) []string {
 	return []string{
 		p + "credentials/auth_admin",
 		p + "credentials/cdc_watcher", p + "credentials/excalibase_scheduler",
-		p + "credentials/excalibase_runtime", p + "credentials/excalibase_reader", p + "credentials/excalibase_document", p + "credentials/jwt_keys/anon_token",
+		p + "credentials/excalibase_document", p + "credentials/jwt_keys/anon_token",
 		p + "internal-registry", p + "buckets/b1/key", svc, domain.MFAKeyPath(secretListProject),
 		p + "newthing/x",
 	}
@@ -47,6 +47,7 @@ func customerPaths() []string {
 		domain.GuestCaptchaSecretPath(id),
 		apphost.RegistryCredentialPrefix(id) + "ghcr.io",
 		"projects/" + id + "/credentials/admin", "projects/" + id + "/credentials/excalibase_app",
+		"projects/" + id + "/credentials/excalibase_runtime", "projects/" + id + "/credentials/excalibase_reader",
 		"projects/" + id + "/credentials/reporting_login",
 		"projects/" + id + "/logdrains/d1",
 		"projects/" + id + "/storage-s3/AKIA1",
