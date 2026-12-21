@@ -29,10 +29,17 @@ var reservedPrefixes = []string{"pg_", "excalibase", "documentdb", "cnpg"}
 // excalibase_app, excalibase_runtime and excalibase_reader are not here
 // because customers hold their passwords. Predefined pg_ roles are the
 // server's, which refuses to create one by that prefix.
-var platformSchemaRoles = append(slices.DeleteFunc(slices.Clone(tenantcert.PlatformRoles), func(name string) bool { return name == "excalibase_app" }),
+var platformSchemaRoles = append(slices.DeleteFunc(slices.Clone(tenantcert.PlatformRoles), func(name string) bool { return slices.Contains(customerHeldRoles, name) }),
 	"postgres", "streaming_replica",
 	config.DocumentDBGatewayRole, config.DocumentDBMongoUsersGroup, config.DocumentDBBrowserLogin,
 )
+
+// customerHeldRoles are reserved roles whose passwords the customer holds: the app login, the login
+// the customer's apps and functions connect with, and the reader (customer password reset, EXC-1090).
+var customerHeldRoles = []string{"excalibase_app", RuntimeRole, ReaderRole}
+
+// CustomerHeldRoles returns a copy of the reserved roles whose passwords the customer holds.
+func CustomerHeldRoles() []string { return slices.Clone(customerHeldRoles) }
 
 // PlatformSchemaRoles returns a copy of the roles the platform's schemas trust.
 func PlatformSchemaRoles() []string { return slices.Clone(platformSchemaRoles) }
