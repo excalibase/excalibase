@@ -1253,7 +1253,7 @@ func (s *ProvisioningService) claimDeletion(projectID string, opts DeprovisionOp
 	if err != nil {
 		return nil, false, err
 	}
-	deleteBackups, err := s.store.BeginDeletion(projectID, opts.DeleteBackups)
+	deleteBackups, err := s.beginDeletionOf(projectID, opts)
 	if err != nil {
 		return nil, false, err
 	}

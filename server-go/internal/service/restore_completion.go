@@ -88,9 +88,14 @@ func registerVerifiedProject(
 		return fmt.Errorf("probe restored database: %w", err)
 	}
 
+	// The last thing a restore does, so the last thing checked: a job a sweep took is never made ACTIVE, and the
+	// write below lands only while the row is still RESTORING, so a teardown that claimed it first wins.
+	if err := ConfirmRestoreHeld(ctx); err != nil {
+		return err
+	}
 	markProjectActive(inst)
-	if err := store.Update(inst); err != nil {
-		if errors.Is(err, storage.ErrProjectDeleting) {
+	if err := store.UpdateIfStatus(inst, string(domain.StatusRestoring)); err != nil {
+		if errors.Is(err, storage.ErrProjectDeleting) || errors.Is(err, storage.ErrProjectStatusChanged) {
 			return ErrRestoreTargetDeleting
 		}
 		return fmt.Errorf("activate restored project: %w", err)
@@ -105,6 +110,12 @@ func registerVerifiedProject(
 // that fails leaves a record on the project row, for the sweep and for DELETE.
 func failRestore(ctx context.Context, pc *provisioner.ProvisionContext, store storage.InstanceStore, record *domain.DatabaseInstance, err error) error {
 	projectID := record.ProjectID
+	if errors.Is(context.Cause(ctx), ErrRestoreJobTaken) || errors.Is(err, ErrRestoreJobTaken) {
+		// The job was taken by a sweep, which removes what this restore made: removing it here as well would
+		// have the two fight over the same namespace and row.
+		log.Printf("restore %s: stopped, its job was taken by a sweep: %v", projectID, err)
+		return ErrRestoreJobTaken
+	}
 	if errors.Is(err, ErrRestoreTargetDeleting) {
 		log.Printf("restore %s: stopped, target claimed for deletion", projectID)
 		return ErrRestoreTargetDeleting

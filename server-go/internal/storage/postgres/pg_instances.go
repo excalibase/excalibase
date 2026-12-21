@@ -392,55 +392,6 @@ func explainRefusedUpdate(q execQuerier, projectID, expectedStatus string) error
 	return storage.ErrProjectNotFound
 }
 
-// BeginDeletion claims the project for teardown in one conditional write. See
-// storage.InstanceStore.
-func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, fmt.Errorf("begin deletion claim: %w", err)
-	}
-	defer tx.Rollback()
-	if err := lockOrgOfDatabase(context.Background(), tx, projectID); err != nil {
-		return false, fmt.Errorf("lock the org before a deletion claim: %w", err)
-	}
-	var status string
-	var recorded, replica bool
-	var lastMoved time.Time
-	err = tx.QueryRow(`
-		SELECT status, deletion_delete_backups, COALESCE(updated_at, created_at, to_timestamp(0)), kind = 'READ_REPLICA'
-		FROM database_instances WHERE project_id = $1 FOR UPDATE`,
-		projectID).Scan(&status, &recorded, &lastMoved, &replica)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, storage.ErrProjectNotFound
-	}
-	if err != nil {
-		return false, fmt.Errorf("lock project row: %w", err)
-	}
-	if err := storage.CheckNotBuilding(projectID, status, replica, lastMoved, time.Now()); err != nil {
-		return false, err
-	}
-	if err := refuseDeletionClaim(tx, projectID); err != nil {
-		return false, err
-	}
-
-	effective, err := effectiveBackupIntent(projectID, status, recorded, deleteBackups)
-	if err != nil {
-		return false, err
-	}
-	if _, err := tx.Exec(`
-		UPDATE database_instances
-		SET status = $2, current_stage = $2, deletion_step = '', deletion_error = '', deletion_held_by = '',
-		    deletion_delete_backups = $3, deletion_due_at = LEAST(deletion_due_at, NOW()), updated_at = NOW()
-		WHERE project_id = $1`,
-		projectID, string(domain.StatusDeleting), effective); err != nil {
-		return false, fmt.Errorf("claim project for deletion: %w", err)
-	}
-	if err := mirrorContainer(tx, projectID); err != nil {
-		return false, err
-	}
-	return effective, tx.Commit()
-}
-
 // effectiveBackupIntent resolves the backup decision now in force from what
 // the row records and what this caller asked for.
 func effectiveBackupIntent(projectID, status string, recorded bool, requested *bool) (bool, error) {

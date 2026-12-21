@@ -171,6 +171,47 @@ func (r *RestoreJobsStore) FailAbandonedRestoreJobs(ctx context.Context, owner s
 	return failed, rows.Err()
 }
 
+var _ storage.AbandonedRestoreJobs = (*RestoreJobsStore)(nil)
+
+func staleInterval(staleAfter time.Duration) string {
+	return fmt.Sprintf("%d milliseconds", staleAfter.Milliseconds())
+}
+
+// FindAbandonedRestoreJobs lists the jobs FailAbandonedRestoreJobs would fail, without failing them.
+func (r *RestoreJobsStore) FindAbandonedRestoreJobs(ctx context.Context, owner string, staleAfter time.Duration) ([]domain.RestoreJob, error) {
+	return queryRestoreJobs(ctx, r.s.db, restoreJobColumns+` WHERE status = 'RUNNING' AND owner <> $1 AND heartbeat_at < NOW() - $2::interval ORDER BY created_at`,
+		owner, staleInterval(staleAfter))
+}
+
+// FenceRestoreJob takes a job from its owner. See storage.AbandonedRestoreJobs. The heartbeat is compared as
+// the exact value the look read, so an owner that beat in between keeps its job.
+func (r *RestoreJobsStore) FenceRestoreJob(ctx context.Context, id, owner, heartbeat, fencedBy string) (bool, error) {
+	res, err := r.s.db.ExecContext(ctx, `
+		UPDATE restore_jobs
+		SET owner = $4, heartbeat_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND status = 'RUNNING' AND owner = $2 AND heartbeat_at = $3::timestamptz`,
+		id, owner, heartbeat, fencedBy)
+	if err != nil {
+		return false, fmt.Errorf("fence restore job: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// SettleFencedRestoreJob ends a job the caller fenced. See storage.AbandonedRestoreJobs.
+func (r *RestoreJobsStore) SettleFencedRestoreJob(ctx context.Context, id, fencedBy, status, reason string) (bool, error) {
+	res, err := r.s.db.ExecContext(ctx, `
+		UPDATE restore_jobs
+		SET status = $3, failure_reason = $4, updated_at = NOW()
+		WHERE id = $1 AND status = 'RUNNING' AND owner = $2`,
+		id, fencedBy, status, reason)
+	if err != nil {
+		return false, fmt.Errorf("settle fenced restore job: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // FindRestoreJob resolves a job within one project. The row names two
 // projects — the source that was dumped and the new project it was restored
 // into — and both are legitimate readers of their own restore, so either side
@@ -243,7 +284,7 @@ func scanPgRestoreJob(s scannable) (*domain.RestoreJob, error) {
 	if owner.Valid {
 		j.Owner = owner.String
 	}
-	j.HeartbeatAt = heartbeat.UTC().Format(time.RFC3339)
+	j.HeartbeatAt = heartbeat.UTC().Format(time.RFC3339Nano)
 	j.CreatedAt = created.UTC().Format(time.RFC3339)
 	j.UpdatedAt = updated.UTC().Format(time.RFC3339)
 	return &j, nil

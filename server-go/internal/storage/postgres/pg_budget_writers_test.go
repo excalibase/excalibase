@@ -39,7 +39,7 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_replica_promote.go:recordPromotionBackup":          "writes backup settings in the promotion's own transaction, not size",
 	"storage/postgres/pg_instances.go:RecordRollbackRetry":                  "writes the rollback log and failure text",
 	"storage/postgres/pg_instances.go:UpdateParametersIfStatus":             "writes Postgres parameters, not size",
-	"storage/postgres/pg_instances.go:BeginDeletion":                        "moves a project towards deletion, which releases",
+	"storage/postgres/pg_instances_deletion.go:beginDeletion":               "the claim BeginDeletion and BeginDeletionIfStatus share: it moves a project towards deletion, which releases",
 	"storage/postgres/pg_instances.go:RecordDeletionFailure":                "keeps a project in a deletion status",
 	"storage/postgres/pg_instances.go:RecordRestoreInterrupted":             "writes a step and a reason",
 	"storage/postgres/pg_apps_namespace_guard.go:RecordDeletionHeldBy":      "names the sibling a scheduled row waits for",

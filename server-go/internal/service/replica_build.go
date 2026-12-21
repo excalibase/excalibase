@@ -32,6 +32,9 @@ const (
 	// early when the row is deleted, and refreshes the row while it waits.
 	replicaWaitLimit = 6 * time.Hour
 
+	// replicaUndoLimit bounds the removal of what an interrupted build made.
+	replicaUndoLimit = 2 * time.Minute
+
 	replicaSSLMode     = "require"
 	replicaStreamingPW = 32
 )
@@ -63,9 +66,10 @@ type kubeReplicaBuilder struct {
 }
 
 var (
-	_ ReplicaBuilder       = (*kubeReplicaBuilder)(nil)
-	_ replicaSourceChecker = (*kubeReplicaBuilder)(nil)
-	_ replicaAccessRemover = (*kubeReplicaBuilder)(nil)
+	_ ReplicaBuilder           = (*kubeReplicaBuilder)(nil)
+	_ replicaSourceChecker     = (*kubeReplicaBuilder)(nil)
+	_ replicaAccessRemover     = (*kubeReplicaBuilder)(nil)
+	_ replicaInterruptedUndoer = (*kubeReplicaBuilder)(nil)
 )
 
 // CheckReplicaSource refuses a source that cannot serve a replica's reads.
@@ -431,6 +435,27 @@ func (b *kubeReplicaBuilder) RemoveReplicaAccess(ctx context.Context, replica *d
 		return err
 	}
 	return b.s.k8sClient.RemoveReplicaStreamingAccess(ctx, access)
+}
+
+// UndoInterruptedReplica removes what a build that stopped may have made: the login, line and policy on its
+// source, its namespace and its filed login. Each step can run again, and a step that did not finish is an error.
+func (b *kubeReplicaBuilder) UndoInterruptedReplica(ctx context.Context, replica *domain.DatabaseInstance) error {
+	if b.s.k8sClient == nil || b.s.vault == nil {
+		return ErrReplicaBuilderUnavailable
+	}
+	if !ownsItsNamespace(replica) {
+		return fmt.Errorf("the namespace %q is not one a replica made", replica.Namespace)
+	}
+	if err := b.RemoveReplicaAccess(ctx, replica); err != nil {
+		return fmt.Errorf("take its access off the source: %w", err)
+	}
+	if err := b.s.k8sClient.DeleteNamespace(ctx, replica.Namespace); err != nil {
+		return fmt.Errorf("delete its namespace: %w", err)
+	}
+	if err := b.s.vault.Delete(vaultCredentialPath(replica.ProjectID, roleReader)); err != nil {
+		return fmt.Errorf("delete its read-only login: %w", err)
+	}
+	return nil
 }
 
 // removeReplicaAccess is the teardown step: it does nothing for a database that is not a replica.
