@@ -68,7 +68,7 @@ earlier stops there too. Its bridges are on the host and it has no
 ```bash
 git clone https://github.com/excalibase/excalibase.git
 cd excalibase/deploy/single-host
-./init.sh --engine podman --domain example.com --admin-email you@example.com
+./init.sh --engine podman --domain example.com --admin-email <your-email>
 podman compose version             # must name Docker Compose v2
 podman compose up -d
 podman compose logs bootstrap      # the first admin's generated password
@@ -105,7 +105,7 @@ create cgroups (`systemd error: Interactive authentication required`, or
 rootless Podman install apps without the sandbox, knowingly:
 
 ```bash
-./init.sh --engine podman --domain example.com --admin-email you@example.com --apps --app-sandbox none
+./init.sh --engine podman --domain example.com --admin-email <your-email> --apps --app-sandbox none
 podman compose up -d
 ```
 
@@ -228,7 +228,7 @@ with the disk made for the platform's user:
 # As root, once. USER is the user the platform runs as.
 sudo ./app-registry-disk.sh --podman-user USER --size 20G
 # As that user.
-./init.sh --domain example.com --admin-email you@example.com --engine podman --app-registry
+./init.sh --domain example.com --admin-email <your-email> --engine podman --app-registry
 ```
 
 - **Who the registry is on the host.** zot runs as uid 65533 in its container,
@@ -266,7 +266,7 @@ sudo ./app-registry-disk.sh --podman-user USER --size 20G
 The same as on Docker (see [DocumentDB projects in docker-local.md](docker-local.md#documentdb-projects)):
 
 ```bash
-./init.sh --engine podman --domain example.com --admin-email you@example.com --documentdb
+./init.sh --engine podman --domain example.com --admin-email <your-email> --documentdb
 podman compose up -d
 # the CA from Studio's Connect card saved as ca.crt
 podman run --rm -it --network host -v "$PWD/ca.crt:/ca.crt:ro,z" \
