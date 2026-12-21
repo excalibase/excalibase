@@ -24,6 +24,23 @@ func walArchiveSampler(cfg config.AppConfig, kube any, instances storage.Instanc
 	return monitor
 }
 
+// walBacklogSampler is the check that alerts when more WAL files wait for upload
+// than the database's disk can spare (EXC-1046), whatever CloudNativePG says
+// about archiving. Nil when the platform has no clusters to read or no way into
+// their pods.
+func walBacklogSampler(cfg config.AppConfig, kube any, instances storage.InstanceStore, alerts *service.AlertingService, notifier service.AlertNotifier) service.LoopSampler {
+	clusters, ok := kube.(service.ClusterLister)
+	exec, canExec := kube.(service.ExporterExec)
+	if !ok || !canExec || instances == nil || alerts == nil || cfg.ProvisionerMode == singleHostMode {
+		return nil
+	}
+	monitor := service.NewWALBacklogMonitor(clusters, service.ProjectNamespaces(instances), exec, alerts, time.Now)
+	if notifier != nil {
+		monitor.SetNotifier(notifier)
+	}
+	return monitor
+}
+
 // wireRenewalAlerts makes the credential renewer raise an alert for a project
 // whose renewal keeps failing (EXC-784), and reports whether it did.
 func wireRenewalAlerts(cfg config.AppConfig, renewer *service.BackupCredentialRenewer, alerts *service.AlertingService, notifier service.AlertNotifier) bool {

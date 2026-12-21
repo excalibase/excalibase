@@ -165,3 +165,38 @@ func TestWALArchiveSampler_QuietForAPausedPooledDatabase(t *testing.T) {
 		t.Fatalf("a paused project raised %+v", got)
 	}
 }
+
+func backlogWiringRun(t *testing.T, cfg config.AppConfig) []string {
+	t.Helper()
+	kube := k8s.NewMockClient()
+	cluster := failingArchiveCluster(time.Now())
+	cluster.Object["spec"] = map[string]interface{}{"storage": map[string]interface{}{"size": "5Gi"}}
+	cluster.Object["status"] = map[string]interface{}{"currentPrimary": "p1-postgres-1",
+		"conditions": []interface{}{map[string]interface{}{"type": "ContinuousArchiving", "status": "True"}}}
+	kube.CRDs["ns-p1/p1-postgres"] = cluster
+	kube.ExecOutput["ns-p1/p1-postgres-1"] = "HTTP/1.0 200 OK\r\n\r\ncnpg_collector_pg_wal_archive_status{value=\"ready\"} 265\n"
+	instances := fakestore.NewInstances()
+	_ = instances.Create(&domain.DatabaseInstance{ProjectID: "p1", OrgID: "org", Namespace: "ns-p1", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s, Status: "ACTIVE"})
+	alerts := service.NewAlertingService(t.TempDir())
+	if sampler := walBacklogSampler(cfg, kube, instances, alerts, nil); sampler != nil {
+		sampler.Sample(context.Background())
+	}
+	var metrics []string
+	for _, alert := range alerts.GetActiveAlerts() {
+		metrics = append(metrics, alert.Metric)
+	}
+	return metrics
+}
+
+// EXC-1046: on with nothing set, and it does not wait for ContinuousArchiving to say False.
+func TestWALBacklogSampler_RaisesWhileArchivingStillSaysTrue(t *testing.T) {
+	if got := backlogWiringRun(t, config.AppConfig{}); len(got) != 1 || got[0] != "wal.backlog:ns-p1/p1-postgres" {
+		t.Fatalf("alerts = %v", got)
+	}
+}
+
+func TestWALBacklogSampler_NoneOnSingleHost(t *testing.T) {
+	if got := backlogWiringRun(t, config.AppConfig{ProvisionerMode: "docker"}); len(got) != 0 {
+		t.Fatalf("alerts = %v", got)
+	}
+}
