@@ -134,6 +134,56 @@ describe('DeleteDatabaseModal', () => {
   });
 
 
+  test('one database: the 7-day wait is the default and delete now is a second choice', async () => {
+    world.services = [two[0]];
+    const onConfirm = open('db-1');
+    expect(await screen.findByText(LEGACY_MESSAGE)).toBeTruthy();
+    expect((screen.getByTestId('delete-timing-wait') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('delete-timing-now') as HTMLInputElement).checked).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false });
+  });
+
+  test('delete now: says what it does, deletes the backups too, and needs the project id typed again', async () => {
+    world.services = [two[0]];
+    const onConfirm = open('db-1');
+    await screen.findByText(LEGACY_MESSAGE);
+    fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+    fireEvent.click(screen.getByTestId('delete-timing-now'));
+
+    const text = document.body.textContent ?? '';
+    expect(text).toMatch(/now, with no 7-day wait/);
+    expect(text).toMatch(/can.t be undone/);
+    const backups = screen.getByRole('checkbox') as HTMLInputElement;
+    expect(backups.checked).toBe(true);
+    expect(backups.disabled).toBe(true);
+    const confirm = screen.getByRole('button', { name: 'Delete now' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: true, deleteNow: true });
+  });
+
+  test('delete now: choosing the wait again gives back the backups choice and the default', async () => {
+    world.services = [two[0]];
+    const onConfirm = open('db-1');
+    await screen.findByText(LEGACY_MESSAGE);
+    fireEvent.click(screen.getByTestId('delete-timing-now'));
+    fireEvent.click(screen.getByTestId('delete-timing-wait'));
+    expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false });
+  });
+
+  test('several databases: there is no delete now choice for one database of a project', async () => {
+    open('db-2');
+    await screen.findByPlaceholderText('ledger');
+    expect(screen.queryByTestId('delete-timing-now')).toBeNull();
+  });
+
   test('several databases: names which database goes and what stays, and asks for the database name', async () => {
     open('db-2');
     await screen.findByPlaceholderText('ledger');

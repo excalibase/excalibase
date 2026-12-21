@@ -12,7 +12,8 @@ interface DeleteDatabaseModalProps {
   readonly onClose: () => void;
   // lastDatabase is what this modal told the user; undefined when it said nothing of the project's other databases.
   // confirmDeleteBackups is the checkbox: false unless the user ticked it.
-  readonly onConfirm: (told: { readonly lastDatabase?: boolean; readonly confirmDeleteBackups: boolean }) => void | Promise<unknown>;
+  // deleteNow is present, and true, only when the person chose to skip the 7-day wait (EXC-1111b).
+  readonly onConfirm: (told: { readonly lastDatabase?: boolean; readonly confirmDeleteBackups: boolean; readonly deleteNow?: true }) => void | Promise<unknown>;
   readonly loading: boolean;
 }
 
@@ -54,13 +55,15 @@ interface BackupsChoiceProps {
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly leavesApps: boolean;
+  // Delete now always deletes the backups: the box stays ticked and cannot be changed.
+  readonly locked?: boolean;
 }
 
-function BackupsChoice({ checked, onChange, leavesApps }: Readonly<BackupsChoiceProps>) {
+function BackupsChoice({ checked, onChange, leavesApps, locked = false }: Readonly<BackupsChoiceProps>) {
   return (
     <div className="space-y-2">
       <label className="flex items-start gap-2 text-sm text-text-primary">
-        <input type="checkbox" className="mt-1" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        <input type="checkbox" className="mt-1" checked={checked} disabled={locked} onChange={(event) => onChange(event.target.checked)} />
         <span>Also delete the backups. This can&apos;t be undone.</span>
       </label>
       <p className="text-xs text-text-secondary" data-testid="delete-backups-effect">
@@ -69,6 +72,31 @@ function BackupsChoice({ checked, onChange, leavesApps }: Readonly<BackupsChoice
     </div>
   );
 }
+
+interface TimingChoiceProps {
+  readonly now: boolean;
+  readonly onChange: (now: boolean) => void;
+}
+
+// When a project goes: after the 7 days it waits (the default, cancellable), or now, after the id is typed.
+function TimingChoice({ now, onChange }: Readonly<TimingChoiceProps>) {
+  return (
+    <fieldset className="space-y-2">
+      <legend className="sr-only">When to delete</legend>
+      <label className="flex items-start gap-2 text-sm text-text-primary">
+        <input type="radio" name="delete-timing" className="mt-1" data-testid="delete-timing-wait" checked={!now} onChange={() => onChange(false)} />
+        <span>Wait 7 days. An org owner can cancel until then.</span>
+      </label>
+      <label className="flex items-start gap-2 text-sm text-text-primary">
+        <input type="radio" name="delete-timing" className="mt-1" data-testid="delete-timing-now" checked={now} onChange={() => onChange(true)} />
+        <span>Delete now, permanently. No wait, and no way back.</span>
+      </label>
+    </fieldset>
+  );
+}
+
+const nowMessage = (projectId: string): string =>
+  `This permanently deletes "${projectId}" now, with no 7-day wait: its data, files, apps and members go, and its backups are deleted too. This can't be undone.`;
 
 // The last database of a project: the project goes with it.
 const lastMessage = (legacy: string): string =>
@@ -87,9 +115,13 @@ export function DeleteDatabaseModal({
 }: DeleteDatabaseModalProps) {
   const found = useDatabaseSiblings(project.projectId, open);
   const [deleteBackups, setDeleteBackups] = useState(false);
-  // The choice is made again each time the window opens.
+  const [deleteNow, setDeleteNow] = useState(false);
+  // The choices are made again each time the window opens.
   useEffect(() => {
-    if (!open) setDeleteBackups(false);
+    if (!open) {
+      setDeleteBackups(false);
+      setDeleteNow(false);
+    }
   }, [open]);
   if (found.state === 'loading' || found.state === 'error') {
     return (
@@ -121,19 +153,26 @@ export function DeleteDatabaseModal({
   }
   const last = found.state === 'ready';
   const holdsMore = last && found.siblings.otherServices > 0;
+  const message = holdsMore ? lastMessage(legacyMessage) : legacyMessage;
+  const told = (backups: boolean) => (last ? { lastDatabase: true, confirmDeleteBackups: backups } : { confirmDeleteBackups: backups });
   return (
+    // A fresh window per timing: what was typed for one choice does not confirm the other.
     <ConfirmModal
+      key={deleteNow ? 'now' : 'wait'}
       open={open}
       onClose={onClose}
-      onConfirm={() => onConfirm(last ? { lastDatabase: true, confirmDeleteBackups: deleteBackups } : { confirmDeleteBackups: deleteBackups })}
+      onConfirm={() => onConfirm(deleteNow ? { ...told(true), deleteNow: true } : told(deleteBackups))}
       title="Delete Project"
-      message={holdsMore ? lastMessage(legacyMessage) : legacyMessage}
+      message={deleteNow ? nowMessage(project.projectId) : message}
       confirmText={project.projectId}
-      confirmLabel="Delete Project"
+      confirmLabel={deleteNow ? 'Delete now' : 'Delete Project'}
       destructive
       loading={loading}
     >
-      <BackupsChoice checked={deleteBackups} onChange={setDeleteBackups} leavesApps={false} />
+      <div className="space-y-3">
+        <TimingChoice now={deleteNow} onChange={setDeleteNow} />
+        <BackupsChoice checked={deleteNow || deleteBackups} onChange={setDeleteBackups} leavesApps={false} locked={deleteNow} />
+      </div>
     </ConfirmModal>
   );
 }

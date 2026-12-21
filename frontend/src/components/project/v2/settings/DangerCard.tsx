@@ -1,4 +1,7 @@
-import { useCancelDeletion, useSetDeletionProtection } from '../../../../hooks/useProvisioning';
+import { useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { useCancelDeletion, useDeprovisionDatabase, useSetDeletionProtection } from '../../../../hooks/useProvisioning';
+import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { useKnownSiblings } from '../../../../api/projectDatabases';
 import { useOrgAccess } from '../../../../hooks/useOrgAccess';
 import { useAuthStore } from '../../../../stores/auth-store';
@@ -49,7 +52,7 @@ export function DangerCard({ project, protectedFromDeletion, onDelete, deleting,
           The project was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
         </p>
       )}
-      {project.status === 'PENDING_DELETION' ? <DeletionScheduled project={project} /> : (
+      {project.status === 'PENDING_DELETION' ? <DeletionScheduled project={project} mayDelete={mayDelete} /> : (
         <>
           <p className={NOTE} data-testid="deletion-grace-note">{graceNote(several, project)}</p>
           <p className={NOTE} data-testid="deletion-protection-state">
@@ -73,7 +76,35 @@ export function DangerCard({ project, protectedFromDeletion, onDelete, deleting,
   );
 }
 
-function DeletionScheduled({ project }: { readonly project: DatabaseInstance }) {
+// Ends the wait: after the id is typed the project and its backups are deleted at once (EXC-1111b).
+function DeleteNowInstead({ project }: { readonly project: DatabaseInstance }) {
+  const [asking, setAsking] = useState(false);
+  const navigate = useNavigate();
+  const deprovision = useDeprovisionDatabase();
+  return (
+    <>
+      {deprovision.error != null && !deprovision.isPending && (
+        <p role="alert" data-testid="delete-now-error" className="w-full break-words text-xs text-bad-text">
+          The project was not deleted: {projectOperationMessage(deprovision.error, 'the request was refused')}
+        </p>
+      )}
+      <button type="button" className="dng" data-testid="delete-now-btn" disabled={deprovision.isPending} onClick={() => setAsking(true)}>Delete now instead of waiting</button>
+      <ConfirmModal
+        open={asking}
+        onClose={() => setAsking(false)}
+        onConfirm={() => deprovision.mutate({ projectId: project.projectId, deleteNow: true }, { onSuccess: () => navigate('/instances'), onSettled: () => setAsking(false) })}
+        title="Delete now"
+        message={`This permanently deletes "${project.projectId}" now, without waiting for the rest of the 7 days: its data, files, apps and members go, and its backups are deleted too. This can't be undone.`}
+        confirmText={project.projectId}
+        confirmLabel="Delete now"
+        destructive
+        loading={deprovision.isPending}
+      />
+    </>
+  );
+}
+
+function DeletionScheduled({ project, mayDelete }: { readonly project: DatabaseInstance; readonly mayDelete: boolean }) {
   const cancel = useCancelDeletion();
   return (
     <div data-testid="deletion-scheduled" className="space-y-3">
@@ -94,7 +125,10 @@ function DeletionScheduled({ project }: { readonly project: DatabaseInstance }) 
           {projectOperationMessage(cancel.error, 'The deletion could not be cancelled; retry the request.')}
         </p>
       )}
-      <button type="button" className="btn" data-testid="cancel-deletion-btn" disabled={cancel.isPending} onClick={() => cancel.mutate(project.projectId)}>Cancel deletion</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn" data-testid="cancel-deletion-btn" disabled={cancel.isPending} onClick={() => cancel.mutate(project.projectId)}>Cancel deletion</button>
+        {mayDelete && <DeleteNowInstead project={project} />}
+      </div>
     </div>
   );
 }
