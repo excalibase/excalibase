@@ -6,13 +6,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 )
 
-// Two logins are filed by the platform but held by the customer: the owner login the project was
-// created with, and the application login whose password the customer connects with
-// (pgroles.platformSchemaRoles documents that customers hold excalibase_app's password).
-const (
-	ownerLoginCredential = "admin"
-	appLoginCredential   = "excalibase_app"
-)
+// appLoginCredential is reserved by the platform but held by the customer: pgroles documents that
+// customers hold excalibase_app's password. The owner login ("admin") and logins a customer created
+// are not reserved, so the reserved list already lets them through.
+const appLoginCredential = "excalibase_app"
 
 // customerSecretPrefixes are the vault paths under projects/{id}/ that hold what the project's own
 // users stored. Anything else under that prefix belongs to the platform (database logins, registry
@@ -54,12 +51,12 @@ func customerSecretPath(projectID, path string) bool {
 	return false
 }
 
-// customerLogin decides a credentials/<login> entry by who owns the login: the two customer-held
-// logins and any single-segment login the platform does not reserve (pgroles.IsReserved) are the
+// customerLogin decides a credentials/<login> entry by who owns the login: the app login
+// and any single-segment login the platform does not reserve (pgroles.IsReserved) are the
 // customer's; every platform login and every nested entry (jwt_keys/...) stays hidden.
 func customerLogin(login string) bool {
 	if login == "" || strings.Contains(login, "/") {
 		return false
 	}
-	return login == ownerLoginCredential || login == appLoginCredential || !pgroles.IsReserved(login)
+	return login == appLoginCredential || !pgroles.IsReserved(login)
 }
