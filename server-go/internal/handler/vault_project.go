@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 )
@@ -44,7 +43,7 @@ func (h *VaultHandler) ListProjectSecretNames(w http.ResponseWriter, r *http.Req
 func customerSecretPaths(projectID string, paths []string) []string {
 	kept := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if domain.CustomerSecretPath(projectID, p) {
+		if customerSecretPath(projectID, p) {
 			kept = append(kept, p)
 		}
 	}

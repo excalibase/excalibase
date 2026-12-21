@@ -27,9 +27,9 @@ func platformPaths(t *testing.T) []string {
 	}
 	p := "projects/" + secretListProject + "/"
 	return []string{
-		p + "credentials/admin", p + "credentials/auth_admin", p + "credentials/excalibase_app",
+		p + "credentials/auth_admin",
 		p + "credentials/cdc_watcher", p + "credentials/excalibase_scheduler",
-		p + "credentials/excalibase_runtime", p + "credentials/excalibase_reader",
+		p + "credentials/excalibase_runtime", p + "credentials/excalibase_reader", p + "credentials/excalibase_document", p + "credentials/jwt_keys/anon_token",
 		p + "internal-registry", p + "buckets/b1/key", svc, domain.MFAKeyPath(secretListProject),
 		p + "newthing/x",
 	}
@@ -46,6 +46,8 @@ func customerPaths() []string {
 		domain.AuthHooksSecretPath(id),
 		domain.GuestCaptchaSecretPath(id),
 		apphost.RegistryCredentialPrefix(id) + "ghcr.io",
+		"projects/" + id + "/credentials/admin", "projects/" + id + "/credentials/excalibase_app",
+		"projects/" + id + "/credentials/reporting_login",
 		"projects/" + id + "/logdrains/d1",
 		"projects/" + id + "/storage-s3/AKIA1",
 	}
@@ -101,16 +103,16 @@ func TestListProjectSecretNames_PlatformStaffSeeEverything(t *testing.T) {
 
 func TestCustomerSecretPath_PinsEveryKindOnPurpose(t *testing.T) {
 	for _, p := range customerPaths() {
-		if !domain.CustomerSecretPath(secretListProject, p) {
+		if !customerSecretPath(secretListProject, p) {
 			t.Errorf("%s should be a customer path", p)
 		}
 	}
 	for _, p := range platformPaths(t) {
-		if domain.CustomerSecretPath(secretListProject, p) {
+		if customerSecretPath(secretListProject, p) {
 			t.Errorf("%s should be a platform path", p)
 		}
 	}
-	if domain.CustomerSecretPath(secretListProject, "projects/other/apps/a/env/X") {
+	if customerSecretPath(secretListProject, "projects/other/apps/a/env/X") {
 		t.Error("another project's path must not match")
 	}
 }
