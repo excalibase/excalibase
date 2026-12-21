@@ -426,25 +426,6 @@ func (h *ProvisioningHandler) Delete(w http.ResponseWriter, r *http.Request) {
 // deletion starts with does not complete; the cause stays in the server log.
 const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; retry the request"
 
-// deleteResponse reports the deletion and, when the project's backups were
-// kept, the object-store prefix they remain under. The platform has no
-// endpoint that lists or purges the backups of a project whose record is
-// gone, so handing the caller the prefix is the only way they can still find
-// them. See OPERATOR.md, "Backups retained after a project is deleted".
-func (h *ProvisioningHandler) deleteResponse(projectID string, inst *domain.DatabaseInstance) map[string]interface{} {
-	resp := map[string]interface{}{"projectId": projectID, "status": "DELETED"}
-	if inst == nil || inst.DeletionDeleteBackups {
-		return resp
-	}
-	if prefix, ok := h.svc.RetainedBackupPrefix(inst); ok {
-		resp["retainedBackupPrefix"] = prefix
-		resp["retainedBackupsNote"] = "the project's backups were kept and are no longer reachable through this API; " +
-			fmt.Sprintf("they remain in the platform's object store under the prefix above until they are purged "+
-				"%d days after the deletion", int(service.RetainedBackupPeriod.Hours()/24))
-	}
-	return resp
-}
-
 // writeDeprovisionError separates a refused request — the caller asked for
 // something the platform will not do — from a teardown that started and did
 // not finish. The latter is a 500 with a fixed message: the underlying cause
