@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 )
 
 type functionFile struct {
@@ -130,9 +132,11 @@ func setFunctionOutboundHosts(ctx context.Context, c *call, in outboundHostsArgs
 	if err := c.get(ctx, egressPath, nil, &current); err != nil {
 		return nil, err
 	}
+	// The server stores a host with its port (api.example.org:443), so a host to remove is read the same way (EXC-1069).
+	removed := edgefn.MergeEgressHosts(in.Remove)
 	hosts := make([]string, 0, len(current.AllowedHosts)+len(in.Add))
 	for _, host := range append(slices.Clone(current.AllowedHosts), in.Add...) {
-		if !slices.Contains(in.Remove, host) && !slices.Contains(hosts, host) {
+		if !slices.Contains(removed, withDefaultPort(host)) && !slices.Contains(hosts, host) {
 			hosts = append(hosts, host)
 		}
 	}
@@ -142,6 +146,9 @@ func setFunctionOutboundHosts(ctx context.Context, c *call, in outboundHostsArgs
 	}
 	return map[string]any{"egress": saved, "note": "effectiveHosts is what a function may reach: the operator defaults plus the project's list."}, nil
 }
+
+// withDefaultPort reads a host the way the server stores it: an entry without a port means 443.
+func withDefaultPort(host string) string { return edgefn.MergeEgressHosts([]string{host})[0] }
 
 func listFunctions(ctx context.Context, c *call, in projectArg) (any, error) {
 	projectID, err := c.useProject(in.ProjectID)

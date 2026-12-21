@@ -937,17 +937,17 @@ func TestAuthCreateUser_NewUser_Returns201(t *testing.T) {
 	}
 }
 
-func TestAuthCreateUser_SaveError_Returns400(t *testing.T) {
+func TestAuthCreateUser_SaveError_Returns500(t *testing.T) {
 	us := newMockUserStore()
 	us.failSave = true
 	ts := newMockTokenStore()
 	r := setupAuthRouter(t, us, ts)
 
-	// Handler returns 400 when the store fails (not 500)
+	// A store failure is ours, not the caller's: 500 with no database text (EXC-1069).
 	body := fmt.Sprintf(`{"username":"newuser","email":"new@example.com","password":%q,"role":"user"}`, testutil.FixturePassword("boost-new"))
 	w := doRequest(r, "POST", "/api/auth/users", body)
-	if w.Code != 400 {
-		t.Errorf("create user save error: got %d, want 400", w.Code)
+	if w.Code != 500 {
+		t.Errorf("create user save error: got %d, want 500", w.Code)
 	}
 }
 

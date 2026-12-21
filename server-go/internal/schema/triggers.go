@@ -13,7 +13,7 @@ func ValidateTriggerTiming(timing string) error {
 	case "BEFORE", "AFTER", "INSTEAD OF":
 		return nil
 	default:
-		return fmt.Errorf("invalid trigger timing: %q (must be BEFORE, AFTER, or INSTEAD OF)", timing)
+		return invalidInput("invalid trigger timing: %q (must be BEFORE, AFTER, or INSTEAD OF)", timing)
 	}
 }
 
@@ -23,7 +23,7 @@ func ValidateTriggerEvent(event string) error {
 	case "INSERT", "UPDATE", "DELETE", "TRUNCATE":
 		return nil
 	default:
-		return fmt.Errorf("invalid trigger event: %q (must be INSERT, UPDATE, DELETE, or TRUNCATE)", event)
+		return invalidInput("invalid trigger event: %q (must be INSERT, UPDATE, DELETE, or TRUNCATE)", event)
 	}
 }
 
