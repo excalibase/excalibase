@@ -42,7 +42,7 @@ Every write publishes `policies.{projectId}.changed` (kind `permission` or `func
 **Validation.** Table and function keys are `schema.name` in lower-case identifiers; roles match
 `^[a-z][a-z0-9_]{0,62}$` and are never `service`. Each operation takes only its own keys — select:
 `filter`, `columns`, `limit`, `allowAggregations`; insert: `check`, `columns`, `set`; update:
-`filter`, `check`, `columns`, `set`; delete: `filter` (`filter`/`check` and `columns` required).
+`filter`, `check`, `columns`, `set`; delete: `filter` (`filter`/`check` and `columns` required; an update without `check` is a 400, use `{}` to allow any new values).
 Expressions follow the Hasura grammar, at most 16 deep and 200 nodes. On a project served from its
 database, the table, columns and relationship names are checked against the live schema (400 with the
 engine's `permission_invalid` reason); a DocumentDB project whose collections are declared is checked

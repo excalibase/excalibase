@@ -46,7 +46,7 @@ var (
 var operationKeys = map[string]map[string]bool{
 	domain.PermissionSelect: {keyFilter: true, keyColumns: true, keyLimit: false, keyAllowAggregations: false},
 	domain.PermissionInsert: {keyCheck: true, keyColumns: true, keySet: false},
-	domain.PermissionUpdate: {keyFilter: true, keyCheck: false, keyColumns: true, keySet: false},
+	domain.PermissionUpdate: {keyFilter: true, keyCheck: true, keyColumns: true, keySet: false},
 	domain.PermissionDelete: {keyFilter: true},
 }
 
@@ -99,7 +99,7 @@ func NormalizePermission(op string, body []byte) (json.RawMessage, error) {
 	}
 	for key, required := range allowed {
 		if _, present := fields[key]; required && !present {
-			return nil, fmt.Errorf("a %s permission needs %q", op, key)
+			return nil, missingKeyError(op, key)
 		}
 	}
 	for key, value := range fields {
@@ -108,6 +108,16 @@ func NormalizePermission(op string, body []byte) (json.RawMessage, error) {
 		}
 	}
 	return json.Marshal(fields)
+}
+
+// missingKeyError names the missing key. The engine reads a permission with no
+// filter or check as an error, never as "every row", and refuses the project's
+// whole document for it (EXC-1068), so every one of them is required here.
+func missingKeyError(op, key string) error {
+	if op == domain.PermissionUpdate && key == keyCheck {
+		return errors.New(`an update permission needs "check"; use {} to allow any new values`)
+	}
+	return fmt.Errorf("a %s permission needs %q", op, key)
 }
 
 func validateField(key string, value json.RawMessage) error {

@@ -35,7 +35,7 @@ type permissionArgs struct {
 	Table      string         `json:"table" jsonschema:"schema-qualified table, e.g. public.orders; on a MySQL or DocumentDB project the schema is its database, e.g. app.orders"`
 	Role       string         `json:"role" jsonschema:"the API role, e.g. anon, user or a custom role"`
 	Operation  string         `json:"operation" jsonschema:"select, insert, update or delete"`
-	Permission map[string]any `json:"permission,omitempty" jsonschema:"the permission in Hasura's shape: select {filter, columns, limit, allowAggregations}; insert {check, columns, set}; update {filter, check, columns, set}; delete {filter}"`
+	Permission map[string]any `json:"permission,omitempty" jsonschema:"the permission in Hasura's shape: select {filter, columns, limit, allowAggregations}; insert {check, columns, set}; update {filter, check, columns, set}; delete {filter}. filter and check are required where listed: use {} for every row/any new values"`
 	Remove     bool           `json:"remove,omitempty" jsonschema:"true removes the permission instead of setting it"`
 }
 
