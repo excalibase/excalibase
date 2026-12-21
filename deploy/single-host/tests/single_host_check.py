@@ -268,6 +268,9 @@ if penv_proxy.get("PROXY_CDC_IMAGES") != f"{watcher_image},{document_watcher_ima
     failures.append("the proxy does not admit exactly provisioning's two watcher images to the bus network")
 if penv.get("DOCKER_CDC_NETWORK") != bus.get("name") or penv.get("WATCHER_NATS_URL") != "nats://nats:4222":
     failures.append("provisioning does not point watchers at NATS on the bus network")
+# EXC-1100: without NATS_URL provisioning drops every announcement, and the engine and auth serve from their caches.
+if penv.get("NATS_URL") != "nats://nats:4222":
+    failures.append("provisioning has no NATS_URL: schema, permission, suspension and signing-key changes are never announced")
 if bus.get("name") in penv_proxy.get("PROXY_NETWORKS", "").split(","):
     failures.append("the bus network is one every container may join")
 nats = services["nats"]
