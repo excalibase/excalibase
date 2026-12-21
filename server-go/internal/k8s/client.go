@@ -36,16 +36,16 @@ type Client struct {
 	projectAccess ProjectAccess
 	gate          *accessGate
 	// backfill* are the boot backfill's own client, whose API allowance is larger.
-	backfillConfig    *rest.Config
-	backfillClientset kubernetes.Interface
-	accessPoll        time.Duration
-	accessTimeout     time.Duration
+	backfillConfig            *rest.Config
+	backfillClientset         kubernetes.Interface
+	accessPoll, accessTimeout time.Duration
 	// storage holds every volume this client creates or grows to the platform's budget.
 	storage      StorageReserver
 	canaryStatus CanaryStatus
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
-	mysql      bool
-	sshBastion bool
+	mysql               bool
+	sshBastion          bool
+	volumeRoomNamespace string // where the LVM driver reports each server's volume room; empty checks nothing per server
 	// nodeFailureSeconds is how long tenant pods tolerate a node that is not ready or unreachable; 0 is the cluster default.
 	nodeFailureSeconds int
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).

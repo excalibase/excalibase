@@ -450,3 +450,16 @@ func mysqlReplicas(mock *k8s.MockClient, projectID string) int64 {
 	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
 	return replicas
 }
+
+// A server without the disk room is the caller's conflict, with the reason said (EXC-1056); an unreadable report is ours.
+func TestClusterChangeStatus_DiskRoom(t *testing.T) {
+	if got := clusterChangeStatus(fmt.Errorf("%w: growing to 80Gi", service.ErrDiskRoomShort)); got != http.StatusConflict {
+		t.Errorf("a server short of disk room: %d, want 409", got)
+	}
+	if got := clusterChangeStatus(fmt.Errorf("%w: 1 of the 3 instances would find a node", service.ErrPlanDoesNotFit)); got != http.StatusConflict {
+		t.Errorf("copies with a server short of disk: %d, want 409", got)
+	}
+	if got := clusterChangeStatus(fmt.Errorf("%w: read failed", service.ErrNodePlacementUnknown)); got != http.StatusServiceUnavailable {
+		t.Errorf("an unreadable report: %d, want 503", got)
+	}
+}

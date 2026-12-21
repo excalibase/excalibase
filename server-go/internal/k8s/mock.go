@@ -256,8 +256,7 @@ type MockClient struct {
 	// Storage is what StorageAllocated answers; StorageErr fails it.
 	Storage    StorageAllocation
 	StorageErr error
-	// VolumeGroupBytes answers LVMVolumeGroupBytes; 0 is ErrStorageCapacityUnknown.
-	VolumeGroupBytes int64
+	MockLVM
 	// NoexecClassErr answers RequireNoexecStorageClass.
 	NoexecClassErr error
 	// SizedClassErr answers RequireSizedStorageClass.

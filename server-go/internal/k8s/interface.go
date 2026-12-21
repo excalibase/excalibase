@@ -201,6 +201,8 @@ type KubeClient interface {
 	StorageAllocated(ctx context.Context) (StorageAllocation, error)
 	// LVMVolumeGroupBytes is the size of an LVM volume group across the nodes.
 	LVMVolumeGroupBytes(ctx context.Context, namespace, volumeGroup string) (int64, error)
+	// NodeVolumeRoom is the largest volume a storage class can still create on each server; nil when the class has no per-server report.
+	NodeVolumeRoom(ctx context.Context, storageClass string) (map[string]int64, error)
 	// RequireSizedStorageClass refuses a class that does not hold volumes to their size.
 	RequireSizedStorageClass(ctx context.Context, name string, provisioners []string) error
 	// RequireNoexecStorageClass refuses a class that does not mount its volumes noexec, nosuid and nodev.

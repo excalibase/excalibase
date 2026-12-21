@@ -712,7 +712,7 @@ func TestPlanRefusalNamesEachNodeAndWhyItHasNoRoom(t *testing.T) {
 			t.Errorf("refusal %q lacks %q", err.Error(), want)
 		}
 	}
-	if !strings.Contains(err.Error(), "not disk") {
-		t.Errorf("refusal does not say the check ignores disk: %q", err.Error())
+	if !strings.Contains(err.Error(), "taints and disk room") {
+		t.Errorf("refusal does not say the check reads disk room: %q", err.Error())
 	}
 }
