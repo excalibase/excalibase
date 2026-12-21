@@ -54,9 +54,7 @@ func findDeno() string {
 func startDenoRuntime(t *testing.T) (string, func()) {
 	t.Helper()
 	deno := findDeno()
-	if deno == "" {
-		t.Skip("deno binary not found")
-	}
+	skipWithoutDeno(t, deno)
 	wd, _ := os.Getwd()
 	serverTS := filepath.Clean(filepath.Join(wd, "..", "..", "..", "deno-server", "server.ts"))
 	if _, err := os.Stat(serverTS); err != nil {
@@ -68,7 +66,7 @@ func startDenoRuntime(t *testing.T) (string, func()) {
 		"--unstable-worker-options",
 		serverTS,
 	)
-	cmd.Env = append(os.Environ(), "RUNTIME_SECRET="+secret, "RUNTIME_SECRET_FROM_ENV=1")
+	cmd.Env = append(os.Environ(), denoRuntimeEnv("RUNTIME_SECRET="+secret, "RUNTIME_SECRET_FROM_ENV=1")...)
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
@@ -528,8 +526,11 @@ func TestFnE2E_InfiniteLoopWorkerTerminated(t *testing.T) {
 		t.Errorf("invoke took %v — should have timed out around 30s", elapsed)
 	}
 
-	// After timeout, the worker should be terminated and removed from the
-	// runtime's script map. Verify via the /scripts endpoint.
+	// After the timeout the request must not stay pending. The runtime no
+	// longer drops the script: a request-isolated function has no warm worker
+	// to give up on, so it stays deployed and only the stuck request's worker
+	// is stopped (deno-server/runtime/worker_lease.ts isStuckWarmWorker).
+	// Verify via the /scripts endpoint.
 	time.Sleep(500 * time.Millisecond)
 	client := &http.Client{Timeout: 5 * time.Second}
 	scriptsReq, _ := http.NewRequest("GET", base+"/scripts", nil)
@@ -542,10 +543,12 @@ func TestFnE2E_InfiniteLoopWorkerTerminated(t *testing.T) {
 	var scriptsList struct {
 		Scripts []map[string]interface{} `json:"scripts"`
 	}
-	json.NewDecoder(scriptsResp.Body).Decode(&scriptsList)
+	if err := json.NewDecoder(scriptsResp.Body).Decode(&scriptsList); err != nil {
+		t.Fatalf("decode /scripts: %v", err)
+	}
 	for _, s := range scriptsList.Scripts {
-		if s["id"] == "proj_e2e01__looper" {
-			t.Error("looper worker should be terminated and removed from scripts after timeout")
+		if s["id"] == "proj_e2e01__looper" && s["pending"] != float64(0) {
+			t.Errorf("looper still has pending requests after the timeout: %v", s["pending"])
 		}
 	}
 

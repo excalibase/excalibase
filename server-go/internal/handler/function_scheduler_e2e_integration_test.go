@@ -125,9 +125,7 @@ type schedulerE2ERuntime struct {
 func startSchedulerE2ERuntime(t *testing.T, env map[string]string) *schedulerE2ERuntime {
 	t.Helper()
 	deno := findDeno()
-	if deno == "" {
-		t.Skip("deno binary not found")
-	}
+	skipWithoutDeno(t, deno)
 	wd, _ := os.Getwd()
 	serverTS := filepath.Clean(filepath.Join(wd, "..", "..", "..", "deno-server", "server.ts"))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -138,7 +136,7 @@ func startSchedulerE2ERuntime(t *testing.T, env map[string]string) *schedulerE2E
 	_ = listener.Close()
 
 	cmd := exec.Command(deno, "run", "--allow-env", "--allow-net", "--allow-read", "--unstable-worker-options", serverTS)
-	cmd.Env = append(os.Environ(), "PORT="+fmt.Sprint(port), "EXCALIBASE_FUNCTIONS_V2=1", "EXCALIBASE_SHUTDOWN_DRAIN_MS=0")
+	cmd.Env = append(os.Environ(), denoRuntimeEnv("PORT="+fmt.Sprint(port), "EXCALIBASE_FUNCTIONS_V2=1", "EXCALIBASE_SHUTDOWN_DRAIN_MS=0")...)
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}

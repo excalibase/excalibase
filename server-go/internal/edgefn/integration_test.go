@@ -99,6 +99,9 @@ func startRuntime(t *testing.T) (baseURL string, cleanup func()) {
 	cmd.Env = append(os.Environ(),
 		"RUNTIME_SECRET="+secret,
 		"RUNTIME_SECRET_FROM_ENV=1",
+		// The runtime refuses to start without its container's memory limit
+		// (deno-server/runtime/worker_budget.ts); 256 MiB is the STANDARD tier's (EXC-1054).
+		"EXCALIBASE_MEMORY_LIMIT_BYTES=268435456",
 	)
 	// Capture stderr/stdout for debugging
 	stdout, _ := cmd.StdoutPipe()
@@ -296,7 +299,8 @@ func TestIntegration_SecretsAreIsolatedBetweenProjects(t *testing.T) {
 	client := newClient(base)
 
 	// Two functions with the same code but different projects and secrets.
-	code := `export default (req: Request) => Response.json({ secret: Deno.env.get('THE_KEY') })`
+	// Plain JavaScript: Code is deployed as a module without type stripping.
+	code := `export default (req) => Response.json({ secret: Deno.env.get('THE_KEY') })`
 
 	// Project A
 	fnA := &Function{ProjectID: "proj_isolateA", ID: "h", Files: []File{{Path: testIndexTS, Content: "export default " + code[15:]}}}

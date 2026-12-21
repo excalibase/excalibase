@@ -769,7 +769,7 @@ jobs:
     name: Go Lint
     runs-on: ubuntu-24.04
     needs: [changes]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true'
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
     defaults:
       run:
         working-directory: server-go
@@ -1041,7 +1041,7 @@ jobs:
     name: Go Integration images
     runs-on: ubuntu-24.04
     needs: [changes, go-lint]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true'
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1084,12 +1084,15 @@ jobs:
     # restore E2Es). ubuntu-24.04 has Docker available out of the box.
     # Gated on backend changes — skipped on frontend-only PRs to keep
     # CI cost down.
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true'
+    # deno-server/** counts too: the handler suites start deno-server/server.ts.
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     env:
+      # The handler suites that start the real Deno runtime fail, not skip, without it (EXC-1054).
+      EXCALIBASE_REQUIRE_DENO: '1'
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       MIRROR_REGISTRY_USER: ${{ github.actor }}
       MIRROR_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1124,6 +1127,15 @@ jobs:
         with:
           go-version: '1.26.10'
           cache-dependency-path: server-go/go.sum
+      # The Deno of the runtime image, read from its Dockerfile like the Deno Unit job does.
+      - name: Install the Deno version of the runtime image
+        working-directory: .
+        run: |
+          DENO_VERSION="$(sed -n 's/^FROM .*denoland\/deno:alpine-\([0-9][0-9.]*\).*/\1/p' deno-server/Dockerfile)"
+          test -n "$DENO_VERSION"
+          curl -fsSL https://deno.land/install.sh | sh -s "v$DENO_VERSION"
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          "$HOME/.deno/bin/deno" --version
       - name: Run integration shard
         # Whole packages are dealt across four jobs; only packages over 500
         # tests are cut by name, so no -run regex nears the argument limit.
@@ -1143,7 +1155,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [changes, go-integration-shard]
     # !cancelled(): a failed shard must fail this check, not skip it.
-    if: ${{ !cancelled() && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true') }}
     defaults:
       run:
         working-directory: server-go
