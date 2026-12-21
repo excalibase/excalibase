@@ -3,7 +3,7 @@
 # domain the edge serves, and the engine socket the proxy reaches. Refuses to
 # overwrite an existing .env, whose secrets the database was created with.
 #
-#   ./init.sh --domain example.com --admin-email you@example.com [--engine docker|podman] [--manual-unseal]
+#   ./init.sh --domain example.com --admin-email <your-email> [--engine docker|podman] [--manual-unseal]
 #             [--apps] [--app-domain apps.example.com] [--app-sandbox runsc|none] [--documentdb] [--host-metrics]
 #             [--host-logs | --host-logs-s3] [--log-drains]
 #             [--auth-hooks] [--s3] [--no-host-firewall] [--app-userns auto|per-app|shared]
@@ -23,7 +23,8 @@
 # 127.0.0.1 (or over an SSH tunnel) through a gateway container beside the database.
 # --host-metrics: Studio's Host page: the host's and every container's CPU, memory, disk,
 # network and temperatures, kept 30 days, with alerts by email and webhook. Mounts the
-# host's /proc/1/net/dev read-only into provisioning for the network figures.
+# host's /proc/1/net/dev read-only into provisioning for the network figures; where the
+# engine cannot make that mount, it warns and Studio shows the containers' network.
 # --host-logs: stored project log search: the bundled Loki (compose profile hostlogs)
 # keeps each project container's output for LOG_RETENTION (168h), searchable in Studio
 # after the container is gone; at most HOST_LOGS_DAILY_MB (64) per project per day.
@@ -67,7 +68,8 @@
 # Then, as USER, run `podman system migrate` (it restarts that user's containers) and restart
 # the platform. It writes no .env.
 # A public domain gets Let's Encrypt certificates for the admin address;
-# localhost gets certificates from the edge's own CA.
+# localhost gets certificates from the edge's own CA. On a public domain the address must be
+# a real mailbox: example and reserved addresses are refused.
 set -eu
 
 usage() {
@@ -105,6 +107,23 @@ check_podman_healthchecks() {
   if [ "$probe_health" != healthy ]; then
     echo "init.sh: this Podman does not run healthchecks: a test container stayed '${probe_health:-unknown}' for ${probe_seconds}s, so the install would wait forever at up -d with no error. They run through systemd user timers, which a static Podman build and a host without a systemd user session do not have. Use the distribution's Podman, with lingering on (loginctl enable-linger), or use Docker. See docs/deployment/podman.md" >&2
     exit 1
+  fi
+}
+
+# Some engines refuse to mount a file under /proc/1/net, and up -d then fails (EXC-1120). So the engine is asked
+# to make the mount first. /proc/net/dev is no substitute: it mounts, but shows the container's own counters.
+check_host_metrics_mount() {
+  case $engine in
+    podman) probe_api="podman --url unix://$engine_socket" ;;
+    *) probe_api="docker --host unix://$engine_socket" ;;
+  esac
+  $probe_api run --rm --network none -v /proc/1/net/dev:/probe:ro docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc true >/dev/null 2>&1 && return 0
+  # The same container without the mount tells a refused mount from a probe that cannot run at all.
+  if $probe_api run --rm --network none docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc true >/dev/null 2>&1; then
+    host_metrics=
+    echo "init.sh: warning: this engine cannot mount /proc/1/net/dev, so --host-metrics is set up without the host's network figures; Studio's Host page shows the containers' network instead" >&2
+  else
+    echo "init.sh: could not check that the engine can mount /proc/1/net/dev (the probe container did not start); continuing. If up -d fails on that mount, remove HOST_METRICS_NET_DEV_SOURCE from $env_file" >&2
   fi
 }
 
@@ -287,6 +306,8 @@ case $engine in
   *) echo "init.sh: --engine must be docker or podman" >&2; exit 2 ;;
 esac
 
+[ -z "$host_metrics" ] || check_host_metrics_mount
+
 # Docker has no per-mount noexec, so apps' disks are directories under a root made noexec by
 # app-disk-root.sh (EXC-844). Without the mount the disks would be executable and nobody told.
 app_disks=
@@ -375,11 +396,23 @@ APP_REGISTRY_ROOT=$app_registry_root"
 fi
 [ "$compose_files" = compose.yaml ] || compose_file_line="COMPOSE_FILE=$compose_files"
 
+# Certificate authorities refuse example, reserved and malformed addresses as the account's
+# contact, so a public domain would never get a certificate and nothing would say why (EXC-1120).
+check_certificate_email() {
+  case $(printf '%s' "$admin_email" | tr '[:upper:]' '[:lower:]') in
+    *[[:space:]]* | *'<'* | *'>'* | *@*@* | *@.* | *..* | *.) ;;
+    *@example.com | *@example.net | *@example.org | *.example | *.test | *.invalid | *.localhost | *.local) ;;
+    ?*@?*.?*) return 0 ;;
+  esac
+  echo "init.sh: --admin-email $(printf '%s' "$admin_email" | tr -d '\r\n') cannot be used: certificate authorities refuse example, reserved and malformed addresses, so Studio would never get a certificate. Use your own address." >&2
+  exit 2
+}
+
 secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
 case $domain in
   localhost | *.localhost) tls=internal ;;
-  *[!0-9.]*) tls=$admin_email ;;
+  *[!0-9.]*) check_certificate_email; tls=$admin_email ;;
   *) echo "init.sh: Studio and the API are served on subdomains; use a DNS name (for a bare address, $domain.sslip.io)" >&2; exit 2 ;;
 esac
 
