@@ -29,8 +29,10 @@ type corsResponse struct {
 // corsRequest is the PUT body. allowWildcard must be set to write "*"; it is
 // an explicit confirmation, not a stored setting.
 type corsRequest struct {
-	AllowedOrigins []string `json:"allowedOrigins"`
-	AllowWildcard  bool     `json:"allowWildcard"`
+	// AllowedOrigins is a pointer so a body without the field is refused
+	// instead of clearing the list.
+	AllowedOrigins *[]string `json:"allowedOrigins"`
+	AllowWildcard  bool      `json:"allowWildcard"`
 }
 
 // SetCorsStore wires the per-project browser-origin allowlist store (EXC-23).
@@ -63,11 +65,13 @@ func (h *ProvisioningHandler) PutCors(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	var body corsRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil || body.AllowedOrigins == nil {
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
 		return
 	}
-	origins, err := domain.ParseCorsOrigins(body.AllowedOrigins, body.AllowWildcard)
+	origins, err := domain.ParseCorsOrigins(*body.AllowedOrigins, body.AllowWildcard)
 	if err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
 		return
@@ -163,6 +167,10 @@ func (h *ProvisioningHandler) corsEditorFor(w http.ResponseWriter, r *http.Reque
 // PUT, where it must be confirmed.
 func singleCorsOrigin(w http.ResponseWriter, raw string) (string, bool) {
 	parsed, err := domain.ParseCorsOrigins([]string{raw}, false)
+	if err != nil && strings.TrimSpace(raw) != domain.CorsWildcard {
+		httpError(w, safeError(err), http.StatusBadRequest)
+		return "", false
+	}
 	if err != nil || len(parsed) != 1 {
 		httpError(w, "origin must be one origin, e.g. http://localhost:5173", http.StatusBadRequest)
 		return "", false

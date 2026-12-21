@@ -8,6 +8,9 @@ export interface RegistryCredentialInput {
 }
 
 const base = (projectId: string) => `/projects/${projectId}/registry-credentials`;
+// A registry with a port keeps its colon literal: the gate refuses a %3A escape in the path.
+export const registryPath = (projectId: string, registry: string) =>
+  `${base(projectId)}/${encodeURIComponent(registry).replace(/%3A/gi, ':')}`;
 const key = (projectId: string) => ['registry-credentials', projectId] as const;
 
 // The server names registries only; a credential is never sent back.
@@ -25,7 +28,7 @@ export const useSetRegistryCredential = (projectId: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ registry, username, password }: RegistryCredentialInput) => {
-      await api.put(`${base(projectId)}/${encodeURIComponent(registry)}`, { username, password });
+      await api.put(registryPath(projectId, registry), { username, password });
     },
     onSettled: () => qc.invalidateQueries({ queryKey: key(projectId) }),
   });
@@ -35,7 +38,7 @@ export const useRemoveRegistryCredential = (projectId: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (registry: string) => {
-      await api.delete(`${base(projectId)}/${encodeURIComponent(registry)}`);
+      await api.delete(registryPath(projectId, registry));
     },
     onSettled: () => qc.invalidateQueries({ queryKey: key(projectId) }),
   });

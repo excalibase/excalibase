@@ -326,3 +326,37 @@ func TestDeployApp_AnUnchangedCredentialIsKept(t *testing.T) {
 		t.Fatalf("deploy = %s, deleted %v", got.Status, kube.PullSecretsDeleted)
 	}
 }
+
+func TestRegistryCredentials_SetRefusesAPrivateRegistry(t *testing.T) {
+	svc, store, _ := newRegistryService(t)
+	for _, registry := range []string{"10.0.0.5", "127.0.0.1:5000", "169.254.169.254", "localhost:5000", "reg.internal"} {
+		_, err := svc.Set("p1", registry, testRegistryCredential)
+		if !errors.Is(err, ErrInvalidRegistryCredential) || !errors.Is(err, apphost.ErrPrivateRegistry) {
+			t.Errorf("%q: err = %v", registry, err)
+		}
+	}
+	if len(store.data) != 0 {
+		t.Fatalf("something was stored: %v", store.data)
+	}
+}
+
+func TestRegistryCredentials_SetKeepsAnOperatorsOwnRegistry(t *testing.T) {
+	svc, store, _ := newRegistryService(t)
+	svc.SetLocalRegistries([]string{"localhost:5000"})
+	if _, err := svc.Set("p1", "localhost:5000", testRegistryCredential); err != nil {
+		t.Fatalf("the operator's own registry must save: %v", err)
+	}
+	if _, err := svc.Set("p1", "localhost:5001", testRegistryCredential); !errors.Is(err, apphost.ErrPrivateRegistry) {
+		t.Fatalf("an unlisted port is refused: %v", err)
+	}
+	if len(store.data) != 1 {
+		t.Fatalf("stored %v", store.data)
+	}
+}
+
+func TestRegistryCredentials_SetAcceptsAPublicRegistryWithAPort(t *testing.T) {
+	svc, _, _ := newRegistryService(t)
+	if registry, err := svc.Set("p1", "my.registry.example:5000", testRegistryCredential); err != nil || registry != "my.registry.example:5000" {
+		t.Fatalf("Set = %q, %v", registry, err)
+	}
+}
