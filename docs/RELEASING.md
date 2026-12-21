@@ -44,14 +44,20 @@ cannot be read; it never writes or opens a PR.
    `main`: `.github/workflows/ci.yml`, `.github/workflows/cd.yml`,
    `.github/workflows/release.yml`, `scripts/guard-release-tag.sh`,
    `scripts/release-tags.sh`, `scripts/release-native-tags.sh`,
-   `scripts/release-slim-tags.sh`,
+   `scripts/release-slim-tags.sh`, `scripts/release-plan.sh`,
+   `scripts/check-release-bundle.sh`, `scripts/check-chart-published.sh`,
+   `scripts/bump-bundle-tag.sh`, `scripts/inspect-digest.sh`,
    `tests/cd-plan-test.sh`, `tests/cd-guard-test.sh`,
-   `tests/release-tags-test.sh`, `tests/release-native-tags-test.sh` and
-   `tests/release-slim-tags-test.sh`.
+   `tests/release-tags-test.sh`, `tests/release-native-tags-test.sh`,
+   `tests/release-slim-tags-test.sh`, `tests/release-plan-test.sh` and
+   `tests/release-bundle-test.sh`.
    Check that CI is green on that PR before cherry-picking. Once per branch.
 3. **Cherry-pick** the fixes, merged to `main` first, as pull requests into
-   `release/1.7` (CI runs on them). Bump the single-host bundle tag on the
-   branch if the bundle changed.
+   `release/1.7` (CI runs on them). Then, in a pull request into the branch, run
+   `bash scripts/bump-bundle-tag.sh 1.7.1`: it rewrites every `${TAG:-x.y.z}` default in
+   `deploy/single-host/compose*.yaml` and the number in `docs/deployment/docker-local.md`.
+   Always do this, whether or not the bundle changed: the bundle people clone is the tagged
+   commit, and nothing else moves its default.
 4. **CD builds the release images.** The push to `release/1.7` runs CI, then
    `cd.yml` publishes `excalibase/provisioning`, `studio` and `deno-runtime`
    as `release-1.7-<sha7>`, Trivy-scanned before the push. `main` can be any
@@ -68,25 +74,29 @@ cannot be read; it never writes or opens a PR.
    `graphql`, `auth`, `watcher`, `deno`) for any image not built from the
    branch, for example `graphql=excalibase/excalibase-graphql:1.7.0@sha256:...`.
    No throwaway branch is needed. Wait for green.
-6. **Retag.** Dispatch *Release* **from `main`** (it only retags by `source_tag`,
+6. **Retag, once.** Dispatch *Release* **from `main`** (it only retags by `source_tag`,
    so the branch's own `release.yml`, which may predate `move_major_latest`, is
-   never used) with `version=1.7.1`,
-   `source_tag=release-1.7-<sha7>` and
-   `services=provisioning,studio,deno-runtime` (the images built from the
-   branch). It resolves the tested digest, scans it, and adds `1.7.1`, `1.7`,
-   `1` and `latest`. When 1.7 is **not** the newest minor (1.8.0 already
-   shipped), set `move_major_latest=false`: only `1.7.1` and `1.7` move, so `1`
-   and `latest` stay on 1.8.
-7. **Retag the images that were not patched.** The chart bump below rewrites
-   every excalibase image to `:1.7.1`, so each of the six needs that tag, patched
-   or not. Dispatch *Release* a second time, also from `main`, with
-   `version=1.7.1`, `source_tag=<previous release, 1.7.0>`,
-   `services=excalibase-graphql,excalibase-auth,excalibase-watcher-go`
-   (whichever were not rebuilt) and the same `move_major_latest`. Use the
-   digests the gate installed, so check that step 5 used these same refs.
-8. **Chart bump.** In `excalibase-service`, publish the GitHub release `v1.7.1`;
+   never used) with `version=1.7.1`, `source_tag=release-1.7-<sha7>`,
+   `services=provisioning,studio,deno-runtime` (the images built from the branch) and
+   `carry_from=1.7.0` (the previous complete release). It resolves the tested digest, scans
+   it, and adds `1.7.1`, `1.7`, `1` and `latest`; every image that is not named in `services`
+   (engine, auth, watcher) is promoted from `:1.7.0` to the same tags in the same run, signed
+   and scanned with the rest. Use the same refs the gate installed in step 5. When 1.7 is
+   **not** the newest minor (1.8.0 already shipped), set `move_major_latest=false`: only
+   `1.7.1` and `1.7` move, so `1` and `latest` stay on 1.8. A full build (every image named in
+   `services`) leaves `carry_from` empty. The native and one-database engine images move only
+   when `excalibase-graphql` is named in `services`.
+7. **Check the images and the bundle, before the git tag.** Dispatch *Release verify*
+   (`release-verify.yml`) with `version=1.7.1` and `ref=release/1.7`. It fails unless every
+   `${TAG:-x.y.z}` default in the bundle and the number in `docker-local.md` say `1.7.1`, and all
+   six images (`provisioning`, `studio`, `excalibase-auth`, `excalibase-graphql`,
+   `excalibase-watcher-go`, `deno-runtime`) exist at `1.7.1`. Only when it is green, tag
+   `v1.7.1` on the branch.
+8. **Chart.** In `excalibase-service`, publish the GitHub release `v1.7.1`;
    `chart-release.yml` packages the chart with every image at `1.7.1`
-   (`scripts/package-chart.sh`).
+   (`scripts/package-chart.sh`). Then dispatch *Release verify* again with
+   `check_chart=true`; it waits up to 20 minutes for the Helm index to list `1.7.1`.
+   Publish the GitHub release in this repository last, only after that is green.
 9. **Upgrade production.** Follow
    [section 4.1 of the production runbook](deployment/production-k8s-runbook.md)
    (`helm upgrade` re-runs the idempotent bootstrap Job); the runbook's example
@@ -95,8 +105,22 @@ cannot be read; it never writes or opens a PR.
 
 Engine (`excalibase-graphql`) and auth have their own CD, which is still
 main-only. Until they publish `release-<major>.<minor>-<sha7>` too, a patch to
-those images needs their CD extended the same way; unpatched ones are retagged
-in step 7.
+those images needs their CD extended the same way; unpatched ones are carried
+by `carry_from` in step 6.
+
+## A release is complete when *Release verify* is green
+
+Not when the images are tagged and not when the git tag exists. *Release verify* is the one check that the bundle,
+the six images and the chart agree. Its run is also started by a published GitHub release, as a notice: it does
+not stop a tag, so the written order above (verify, then tag, then publish) is the gate.
+
+Why it exists: v1.10.1 shipped with only `provisioning` and `studio` retagged (the old step 7, a second dispatch
+for the unpatched images, was skipped), so `excalibase-auth:1.10.1` and `excalibase-graphql:1.10.1` do not exist
+and the chart `1.10.1` was never published. 1.11.0 stopped the same way, its engine and auth retag failing on
+cosign "no signatures found". Every tag from v1.9.0 to v1.10.1 also carries a bundle whose `${TAG:-x.y.z}`
+default was never bumped from `1.8.3`, so a clone of those tags pulls a version that cannot boot. Tags never
+move; a reader on one of them sets `TAG=<version>` in `.env`. `1.10.0` is the newest version whose images and
+chart all exist.
 
 ## One-database engine images
 

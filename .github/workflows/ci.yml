@@ -88,6 +88,9 @@ jobs:
               - 'tests/cve-watch/**'
               - 'scripts/guard-release-tag.sh'
               - 'scripts/release-*.sh'
+              - 'scripts/check-release-bundle.sh'
+              - 'scripts/check-chart-published.sh'
+              - 'scripts/bump-bundle-tag.sh'
               - 'tests/cd-*.sh'
               - 'tests/release-*.sh'
               - 'scripts/check-coverage-files*.sh'
@@ -343,6 +346,8 @@ jobs:
           bash tests/release-native-tags-test.sh
           bash tests/release-slim-tags-test.sh
           bash tests/release-tags-test.sh
+          bash tests/release-plan-test.sh
+          bash tests/release-bundle-test.sh
 
       - name: CD tag plan
         run: |
