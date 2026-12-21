@@ -14,8 +14,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// fileRuntimeLogin files the login a project's apps run with, as every project has since EXC-765.
+// fileRuntimeLogin files the login a project's apps run with, as every project has since EXC-765, and the
+// watcher's, which registration files too and the harness leaves out.
 func (h *rotationHarness) fileRuntimeLogin() {
+	h.vault.data[vaultCredentialPath(rotProject, roleWatcher)] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
+		"username": roleWatcher, "password": testutil.FixturePassword(roleWatcher)}
 	h.vault.data[vaultCredentialPath(rotProject, roleRuntime)] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
 		"username": roleRuntime, "password": testutil.FixturePassword(roleRuntime)}
 }

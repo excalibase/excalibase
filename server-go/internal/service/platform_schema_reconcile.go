@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strconv"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
-	"github.com/excalibase/provisioning-poc/internal/tenantcert"
 )
 
 // OperationRoleReconcile is the lease the startup reconcile holds on a project
@@ -30,12 +28,12 @@ type RoleReconcileReport struct {
 
 // ReconcileProjectRoles re-runs the registration SQL on every running Postgres
 // project whose roles are out of date: one registered before EXC-623, known by
-// the excalibase_scheduler login missing from vault, one whose
+// a platform login missing from vault, one whose
 // excalibase_app can still reach the auth schema (EXC-628), or one with no
 // excalibase_runtime login filed while apps are to use it (EXC-765). The excalibase
 // schema is left the superuser's alone, whatever the app role planted there is
-// dropped, the app role loses auth, and the scheduler login is created, filed
-// and admitted by certificate. Filing that login is the last step, so a project
+// dropped, the app role loses auth, and each missing platform login is created,
+// filed and admitted by certificate. Filing those logins is the last step, so a project
 // that fails part-way is tried again next pass, and one already reconciled is
 // only probed.
 func (s *ProvisioningService) ReconcileProjectRoles(ctx context.Context) RoleReconcileReport {
@@ -102,12 +100,12 @@ func (s *ProvisioningService) reconcileIfPending(ctx context.Context, inst *doma
 	return true, nil
 }
 
-// rolesPending reports a project registered before EXC-623 (no scheduler
-// login filed) or before EXC-628 (excalibase_app still reaches auth).
+// rolesPending reports a project missing a platform login (registered before
+// EXC-623, or promoted before EXC-1097) or one from before EXC-628 (excalibase_app still reaches auth).
 func (s *ProvisioningService) rolesPending(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
-	missing, err := s.missingSchedulerLogin(inst.ProjectID)
-	if err != nil || missing {
-		return missing, err
+	missing, err := s.missingPlatformLogins(inst)
+	if err != nil || len(missing) > 0 {
+		return err == nil, err
 	}
 	if unfiled, err := s.missingRuntimeLogin(ctx, inst.ProjectID); err != nil || unfiled {
 		return unfiled, err
@@ -120,16 +118,6 @@ func (s *ProvisioningService) rolesPending(ctx context.Context, inst *domain.Dat
 	s.trackSchemaAlert(inst.ProjectID, false, nil)
 	drifted, err := s.passwordsDrifted(inst, state.stored)
 	return len(drifted) > 0, err
-}
-
-// missingSchedulerLogin reports whether vault holds no excalibase_scheduler
-// login for the project, which marks one registered before EXC-623.
-func (s *ProvisioningService) missingSchedulerLogin(projectID string) (bool, error) {
-	filed, err := s.filedCredentialPaths(projectID)
-	if err != nil {
-		return false, err
-	}
-	return !filed[vaultCredentialPath(projectID, roleScheduler)], nil
 }
 
 // missingRuntimeLogin reports whether apps are to use the runtime login and
@@ -156,7 +144,11 @@ func (s *ProvisioningService) reconcileProject(ctx context.Context, projectID st
 	defer release()
 
 	spec := reconcileSpec(inst)
-	creds, mintScheduler, err := s.filedRoleCredentials(projectID)
+	creds, _, err := s.filedRoleCredentials(projectID)
+	if err != nil {
+		return err
+	}
+	missing, err := s.missingPlatformLogins(inst)
 	if err != nil {
 		return err
 	}
@@ -168,7 +160,7 @@ func (s *ProvisioningService) reconcileProject(ctx context.Context, projectID st
 	if err != nil {
 		return err
 	}
-	mintedSQL, err := mintedLoginsResetSQL(creds, mintScheduler, mintRuntime)
+	mintedSQL, err := mintedLoginsResetSQL(creds, missing, mintRuntime)
 	if err != nil {
 		return err
 	}
@@ -192,19 +184,29 @@ func (s *ProvisioningService) reconcileProject(ctx context.Context, projectID st
 			return err
 		}
 	}
-	if !mintScheduler {
-		return nil
+	for _, role := range missing {
+		if err := s.fileRoleLogin(ctx, spec, role, creds.passwordOf(role)); err != nil {
+			return err
+		}
 	}
-	return s.fileSchedulerCredential(ctx, spec, creds.schedulerPassword)
+	return nil
+}
+
+// passwordOf is the password of one platform role.
+func (c projectRoleCredentials) passwordOf(role string) string {
+	return map[string]string{
+		roleAuthAdmin: c.authPassword, roleApp: c.appPassword,
+		roleWatcher: c.watcherPassword, roleScheduler: c.schedulerPassword,
+	}[role]
 }
 
 // mintedLoginsResetSQL sets the logins minted in this pass to the passwords
 // filed next. A login may already exist from a pass that stopped before filing
 // it, with a password nothing recorded.
-func mintedLoginsResetSQL(creds projectRoleCredentials, mintScheduler, mintRuntime bool) (string, error) {
+func mintedLoginsResetSQL(creds projectRoleCredentials, missing []string, mintRuntime bool) (string, error) {
 	var minted []RolePassword
-	if mintScheduler {
-		minted = append(minted, RolePassword{Role: roleScheduler, Password: creds.schedulerPassword})
+	for _, role := range missing {
+		minted = append(minted, RolePassword{Role: role, Password: creds.passwordOf(role)})
 	}
 	if mintRuntime {
 		minted = append(minted, RolePassword{Role: roleRuntime, Password: creds.runtimePassword})
@@ -301,30 +303,6 @@ func (s *ProvisioningService) filedRoleCredentials(projectID string) (projectRol
 		}
 	}
 	return creds, !filed[vaultCredentialPath(projectID, roleScheduler)], nil
-}
-
-// fileSchedulerCredential files the scheduler login the reconcile just
-// created, with its client certificate on Kubernetes.
-func (s *ProvisioningService) fileSchedulerCredential(ctx context.Context, spec projectRoleSpec, password string) error {
-	record := map[string]string{
-		"host": spec.host, "port": strconv.Itoa(spec.port), "database": spec.databaseName,
-		"username": roleScheduler, "password": password,
-	}
-	if s.k8sClient != nil && s.dockerClient == nil {
-		ca, err := readClusterCA(ctx, s.k8sClient, spec.namespace, spec.projectID)
-		if err != nil {
-			return err
-		}
-		material, err := tenantcert.Issue(ca, roleScheduler, time.Now())
-		if err != nil {
-			return fmt.Errorf("issue %s certificate: %w", roleScheduler, err)
-		}
-		record = material.AddTo(record)
-	}
-	if err := s.vault.Put(vaultCredentialPath(spec.projectID, roleScheduler), record); err != nil {
-		return fmt.Errorf("file %s credential: %w", roleScheduler, err)
-	}
-	return nil
 }
 
 // ensureClusterCertLogins adds the certificate login of any platform role the

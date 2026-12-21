@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/tenantcert"
 )
 
 var (
@@ -389,9 +390,9 @@ func (s *ProvisioningService) execAsSuperuser(ctx context.Context, inst *domain.
 	return nil
 }
 
-// issuePromotedCredentials gives the promoted database a password of its own for every login its source files, and
-// files each in the vault under its own project. The roles came with the base backup and still hold the source's
-// passwords; after this none does. A login that signs in by certificate has no password to change.
+// issuePromotedCredentials gives the promoted database logins of its own for those its source files, each filed in
+// the vault under its own project: a new password for a password login, and for a platform role a certificate of
+// this cluster too. The roles came with the base backup and still hold the source's passwords; after this none does.
 func (s *ProvisioningService) issuePromotedCredentials(ctx context.Context, promoted, source *domain.DatabaseInstance) error {
 	sourceFiled, err := s.filedCredentialPaths(source.ProjectID)
 	if err != nil {
@@ -403,20 +404,16 @@ func (s *ProvisioningService) issuePromotedCredentials(ctx context.Context, prom
 	}
 	var changed []string
 	for _, target := range s.promotedTargets(source, sourceFiled) {
-		viaCertificate, err := s.authenticatesByCertificate(source.ProjectID, target.role)
-		if err != nil {
-			return err
-		}
-		if viaCertificate {
-			if err := s.execAsSuperuser(ctx, promoted, "", clearPasswordSQL, "role="+hex.EncodeToString([]byte(target.username))); err != nil {
-				return fmt.Errorf("clear the password the %s login carried: %w", target.role, err)
-			}
+		if tenantcert.IsPlatformRole(target.username) {
 			continue
 		}
 		if err := s.rotateRoleCredential(ctx, promoted, target, filed); err != nil {
 			return fmt.Errorf("give the promoted database its own %s login: %w", target.role, err)
 		}
 		changed = append(changed, target.username)
+	}
+	if err := s.issuePromotedCertificateLogins(ctx, promoted, source, sourceFiled, filed); err != nil {
+		return err
 	}
 	if _, err := s.endRotatedSessions(ctx, promoted, changed); err != nil {
 		log.Printf("replica %s: promoted, but old sessions remain: %v", promoted.ProjectID, err)
@@ -428,8 +425,3 @@ func (s *ProvisioningService) issuePromotedCredentials(ctx context.Context, prom
 func (s *ProvisioningService) promotedTargets(source *domain.DatabaseInstance, sourceFiled map[string]bool) []credentialRotationTarget {
 	return rotationTargets(source, sourceFiled)
 }
-
-// clearPasswordSQL removes the password a role came with: a login that signs in by certificate needs none, and the
-// one it carries is the source's. The role arrives as the psql variable role, hex encoded, so no name is ever
-// written into the statement.
-const clearPasswordSQL = `SELECT format('ALTER ROLE %I PASSWORD NULL', convert_from(decode(:'role', 'hex'), 'UTF8')) \gexec`

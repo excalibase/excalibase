@@ -266,14 +266,11 @@ func TestPromoteReplica_ALoginThatSignsInByCertificateLosesThePasswordItCarried(
 	if _, err := p.promote(t); err != nil {
 		t.Fatal(err)
 	}
-	cleared := slices.ContainsFunc(p.kube.ExecStdin, func(sql string) bool {
-		return strings.Contains(sql, "PASSWORD NULL") && strings.Contains(sql, `\gexec`)
+	replaced := slices.ContainsFunc(p.kube.ExecStdin, func(sql string) bool {
+		return strings.Contains(sql, "format('ALTER ROLE %I WITH LOGIN PASSWORD %L', "+sqlTextLiteral(roleApp)+",")
 	})
-	named := slices.ContainsFunc(p.kube.ExecCommands, func(command string) bool {
-		return strings.Contains(command, "role="+hex.EncodeToString([]byte(roleApp)))
-	})
-	if !cleared || !named {
-		t.Errorf("the certificate login keeps the source's password: %v %v", p.kube.ExecStdin, p.kube.ExecCommands)
+	if !replaced {
+		t.Errorf("the certificate login keeps the source's password: %v", p.kube.ExecStdin)
 	}
 }
 

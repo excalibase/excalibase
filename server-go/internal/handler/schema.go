@@ -532,6 +532,9 @@ func (h *SchemaHandler) getOwnerDB(projectId string) (*sql.DB, error) {
 	return h.pools.OpenOwner(context.Background(), projectId)
 }
 
+// errDatabaseLoginMissing is what a customer reads when the platform holds no login for their database.
+const errDatabaseLoginMissing = "the sign-in details of this database are missing: contact support"
+
 func (h *SchemaHandler) handleDBError(w http.ResponseWriter, err error) {
 	msg := err.Error()
 	switch {
@@ -546,7 +549,8 @@ func (h *SchemaHandler) handleDBError(w http.ResponseWriter, err error) {
 	case strings.Contains(msg, "sealed"):
 		httpError(w, "vault is sealed", http.StatusServiceUnavailable)
 	case strings.Contains(msg, "not found"):
-		httpError(w, "project credentials not found in vault", http.StatusNotFound)
+		log.Printf("schema db error: %v", err)
+		httpError(w, errDatabaseLoginMissing, http.StatusNotFound)
 	default:
 		log.Printf("schema db error: %v", err)
 		httpError(w, safeError(err), http.StatusInternalServerError)
