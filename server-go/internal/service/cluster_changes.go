@@ -63,6 +63,9 @@ type ClusterSettings struct {
 	StorageLimit     string `json:"storageLimit"`
 	StorageUsedBytes *int64 `json:"storageUsedBytes"`
 	Instances        int64  `json:"instances"`
+	// CopiesWaitingForRoom counts the copies whose pod is Pending because no server has the disk room for
+	// its volume: the copies change was taken but that copy has not joined (EXC-1056). 0 is none.
+	CopiesWaitingForRoom int64 `json:"copiesWaitingForRoom"`
 	// MaxCopies is the most copies one database may run on the organization's
 	// plan; 0 while per-database copies are off, when Studio offers no choice.
 	MaxCopies int `json:"maxCopies"`
@@ -126,7 +129,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		ProjectID: projectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: size.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		StorageUsedBytes: s.databasesSize(ctx, inst, cluster),
-		Instances:        instances, MaxCopies: maxCopies, GrowRestartsPrimary: instances <= 1 && !k8s.SpreadsFromTheFirstCopy(cluster), ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
+		Instances:        instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, instancePodSelector(cluster.GetName())), MaxCopies: maxCopies, GrowRestartsPrimary: instances <= 1 && !k8s.SpreadsFromTheFirstCopy(cluster), ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
 	}, nil
@@ -176,6 +179,9 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 		return fmt.Errorf("%w: the %s plan allows up to %s", ErrStorageAbovePlan, inst.Tier, tier.MaxStorageSize)
 	}
 	if err := s.k8sClient.ClusterVolumesExpandable(ctx, inst.Namespace, cluster.GetName()); err != nil {
+		return err
+	}
+	if err := s.requireDiskGrowth(ctx, inst.Namespace, s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
 		return err
 	}
 	grown := k8s.WithStorageSize(cluster, size)
@@ -277,7 +283,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 	if err := s.RequireNodeCount(ctx, orgTier, plan.Instances); err != nil {
 		return err
 	}
-	if err := s.requireRoomForPlan(ctx, inst, cluster, plan); err != nil {
+	if err := s.requireRoomForPlan(ctx, inst, cluster, plan, disk); err != nil {
 		return err
 	}
 	retiered := s.retieredCluster(ctx, cluster, plan, disk)
@@ -393,19 +399,30 @@ func (s *ProvisioningService) databasesSize(ctx context.Context, inst *domain.Da
 // for an instance of its size. A node already running one of the cluster's
 // instances needs room only for the growth; its current requests are counted.
 func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *domain.DatabaseInstance,
-	cluster *unstructured.Unstructured, plan config.TierConfig) error {
+	cluster *unstructured.Unstructured, plan config.TierConfig, disk string) error {
 	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "cpu")
 	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "memory")
 	hosts, err := s.instanceNodes(ctx, inst.Namespace, cluster.GetName())
 	if err != nil {
 		return err
 	}
-	return s.requireRoomOnNodes(ctx, hosts, plan, cpu, memory)
+	current, err := k8s.ClusterStorageSize(cluster)
+	if err != nil {
+		return err
+	}
+	ask, err := diskAskOf(s.databaseClass(inst, cluster), disk, current.String())
+	if err != nil {
+		return err
+	}
+	return s.requireRoomOnNodes(ctx, hosts, plan, cpu, memory, ask)
 }
 
 // requireRoomOnNodes counts the untainted nodes that can take one instance of
 // the plan's size, given the nodes already running one with the requests it has now.
-func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[string]bool, plan config.TierConfig, cpu, memory string) error {
+// A node must also have the disk: room for a whole volume if it holds no copy yet,
+// for the growth if it does, as the LVM driver reports it; a copy that cannot
+// grow is a refusal of its own. ask.Want 0 checks no disk.
+func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[string]bool, plan config.TierConfig, cpu, memory string, ask diskAsk) error {
 	wantCPU, wantMemory, err := quantities(plan.CPU, plan.Memory)
 	if err != nil {
 		return fmt.Errorf("plan size: %w", err)
@@ -418,25 +435,53 @@ func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNodePlacementUnknown, err)
 	}
+	var room map[string]int64
+	if ask.Want > 0 {
+		if room, err = s.volumeRoom(ctx, ask.Class); err != nil {
+			return err
+		}
+	}
 	roomy := 0
-	var refused []string
+	var refused, cannotGrow []string
 	for _, node := range capacity.Nodes {
-		needCPU, needMemory := wantCPU, wantMemory
-		if hosts[node.Name] {
-			needCPU, needMemory = max(0, wantCPU-hasCPU), max(0, wantMemory-hasMemory)
-		}
-		// A node already running an instance needs no new slot; any other needs one.
-		if why := noRoomBecause(node, hosts[node.Name], needCPU, needMemory, s.capacityHeadroomPercent); why != "" {
+		why, growth := s.nodeRefusal(node, hosts[node.Name], nodeNeed{wantCPU, wantMemory, hasCPU, hasMemory}, room, ask)
+		switch {
+		case growth:
+			cannotGrow = append(cannotGrow, node.Name+": "+why)
+			fallthrough
+		case why != "":
 			refused = append(refused, node.Name+": "+why)
-			continue
+		default:
+			roomy++
 		}
-		roomy++
+	}
+	if len(cannotGrow) > 0 {
+		return fmt.Errorf("%w: a copy cannot grow its disk (%s)", ErrDiskRoomShort, strings.Join(cannotGrow, "; "))
 	}
 	if roomy < plan.Instances {
-		return fmt.Errorf("%w: %d of the %d instances would find a node (%s; the check reads CPU, memory, pod slots and taints, not disk)",
+		return fmt.Errorf("%w: %d of the %d instances would find a node (%s; the check reads CPU, memory, pod slots, taints and disk room)",
 			ErrPlanDoesNotFit, roomy, plan.Instances, strings.Join(refused, "; "))
 	}
 	return nil
+}
+
+// nodeNeed is the size an instance is asked to have, and the size the instances already running have.
+type nodeNeed struct{ wantCPU, wantMemory, hasCPU, hasMemory int64 }
+
+// nodeRefusal says why a node cannot take its share of the plan ("" when it can): a node running an
+// instance needs room only for the growth, any other for a whole instance, in CPU, memory and disk.
+// growth is true when the reason is that the copy it already holds cannot grow its disk.
+func (s *ProvisioningService) nodeRefusal(node k8s.NodeCapacity, host bool, need nodeNeed, room map[string]int64, ask diskAsk) (why string, growth bool) {
+	needCPU, needMemory := need.wantCPU, need.wantMemory
+	if host {
+		needCPU, needMemory = max(0, need.wantCPU-need.hasCPU), max(0, need.wantMemory-need.hasMemory)
+	}
+	// A node already running an instance needs no new slot; any other needs one.
+	if why = noRoomBecause(node, host, needCPU, needMemory, s.capacityHeadroomPercent); why != "" || room == nil {
+		return why, false
+	}
+	why = noDiskBecause(room, node.Name, host, ask)
+	return why, why != "" && host
 }
 
 // noRoomBecause says why a node cannot take an instance needing this much, or "" when it can.
@@ -460,7 +505,7 @@ func noRoomBecause(node k8s.NodeCapacity, host bool, needCPU, needMemory int64, 
 
 // instanceNodes names the nodes the cluster's instances run on now.
 func (s *ProvisioningService) instanceNodes(ctx context.Context, namespace, clusterName string) (map[string]bool, error) {
-	return s.podNodes(ctx, namespace, "cnpg.io/cluster="+clusterName+",cnpg.io/podRole=instance")
+	return s.podNodes(ctx, namespace, instancePodSelector(clusterName))
 }
 
 // podNodes names the nodes the pods a selector matches run on.

@@ -45,7 +45,7 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 		return err
 	}
 	shape := config.TierConfig{CPU: cpu, Memory: memory, Instances: copies}
-	if err := s.admitMoreMySQLCopies(ctx, inst, orgTier, shape, cpu, memory); err != nil {
+	if err := s.admitMoreMySQLCopies(ctx, inst, orgTier, shape, cpu, memory, disk.String()); err != nil {
 		return err
 	}
 	if copies > current && !choices.acceptWritePause {
@@ -92,7 +92,7 @@ func (s *ProvisioningService) patchMySQLCopies(ctx context.Context, inst *domain
 
 // admitMoreMySQLCopies refuses more copies than the nodes can take, one per node.
 func (s *ProvisioningService) admitMoreMySQLCopies(ctx context.Context, inst *domain.DatabaseInstance,
-	orgTier domain.TierType, shape config.TierConfig, cpu, memory string) error {
+	orgTier domain.TierType, shape config.TierConfig, cpu, memory, disk string) error {
 	if err := s.RequireNodeCount(ctx, orgTier, shape.Instances); err != nil {
 		return err
 	}
@@ -100,5 +100,9 @@ func (s *ProvisioningService) admitMoreMySQLCopies(ctx context.Context, inst *do
 	if err != nil {
 		return err
 	}
-	return s.requireRoomOnNodes(ctx, hosts, shape, cpu, memory)
+	ask, err := diskAskOf(s.databaseClass(inst, nil), disk, disk)
+	if err != nil {
+		return err
+	}
+	return s.requireRoomOnNodes(ctx, hosts, shape, cpu, memory, ask)
 }

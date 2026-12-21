@@ -345,6 +345,9 @@ func (s *ProvisioningService) reserveMySQLPlan(ctx context.Context, inst *domain
 	if err != nil {
 		return err
 	}
+	if err := s.requireMySQLDiskGrowth(ctx, inst, cluster, disk); err != nil {
+		return err
+	}
 	next, err := k8s.WithMySQLTier(cluster, plan, disk)
 	if err != nil {
 		return err
@@ -414,7 +417,7 @@ func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *do
 	return &ClusterSettings{
 		ProjectID: inst.ProjectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: disk.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
-		Instances: instances, CPU: cpu, Memory: memory,
+		Instances: instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, k8s.MySQLPodSelector(inst.Infra)), CPU: cpu, Memory: memory,
 		Parameters: map[string]string{}, TunableParameters: []string{},
 	}, nil
 }

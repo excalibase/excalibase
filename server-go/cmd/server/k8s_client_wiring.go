@@ -16,5 +16,14 @@ func configureK8sClient(client *k8s.Client, cfg config.AppConfig) *k8s.Client {
 		Namespace:      cfg.PodNamespace,
 	}).WithMySQL(cfg.MySQLInstalled()).
 		WithSSHBastion(cfg.Features().Enabled(context.Background(), features.SSHBastion)).
-		WithNodeFailureToleration(cfg.NodeFailureTolerationSeconds)
+		WithNodeFailureToleration(cfg.NodeFailureTolerationSeconds).
+		WithNodeVolumeRoom(nodeVolumeRoomNamespace(cfg))
+}
+
+// nodeVolumeRoomNamespace is where each server's volume room is read, only where the platform's storage is LVM (EXC-1056).
+func nodeVolumeRoomNamespace(cfg config.AppConfig) string {
+	if cfg.StorageLVMVolumeGroup == "" {
+		return ""
+	}
+	return cfg.StorageLVMNamespace
 }

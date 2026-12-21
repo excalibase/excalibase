@@ -53,3 +53,13 @@ func TestConfigureK8sClient_CarriesTheNodeFailureToleration(t *testing.T) {
 		t.Errorf("the client tolerates a dead node for %d s, want 30", got)
 	}
 }
+
+// Per-server volume room is read only where the platform's storage is LVM (EXC-1056).
+func TestNodeVolumeRoomNamespace(t *testing.T) {
+	if got := nodeVolumeRoomNamespace(config.AppConfig{StorageLVMNamespace: "openebs", StorageLVMVolumeGroup: "tenants"}); got != "openebs" {
+		t.Errorf("an LVM install reads the driver's namespace, got %q", got)
+	}
+	if got := nodeVolumeRoomNamespace(config.AppConfig{StorageLVMNamespace: "openebs"}); got != "" {
+		t.Errorf("an install with no LVM volume group checks nothing per server, got %q", got)
+	}
+}

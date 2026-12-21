@@ -163,7 +163,7 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		return err
 	}
 	if copies > current {
-		if err := s.admitMoreCopies(ctx, inst, cluster, shape, orgTier); err != nil {
+		if err := s.admitMoreCopies(ctx, inst, cluster, shape, disk, orgTier); err != nil {
 			return err
 		}
 	}
@@ -207,13 +207,14 @@ func (s *ProvisioningService) followCopies(ctx context.Context, inst *domain.Dat
 	return nil
 }
 
-// admitMoreCopies refuses more copies than the nodes can take, one per node.
+// admitMoreCopies refuses more copies than the nodes can take, one per node: each node that must take
+// a new copy needs the CPU, memory and the disk (the cluster's own) for it.
 func (s *ProvisioningService) admitMoreCopies(ctx context.Context, inst *domain.DatabaseInstance,
-	cluster *unstructured.Unstructured, shape config.TierConfig, orgTier domain.TierType) error {
+	cluster *unstructured.Unstructured, shape config.TierConfig, disk string, orgTier domain.TierType) error {
 	if err := s.RequireNodeCount(ctx, orgTier, shape.Instances); err != nil {
 		return err
 	}
-	return s.requireRoomForPlan(ctx, inst, cluster, shape)
+	return s.requireRoomForPlan(ctx, inst, cluster, shape, disk)
 }
 
 // recordCopies writes the new count; when it cannot, the reservation and the
