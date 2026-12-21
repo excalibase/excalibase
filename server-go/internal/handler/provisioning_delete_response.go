@@ -13,7 +13,7 @@ import (
 // gone, so handing the caller the prefix is the only way they can still find
 // them. See OPERATOR.md, "Backups retained after a project is deleted".
 func (h *ProvisioningHandler) deleteResponse(projectID string, inst *domain.DatabaseInstance) map[string]interface{} {
-	resp := map[string]interface{}{"projectId": projectID, "status": "DELETED"}
+	resp := map[string]interface{}{projectParam: projectID, statusKey: "DELETED"}
 	if inst == nil || inst.DeletionDeleteBackups {
 		return resp
 	}

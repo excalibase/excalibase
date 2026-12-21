@@ -42,7 +42,7 @@ func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, 
 		h.auditDeleteNow(r, projectID)
 		if deleting != nil {
 			writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{
-				"projectId": projectID, "status": deleting.Status, "deleteBackups": true,
+				projectParam: projectID, statusKey: deleting.Status, "deleteBackups": true,
 			})
 			return
 		}
@@ -68,9 +68,9 @@ func (h *ProvisioningHandler) auditDeleteNow(r *http.Request, projectID string) 
 	}
 	details, _ := json.Marshal(map[string]any{"backupsDeleted": true})
 	now := time.Now()
-	entry := &domain.AuditEntry{UserID: actorID(r), Action: auditProjectDeleteNow, Resource: "project",
+	entry := &domain.AuditEntry{UserID: actorID(r), Action: auditProjectDeleteNow, Resource: auditResourceProject,
 		ResourceID: projectID, ProjectID: projectID, Details: string(details), IPAddress: clientIP(r), Timestamp: &now}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-		log.Printf("ERROR: audit %s on %s: %v", auditProjectDeleteNow, safeLog(projectID), err)
+		log.Printf(auditFailureFormat, auditProjectDeleteNow, safeLog(projectID), err)
 	}
 }

@@ -40,7 +40,7 @@ func (s *ProvisioningService) admitDeleteNow(ctx context.Context, projectID stri
 	}
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		return opts, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+		return opts, fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
 	}
 	if err := s.checkExpectedLast(ctx, inst, opts); err != nil {
 		return opts, err
