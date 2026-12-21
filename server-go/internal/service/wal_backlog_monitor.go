@@ -67,6 +67,13 @@ type WALBacklogMonitor struct {
 	alerts     *AlertingService
 	now        func() time.Time
 	notifier   AlertNotifier
+	// customer tells the project's own owners (EXC-1060); nil tells nobody.
+	customer *customerLink
+}
+
+// SetCustomerNotices tells each project's owners while files pile up, and when they have drained.
+func (m *WALBacklogMonitor) SetCustomerNotices(notices CustomerUploads, projects ProjectsByNamespace) {
+	m.customer = &customerLink{notices: notices, projects: projects}
 }
 
 func NewWALBacklogMonitor(clusters ClusterLister, namespaces ClusterNamespaces, exec ExporterExec, alerts *AlertingService, now func() time.Time) *WALBacklogMonitor {
@@ -193,6 +200,9 @@ func (m *WALBacklogMonitor) track(ctx context.Context, target *backlogReading, n
 	})
 	if m.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		m.notifier.Notify(ctx, change)
+	}
+	if breached || change.Resolved != nil {
+		m.customer.tell(ctx, target.namespace, UploadsWaiting, breached)
 	}
 }
 

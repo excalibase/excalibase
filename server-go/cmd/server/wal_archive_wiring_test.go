@@ -265,3 +265,23 @@ func TestBackupDefaultsFollowTheKeyDirectory(t *testing.T) {
 		t.Fatalf("after the rotation: %q", got.AccessKeyID)
 	}
 }
+
+// EXC-1060: the upload checks tell the failing project's own owners, not only the platform's admins.
+func TestUploadSamplersTellTheProjectsOwners(t *testing.T) {
+	kube := k8s.NewMockClient()
+	kube.CRDs["ns-p1/p1-postgres"] = failingArchiveCluster(time.Now().Add(-2 * time.Hour))
+	instances := fakestore.NewInstances()
+	_ = instances.Create(&domain.DatabaseInstance{ProjectID: "p1", OrgID: "org", Namespace: "ns-p1", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s, Status: "ACTIVE"})
+	alerts := service.NewAlertingService(t.TempDir())
+	notices := service.NewCustomerDiskNotices(alerts, nil, nil, service.DiskNoticeConfig{})
+
+	sampler := walArchiveSampler(config.AppConfig{}, kube, instances, alerts, nil)
+	tellCustomers(sampler, notices, instances)
+	sampler.Sample(context.Background())
+
+	open := alerts.GetActiveAlertsForProject("p1")
+	if len(open) != 1 || open[0].Metric != "uploads.failing" {
+		t.Fatalf("project alerts = %+v, want the uploads warning", open)
+	}
+	tellCustomers(nil, notices, instances) // a platform with no clusters has no sampler: nothing to attach
+}
