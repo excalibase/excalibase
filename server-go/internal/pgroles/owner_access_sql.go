@@ -21,6 +21,7 @@ const (
 // registration, a schema excalibase_app creates later by an event trigger.
 // Both functions run with the caller's rights and are dropped first, as any
 // routine kind, since excalibase_app can create objects in the excalibase schema.
+// The other direction, PlatformAccessSQL, follows it.
 func OwnerAccessSQL(owner string) string {
 	replacer := strings.NewReplacer(
 		"{{OWNER}}", textLiteral(owner),
@@ -30,7 +31,7 @@ func OwnerAccessSQL(owner string) string {
 		"{{SHARE_CREATED}}", shareCreatedSchemaSignature,
 		"{{TRIGGER}}", ownerAccessTrigger,
 	)
-	return replacer.Replace(ownerAccessTemplate)
+	return replacer.Replace(ownerAccessTemplate) + PlatformAccessSQL(owner)
 }
 
 const ownerAccessTemplate = `
