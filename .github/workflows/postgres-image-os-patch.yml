@@ -1,0 +1,171 @@
+name: Patch Postgres images (OS security)
+
+# EXC-1053. Takes the image each major pins in postgres_catalog.yaml and adds the Debian
+# security updates on top (charts/excalibase-postgres/Dockerfile.os-patch), without moving
+# the server, any extension or any pgdg package. See that file for why this is a layer and
+# not a rebuild.
+#
+# Pull request: build and prove, never push. Per major, the same job
+#   1. dumps what the pinned image carries (server, every extension version, pgdg packages),
+#   2. builds the patched image and dumps it again; any difference fails the job,
+#   3. runs the extension and DocumentDB tests against the patched image,
+#   4. counts Criticals before and after in the job summary. Counts only: this log is public.
+# Manual run with publish=true: also pushes the patched image and prints the digest to pin in
+# server-go/internal/config/postgres_catalog.yaml. That change rolls every tenant database on
+# the major, so it is a decision for the lead, not something a pull request does.
+
+on:
+  pull_request:
+    paths:
+      - 'charts/excalibase-postgres/Dockerfile.os-patch'
+      - 'scripts/postgres-image-inventory.sh'
+      - '.github/workflows/postgres-image-os-patch.yml'
+      - 'server-go/internal/config/postgres_catalog.yaml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Push the patched images to Docker Hub (never done by a pull request)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: Read catalogue
+    runs-on: ubuntu-24.04
+    outputs:
+      majors: ${{ steps.read.outputs.majors }}
+    defaults:
+      run:
+        working-directory: server-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: Build the matrix from the catalogue
+        id: read
+        run: |
+          set -eu
+          matrix=$(go run ./cmd/pgcatalog -matrix)
+          # An unpublished major has nothing to patch.
+          echo "majors=$(printf '%s' "$matrix" | jq -c '[.[] | select(.image != "")]')" >> "$GITHUB_OUTPUT"
+
+  patch:
+    name: Postgres ${{ matrix.entry.major }}
+    runs-on: ubuntu-24.04
+    needs: [matrix]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        entry: ${{ fromJSON(needs.matrix.outputs.majors) }}
+    env:
+      PINNED: ${{ matrix.entry.image }}
+      MAJOR: ${{ matrix.entry.major }}
+      CANDIDATE: excalibase-postgresql-patched:${{ matrix.entry.major }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - uses: ./.github/actions/install-trivy
+
+      # Docker Hub, checked anonymously for the pull: a tenant node holds no credential either.
+      - name: Inventory of the pinned image
+        run: |
+          docker pull -q "$PINNED"
+          bash scripts/postgres-image-inventory.sh "$PINNED" > "$RUNNER_TEMP/before.txt"
+          wc -l < "$RUNNER_TEMP/before.txt"
+
+      - name: Trivy before (pinned image, counts only)
+        run: |
+          trivy image --quiet --scanners vuln --severity CRITICAL --format json \
+            --output "$RUNNER_TEMP/before.json" "$PINNED"
+          echo "before_all=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "$RUNNER_TEMP/before.json")" >> "$GITHUB_ENV"
+          echo "before_fixable=$(jq '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") != "")] | length' "$RUNNER_TEMP/before.json")" >> "$GITHUB_ENV"
+
+      - name: Build the patched candidate
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: charts/excalibase-postgres
+          file: charts/excalibase-postgres/Dockerfile.os-patch
+          push: false
+          load: true
+          build-args: IMAGE=${{ matrix.entry.image }}
+          tags: ${{ env.CANDIDATE }}
+          platforms: linux/amd64
+
+      # The whole point: nothing a tenant depends on moved.
+      - name: Server, extensions and pgdg packages are identical
+        run: |
+          bash scripts/postgres-image-inventory.sh "$CANDIDATE" > "$RUNNER_TEMP/after.txt"
+          diff -u "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
+          echo "identical: $(grep -c . "$RUNNER_TEMP/after.txt") inventory lines"
+
+      - name: Extension and DocumentDB tests on the patched image
+        working-directory: server-go
+        env:
+          EXCALIBASE_POSTGRES_IMAGE_TESTS: '1'
+          EXCALIBASE_POSTGRES_IMAGE_MAJOR: ${{ matrix.entry.major }}
+          EXCALIBASE_POSTGRES_IMAGE_REF: ${{ env.CANDIDATE }}
+        run: go test -tags integration -count=1 -p 1 -timeout 30m ./internal/schema/
+
+      - name: Trivy after (patched candidate; fails on a fixable Critical)
+        run: |
+          trivy image --quiet --skip-db-update --scanners vuln --severity CRITICAL --format json \
+            --output "$RUNNER_TEMP/after.json" "$CANDIDATE"
+          after_all=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "$RUNNER_TEMP/after.json")
+          after_fixable=$(jq '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") != "")] | length' "$RUNNER_TEMP/after.json")
+          {
+            echo "### Postgres $MAJOR"
+            echo ''
+            echo "| | Critical | Critical with a fix |"
+            echo "|---|---|---|"
+            echo "| pinned image | $before_all | $before_fixable |"
+            echo "| patched candidate | $after_all | $after_fixable |"
+            echo ''
+            echo "Server, extensions and pgdg packages: identical (diff of the inventory is empty)."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "fixable Critical after: $after_fixable"
+          [ "$after_fixable" -eq 0 ] || { echo "::error::$after_fixable fixable Critical remain after the patch"; exit 1; }
+
+      - name: Docker Hub login
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Same context and build args: buildx serves this from the cache of the build just verified.
+      - name: Publish the patched image
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: charts/excalibase-postgres
+          file: charts/excalibase-postgres/Dockerfile.os-patch
+          push: true
+          build-args: IMAGE=${{ matrix.entry.image }}
+          tags: excalibase/postgresql:${{ matrix.entry.major }}
+          platforms: linux/amd64
+
+      - name: Record the digest to pin
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: |
+          {
+            echo "Pin this in server-go/internal/config/postgres_catalog.yaml (major $MAJOR):"
+            echo ''
+            echo '```yaml'
+            echo '    image: excalibase/postgresql@${{ steps.build.outputs.digest }}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

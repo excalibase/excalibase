@@ -3,8 +3,12 @@
 # Images are MOCO's builds (ENTRYPOINT mysqld, USER 10000, `sleep` in PATH),
 # pinned by digest beside their tag. A minor upgrade moves a project to a later
 # entry; a version is never downgraded.
+#
+# EXC-1053: the digests are MOCO's rebuilds of the same MySQL versions (tags 8.4.10.2 and 8.4.9.1)
+# on a newer Ubuntu 24.04 point release. mysqld is byte-identical to the previous digests
+# (sha256 of /usr/local/mysql/bin/mysqld compared); only Ubuntu packages moved (perl-base, libbrotli1).
 versions:
   - version: "8.4.10"
-    image: ghcr.io/cybozu-go/moco/mysql:8.4.10@sha256:6a8b7362a5b15dd5343c69f316adfc5d1798924470b1d38ce9cad85febb23120
+    image: ghcr.io/cybozu-go/moco/mysql:8.4.10@sha256:5f39722c2c63fa94cbace09e51b32cd87f51b82b2422575cdddaee3a59a1b144
   - version: "8.4.9"
-    image: ghcr.io/cybozu-go/moco/mysql:8.4.9@sha256:f32deb585c9d16e1cd1bbc4768be1ea0fc33fd6798c6d9952bfd573ce9e5c792
+    image: ghcr.io/cybozu-go/moco/mysql:8.4.9@sha256:3e2954e5d625670a3ed25b8aab37d2a6e24609de38f84dd6cc7cde6f923852aa
