@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 )
@@ -28,8 +29,24 @@ func (h *VaultHandler) ListProjectSecretNames(w http.ResponseWriter, r *http.Req
 	if paths == nil {
 		paths = []string{}
 	}
-	if user := auth.GetUser(r.Context()); user != nil {
+	user := auth.GetUser(r.Context())
+	// Platform staff see every path; a customer sees only what the project's own users stored.
+	if user == nil || !auth.IsPlatformStaff(user.Role) {
+		paths = customerSecretPaths(projectID, paths)
+	}
+	if user != nil {
 		logVaultAccess("vault.secret.list", user.ID, projectID, prefix)
 	}
 	writeJSON(w, map[string]interface{}{"paths": paths})
+}
+
+// customerSecretPaths keeps the paths a project's own users stored (default deny).
+func customerSecretPaths(projectID string, paths []string) []string {
+	kept := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if domain.CustomerSecretPath(projectID, p) {
+			kept = append(kept, p)
+		}
+	}
+	return kept
 }
