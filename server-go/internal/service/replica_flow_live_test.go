@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/tenantcert"
 )
 
 // EXC-956: the whole read replica flow through the service on a real cluster: create a replica of a running
@@ -88,6 +89,8 @@ func TestLiveReadReplicaFlow(t *testing.T) {
 	})
 	t.Run("backups are scheduled and the first one completes", func(t *testing.T) { lab.expectBackups(t, promoted) })
 	t.Run("password rotation works", func(t *testing.T) { lab.expectRotation(t, promoted) })
+	t.Run("the platform's roles sign in and Studio's pool opens", func(t *testing.T) { lab.expectPlatformLogins(t, promoted) })
+	t.Run("a pause and resume leaves it reachable from outside", func(t *testing.T) { lab.expectPublishedAfterResume(t, promoted) })
 }
 
 // loginsOf is every credential record the project has filed, by vault path.
@@ -131,7 +134,7 @@ func (lab *failureLab) expectLoginsWork(t *testing.T, promoted *domain.DatabaseI
 	verifier := podPsqlVerifier{client: lab.doc.client}
 	opened := []string{}
 	for role, record := range filed {
-		if record[recordPasswordKey] == "" {
+		if record[recordPasswordKey] == "" || signsByCertificate(record) {
 			continue
 		}
 		opened = append(opened, role)
@@ -148,6 +151,11 @@ func (lab *failureLab) expectLoginsWork(t *testing.T, promoted *domain.DatabaseI
 	if len(opened) < 2 || filed[roleReader][recordPasswordKey] == "" {
 		t.Errorf("only %v were proved: the owner and the reader at least must be", opened)
 	}
+}
+
+func signsByCertificate(record map[string]string) bool {
+	_, err := tenantcert.FromRecord(record)
+	return err == nil
 }
 
 func flowLoginRoles(records map[string]map[string]string) []string {
@@ -194,7 +202,7 @@ func (lab *failureLab) expectRotation(t *testing.T, promoted *domain.DatabaseIns
 	rotated := []string{}
 	for role, record := range after {
 		old := before[role][recordPasswordKey]
-		if record[recordPasswordKey] == "" || old == "" {
+		if record[recordPasswordKey] == "" || old == "" || signsByCertificate(record) {
 			continue
 		}
 		if err := verifier.VerifyRole(lab.ctx, promoted, record[recordUsernameKey], record[recordPasswordKey], ""); err != nil {
