@@ -20,7 +20,7 @@ services:
   # It mounts at /b, not the image's path, and leaves a file: Docker puts the image's owner back on an empty
   # volume at that path every time a container mounts it.
   bridges-owner:
-    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
+    image: docker.io/excalibase/provisioning:${TAG:-1.10.0}
     entrypoint: ["sh", "-c", "touch /b/.owner && chown ${APP_DISK_UID:?run ./init.sh --apps}:${ENGINE_SOCKET_GID:?run ./init.sh first} /b"]
     user: "0:0"
     volumes:
