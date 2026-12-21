@@ -273,7 +273,7 @@ func TestUploadSamplersTellTheProjectsOwners(t *testing.T) {
 	instances := fakestore.NewInstances()
 	_ = instances.Create(&domain.DatabaseInstance{ProjectID: "p1", OrgID: "org", Namespace: "ns-p1", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s, Status: "ACTIVE"})
 	alerts := service.NewAlertingService(t.TempDir())
-	notices := service.NewCustomerDiskNotices(alerts, nil, nil, service.DiskNoticeConfig{})
+	notices := service.NewCustomerDiskNotices(alerts, instances, nil, nil, nil, service.DiskNoticeConfig{})
 
 	sampler := walArchiveSampler(config.AppConfig{}, kube, instances, alerts, nil)
 	tellCustomers(sampler, notices, instances)

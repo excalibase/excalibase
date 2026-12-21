@@ -15,7 +15,7 @@ const DISK_METRICS = ['disk.usage.', 'uploads.'];
 
 const isDiskAlert = (alert: Alert) => !alert.resolved && DISK_METRICS.some((prefix) => alert.metric?.startsWith(prefix));
 
-// The most serious first; the 90% notice speaks for the 80% one.
+// The most serious first. Every open notice shows, so a disk at 93% shows both the 90% and the 80% line.
 const bySeverity = (a: Alert, b: Alert) => Number(b.severity === 'CRITICAL') - Number(a.severity === 'CRITICAL');
 
 // The project-wide warning that its database disk is 80% or 90% full, or that its backups are not being

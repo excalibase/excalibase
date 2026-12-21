@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -143,6 +144,8 @@ func (m *WALArchiveMonitor) Sample(ctx context.Context) {
 		m.self.track(ctx, now, nil, []string{walMonitorProject})
 	}
 	failing := map[string]bool{}
+	// keep holds the namespaces whose project warning stands: still failing, or not readable this time.
+	keep := maps.Clone(unreadable)
 	for _, failure := range k8s.ArchivingFailures(m.withoutOwnerPaused(ctx, clusters)) {
 		metric := walArchiveMetricPrefix + failure.Namespace + "/" + failure.Cluster
 		failing[metric] = true
@@ -154,9 +157,11 @@ func (m *WALArchiveMonitor) Sample(ctx context.Context) {
 		m.notify(ctx, change)
 		if breached {
 			m.customer.tell(ctx, failure.Namespace, UploadsFailing, true)
+			keep[failure.Namespace] = true
 		}
 	}
 	m.resolveRecovered(ctx, failing, unreadable)
+	m.customer.reconcile(ctx, UploadsFailing, keep)
 }
 
 func (m *WALArchiveMonitor) list(ctx context.Context, namespace string) ([]*unstructured.Unstructured, error) {
@@ -201,7 +206,6 @@ func (m *WALArchiveMonitor) resolveRecovered(ctx context.Context, failing, unrea
 		namespace, _, _ := strings.Cut(strings.TrimPrefix(open.Metric, walArchiveMetricPrefix), "/")
 		if !unreadable[namespace] {
 			m.notify(ctx, m.alerts.Track("", open.Metric, false, nil))
-			m.customer.tell(ctx, namespace, UploadsFailing, false)
 		}
 	}
 }

@@ -77,14 +77,16 @@ func customerDiskNotices(cfg config.AppConfig, sqlStore storage.PlatformStore, a
 		return nil
 	}
 	var audience service.OverBudgetAudience
+	var sentLog service.DiskMailLog
 	if pg, ok := sqlStore.(*pgstore.Store); ok {
 		audience = creditAudience{store: pgstore.NewCreditNoticeStore(pg)}
+		sentLog = pgstore.NewCustomerDiskMailLog(pg)
 	}
 	if !email.Configured(mail) || audience == nil {
 		log.Printf("WARN: customer disk notices: no mailer or member list, so owners see the warning in Studio but are NOT mailed")
-		return service.NewCustomerDiskNotices(alerts, nil, nil, service.DiskNoticeConfig{})
+		return service.NewCustomerDiskNotices(alerts, sqlStore, nil, nil, nil, service.DiskNoticeConfig{})
 	}
-	return service.NewCustomerDiskNotices(alerts, audience, mail, service.DiskNoticeConfig{
+	return service.NewCustomerDiskNotices(alerts, sqlStore, audience, mail, sentLog, service.DiskNoticeConfig{
 		From: cfg.EmailFromAddress, FromName: cfg.EmailFromName, SupportEmail: cfg.SupportEmail, StudioURL: cfg.StudioURL})
 }
 

@@ -113,6 +113,9 @@ func (s *MetricsService) SampleAll(ctx context.Context) {
 		}
 		s.tellCustomerOfDisk(ctx, inst, metrics)
 	}
+	if s.diskNotices != nil {
+		s.diskNotices.FlushAsync(ctx)
+	}
 	if err := s.table.PruneMetricsBefore(ctx, time.Now().Add(-metricsRetention)); err != nil {
 		log.Printf("metrics sampler: prune: %v", err)
 	}
