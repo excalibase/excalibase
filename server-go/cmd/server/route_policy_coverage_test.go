@@ -314,7 +314,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	deps.rlMailSend = custommw.RateLimit(custommw.PerUser, 5, time.Hour)
 	deps.rlTokenCreate = newTokenCreateLimiter(ratelimit.NewMemory())
 	deps.rlOrgCreate = newOrgCreateLimiter(ratelimit.NewMemory())
-	return deps
+	return withTrustVerify(deps)
 }
 
 // newOrgHandler2 mirrors production's newOrgHandler for the fakes, which

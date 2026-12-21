@@ -407,8 +407,8 @@ func mountTrustRoutes(r *chi.Mux, d *handlerDeps) {
 	r.Route("/api/trust", func(r chi.Router) {
 		r.Use(features.Require(d.features, features.LimitedTrial))
 		r.Use(auth.RequireAuth)
+		r.Use(auth.RequireSessionCredential)
 		r.Use(d.rlTrustVerify)
-		r.Use(auth.RequireUnrestrictedCredentialForWrites)
 		d.trustVerifyHandler.Routes(r)
 	})
 }

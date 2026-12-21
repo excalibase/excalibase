@@ -40,13 +40,17 @@ func (readerStub) Current(context.Context, string) (*trust.Record, error) { retu
 
 func (readerStub) Latest(context.Context, string) (*trust.Attempt, error) { return nil, nil }
 
+func stubTrustVerifyHandler() *handler.TrustVerifyHandler {
+	return handler.NewTrustVerifyHandler(verifierStub{}, verifyFlowStub{}, readerStub{}, trust.Policy{MinAgeDays: 90}, time.Minute, "https://studio.example")
+}
+
 func trustVerifyRouter(t *testing.T, flags features.Flags) (http.Handler, string) {
 	t.Helper()
 	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
 	router, who, _, _ := buildMatrixPlatform(t, cfg, func(deps *handlerDeps, _ *fakePlatform) {
 		deps.features = flags
 		deps.rlTrustVerify = func(next http.Handler) http.Handler { return next }
-		deps.trustVerifyHandler = handler.NewTrustVerifyHandler(verifierStub{}, verifyFlowStub{}, readerStub{}, trust.Policy{MinAgeDays: 90}, time.Minute, "https://studio.example")
+		deps.trustVerifyHandler = stubTrustVerifyHandler()
 	})
 	return router, who[callerDeveloper]
 }

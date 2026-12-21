@@ -480,6 +480,8 @@ POST	/api/schema/{projectId}/triggers	schema:RunDDL	developer
 DELETE	/api/schema/{projectId}/triggers/{triggerName}	schema:RunDDL	developer
 GET	/api/schema/{projectId}/types	schema:Read	viewer
 GET	/api/tiers/	catalog:Get	any
+GET	/api/trust/	self:GetTrust	any
+POST	/api/trust/github/start	self:StartTrustVerify	any
 POST	/api/vault/init	platform:ManageVault	platform:view_credentials
 POST	/api/vault/rekey	platform:ManageVault	platform:view_credentials
 POST	/api/vault/seal	platform:ManageVault	platform:view_credentials
