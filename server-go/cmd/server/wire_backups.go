@@ -95,6 +95,9 @@ func buildBackupCredentialIssuer(cfg config.AppConfig) *service.BackupCredential
 	if err := objectcreds.ValidateLifetimes(cfg.BackupCredentialsProvider, cfg.BackupCredentialsTTL, cfg.BackupCredentialsRenewInterval); err != nil {
 		log.Fatalf("BACKUP_CREDENTIALS_TTL / BACKUP_CREDENTIALS_RENEW_INTERVAL: %v", err)
 	}
+	if err := objectcreds.ValidateRenewWindow(cfg.BackupCredentialsTTL, cfg.BackupRenewWithin(), cfg.BackupCredentialsRenewInterval); err != nil {
+		log.Fatalf("BACKUP_CREDENTIALS_RENEW_WITHIN: %v", err)
+	}
 	// R2 signing needs no network, so a store it cannot sign for is caught here
 	// rather than on the first project.
 	if cfg.BackupCredentialsProvider == objectcreds.ProviderR2 && cfg.BackupEndpoint != "" {
@@ -106,9 +109,10 @@ func buildBackupCredentialIssuer(cfg config.AppConfig) *service.BackupCredential
 		}
 	}
 	issuer, err := service.NewBackupCredentialIssuer(service.BackupCredentialIssuerConfig{
-		Minter:    minter,
-		OpenStore: service.AWSObjectDeleterFactory(backupUsePathStyle()),
-		TTL:       cfg.BackupCredentialsTTL,
+		Minter:      minter,
+		OpenStore:   service.AWSObjectDeleterFactory(backupUsePathStyle()),
+		TTL:         cfg.BackupCredentialsTTL,
+		RenewWithin: cfg.BackupRenewWithin(),
 		// A restore reads its source while the recovered cluster comes up.
 		SourceTTL: cfg.RestoreReadyTimeout + time.Hour,
 	})
@@ -132,8 +136,8 @@ func startBackupCredentialRenewer(cfg config.AppConfig, sqlStore storage.Platfor
 		Instances: store, Kube: k8sClient, Storage: provSvc, Issuer: issuer,
 	})
 	wireRenewalAlerts(cfg, renewer, alerts, adminAlertNotifier(cfg, sqlStore, mail, alerts))
-	log.Printf("Backup credential renewal started (every %s; credentials live %s, renewed at half-life)",
-		cfg.BackupCredentialsRenewInterval, cfg.BackupCredentialsTTL)
+	log.Printf("Backup credential renewal started (every %s; credentials live %s, renewed once less than %s is left)",
+		cfg.BackupCredentialsRenewInterval, cfg.BackupCredentialsTTL, cfg.BackupRenewWithin())
 	return renewer.Start(context.Background(), service.NewLeadership(lock), cfg.BackupCredentialsRenewInterval)
 }
 
@@ -252,7 +256,13 @@ func backupUsePathStyle() bool {
 // uploader) and restore (K8s adapter via ProvisioningService.BackupStorage)
 // all derive from this one value — there is no separate restore default.
 func backupDefaults(cfg config.AppConfig) *service.BackupDefaults {
+	var reload func() (string, string, bool)
+	// BACKUP_KEY_DIR: a mounted Secret's files, which follow a rotated key without a restart (EXC-1061).
+	if dir := os.Getenv("BACKUP_KEY_DIR"); dir != "" {
+		reload = service.BackupKeyFromDir(dir)
+	}
 	return &service.BackupDefaults{
+		KeyReload:       reload,
 		AccessKeyID:     cfg.BackupAccessKeyID,
 		SecretAccessKey: cfg.BackupSecretAccessKey,
 		Endpoint:        cfg.BackupEndpoint,

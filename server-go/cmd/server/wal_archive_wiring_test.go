@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -198,5 +200,68 @@ func TestWALBacklogSampler_RaisesWhileArchivingStillSaysTrue(t *testing.T) {
 func TestWALBacklogSampler_NoneOnSingleHost(t *testing.T) {
 	if got := backlogWiringRun(t, config.AppConfig{ProvisionerMode: "docker"}); len(got) != 0 {
 		t.Fatalf("alerts = %v", got)
+	}
+}
+
+func expiryWiringRun(t *testing.T, cfg config.AppConfig) []string {
+	t.Helper()
+	kube := k8s.NewMockClient()
+	instances := fakestore.NewInstances()
+	enabled := true
+	_ = instances.Create(&domain.DatabaseInstance{ProjectID: "p1", OrgID: "org", Namespace: "ns-p1", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s, Status: "ACTIVE", BackupEnabled: &enabled})
+	kube.Secrets["ns-p1/"+k8s.BackupCredentialsSecretName] = map[string][]byte{
+		k8s.BackupCredentialsExpiresAtKey: []byte(time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339)),
+	}
+	alerts := service.NewAlertingService(t.TempDir())
+	if sampler := backupExpirySampler(cfg, kube, instances, alerts, nil); sampler != nil {
+		sampler.(interface{ SetStartupGrace(time.Duration) }).SetStartupGrace(0)
+		sampler.Sample(context.Background())
+	}
+	var metrics []string
+	for _, alert := range alerts.GetActiveAlerts() {
+		metrics = append(metrics, alert.Metric)
+	}
+	return metrics
+}
+
+// EXC-1061: a login the renewer left unrenewed is raised by a check that does not depend on the renewer.
+func TestBackupExpirySampler_RaisesForALoginTheRenewerLeftAlone(t *testing.T) {
+	cfg := config.AppConfig{BackupCredentialsProvider: "r2", BackupCredentialsTTL: 12 * time.Hour}
+	if got := expiryWiringRun(t, cfg); len(got) != 1 || got[0] != "backup.expiry:p1" {
+		t.Fatalf("alerts = %v", got)
+	}
+}
+
+func TestBackupExpirySampler_NoneWithoutTemporaryCredentialsOrOnSingleHost(t *testing.T) {
+	for name, cfg := range map[string]config.AppConfig{
+		"no provider": {BackupCredentialsTTL: 12 * time.Hour},
+		"single host": {BackupCredentialsProvider: "r2", BackupCredentialsTTL: 12 * time.Hour, ProvisionerMode: "docker"},
+	} {
+		if got := expiryWiringRun(t, cfg); len(got) != 0 {
+			t.Errorf("%s: alerts = %v", name, got)
+		}
+	}
+}
+
+// EXC-1061: with BACKUP_KEY_DIR set the platform follows a key rotated in its Secret without a restart.
+func TestBackupDefaultsFollowTheKeyDirectory(t *testing.T) {
+	dir := t.TempDir()
+	write := func(id, secret string) {
+		_ = os.WriteFile(filepath.Join(dir, "access-key-id"), []byte(id), 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "secret-access-key"), []byte(secret), 0o600)
+	}
+	write("id-1", "secret-1")
+	t.Setenv("BACKUP_KEY_DIR", dir)
+	cfg := config.AppConfig{BackupAccessKeyID: "env-id", BackupSecretAccessKey: "env-secret", BackupEndpoint: "https://a.r2.cloudflarestorage.com", BackupBucket: "b"}
+	svc := service.NewProvisioningService(nil, nil, nil)
+	if err := svc.SetBackupDefaults(backupDefaults(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.BackupStorage(); got.AccessKeyID != "id-1" {
+		t.Fatalf("key %q, want the directory's", got.AccessKeyID)
+	}
+	write("id-2", "secret-2")
+	if got, _ := svc.BackupStorage(); got.AccessKeyID != "id-2" || got.SecretAccessKey != "secret-2" {
+		t.Fatalf("after the rotation: %q", got.AccessKeyID)
 	}
 }

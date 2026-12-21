@@ -5,8 +5,10 @@
 package metrics
 
 import (
+	"math"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -162,6 +164,11 @@ var (
 		[]string{"project"},
 	)
 
+	backupLoginsOnOlderKey = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "excalibase_backup_logins_on_older_key",
+		Help: "Backup logins the last renewal pass found signed with a key other than the current one; the older key may be deleted from the store when this is 0.",
+	})
+
 	// backupCredentialRenewals counts renewal attempts by outcome.
 	backupCredentialRenewals = promauto.NewCounterVec(
 		prometheus.CounterOpts{
@@ -171,6 +178,24 @@ var (
 		[]string{"result"},
 	)
 )
+
+// SetBackupLoginsOnOlderKey records how many logins a complete pass found derived from a key other
+// than the current one.
+func SetBackupLoginsOnOlderKey(n int) { setOlderKey(float64(n)) }
+
+// ClearBackupLoginsOnOlderKey says the figure is unknown (NaN): this replica does not lead, or its last
+// pass could not look at every login. Only a real 0 means the old key may be deleted.
+func ClearBackupLoginsOnOlderKey() { setOlderKey(math.NaN()) }
+
+func setOlderKey(value float64) {
+	olderKeyLast.Store(math.Float64bits(value))
+	backupLoginsOnOlderKey.Set(value)
+}
+
+// BackupLoginsOnOlderKey is the figure last published; NaN while unknown.
+func BackupLoginsOnOlderKey() float64 { return math.Float64frombits(olderKeyLast.Load()) }
+
+var olderKeyLast atomic.Uint64
 
 // SetBackupCredentialsExpiry records when a project's backup credential expires.
 func SetBackupCredentialsExpiry(project string, expires time.Time) {

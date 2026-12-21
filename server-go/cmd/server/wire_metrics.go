@@ -66,6 +66,9 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	if backlog := walBacklogSampler(cfg, k8sClient, sqlStore, alerts, notifier); backlog != nil {
 		checks = append(checks, backlog)
 	}
+	if expiry := backupExpirySampler(cfg, k8sClient, sqlStore, alerts, notifier); expiry != nil {
+		checks = append(checks, expiry)
+	}
 	meter := netMeterSampler(cfg, sqlStore, k8sClient)
 	if meter != nil {
 		checks = append(checks, meter)

@@ -209,11 +209,12 @@ type ProvisioningService struct {
 type BackupDefaults struct {
 	AccessKeyID     string
 	SecretAccessKey string
-	Endpoint        string // e.g. https://<account_id>.r2.cloudflarestorage.com
-	Bucket          string // e.g. excalibase-backups
-	Region          string // R2 ignores; SDK requires non-empty. Default "auto".
-	Schedule        string // five-field cron; default "0 2 * * *"
-	RetentionDays   int    // default 7
+	Endpoint        string                                                // e.g. https://<account_id>.r2.cloudflarestorage.com
+	Bucket          string                                                // e.g. excalibase-backups
+	Region          string                                                // R2 ignores; SDK requires non-empty. Default "auto".
+	Schedule        string                                                // five-field cron; default "0 2 * * *"
+	RetentionDays   int                                                   // default 7
+	KeyReload       func() (accessKeyID, secretAccessKey string, ok bool) // see backup_key.go
 }
 
 func NewProvisioningService(store storage.InstanceStore, factory *provisioner.Factory, k8sClient k8s.KubeClient) *ProvisioningService {
@@ -799,13 +800,7 @@ func (s *ProvisioningService) applyBackupDefaults(req *domain.ProvisioningReques
 		Enabled:   true,
 		Schedule:  s.backupDefaults.Schedule,
 		Retention: s.backupDefaults.RetentionDays,
-		S3: &domain.S3Credentials{
-			AccessKeyID:     s.backupDefaults.AccessKeyID,
-			SecretAccessKey: s.backupDefaults.SecretAccessKey,
-			Bucket:          s.backupDefaults.Bucket,
-			Region:          s.backupDefaults.Region,
-			Endpoint:        s.backupDefaults.Endpoint,
-		},
+		S3:        s.backupDefaults.credentials(),
 	}
 }
 
@@ -840,13 +835,7 @@ const (
 // store than the one the backup landed in.
 func (s *ProvisioningService) BackupStorage() (*domain.S3Credentials, bool) {
 	if d := s.backupDefaults; d != nil {
-		return &domain.S3Credentials{
-			AccessKeyID:     d.AccessKeyID,
-			SecretAccessKey: d.SecretAccessKey,
-			Bucket:          d.Bucket,
-			Region:          d.Region,
-			Endpoint:        d.Endpoint,
-		}, true
+		return d.credentials(), true
 	}
 	return s.vaultBackupStorage()
 }

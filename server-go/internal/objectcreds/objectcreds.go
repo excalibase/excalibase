@@ -125,3 +125,16 @@ func ValidateLifetimes(provider string, ttl, renewEvery time.Duration) error {
 	}
 	return nil
 }
+
+// ValidateRenewWindow refuses a renewal window that cannot keep a login ahead of its expiry: a login
+// is replaced once less than renewWithin of its ttl is left, so the window must fit inside the
+// lifetime and be longer than the pass interval, or a login could expire between two passes.
+func ValidateRenewWindow(ttl, renewWithin, renewEvery time.Duration) error {
+	if renewWithin <= 0 || renewWithin > ttl {
+		return fmt.Errorf("renewal window %s must be within (0, %s]", renewWithin, ttl)
+	}
+	if renewEvery <= 0 || renewEvery >= renewWithin {
+		return fmt.Errorf("renewal every %s cannot keep a %s credential ahead of expiry when it is renewed with %s left (needs less than %s)", renewEvery, ttl, renewWithin, renewWithin)
+	}
+	return nil
+}
