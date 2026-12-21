@@ -665,9 +665,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 	}
 	h.auditPasswordReset(r, projectID, body.Password != "")
 	h.auditRotationLeftovers(r, projectID, creds)
-	// The answer holds the new passwords, shown once: no cache keeps a copy.
-	w.Header().Set(cacheControlHeader, cacheNoStore)
-	writeJSON(w, creds)
+	writeUncachedJSON(w, creds)
 }
 
 func (h *ProvisioningHandler) SetMaintenanceWindow(w http.ResponseWriter, r *http.Request) {
