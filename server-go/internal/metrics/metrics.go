@@ -154,6 +154,10 @@ var (
 	// backupCredentialsExpiry is when each project's temporary object-store
 	// credential stops working. WAL archiving fails from that moment, so an
 	// alert fires well before it (EXC-476).
+	backupLoginsOnOlderKey = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "excalibase_backup_logins_on_older_key",
+		Help: "Backup logins the last renewal pass found signed with a key other than the current one; the older key may be deleted from the store when this is 0.",
+	})
 	backupCredentialsExpiry = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "excalibase_backup_credentials_expiry_timestamp_seconds",
@@ -171,6 +175,9 @@ var (
 		[]string{"result"},
 	)
 )
+
+// SetBackupLoginsOnOlderKey records how many logins still derive from a key other than the current one.
+func SetBackupLoginsOnOlderKey(n int) { backupLoginsOnOlderKey.Set(float64(n)) }
 
 // SetBackupCredentialsExpiry records when a project's backup credential expires.
 func SetBackupCredentialsExpiry(project string, expires time.Time) {

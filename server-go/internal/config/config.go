@@ -365,6 +365,7 @@ type AppConfig struct {
 	// BackupCredentialsTTL is a project credential's lifetime; it is renewed
 	// at half-life, every BackupCredentialsRenewInterval.
 	BackupCredentialsTTL           time.Duration
+	BackupCredentialsRenewWithin   time.Duration // see BackupRenewWithin
 	BackupCredentialsRenewInterval time.Duration
 
 	// FnReplayEnabled re-deploys a project's functions when its runtime
@@ -810,6 +811,7 @@ func load() AppConfig {
 		BackupBucket:                   envOr("BACKUP_DEFAULT_BUCKET", "excalibase-backups"),
 		BackupCredentialsProvider:      os.Getenv("BACKUP_CREDENTIALS_PROVIDER"),
 		BackupCredentialsTTL:           envDuration("BACKUP_CREDENTIALS_TTL", defaultBackupCredentialsTTL),
+		BackupCredentialsRenewWithin:   envDuration("BACKUP_CREDENTIALS_RENEW_WITHIN", 0),
 		BackupCredentialsRenewInterval: envDuration("BACKUP_CREDENTIALS_RENEW_INTERVAL", defaultBackupCredentialsRenewInterval),
 		BackupRegion:                   envOr("BACKUP_DEFAULT_REGION", "auto"),
 		FnReplayEnabled:                envBool("EXCALIBASE_FN_REPLAY_ENABLED", true),
@@ -1001,12 +1003,10 @@ func parseCORSOrigins(raw string) []string {
 	return origins
 }
 
-// A project's backup credential lives 12 hours and is renewed at half-life,
-// so the renewer can be down for 6 hours before WAL archiving is at risk,
-// while a copied credential stops working within 12 hours. Renewal is
-// checked every 10 minutes.
+// A backup credential lives 7 days and is renewed once 5 remain, so the renewer
+// may be down 5 days before WAL archiving is at risk. Renewal is checked every 10 minutes.
 const (
-	defaultBackupCredentialsTTL           = 12 * time.Hour
+	defaultBackupCredentialsTTL           = 7 * 24 * time.Hour
 	defaultBackupCredentialsRenewInterval = 10 * time.Minute
 )
 

@@ -38,6 +38,9 @@ type BackupCredentialIssuerConfig struct {
 	// TTL is how long a project's own credentials live; renewal replaces them
 	// once less than half is left.
 	TTL time.Duration
+	// RenewWithin is the life a login must have left to be left alone; zero is half of TTL. The
+	// old login still works for this long after its replacement arrives.
+	RenewWithin time.Duration
 	// SourceTTL is how long a restore may read its source.
 	SourceTTL time.Duration
 }
@@ -58,6 +61,8 @@ func NewBackupCredentialIssuer(cfg BackupCredentialIssuerConfig) (*BackupCredent
 		return nil, errors.New("backup credentials: no store to check prefixes with")
 	case cfg.TTL <= 0 || cfg.TTL > objectcreds.MaxTTL:
 		return nil, fmt.Errorf("backup credentials: lifetime %s outside (0, %s]", cfg.TTL, objectcreds.MaxTTL)
+	case cfg.RenewWithin < 0 || cfg.RenewWithin > cfg.TTL:
+		return nil, fmt.Errorf("backup credentials: renewal window %s outside [0, %s]", cfg.RenewWithin, cfg.TTL)
 	case cfg.SourceTTL <= 0 || cfg.SourceTTL > objectcreds.MaxTTL:
 		return nil, fmt.Errorf("backup credentials: restore lifetime %s outside (0, %s]", cfg.SourceTTL, objectcreds.MaxTTL)
 	}
@@ -65,7 +70,12 @@ func NewBackupCredentialIssuer(cfg BackupCredentialIssuerConfig) (*BackupCredent
 }
 
 // RenewWithin is how close to expiry a project's credentials are renewed.
-func (i *BackupCredentialIssuer) RenewWithin() time.Duration { return i.cfg.TTL / 2 }
+func (i *BackupCredentialIssuer) RenewWithin() time.Duration {
+	if i.cfg.RenewWithin > 0 {
+		return i.cfg.RenewWithin
+	}
+	return i.cfg.TTL / 2
+}
 
 // ForNewProject proves the project's prefix unused, then mints read-write
 // credentials confined to it.

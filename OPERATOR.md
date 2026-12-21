@@ -583,7 +583,7 @@ K8s secret  {org}-{projectId}/backup-s3-creds
                 ACCESS_KEY_ID, ACCESS_SECRET_KEY, ACCESS_SESSION_TOKEN,
                 EXPIRES_AT, ISSUED_BY (fingerprint of the platform key)
         │  scope: bucket + prefix {projectId}/cloud/, object read-write,
-        │  lifetime BACKUP_CREDENTIALS_TTL (12h)
+        │  lifetime BACKUP_CREDENTIALS_TTL (7d)
         ▼
 ObjectStore {projectId}-backups → s3Credentials.{accessKeyId,secretAccessKey,sessionToken}
         │  the plugin sidecar re-reads the Secret on each WAL segment (10 s cache)
@@ -593,11 +593,11 @@ s3://excalibase-backups/{projectId}/cloud/{base,wals}/...
 
 - **Renewal:** the leader replica checks every
   `BACKUP_CREDENTIALS_RENEW_INTERVAL` (10m) and replaces a project's Secret
-  data once less than half its lifetime is left, or at once when it was
+  data once less than `BACKUP_CREDENTIALS_RENEW_WITHIN` (5d) of its lifetime is left, or at once when it was
   minted from a different platform key (rotation). Nothing restarts. A
   failed renewal is logged (`ERROR: backup credential renewal: ...`) and
   counted (`excalibase_backup_credential_renewals_total{result="failed"}`);
-  the current credential keeps working for up to 6 more hours. Alerts:
+  the current credential keeps working for up to 5 more days. Alerts:
   `BackupCredentialRenewalFailing`, `BackupCredentialsExpiringSoon`,
   `CNPGWALArchivingFailing`.
 - **Restores** get a second Secret, `backup-source-creds`: read-only for the
@@ -613,9 +613,10 @@ s3://excalibase-backups/{projectId}/cloud/{base,wals}/...
   refused when nothing can mint its credential. Docker mode keeps the key in
   the provisioning process (its backups are uploaded by the platform itself)
   and needs no provider.
-- **Rotating the platform key:** update it, restart provisioning; every
-  project is renewed on the next pass (credentials derived from a revoked R2
-  key stop working at once, so rotate the new key in before revoking the old).
+- **Rotating the platform key:** update it, see the rotation steps in
+  `docs/deployment/production-k8s-runbook.md` (§4.2): every project is renewed on
+  the next pass, and the old key is deleted only when
+  `excalibase_backup_logins_on_older_key` is 0.
 - A client cannot name its own backup store (`backup.s3` in a provision
   request is refused).
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -35,6 +36,21 @@ func walBacklogSampler(cfg config.AppConfig, kube any, instances storage.Instanc
 		return nil
 	}
 	monitor := service.NewWALBacklogMonitor(clusters, service.ProjectNamespaces(instances), exec, alerts, time.Now)
+	if notifier != nil {
+		monitor.SetNotifier(notifier)
+	}
+	return monitor
+}
+
+// backupExpirySampler is the check that alerts when a project's backup login is still unrenewed
+// long after the renewer should have replaced it (EXC-1061), whether or not the renewer runs. Nil
+// when the platform mints no temporary logins or has no Kubernetes projects.
+func backupExpirySampler(cfg config.AppConfig, kube any, instances storage.InstanceStore, alerts *service.AlertingService, notifier service.AlertNotifier) service.LoopSampler {
+	client, ok := kube.(k8s.KubeClient)
+	if !ok || client == nil || instances == nil || alerts == nil || cfg.BackupCredentialsProvider == "" || cfg.ProvisionerMode == singleHostMode {
+		return nil
+	}
+	monitor := service.NewBackupCredentialExpiryMonitor(instances, client, alerts, cfg.BackupRenewWithin(), time.Now)
 	if notifier != nil {
 		monitor.SetNotifier(notifier)
 	}

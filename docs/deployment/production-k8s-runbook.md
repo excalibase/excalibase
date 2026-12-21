@@ -542,10 +542,37 @@ archived fails with "WAL ends before consistent recovery point" and wedges
 the target cluster — comment in the script), restores into a new project and
 asserts the canary. It hard-codes org slug `acme` and leaves its R2 objects.
 
-Rotating R2 keys: update `r2-creds` (and vault `backup/s3` if set), then walk
-every project namespace and re-apply `backup-s3-creds`; there is no
-auto-rotate loop (OPERATOR.md §6). Deprovision keeps backups unless
-`{"confirmDeleteBackups": true}` is sent.
+#### Rotating the backup store's key (EXC-1061)
+
+Every project's backup login is signed with this key and the store checks the login against it on
+each upload, so deleting the old key while a login still derives from it stops that project's WAL
+upload at once. The key is rotated with an overlap, never replaced:
+
+1. In the object store, create the new key. Keep the old one.
+2. Put the new key into the platform's backup secret (`r2-creds`, and vault `backup/s3` if set). With
+   `BACKUP_KEY_DIR` set (the secret mounted as files `access-key-id` and `secret-access-key`) the
+   platform follows it within a minute; without it, restart provisioning (the renewer is leader-only
+   and idempotent, so a rolling restart is safe).
+3. The next renewal pass (at most `BACKUP_CREDENTIALS_RENEW_INTERVAL`, 10 minutes) replaces every
+   login that derives from another key and logs
+   `N login(s) found signed with a key other than the current one`. The same figure is the gauge
+   `excalibase_backup_logins_on_older_key`.
+4. Delete the old key from the object store only when that gauge is 0 on the leading replica, has
+   stayed 0 for two passes, and no `backup.expiry:` or `backup.renewal:` alert is open. A project
+   that is paused or in its deletion grace is renewed like any other, so none needs waiting for. A
+   login that was minted by the old key and is still held by a project whose renewal keeps failing
+   keeps the gauge above 0: fix that project first.
+5. If a project's upload fails after the old key is gone, the renewal alert names it; the
+   platform mints a login from the current key on its next pass (at most 10 minutes), and the WAL
+   waiting on its disk uploads once the login works.
+
+A project's login lives `BACKUP_CREDENTIALS_TTL` (7 days) and is replaced once less than
+`BACKUP_CREDENTIALS_RENEW_WITHIN` (5 days) is left, so the old login still works for about five days
+after its replacement arrives, and the renewer may be down for that long before any upload fails.
+`backup.expiry:<project>` raises a platform alert when a login still has less than half that window
+and has not been renewed, whether or not the renewer is running.
+
+Deprovision keeps backups unless `{"confirmDeleteBackups": true}` is sent.
 
 ### 4.3 Pause / resume and idle auto-pause
 

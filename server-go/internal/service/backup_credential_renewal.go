@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -15,6 +18,14 @@ import (
 // renewalTimeout bounds one project's renewal, so a hung store cannot stall
 // every other project's.
 const renewalTimeout = 30 * time.Second
+
+// renewalPassTimeout bounds one whole pass, so a leadership check or a project list that never
+// answers (the platform database's pool was exhausted in EXC-746) ends with the pass and the
+// next one starts, instead of holding the renewer until every login has expired.
+const renewalPassTimeout = 5 * time.Minute
+
+// errListPending is the answer while an earlier project list has still not come back.
+var errListPending = errors.New("the previous project list has not answered yet")
 
 // BackupCredentialRenewerConfig wires the renewer.
 type BackupCredentialRenewerConfig struct {
@@ -39,12 +50,21 @@ type BackupCredentialRenewer struct {
 	alerts *failureAlerts
 	// pause waits between looks at a CronJob MOCO is still rewriting.
 	pause func(context.Context, time.Duration)
+	// passTimeout bounds one pass; renewalPassTimeout when zero.
+	passTimeout time.Duration
+	// listing is set while a project list is in flight, so a list that hangs is not stacked on.
+	listing atomic.Bool
+	// olderKey counts, within one pass, the logins found on a key other than the current one.
+	olderKey atomic.Int32
 }
 
 // RenewalReport is what one pass did.
 type RenewalReport struct {
 	Renewed int
 	Failed  []error
+	// OnOlderKey counts the logins this pass found signed with a key other than the current one,
+	// which it renews at once: an old key may be deleted from the store only when a pass finds none.
+	OnOlderKey int
 	// failures and healthy name the projects a pass could and could not renew,
 	// for the alert; a failed project listing names none.
 	failures map[string]error
@@ -67,16 +87,15 @@ func (r *BackupCredentialRenewer) SetAlerts(alerts *AlertingService, notifier Al
 }
 
 // RenewDue replaces every archiving project's credential that has less than
-// half its lifetime left.
-func (r *BackupCredentialRenewer) RenewDue(ctx context.Context) RenewalReport {
-	report := RenewalReport{failures: map[string]error{}}
-	defer func() {
-		if r.alerts != nil && report.listed {
-			r.alerts.track(ctx, r.cfg.Now(), report.failures, report.healthy)
-		}
-	}()
+// the renewal window left.
+func (r *BackupCredentialRenewer) RenewDue(ctx context.Context) (report RenewalReport) {
+	ctx, cancel := r.bounded(ctx)
+	defer cancel()
+	report = RenewalReport{failures: map[string]error{}}
+	defer r.finishPass(ctx, &report)
 	metrics.ResetBackupCredentialsExpiry()
-	instances, err := r.cfg.Instances.FindAll()
+	r.olderKey.Store(0)
+	instances, err := r.listProjects(ctx)
 	if err != nil {
 		report.Failed = append(report.Failed, fmt.Errorf("list projects: %w", err))
 		return report
@@ -86,22 +105,91 @@ func (r *BackupCredentialRenewer) RenewDue(ctx context.Context) RenewalReport {
 		if !archivesToObjectStore(inst) {
 			continue
 		}
-		projectCtx, cancel := context.WithTimeout(ctx, renewalTimeout)
-		renewed, err := r.renewProject(projectCtx, inst)
-		cancel()
-		if err != nil {
-			report.Failed = append(report.Failed, fmt.Errorf("project %s: %w", inst.ProjectID, err))
-			report.failures[inst.ProjectID] = err
-			metrics.CountBackupCredentialRenewal(false)
-			continue
+		if ctx.Err() != nil {
+			// Projects not visited are neither failing nor healthy: their alerts are left as they are.
+			report.listed = false
+			report.Failed = append(report.Failed, fmt.Errorf("the pass ran out of time before project %s: %w", inst.ProjectID, ctx.Err()))
+			break
 		}
-		report.healthy = append(report.healthy, inst.ProjectID)
-		if renewed {
-			report.Renewed++
-			metrics.CountBackupCredentialRenewal(true)
-		}
+		r.renewOne(ctx, inst, &report)
 	}
 	return report
+}
+
+// renewOne renews one project within its own time limit and records the outcome.
+func (r *BackupCredentialRenewer) renewOne(ctx context.Context, inst *domain.DatabaseInstance, report *RenewalReport) {
+	projectCtx, cancel := context.WithTimeout(ctx, renewalTimeout)
+	renewed, err := r.renewProjectSafely(projectCtx, inst)
+	cancel()
+	if err != nil {
+		report.Failed = append(report.Failed, fmt.Errorf(errProjectFmt, inst.ProjectID, err))
+		report.failures[inst.ProjectID] = err
+		metrics.CountBackupCredentialRenewal(false)
+		return
+	}
+	report.healthy = append(report.healthy, inst.ProjectID)
+	if renewed {
+		report.Renewed++
+		metrics.CountBackupCredentialRenewal(true)
+	}
+}
+
+// finishPass raises the pass's alerts and says how many logins are still on an older key.
+func (r *BackupCredentialRenewer) finishPass(ctx context.Context, report *RenewalReport) {
+	report.OnOlderKey = int(r.olderKey.Load())
+	if report.listed {
+		metrics.SetBackupLoginsOnOlderKey(report.OnOlderKey)
+	}
+	if report.OnOlderKey > 0 {
+		log.Printf("backup credential renewal: %d login(s) found signed with a key other than the current one; the older key must stay in the object store until a pass finds none", report.OnOlderKey)
+	}
+	if r.alerts != nil && report.listed {
+		r.alerts.track(ctx, r.cfg.Now(), report.failures, report.healthy)
+	}
+}
+
+// bounded is ctx limited to one pass.
+func (r *BackupCredentialRenewer) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	if r.passTimeout > 0 {
+		return context.WithTimeout(ctx, r.passTimeout)
+	}
+	return context.WithTimeout(ctx, renewalPassTimeout)
+}
+
+// listProjects reads the projects, giving up when ctx ends: the store's read takes no context, so it
+// runs on its own goroutine, and only one is ever in flight.
+func (r *BackupCredentialRenewer) listProjects(ctx context.Context) ([]*domain.DatabaseInstance, error) {
+	if !r.listing.CompareAndSwap(false, true) {
+		return nil, errListPending
+	}
+	type listed struct {
+		instances []*domain.DatabaseInstance
+		err       error
+	}
+	answer := make(chan listed, 1)
+	go func() {
+		defer r.listing.Store(false)
+		instances, err := r.cfg.Instances.FindAll()
+		answer <- listed{instances, err}
+	}()
+	select {
+	case got := <-answer:
+		return got.instances, got.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// renewProjectSafely is renewProject with a panic turned into that project's failure: one project's
+// bad data must not end the process, which would crash-loop the platform while every login ran out.
+func (r *BackupCredentialRenewer) renewProjectSafely(ctx context.Context, inst *domain.DatabaseInstance) (renewed bool, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("ERROR: backup credential renewal: project %s panicked: %v\n%s", inst.ProjectID, recovered, debug.Stack())
+			renewed, err = false, fmt.Errorf("renewal panicked: %v", recovered)
+		}
+	}()
+	return r.renewProject(ctx, inst)
 }
 
 // archivesToObjectStore is a Kubernetes project with backups whose teardown
@@ -181,6 +269,7 @@ func (r *BackupCredentialRenewer) due(projectID string, current map[string][]byt
 	}
 	metrics.SetBackupCredentialsExpiry(projectID, expiry)
 	if string(current[k8s.BackupCredentialsIssuedByKey]) != k8s.BackupKeyFingerprint(store) {
+		r.olderKey.Add(1)
 		return true
 	}
 	return expiry.Sub(r.cfg.Now()) <= r.cfg.Issuer.RenewWithin()
@@ -220,6 +309,8 @@ func (r *BackupCredentialRenewer) Start(ctx context.Context, leader LeaderChecke
 }
 
 func (r *BackupCredentialRenewer) renewIfLeader(ctx context.Context, leader LeaderChecker) {
+	ctx, cancel := r.bounded(ctx)
+	defer cancel()
 	if ok, err := leader.IsLeader(ctx); err != nil || !ok {
 		metrics.ResetBackupCredentialsExpiry()
 		if err != nil {
