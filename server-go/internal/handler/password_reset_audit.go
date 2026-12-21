@@ -89,3 +89,9 @@ func (h *ProvisioningHandler) auditRotationLeftovers(r *http.Request, projectID 
 		h.auditOldSessionsOpen(r, projectID)
 	}
 }
+
+// writeUncachedJSON answers with passwords shown once: no cache keeps a copy.
+func writeUncachedJSON(w http.ResponseWriter, v any) {
+	w.Header().Set(cacheControlHeader, cacheNoStore)
+	writeJSON(w, v)
+}

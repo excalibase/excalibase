@@ -665,7 +665,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 	}
 	h.auditPasswordReset(r, projectID, body.Password != "")
 	h.auditRotationLeftovers(r, projectID, creds)
-	writeJSON(w, creds)
+	writeUncachedJSON(w, creds)
 }
 
 func (h *ProvisioningHandler) SetMaintenanceWindow(w http.ResponseWriter, r *http.Request) {

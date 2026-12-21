@@ -12,8 +12,14 @@ import { ProjectPasswordPanel } from './ProjectPasswordPanel';
 type Step =
   | { kind: 'closed' }
   | { kind: 'asking' }
-  | { kind: 'shown'; password: string; stale: Stale }
+  | { kind: 'shown'; password: string; reader?: ReaderLogin; stale: Stale }
   | { kind: 'stale'; stale: Stale };
+
+// The read-only login's new password, from the same answer as the owner's: shown once, held only in this step.
+interface ReaderLogin {
+  readonly username: string;
+  readonly password: string;
+}
 
 interface Stale {
   readonly replicas: readonly StaleReplica[];
@@ -26,6 +32,17 @@ interface Stale {
 
 const hasReplicaStale = (stale: Stale) => stale.replicas.length > 0 || stale.unchecked;
 const hasStale = (stale: Stale) => hasReplicaStale(stale) || stale.copiesCatchingUp > 0 || stale.oldSessionsOpen;
+
+function ReaderPasswordBlock({ reader }: { readonly reader: ReaderLogin }) {
+  return (
+    <section data-testid="reset-reader-block" aria-label="Read-only password" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 space-y-2">
+      <h3 className="text-sm font-semibold text-text-primary">Your read-only password</h3>
+      <p className="text-sm text-text-secondary">Copy it now. It will not be shown again.</p>
+      <code data-testid="reset-reader-username" className="block bg-bg-tertiary border border-border-primary rounded px-3 py-2 text-xs font-mono text-text-primary break-all">{reader.username}</code>
+      <code data-testid="reset-reader-password" className="block bg-bg-tertiary border border-border-primary rounded px-3 py-2 text-sm font-mono text-text-primary break-all">{reader.password}</code>
+    </section>
+  );
+}
 
 // What the reset left open on the database's own copies, apart from the read replicas.
 function OldSessionsNotice({ stale }: { readonly stale: Stale }) {
@@ -103,7 +120,8 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
       const answer = await reset.mutateAsync(chosen);
       reset.reset();
       setChosen('');
-      setStep({ kind: 'shown', password: answer.password, stale: { replicas: answer.staleReplicas ?? [], unchecked: answer.replicasUnchecked ?? false, copiesCatchingUp: answer.copiesCatchingUp ?? 0, oldSessionsOpen: answer.oldSessionsOpen ?? false } });
+      const reader = answer.readerPassword ? { username: answer.readerUsername ?? 'excalibase_reader', password: answer.readerPassword } : undefined;
+      setStep({ kind: 'shown', password: answer.password, reader, stale: { replicas: answer.staleReplicas ?? [], unchecked: answer.replicasUnchecked ?? false, copiesCatchingUp: answer.copiesCatchingUp ?? 0, oldSessionsOpen: answer.oldSessionsOpen ?? false } });
     } catch {
       // shown below from reset.error
     }
@@ -116,6 +134,7 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
         <OldSessionsNotice stale={step.stale} />
         {hasReplicaStale(step.stale) && <StaleReplicasWarning stale={step.stale} />}
         <ProjectPasswordPanel projectId={projectId} password={step.password} onDone={afterSaved} />
+        {step.reader && <ReaderPasswordBlock reader={step.reader} />}
       </div>
     );
   }
@@ -142,7 +161,7 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
           <form onSubmit={(event) => void submit(event)} className="w-full max-w-md rounded-xl border border-border-primary bg-surface-card p-6 space-y-4">
             <h3 className="font-semibold text-text-primary">Reset password</h3>
             <p className="text-sm text-text-secondary">
-              This changes the owner password and the passwords of the project's other logins, the read-only one included. Anything using an old password must be updated. The new owner password is shown once.
+              This changes the owner password and the passwords of the project's other logins, the read-only one included. Anything using an old password must be updated. The new passwords are shown once.
             </p>
             <DatabasePasswordField id="reset-password" label="New password (optional)" value={chosen} onChange={setChosen} error={problem} />
             {reset.error != null && (

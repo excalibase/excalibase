@@ -178,7 +178,8 @@ export interface CredentialsResponse {
 // adding) a database, and resetting the password. It is never stored here.
 export type WithPassword<T> = T & { readonly password?: string };
 
-export type RotatedCredentials = CredentialsResponse & { readonly password: string };
+// The read-only login's password is in the reset answer only, shown once, like the owner's.
+export type RotatedCredentials = CredentialsResponse & { readonly password: string; readonly readerPassword?: string };
 
 export interface BackupConfig {
   schedule: string;
