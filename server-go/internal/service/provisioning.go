@@ -385,7 +385,7 @@ var ErrBackupDefaultsIncomplete = errors.New("backup target is incomplete: acces
 
 // ErrBackupTargetNotConfigured refuses a project whose backups have nowhere to
 // go: its tier requires them, or the request enables them.
-var ErrBackupTargetNotConfigured = errors.New("backups are required but no backup target is configured")
+var ErrBackupTargetNotConfigured = errors.New("Backups cannot be set up right now. Please contact support.")
 
 // SetBackupCredentials wires what mints Kubernetes projects' backup
 // credentials. Nil leaves Kubernetes projects with backups unprovisionable.
@@ -415,7 +415,7 @@ func (s *ProvisioningService) issueBackupCredentials(ctx context.Context, req *d
 
 // ErrDocumentDBNotInstalled refuses a DocumentDB project on an installation
 // that does not run the gateway plugin: its cluster would never start.
-var ErrDocumentDBNotInstalled = errors.New("DocumentDB is not installed on this platform: ask the operator to enable it (chart value documentdb.enabled)")
+var ErrDocumentDBNotInstalled = errors.New("DocumentDB is not available right now. Please contact support.")
 
 // SetDocumentDBEnabled records whether this installation runs DocumentDB.
 func (s *ProvisioningService) SetDocumentDBEnabled(enabled bool) { s.documentDBEnabled = enabled }
@@ -1787,7 +1787,7 @@ func intPtr(i int) *int    { return &i }
 
 // ErrNotEnoughCapacity is the short refusal a caller gets when the cluster
 // lacks room; the numbers go to the server log only.
-var ErrNotEnoughCapacity = errors.New("not enough capacity right now — try again later or contact support")
+var ErrNotEnoughCapacity = errors.New(domain.MsgNoRoom)
 
 // checkClusterCapacity refuses the provision if the cluster lacks headroom
 // for `tier.Instances` postgres pods of (tier.CPU, tier.Memory) plus the

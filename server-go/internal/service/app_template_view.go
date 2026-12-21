@@ -137,20 +137,20 @@ func (s *AppTemplateService) assess(ctx context.Context, projectID string, tpl *
 func (s *AppTemplateService) readPlan(ctx context.Context, projectID string, fit *TemplateFit) error {
 	tier, err := s.deps.Plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	size, err := config.GetAppTierConfig(tier)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	if s.deps.Limits == nil || s.deps.Disks == nil {
-		return fmt.Errorf("%w: no source for the plan's app limits", ErrOrgTierUnresolved)
+		return withDetail(ErrOrgTierUnresolved, "no source for the plan's app limits")
 	}
 	if fit.AppsAllowed, err = s.deps.Limits.MaxApps(ctx, projectID); err != nil {
-		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	if fit.DiskCapBytes, err = s.deps.Disks.MaxDiskBytes(ctx, projectID); err != nil {
-		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	fit.Plan, fit.AppCPU, fit.AppMemory = tier, size.CPULimit, size.MemoryLimit
 	return nil

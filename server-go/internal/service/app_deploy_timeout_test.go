@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 	"time"
 
@@ -44,7 +44,7 @@ func TestDeployApp_ARolloutPastTheTimeoutFailsWithTheReason(t *testing.T) {
 		t.Errorf("rollout watched for %s, want %s", budget, wantRolloutBudget)
 	}
 	failed := waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
-	if !strings.Contains(failed.FailureReason, "did not become ready within 10m0s") {
+	if failed.FailureReason != deployFailureSentences[domain.FailureTimeout] {
 		t.Errorf("failure reason must name the timeout: %q", failed.FailureReason)
 	}
 	if failed.FinishedAt == nil {
@@ -92,7 +92,7 @@ func TestResumeRollouts_AResumedWatchGetsTheFullTimeout(t *testing.T) {
 		t.Errorf("resumed watch ran for %s, want %s", budget, wantRolloutBudget)
 	}
 	failed := waitForDeployStatus(t, deploys, orphan.ID, apphost.DeployStatusFailed)
-	if !strings.Contains(failed.FailureReason, "within 10m0s") {
+	if failed.FailureReason != deployFailureSentences[domain.FailureTimeout] {
 		t.Errorf("failure reason must name the timeout: %q", failed.FailureReason)
 	}
 }

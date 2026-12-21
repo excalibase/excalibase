@@ -32,7 +32,7 @@ func TestAppAdmission_RefusesWhatTheClusterCannotHold(t *testing.T) {
 	kube.Capacity = oneNodeCluster(1000, 1000*mi, 950, 100*mi)
 
 	got := deployOutcome(t, svc, deploys, app)
-	if got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "no room") {
+	if got.Status != apphost.DeployStatusFailed || got.FailureReason != ErrAppCapacity.Error() {
 		t.Fatalf("deploy = %s %q", got.Status, got.FailureReason)
 	}
 	if len(kube.AppWorkloads) != 0 {
@@ -250,7 +250,7 @@ func TestAppAdmission_RefusesWhenTheNodeHasNoPodSlots(t *testing.T) {
 	kube.Capacity.Nodes[0].AllocatablePods, kube.Capacity.Nodes[0].Pods = 110, 110
 
 	got := deployOutcome(t, svc, deploys, app)
-	if got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "pod") {
+	if got.Status != apphost.DeployStatusFailed || got.FailureReason != ErrNoPodSlots.Error() {
 		t.Fatalf("deploy = %s %q, want refused for pod slots", got.Status, got.FailureReason)
 	}
 	if len(kube.AppWorkloads) != 0 {
@@ -288,7 +288,7 @@ func TestAppAdmission_AnotherRolloutInFlightIsChargedPodSlots(t *testing.T) {
 	}
 	// ...but with only 2 free the reservation leaves nothing.
 	kube.Capacity.Pods, kube.Capacity.Nodes[0].Pods = 108, 108
-	if got := deployOutcome(t, svc, deploys, app); got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "pod") {
+	if got := deployOutcome(t, svc, deploys, app); got.Status != apphost.DeployStatusFailed || got.FailureReason != ErrNoPodSlots.Error() {
 		t.Fatalf("a slot the other rollout holds was counted as free: %s %q", got.Status, got.FailureReason)
 	}
 }

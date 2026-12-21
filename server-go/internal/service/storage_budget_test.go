@@ -27,7 +27,7 @@ func TestResizeStorageIsHeldToThePlatformBudget(t *testing.T) {
 
 	before := opsCluster(t, mock)
 	err := svc.ResizeStorage(context.Background(), testOpsDB, "5Gi")
-	if !errors.Is(err, storagebudget.ErrExceeded) || !strings.Contains(err.Error(), "3Gi") {
+	if !errors.Is(err, storagebudget.ErrExceeded) || !strings.Contains(detailOf(err), "3Gi") {
 		t.Fatalf("err = %v, want the budget refusal naming the 3Gi growth", err)
 	}
 	if !equalUnstructured(before.Object, opsCluster(t, mock).Object) {
@@ -62,7 +62,7 @@ func TestAdmitDatabaseIsHeldToThePlatformBudget(t *testing.T) {
 	mock.Storage = k8s.StorageAllocation{TenantBytes: 76 * gib}
 	svc.SetStorageBudget(budgetOf(mock, 100*gib, 80))
 	err := svc.RequireStorageForDatabase(context.Background(), 1, "5Gi")
-	if !errors.Is(err, storagebudget.ErrExceeded) || !strings.Contains(err.Error(), "1 x 5Gi") {
+	if !errors.Is(err, storagebudget.ErrExceeded) || !strings.Contains(detailOf(err), "1 x 5Gi") {
 		t.Fatalf("err = %v, want the budget refusal for 1 x 5Gi", err)
 	}
 	if err := svc.RequireStorageForDatabase(context.Background(), 1, "4Gi"); err != nil {

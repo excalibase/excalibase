@@ -868,7 +868,7 @@ func (s *AppDeployService) ListDeploys(projectID, appID string, limit int) ([]*a
 // still serving; only a failure that left nothing serving fails the app.
 func (s *AppDeployService) fail(ctx context.Context, deploy *apphost.Deploy, err error, namespace, name string) {
 	s.dropGapMeter(deploy.ID)
-	s.finish(deploy, apphost.DeployStatusFailed, err.Error(), s.statusAfterFailure(ctx, namespace, name))
+	s.finish(deploy, apphost.DeployStatusFailed, deployFailureReason(deploy.ID, err, namespace), s.statusAfterFailure(ctx, namespace, name))
 }
 
 // failWithoutWorkload handles a deploy that never learnt its namespace: with
@@ -878,7 +878,7 @@ func (s *AppDeployService) failWithoutWorkload(deploy *apphost.Deploy, err error
 	if errors.Is(err, errNoAppNamespace) {
 		appStatus = apphost.StatusFailed
 	}
-	s.finish(deploy, apphost.DeployStatusFailed, err.Error(), appStatus)
+	s.finish(deploy, apphost.DeployStatusFailed, deployFailureReason(deploy.ID, err), appStatus)
 }
 
 // statusAfterFailure asks the cluster rather than assuming; when it cannot

@@ -64,7 +64,7 @@ var (
 	ErrMongoUserExists       = errors.New("a user with this name already exists in the project")
 	ErrMongoUserNotFound     = errors.New("no such Mongo user in this project")
 	ErrMongoUserLimit        = fmt.Errorf("a project can have at most %d Mongo users", MaxMongoUsersPerProject)
-	ErrMongoUsersUnavailable = errors.New("the platform needs its container engine or Kubernetes, and an unsealed vault, to manage Mongo users")
+	ErrMongoUsersUnavailable = errors.New("Mongo users cannot be managed right now. Please try again in a few minutes or contact support.")
 )
 
 var mongoUsernamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{2,62}$`)

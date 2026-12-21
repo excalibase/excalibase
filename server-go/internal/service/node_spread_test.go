@@ -41,8 +41,11 @@ func assertTooFewNodes(t *testing.T, err error, instances, nodes int) {
 	if spread.Instances != instances || spread.Nodes != nodes {
 		t.Errorf("refusal = %+v, want %d instances / %d nodes", spread, instances, nodes)
 	}
-	if !strings.Contains(err.Error(), "need a machine each") {
-		t.Errorf("the refusal must say why: %q", err.Error())
+	if !strings.Contains(spread.Detail(), "need a machine each") {
+		t.Errorf("the detail must say why: %q", spread.Detail())
+	}
+	if err.Error() != domain.MsgNoRoom {
+		t.Errorf("a customer reads %q, want the one sentence", err.Error())
 	}
 }
 

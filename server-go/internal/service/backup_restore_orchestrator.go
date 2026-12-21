@@ -675,7 +675,7 @@ func publicRestoreFailure(err error) string {
 	if errors.As(err, &limit) {
 		return limit.Error()
 	}
-	// The storage budget words a user can act on: what the restore needs and what is left.
+	// A refusal for lack of the platform's room reads as the one sentence; its figures are in the log.
 	var exceeded *storagebudget.ExceededError
 	if errors.As(err, &exceeded) {
 		return exceeded.Error()

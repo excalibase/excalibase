@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -28,6 +29,35 @@ type projectView struct {
 	// OwnerSuspended is set while the project's org owner is suspended, so the
 	// Studio shows "Suspended" instead of the database's own status (EXC-757).
 	OwnerSuspended bool `json:"ownerSuspended,omitempty"`
+}
+
+// platformNames are the project fields that say how the platform names, places or runs a project.
+// No caller of the project routes reads them: a platform admin reaches other customers' projects through
+// the admin console, and Studio reads none of these but the single host's mode (EXC-1070).
+var platformNames = []string{namespaceField, "infra", "storageClass"}
+
+// namespaceField is the project field that names its cluster namespace.
+const namespaceField = "namespace"
+
+// MarshalJSON answers a project without the platform's own names. A single host's mode stays, because
+// Studio hides what a single host lacks by it; a cluster's mode is the platform's business.
+func (v projectView) MarshalJSON() ([]byte, error) {
+	type shown projectView
+	raw, err := json.Marshal(shown(v))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	for _, name := range platformNames {
+		delete(fields, name)
+	}
+	if v.DatabaseInstance == nil || v.DeploymentMode != domain.ModeDocker {
+		delete(fields, "deploymentMode")
+	}
+	return json.Marshal(fields)
 }
 
 // SuspendedOrgsLookup names the orgs whose owner is suspended.
@@ -77,7 +107,11 @@ func (h *ProvisioningHandler) projectListResponse(ctx context.Context, insts []*
 	}
 	insts = visible
 	if h.activity == nil && h.suspendedOrgs == nil {
-		return insts
+		plain := make([]projectView, 0, len(insts))
+		for _, inst := range insts {
+			plain = append(plain, projectView{DatabaseInstance: inst})
+		}
+		return plain
 	}
 	var byProject map[string]domain.ProjectActivity
 	if h.activity != nil {

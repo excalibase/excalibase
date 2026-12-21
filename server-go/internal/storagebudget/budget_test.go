@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
 
 const gi = int64(1) << 30
@@ -56,9 +57,17 @@ func TestCheckRefusesWhatWouldPassTheBudget(t *testing.T) {
 	if !errors.Is(err, ErrExceeded) || !errors.As(err, &exceeded) {
 		t.Fatalf("err = %v, want ErrExceeded", err)
 	}
+	// A customer reads the error: it says there is no room and nothing of the budget (EXC-1066, EXC-1070).
+	testutil.AssertNoPlatformWords(t, err.Error())
+	for _, figure := range []string{"a project's database", "5Gi", "4Gi"} {
+		if strings.Contains(err.Error(), figure) {
+			t.Errorf("%q names %q", err.Error(), figure)
+		}
+	}
+	// The log and the staff read the figures.
 	for _, part := range []string{"a project's database (1 x 5Gi)", "needs 5Gi", "4Gi is left"} {
-		if !strings.Contains(err.Error(), part) {
-			t.Errorf("%q does not name %q", err.Error(), part)
+		if !strings.Contains(exceeded.Detail(), part) {
+			t.Errorf("the detail %q does not name %q", exceeded.Detail(), part)
 		}
 	}
 }

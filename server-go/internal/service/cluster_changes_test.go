@@ -666,11 +666,15 @@ func TestPlanRefusalNamesEachNodeAndWhyItHasNoRoom(t *testing.T) {
 		t.Fatalf("err = %v, want ErrPlanDoesNotFit", err)
 	}
 	for _, want := range []string{"n1: not enough CPU", "n2: tainted", "n3: no free pod slot"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal %q lacks %q", err.Error(), want)
+		if !strings.Contains(detailOf(err), want) {
+			t.Errorf("the detail %q lacks %q", detailOf(err), want)
 		}
 	}
-	if !strings.Contains(err.Error(), "taints and disk room") {
-		t.Errorf("refusal does not say the check reads disk room: %q", err.Error())
+	if !strings.Contains(detailOf(err), "taints and disk room") {
+		t.Errorf("the detail does not say the check reads disk room: %q", detailOf(err))
+	}
+	// A customer reads the sentence alone: no node, no reason for it.
+	if err.Error() != ErrPlanDoesNotFit.Error() {
+		t.Errorf("a customer reads %q", err.Error())
 	}
 }

@@ -47,7 +47,7 @@ var (
 	ErrTierParametersOutOfBounds = errors.New("the project's Postgres settings are outside the plan's bounds; lower them first")
 	// ErrPlanDoesNotFit refuses a plan whose instances would not all find a
 	// node with room: a restarted instance left Pending is a database down.
-	ErrPlanDoesNotFit = errors.New("the platform has no room for the plan's size right now")
+	ErrPlanDoesNotFit = errors.New(domain.MsgNoRoom)
 )
 
 // ClusterSettings is what an admin sees before resizing, re-tiering or tuning.
@@ -433,7 +433,7 @@ func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[
 	}
 	capacity, err := s.k8sClient.GetClusterCapacity(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNodePlacementUnknown, err)
+		return withDetail(ErrNodePlacementUnknown, "%v", err)
 	}
 	var room map[string]int64
 	if ask.Want > 0 {
@@ -456,11 +456,11 @@ func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[
 		}
 	}
 	if len(cannotGrow) > 0 {
-		return fmt.Errorf("%w: a copy cannot grow its disk (%s)", ErrDiskRoomShort, strings.Join(cannotGrow, "; "))
+		return withDetail(ErrDiskRoomShort, "a copy cannot grow its disk (%s)", strings.Join(cannotGrow, "; "))
 	}
 	if roomy < plan.Instances {
-		return fmt.Errorf("%w: %d of the %d instances would find a node (%s; the check reads CPU, memory, pod slots, taints and disk room)",
-			ErrPlanDoesNotFit, roomy, plan.Instances, strings.Join(refused, "; "))
+		return withDetail(ErrPlanDoesNotFit, "%d of the %d instances would find a node (%s; the check reads CPU, memory, pod slots, taints and disk room)",
+			roomy, plan.Instances, strings.Join(refused, "; "))
 	}
 	return nil
 }
@@ -512,7 +512,7 @@ func (s *ProvisioningService) instanceNodes(ctx context.Context, namespace, clus
 func (s *ProvisioningService) podNodes(ctx context.Context, namespace, selector string) (map[string]bool, error) {
 	pods, err := s.k8sClient.GetPods(ctx, namespace, selector)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNodePlacementUnknown, err)
+		return nil, withDetail(ErrNodePlacementUnknown, "%v", err)
 	}
 	nodes := map[string]bool{}
 	for _, pod := range pods {

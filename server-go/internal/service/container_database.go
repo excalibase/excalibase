@@ -190,7 +190,7 @@ func (s *ProvisioningService) openContainer(ctx context.Context, containerID str
 		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, containerID)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: read container %s: %v", ErrProjectStoreUnavailable, containerID, err)
+		return nil, withDetail(ErrProjectStoreUnavailable, "read container %s: %v", containerID, err)
 	}
 	return container, nil
 }
@@ -200,7 +200,7 @@ func (s *ProvisioningService) openContainer(ctx context.Context, containerID str
 func (s *ProvisioningService) databasesOf(ctx context.Context, containerID string) (string, int, error) {
 	services, err := s.containers.ServicesOfProject(ctx, containerID)
 	if err != nil {
-		return "", 0, fmt.Errorf("%w: list the services of %s: %v", ErrProjectStoreUnavailable, containerID, err)
+		return "", 0, withDetail(ErrProjectStoreUnavailable, "list the services of %s: %v", containerID, err)
 	}
 	stub, held := "", 0
 	for _, service := range services {
@@ -209,7 +209,7 @@ func (s *ProvisioningService) databasesOf(ctx context.Context, containerID strin
 		}
 		row, err := s.store.FindByProjectID(service.ID)
 		if err != nil {
-			return "", 0, fmt.Errorf("%w: read database %s: %v", ErrProjectStoreUnavailable, service.ID, err)
+			return "", 0, withDetail(ErrProjectStoreUnavailable, "read database %s: %v", service.ID, err)
 		}
 		switch {
 		case row == nil || row.IsReadReplica() || domain.IsDeletionStatus(row.Status):
@@ -325,7 +325,7 @@ func (s *ProvisioningService) insertContainerDatabase(ctx context.Context, inst 
 		errors.Is(err, storage.ErrProjectDeleting), errors.Is(err, ErrProjectOperationRunning), isPlanBudgetRefusal(err):
 		return err
 	default:
-		return fmt.Errorf("%w: add database to %s: %v", ErrProjectStoreUnavailable, containerID, err)
+		return withDetail(ErrProjectStoreUnavailable, "add database to %s: %v", containerID, err)
 	}
 }
 
@@ -396,7 +396,7 @@ func (s *ProvisioningService) checkDatabaseName(ctx context.Context, containerID
 	}
 	services, err := s.containers.ServicesOfProject(ctx, containerID)
 	if err != nil {
-		return fmt.Errorf("%w: list the services of %s: %v", ErrProjectStoreUnavailable, containerID, err)
+		return withDetail(ErrProjectStoreUnavailable, "list the services of %s: %v", containerID, err)
 	}
 	for _, service := range services {
 		if service.Kind != domain.ServiceDatabase {
@@ -404,7 +404,7 @@ func (s *ProvisioningService) checkDatabaseName(ctx context.Context, containerID
 		}
 		row, err := s.store.FindByProjectID(service.ID)
 		if err != nil {
-			return fmt.Errorf("%w: read database %s: %v", ErrProjectStoreUnavailable, service.ID, err)
+			return withDetail(ErrProjectStoreUnavailable, "read database %s: %v", service.ID, err)
 		}
 		if row != nil && strings.EqualFold(row.ProjectName, name) {
 			return fmt.Errorf(namedFormat, ErrDatabaseNameTaken, name)

@@ -49,7 +49,7 @@ var (
 	ErrAppDiskUsageAbovePlan = errors.New("the app's disk holds more than the plan allows")
 	// ErrAppDiskLowerNeedsStop refuses to lower a running app's disk.
 	ErrAppDiskLowerNeedsStop = errors.New("stop the app before making its disk smaller: the disk is copied onto a smaller volume while nothing writes to it")
-	errNoDiskLimits          = fmt.Errorf("%w: no source for the plan's app disk cap", ErrOrgTierUnresolved)
+	errNoDiskLimits          = detailed(ErrOrgTierUnresolved, "no source for the plan's app disk cap")
 )
 
 // TierConfigSource reads a plan's current limits, admin edits included.
@@ -73,15 +73,15 @@ func (l appDiskLimits) MaxDiskBytes(ctx context.Context, projectID string) (int6
 	}
 	tier, err := l.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return 0, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	tc, err := l.tiers.TierConfig(ctx, tier)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return 0, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	limit, err := apphost.PlanDiskBytes(tc.MaxAppDiskSize)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return 0, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	return limit, nil
 }

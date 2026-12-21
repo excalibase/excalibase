@@ -258,7 +258,7 @@ func rollbackIfOwned(ctx context.Context, pc *provisioner.ProvisionContext, owne
 // project's database.
 func (s *ProvisioningService) setupProjectCredentials(ctx context.Context, inst *domain.DatabaseInstance, opts RegistrationOptions, pc *provisioner.ProvisionContext) error {
 	if s.vault == nil || s.vault.Sealed() {
-		return pc.Fail(fmt.Errorf("%w: the vault is not available", ErrOwnerCredentialUnavailable))
+		return pc.Fail(withDetail(ErrOwnerCredentialUnavailable, "the vault is not available"))
 	}
 	if inst.DBType == domain.MySQL {
 		return s.setupMySQLCredentials(ctx, inst, pc)

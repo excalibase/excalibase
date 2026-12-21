@@ -13,7 +13,7 @@ import (
 // ErrNoPodSlots refuses work the nodes' pod limit cannot take. Without the
 // check the pods sit Pending with "Too many pods" and nobody is told (EXC-747).
 // The numbers go to the log only.
-var ErrNoPodSlots = errors.New("the platform has no free pod slots right now; try again later or contact support")
+var ErrNoPodSlots = errors.New(domain.MsgNoRoom)
 
 const (
 	// projectSidecarPods are the pods every project runs beside its database

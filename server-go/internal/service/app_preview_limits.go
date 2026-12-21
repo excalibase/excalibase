@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 )
@@ -33,7 +32,7 @@ func (l appPreviewLimits) MaxAppPreviews(ctx context.Context, projectID string) 
 }
 
 func tierUnresolved(err error) error {
-	return fmt.Errorf(wrapWithCause, ErrOrgTierUnresolved, err)
+	return withDetail(ErrOrgTierUnresolved, "%v", err)
 }
 
 const wrapWithCause = "%w: %v"

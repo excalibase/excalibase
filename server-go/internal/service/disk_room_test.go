@@ -82,7 +82,7 @@ func TestSetCopies_RefusesWhenAServerThatMustTakeACopyLacksDiskRoom(t *testing.T
 	if !errors.Is(err, ErrPlanDoesNotFit) {
 		t.Fatalf("err = %v, want ErrPlanDoesNotFit", err)
 	}
-	if !strings.Contains(err.Error(), "node-2: not enough disk room") {
+	if !strings.Contains(detailOf(err), "node-2: not enough disk room") {
 		t.Errorf("the refusal %q does not name the server and the disk", err)
 	}
 	if got := opsInstances(t, mock); got != 1 {

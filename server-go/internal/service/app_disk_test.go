@@ -241,7 +241,7 @@ func TestResizeAppDisk_GrowRefusals(t *testing.T) {
 			f.kube.AppDiskGrowErr = fmt.Errorf("%w: storage class %q does not allow volume expansion", k8s.ErrAppDiskNotExpandable, "local-path")
 		}},
 		"an unknown plan cap": {size: "8Gi", wantErr: ErrOrgTierUnresolved, setup: func(f *lifecycleFixture) {
-			f.svc.SetDiskLimits(fixedDiskLimit{err: fmt.Errorf("%w: tier store down", ErrOrgTierUnresolved)})
+			f.svc.SetDiskLimits(fixedDiskLimit{err: withDetail(ErrOrgTierUnresolved, "tier store down")})
 		}},
 	}
 	for name, tc := range cases {

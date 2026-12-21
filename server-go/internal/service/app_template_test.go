@@ -388,7 +388,7 @@ func TestDeployTemplate_NoPrivateNetworkOnThisPlatform(t *testing.T) {
 }
 
 func TestDeployTemplate_NoRoomIsRefusedBeforeAnything(t *testing.T) {
-	for _, admitErr := range []error{ErrAppCapacity, fmt.Errorf("%w (runtime class %q)", ErrAppNoSandboxNode, "gvisor"), &overPlanError{tier: domain.Free, allowed: 1}} {
+	for _, admitErr := range []error{ErrAppCapacity, withDetail(ErrAppNoSandboxNode, "runtime class %q", "gvisor"), &overPlanError{tier: domain.Free, allowed: 1}} {
 		rig := newTemplateRig(t)
 		rig.deployer.admitErr = admitErr
 		_, err := rig.svc.Deploy(context.Background(), tplProject, "web-redis", "dev", adminConfirmed)
@@ -402,7 +402,7 @@ func TestDeployTemplate_TheStorageBudgetIsCheckedBeforeAnything(t *testing.T) {
 	mock := k8s.NewMockClient()
 	rig.svc.deps.Budget = storagebudget.New(storagebudget.NewClusterSource(storagebudget.FixedCapacity(1<<30), mock), 80)
 	_, err := rig.svc.Deploy(context.Background(), tplProject, "redis", "dev", adminConfirmed)
-	refusedWith(t, err, "storage budget")
+	refusedWith(t, err, storagebudget.ErrExceeded.Error())
 	rig.expectNothingDone(t)
 }
 

@@ -40,7 +40,7 @@ func TestAddDatabaseAnswersEachRefusal(t *testing.T) {
 		"a project field":                      {"apps-only", `{"projectName":"x","databaseType":"POSTGRESQL","postgresVersion":"17"}`, http.StatusBadRequest, "only database settings"},
 		"unknown field":                        {"apps-only", `{"postgresVersion":"17","bogus":1}`, http.StatusBadRequest, `bogus\" is not a provisioning setting`},
 		"a tier that is not the org's plan":    {"apps-only", `{"databaseType":"POSTGRESQL","postgresVersion":"17","tier":"STANDARD"}`, http.StatusBadRequest, "plan comes from its organization (FREE)"},
-		"documentDb where it is not installed": {"apps-only", `{"databaseType":"POSTGRESQL","postgresVersion":"17","documentDb":true}`, http.StatusConflict, "DocumentDB is not installed"},
+		"documentDb where it is not installed": {"apps-only", `{"databaseType":"POSTGRESQL","postgresVersion":"17","documentDb":true}`, http.StatusConflict, "DocumentDB is not available"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -139,7 +139,7 @@ func fullCluster() k8s.ClusterCapacity {
 	}
 }
 
-const capacityAnswer = `{"error":"not enough capacity right now — try again later or contact support","status":400}`
+const capacityAnswer = `{"error":"We can't create this right now. Please try again in a few minutes or contact support.","status":400}`
 
 // One full cluster gives one answer: adding a database says what creating a
 // project says (400, the short reason), sync or async, and a refused add
