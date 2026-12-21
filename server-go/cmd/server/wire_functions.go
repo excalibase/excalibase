@@ -159,6 +159,8 @@ func buildFunctionHandler(
 		fnHandler.UseTurnStore(edgefn.NewPostgresTurnStore(pg.DB()))
 		recordFunctionRuntimes(cfg, pg, fnStore)
 	}
+	// The same list the apps use: a customer's name may point at one of our servers.
+	fnHandler.SetRuntimeExtraDeny(cfg.AppEgressExtraDenyCIDRs)
 	if cfg.ProvisionerMode != singleHostMode {
 		fnHandler.SetK8sClient(k8sClient, cfg.DenoRuntimeImage, cfg.DenoRuntimeSecret)
 		fnHandler.SetRuntimeProvisioningURL(cfg.DenoProvisioningURL)

@@ -27,7 +27,7 @@ func denoCiliumSpec(t *testing.T, policy *unstructured.Unstructured) ciliumPolic
 
 func mustDenoCiliumPolicy(t *testing.T, allowedHosts []string, edge EdgePeer) ciliumPolicySpec {
 	t.Helper()
-	policy, err := buildDenoCiliumEgressPolicy(egressNS, allowedHosts, edge)
+	policy, err := buildDenoCiliumEgressPolicy(egressNS, allowedHosts, edge, nil)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}

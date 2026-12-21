@@ -95,6 +95,7 @@ type replayK8s struct {
 	k8s.KubeClient
 	ensured    int
 	hasRuntime bool
+	lastSpec   k8s.DenoRuntimeSpec
 }
 
 func (f *replayK8s) GetDeployment(context.Context, string, string) (bool, error) {
@@ -105,8 +106,9 @@ func (f *replayK8s) DenoRuntimeRollout(context.Context, string) (k8s.DenoRollout
 	return k8s.DenoRuntimeReady, nil
 }
 
-func (f *replayK8s) EnsureDenoRuntime(context.Context, string, k8s.DenoRuntimeSpec) error {
+func (f *replayK8s) EnsureDenoRuntime(_ context.Context, _ string, spec k8s.DenoRuntimeSpec) error {
 	f.ensured++
+	f.lastSpec = spec
 	return nil
 }
 

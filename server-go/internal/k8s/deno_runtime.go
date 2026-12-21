@@ -421,7 +421,7 @@ func (c *Client) applyDenoEgressPolicy(ctx context.Context, namespace string, sp
 	if spec.CiliumFQDN {
 		return c.applyDenoCiliumFence(ctx, namespace, spec)
 	}
-	policy := buildDenoEgressPolicy(namespace, spec.AllowedHosts, spec.Edge)
+	policy := buildDenoEgressPolicy(namespace, spec.AllowedHosts, spec.Edge, spec.ExtraDenyCIDRs)
 	policies := c.clientset.NetworkingV1().NetworkPolicies(namespace)
 	existing, err := policies.Get(ctx, policy.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -464,13 +464,13 @@ func (c *Client) applyDenoEgressPolicy(ctx context.Context, namespace string, sp
 // Egress-only: ingress is untouched so provisioning can still reach /deploy and
 // /invoke. Requires a NetworkPolicy-enforcing CNI (Calico/Cilium); with a CNI
 // that ignores policies the object is created but not enforced.
-func buildDenoEgressPolicy(namespace string, allowedHosts []string, edge EdgePeer) *networkingv1.NetworkPolicy {
+func buildDenoEgressPolicy(namespace string, allowedHosts []string, edge EdgePeer, extraDenyCIDRs []string) *networkingv1.NetworkPolicy {
 	rules := []networkingv1.NetworkPolicyEgressRule{
 		denoDNSRule(), denoOwnPostgresRule(), denoOwnMySQLRule(), denoProvisioningRule(),
 	}
 	rules = append(rules, edge.networkPolicyEgressRules()...)
 	if len(allowedHosts) > 0 {
-		rules = append(rules, denoInternetRule(edgefn.EgressHostPorts(allowedHosts)))
+		rules = append(rules, denoInternetRule(edgefn.EgressHostPorts(allowedHosts), extraDenyCIDRs))
 	}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
@@ -561,15 +561,16 @@ const (
 	rfc1918Range192  = "192.168.0.0/16" // NOSONAR: blocked egress range (RFC 1918 private)
 )
 
-// denoInternetRule opens public IPv4 space on the allowlisted TCP ports.
-func denoInternetRule(ports []int) networkingv1.NetworkPolicyEgressRule {
+// denoInternetRule opens public IPv4 space on the allowlisted TCP ports, except the private ranges
+// and the install's own off-cluster ranges (a name the customer owns may point at a node).
+func denoInternetRule(ports []int, extraDenyCIDRs []string) networkingv1.NetworkPolicyEgressRule {
 	policyPorts := make([]networkingv1.NetworkPolicyPort, 0, len(ports))
 	for _, n := range ports {
 		policyPorts = append(policyPorts, tcpPort(n))
 	}
 	return networkingv1.NetworkPolicyEgressRule{
 		To: []networkingv1.NetworkPolicyPeer{{
-			IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0", Except: privateRanges},
+			IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0", Except: append(append([]string{}, privateRanges...), extraDenyCIDRs...)},
 		}},
 		Ports: policyPorts,
 	}

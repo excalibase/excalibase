@@ -19,7 +19,7 @@ import (
 // NetworkPolicy one: both select the pod and their allows add up, so the
 // NetworkPolicy's open public range would undo the per-name allowlist.
 func (c *Client) applyDenoCiliumFence(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
-	policy, err := buildDenoCiliumEgressPolicy(namespace, spec.AllowedHosts, spec.Edge)
+	policy, err := buildDenoCiliumEgressPolicy(namespace, spec.AllowedHosts, spec.Edge, spec.ExtraDenyCIDRs)
 	if err != nil {
 		return err
 	}
@@ -38,15 +38,15 @@ func (c *Client) applyDenoCiliumFence(ctx context.Context, namespace string, spe
 // project's. DNS goes through Cilium's DNS proxy, and an allowlisted name
 // opens only the addresses that proxy has seen it resolve to, on its own port.
 // The platform's peers are the same as the NetworkPolicy fence's; the private
-// ranges are denied, so a name that resolves into them stays closed.
-func buildDenoCiliumEgressPolicy(namespace string, allowedHosts []string, edge EdgePeer) (*unstructured.Unstructured, error) {
+// ranges and the install's own (extraDenyCIDRs) are denied, so a name that resolves into them stays closed.
+func buildDenoCiliumEgressPolicy(namespace string, allowedHosts []string, edge EdgePeer, extraDenyCIDRs []string) (*unstructured.Unstructured, error) {
 	allow := []ciliumEgressRule{denoDNSProxyRule(), appOwnDatabaseRule(), appOwnMySQLRule(), denoCiliumProvisioningRule()}
 	allow = append(allow, edge.ciliumEgressRules()...)
 	allow = append(allow, allowlistRules(edgefn.EgressDestinations(allowedHosts))...)
 	spec := ciliumPolicySpec{
 		EndpointSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": denoRuntimeName}},
 		Egress:           allow,
-		EgressDeny:       []ciliumEgressRule{appDeniedRangesRule(nil)},
+		EgressDeny:       []ciliumEgressRule{appDeniedRangesRule(extraDenyCIDRs)},
 	}
 	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&spec)
 	if err != nil {
