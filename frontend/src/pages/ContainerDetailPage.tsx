@@ -24,7 +24,7 @@ import {
 import { DeployReportPanel } from '../components/containers/DeployReportPanel';
 import { DeployPolicyCard } from '../components/containers/DeployPolicyCard';
 import { DeployHistory } from '../components/containers/DeployHistory';
-import { AppDomains, HostCertificateBadge } from '../components/containers/AppDomains';
+import { AppAddressLink, AppDomains, HostCertificateBadge } from '../components/containers/AppDomains';
 import { useCustomDomainsEnabled } from '../hooks/useDeploymentMode';
 import { isTrustRequired } from '../api/trust';
 import { VerifyAccountCard } from '../components/trust/VerifyAccountCard';
@@ -229,14 +229,7 @@ function Detail({
       />
       {app.url && (
         <p className="mb-4 text-sm flex flex-wrap items-center gap-2">
-          <a
-            href={app.url}
-            target="_blank"
-            rel="noreferrer"
-            className="text-purple-400 hover:underline"
-          >
-            {app.url}
-          </a>
+          <AppAddressLink url={app.url} projectId={projectId} appId={appId} linkClassName="text-purple-400 hover:underline" />
           {customDomains && <HostCertificateBadge projectId={projectId} appId={appId} />}
         </p>
       )}

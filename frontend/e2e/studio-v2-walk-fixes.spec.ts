@@ -179,8 +179,9 @@ for (const [device, size] of [['desktop', { width: 1366, height: 850 }], ['phone
     test('U21 an address whose certificate is still being issued says so', async ({ page }) => {
       await page.route('**/api/projects/p1/apps/', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify([APP]) }));
       await page.goto('/project/p1?service=app%3Aapi&tab=settings');
-      const address = page.getByRole('link', { name: APP.url });
-      await expect(address).toBeVisible();
+      const address = page.getByTestId('address-issuing');
+      await expect(address).toContainText('Certificate being issued');
+      await expect(page.getByRole('link', { name: APP.url })).toHaveCount(0);
       await page.waitForTimeout(800);
       await address.evaluate((node) => node.scrollIntoView({ block: 'center' }));
       await shot(page, 'u21-address');

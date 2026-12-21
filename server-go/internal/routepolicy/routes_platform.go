@@ -64,6 +64,7 @@ var publicRows = []Row{
 	{Methods: post, Pattern: "/api/email/reset/send", Trust: trustNone, Auth: AuthPublic, Note: "a password reset is requested by someone who cannot log in"},
 	{Methods: post, Pattern: "/api/email/verify/resend", Trust: trustNone, Auth: AuthPublic, Note: "an unverified account cannot log in; rate-limited per IP and answers the same for every address"},
 	{Methods: post, Pattern: "/api/email/reset/confirm", Trust: trustNone, Auth: AuthPublic, Note: "the emailed token is the credential"},
+	{Methods: post, Pattern: "/api/email/reset/check", Trust: trustNone, Auth: AuthPublic, Note: "Studio asks whether an emailed link is still open; it reads only, answers the same shape for every token and is rate-limited per client"},
 
 	{Methods: get, Pattern: "/api/setup/status", Auth: AuthPublic, Discloses: NoSecret, Note: "the installer polls it before any credential exists; it answers only whether setup is complete"},
 }

@@ -107,7 +107,7 @@ func TestEmailTokens_VerifySendMountRequiresAuth(t *testing.T) {
 
 	// The three flows that exist for someone who cannot log in stay public:
 	// they answer on their own input, not with 401.
-	for _, path := range []string{"/api/email/verify/confirm", "/api/email/reset/send", "/api/email/reset/confirm"} {
+	for _, path := range []string{"/api/email/verify/confirm", "/api/email/reset/send", "/api/email/reset/confirm", "/api/email/reset/check"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
 		if w.Code == http.StatusUnauthorized {

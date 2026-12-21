@@ -1068,7 +1068,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		storageBudgetH:        handler.NewStorageBudgetHandler(a.budget),
 		appSecretHandler:      newAppSecretHandler(cfg, sqlStore, vc),
 		appDeploySvc:          appDeploySvc,
-		appDeployHandler:      newAppDeployHandler(appDeploySvc, cfg.DeployWait),
+		appDeployHandler:      newAppDeployHandler(appDeploySvc, cfg.DeployWait, appDomainSvc),
 		registryCredHandler:   newRegistryCredentialHandler(registryCreds),
 		appLogHandler: handler.NewAppLogHandler(service.NewAppLogService(
 			apphost.NewPostgresAppStore(sqlStore.DB()), store, appRuntime)),

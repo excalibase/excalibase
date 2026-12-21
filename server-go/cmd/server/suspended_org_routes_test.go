@@ -47,6 +47,7 @@ var notOrgScoped = map[string]string{
 	"DELETE /api/auth/users/{userId}":                  "platform admin only",
 	"POST /api/auth/users/{userId}/verify-email":       "platform admin only",
 	"POST /api/email/reset/confirm":                    "own account, no org",
+	"POST /api/email/reset/check":                      "own account, no org",
 	"POST /api/auth/password":                          "the caller's own password (EXC-988); no org, and a suspended account is refused on every request",
 	"POST /api/auth/email-change":                      "the caller's own change of address (EXC-988); no org, and a suspended account is refused on every request",
 	"DELETE /api/auth/email-change":                    "drops the caller's own change of address (EXC-988); no org",

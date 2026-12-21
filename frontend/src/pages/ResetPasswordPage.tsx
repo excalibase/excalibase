@@ -1,8 +1,24 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { AuthAlert, AuthButton, AuthHeading, AuthLink } from '../components/auth/v2/AuthParts';
 import { NewPasswordFields, newPasswordReady } from '../components/auth/NewPasswordFields';
+
+// Asks the server once whether the emailed link can still be used. Only an
+// answer of "not valid" counts: a check that could not run keeps the form, and
+// the confirm decides.
+function useResetLinkExpired(token: string): boolean {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!token) return;
+    let current = true;
+    api.post<{ valid?: boolean }>('/email/reset/check', { token })
+      .then(({ data }) => { if (current && data?.valid === false) setExpired(true); })
+      .catch(() => { /* keep the form */ });
+    return () => { current = false; };
+  }, [token]);
+  return expired;
+}
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
@@ -13,6 +29,8 @@ export function ResetPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [revokedTokens, setRevokedTokens] = useState<number | null>(null);
   const [username, setUsername] = useState('');
+  const expired = useResetLinkExpired(token);
+  const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,6 +63,14 @@ export function ResetPasswordPage() {
           </p>
         )}
         <AuthLink to="/login">Sign in</AuthLink>
+      </div>
+    );
+  }
+  if (expired) {
+    return (
+      <div data-testid="reset-link-expired" className="flex flex-col gap-4">
+        <AuthHeading title="This link has expired or was already used" subtitle="Ask for a new link and use it within the hour." />
+        <AuthButton type="button" label="Ask for a new link" onClick={() => navigate('/forgot-password')} />
       </div>
     );
   }

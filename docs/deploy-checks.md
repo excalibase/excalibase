@@ -29,6 +29,10 @@ The three settings are frozen into each deploy, so redeploying an earlier deploy
 
 Putting the previous deploy back runs at the size the app has now (after a resize), within the plan's limit. It is a start like any other: if the organisation was suspended or the app was replaced meanwhile, nothing is started and the report says so.
 
+## Is the address ready?
+
+A waited deploy (`?wait=true`) answers when the rollout is ready, which can be before the app's address has its certificate. When the platform issues certificates for app addresses, the answer for a deploy that went live (and `GET .../deploys/{deploy}` for it) also carries `certificate` (`status`: `issuing`, `active`, `issue_failed` or `none`, as `GET .../certificate` says it) and `addressReady`, true only when the status is `active`. It is read from the cert-manager Certificate's Ready condition; nothing dials the address. If the certificate cannot be read, or the platform issues none, both fields are left out: that is unknown, not "not ready". Studio shows "Certificate being issued" in place of the address link while the status is `issuing`.
+
 ## The gap of an app with a disk
 
 A disk admits one writer, so the old copy stops before the new one starts. For an app with a disk that was serving, `spec.report.switch.gapMillis` is how long no copy was serving during the deploy (sampled every 200 ms from just before the apply, so a single host's stop of the old copy inside the apply is counted; it starts at the first sample that finds no copy ready, so an image pull while the old copy serves is not in it, and it is under-counted by at most one sample). "Ready" is when traffic can reach the app: a ready pod on Kubernetes, the container the edge routes to on a single host. MCP's deploy status shows it as `switch`. Studio shows it under the deploy. Apps without a disk, first deploys, deploys that failed or were rolled back, and deploys resumed after a platform restart have no switch report.

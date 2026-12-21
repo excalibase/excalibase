@@ -27,7 +27,7 @@ import (
 // EmailTokensHandler covers the three flows that need a click-link token:
 //
 //   - email verification (POST /verify/send → POST /verify/confirm)
-//   - password reset      (POST /reset/send  → POST /reset/confirm)
+//   - password reset      (POST /reset/send  → POST /reset/check → POST /reset/confirm)
 //   - org invite          (POST /api/orgs/{id}/invite → POST /api/orgs/invite/accept)
 //
 // All tokens are 32 random bytes, stored hashed (SHA-256) in platform-db
@@ -163,6 +163,7 @@ func (h *EmailTokensHandler) Routes(r chi.Router, sendLimits ...func(http.Handle
 	r.With(publicLimit).Post("/verify/resend", h.ResendVerify)
 	r.With(publicLimit).Post("/reset/send", h.SendReset)
 	r.With(confirmLimit).Post("/reset/confirm", h.ConfirmReset)
+	r.With(confirmLimit).Post("/reset/check", h.CheckReset)
 }
 
 // --- email verification ---
@@ -244,7 +245,7 @@ func (h *EmailTokensHandler) ConfirmVerify(w http.ResponseWriter, r *http.Reques
 		Token string `json:"token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Token == "" {
-		httpError(w, "token required", http.StatusBadRequest)
+		httpError(w, errTokenRequired, http.StatusBadRequest)
 		return
 	}
 	userID, err := h.verifier.Confirm(r.Context(), body.Token)
