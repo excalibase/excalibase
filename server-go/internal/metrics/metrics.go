@@ -6,9 +6,9 @@ package metrics
 
 import (
 	"math"
-	"sync/atomic"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"

@@ -41,7 +41,9 @@ func (panicLeader) IsLeader(context.Context) (bool, error) { panic("lock session
 
 type panicList struct{ storage.InstanceStore }
 
-func (panicList) FindAll() ([]*domain.DatabaseInstance, error) { panic("row with a null the scan cannot take") }
+func (panicList) FindAll() ([]*domain.DatabaseInstance, error) {
+	panic("row with a null the scan cannot take")
+}
 
 type panicNotifier struct{}
 
@@ -84,7 +86,8 @@ func TestExpiryMonitor_AHungReadEndsWithinItsLimit(t *testing.T) {
 	}
 	kube := &hangingKube{KubeClient: lab.mock}
 	monitor.kube = kube
-	monitor.readLimit, monitor.sampleBudget = 20*time.Millisecond, 50*time.Millisecond
+	// The budget outlasts the test: only the per-read limit can end each hung read.
+	monitor.readLimit, monitor.sampleBudget = 20*time.Millisecond, time.Minute
 	done := make(chan struct{})
 	go func() { monitor.Sample(context.Background()); close(done) }()
 	select {
@@ -92,7 +95,7 @@ func TestExpiryMonitor_AHungReadEndsWithinItsLimit(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the sample is still waiting on a read that never answers")
 	}
-	if kube.reads.Load() == 0 || kube.reads.Load() > 3 {
+	if kube.reads.Load() != 3 {
 		t.Fatalf("%d reads", kube.reads.Load())
 	}
 }
