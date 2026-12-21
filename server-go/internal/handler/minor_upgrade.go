@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -36,6 +39,9 @@ func (h *ProvisioningHandler) UpgradeMinorVersion(w http.ResponseWriter, r *http
 	inst, err := h.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		httpError(w, "project not found", http.StatusNotFound)
+		return
+	}
+	if !readOptionalJSONObject(w, r) {
 		return
 	}
 
@@ -125,3 +131,30 @@ func minorUpgradable(inst *domain.DatabaseInstance) bool {
 	}
 	return false
 }
+
+// maxUpgradeBody is far more than an empty or `{}` body needs.
+const maxUpgradeBody = 4 * 1024
+
+// readOptionalJSONObject accepts no body or one JSON object, which the upgrade
+// ignores (the major is never taken from the request). Anything else is
+// answered 400 here, so a mistyped call is not read as "upgrade with nothing
+// asked" (EXC-1055). It reports whether the request may go on.
+func readOptionalJSONObject(w http.ResponseWriter, r *http.Request) bool {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpgradeBody))
+	if err != nil {
+		httpError(w, errUpgradeBody, http.StatusBadRequest)
+		return false
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return true
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
+		httpError(w, errUpgradeBody, http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+const errUpgradeBody = "the request body must be empty or a JSON object"

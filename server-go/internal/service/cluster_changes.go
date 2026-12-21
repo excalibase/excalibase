@@ -181,11 +181,6 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	grown := k8s.WithStorageSize(cluster, size)
 	return s.reserveClusterChange(ctx, cluster, grown, "growing the database's disk to "+size, func() error {
 		return s.growDisk(ctx, inst, size, func() error {
-			// The claims first: CloudNativePG leaves them alone while the disk is
-			// full, so a full, crash-looping database only comes back this way.
-			if err := s.k8sClient.GrowClusterVolumes(ctx, inst.Namespace, cluster.GetName(), size); err != nil {
-				return fmt.Errorf("grow the database's volumes: %w", err)
-			}
 			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown)
 		})
 	})

@@ -365,3 +365,15 @@ func TestPlatformEgressHosts(t *testing.T) {
 		}
 	}
 }
+
+// The refusal of an internal cluster name says so, in words a customer can act on (EXC-1055).
+func TestEgress_PutInternalClusterNameAnswersWhatItIs(t *testing.T) {
+	f := setupEgressHandler(t)
+	for _, host := range []string{"provisioning.excalibase-platform.svc", "kubernetes.default.svc"} {
+		w := doJSON(f.router, "PUT", testEgressPath, map[string][]string{"allowedHosts": {host}})
+		body := w.Body.String()
+		if w.Code != http.StatusBadRequest || !strings.Contains(body, "internal cluster name") || strings.Contains(body, "the database host") {
+			t.Errorf("%s: %d %s", host, w.Code, body)
+		}
+	}
+}

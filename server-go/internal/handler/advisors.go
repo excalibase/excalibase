@@ -37,7 +37,7 @@ func (h *AdvisorsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		writeJSON(w, report)
 	case errors.Is(err, projectdb.ErrNotServable):
-		httpError(w, "project is not running", http.StatusConflict)
+		httpError(w, errProjectNotRunning, http.StatusConflict)
 	case errors.Is(err, domain.ErrNoDatabase):
 		httpError(w, domain.ErrNoDatabase.Error(), http.StatusConflict)
 	default:

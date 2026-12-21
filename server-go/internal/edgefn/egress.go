@@ -135,6 +135,10 @@ func validateEgressHostname(entry, host string) error {
 	if _, isLiteral := parseEgressLiteral(host); isLiteral {
 		return fmt.Errorf("%w: %q", ErrInvalidEgressHost, entry)
 	}
+	// Named for what it is and not repeated: the entry is an internal name.
+	if publicaddr.IsInternalName(host) {
+		return fmt.Errorf("%w: an internal cluster name is not a public hostname", ErrInvalidEgressHost)
+	}
 	if err := publicaddr.ValidateHostSyntax(host); err != nil {
 		return fmt.Errorf("%w: %q is not a public hostname", ErrInvalidEgressHost, entry)
 	}

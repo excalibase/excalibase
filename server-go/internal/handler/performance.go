@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/go-chi/chi/v5"
 )
@@ -59,11 +60,18 @@ func (h *PerformanceHandler) GetWaitEvents(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, events)
 }
 
-// performanceError answers an install with no way into the database as not implemented, anything else as a server error.
+// performanceError answers a project whose database is not running as 409, an install with no way into the database as not implemented, anything else as a server error.
 func performanceError(w http.ResponseWriter, err error) {
+	if errors.Is(err, projectdb.ErrNotServable) {
+		httpError(w, errProjectNotRunning, http.StatusConflict)
+		return
+	}
 	if errors.Is(err, service.ErrPerformanceUnavailable) {
 		httpError(w, safeError(err), http.StatusNotImplemented)
 		return
 	}
 	httpError(w, safeError(err), http.StatusInternalServerError)
 }
+
+// errProjectNotRunning is what a database route answers while the project's database is not running.
+const errProjectNotRunning = "project is not running"

@@ -538,7 +538,7 @@ func (h *SchemaHandler) handleDBError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrPostgresOnly):
 		httpError(w, domain.ErrPostgresOnly.Error(), http.StatusConflict)
 	case errors.Is(err, projectdb.ErrNotServable):
-		httpError(w, "project is not running", http.StatusConflict)
+		httpError(w, errProjectNotRunning, http.StatusConflict)
 	case errors.Is(err, domain.ErrNoDatabase):
 		httpError(w, domain.ErrNoDatabase.Error(), http.StatusConflict)
 	case strings.Contains(msg, "unknown project"):
