@@ -448,20 +448,7 @@ func notServableErr(status string) error {
 // caller gets here the project has already been resolved for the handler's
 // own purposes.
 func (h *FunctionHandler) instanceFor(projectID string) (*domain.DatabaseInstance, error) {
-	if h.instanceStore == nil {
-		return nil, fmt.Errorf("no instance store configured")
-	}
-	inst, err := h.instanceStore.FindByProjectID(projectID)
-	if err != nil {
-		return nil, fmt.Errorf("read project: %w", err)
-	}
-	if inst == nil {
-		return nil, fmt.Errorf("unknown project %s", projectID)
-	}
-	if domain.IsNotServable(inst.Status) {
-		return nil, fmt.Errorf("%w: %s", notServableErr(inst.Status), projectID)
-	}
-	return inst, nil
+	return servableInstance(h.instanceStore, projectID)
 }
 
 // namespaceFor returns the K8s namespace recorded on the project's instance
@@ -1520,6 +1507,9 @@ func (h *FunctionHandler) ReceiveExportMetadata(w http.ResponseWriter, r *http.R
 	// Authenticate against the project the runtime claims to be — its token must
 	// match that project's derived secret (SEC-C5).
 	if !h.authorizeRuntimeToken(w, r, body.ProjectID) {
+		return
+	}
+	if !requireProjectRunning(w, r.Context(), h.orgGuard, h.instanceStore, body.ProjectID, "export metadata callback") {
 		return
 	}
 	if len(body.Exports) == 0 {
