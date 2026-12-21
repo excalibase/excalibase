@@ -311,7 +311,7 @@ func runServer(cfg config.AppConfig) {
 
 	suspensionCatchUp := newSuspensionCatchUp(deps.suspensions)
 	var standingAnnouncer service.StandingAnnouncer
-	policyPub, err := service.NewPolicyChangePublisher(cfg.NatsURL, suspensionCatchUp.options(provisioningNatsOptions(cfg))...)
+	policyPub, err := newPolicyPublisher(cfg, suspensionCatchUp.options(provisioningNatsOptions(cfg))...)
 	if err != nil {
 		log.Printf("WARN: policy change publisher: %v", err)
 	} else {

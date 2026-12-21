@@ -370,6 +370,9 @@ services:
       # and only on a project set up for it.
       DOCUMENTDB_WATCHER_IMAGE: *document_watcher_image
       WATCHER_NATS_URL: nats://nats:4222
+      # Where schema, permission, suspension and signing-key changes are announced to graphql and auth
+      # (EXC-1100): without it they are dropped, and both serve from their caches until those expire.
+      NATS_URL: nats://nats:4222
       DOCKER_CDC_NETWORK: excalibase-cdc
       PROVISIONER_MODE: docker
       DEPLOYMENT_MODE: selfhosted
