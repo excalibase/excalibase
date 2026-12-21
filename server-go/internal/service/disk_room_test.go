@@ -20,30 +20,29 @@ func TestNoDiskBecause_PerServerMath(t *testing.T) {
 	staging := map[string]int64{"stg1": 358 * gibibyte / 10, "stg2": 49 * gibibyte, "stg3": 40 * gibibyte}
 	ask := diskAsk{Want: 50 * gibibyte, Have: 50 * gibibyte}
 	cases := map[string]struct {
-		node     string
-		host     bool
-		headroom int
-		refused  bool
+		node    string
+		host    bool
+		refused bool
 	}{
-		"a server that must take a copy and is short":          {"stg3", false, 0, true},
-		"every server short, the one with most room too":       {"stg2", false, 0, true},
-		"a server already holding a copy needs no new room":    {"stg1", true, 0, false},
-		"a server with no report has no room":                  {"stg9", false, 0, true},
-		"room exactly the disk fits with no headroom":          {"x", false, 0, false},
-		"the same room is short once headroom is held back":    {"x", false, 15, true},
-		"headroom above 100 is ignored like the CPU rule does": {"x", false, 150, false},
+		"a server that must take a copy and is short":       {"stg3", false, true},
+		"every server short, the one with most room too":    {"stg2", false, true},
+		"a server already holding a copy needs no new room": {"stg1", true, false},
+		"a server with no report has no room":               {"stg9", false, true},
+		// Nothing is held back per server: the platform storage budget keeps the reserve,
+		// and the scheduler places a volume on the raw room (lead, 12-21).
+		"room exactly the disk fits": {"x", false, false},
 	}
 	for name, c := range cases {
 		room := staging
 		if c.node == "x" {
 			room = map[string]int64{"x": 50 * gibibyte}
 		}
-		got := noDiskBecause(room, c.node, c.host, ask, c.headroom)
+		got := noDiskBecause(room, c.node, c.host, ask)
 		if (got != "") != c.refused {
 			t.Errorf("%s: %q, refused=%v want %v", name, got, got != "", c.refused)
 		}
 	}
-	if why := noDiskBecause(staging, "stg3", false, ask, 0); !strings.Contains(why, "50Gi") {
+	if why := noDiskBecause(staging, "stg3", false, ask); !strings.Contains(why, "50Gi") {
 		t.Errorf("the reason %q does not say the disk a copy needs", why)
 	}
 }
@@ -51,10 +50,10 @@ func TestNoDiskBecause_PerServerMath(t *testing.T) {
 func TestNoDiskBecause_AHostNeedsOnlyTheGrowth(t *testing.T) {
 	room := map[string]int64{"a": 8 * gibibyte}
 	grow := diskAsk{Want: 20 * gibibyte, Have: 10 * gibibyte}
-	if why := noDiskBecause(room, "a", true, grow, 0); !strings.Contains(why, "needs 10Gi") {
+	if why := noDiskBecause(room, "a", true, grow); !strings.Contains(why, "needs 10Gi") {
 		t.Errorf("growing 10Gi with 8Gi free: %q, want a refusal for the 10Gi of growth, not the 20Gi volume", why)
 	}
-	if why := noDiskBecause(room, "a", true, diskAsk{Want: 16 * gibibyte, Have: 10 * gibibyte}, 0); why != "" {
+	if why := noDiskBecause(room, "a", true, diskAsk{Want: 16 * gibibyte, Have: 10 * gibibyte}); why != "" {
 		t.Errorf("growing 6Gi with 8Gi free: %q, want none", why)
 	}
 }

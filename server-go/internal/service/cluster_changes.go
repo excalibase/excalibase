@@ -485,7 +485,7 @@ func (s *ProvisioningService) nodeRefusal(node k8s.NodeCapacity, host bool, need
 	if why = noRoomBecause(node, host, needCPU, needMemory, s.capacityHeadroomPercent); why != "" || room == nil {
 		return why, false
 	}
-	why = noDiskBecause(room, node.Name, host, ask, s.capacityHeadroomPercent)
+	why = noDiskBecause(room, node.Name, host, ask)
 	return why, why != "" && host
 }
 

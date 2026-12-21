@@ -67,9 +67,10 @@ func (s *ProvisioningService) volumeRoom(ctx context.Context, class string) (map
 }
 
 // noDiskBecause says why a server cannot take the disk, or "" when it can. A server already
-// holding a copy needs room for the growth only; any other for the whole volume. headroomPercent
-// is held back from what the server reports, as it is from a server's CPU and memory.
-func noDiskBecause(room map[string]int64, node string, host bool, ask diskAsk, headroomPercent int) string {
+// holding a copy needs room for the growth only; any other for the whole volume. Nothing is held
+// back here: the platform storage budget keeps the reserve, and the scheduler places a volume on
+// the room the server reports, so this check answers only whether the volume would be placed.
+func noDiskBecause(room map[string]int64, node string, host bool, ask diskAsk) string {
 	need := ask.Want
 	if host {
 		need = max(0, ask.Want-ask.Have)
@@ -77,11 +78,7 @@ func noDiskBecause(room map[string]int64, node string, host bool, ask diskAsk, h
 	if need == 0 {
 		return ""
 	}
-	usable := room[node]
-	if headroomPercent > 0 && headroomPercent < 100 {
-		usable = usable * int64(100-headroomPercent) / 100
-	}
-	if usable >= need {
+	if room[node] >= need {
 		return ""
 	}
 	return fmt.Sprintf("not enough disk room (needs %s)", gibibytes(need))
@@ -120,7 +117,7 @@ func (s *ProvisioningService) RequireDiskSpread(ctx context.Context, class strin
 	ask := diskAsk{Class: class, Want: size.Value()}
 	roomy := 0
 	for _, node := range capacity.Nodes {
-		if !node.Tainted && noDiskBecause(room, node.Name, false, ask, s.capacityHeadroomPercent) == "" {
+		if !node.Tainted && noDiskBecause(room, node.Name, false, ask) == "" {
 			roomy++
 		}
 	}
@@ -148,7 +145,7 @@ func (s *ProvisioningService) requireDiskGrowth(ctx context.Context, namespace, 
 	ask := diskAsk{Class: class, Want: requested.Value(), Have: current.Value()}
 	var short []string
 	for node := range hosts {
-		if why := noDiskBecause(room, node, true, ask, s.capacityHeadroomPercent); why != "" {
+		if why := noDiskBecause(room, node, true, ask); why != "" {
 			short = append(short, node+": "+why)
 		}
 	}
