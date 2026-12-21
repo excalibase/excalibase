@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useCustomDomainsEnabled } from '../../hooks/useDeploymentMode';
 import { BareDomainWarning, SubdomainOnlyNotice } from '../domains/DomainHints';
 import { Globe } from 'lucide-react';
 import { apiErrorMessage } from '../../api/apps';
@@ -50,10 +51,49 @@ export function HostCertificateBadge({
       {data.failureReason && <span className="text-xs text-red-400">{data.failureReason}</span>}
       {data.status === 'issuing' && (
         <span data-testid="host-certificate-wait" className="basis-full text-xs text-text-secondary">
-          This address is not ready for HTTPS yet: until its certificate is issued, a browser may warn that it is not secure.
+          This address is not ready for HTTPS yet: its certificate is being issued, and this page updates when it is.
         </span>
       )}
     </>
+  );
+}
+
+// The app's address. While its certificate is being issued a browser would show a
+// certificate error, so the address is plain text with the reason until it is ready.
+// Without custom domains there is no certificate to ask about and it is a link.
+export function AppAddressLink({
+  url,
+  projectId,
+  appId,
+  linkClassName,
+}: {
+  readonly url: string;
+  readonly projectId: string;
+  readonly appId: string;
+  readonly linkClassName?: string;
+}) {
+  const customDomains = useCustomDomainsEnabled();
+  return customDomains
+    ? <CertifiedAddress url={url} projectId={projectId} appId={appId} linkClassName={linkClassName} />
+    : <AddressLink url={url} className={linkClassName} />;
+}
+
+function AddressLink({ url, className }: { readonly url: string; readonly className?: string }) {
+  return <a href={url} target="_blank" rel="noreferrer" className={className}>{url}</a>;
+}
+
+function CertifiedAddress({ url, projectId, appId, linkClassName }: {
+  readonly url: string;
+  readonly projectId: string;
+  readonly appId: string;
+  readonly linkClassName?: string;
+}) {
+  const { data } = useAppHostCertificate(projectId, appId);
+  if (data?.status !== 'issuing') return <AddressLink url={url} className={linkClassName} />;
+  return (
+    <span data-testid="address-issuing" className="text-text-secondary">
+      Certificate being issued: <code>{url}</code> opens once it is ready.
+    </span>
   );
 }
 

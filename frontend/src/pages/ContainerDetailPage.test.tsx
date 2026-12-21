@@ -441,13 +441,33 @@ describe('ContainerDetailPage', () => {
     const url = 'https://web-1.apps.example.com';
     renderPage({ deploys: [], app: { url }, certificate: { status: 'issuing' } });
     expect(await screen.findByTestId('host-certificate')).toHaveTextContent('Issuing certificate');
-    expect(screen.getByRole('link', { name: url })).toHaveAttribute('href', url);
+  });
+
+  test('until its certificate is issued the address is not a link (it would show a certificate error)', async () => {
+    const url = 'https://web-1.apps.example.com';
+    renderPage({ deploys: [], app: { url }, certificate: { status: 'issuing' } });
+    expect(await screen.findByTestId('address-issuing')).toHaveTextContent('Certificate being issued');
+    expect(screen.queryByRole('link', { name: url })).not.toBeInTheDocument();
+  });
+
+  test('once the certificate is issued the address is a link', async () => {
+    const url = 'https://web-1.apps.example.com';
+    renderPage({ deploys: [], app: { url }, certificate: { status: 'active' } });
+    expect(await screen.findByRole('link', { name: url })).toHaveAttribute('href', url);
+    expect(screen.queryByTestId('address-issuing')).not.toBeInTheDocument();
+  });
+
+  test('a failed certificate keeps the link and says why', async () => {
+    const url = 'https://web-1.apps.example.com';
+    renderPage({ deploys: [], app: { url }, certificate: { status: 'issue_failed', failureReason: 'x' } });
+    expect(await screen.findByRole('link', { name: url })).toBeInTheDocument();
+    expect(screen.queryByTestId('address-issuing')).not.toBeInTheDocument();
   });
 
   test('while the certificate is being issued it says what a browser does meanwhile (EXC-1035 U21)', async () => {
     renderPage({ deploys: [], app: { url: 'https://web-1.apps.example.com' }, certificate: { status: 'issuing' } });
     expect(await screen.findByTestId('host-certificate-wait')).toHaveTextContent(
-      'This address is not ready for HTTPS yet: until its certificate is issued, a browser may warn that it is not secure.',
+      'This address is not ready for HTTPS yet: its certificate is being issued, and this page updates when it is.',
     );
   });
 

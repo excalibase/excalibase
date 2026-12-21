@@ -70,10 +70,20 @@ func newAppSecretHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, v
 	return h
 }
 
-func newAppDeployHandler(deploys handler.AppDeployer, deployWait time.Duration) *handler.AppDeployHandler {
+func newAppDeployHandler(deploys handler.AppDeployer, deployWait time.Duration, domains *service.AppDomainService) *handler.AppDeployHandler {
 	h := handler.NewAppDeployHandler(deploys)
 	h.SetDeployWait(deployWait)
+	h.SetAddressState(addressStateOf(domains))
 	return h
+}
+
+// addressStateOf is the certificate read a deploy answer uses; nil while
+// custom domains (and so the ACME issuer) are off.
+func addressStateOf(domains *service.AppDomainService) handler.AppAddressState {
+	if domains == nil {
+		return nil
+	}
+	return domains
 }
 
 // releaseDeployClaims is what a stopping replica does with the deploys it watches.

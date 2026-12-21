@@ -271,6 +271,8 @@ describe('the public address in Settings (EXC-1035 U21)', () => {
     serve('issuing');
     renderApp('settings');
     expect(await screen.findByTestId('host-certificate-wait')).toHaveTextContent('not ready for HTTPS yet');
+    expect(screen.getByTestId('address-issuing')).toHaveTextContent('Certificate being issued');
+    expect(screen.queryByRole('link', { name: /apps\.example\.com/ })).not.toBeInTheDocument();
   });
 
   test('says nothing of the kind once the certificate is there', async () => {
@@ -278,6 +280,7 @@ describe('the public address in Settings (EXC-1035 U21)', () => {
     renderApp('settings');
     expect(await screen.findByTestId('host-certificate')).toHaveTextContent('HTTPS');
     expect(screen.queryByTestId('host-certificate-wait')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('address-issuing')).not.toBeInTheDocument();
   });
 });
 

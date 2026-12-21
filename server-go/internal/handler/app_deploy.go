@@ -41,6 +41,8 @@ type AppDeployHandler struct {
 	// waitLongest bounds ?wait=true; waitPoll is how often the wait reads the deploy.
 	waitLongest time.Duration
 	waitPoll    time.Duration
+	// address reads the app's address certificate; nil without an issuer.
+	address AppAddressState
 }
 
 func NewAppDeployHandler(deploys AppDeployer) *AppDeployHandler {
@@ -62,6 +64,10 @@ const maxDeployBodyBytes = 4096
 type deployView struct {
 	*apphost.Deploy
 	URL string `json:"url,omitempty"`
+	// Certificate and AddressReady say whether the address answers over HTTPS
+	// yet; they are set only on a live deploy, when an ACME issuer is wired.
+	Certificate  *service.HostCertificateView `json:"certificate,omitempty"`
+	AddressReady *bool                        `json:"addressReady,omitempty"`
 }
 
 func newDeployView(deploy *apphost.Deploy) deployView {
@@ -166,7 +172,7 @@ func (h *AppDeployHandler) GetDeploy(w http.ResponseWriter, r *http.Request) {
 	if !callerMayReadAppValues(r) {
 		deploy = deploy.WithoutLogs()
 	}
-	writeJSON(w, newDeployView(deploy))
+	writeJSON(w, h.withAddress(r.Context(), newDeployView(deploy)))
 }
 
 func deployIDFromPath(w http.ResponseWriter, r *http.Request) (string, bool) {

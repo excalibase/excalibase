@@ -628,3 +628,55 @@ func TestEmailTokens_ResetRefusedForLoadKeepsTheLink(t *testing.T) {
 		t.Fatalf("retry after the load: got %d %s, want 200", w.Code, w.Body.String())
 	}
 }
+
+// Asking about a link does not use it up; once the reset is done, or for a
+// token nobody sent, the answer is the same "not valid".
+func TestEmailTokens_ResetCheckReadsWithoutSpendingTheLink(t *testing.T) {
+	store := pgtest.New(t)
+	sender := &capturingSender{}
+	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
+	h.runInBackground = func(f func()) { f() }
+	h.SetSessionStore(store)
+	user := &domain.User{ID: "user-check", Username: testutil.FixturePassword("chk"), Email: "chk@example.com",
+		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"chk@example.com"}`)))
+	token := tokenFromURL(sender.message().HTMLBody)
+
+	check := func(tok string) string {
+		w := httptest.NewRecorder()
+		h.CheckReset(w, httptest.NewRequest("POST", "/reset/check", strings.NewReader(`{"token":"`+tok+`"}`)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("check: %d %s", w.Code, w.Body.String())
+		}
+		return strings.TrimSpace(w.Body.String())
+	}
+	if got := check(token); got != `{"valid":true}` {
+		t.Fatalf("fresh link: %s", got)
+	}
+	if got := check(token); got != `{"valid":true}` {
+		t.Fatalf("a second check must still find the link open: %s", got)
+	}
+	if got := check("made-up-token"); got != `{"valid":false}` {
+		t.Fatalf("made-up token: %s", got)
+	}
+	w := httptest.NewRecorder()
+	h.ConfirmReset(w, httptest.NewRequest("POST", "/reset/confirm",
+		strings.NewReader(`{"token":"`+token+`","newPassword":"Brand-new-pass9"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("the link was used up by the checks: %d %s", w.Code, w.Body.String())
+	}
+	if got := check(token); got != `{"valid":false}` {
+		t.Fatalf("used link: %s", got)
+	}
+	// An expired link.
+	if _, err := store.DB().Exec(`UPDATE password_resets SET consumed_at = NULL, expires_at = $1`,
+		time.Now().Add(-time.Minute).Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(token); got != `{"valid":false}` {
+		t.Fatalf("expired link: %s", got)
+	}
+}

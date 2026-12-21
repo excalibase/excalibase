@@ -134,6 +134,9 @@ type waitedDeployView struct {
 // answerWaited writes the deploy the wait ended on.
 func (h *AppDeployHandler) answerWaited(w http.ResponseWriter, r *http.Request, deploy *apphost.Deploy, err error) {
 	view := newDeployView(deploy)
+	if err == nil {
+		view = h.withAddress(r.Context(), view)
+	}
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return

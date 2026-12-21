@@ -156,7 +156,7 @@ describe('Studio email verification', () => {
 
     expect(screen.getByText("Passwords don't match")).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /set password/i })).toBeDisabled();
-    expect(api.post).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalledWith('/email/reset/confirm', expect.anything());
   });
 
   test('a reset password that breaks the rules cannot be submitted', async () => {
@@ -178,8 +178,9 @@ describe('Studio email verification', () => {
     await u.type(screen.getByLabelText('Confirm new password'), PASSWORD);
     await u.click(screen.getByRole('button', { name: /set password/i }));
 
-    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/email/reset/confirm', { token: 'rst', newPassword: PASSWORD }]);
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.post).mock.calls[0]).toEqual(['/email/reset/check', { token: 'rst' }]);
+    expect(vi.mocked(api.post).mock.calls[1]).toEqual(['/email/reset/confirm', { token: 'rst', newPassword: PASSWORD }]);
   });
 
   test('after a reset the user is told their access tokens were revoked', async () => {
