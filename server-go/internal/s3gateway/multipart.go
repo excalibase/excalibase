@@ -46,6 +46,10 @@ func (s *Server) createMultipart(w http.ResponseWriter, r *http.Request, c calle
 		writeError(w, r, err)
 		return
 	}
+	if hasUserMetadata(r.Header) {
+		writeError(w, r, notImplemented("metadata on multipart uploads is not supported yet"))
+		return
+	}
 	reply, err := s.cfg.Control.CreateMultipart(r.Context(), wire.MultipartCreateRequest{
 		AccessKeyID: c.keyID, Grant: c.grant, Bucket: request.Bucket, Key: request.Key, ContentType: r.Header.Get(headerContentType),
 	})

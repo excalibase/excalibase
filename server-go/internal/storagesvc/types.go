@@ -55,6 +55,9 @@ type Object struct {
 	OwnerID   string    `json:"ownerId,omitempty"` // user id, for audit; not enforced by RLS yet
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	// UserMetadata is what an S3 client attached as x-amz-meta-* headers, names in lowercase without the prefix.
+	// Only the S3 gateway reads and writes it, so it is not part of the Studio JSON.
+	UserMetadata map[string]string `json:"-"`
 }
 
 // CreateBucketRequest is the input shape for POST /buckets. Validation
@@ -138,4 +141,6 @@ type ConfirmUploadRequest struct {
 	// joined marks the join of a multipart upload, which a store may date
 	// from the start of the upload: its age is no evidence it is abandoned.
 	joined bool
+	// userMetadata is the S3 client's x-amz-meta-* headers, set only by the S3 gateway's own put.
+	userMetadata map[string]string
 }

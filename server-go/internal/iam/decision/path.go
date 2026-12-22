@@ -29,10 +29,29 @@ func CheckPath(path, rawPath string, row *routepolicy.Row) PathVerdict {
 	if rawPath == "" {
 		return PathClean
 	}
-	if row != nil && escapesOnlyInTail(row.Pattern, rawPath) {
+	if row != nil && (escapesOnlyInTail(row.Pattern, rawPath) || escapesOnlyRegistryColon(row.Pattern, rawPath)) {
 		return PathClean
 	}
 	return PathEncoded
+}
+
+// registrySegment is the last segment of the registry credential routes: a host, with ":port" when it has one.
+const registrySegment = "/{registry}"
+
+// escapesOnlyRegistryColon is whether the route ends in a registry host and the only escape in the raw path is
+// a colon in that last segment, which is what a client makes of "host:port" when it escapes the segment. The ids
+// before it stay plain.
+func escapesOnlyRegistryColon(pattern, rawPath string) bool {
+	if !strings.HasSuffix(pattern, registrySegment) {
+		return false
+	}
+	cut := strings.LastIndex(rawPath, "/")
+	if cut < 0 || strings.Contains(rawPath[:cut], "%") {
+		return false
+	}
+	last := rawPath[cut+1:]
+	plain := strings.NewReplacer("%3A", ":", "%3a", ":").Replace(last)
+	return !strings.Contains(plain, "%")
 }
 
 func hasDotSegment(path string) bool {

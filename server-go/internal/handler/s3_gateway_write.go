@@ -23,7 +23,7 @@ const (
 
 type gatewayWriter interface {
 	S3BeginPut(ctx context.Context, projectID, bucket, tier string, req storagesvc.S3PutRequest) (*storagesvc.S3PutTicket, error)
-	S3ConfirmPut(ctx context.Context, projectID, bucket, tier, ownerID, key, uploadID string) (*storagesvc.S3Object, error)
+	S3ConfirmPut(ctx context.Context, projectID, bucket, tier, ownerID string, done storagesvc.S3PutDone) (*storagesvc.S3Object, error)
 	S3DiscardPut(ctx context.Context, projectID, bucket, uploadID string) error
 	S3Delete(ctx context.Context, projectID, bucket, key string) error
 }
@@ -65,6 +65,10 @@ func (h *S3GatewayHandler) putBegin(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, err)
 		return
 	}
+	if err := wire.CheckUserMetadata(request.Metadata); err != nil {
+		writeGatewayError(w, err)
+		return
+	}
 	tier, err := h.tier(key.ProjectID)
 	if err != nil {
 		writeGatewayError(w, err)
@@ -101,6 +105,10 @@ func (h *S3GatewayHandler) putDone(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, err)
 		return
 	}
+	if err := wire.CheckUserMetadata(request.Metadata); err != nil {
+		writeGatewayError(w, err)
+		return
+	}
 	ctx, cancel := detached(r)
 	defer cancel()
 	if request.Discard {
@@ -116,7 +124,7 @@ func (h *S3GatewayHandler) putDone(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, err)
 		return
 	}
-	accepted, err := h.writer.S3ConfirmPut(ctx, key.ProjectID, request.Bucket, tier, s3OwnerPrefix+key.ID, request.Key, request.UploadID)
+	accepted, err := h.writer.S3ConfirmPut(ctx, key.ProjectID, request.Bucket, tier, s3OwnerPrefix+key.ID, storagesvc.S3PutDone{Key: request.Key, UploadID: request.UploadID, Metadata: request.Metadata})
 	if err != nil {
 		writeGatewayError(w, err)
 		return
