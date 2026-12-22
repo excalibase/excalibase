@@ -42,6 +42,9 @@ var (
 	// whose owner is suspended and the call would change something. The key
 	// is refused, never revoked: a cancelled deletion gives it back.
 	ErrProjectNotServing = errors.New("the project is not available")
+	// ErrProjectReadOnly is Serving's answer for a project that exists but is not running (pausing, paused,
+	// failed): its files stay readable and nothing may change them (EXC-1106).
+	ErrProjectReadOnly = errors.New("the project is not accepting changes")
 	// ErrOwnerSuspended is Serving's answer for a suspended owner; reads stay open.
 	ErrOwnerSuspended = errors.New("the project's owner is suspended")
 )

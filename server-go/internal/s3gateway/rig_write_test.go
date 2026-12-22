@@ -74,7 +74,8 @@ func (w *world) S3BeginPut(_ context.Context, project, bucket, _ string, req sto
 	}, nil
 }
 
-func (w *world) S3ConfirmPut(_ context.Context, project, bucket, _, _, name, uploadID string) (*storagesvc.S3Object, error) {
+func (w *world) S3ConfirmPut(_ context.Context, project, bucket, _, _ string, done storagesvc.S3PutDone) (*storagesvc.S3Object, error) {
+	name, uploadID, metadata := done.Key, done.UploadID, done.Metadata
 	w.record(project)
 	w.mu.Lock()
 	id := project + "/" + bucket + "/" + uploadID
@@ -84,7 +85,7 @@ func (w *world) S3ConfirmPut(_ context.Context, project, bucket, _, _, name, upl
 	if !ok {
 		return nil, storagesvc.ErrObjectNotFound
 	}
-	w.put(project, bucket, name, body)
+	w.putWithMetadata(project, bucket, name, body, metadata)
 	return &storagesvc.S3Object{Key: name, Size: int64(len(body)), ETag: `"etag-` + name + `"`, LastModified: time.Unix(1700000300, 0)}, nil
 }
 

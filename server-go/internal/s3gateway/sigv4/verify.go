@@ -71,6 +71,7 @@ type Auth struct {
 	scope       string
 	amzDate     string
 	seed        string
+	signed      map[string]bool
 	// Principal is what the Authenticator knew about the key.
 	Principal any
 }
@@ -167,9 +168,21 @@ func (v *Verifier) checkSignature(r *http.Request, parsed authorization, mode Pa
 		scope:       check.scope(),
 		amzDate:     amzDate,
 		seed:        parsed.signature,
+		signed:      signedSet(parsed.signedHeaders),
 		Principal:   grant.Principal,
 	}, nil
 }
+
+func signedSet(names []string) map[string]bool {
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
+// Signs says whether the signature covers the header, so a value it would carry was not added on the way.
+func (a *Auth) Signs(header string) bool { return a.signed[strings.ToLower(header)] }
 
 func parseAuthorization(value string) (authorization, error) {
 	fields := map[string]string{}
