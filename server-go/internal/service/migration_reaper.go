@@ -125,7 +125,7 @@ func (s *MigrationService) reap(ctx context.Context, listed domain.MigrationReco
 func (s *MigrationService) endSessions(ctx context.Context, record domain.MigrationRecord) ([]reapedBackend, error) {
 	inst, err := s.store.FindByProjectID(record.ProjectID)
 	if err != nil {
-		return nil, fmt.Errorf("read project %s: %w", record.ProjectID, err)
+		return nil, fmt.Errorf(readProjectFailed, record.ProjectID, err)
 	}
 	if inst == nil {
 		return nil, nil

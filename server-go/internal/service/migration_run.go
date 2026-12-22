@@ -43,14 +43,16 @@ type migrationRun struct {
 
 	// abandoned stops the run from settling its record, as a pod that died would not: tests use it.
 	abandoned atomic.Bool
-	// beat is the heartbeat's context, and stopBeat ends it; both are set before the run starts.
-	beat     context.Context
-	stopBeat context.CancelFunc
+	// beatStop ends the heartbeat when it closes; stopBeat closes it once.
+	beatStop     chan struct{}
+	beatStopOnce sync.Once
 }
+
+func (r *migrationRun) stopBeat() { r.beatStopOnce.Do(func() { close(r.beatStop) }) }
 
 func (s *MigrationService) newRun(inst *domain.DatabaseInstance, req domain.MigrationRequest, session migrationSession, record domain.MigrationRecord, advice []migrationcheck.Finding) *migrationRun {
 	run := &migrationRun{svc: s, inst: inst, req: req, session: session, advice: advice, record: record, done: make(chan struct{})}
-	run.beat, run.stopBeat = context.WithCancel(context.Background())
+	run.beatStop = make(chan struct{})
 	s.runsMu.Lock()
 	s.runs[record.ID] = run
 	s.runsMu.Unlock()
@@ -149,7 +151,7 @@ func (r *migrationRun) execute(ctx context.Context) {
 	capped, cancelCap := context.WithTimeout(runCtx, s.statementTimeout+s.runGrace)
 	defer cancelCap()
 	defer r.stopBeat()
-	go r.heartbeat(r.beat, stop)
+	go r.heartbeat(stop)
 
 	start := time.Now()
 	execErr := r.session.Tag(capped, migrationTag(r.record.ID))
@@ -232,18 +234,18 @@ func (r *migrationRun) settle(runCtx context.Context, execErr error, elapsed tim
 // heartbeat writes the run's proof of life. Two writes in a row that fail stop the statement: this pod may be cut off
 // from the platform database, where another replica will soon call the run dead and must not find it still going. A
 // record that is no longer RUNNING was settled by another replica, and the statement is stopped the same way.
-func (r *migrationRun) heartbeat(ctx context.Context, stop context.CancelCauseFunc) {
+func (r *migrationRun) heartbeat(stop context.CancelCauseFunc) {
 	s := r.svc
 	ticker := time.NewTicker(s.heartbeatEvery)
 	defer ticker.Stop()
 	failures := 0
 	for {
 		select {
-		case <-ctx.Done():
+		case <-r.beatStop:
 			return
 		case <-ticker.C:
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, s.recordTimeout)
+		attemptCtx, cancel := context.WithTimeout(context.Background(), s.recordTimeout)
 		running, err := s.history.Heartbeat(attemptCtx, r.record.ProjectID, r.record.ID, s.now())
 		cancel()
 		switch {

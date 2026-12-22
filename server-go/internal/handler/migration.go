@@ -39,6 +39,9 @@ func (h *MigrationHandler) Routes(r chi.Router) {
 	r.Get("/{migrationId}", h.Get)
 }
 
+// headerLocation names the run a 202 answer points at.
+const headerLocation = "Location"
+
 // maxIdempotencyKey bounds the Idempotency-Key header a caller may send.
 const maxIdempotencyKey = 100
 
@@ -98,7 +101,7 @@ func (h *MigrationHandler) Apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rec.Status == "RUNNING" {
-		w.Header().Set("Location", strings.TrimRight(r.URL.Path, "/")+"/"+rec.ID)
+		w.Header().Set(headerLocation, strings.TrimRight(r.URL.Path, "/")+"/"+rec.ID)
 		writeJSONStatus(w, http.StatusAccepted, rec.Public())
 		return
 	}
@@ -143,7 +146,7 @@ func migrationFailure(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrMigrationApplied), errors.Is(err, service.ErrMigrationDrift), errors.Is(err, service.ErrMigrationBusy):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrMigrationTooManyRuns):
-		w.Header().Set("Retry-After", retryAfterSeconds)
+		w.Header().Set(headerRetryAfter, retryAfterSeconds)
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	default:
 		httpError(w, safeError(err), http.StatusInternalServerError)
