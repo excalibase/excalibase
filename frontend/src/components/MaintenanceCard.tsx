@@ -62,6 +62,7 @@ function Summary({ settings }: { readonly settings: MaintenanceWindow }) {
 function windowProblem(time: string, length: number, minMinutes: number): string | null {
   if (!/^\d{2}:\d{2}$/.test(time)) return 'Choose a start time.';
   if (!Number.isInteger(length)) return 'Length must be a whole number of minutes.';
+  if (length < minMinutes) return `A window needs at least ${minMinutes} minutes, so an update and its rollback fit.`;
   if (length > MAX_MINUTES) return `A window can be at most ${MAX_MINUTES} minutes.`;
   return null;
 }
