@@ -43,7 +43,7 @@ func newFakeDomainStore() *fakeDomainStore {
 	return &fakeDomainStore{domains: map[string]*apphost.Domain{}}
 }
 
-func (f *fakeDomainStore) Add(d *apphost.Domain) error {
+func (f *fakeDomainStore) Add(d *apphost.Domain, limit int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	held := 0
@@ -55,8 +55,11 @@ func (f *fakeDomainStore) Add(d *apphost.Domain) error {
 			}
 		}
 	}
-	if held >= apphost.MaxDomainsPerApp {
-		return apphost.ErrDomainLimit
+	if limit <= 0 {
+		limit = apphost.MaxDomainsPerApp
+	}
+	if held >= limit {
+		return apphost.NewDomainLimitError(limit)
 	}
 	copied := *d
 	f.domains[d.ID] = &copied
@@ -163,7 +166,7 @@ func newDomainFixture(t *testing.T) *domainFixture {
 	dns := &fakeCNAMEs{targets: map[string]string{}}
 	f := &domainFixture{store: store, dns: dns, kube: lf.kube, app: lf.app, now: time.Date(2026, 9, 27, 10, 0, 0, 0, time.UTC), deploys: lf.svc}
 	f.svc = NewAppDomainService(lf.apps, store, lf.kube, lf.svc.instances, dns, lf.svc,
-		apphost.Route{Domain: "apps.example.com", TLS: true}, k8s.AppDomainOptions{Issuer: "letsencrypt"})
+		apphost.Route{Domain: "apps.example.com", TLS: true}, k8s.AppDomainOptions{Issuer: "letsencrypt"}, nil)
 	f.svc.now = func() time.Time { return f.now }
 	return f
 }
@@ -444,5 +447,71 @@ func TestDomains_AnInternalServiceHasNone(t *testing.T) {
 	}
 	if len(f.hostsSynced()) != 0 {
 		t.Fatalf("an internal service still routes %v", f.hostsSynced())
+	}
+}
+
+func TestAddDomain_RefusesThePlatformsOwnHosts(t *testing.T) {
+	f := newDomainFixture(t)
+	f.svc.platformHosts = []string{"api.platform.test", "studio.platform.test"}
+	for _, host := range []string{"api.platform.test", "x.studio.platform.test", "https://API.platform.test/", "www.excalibase.io"} {
+		if _, err := f.svc.Add(context.Background(), f.app.ProjectID, f.app.ID, host); !errors.Is(err, apphost.ErrInvalidDomain) {
+			t.Errorf("Add(%q) = %v, want ErrInvalidDomain", host, err)
+		}
+	}
+	if got, _ := f.store.List(f.app.ProjectID, f.app.ID); len(got) != 0 {
+		t.Fatalf("a refused host was written: %v", got)
+	}
+	if _, err := f.svc.Add(context.Background(), f.app.ProjectID, f.app.ID, "www.example.com"); err != nil {
+		t.Fatalf("a customer domain: %v", err)
+	}
+}
+
+// fakePlanLimits answers the domain limit of every project's plan.
+type fakePlanLimits int
+
+func (f fakePlanLimits) DomainsPerApp(context.Context, string) int { return int(f) }
+
+func TestAddDomain_FreePlanTakesTwoPerApp(t *testing.T) {
+	f := newDomainFixture(t)
+	f.svc.planLimit = (fakePlanLimits(2))
+	f.add(t, "a.example.com")
+	f.add(t, "b.example.com")
+	_, err := f.svc.Add(context.Background(), f.app.ProjectID, f.app.ID, "c.example.com")
+	if !errors.Is(err, apphost.ErrDomainLimit) || !strings.Contains(err.Error(), "2 custom domains") {
+		t.Fatalf("third domain on Free: %v, want a refusal naming 2", err)
+	}
+	if got, _ := f.store.List(f.app.ProjectID, f.app.ID); len(got) != 2 {
+		t.Fatalf("held %d, want 2", len(got))
+	}
+}
+
+func TestAddDomain_StandardKeepsFivePerApp(t *testing.T) {
+	f := newDomainFixture(t)
+	f.svc.planLimit = (fakePlanLimits(0)) // no plan limit: the constant applies
+	for _, host := range []string{"a", "b", "c", "d", "e"} {
+		f.add(t, host+".example.com")
+	}
+	if _, err := f.svc.Add(context.Background(), f.app.ProjectID, f.app.ID, "f.example.com"); !errors.Is(err, apphost.ErrDomainLimit) ||
+		!strings.Contains(err.Error(), "5 custom domains") {
+		t.Fatalf("sixth domain: %v", err)
+	}
+}
+
+// A project that fell from Standard to Free keeps what it has; only a new one is refused.
+func TestAddDomain_AnAppOverTheLimitKeepsItsDomains(t *testing.T) {
+	f := newDomainFixture(t)
+	for _, host := range []string{"a", "b", "c", "d"} {
+		f.add(t, host+".example.com")
+	}
+	f.svc.planLimit = (fakePlanLimits(2))
+	if _, err := f.svc.Add(context.Background(), f.app.ProjectID, f.app.ID, "e.example.com"); !errors.Is(err, apphost.ErrDomainLimit) {
+		t.Fatalf("a fifth on Free: %v", err)
+	}
+	if got, _ := f.store.List(f.app.ProjectID, f.app.ID); len(got) != 4 {
+		t.Fatalf("held %d, want the 4 it had", len(got))
+	}
+	views, err := f.svc.List(f.app.ProjectID, f.app.ID)
+	if err != nil || len(views) != 4 {
+		t.Fatalf("List = %d, %v", len(views), err)
 	}
 }

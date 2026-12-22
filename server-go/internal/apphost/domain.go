@@ -34,12 +34,32 @@ const (
 
 var (
 	ErrInvalidDomain = errors.New("invalid custom domain")
-	ErrDomainLimit   = fmt.Errorf("an app may have at most %d custom domains", MaxDomainsPerApp)
-	ErrDomainExists  = errors.New("the app already has this domain")
+	// ErrDomainLimit refuses a domain past what the app may hold; see NewDomainLimitError.
+	ErrDomainLimit  = NewDomainLimitError(MaxDomainsPerApp)
+	ErrDomainExists = errors.New("the app already has this domain")
 	// ErrDomainClaimed refuses a domain another app has already verified.
 	ErrDomainClaimed  = errors.New("another app already serves this domain")
 	ErrDomainNotFound = errors.New("domain not found")
 )
+
+// DomainLimitError is ErrDomainLimit with the number the app is held to, which is the plan's when a plan sets one.
+type DomainLimitError struct{ Max int }
+
+// NewDomainLimitError says an app may hold at most limit custom domains.
+func NewDomainLimitError(limit int) *DomainLimitError { return &DomainLimitError{Max: limit} }
+
+func (e *DomainLimitError) Error() string {
+	if e.Max < MaxDomainsPerApp {
+		return fmt.Sprintf("your plan allows at most %d custom domains per app; remove one, or move to a higher plan", e.Max)
+	}
+	return fmt.Sprintf("an app may have at most %d custom domains", e.Max)
+}
+
+// Is makes every limit refusal answer errors.Is(err, ErrDomainLimit), so each caller maps them alike.
+func (e *DomainLimitError) Is(target error) bool {
+	_, ok := target.(*DomainLimitError)
+	return ok
+}
 
 type Domain struct {
 	ID                  string     `json:"id"`
@@ -89,6 +109,27 @@ func NormalizeCustomDomain(raw, platformDomain string) (string, error) {
 	return host, nil
 }
 
+// brandLabel is the registered-domain label no customer domain may carry: every excalibase.* domain is ours.
+const brandLabel = "excalibase"
+
+// CheckPlatformHost refuses a host that is one of the platform's own: any host under a reserved domain, and any
+// domain whose registered name is excalibase.*. The answer names no host (EXC-1098); host is already normalised.
+func CheckPlatformHost(host string, reserved []string) error {
+	refused := fmt.Errorf("%w: this is a platform address", ErrInvalidDomain)
+	if registered, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		if label, _, _ := strings.Cut(registered, "."); label == brandLabel {
+			return refused
+		}
+	}
+	for _, domain := range reserved {
+		domain = strings.ToLower(strings.TrimSpace(domain))
+		if domain != "" && (host == domain || strings.HasSuffix(host, "."+domain)) {
+			return refused
+		}
+	}
+	return nil
+}
+
 // hostFromInput takes the host out of what people paste — a bare host or an
 // http(s) URL with a path — and writes an internationalised name in its ASCII
 // form, the one DNS and certificates carry.
@@ -119,8 +160,9 @@ func hostFromInput(raw string) (string, error) {
 
 // DomainStore persists custom domains, always scoped by project and app.
 type DomainStore interface {
-	// Add refuses more than MaxDomainsPerApp and a hostname the app already has.
-	Add(domain *Domain) error
+	// Add refuses a domain once the app holds limit of them (0 means MaxDomainsPerApp) and a hostname the app
+	// already has. An app already over the limit keeps what it has.
+	Add(domain *Domain, limit int) error
 	List(projectID, appID string) ([]*Domain, error)
 	Get(projectID, appID, id string) (*Domain, error)
 	// ListRoutable returns the routed domains of every app, for the re-check sweep.
