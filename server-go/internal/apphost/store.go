@@ -89,6 +89,9 @@ var (
 	_ PreviewCreator = (*PostgresAppStore)(nil)
 )
 
+// AppsCountedNote says what the plan's app limit counts (EXC-1063); every refusal for that limit ends with it.
+const AppsCountedNote = "Only this project's apps count: its database, its function runtime and previews are not apps."
+
 // AppLimitError names the plan's limit the create ran into and the apps holding its slots.
 type AppLimitError struct {
 	Limit   int
@@ -114,7 +117,7 @@ func (e AppLimitError) Error() string {
 		}
 		message += ": " + strings.Join(names, ", ") + ". An app holds a slot from creation, deployed or not"
 	}
-	return message + "; delete one or move the organisation to a larger plan"
+	return message + "; delete one or move the organisation to a larger plan. " + AppsCountedNote
 }
 
 func (e AppLimitError) Is(target error) bool { return target == ErrAppLimitReached }

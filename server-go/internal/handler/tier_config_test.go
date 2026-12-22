@@ -158,7 +158,7 @@ func TestTierHandler_Update_RejectsUnusableStorageSize(t *testing.T) {
 // CPU and memory are Kubernetes quantities greater than zero; anything else
 // would only fail later, when a cluster is built from the plan.
 func TestTierHandler_Update_RejectsUnusableCPUAndMemory(t *testing.T) {
-	const valid = `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2`
+	const valid = `"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2`
 	cases := map[string]struct{ body, field string }{
 		"cpu not a quantity":    {`{` + valid + `,"memory":"512Mi","cpu":"two"}`, "cpu"},
 		"cpu zero":              {`{` + valid + `,"memory":"512Mi","cpu":"0"}`, "cpu"},
@@ -204,7 +204,7 @@ func TestTierHandler_Update_MaxStorageSize(t *testing.T) {
 	}
 	store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{}}
 	rec := httptest.NewRecorder()
-	NewTierHandler(store).Update(rec, newTierReqWithParam("PUT", `{"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"}`, string(domain.Free)))
+	NewTierHandler(store).Update(rec, newTierReqWithParam("PUT", `{"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"}`, string(domain.Free)))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"maxStorageSize":"5Gi"`) {
 		t.Errorf("a fixed disk (max = start) was refused: %d %s", rec.Code, rec.Body.String())
 	}
@@ -213,7 +213,7 @@ func TestTierHandler_Update_MaxStorageSize(t *testing.T) {
 // A plan's app-disk cap is the largest disk one app may have (EXC-523):
 // required, whole gibibytes, and 0Gi when the plan offers no app disks.
 func TestTierHandler_Update_MaxAppDiskSize(t *testing.T) {
-	base := `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"`
+	base := `"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"`
 	for name, field := range map[string]string{
 		"missing":             ``,
 		"not whole gibibytes": `,"maxAppDiskSize":"1.5Gi"`,
@@ -241,7 +241,7 @@ func TestTierHandler_Update_MaxAppDiskSize(t *testing.T) {
 }
 
 func TestTierHandler_Update_MaxAppPreviews(t *testing.T) {
-	base := `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"`
+	base := `"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"`
 	for name, field := range map[string]string{"negative": `,"maxAppPreviews":-1`, "too many": `,"maxAppPreviews":101`} {
 		t.Run(name, func(t *testing.T) {
 			store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{}}
@@ -267,7 +267,7 @@ func TestTierHandler_Update_MaxAppPreviews(t *testing.T) {
 }
 
 func TestTierHandler_Update_MaxApps(t *testing.T) {
-	base := `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","memory":"512Mi","cpu":"0.5"`
+	base := `"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","memory":"512Mi","cpu":"0.5"`
 	for name, field := range map[string]string{
 		"missing":  ``,
 		"negative": `,"maxApps":-1`,
@@ -299,7 +299,7 @@ func TestTierHandler_Update_TellsThePlatformThePlanChanged(t *testing.T) {
 	h := NewTierHandler(store)
 	changed := 0
 	h.SetPlanChangeHook(func() { changed++ })
-	body := `{"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"500Mi","maxApps":2,"memory":"512Mi","cpu":"0.5"}`
+	body := `{"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"500Mi","maxApps":2,"memory":"512Mi","cpu":"0.5"}`
 	rec := httptest.NewRecorder()
 	h.Update(rec, newTierReqWithParam("PUT", body, string(domain.Free)))
 	if rec.Code != http.StatusOK || changed != 1 {
@@ -320,7 +320,7 @@ func siteLimitsBody(field, value string) string {
 		"maxServerSites": "1", "maxSiteServerBundleBytes": "10485760", "maxSiteServerCpuMs": "50", "maxSiteServerSubrequests": "20",
 	}
 	fields[field] = value
-	out := `{"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"`
+	out := `{"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"`
 	for name, v := range fields {
 		out += `,"` + name + `":` + v
 	}
@@ -380,7 +380,7 @@ func TestTierHandler_Update_StoresAndEchoesSiteLimits(t *testing.T) {
 // Sites limits came after every script that sizes a plan, so a body without
 // them keeps the plan's current ones instead of being refused or zeroed.
 func TestTierHandler_Update_KeepsSiteLimitsLeftOut(t *testing.T) {
-	const body = `{"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.25","maxSiteDeploysPerHour":12}`
+	const body = `{"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.25","maxSiteDeploysPerHour":12}`
 	stored := config.SiteTierLimits{MaxSites: 7, MaxDeployBytes: 50 << 20, MaxFiles: 900, MaxFileBytes: 5 << 20, MaxDeploysPerHour: 3, MaxCustomDomains: 4, MaxPreviews: 3,
 		MaxServerSites: 2, MaxServerBundleBytes: 20 << 20, MaxServerCPUMillis: 100, MaxServerSubrequests: 30}
 	freeBuiltin, _ := config.GetTierConfig(domain.Free)
@@ -574,7 +574,7 @@ func TestTierHandler_Update_StoresAppBuildLimits(t *testing.T) {
 // EXC-952: a body without maxCopies keeps the plan's current ceiling; one above
 // what an engine can run is refused.
 func TestTierHandler_Update_MaxCopies(t *testing.T) {
-	const base = `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.25"`
+	const base = `"maxProjects":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.25"`
 	freeBuiltin, _ := config.GetTierConfig(domain.Free)
 	cases := map[string]struct {
 		body string
@@ -669,7 +669,7 @@ func TestTierHandler_List_TheTierRowOwnsTheProjectCapWhenTheBudgetIsOff(t *testi
 func TestTierHandler_Update_SaysWhenTheEditedProjectCapIsNotTheOneInForce(t *testing.T) {
 	h := NewTierHandler(&fakeTierStore{m: map[domain.TierType]config.TierConfig{}})
 	h.SetProjectCap(func(_ context.Context, tier domain.TierType) (int, bool) { return 1, tier == domain.Free })
-	body := `{"maxProjects":9,"maxCopies":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"50Gi","maxAppDiskSize":"20Gi","maxApps":5,"memory":"512Mi","cpu":"0.5","backupEnabled":false}`
+	body := `{"maxProjects":5,"maxCopies":1,"instances":1,"storageSize":"5Gi","maxStorageSize":"50Gi","maxAppDiskSize":"20Gi","maxApps":5,"memory":"512Mi","cpu":"0.5","backupEnabled":false}`
 	rec := httptest.NewRecorder()
 	h.Update(rec, newTierReqWithParam("PUT", body, string(domain.Free)))
 	if rec.Code != http.StatusOK {
@@ -679,7 +679,7 @@ func TestTierHandler_Update_SaysWhenTheEditedProjectCapIsNotTheOneInForce(t *tes
 	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
 		t.Fatal(err)
 	}
-	if dto.MaxProjects != 9 || dto.MaxProjectsInForce == nil || *dto.MaxProjectsInForce != 1 || dto.MaxProjectsSource != sourcePlanBudget {
+	if dto.MaxProjects != 5 || dto.MaxProjectsInForce == nil || *dto.MaxProjectsInForce != 1 || dto.MaxProjectsSource != sourcePlanBudget {
 		t.Errorf("got saved %d, in force %v from %q", dto.MaxProjects, dto.MaxProjectsInForce, dto.MaxProjectsSource)
 	}
 }

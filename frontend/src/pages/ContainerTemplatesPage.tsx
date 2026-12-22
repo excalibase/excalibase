@@ -370,7 +370,7 @@ export function ContainerTemplatesPage() {
     <div data-testid="container-templates-page">
       <ContainersHeader
         title="Templates"
-        subtitle="Deploy a set of apps, disks and variables in one step. The apps are created all or nothing; their first deploys follow."
+        subtitle="Deploy a set of apps, disks and variables in one step. The apps are created all or nothing; their first deploys follow. Only this project's apps count toward the plan's app limit: its database, its function runtime and previews are not apps."
         actions={
           <Link to={`/project/${projectId}/containers`} className={secondaryButton}>
             Containers

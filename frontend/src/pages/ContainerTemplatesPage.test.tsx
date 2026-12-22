@@ -301,3 +301,14 @@ describe('ContainerTemplatesPage catalog', () => {
     expect(screen.queryByTestId('templates-catalog')).toBeNull();
   });
 });
+
+// EXC-1063: the card's "of N apps" says which things are counted.
+describe('ContainerTemplatesPage app limit', () => {
+  test("says the plan's app limit counts apps only", async () => {
+    renderPage([webRedis()]);
+    await screen.findByTestId('templates-list');
+    expect(screen.getByTestId('container-templates-page')).toHaveTextContent(
+      "Only this project's apps count toward the plan's app limit: its database, its function runtime and previews are not apps.",
+    );
+  });
+});
