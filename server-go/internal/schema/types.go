@@ -163,6 +163,8 @@ type ExtensionInfo struct {
 	DefaultVersion   string  `json:"defaultVersion"`
 	Schema           *string `json:"schema"`
 	Comment          *string `json:"comment"`
+	// CanDisable says an installed extension can be removed by this project.
+	CanDisable bool `json:"canDisable"`
 }
 
 // --- Policy types ---

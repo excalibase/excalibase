@@ -40,7 +40,7 @@ async function mockWorld(page: Page, project: Record<string, unknown> = PROJECT)
   await at('**/api/schema/p1/tables*', TABLES);
   await at('**/api/schema/p1/tables/orders/indexes*', [{ name: 'orders_pkey', tableName: 'orders', columns: ['id'], unique: true, type: 'btree' }]);
   await at('**/api/schema/p1/tables/orders/columns*', [{ name: 'id', dataType: 'integer', nullable: false, primaryKey: true }]);
-  await at('**/api/schema/p1/extensions*', [{ name: 'pgcrypto', installedVersion: '1.3', defaultVersion: '1.3', schema: 'public', comment: 'crypto' }, { name: 'postgis', installedVersion: null, defaultVersion: '3.4', schema: null, comment: null }]);
+  await at('**/api/schema/p1/extensions*', [{ name: 'pgcrypto', installedVersion: '1.3', defaultVersion: '1.3', schema: 'public', comment: 'crypto', canDisable: true }, { name: 'plpgsql', installedVersion: '1.0', defaultVersion: '1.0', schema: 'pg_catalog', comment: null, canDisable: false }, { name: 'postgis', installedVersion: null, defaultVersion: '3.4', schema: null, comment: null }]);
   await at('**/api/schema/p1/roles*', [{ name: 'reporting', login: true, superuser: false, createDb: false, createRole: false, connLimit: -1 }]);
   await at('**/api/schema/p1/policies*', [{ name: 'own_rows', table: 'orders', command: 'SELECT', roles: 'public', using: 'owner_id = 1', withCheck: null, permissive: true }]);
   await at('**/api/schema/p1/triggers*', [{ name: 'touch', table: 'orders', schema: 'public', event: 'UPDATE', timing: 'BEFORE', forEachRow: true, function: 'set_updated', enabled: true }]);
@@ -103,6 +103,18 @@ test.describe('database pages in the panel', () => {
     await expect(panel.getByRole('tab', { name: 'Settings', selected: true })).toBeVisible();
     await page.getByRole('button', { name: 'Collapse services' }).click();
     await page.getByRole('button', { name: 'Expand services' }).click();
+    expect(problems).toEqual([]);
+  });
+
+  test('extensions: Disable only where the project can, and enabling sends the name', async ({ page }) => {
+    const problems = await mockWorld(page);
+    await page.goto(panelAt('extensions'));
+    await expect(page.getByRole('button', { name: 'Disable pgcrypto' })).toBeVisible();
+    await expect(page.getByTestId('ext-plpgsql')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Disable plpgsql' })).toHaveCount(0);
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/schema/p1/extensions'));
+    await page.getByRole('button', { name: 'Enable postgis' }).click();
+    expect((await sent).postDataJSON()).toEqual({ name: 'postgis' });
     expect(problems).toEqual([]);
   });
 
