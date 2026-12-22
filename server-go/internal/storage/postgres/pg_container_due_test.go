@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,5 +126,46 @@ func TestSweepNeverRemovesAContainerMidTeardownEvenWithAPastDate(t *testing.T) {
 	mustExec(t, store, `UPDATE projects SET status = 'DELETING' WHERE id = $1`, id)
 	if gone, err := removeDue(t, store, id, now, storage.KeepBackups); err != nil || gone || !containerExists(t, store, id) {
 		t.Fatalf("gone=%v err=%v; only a container still scheduled is the sweep's to remove", gone, err)
+	}
+}
+
+const breakDueDate = `ALTER TABLE projects RENAME COLUMN deletion_due_at TO deletion_due_at_gone`
+
+func TestSweepListFailureIsAnErrorNotAnEmptyList(t *testing.T) {
+	store := strictStore(t)
+	seedOrg(t, store, "org-list")
+	now := time.Now()
+	pendingContainer(t, store, "org-list", now.Add(-time.Hour))
+	ids, err := store.DueNativeContainers(context.Background(), now)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("control: due = %v, %v; want the one container", ids, err)
+	}
+	mustExec(t, store, breakDueDate)
+	if ids, err := store.DueNativeContainers(context.Background(), now); err == nil || len(ids) != 0 {
+		t.Fatalf("due = %v, %v; a list that cannot be read must say so, not look like nothing is due", ids, err)
+	}
+}
+
+func TestSweepLockFailureIsAnErrorAndTheContainerStays(t *testing.T) {
+	store := strictStore(t)
+	seedOrg(t, store, "org-lock")
+	now := time.Now()
+	id := pendingContainer(t, store, "org-lock", now.Add(-time.Hour))
+	mustExec(t, store, breakDueDate)
+	gone, err := removeDue(t, store, id, now, storage.KeepBackups)
+	if err == nil || !strings.Contains(err.Error(), "lock a due container") || gone || !containerExists(t, store, id) {
+		t.Fatalf("gone=%v err=%v exists=%v; a lock that fails is an error naming the step, and removes nothing", gone, err, containerExists(t, store, id))
+	}
+}
+
+func TestSweepOrgLockFailureIsAnErrorAndTheContainerStays(t *testing.T) {
+	store := strictStore(t)
+	seedOrg(t, store, "org-orglock")
+	now := time.Now()
+	id := pendingContainer(t, store, "org-orglock", now.Add(-time.Hour))
+	mustExec(t, store, `ALTER TABLE projects RENAME COLUMN org_id TO org_id_gone`)
+	gone, err := removeDue(t, store, id, now, storage.KeepBackups)
+	if err == nil || !strings.Contains(err.Error(), "read the container's org") || gone || !containerExists(t, store, id) {
+		t.Fatalf("gone=%v err=%v exists=%v; an org lock that fails is an error naming the step, and removes nothing", gone, err, containerExists(t, store, id))
 	}
 }
