@@ -234,29 +234,36 @@ func TestAFailingStepLeavesAStuckAccountUnchangedAndNamesNoAddress(t *testing.T)
 			stuckAccount(t, store, "quy", 12)
 			before := plainPlaces(t, store, "quy")
 			c.breakIt(t, store)
-			report, err := stuckSweep(context.Background(), store)
-			if err == nil || report.Accounts != 0 {
-				t.Fatalf("report %+v, err %v: want the failure", report, err)
-			}
-			for _, part := range c.want {
-				if !strings.Contains(err.Error(), part) {
-					t.Errorf("error %q does not say %q", err, part)
-				}
-			}
-			if strings.Contains(err.Error(), "@") {
-				t.Errorf("error %q names an address", err)
-			}
-			if marked(t, store, "quy") {
-				t.Error("a failed account was marked done")
-			}
+			assertNamedFailure(t, store, c.want)
 			// these two counts name the renamed column themselves
-			if name == "grant claim read" {
+			if name == "listing" || name == "grant claim read" {
 				return
 			}
 			if after := plainPlaces(t, store, "quy"); after != before {
 				t.Errorf("places holding an address went from %d to %d", before, after)
 			}
 		})
+	}
+}
+
+// assertNamedFailure sweeps a broken store: the pass fails, says every part wanted, names no address and marks
+// nothing.
+func assertNamedFailure(t *testing.T, store *Store, want []string) {
+	t.Helper()
+	report, err := stuckSweep(context.Background(), store)
+	if err == nil || report.Accounts != 0 {
+		t.Fatalf("report %+v, err %v: want the failure", report, err)
+	}
+	for _, part := range want {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error %q does not say %q", err, part)
+		}
+	}
+	if strings.Contains(err.Error(), "@") {
+		t.Errorf("error %q names an address", err)
+	}
+	if marked(t, store, "quy") {
+		t.Error("a failed account was marked done")
 	}
 }
 
