@@ -27,11 +27,11 @@ func logFetchLines(search LogSearch) int {
 	return clampLogLines(search.Lines)
 }
 
-// publicLogLines is what a customer may read of a source's raw lines: the platform's object store is redacted
-// first, then the term filters what is left, so a search cannot tell a hidden word from an absent one (EXC-1072).
+// publicLogLines is what a customer may read of a source's raw lines: the database's own text (EXC-1080), with the
+// platform's object store redacted, and then the term filters what is left, so a search cannot tell a hidden word from an absent one (EXC-1072).
 // newestFirst says which end of the lines is the newest, the end the cut keeps.
 func publicLogLines(raw string, search LogSearch, newestFirst bool) string {
-	shown := filterLogLines(logsafe.RedactObjectStore(raw), search.Term)
+	shown := filterLogLines(logsafe.RedactObjectStore(customerLogLines(raw)), search.Term)
 	return cutLogLines(shown, clampLogLines(search.Lines), newestFirst)
 }
 

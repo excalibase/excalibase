@@ -119,7 +119,12 @@ func decodeValue(dec *json.Decoder) (logdrain.Line, bool, error) {
 	if err != nil {
 		return logdrain.Line{}, false, nil
 	}
-	return logdrain.Line{TS: ts, Line: logdrain.TruncateLine(logsafe.RedactObjectStore(pair[1]))}, true, nil
+	// A line that is not the customer's stays, empty, so the caller still knows how far it read.
+	text, keep := customerLogLine(pair[1])
+	if !keep {
+		text = ""
+	}
+	return logdrain.Line{TS: ts, Line: logdrain.TruncateLine(logsafe.RedactObjectStore(text))}, true, nil
 }
 
 func expectDelim(dec *json.Decoder, want json.Delim) error {

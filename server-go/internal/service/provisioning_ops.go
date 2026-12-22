@@ -245,8 +245,8 @@ func validateLogSearchTerm(term string) error {
 	return nil
 }
 
-// databaseLogSelector selects the project's database pods in its own
-// namespace, by labels the collector sets from Kubernetes metadata.
+// databaseLogSelector selects the database container of the project's own
+// pods, by labels the collector sets from Kubernetes metadata.
 func databaseLogSelector(inst *domain.DatabaseInstance) string {
 	if inst.DBType == domain.MySQL {
 		return mysqlLogSelector(inst.Namespace, inst.ProjectID)
@@ -255,7 +255,9 @@ func databaseLogSelector(inst *domain.DatabaseInstance) string {
 }
 
 func postgresLogSelector(namespace string, names domain.InfraNames) string {
-	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s}", strconv.Quote(namespace), strconv.Quote(names.PostgresCluster()))
+	// The container keeps out the backup plugin's sidecar and the init container (EXC-1080).
+	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s,container=%s}",
+		strconv.Quote(namespace), strconv.Quote(names.PostgresCluster()), strconv.Quote(postgresContainer))
 }
 
 // mysqlLogSelector is MOCO's mysqld container, which writes the error log to
