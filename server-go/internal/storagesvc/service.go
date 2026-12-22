@@ -518,6 +518,8 @@ func (s *Service) ConfirmUpload(ctx context.Context, projectID, bucketName, tier
 		OwnerID:   ownerID,
 		CreatedAt: now,
 		UpdatedAt: now,
+		// A put replaces the object's metadata as it replaces its bytes, so a writer with none clears it.
+		UserMetadata: req.userMetadata,
 	}
 	// The row and the charge are one write: a repeat of the same confirm is
 	// a no-op on the usage, an overwrite moves it by the difference, and the

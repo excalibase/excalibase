@@ -47,6 +47,11 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 		writeError(w, r, err)
 		return
 	}
+	metadata, err := userMetadata(c.auth, r.Header)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	body, err := c.auth.Body(r)
 	if err != nil {
 		writeError(w, r, err)
@@ -55,13 +60,13 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 	ctx := r.Context()
 	ticket, err := s.cfg.Control.BeginPut(ctx, wire.PutRequest{
 		AccessKeyID: c.keyID, Grant: c.grant, Bucket: request.Bucket, Key: request.Key,
-		Size: body.Length(), ContentType: r.Header.Get(headerContentType),
+		Size: body.Length(), ContentType: r.Header.Get(headerContentType), Metadata: metadata,
 	})
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	done := wire.PutDoneRequest{AccessKeyID: c.keyID, Ticket: ticket.Ticket, Bucket: request.Bucket, Key: request.Key, UploadID: ticket.UploadID}
+	done := wire.PutDoneRequest{AccessKeyID: c.keyID, Ticket: ticket.Ticket, Bucket: request.Bucket, Key: request.Key, UploadID: ticket.UploadID, Metadata: metadata}
 	if _, err := s.stage(ctx, w, ticket.URL, ticket.Headers, body); err != nil {
 		done.Discard = true
 		if _, discardErr := s.cfg.Control.FinishPut(context.WithoutCancel(ctx), done); discardErr != nil {

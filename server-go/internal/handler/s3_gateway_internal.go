@@ -108,6 +108,8 @@ func writeGatewayError(w http.ResponseWriter, err error) {
 	case errors.Is(err, s3keys.ErrProjectNotServing):
 		// 403, not 503: clients retry a 503, and a deleted project does not come back by itself.
 		s3err = &sigv4.Error{Status: http.StatusForbidden, Code: "AccessDenied", Message: "the project is not available"}
+	case errors.Is(err, wire.ErrMetadataTooLarge):
+		s3err = &sigv4.Error{Status: http.StatusBadRequest, Code: "MetadataTooLarge", Message: "your metadata headers exceed the maximum allowed metadata size"}
 	case errors.Is(err, storagesvc.ErrBucketNotFound):
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchBucket", Message: "the specified bucket does not exist"}
 	case errors.Is(err, storagesvc.ErrEntityTooLarge):
@@ -295,7 +297,7 @@ func (h *S3GatewayHandler) object(w http.ResponseWriter, r *http.Request) {
 	s3object := storagesvc.NewS3Object(object)
 	writeJSON(w, wire.ObjectResponse{ObjectInfo: wire.ObjectInfo{
 		Key: s3object.Key, Size: s3object.Size, ETag: s3object.ETag, LastModified: s3object.LastModified, ContentType: s3object.MimeType,
-	}, URL: link})
+	}, URL: link, Metadata: object.UserMetadata})
 }
 
 func keyOperation(access s3op.Access) s3keys.Operation {

@@ -88,9 +88,22 @@ func TestS3Keys_AProjectInItsDeletionGraceRefusesItsKeyAndTakesItBackOnCancel(t 
 		setStatus(status)
 		everyOp(t, string(status), access, s3keys.ErrProjectNotServing)
 	}
-	setStatus(domain.StatusPaused)
-	if err := access(s3keys.OpWrite); err != nil {
-		t.Fatalf("a paused project keeps serving its files: %v", err)
+	// A project that exists but is not running keeps its files readable and takes no change; a deleted project
+	// passes through PAUSING on its way to PENDING_DELETION (EXC-1106).
+	for _, status := range []domain.ProvisioningStage{domain.StatusPausing, domain.StatusPaused, domain.StageFailed} {
+		setStatus(status)
+		if err := access(s3keys.OpRead); err != nil {
+			t.Fatalf("%s: the files stay readable: %v", status, err)
+		}
+		for _, op := range []s3keys.Operation{s3keys.OpWrite, s3keys.OpDelete} {
+			if err := access(op); !errors.Is(err, s3keys.ErrProjectNotServing) {
+				t.Fatalf("%s: op %d must be refused, got %v", status, op, err)
+			}
+		}
+	}
+	for _, status := range []domain.ProvisioningStage{domain.StatusUpgrading, domain.StatusResuming} {
+		setStatus(status)
+		everyOp(t, string(status), access, nil)
 	}
 	setStatus(domain.StatusPendingDeletion)
 	setStatus(domain.StatusActive) // the deletion was cancelled
