@@ -23,7 +23,7 @@ func TestAFailedSweepNamesNoAddress(t *testing.T) {
 }
 
 func TestHashDetailsSwapsOnlyTheAddressKeys(t *testing.T) {
-	hasher, _ := emailhash.New("0123456789abcdef0123456789abcdef")
+	hasher, _ := emailhash.New(strings.Repeat("ab", emailhash.MinKeyLen/2))
 	out, plain, changed := hashDetails(`{"email":"Ann@X.com","orgsDeleted":["o1"],"note":"ann@x.com stays in a free note"}`, hasher)
 	if !changed || len(plain) != 1 || plain[0] != "ann@x.com" {
 		t.Fatalf("changed=%v plain=%v", changed, plain)

@@ -29,4 +29,6 @@ paths = [
 ]
 # A made-up password in test fixtures that EXC-759 replaced; it stays in history.
 # The made-up SSH key id a handler test uses (EXC-966).
-regexes = ['''k8Xq2Lm9Zp4Rt7Vw''', '''sshk_0123456789abcdef0123456789abcdef''']
+# The made-up 32-character test key of the account-email hash tests (EXC-1111d). Its tests now build it at run time;
+# this stays only because the scan reads the history, where the first commit holds it as a literal.
+regexes = ['''k8Xq2Lm9Zp4Rt7Vw''', '''sshk_0123456789abcdef0123456789abcdef''', '''"0123456789abcdef0123456789abcdef"''']
