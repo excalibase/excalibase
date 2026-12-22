@@ -174,25 +174,21 @@ describe('migrations', () => {
 });
 
 describe('snapshots', () => {
-  test('posts the chosen options as a form to the export URL, never through a fetch', () => {
+  test('posts the chosen options as a form to the export URL, never through a fetch', async () => {
     const { container } = renderTab(<SnapshotsView project={database()} />, '/project/p1');
     const form = container.querySelector('form') as HTMLFormElement;
     expect(form.method).toBe('post');
     expect(form.getAttribute('action')).toMatch(/\/provision\/p1\/snapshot\/export$/);
     const fields = () => [...form.querySelectorAll('input[type=hidden]')].map((i) => [(i as HTMLInputElement).name, (i as HTMLInputElement).value]);
     expect(fields()).toEqual([['format', 'custom']]);
-    return waitFor(() => expect(screen.getByLabelText('Format')).toBeEnabled())
-      .then(() => userEvent.selectOptions(screen.getByLabelText('Format'), 'plain'))
-      .then(() => userEvent.click(screen.getByRole('checkbox', { name: 'Schema only' })))
-      .then(() => {
-        expect(fields()).toEqual([['format', 'plain'], ['schemaOnly', 'true']]);
-        return userEvent.click(screen.getByRole('checkbox', { name: 'Data only' }));
-      })
-      .then(() => {
-        expect(fields()).toEqual([['format', 'plain'], ['dataOnly', 'true']]);
-        expect(screen.getByRole('checkbox', { name: 'Schema only' })).not.toBeChecked();
-        expect(screen.getByRole('button', { name: 'Download snapshot' })).toBeEnabled();
-      });
+    await waitFor(() => expect(screen.getByLabelText('Format')).toBeEnabled());
+    await userEvent.selectOptions(screen.getByLabelText('Format'), 'plain');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Schema only' }));
+    expect(fields()).toEqual([['format', 'plain'], ['schemaOnly', 'true']]);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Data only' }));
+    expect(fields()).toEqual([['format', 'plain'], ['dataOnly', 'true']]);
+    expect(screen.getByRole('checkbox', { name: 'Schema only' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Download snapshot' })).toBeEnabled();
   });
 
   test('says plainly that a snapshot is a download and cannot be restored here', () => {
