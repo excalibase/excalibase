@@ -139,7 +139,7 @@ func (n *CustomerDiskNotices) track(open []domain.Alert, inst *domain.DatabaseIn
 		return domain.Alert{
 			ID:       fmt.Sprintf(diskAlertIDFormat, metric, inst.ProjectID, time.Now().UnixNano()),
 			Severity: severity, Value: &percent, Threshold: float64Ptr(at),
-			Message: fmt.Sprintf("The database disk is %.0f%% full, counting %s. At 100%% the database stops", percent, diskContents(inst)),
+			Message: fmt.Sprintf("The database disk is over %.0f%% full, counting %s. At 100%% the database stops", at, diskContents(inst)),
 		}
 	})
 }

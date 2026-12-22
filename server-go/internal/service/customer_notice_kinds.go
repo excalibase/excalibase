@@ -130,7 +130,12 @@ func noticeText(alert domain.Alert) noticeWords {
 			footer: "We send one of these when it happens, not for every restart that follows within half an hour.",
 		}
 	}
-	return noticeWords{now: value("The disk is %.0f%% full now."), advice: diskAdvice, footer: onceAtTheLevel}
+	// The line the customer knows (80 or 90), not the reading that crossed it: a reading of 81 under an alert named 80 reads as a mistake.
+	diskNow := ""
+	if alert.Threshold != nil {
+		diskNow = fmt.Sprintf("The disk is over %.0f%% full now.", *alert.Threshold)
+	}
+	return noticeWords{now: diskNow, advice: diskAdvice, footer: onceAtTheLevel}
 }
 
 // DatabaseRestartSource reads how a project's database containers have been running.
