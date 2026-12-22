@@ -521,7 +521,7 @@ func (s *Service) purge(ctx context.Context, userID string) error {
 	}
 	// The address stays in the audit details only: the account row is gone.
 	s.audit(ctx, AuditDeleted, "", userID, map[string]any{"email": purged.Email, "orgsDeleted": purged.Orgs})
-	// A deletion that finishes past its 20 days has only the address's digest left, and no one to mail.
+	// A deletion that finishes after its address was hashed has only the address's digest left, and no one to mail.
 	if !emailhash.IsHashed(purged.Email) {
 		s.deps.Notifier.AccountDeleted(context.WithoutCancel(ctx), purged.Email)
 	}

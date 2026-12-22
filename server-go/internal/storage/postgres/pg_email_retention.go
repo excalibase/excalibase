@@ -14,7 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
-// What a deleted account's address is made of, 20 days after the deletion was asked (EXC-1111d, EXC-1139, Vietnam
+// What a deleted account's address is made of, 9 days after the deletion was asked (EXC-1111d, EXC-1139, Vietnam
 // Decree 356 Art 5). Its readable copies are the audit rows of the account, the credit-grant claim that stops a
 // second sign-up credit, the abuse record, the mailed-link rows, the SSH session copies and the credit-notice
 // recipients; each is hashed, deleted or blanked below. An account whose deletion is still pending also has the
@@ -64,7 +64,7 @@ const (
 		AND NOT EXISTS (SELECT 1 FROM credit_notice_deliveries o WHERE o.org_id = d.org_id AND o.event = d.event AND o.grace_start = d.grace_start AND o.recipient = $2)`
 	dropSpentRecipientSQL = `DELETE FROM credit_notice_deliveries WHERE lower(recipient) = $1 AND status NOT IN ('pending', 'sending')`
 	unsentRecipientSQL    = `SELECT EXISTS (SELECT 1 FROM credit_notice_deliveries WHERE lower(recipient) = ANY($1) AND status IN ('pending', 'sending'))`
-	// deleted_at holds the time the deletion was asked, which the 20 days count from.
+	// deleted_at holds the time the deletion was asked, which the 9 days count from.
 	markRetainedSQL       = `INSERT INTO account_email_retention (user_id, deleted_at) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING`
 	staleVerificationsSQL = `DELETE FROM email_verifications WHERE id IN (SELECT id FROM email_verifications WHERE expires_at < $1 ORDER BY id LIMIT $2)`
 )

@@ -87,10 +87,10 @@ func (w *retentionWorld) readable(address string) int {
 		+ (SELECT count(*) FROM ssh_tunnel_sessions WHERE user_email_copy ILIKE '%' || $1 || '%')`, address)
 }
 
-// sweep is one retention pass as the server runs it: everything asked 20 days ago or longer.
+// sweep is one retention pass as the server runs it.
 func (w *retentionWorld) sweep() postgres.EmailRetentionReport {
 	w.t.Helper()
-	report, err := w.pg.SweepDeletedAccountEmails(context.Background(), time.Now().AddDate(0, 0, -20), 50)
+	report, err := w.pg.SweepDeletedAccountEmails(context.Background(), time.Now().Add(-accountdelete.HashAddressAfter), 50)
 	if err != nil {
 		w.t.Fatalf("sweep: %v", err)
 	}
@@ -106,9 +106,9 @@ func (w *retentionWorld) emailOf(userID string) string {
 	return address
 }
 
-func TestRetention_AStuckAccountIsHashed20DaysAfterItsRequest(t *testing.T) {
+func TestRetention_AStuckAccountIsHashed9DaysAfterItsRequest(t *testing.T) {
 	w := newStuckWorld(t)
-	w.exec(backdateSQL, alice, 21)
+	w.exec(backdateSQL, alice, 10)
 	w.exec(`INSERT INTO audit_log (user_id, action, resource, resource_id, details) VALUES ($1, 'studio_account.email_change', 'user', $1, $2)`,
 		alice, `{"oldEmail":"`+aliceOld+`","newEmail":"`+aliceAddress+`"}`)
 
@@ -131,9 +131,9 @@ func TestRetention_AStuckAccountIsHashed20DaysAfterItsRequest(t *testing.T) {
 	}
 }
 
-func TestRetention_AStuckAccountAsked19DaysAgoIsUntouched(t *testing.T) {
+func TestRetention_AStuckAccountAsked8DaysAgoIsUntouched(t *testing.T) {
 	w := newStuckWorld(t)
-	w.exec(backdateSQL, alice, 19)
+	w.exec(backdateSQL, alice, 8)
 	before := w.readable(aliceAddress)
 	if report := w.sweep(); report.Accounts != 0 {
 		t.Fatalf("report %+v, want nothing", report)
@@ -146,7 +146,7 @@ func TestRetention_AStuckAccountAsked19DaysAgoIsUntouched(t *testing.T) {
 // A deletion that was cancelled and left restoring is not a request any more.
 func TestRetention_ARestoringAccountKeepsItsAddress(t *testing.T) {
 	w := newStuckWorld(t)
-	w.exec(backdateSQL, alice, 21)
+	w.exec(backdateSQL, alice, 10)
 	w.exec(`UPDATE account_deletions SET status = 'restoring' WHERE user_id = $1`, alice)
 	if report := w.sweep(); report.Accounts != 0 || w.emailOf(alice) != aliceAddress {
 		t.Fatalf("report %+v, email %q: a restored account was hashed", report, w.emailOf(alice))
@@ -156,7 +156,7 @@ func TestRetention_ARestoringAccountKeepsItsAddress(t *testing.T) {
 // The purge of a hashed account finds only the digest: nothing plain comes back and nothing is mailed to it.
 func TestRetention_APurgeAfterTheHashingWritesAndMailsNoAddress(t *testing.T) {
 	w := newStuckWorld(t)
-	w.exec(backdateSQL, alice, 21)
+	w.exec(backdateSQL, alice, 10)
 	w.sweep()
 	w.projects.onDeleteNow = nil
 	w.svc.RunDue(context.Background())
@@ -173,7 +173,7 @@ func TestRetention_APurgeAfterTheHashingWritesAndMailsNoAddress(t *testing.T) {
 
 func TestRetention_AHashedStuckAccountIsNotMailedTheStuckNotice(t *testing.T) {
 	w := newStuckWorld(t)
-	w.exec(backdateSQL, alice, 21)
+	w.exec(backdateSQL, alice, 10)
 	w.sweep()
 	w.svc.RunDue(context.Background())
 	if len(w.mails.stuck) != 0 {
@@ -194,11 +194,11 @@ func (w *retentionWorld) purged(requestedDaysAgo, deletedDaysAgo int) {
 	}
 }
 
-func TestRetention_APurgedAccountCounts20DaysFromTheRequestNotThePurge(t *testing.T) {
+func TestRetention_APurgedAccountCounts9DaysFromTheRequestNotThePurge(t *testing.T) {
 	w := newStuckWorld(t)
-	w.purged(21, 1)
+	w.purged(10, 1)
 	if report := w.sweep(); report.Accounts != 1 {
-		t.Fatalf("report %+v, want the account asked 21 days ago", report)
+		t.Fatalf("report %+v, want the account asked 10 days ago", report)
 	}
 	if n := w.readable(aliceAddress); n != 0 {
 		t.Fatalf("%d places still hold the address", n)
@@ -216,10 +216,10 @@ func TestRetention_ACancelledEarlierRequestDoesNotStartTheClock(t *testing.T) {
 	}
 }
 
-// The address is free once hashed, so a second account can be asked away and reach day 20 with the same one.
+// The address is free once hashed, so a second account can be asked away and reach day 9 with the same one.
 func TestRetention_TwoStuckAccountsOfOneAddressAreBothHashed(t *testing.T) {
 	w := newStuckWorld(t)
-	w.exec(backdateSQL, alice, 21)
+	w.exec(backdateSQL, alice, 10)
 	w.sweep()
 	w.user(bob, "user")
 	w.exec(`UPDATE users SET email = $2 WHERE id = $1`, bob, strings.ToUpper(aliceAddress))
@@ -227,7 +227,7 @@ func TestRetention_TwoStuckAccountsOfOneAddressAreBothHashed(t *testing.T) {
 	w.project("proj-bob", "org-bob")
 	w.projects.onDeleteNow = func(string) error { return errors.New("teardown failed") }
 	w.request(t, bob)
-	w.exec(backdateSQL, bob, 21)
+	w.exec(backdateSQL, bob, 10)
 	if report := w.sweep(); report.Accounts != 1 {
 		t.Fatalf("report %+v, want bob's account", report)
 	}
@@ -240,7 +240,7 @@ func TestRetention_TwoStuckAccountsOfOneAddressAreBothHashed(t *testing.T) {
 // A purge that holds the account while the sweep reaches it wins; the next pass reads what it left.
 func TestRetention_ThePurgeAndTheSweepDoNotOverlap(t *testing.T) {
 	w := newStuckWorld(t)
-	w.exec(backdateSQL, alice, 21)
+	w.exec(backdateSQL, alice, 10)
 	tx, err := w.db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestRetention_ThePurgeAndTheSweepDoNotOverlap(t *testing.T) {
 	}
 	done := make(chan postgres.EmailRetentionReport, 1)
 	go func() {
-		report, err := w.pg.SweepDeletedAccountEmails(context.Background(), time.Now().AddDate(0, 0, -20), 50)
+		report, err := w.pg.SweepDeletedAccountEmails(context.Background(), time.Now().Add(-accountdelete.HashAddressAfter), 50)
 		if err != nil {
 			t.Errorf("sweep: %v", err)
 		}

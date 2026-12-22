@@ -10,7 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
-// The rows of an account whose deletion is still pending 20 days after it was asked (EXC-1139): the purge would
+// The rows of an account whose deletion is still pending 9 days after it was asked (EXC-1139): the purge would
 // remove them, but something still blocks it.
 
 const (
