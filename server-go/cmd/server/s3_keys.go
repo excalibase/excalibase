@@ -63,18 +63,15 @@ func newS3Keys(members custommw.DeployTokenStanding, sqlStore storage.PlatformSt
 	if storageSvc == nil || vc == nil {
 		return nil
 	}
-	return buildS3Keys(sqlStore, s3keys.NewVaultSecrets(vc), s3KeyStanding{members: members}, s3KeyBuckets{storage: storageSvc})
+	return s3keys.NewService(s3keys.NewPostgresStore(sqlStore.DB()), s3keys.NewVaultSecrets(vc), s3KeyStanding{members: members}, s3KeyBuckets{storage: storageSvc})
 }
 
-// buildS3Keys is newS3Keys with its collaborators given, so a test can run the
-// real wiring against the platform database. Every gateway call asks the
-// project's standing through the org guard (EXC-1106). The guard is told no
-// replica count: the pods' heartbeats set it for every guard (SetLiveReplicas),
-// and this keeps main.go, which is over the complexity limit, untouched.
-func buildS3Keys(sqlStore storage.PlatformStore, secrets s3keys.Secrets, standing s3keys.CanUser, buckets s3keys.BucketExister) *s3keys.Service {
-	keys := s3keys.NewService(s3keys.NewPostgresStore(sqlStore.DB()), secrets, standing, buckets)
-	keys.SetServing(s3KeyServing{guard: newOrgGuard(0, sqlStore, sqlStore)})
-	return keys
+// serveS3KeysByProject makes every gateway call ask the project's standing
+// through the org guard, told the configured replica count like every other
+// guard (EXC-916, EXC-1106). Called from wireS3Keys, in the same expression
+// that builds the gateway handler, so the gateway never runs without it.
+func serveS3KeysByProject(cfg config.AppConfig, keys *s3keys.Service, sqlStore storage.PlatformStore) {
+	keys.SetServing(s3KeyServing{guard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore)})
 }
 
 // wireS3Keys revokes a deleted project's keys and serves them to Studio and MCP.
@@ -83,6 +80,7 @@ func wireS3Keys(cfg config.AppConfig, keys *s3keys.Service, sqlStore storage.Pla
 		return nil
 	}
 	provSvc.SetS3KeyPurger(keys)
+	serveS3KeysByProject(cfg, keys, sqlStore)
 	h := handler.NewS3KeysHandler(keys, cfg.S3PublicURL)
 	h.SetAuditLog(sqlStore)
 	if cfg.S3PublicURL == "" {
