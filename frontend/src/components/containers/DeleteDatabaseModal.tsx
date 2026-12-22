@@ -22,20 +22,20 @@ const names = (databases: readonly { name: string }[]): string =>
 
 // One database of several goes: which one, what goes with it, and what stays (EXC-946). Traced against the
 // deletion steps: the database's files, functions, access rules and end users go with it; its backups are kept
-// for 14 days; the project, its other databases, its apps and its members stay.
+// for 13 days; the project, its other databases, its apps and its members stay.
 function severalMessage(siblings: DatabaseSiblings, projectId: string): string {
   const { self, others, container, readers } = siblings;
   const reading =
     readers.length > 0 ? ` These apps read it and lose it: ${readers.join(', ')}.` : '';
   return (
     `This stops the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now and permanently deletes it after 7 days; an org owner can cancel until then. ` +
-    `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. Its backups are kept for 14 days. ` +
+    `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. Its backups are kept for 13 days. ` +
     `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading} ` +
     `A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.`
   );
 }
 
-const KEPT_DAYS = 14;
+const KEPT_DAYS = 13;
 
 // What the checkbox does, in both of its states. A project goes with its apps: their disks are copied first and the
 // copy is kept like a backup, unless the backups are deleted too, and then no copy is made. One database of several

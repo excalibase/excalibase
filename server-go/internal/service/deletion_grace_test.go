@@ -253,8 +253,8 @@ func TestRunDueDeletionsHardDeletesOnlyAfterTheGracePeriod(t *testing.T) {
 	if !ok {
 		t.Fatal("the kept backups must be recorded with a purge date")
 	}
-	if !kept.PurgeAfter.Equal(h.now.Add(RetainedBackupPeriod)) || RetainedBackupPeriod != 14*24*time.Hour {
-		t.Fatalf("purge after = %v, want deletion + 14 days", kept.PurgeAfter)
+	if !kept.PurgeAfter.Equal(h.now.Add(RetainedBackupPeriod)) || RetainedBackupPeriod != 13*24*time.Hour {
+		t.Fatalf("purge after = %v, want deletion + 13 days", kept.PurgeAfter)
 	}
 }
 
@@ -501,5 +501,21 @@ func TestRunDueDeletionsLeavesAProjectBeingRestored(t *testing.T) {
 	}
 	if row := h.row(t); row == nil || row.Status != string(domain.StatusPendingDeletion) {
 		t.Fatalf("row %+v", row)
+	}
+}
+
+// Decree 356, 20 days: the 7-day wait plus the kept backups must end by day 20, so
+// kept project backups stay 13 days after the hard delete (owner, 2026-12-22), in
+// both stores that hold them.
+func TestKeptBackupsAreDueThirteenDaysAfterTheHardDelete(t *testing.T) {
+	const thirteen = 13 * 24 * time.Hour
+	if RetainedBackupPeriod != thirteen {
+		t.Fatalf("project backups are kept %v, want 13 days", RetainedBackupPeriod)
+	}
+	if storage.RetainedServiceBackupPeriod != thirteen {
+		t.Fatalf("service backups are kept %v, want 13 days", storage.RetainedServiceBackupPeriod)
+	}
+	if DeletionGracePeriod+RetainedBackupPeriod > 20*24*time.Hour {
+		t.Fatalf("wait %v + kept backups %v is past the 20-day rule", DeletionGracePeriod, RetainedBackupPeriod)
 	}
 }

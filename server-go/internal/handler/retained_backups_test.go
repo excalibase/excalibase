@@ -100,7 +100,7 @@ func TestAnAdminListsTheirOrgsHeldBackupsWithoutInternals(t *testing.T) {
 		Backups       []map[string]any `json:"backups"`
 		RetentionDays int              `json:"retentionDays"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Backups) != 1 || got.RetentionDays != 14 {
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Backups) != 1 || got.RetentionDays != 13 {
 		t.Fatalf("%v %s", err, body)
 	}
 	b := got.Backups[0]
