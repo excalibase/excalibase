@@ -126,39 +126,54 @@ func TestIntegration_AHeldBackupStreamsThroughOurHost(t *testing.T) {
 			t.Fatalf("the link shows %q: %s", leak, link.URL)
 		}
 	}
-	whole := hashFrom(t, 0, heldObjectSize)
-	middle := hashFrom(t, heldCutAt, 1<<20)
-	rest := hashFrom(t, heldCutAt, heldObjectSize-heldCutAt)
-	head := hashFrom(t, 0, heldCutAt)
 	client := server.Client()
 
+	want := heldHashes{whole: hashFrom(t, 0, heldObjectSize), head: hashFrom(t, 0, heldCutAt),
+		middle: hashFrom(t, heldCutAt, 1<<20), rest: hashFrom(t, heldCutAt, heldObjectSize-heldCutAt)}
 	runtime.GC()
 	peak := peakHeap(func() {
-		full := fetchHeld(t, client, link.URL, nil)
-		etag := full.Header.Get("ETag")
-		if got := bodyHash(t, full, http.StatusOK, heldObjectSize); got != whole {
-			t.Fatal("the whole file differs")
-		}
-		part := fetchHeld(t, client, link.URL, map[string]string{"Range": "bytes=" + strconv.FormatInt(heldCutAt, 10) + "-" + strconv.FormatInt(heldCutAt+1<<20-1, 10)})
-		if got := bodyHash(t, part, http.StatusPartialContent, 1<<20); got != middle {
-			t.Fatal("the middle range differs")
-		}
-		cut := fetchHeld(t, client, link.URL, nil)
-		sum := sha256.New()
-		if _, err := io.CopyN(sum, cut.Body, heldCutAt); err != nil {
-			t.Fatal(err)
-		}
-		_ = cut.Body.Close()
-		if hex.EncodeToString(sum.Sum(nil)) != head {
-			t.Fatal("the bytes before the cut differ")
-		}
-		resumed := fetchHeld(t, client, link.URL, map[string]string{"Range": "bytes=" + strconv.FormatInt(heldCutAt, 10) + "-", "If-Range": etag})
-		if got := bodyHash(t, resumed, http.StatusPartialContent, heldObjectSize-heldCutAt); got != rest {
-			t.Fatal("the resumed part differs")
-		}
+		etag := readWholeAndARange(t, client, link.URL, want)
+		cutAndResume(t, client, link.URL, etag, want)
 	})
 	t.Logf("peak live heap while serving a %d MiB backup: %.0f MiB", heldObjectSize>>20, peak)
 	if peak > 64 {
 		t.Fatalf("peak heap %.0f MiB: the object is being held", peak)
+	}
+}
+
+type heldHashes struct{ whole, head, middle, rest string }
+
+func heldRangeFrom(from int64, to string) string {
+	return "bytes=" + strconv.FormatInt(from, 10) + "-" + to
+}
+
+func readWholeAndARange(t *testing.T, client *http.Client, link string, want heldHashes) (etag string) {
+	t.Helper()
+	full := fetchHeld(t, client, link, nil)
+	etag = full.Header.Get("ETag")
+	if got := bodyHash(t, full, http.StatusOK, heldObjectSize); got != want.whole {
+		t.Fatal("the whole file differs")
+	}
+	part := fetchHeld(t, client, link, map[string]string{"Range": heldRangeFrom(heldCutAt, strconv.FormatInt(heldCutAt+1<<20-1, 10))})
+	if got := bodyHash(t, part, http.StatusPartialContent, 1<<20); got != want.middle {
+		t.Fatal("the middle range differs")
+	}
+	return etag
+}
+
+func cutAndResume(t *testing.T, client *http.Client, link, etag string, want heldHashes) {
+	t.Helper()
+	cut := fetchHeld(t, client, link, nil)
+	sum := sha256.New()
+	if _, err := io.CopyN(sum, cut.Body, heldCutAt); err != nil {
+		t.Fatal(err)
+	}
+	_ = cut.Body.Close()
+	if hex.EncodeToString(sum.Sum(nil)) != want.head {
+		t.Fatal("the bytes before the cut differ")
+	}
+	resumed := fetchHeld(t, client, link, map[string]string{"Range": heldRangeFrom(heldCutAt, ""), "If-Range": etag})
+	if got := bodyHash(t, resumed, http.StatusPartialContent, heldObjectSize-heldCutAt); got != want.rest {
+		t.Fatal("the resumed part differs")
 	}
 }

@@ -159,16 +159,21 @@ func TestAHeldDownloadThatCannotBeServedNamesNothing(t *testing.T) {
 			if w.Code != tc.status || (tc.body != "" && strings.TrimSpace(w.Body.String()) != tc.body) {
 				t.Fatalf("%d %q", w.Code, w.Body)
 			}
-			dump := w.Body.String() + fmt.Sprint(w.Header())
-			for _, bad := range []string{"cloudflarestorage", "acct123", "platform-backups", "bkt_", "database/", "prj-1"} {
-				if strings.Contains(dump, bad) {
-					t.Errorf("the answer shows %q: %s", bad, dump)
-				}
-			}
-			if w.Header().Get("Content-Disposition") != "" {
-				t.Error("a refusal is not a file")
-			}
+			assertNamesNoStore(t, w)
 		})
+	}
+}
+
+func assertNamesNoStore(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+	dump := w.Body.String() + fmt.Sprint(w.Header())
+	for _, bad := range []string{"cloudflarestorage", "acct123", "platform-backups", "bkt_", "database/", "prj-1"} {
+		if strings.Contains(dump, bad) {
+			t.Errorf("the answer shows %q: %s", bad, dump)
+		}
+	}
+	if w.Header().Get("Content-Disposition") != "" {
+		t.Error("a refusal is not a file")
 	}
 }
 
@@ -182,16 +187,16 @@ func TestAHandlerWithoutActionsServesNoLink(t *testing.T) {
 
 // blockedDownload is an open object whose body waits until released or cancelled.
 type blockedDownload struct {
-	ctx     context.Context
-	release <-chan struct{}
+	cancelled <-chan struct{}
+	release   <-chan struct{}
 }
 
 func (b blockedDownload) Read([]byte) (int, error) {
 	select {
 	case <-b.release:
 		return 0, io.EOF
-	case <-b.ctx.Done():
-		return 0, b.ctx.Err()
+	case <-b.cancelled:
+		return 0, context.Canceled
 	}
 }
 
@@ -202,7 +207,7 @@ func TestDownloadsAreCappedPerPodAndPerOrg(t *testing.T) {
 	started := make(chan struct{}, 8)
 	_, _, r := servingHandler(oneTarget(func(ctx context.Context, _ string) (*storagesvc.StreamedObject, error) {
 		started <- struct{}{}
-		return &storagesvc.StreamedObject{ContentLength: 1, Body: blockedDownload{ctx, release}}, nil
+		return &storagesvc.StreamedObject{ContentLength: 1, Body: blockedDownload{ctx.Done(), release}}, nil
 	}))
 	get := func(org string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -233,7 +238,7 @@ func TestOneDownloadPerOrg(t *testing.T) {
 	started := make(chan struct{}, 4)
 	_, _, r := servingHandler(oneTarget(func(ctx context.Context, _ string) (*storagesvc.StreamedObject, error) {
 		started <- struct{}{}
-		return &storagesvc.StreamedObject{ContentLength: 1, Body: blockedDownload{ctx, release}}, nil
+		return &storagesvc.StreamedObject{ContentLength: 1, Body: blockedDownload{ctx.Done(), release}}, nil
 	}))
 	done := make(chan struct{})
 	go func() { defer close(done); serveHeld(r, http.MethodGet, nil) }()
@@ -285,7 +290,7 @@ func TestAClientThatStopsReadingIsCutAndItsSlotFreed(t *testing.T) {
 func TestAStoreThatStopsSendingIsCancelled(t *testing.T) {
 	returned := make(chan struct{})
 	h, _, r := servingHandler(oneTarget(func(ctx context.Context, _ string) (*storagesvc.StreamedObject, error) {
-		return &storagesvc.StreamedObject{ContentLength: 10, Body: blockedDownload{ctx, nil}}, nil
+		return &storagesvc.StreamedObject{ContentLength: 10, Body: blockedDownload{ctx.Done(), nil}}, nil
 	}))
 	h.downloadStall = 100 * time.Millisecond
 	go func() { defer close(returned); serveHeld(r, http.MethodGet, nil) }()
