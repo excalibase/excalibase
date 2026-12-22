@@ -184,3 +184,33 @@ func terminatePostgres(ctx context.Context, container *postgres.PostgresContaine
 		_ = container.Terminate(ctx)
 	}
 }
+
+// EXC-1158: the engine serves no relation an extension owns (spatial_ref_sys),
+// so a rule on one would never apply. A table added to plpgsql stands in.
+const extensionOwnedPostgres = `
+CREATE SCHEMA extensions;
+CREATE TABLE extensions.spatial_ref_sys (srid int PRIMARY KEY);
+CREATE VIEW extensions.spatial_view AS SELECT srid FROM extensions.spatial_ref_sys;
+CREATE TABLE extensions.our_notes (srid int PRIMARY KEY);
+ALTER EXTENSION plpgsql ADD TABLE extensions.spatial_ref_sys;
+ALTER EXTENSION plpgsql ADD VIEW extensions.spatial_view`
+
+func TestIntegration_CheckLiveRefusesExtensionOwnedRelations(t *testing.T) {
+	db := startPostgres(t)
+	if _, err := db.ExecContext(context.Background(), extensionOwnedPostgres); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	source := func(ctx context.Context, schemaName string) (*LiveSchema, error) {
+		return ReadPostgresSchema(ctx, db, schemaName)
+	}
+	for _, name := range []string{"extensions.spatial_ref_sys", "extensions.spatial_view"} {
+		reason := refusal(t, source, name, "select", `{"filter":{},"columns":"*"}`)
+		if !strings.Contains(reason, name) || !strings.Contains(reason, "extension") {
+			t.Errorf("%s: reason %q, want a refusal naming it", name, reason)
+		}
+	}
+	// The paired control: a table of the same schema that no extension owns.
+	if reason := refusal(t, source, "extensions.our_notes", "select", `{"filter":{},"columns":"*"}`); reason != "" {
+		t.Errorf("our own table refused: %s", reason)
+	}
+}

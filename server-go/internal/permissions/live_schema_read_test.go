@@ -21,10 +21,10 @@ func mockDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 }
 
 func shapeRows() *sqlmock.Rows {
-	return sqlmock.NewRows([]string{"name", "view", "column"}).
-		AddRow("orders", false, "id").AddRow("orders", false, "status").
-		AddRow("items", false, "id").AddRow("items", false, "order_id").
-		AddRow("empty_view", true, nil)
+	return sqlmock.NewRows([]string{"name", "view", "column", "extension_owned"}).
+		AddRow("orders", false, "id", false).AddRow("orders", false, "status", false).
+		AddRow("items", false, "id", false).AddRow("items", false, "order_id", false).
+		AddRow("empty_view", true, nil, false)
 }
 
 func keyRows(schemaName string) *sqlmock.Rows {

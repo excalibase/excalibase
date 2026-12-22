@@ -25,6 +25,9 @@ type TableShape struct {
 	Name    string
 	View    bool
 	Columns []string
+	// ExtensionOwned marks a relation an extension owns, which the engine
+	// does not serve.
+	ExtensionOwned bool
 }
 
 // KeyColumn is one column of a foreign key touching a schema.
@@ -42,8 +45,9 @@ type LiveSchema struct {
 }
 
 type liveTable struct {
-	view    bool
-	columns map[string]bool
+	view           bool
+	extensionOwned bool
+	columns        map[string]bool
 	// relationships maps each field name, canonical or alias, to its target.
 	relationships map[string]string
 	// crossSchema marks a table with a key to or from another schema, whose
@@ -60,7 +64,8 @@ func NewLiveSchema(name, database string, tables []TableShape, keys []KeyColumn)
 		for _, column := range table.Columns {
 			set[column] = true
 		}
-		live.tables[table.Name] = liveTable{view: table.View, columns: set, relationships: map[string]string{}}
+		live.tables[table.Name] = liveTable{view: table.View, extensionOwned: table.ExtensionOwned, columns: set,
+			relationships: map[string]string{}}
 		columns[table.Name] = table.Columns
 	}
 	var rows []schema.RelationshipInfo
@@ -104,6 +109,9 @@ func CheckLive(ctx context.Context, source SchemaSource, table, operation string
 	shape, err := checker.table(ctx, table)
 	if err != nil {
 		return err
+	}
+	if shape.extensionOwned {
+		return invalid("%s belongs to a database extension; the API does not serve it, so a rule on it would never apply", table)
 	}
 	if shape.view && operation != "select" {
 		return invalid("%s is a view; only a select permission applies to it", table)
