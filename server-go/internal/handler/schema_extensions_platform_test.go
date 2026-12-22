@@ -147,6 +147,7 @@ func TestPlatformExtensionFailures(t *testing.T) {
 		text string
 	}{
 		"in use": {service.ErrExtensionInUse, http.StatusConflict, "cascade"},
+		"busy":   {service.ErrExtensionBusy, http.StatusConflict, "try again"},
 		"other":  {errors.New("exec: boom"), http.StatusInternalServerError, ""},
 	}
 	for name, c := range cases {

@@ -67,5 +67,9 @@ func platformExtensionError(w http.ResponseWriter, err error) {
 		httpError(w, "other objects depend on this extension: disable it with cascade", http.StatusConflict)
 		return
 	}
+	if errors.Is(err, service.ErrExtensionBusy) {
+		httpError(w, "the database is busy: try again in a moment", http.StatusConflict)
+		return
+	}
 	schemaError(w, err, http.StatusInternalServerError)
 }

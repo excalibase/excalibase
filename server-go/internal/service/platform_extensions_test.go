@@ -19,7 +19,7 @@ func TestInstallPlatformExtensionRunsTheFixedStatementOnThePrimary(t *testing.T)
 	if len(h.kube.ExecStdin) != 1 {
 		t.Fatalf("%d statements sent", len(h.kube.ExecStdin))
 	}
-	if !strings.HasSuffix(h.kube.ExecStdin[0], "\nCREATE EXTENSION IF NOT EXISTS vector SCHEMA public;\n") {
+	if !strings.HasSuffix(h.kube.ExecStdin[0], "\nSET lock_timeout = '3s';\nCREATE EXTENSION IF NOT EXISTS vector SCHEMA public;\n") {
 		t.Errorf("sent %q", h.kube.ExecStdin[0])
 	}
 	if !containsCall(h.kube.Calls, "ExecInPod:"+mongoPrimary) {
@@ -60,5 +60,25 @@ func TestRemovePlatformExtensionSaysWhenObjectsDependOnIt(t *testing.T) {
 
 	if !errors.Is(err, ErrExtensionInUse) {
 		t.Errorf("err %v, want ErrExtensionInUse", err)
+	}
+}
+
+// A cascade drop waits for the customer's own tables; it must give up rather
+// than queue every later query behind it.
+func TestPlatformExtensionStatementsDoNotWaitForALockForever(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	ctx := context.Background()
+	if err := h.svc.RemovePlatformExtension(ctx, mongoProject, "appdb", "vector", true); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.kube.ExecStdin[0]
+	bound := strings.Index(sent, "SET lock_timeout = '3s';\n")
+	if bound < 0 || bound > strings.Index(sent, "DROP EXTENSION") {
+		t.Errorf("sent %q", sent)
+	}
+
+	h.kube.ExecError[mongoPrimary] = errors.New("exec: exit 3 (stderr: ERROR:  canceling statement due to lock timeout)")
+	if err := h.svc.RemovePlatformExtension(ctx, mongoProject, "appdb", "vector", true); !errors.Is(err, ErrExtensionBusy) {
+		t.Errorf("err %v, want ErrExtensionBusy", err)
 	}
 }
