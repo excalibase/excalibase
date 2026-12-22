@@ -118,3 +118,14 @@ func TestRenewalPassCapAllowsAFleetOfThousands(t *testing.T) {
 		t.Fatalf("pass cap %v is under the 15 minutes a fleet of 5,000 logins needs", renewalPassTimeout)
 	}
 }
+
+// A pass that follows another at once must be able to list: the flag that stops a second list stacking on
+// a hung one is cleared before the first list's answer is handed back, not after (EXC-1067).
+func TestListProjects_ASecondListRightAfterTheFirstIsNeverRefused(t *testing.T) {
+	lab, _ := resumeLab(t)
+	for i := 0; i < 20000; i++ {
+		if _, err := lab.renewer.listProjects(context.Background()); err != nil {
+			t.Fatalf("list %d was refused: %v", i, err)
+		}
+	}
+}
