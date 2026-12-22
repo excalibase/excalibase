@@ -4,6 +4,7 @@ import { INPUT_CLASS } from '../../../ui/inputStyles';
 import type { ExtensionInfo } from '../../../../types/schema';
 import type { DatabaseInstance } from '../../../../types';
 import { ActionError, DropConfirm, EmptyView, ListLoading, LoadFailed, ViewHead, dangerLink, linkButton, useSingleFlight } from './MoreParts';
+import { RoleGate, RoleReason } from '../../../shared/RoleGate';
 
 function Card({ ext, children }: { readonly ext: ExtensionInfo; readonly children: React.ReactNode }) {
   const installed = ext.installedVersion !== null;
@@ -50,12 +51,13 @@ export function ExtensionsView({ project }: { readonly project: DatabaseInstance
     <div data-testid="extensions-page">
       <ViewHead title="Extensions" description="Postgres extensions installed in this database and the ones available."
         action={<input type="search" aria-label="Search extensions" placeholder="Search extensions" value={search} onChange={(e) => setSearch(e.target.value)} className={`${INPUT_CLASS} !w-56`} />} />
+      <RoleReason projectId={projectId} need="developer" what="changing extensions" />
       <ActionError error={enable.error} fallback="The extension was not enabled" />
       <Group title="Installed" items={shown.filter((e) => e.installedVersion)}>
-        {(ext) => ext.canDisable && <button type="button" className={dangerLink} aria-label={`Disable ${ext.name}`} onClick={() => setDropping(ext.name)}>Disable</button>}
+        {(ext) => ext.canDisable && <RoleGate projectId={projectId} need="developer" what="changing extensions" quiet><button type="button" className={dangerLink} aria-label={`Disable ${ext.name}`} onClick={() => setDropping(ext.name)}>Disable</button></RoleGate>}
       </Group>
       <Group title="Available" items={shown.filter((e) => !e.installedVersion)}>
-        {(ext) => <button type="button" className={linkButton} aria-label={`Enable ${ext.name}`} disabled={enable.isPending} onClick={() => turnOn(ext.name)}>Enable</button>}
+        {(ext) => <RoleGate projectId={projectId} need="developer" what="changing extensions" quiet><button type="button" className={linkButton} aria-label={`Enable ${ext.name}`} disabled={enable.isPending} onClick={() => turnOn(ext.name)}>Enable</button></RoleGate>}
       </Group>
       {shown.length === 0 && <EmptyView title={search ? 'No extension matches' : 'No extensions'}>{search ? 'Clear the search to see them all.' : 'This database offers none.'}</EmptyView>}
       <DropConfirm open={dropping !== null} title="Disable extension" confirmLabel="Disable extension" confirmText={dropping ?? undefined}

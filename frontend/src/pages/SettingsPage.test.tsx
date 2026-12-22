@@ -6,6 +6,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SettingsPage } from './SettingsPage';
 import { api } from '../api/client';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));

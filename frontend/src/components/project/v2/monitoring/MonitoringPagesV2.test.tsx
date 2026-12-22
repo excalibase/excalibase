@@ -9,6 +9,8 @@ import { api } from '../../../../api/client';
 import { formatInstant } from '../../../../utils/instant';
 import { plane, renderTab, resetPlane } from '../../../services/v2/dbTabTestKit';
 
+vi.mock('../../../../hooks/useProjectRole', async (original) => (await import('../../../../test/projectRole')).asOwner(original));
+
 vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 

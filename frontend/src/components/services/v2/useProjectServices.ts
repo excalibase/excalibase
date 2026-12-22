@@ -8,6 +8,7 @@ import { useEdgeFunctions } from '../../../hooks/useEdgeFunctions';
 import type { DatabaseInstance } from '../../../types';
 import type { EdgeFunction } from '../../../types/edgefn';
 import type { ServiceRef } from './panelState';
+import { useProjectRole } from '../../../hooks/useProjectRole';
 
 export interface ProjectServices {
   // The project record, whether or not it has a database.
@@ -24,6 +25,9 @@ export interface ProjectServices {
   readonly storageOffered: boolean;
   // False when the install does not mount edge functions: its list answers 404.
   readonly functionsOffered: boolean;
+  // What this caller may add: an app, site, function or bucket needs Developer, a database Admin.
+  readonly canDevelop: boolean;
+  readonly canAdmin: boolean;
   readonly loading: boolean;
   readonly error: unknown;
 }
@@ -36,6 +40,7 @@ export function useProjectServices(projectId: string): ProjectServices {
   const { enabled: appHosting, isLoading: hostingLoading } = useAppHostingEnabled();
   const { enabled: sitesOn, isLoading: sitesConfigLoading } = useSitesEnabled();
   const instance = useInstance(projectId);
+  const role = useProjectRole(projectId);
   const apps = useApps(projectId, appHosting);
   const sites = useSites(sitesOn ? projectId : '');
   // An install with no file storage says so in its config: its routes are not mounted, so they are not asked.
@@ -59,7 +64,9 @@ export function useProjectServices(projectId: string): ProjectServices {
     sitesOn,
     storageOffered,
     functionsOffered,
-    loading: hostingLoading || sitesConfigLoading || storage.isLoading || instance.isLoading || apps.isLoading || sites.isLoading || buckets.isLoading || functions.isLoading,
+    canDevelop: role.canDevelop,
+    canAdmin: role.canAdmin,
+    loading: role.isLoading || hostingLoading || sitesConfigLoading || storage.isLoading || instance.isLoading || apps.isLoading || sites.isLoading || buckets.isLoading || functions.isLoading,
     error: instance.error ?? apps.error ?? sites.error ?? (storageOffered ? buckets.error : undefined) ?? (isNotOffered(functions.error) ? undefined : functions.error),
   };
 }

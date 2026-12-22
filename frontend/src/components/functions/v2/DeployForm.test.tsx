@@ -6,6 +6,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { api } from '../../../api/client';
 import { DeployForm } from './DeployForm';
 
+vi.mock('../../../hooks/useProjectRole', async (original) => (await import('../../../test/projectRole')).asOwner(original));
+
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 const fn = { id: 'hello', projectId: 'p1', name: 'Hello', files: [{ path: 'index.ts', content: 'a' }], active: true, version: 2, createdAt: '', updatedAt: '' };

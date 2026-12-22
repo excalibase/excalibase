@@ -10,6 +10,7 @@ import { formatDiskBytes, sizeToBytes } from '../../utils/diskSize';
 import { secondaryButton } from './ContainerBits';
 import { AppDiskResize } from './AppDiskResize';
 import { cn } from '../../utils/cn';
+import { RoleGate } from '../shared/RoleGate';
 
 interface AppDiskCardProps {
   readonly app: App & { disk: AppDisk };
@@ -101,15 +102,17 @@ export function AppDiskCard({ app }: AppDiskCardProps) {
         <h4 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
           <HardDrive className="w-4 h-4" /> Disk
         </h4>
-        <button
-          type="button"
-          onClick={() => disk.refetch()}
-          disabled={disk.isFetching}
-          className={secondaryButton}
-          data-testid="disk-refresh"
-        >
-          <RefreshCw className={cn('w-4 h-4', disk.isFetching && 'animate-spin')} /> Refresh
-        </button>
+        <RoleGate projectId={app.projectId} need="developer" what="measuring and resizing the disk" quiet>
+          <button
+            type="button"
+            onClick={() => disk.refetch()}
+            disabled={disk.isFetching}
+            className={secondaryButton}
+            data-testid="disk-refresh"
+          >
+            <RefreshCw className={cn('w-4 h-4', disk.isFetching && 'animate-spin')} /> Refresh
+          </button>
+        </RoleGate>
       </div>
       <p className="text-sm text-text-secondary">
         <span className="font-mono">{app.disk.mountPath}</span> ·{' '}
@@ -121,7 +124,9 @@ export function AppDiskCard({ app }: AppDiskCardProps) {
         briefly unavailable while the old copy stops before the new one starts. Deleting the
         container deletes the disk.
       </p>
-      <AppDiskResize app={app} usedBytes={disk.data?.usedBytes} />
+      <RoleGate projectId={app.projectId} need="developer" what="measuring and resizing the disk" className="block">
+        <AppDiskResize app={app} usedBytes={disk.data?.usedBytes} />
+      </RoleGate>
     </section>
   );
 }

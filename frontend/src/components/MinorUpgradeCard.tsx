@@ -5,6 +5,7 @@ import { ConfirmModal } from './ui/ConfirmModal';
 import type { DatabaseInstance } from '../types';
 import { serverErrorMessage } from '../utils/serverError';
 import { isMySQLProject } from '../utils/engine';
+import { RoleGate } from './shared/RoleGate';
 
 interface MinorUpgradeCardProps {
   readonly project: DatabaseInstance;
@@ -39,16 +40,18 @@ export function MinorUpgradeCard({ project }: MinorUpgradeCardProps) {
         {project.status !== 'ACTIVE' && ' The project must be active before it can be upgraded.'}
       </p>
 
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        disabled={blocked || upgrade.isPending}
-        data-testid="minor-upgrade-btn"
-        className="flex items-center gap-2 px-4 py-2 bg-accent-primary hover:opacity-90 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {upgrade.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUpCircle className="w-4 h-4" />}
-        Upgrade to newest patch
-      </button>
+      <RoleGate projectId={project.projectId} need="admin" what="upgrading the database">
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          disabled={blocked || upgrade.isPending}
+          data-testid="minor-upgrade-btn"
+          className="flex items-center gap-2 px-4 py-2 bg-accent-primary hover:opacity-90 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {upgrade.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUpCircle className="w-4 h-4" />}
+          Upgrade to newest patch
+        </button>
+      </RoleGate>
 
       {upgrade.isError && (
         <p className="text-xs text-color-error mt-3" data-testid="minor-upgrade-error">
