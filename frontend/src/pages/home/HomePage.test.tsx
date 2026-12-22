@@ -6,6 +6,8 @@ import { recordVisit } from './recentlyVisited';
 import { api } from '../../api/client';
 import { mountWith, project } from '../../test/homeFixtures';
 
+vi.mock('../../hooks/useProjectRole', async (original) => (await import('../../test/projectRole')).asOwner(original));
+
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const NOW = Date.now();

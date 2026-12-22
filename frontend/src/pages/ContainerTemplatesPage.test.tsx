@@ -7,6 +7,8 @@ import { ContainerTemplatesPage } from './ContainerTemplatesPage';
 import { api } from '../api/client';
 import type { AppTemplate, TemplateFit } from '../api/appTemplates';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() },
 }));

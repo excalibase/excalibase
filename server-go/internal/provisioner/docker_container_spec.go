@@ -58,6 +58,8 @@ type ContainerState struct {
 	Found     bool
 	Running   bool
 	StartedAt time.Time
+	// Image is the image reference the container was created from.
+	Image string
 	// HostPorts maps a published container port ("5432") to its host port.
 	HostPorts map[string]int
 }
@@ -73,6 +75,9 @@ func (r *RealDockerClient) ContainerState(ctx context.Context, id string) (Conta
 		return ContainerState{}, fmt.Errorf("inspect container %s: %w", id, err)
 	}
 	state := ContainerState{ID: insp.ID, Found: true, HostPorts: map[string]int{}}
+	if insp.Config != nil {
+		state.Image = insp.Config.Image
+	}
 	if insp.State != nil {
 		state.Running = insp.State.Running
 		state.StartedAt, _ = time.Parse(time.RFC3339Nano, insp.State.StartedAt)

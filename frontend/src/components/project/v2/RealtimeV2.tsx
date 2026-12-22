@@ -8,6 +8,7 @@ import {
 } from '../../../hooks/useRealtime';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { EmptyNote, LoadingRows, ProjectPage, ROW_CARD } from './ProjectPage';
+import { RoleGate, RoleReason } from '../../shared/RoleGate';
 
 type Confirm = 'enable-all' | 'disable-all' | null;
 const ENABLE_ALL = 'enable-all';
@@ -37,11 +38,14 @@ export function RealtimeV2() {
     <ProjectPage testId="realtime-page" title="Realtime"
       description="Stream row-level changes for the tables you opt in. Subscribers receive INSERT, UPDATE and DELETE events over WebSocket."
       actions={(
-        <div className="flex gap-2">
-          <button type="button" className="btn" data-testid="realtime-disable-all" disabled={enabledCount === 0 || disableAll.isPending} onClick={() => setConfirm(DISABLE_ALL)}>Disable all</button>
-          <button type="button" className="pri" data-testid="realtime-enable-all" disabled={enabledCount === all.length || all.length === 0 || enableAll.isPending} onClick={() => setConfirm(ENABLE_ALL)}>Enable all</button>
-        </div>
+        <RoleGate projectId={projectId} need="developer" what="changing realtime" quiet>
+          <div className="flex gap-2">
+            <button type="button" className="btn" data-testid="realtime-disable-all" disabled={enabledCount === 0 || disableAll.isPending} onClick={() => setConfirm(DISABLE_ALL)}>Disable all</button>
+            <button type="button" className="pri" data-testid="realtime-enable-all" disabled={enabledCount === all.length || all.length === 0 || enableAll.isPending} onClick={() => setConfirm(ENABLE_ALL)}>Enable all</button>
+          </div>
+        </RoleGate>
       )}>
+      <RoleReason projectId={projectId} need="developer" what="changing realtime" />
       <div className={`${ROW_CARD} flex flex-wrap items-center justify-between`}>
         <span className="text-sm" data-testid="realtime-counter"><b>{enabledCount}</b> of <b>{all.length}</b> tables enabled</span>
         <label className="flex items-center gap-2 text-xs text-text-secondary">
@@ -63,12 +67,14 @@ export function RealtimeV2() {
           return (
             <li key={id} data-testid={`realtime-row-${id}`} className={`${ROW_CARD} flex items-center justify-between`}>
               <code className="min-w-0 truncate text-[13px]"><span className="text-text-tertiary">{t.schema}.</span>{t.table}</code>
-              <label className="flex items-center gap-2 text-xs text-text-secondary">
-                <input type="checkbox" role="switch" aria-label={`${t.schema}.${t.table}`} checked={t.enabled} data-testid={`realtime-toggle-${id}`}
-                  disabled={togglePending && pendingTable === t.table}
-                  onChange={() => (t.enabled ? disableTable : enableTable).mutate({ schema: t.schema, table: t.table })} />
-                {t.enabled ? 'Enabled' : 'Disabled'}
-              </label>
+              <RoleGate projectId={projectId} need="developer" what="changing realtime" quiet>
+                <label className="flex items-center gap-2 text-xs text-text-secondary">
+                  <input type="checkbox" role="switch" aria-label={`${t.schema}.${t.table}`} checked={t.enabled} data-testid={`realtime-toggle-${id}`}
+                    disabled={togglePending && pendingTable === t.table}
+                    onChange={() => (t.enabled ? disableTable : enableTable).mutate({ schema: t.schema, table: t.table })} />
+                  {t.enabled ? 'Enabled' : 'Disabled'}
+                </label>
+              </RoleGate>
             </li>
           );
         })}

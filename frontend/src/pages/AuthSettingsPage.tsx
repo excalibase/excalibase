@@ -12,6 +12,7 @@ import { GuestSignInCard } from '../components/auth/GuestSignInCard';
 import { MFACard } from '../components/auth/MFACard';
 import { RedirectUrlsCard } from '../components/auth/RedirectUrlsCard';
 import { serverErrorMessage } from '../utils/serverError';
+import { RoleGate } from '../components/shared/RoleGate';
 
 const inputClass = 'w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm';
 
@@ -100,16 +101,20 @@ export function AuthSettingsSections() {
   }
   return (
     <>
-      {isError || !data
-        ? <p className="text-sm text-red-400" role="alert">Could not load the auth settings.</p>
-        : <SiteUrlForm projectId={projectId || ''} initial={data} />}
+      <RoleGate projectId={projectId || ''} need="admin" what="changing sign-in settings" className="block">
+        {isError || !data
+          ? <p className="text-sm text-red-400" role="alert">Could not load the auth settings.</p>
+          : <SiteUrlForm projectId={projectId || ''} initial={data} />}
+      </RoleGate>
       {data && (
-        <div className="mt-8 space-y-6">
-          <RedirectUrlsCard projectId={projectId || ''} settings={data} />
-          <EmailSignInCard projectId={projectId || ''} settings={data} />
-          <GuestSignInCard projectId={projectId || ''} settings={data} />
-          <AuthProvidersCard projectId={projectId || ''} />
-        </div>
+        <RoleGate projectId={projectId || ''} need="admin" what="changing sign-in settings" quiet>
+          <div className="mt-8 space-y-6">
+            <RedirectUrlsCard projectId={projectId || ''} settings={data} />
+            <EmailSignInCard projectId={projectId || ''} settings={data} />
+            <GuestSignInCard projectId={projectId || ''} settings={data} />
+            <AuthProvidersCard projectId={projectId || ''} />
+          </div>
+        </RoleGate>
       )}
       {projectId && <div className="mt-8"><AuthHooksCard projectId={projectId} /></div>}
       {data && <div className="mt-8"><MFACard projectId={projectId || ''} settings={data} /></div>}

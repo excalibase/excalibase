@@ -9,6 +9,7 @@ import { isMySQLProject } from '../../../../utils/engine';
 import type { FunctionInfo } from '../../../../types/schema';
 import type { DatabaseInstance } from '../../../../types';
 import { ActionError, DropConfirm, EmptyView, Field, ListLoading, LoadFailed, ViewHead, dangerLink, formCard, mono, useSingleFlight } from './MoreParts';
+import { RoleGate, RoleReason } from '../../../shared/RoleGate';
 
 const signature = (fn: FunctionInfo) => `${fn.name}(${fn.argTypes})`;
 const BLANK = { name: '', language: 'plpgsql', returnType: 'void', args: '', body: '', volatility: 'VOLATILE' };
@@ -60,8 +61,9 @@ function PostgresFunctions({ project }: { readonly project: DatabaseInstance }) 
   if (list.isError) return <LoadFailed what="functions" error={list.error} onRetry={() => { void list.refetch(); }} />;
   return (
     <div data-testid="functions-page">
-      <ViewHead title="Functions" description="Functions and procedures defined in this database." action={<button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New function</button>} />
+      <ViewHead title="Functions" description="Functions and procedures defined in this database." action={<RoleGate projectId={projectId} need="developer" what="changing functions" quiet><button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New function</button></RoleGate>} />
       {creating && <NewFunctionForm projectId={projectId} onDone={() => setCreating(false)} />}
+      <RoleReason projectId={projectId} need="developer" what="changing functions" />
       {list.data.length === 0 && !creating && <EmptyView title="No functions yet">Write one in plain SQL or PL/pgSQL and call it from your queries.</EmptyView>}
       <ul className="space-y-2">
         {list.data.map((fn) => {
@@ -74,7 +76,9 @@ function PostgresFunctions({ project }: { readonly project: DatabaseInstance }) 
                   <span className="text-xs text-text-tertiary">→ {fn.returnType}</span>
                   <Badge>{fn.language}</Badge><Badge>{fn.volatility}</Badge>
                 </button>
-                <button type="button" className={dangerLink} aria-label={`Drop ${signature(fn)}`} onClick={() => setDropping({ name: fn.name, argTypes: fn.argTypes })}>Drop</button>
+                <RoleGate projectId={projectId} need="developer" what="changing functions" quiet>
+                  <button type="button" className={dangerLink} aria-label={`Drop ${signature(fn)}`} onClick={() => setDropping({ name: fn.name, argTypes: fn.argTypes })}>Drop</button>
+                </RoleGate>
               </div>
               {canDevelop && permissionDoc && (
                 <FunctionApiAccess projectId={projectId} fn={fn} tracked={permissionDoc.functions.find((t) => t.function === full)} roles={permissionDoc.functionPermissions.filter((p) => p.function === full).map((p) => p.role)} />

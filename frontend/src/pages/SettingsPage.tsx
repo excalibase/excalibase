@@ -32,6 +32,7 @@ import { PageHeader } from '../components/ui/v2/PageParts';
 import { formatInstant } from '../utils/instant';
 import { useOrgAccess } from '../hooks/useOrgAccess';
 import { useAuthStore } from '../stores/auth-store';
+import { RoleGate } from '../components/shared/RoleGate';
 
 interface RollbackResult {
   name: string;
@@ -315,14 +316,16 @@ function DeletionScheduled({ project, cancelDeletion }: Readonly<{ project: Data
           {projectOperationMessage(cancelDeletion.error, 'The deletion could not be cancelled; retry the request.')}
         </p>
       )}
-      <button
-        onClick={() => cancelDeletion.mutate(project.projectId)}
-        disabled={cancelDeletion.isPending}
-        className="flex items-center gap-2 px-4 py-2 border border-red-500/40 text-red-400 hover:bg-red-500/10 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
-        data-testid="cancel-deletion-btn"
-      >
-        <Shield className="w-4 h-4" /> Cancel deletion
-      </button>
+      <RoleGate projectId={project.projectId} need="owner" what="cancelling the deletion">
+        <button
+          onClick={() => cancelDeletion.mutate(project.projectId)}
+          disabled={cancelDeletion.isPending}
+          className="flex items-center gap-2 px-4 py-2 border border-red-500/40 text-red-400 hover:bg-red-500/10 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
+          data-testid="cancel-deletion-btn"
+        >
+          <Shield className="w-4 h-4" /> Cancel deletion
+        </button>
+      </RoleGate>
     </div>
   );
 }

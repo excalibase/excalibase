@@ -12,6 +12,7 @@ import { EmptyView, ListLoading, LoadFailed, ViewHead } from './MoreParts';
 import { MigrationForm } from './MigrationForm';
 import { useAccountNames } from '../app/useAccountNames';
 import type { NameOf } from '../app/deployRows';
+import { RoleGate, RoleReason } from '../../../shared/RoleGate';
 
 const DEFAULT_SQL = `-- Example: add a new table
 CREATE TABLE IF NOT EXISTS orders (
@@ -134,7 +135,8 @@ export function MigrationsView({ project }: { readonly project: DatabaseInstance
   return (
     <div data-testid="migrations-page">
       <ViewHead title="Migrations" description="The schema changes applied to this database, in order. An applied migration is never edited."
-        action={<button type="button" className="pri" disabled={open} onClick={openForm}>New migration</button>} />
+        action={<RoleGate projectId={projectId} need="developer" what="applying migrations" quiet><button type="button" className="pri" disabled={open} onClick={openForm}>New migration</button></RoleGate>} />
+      <RoleReason projectId={projectId} need="developer" what="applying migrations" />
       {outcome && (outcome.ok
         ? <output className="mb-3 block rounded-lg border border-ok-border bg-ok-surface px-3 py-2 text-sm text-ok-text">{outcome.text}</output>
         : <p role="alert" className="mb-3 break-words rounded-lg border border-bad-border bg-bad-surface px-3 py-2 text-sm text-bad-text">{outcome.text}</p>)}

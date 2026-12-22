@@ -18,11 +18,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
-// MigrationStatementTimeout is the longest a migration was held in one request before EXC-1155: it stays under
-// the 100 s after which Cloudflare closes a proxied request. A migration now answers within MigrationSyncWait and
-// runs on in the background for up to MigrationBackgroundTimeout.
-const MigrationStatementTimeout = 90 * time.Second
-
 const (
 	// MigrationBackgroundTimeout is how long a migration may run in the background, for every plan; it sets both the
 	// limit of each statement and of the whole run. MIGRATION_BACKGROUND_TIMEOUT changes it.
@@ -38,6 +33,8 @@ const (
 	migrationMaxRuns = 8
 	// migrationRunGrace is how long past the limit a run's context lives, so the database's own timeout answers first.
 	migrationRunGrace = 30 * time.Second
+	// migrationReadMargin is how much longer than a run a read on its connection waits.
+	migrationReadMargin = time.Minute
 	// migrationSettleGiveUp is how long a finished run keeps trying to save its result before it gives up.
 	migrationSettleGiveUp = 10 * time.Minute
 )
@@ -160,11 +157,17 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance, appName s
 		return nil, err
 	}
 	// The migration sets its own statement timeout (MigrationBackgroundTimeout); the read bound is longer still.
-	db, err := projectdb.OpenPostgres(dsn, projectdb.MigrationIOTimeout)
+	db, err := projectdb.OpenPostgres(dsn, s.readBound())
 	if err != nil {
 		return nil, fmt.Errorf("open tenant connection: %w", err)
 	}
 	return db, nil
+}
+
+// readBound is the wait on one read or write of a migration's connection: it outlasts the longest run, so the
+// database's answer, not a dropped connection, ends it.
+func (s *MigrationService) readBound() time.Duration {
+	return max(projectdb.MigrationIOTimeout, s.statementTimeout+s.runGrace+migrationReadMargin)
 }
 
 // ApplyMigration starts a migration and answers when it is done, or after MigrationSyncWait with the record still

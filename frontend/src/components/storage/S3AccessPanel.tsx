@@ -10,6 +10,7 @@ import {
   type S3Permissions,
 } from '../../api/s3Keys';
 import { formatInstant } from '../../utils/instant';
+import { RoleGate } from '../shared/RoleGate';
 
 function errorText(err: unknown, fallback: string): string {
   const axiosErr = err as { response?: { data?: { error?: string } } };
@@ -201,30 +202,34 @@ export function S3AccessPanel({ projectId, buckets }: S3AccessPanelProps) {
       </div>
       {error && <div role="alert" className="px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">{error}</div>}
       {created && <NewKeyNotice created={created} onDone={() => setCreated(null)} />}
-      <CreateKeyForm projectId={projectId} buckets={buckets} onCreated={setCreated} onError={setError} />
+      <RoleGate projectId={projectId} need="admin" what="managing S3 keys" className="block">
+        <CreateKeyForm projectId={projectId} buckets={buckets} onCreated={setCreated} onError={setError} />
+      </RoleGate>
       {keys.isLoading && <Loader2 className="w-5 h-5 animate-spin text-text-secondary" />}
       {keys.isError && <p className="text-sm text-red-400">{errorText(keys.error, 'Could not load keys')}</p>}
       {keys.isSuccess && listed.length === 0 && <p className="text-sm text-text-secondary">No keys yet.</p>}
       {listed.length > 0 && (
-        <table className="w-full text-sm">
-          <thead className="text-left text-text-secondary">
-            <tr><th className="py-2">Name</th><th>Access key id</th><th>Buckets</th><th>Permissions</th><th>Last used</th><th /></tr>
-          </thead>
-          <tbody>
-            {listed.map((key) => (
-              <tr key={key.id} data-testid={`s3-key-${key.id}`} className="border-t border-border-primary text-text-primary">
-                <td className="py-2">{key.name}</td>
-                <td><code className="text-xs">{key.accessKeyId}</code></td>
-                <td>{key.buckets.length === 0 ? 'All buckets' : key.buckets.join(', ')}</td>
-                <td>{permissionsText(key)}</td>
-                <td>{key.lastUsedAt ? formatInstant(key.lastUsedAt) : 'never'}</td>
-                <td className="text-right">
-                  <button type="button" onClick={() => revoke(key.id, key.name)} className="text-red-400 hover:text-red-300">Revoke</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <RoleGate projectId={projectId} need="admin" what="managing S3 keys" quiet className="block">
+          <table className="w-full text-sm">
+            <thead className="text-left text-text-secondary">
+              <tr><th className="py-2">Name</th><th>Access key id</th><th>Buckets</th><th>Permissions</th><th>Last used</th><th /></tr>
+            </thead>
+            <tbody>
+              {listed.map((key) => (
+                <tr key={key.id} data-testid={`s3-key-${key.id}`} className="border-t border-border-primary text-text-primary">
+                  <td className="py-2">{key.name}</td>
+                  <td><code className="text-xs">{key.accessKeyId}</code></td>
+                  <td>{key.buckets.length === 0 ? 'All buckets' : key.buckets.join(', ')}</td>
+                  <td>{permissionsText(key)}</td>
+                  <td>{key.lastUsedAt ? formatInstant(key.lastUsedAt) : 'never'}</td>
+                  <td className="text-right">
+                    <button type="button" onClick={() => revoke(key.id, key.name)} className="text-red-400 hover:text-red-300">Revoke</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </RoleGate>
       )}
     </div>
   );

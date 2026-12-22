@@ -37,8 +37,10 @@ async function mockSettingsProject(page: Page, documentDb: boolean) {
   await mockInstances(page, PROJECT_ID);
   await mockSchemaEndpoints(page, PROJECT_ID);
   await json(page, '**/api/postgres/catalog', CATALOG);
+  // The caller's role in the project's org: Studio turns writes on from it.
+  await json(page, /\/api\/orgs(\?.*)?$/, [{ id: 'org-1', name: 'Org One', slug: 'org-one', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await json(page, `**/api/provision/${PROJECT_ID}`, {
-    projectId: PROJECT_ID, databaseType: 'POSTGRESQL', tier: 'FREE', namespace: 'org-1-test-project',
+    projectId: PROJECT_ID, orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'FREE', namespace: 'org-1-test-project',
     status: 'ACTIVE', currentStage: 'COMPLETED', host: PROVISION_HOST, port: 5432, databaseName: 'app',
     postgresVersion: '17', documentDb, backupEnabled: false, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
   });

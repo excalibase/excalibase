@@ -51,7 +51,7 @@ func execInTx(ctx context.Context, conn *sql.Conn, script string, limit time.Dur
 	}
 	defer tx.Rollback()
 	if limit > 0 {
-		if _, err := tx.ExecContext(ctx, statementTimeoutSQL("SET LOCAL", limit)); err != nil {
+		if _, err := tx.ExecContext(ctx, setStatementTimeoutSQL, timeoutMillis(limit), true); err != nil {
 			return 0, fmt.Errorf(setStatementTimeoutFormat, err)
 		}
 	}

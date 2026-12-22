@@ -3,6 +3,7 @@ import { useAddCorsOrigin, useClearCorsWildcard, useProjectCors, useRemoveCorsOr
 import { serverErrorMessage } from '../utils/serverError';
 import { AllowList } from './AllowList';
 import { Button } from './Button';
+import { RoleGate } from './shared/RoleGate';
 
 // CorsOriginsCard lists and edits the browser origins the project's API
 // answers. A page on any other origin gets an opaque CORS failure.
@@ -33,34 +34,38 @@ export function CorsOriginsCard({ projectId }: { readonly projectId: string }) {
           {serverErrorMessage(cors.error, 'The allowed origins could not be read')}
         </p>
       )}
-      {cors.data?.allowWildcard && (
-        <div className="mb-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs" data-testid="cors-wildcard">
-          <p className="text-text-primary mb-2">Every origin is allowed (<code>*</code>): any website can call this API from a browser.</p>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => clearWildcard.mutate()}>
-            Stop allowing every origin
-          </Button>
-        </div>
-      )}
-      {cors.data && !cors.data.allowWildcard && (
-        <AllowList
-          name="cors-origins"
-          entries={cors.data.allowedOrigins}
-          emptyText="No browser origin is allowed yet, so browser apps get CORS errors."
-          inputLabel="Origin"
-          placeholder="http://localhost:5173"
-          addLabel="Add origin"
-          busy={busy}
-          error={add.error ?? remove.error}
-          onAdd={(origin, done) => {
-            remove.reset();
-            add.mutate(origin, { onSuccess: done });
-          }}
-          onRemove={(origin) => {
-            add.reset();
-            remove.mutate(origin);
-          }}
-        />
-      )}
+      <RoleGate projectId={projectId} need="developer" what="changing allowed origins">
+        {cors.data?.allowWildcard && (
+          <div className="mb-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs" data-testid="cors-wildcard">
+            <p className="text-text-primary mb-2">Every origin is allowed (<code>*</code>): any website can call this API from a browser.</p>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => clearWildcard.mutate()}>
+              Stop allowing every origin
+            </Button>
+          </div>
+        )}
+      </RoleGate>
+      <RoleGate projectId={projectId} need="developer" what="changing allowed origins" quiet className="block">
+        {cors.data && !cors.data.allowWildcard && (
+          <AllowList
+            name="cors-origins"
+            entries={cors.data.allowedOrigins}
+            emptyText="No browser origin is allowed yet, so browser apps get CORS errors."
+            inputLabel="Origin"
+            placeholder="http://localhost:5173"
+            addLabel="Add origin"
+            busy={busy}
+            error={add.error ?? remove.error}
+            onAdd={(origin, done) => {
+              remove.reset();
+              add.mutate(origin, { onSuccess: done });
+            }}
+            onRemove={(origin) => {
+              add.reset();
+              remove.mutate(origin);
+            }}
+          />
+        )}
+      </RoleGate>
       {clearWildcard.error != null && (
         <p role="alert" className="text-xs text-red-400 mt-2 break-words">
           {serverErrorMessage(clearWildcard.error, 'The change was not made')}

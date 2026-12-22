@@ -96,7 +96,7 @@ func (w *world) S3CompleteMultipart(_ context.Context, project, bucket, _, _ str
 	}
 	delete(w.uploadsByID, ref.StagingID)
 	w.mu.Unlock()
-	w.put(project, bucket, name, joined.Bytes())
+	w.putWithMetadata(project, bucket, name, joined.Bytes(), done.Metadata)
 	return &storagesvc.S3Object{Key: name, Size: int64(joined.Len()), ETag: `"etag-` + name + `"`, LastModified: time.Unix(1700000300, 0)}, nil
 }
 

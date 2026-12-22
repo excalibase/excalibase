@@ -6,6 +6,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from '../../../api/client';
 import { DeployFunctionV2 } from './DeployFunctionV2';
 
+vi.mock('../../../hooks/useProjectRole', async (original) => (await import('../../../test/projectRole')).asOwner(original));
+
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const fn = { id: 'hello', projectId: 'p1', name: 'Hello function', files: [{ path: 'index.ts', content: 'export default () => new Response("hi")' }, { path: 'util.ts', content: '// util' }], active: true, version: 3, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' };

@@ -14,6 +14,7 @@ import {
 } from '../../hooks/useDocuments';
 import { documentIdParam, fieldPaths, type ServerQuery } from '../../utils/mongoQuery';
 import { formatDocument } from '../../utils/extendedJson';
+import { RoleGate, RoleReason } from '../shared/RoleGate';
 
 export const PAGE_SIZE = 20;
 
@@ -73,17 +74,20 @@ export function DocumentList({ collectionRef }: DocumentListProps) {
     <div className="space-y-4" data-testid="document-list">
       <QueryBar fields={fields} onApply={applyQuery} />
 
+      <RoleReason projectId={collectionRef.projectId} need="developer" what="changing documents" />
       <div className="flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => {
-            setActionError(null);
-            setEditing({ mode: 'insert' });
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm border border-border-primary text-text-primary hover:bg-surface-hover"
-        >
-          <Plus className="w-3.5 h-3.5" /> Insert document
-        </button>
+        <RoleGate projectId={collectionRef.projectId} need="developer" what="changing documents" quiet>
+          <button
+            type="button"
+            onClick={() => {
+              setActionError(null);
+              setEditing({ mode: 'insert' });
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm border border-border-primary text-text-primary hover:bg-surface-hover"
+          >
+            <Plus className="w-3.5 h-3.5" /> Insert document
+          </button>
+        </RoleGate>
         <Pagination skip={skip} shown={documents.length} total={total} onSkip={setSkip} />
       </div>
 
@@ -119,22 +123,24 @@ export function DocumentList({ collectionRef }: DocumentListProps) {
             className="group rounded-lg border border-border-primary bg-surface-card p-3"
             data-testid="document-row"
           >
-            <div className="flex justify-end gap-1 mb-1">
-              <button
-                type="button"
-                aria-label="Edit document"
-                onClick={() => startEdit(doc)}
-                className="p-1 rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-              <InlineConfirm
-                label="Delete document"
-                question="Delete this document?"
-                busy={remove.isPending}
-                onConfirm={() => deleteDoc(doc)}
-              />
-            </div>
+            <RoleGate projectId={collectionRef.projectId} need="developer" what="changing documents" quiet>
+              <div className="flex justify-end gap-1 mb-1">
+                <button
+                  type="button"
+                  aria-label="Edit document"
+                  onClick={() => startEdit(doc)}
+                  className="p-1 rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <InlineConfirm
+                  label="Delete document"
+                  question="Delete this document?"
+                  busy={remove.isPending}
+                  onConfirm={() => deleteDoc(doc)}
+                />
+              </div>
+            </RoleGate>
             <pre className="text-xs font-mono text-text-primary whitespace-pre-wrap break-all">
               {formatDocument(doc)}
             </pre>

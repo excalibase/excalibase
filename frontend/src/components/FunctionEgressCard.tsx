@@ -2,6 +2,7 @@ import { Loader2, Network } from 'lucide-react';
 import { useFunctionEgress, useSetFunctionEgress } from '../api/functionEgress';
 import { serverErrorMessage } from '../utils/serverError';
 import { AllowList } from './AllowList';
+import { RoleGate } from './shared/RoleGate';
 
 // FunctionEgressCard edits the outside hosts the project's edge functions may
 // call. Saving replaces the list, and the server redeploys the functions.
@@ -30,18 +31,20 @@ export function FunctionEgressCard({ projectId }: { readonly projectId: string }
       )}
       {egress.data && (
         <>
-          <AllowList
-            name="egress-hosts"
-            entries={hosts}
-            emptyText="No outside host is allowed: every outbound call is blocked."
-            inputLabel="Host"
-            placeholder="api.example.com"
-            addLabel="Add host"
-            busy={save.isPending}
-            error={save.error}
-            onAdd={(host, done) => save.mutate([...hosts, host], { onSuccess: done })}
-            onRemove={(host) => save.mutate(hosts.filter((item) => item !== host))}
-          />
+          <RoleGate projectId={projectId} need="developer" what="changing outbound hosts" className="block">
+            <AllowList
+              name="egress-hosts"
+              entries={hosts}
+              emptyText="No outside host is allowed: every outbound call is blocked."
+              inputLabel="Host"
+              placeholder="api.example.com"
+              addLabel="Add host"
+              busy={save.isPending}
+              error={save.error}
+              onAdd={(host, done) => save.mutate([...hosts, host], { onSuccess: done })}
+              onRemove={(host) => save.mutate(hosts.filter((item) => item !== host))}
+            />
+          </RoleGate>
           {defaults.length > 0 && (
             <p className="text-xs text-text-tertiary mt-3" data-testid="egress-default-hosts">
               Always allowed on this installation: {defaults.join(', ')}
