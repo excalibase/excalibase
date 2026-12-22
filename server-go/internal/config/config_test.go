@@ -331,3 +331,15 @@ func TestMySQLCreationOn(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1155: how long a customer migration may run in the background, one value for every plan.
+func TestMigrationBackgroundTimeoutDefaultAndEnv(t *testing.T) {
+	t.Setenv("MIGRATION_BACKGROUND_TIMEOUT", "")
+	if got := Load().MigrationBackgroundTimeout; got != 15*time.Minute {
+		t.Fatalf("MigrationBackgroundTimeout = %v, want 15m", got)
+	}
+	t.Setenv("MIGRATION_BACKGROUND_TIMEOUT", "30m")
+	if got := Load().MigrationBackgroundTimeout; got != 30*time.Minute {
+		t.Fatalf("MigrationBackgroundTimeout = %v, want 30m", got)
+	}
+}

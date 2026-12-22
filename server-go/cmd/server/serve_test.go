@@ -323,8 +323,11 @@ func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(") {
+	if !strings.Contains(string(body), "Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseAll(releaseDeployClaims(") {
 		t.Error("main does not hand the deploy claims to the shutdown plan")
+	}
+	if !strings.Contains(string(body), "waitForMigrationRuns(deps.migrationSvc)") {
+		t.Error("main does not hold the shutdown for the migrations this replica runs")
 	}
 	if !strings.Contains(string(body), "NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore))") {
 		t.Error("deploy claims go through the request pool: a full pool would stop their renewals")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -17,12 +18,29 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
-// MigrationStatementTimeout bounds each statement of a customer migration. It
-// replaces the plan's short limit (15 s on the Free plan) for the migration only; the
-// SQL editor and the API keep their own. It stays under the 100 s after which Cloudflare
-// closes a proxied request: a longer one would end in an edge 524 page while the SQL keeps
-// running, never in the plain sentence. Longer migrations need to run in the background (EXC-1155).
+// MigrationStatementTimeout is the longest a migration was held in one request before EXC-1155: it stays under
+// the 100 s after which Cloudflare closes a proxied request. A migration now answers within MigrationSyncWait and
+// runs on in the background for up to MigrationBackgroundTimeout.
 const MigrationStatementTimeout = 90 * time.Second
+
+const (
+	// MigrationBackgroundTimeout is how long a migration may run in the background, for every plan; it sets both the
+	// limit of each statement and of the whole run. MIGRATION_BACKGROUND_TIMEOUT changes it.
+	MigrationBackgroundTimeout = 15 * time.Minute
+	// MigrationSyncWait is how long a request waits for its migration before it answers 202 and leaves it running.
+	// It is under Studio's 30 s client timeout.
+	MigrationSyncWait = 20 * time.Second
+	// migrationHeartbeatEvery and migrationLeaseTTL: the run writes a heartbeat every 30 s, and the reaper takes a
+	// run for dead when none came for 90 s (the numbers of an app deploy's claim).
+	migrationHeartbeatEvery = 30 * time.Second
+	migrationLeaseTTL       = 90 * time.Second
+	// migrationMaxRuns caps the migrations one replica runs at once.
+	migrationMaxRuns = 8
+	// migrationRunGrace is how long past the limit a run's context lives, so the database's own timeout answers first.
+	migrationRunGrace = 30 * time.Second
+	// migrationSettleGiveUp is how long a finished run keeps trying to save its result before it gives up.
+	migrationSettleGiveUp = 10 * time.Minute
+)
 
 type MigrationService struct {
 	store         storage.InstanceStore
@@ -34,8 +52,25 @@ type MigrationService struct {
 	recordBackoff time.Duration
 	recordTimeout time.Duration
 	locks         schema.LockPolicy
-	// statementTimeout is how long one statement of a migration may run.
+	// statementTimeout is how long one statement of a migration, and the whole run, may take.
 	statementTimeout time.Duration
+	syncWait         time.Duration
+	heartbeatEvery   time.Duration
+	leaseTTL         time.Duration
+	settleGiveUp     time.Duration
+	maxRuns          int
+	// runGrace is how long past the limit a run's context lives, so the database's own timeout answers first.
+	runGrace time.Duration
+	// replica names this pod in the records of its runs, so the reaper leaves them alone.
+	replica string
+	// open takes the lock on a project's database; terminate ends the backends a run left behind. Tests replace both.
+	open      func(ctx context.Context, inst *domain.DatabaseInstance) (migrationSession, error)
+	terminate func(ctx context.Context, inst *domain.DatabaseInstance, tag string) ([]reapedBackend, error)
+
+	runsMu  sync.Mutex
+	runs    map[string]*migrationRun
+	reserve int
+	ending  sync.WaitGroup
 }
 
 // dsnOverrides lets local dev point the tenant connection at a port-forward
@@ -44,10 +79,13 @@ type dsnOverrides struct {
 	host    string
 	port    string
 	sslmode string
+	// appName names the database sessions of one run.
+	appName string
 }
 
 func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultClient, history *MigrationHistory) *MigrationService {
-	return &MigrationService{
+	host, _ := os.Hostname()
+	s := &MigrationService{
 		store:         store,
 		vault:         vault,
 		history:       history,
@@ -57,13 +95,32 @@ func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultCli
 		recordTimeout: recordAttemptTimeout,
 		locks:         schema.DefaultLockPolicy(),
 
-		statementTimeout: MigrationStatementTimeout,
+		statementTimeout: MigrationBackgroundTimeout,
+		syncWait:         MigrationSyncWait,
+		heartbeatEvery:   migrationHeartbeatEvery,
+		leaseTTL:         migrationLeaseTTL,
+		settleGiveUp:     migrationSettleGiveUp,
+		maxRuns:          migrationMaxRuns,
+		runGrace:         migrationRunGrace,
+		replica:          host,
+		runs:             map[string]*migrationRun{},
 		overrides: dsnOverrides{
 			host:    os.Getenv("SCHEMA_DB_HOST"),
 			port:    os.Getenv("SCHEMA_DB_PORT"),
 			sslmode: os.Getenv("SCHEMA_DB_SSLMODE"),
 		},
 	}
+	s.open = s.openPostgresSession
+	s.terminate = s.terminatePostgresBackends
+	return s
+}
+
+// WithBackgroundTimeout sets how long a migration may run in the background (MIGRATION_BACKGROUND_TIMEOUT).
+func (s *MigrationService) WithBackgroundTimeout(limit time.Duration) *MigrationService {
+	if limit > 0 {
+		s.statementTimeout = limit
+	}
+	return s
 }
 
 // WithLockPolicy sets how long a migration waits for a lock and how often it is retried.
@@ -82,7 +139,7 @@ func withProjectSSLMode(o dsnOverrides, inst *domain.DatabaseInstance) dsnOverri
 // An explicit host override (local dev port-forward) flips sslmode to disable
 // unless a mode is given.
 func buildTenantDSN(creds map[string]string, o dsnOverrides) (string, error) {
-	return projectdb.DSNFor(creds, projectdb.Overrides{Host: o.host, Port: o.port, SSLMode: o.sslmode})
+	return projectdb.DSNFor(creds, projectdb.Overrides{Host: o.host, Port: o.port, SSLMode: o.sslmode, ApplicationName: o.appName})
 }
 
 // openTenantDB opens a connection to the project's database as the non-superuser
@@ -90,17 +147,19 @@ func buildTenantDSN(creds map[string]string, o dsnOverrides) (string, error) {
 // schema editor and data plane use — it holds CREATE on the database (so DDL
 // migrations work) but is NOT a superuser, so COPY ... TO PROGRAM and other
 // OS-level escapes are rejected by Postgres (SEC-C2).
-func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance) (*sql.DB, error) {
+func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance, appName string) (*sql.DB, error) {
 	projectID := inst.ProjectID
 	creds, err := s.vault.Get(fmt.Sprintf("projects/%s/credentials/excalibase_app", projectID))
 	if err != nil {
 		return nil, fmt.Errorf("read excalibase_app credentials: %w", err)
 	}
-	dsn, err := buildTenantDSN(creds, withProjectSSLMode(s.overrides, inst))
+	overrides := withProjectSSLMode(s.overrides, inst)
+	overrides.appName = appName
+	dsn, err := buildTenantDSN(creds, overrides)
 	if err != nil {
 		return nil, err
 	}
-	// The migration sets its own statement timeout (MigrationStatementTimeout); the read bound is longer still.
+	// The migration sets its own statement timeout (MigrationBackgroundTimeout); the read bound is longer still.
 	db, err := projectdb.OpenPostgres(dsn, projectdb.MigrationIOTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("open tenant connection: %w", err)
@@ -108,9 +167,11 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance) (*sql.DB,
 	return db, nil
 }
 
-// ApplyMigration runs a migration and records the attempt. A versioned one is refused, running nothing, when its
-// version is already applied (ErrMigrationApplied) or was applied with other SQL (ErrMigrationDrift); a failed run is
-// rolled back by the database and kept as a FAILED record, which holds no version.
+// ApplyMigration starts a migration and answers when it is done, or after MigrationSyncWait with the record still
+// RUNNING: the run goes on in the background and its record is read with GetMigration. A versioned one is refused,
+// running nothing, when its version is already applied (ErrMigrationApplied) or was applied with other SQL
+// (ErrMigrationDrift); one that is already RUNNING with the same SQL answers that run's record instead of a second
+// run. A failed run is rolled back by the database and kept as a FAILED record, which holds no version.
 func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string, req domain.MigrationRequest) (*domain.MigrationRecord, error) {
 	version, err := normalizeVersion(req.Version)
 	if err != nil {
@@ -124,58 +185,102 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	if err != nil || inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
+	// A retry of a run that is going on is answered before the lock is asked for: the lock is the run's own.
+	if held, err := s.attachRunning(ctx, projectID, req); held != nil || err != nil {
+		return held, err
+	}
+	if !s.reserveRun() {
+		return nil, ErrMigrationTooManyRuns
+	}
+	session, err := s.open(ctx, inst)
+	if err != nil {
+		s.releaseRun()
+		return s.afterOpenFailure(ctx, projectID, inst, req, err)
+	}
+	run, held, err := s.begin(ctx, inst, req, session)
+	if err != nil || held != nil {
+		session.Close()
+		s.releaseRun()
+		return held, err
+	}
+	go run.execute(context.WithoutCancel(ctx))
+	return s.await(ctx, run, req.Async)
+}
 
-	db, err := s.openTenantDB(inst)
+// afterOpenFailure answers a database that could not be locked: busy is 409 unless the run that holds it is this
+// very migration; a lock that failed another way is a FAILED attempt, as it always was.
+func (s *MigrationService) afterOpenFailure(ctx context.Context, projectID string, inst *domain.DatabaseInstance, req domain.MigrationRequest, err error) (*domain.MigrationRecord, error) {
+	if errors.Is(err, ErrMigrationBusy) {
+		if held, attachErr := s.attachRunning(ctx, projectID, req); held != nil || attachErr != nil {
+			return held, attachErr
+		}
+		return nil, err
+	}
+	var failed *lockFailure
+	if !errors.As(err, &failed) {
+		return nil, err
+	}
+	now := s.now()
+	advice, _ := migrationAdvice(inst.DBType, req.SQL, true)
+	record := s.newRecord(projectID, req, now)
+	record.Advice = advice
+	advice, record.SafeSQL = finalAdvice(ctx, inst.DBType, req.SQL, advice, failed.err)
+	record.Advice = advice
+	settleRecord(record, failed.err, now)
+	if err := s.recordWithRetry(ctx, now, record); err != nil {
+		log.Printf("ERROR: migration %q of %s was not recorded: %v", req.Version, projectID, err)
+	}
+	return record, nil
+}
+
+// begin runs, under the database lock, the checks a run needs and saves its RUNNING record. It answers the record of a
+// run that is going on instead, when the lock is free but that run's record is still open (its owner died).
+func (s *MigrationService) begin(ctx context.Context, inst *domain.DatabaseInstance, req domain.MigrationRequest, session migrationSession) (*migrationRun, *domain.MigrationRecord, error) {
+	if held, err := s.attachRunning(ctx, inst.ProjectID, req); held != nil || err != nil {
+		return nil, held, err
+	}
+	if err := s.refuseRepeat(ctx, inst.ProjectID, req); err != nil {
+		return nil, nil, err
+	}
+	now := s.now()
+	advice, _ := migrationAdvice(inst.DBType, req.SQL, true)
+	record := s.newRecord(inst.ProjectID, req, now)
+	record.Advice = advice
+	record.Status = migrationStatusRunning
+	record.StartedAt = &domain.UTCTime{Time: now}
+	record.HeartbeatAt = &domain.UTCTime{Time: now}
+	record.Replica = s.replica
+	record.Atomic = req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL)
+	if err := s.recordWithRetry(ctx, now, record); err != nil {
+		return nil, nil, fmt.Errorf("save the running migration record: %w", err)
+	}
+	return s.newRun(inst, req, session, *record, advice), nil, nil
+}
+
+func (s *MigrationService) newRecord(projectID string, req domain.MigrationRequest, now time.Time) *domain.MigrationRecord {
+	return &domain.MigrationRecord{
+		ProjectID:      projectID,
+		Version:        req.Version,
+		Name:           req.Name,
+		Description:    req.Description,
+		SQL:            req.SQL,
+		Checksum:       migrationChecksum(req.SQL),
+		AppliedBy:      req.AppliedBy,
+		IdempotencyKey: req.IdempotencyKey,
+		StartedAt:      &domain.UTCTime{Time: now},
+	}
+}
+
+// GetMigration is one record of a project: RUNNING while it runs, then the final one. An id that is not the project's
+// is ErrMigrationNotFound, the same answer for an id of another project and one that never existed.
+func (s *MigrationService) GetMigration(ctx context.Context, projectID, id string) (*domain.MigrationRecord, error) {
+	record, err := s.history.Get(ctx, projectID, id)
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
-
-	release, lockErr := s.lockMigrations(ctx, db)
-	if errors.Is(lockErr, ErrMigrationBusy) {
-		return nil, lockErr
+	if record == nil {
+		return nil, ErrMigrationNotFound
 	}
-	if lockErr == nil {
-		defer release()
-		if err := s.refuseRepeat(ctx, projectID, req); err != nil {
-			return nil, err
-		}
-	}
-
-	now := s.now()
-	advice, _ := migrationAdvice(inst.DBType, req.SQL, true)
-
-	start := time.Now()
-	execErr := lockErr
-	if execErr == nil {
-		// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a simple query, so a
-		// multi-statement migration is one implicit transaction, and waits for locks as SQL run from Studio does (EXC-934).
-		_, execErr = s.execScript(ctx, db, req)
-	}
-	elapsed := time.Since(start).Milliseconds()
-	advice, safeSQL := finalAdvice(ctx, inst.DBType, req.SQL, advice, execErr)
-
-	record := &domain.MigrationRecord{
-		ProjectID:       projectID,
-		Version:         req.Version,
-		Name:            req.Name,
-		Description:     req.Description,
-		SQL:             req.SQL,
-		ExecutionTimeMs: elapsed,
-		Checksum:        migrationChecksum(req.SQL),
-		AppliedBy:       req.AppliedBy,
-		Advice:          advice,
-		SafeSQL:         safeSQL,
-	}
-	settleRecord(record, execErr, now)
-
-	if err := s.recordWithRetry(ctx, now, record); err != nil {
-		log.Printf("ERROR: migration %q of %s ran (%s) but its record was not saved: %v", req.Version, projectID, record.Status, err)
-		if record.Status == migrationStatusApplied {
-			return nil, NotRecordedError(req.Version, record.Checksum)
-		}
-	}
-
 	return record, nil
 }
 
@@ -218,15 +323,6 @@ func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) 
 	if errors.As(execErr, &busy) {
 		record.Guide = busy.Guide
 	}
-}
-
-// execScript runs a versioned script as one transaction, so a failure leaves nothing and its version stays free;
-// an unversioned one runs as it always has.
-func (s *MigrationService) execScript(ctx context.Context, db *sql.DB, req domain.MigrationRequest) (int64, error) {
-	if req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL) {
-		return s.locks.ExecPostgresAtomicWithin(ctx, db, req.SQL, s.statementTimeout)
-	}
-	return s.locks.ExecPostgresWithin(ctx, db, req.SQL, s.statementTimeout)
 }
 
 func (s *MigrationService) refuseRepeat(ctx context.Context, projectID string, req domain.MigrationRequest) error {

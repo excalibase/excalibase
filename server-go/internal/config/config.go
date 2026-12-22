@@ -227,6 +227,10 @@ type AppConfig struct {
 	// must be longer, or the kubelet kills the pod first.
 	ShutdownTimeout time.Duration
 
+	// MigrationBackgroundTimeout is how long a customer migration may run in the background, for every plan: it
+	// limits each statement and the whole run (MIGRATION_BACKGROUND_TIMEOUT).
+	MigrationBackgroundTimeout time.Duration
+
 	// ShutdownDrainDelay is how long a stopping pod keeps serving after /readyz
 	// fails, so the Service and the edge drop it before its listeners close.
 	// The chart's terminationGracePeriodSeconds must exceed this plus
@@ -764,6 +768,7 @@ func load() AppConfig {
 		BackupRecordSyncLookback:       envDuration("EXCALIBASE_BACKUP_RECORD_SYNC_LOOKBACK", defaultBackupRecordSyncLookback),
 		DeployWait:                     envDuration("EXCALIBASE_DEPLOY_WAIT", defaultDeployWait),
 		ShutdownTimeout:                envDuration("SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+		MigrationBackgroundTimeout:     envDuration("MIGRATION_BACKGROUND_TIMEOUT", defaultMigrationBackgroundTimeout),
 		ShutdownDrainDelay:             envDuration("SHUTDOWN_DRAIN_DELAY", defaultDrainDelay(envOr("PROVISIONER_MODE", "k8s"))),
 		PlatformDBMaxConns:             envPlatformDBMaxConns(),
 		ProvisioningReplicas:           envPositiveInt("PROVISIONING_REPLICAS", 1),
@@ -1037,15 +1042,6 @@ const defaultDeployWait = 11 * time.Minute
 // defaultShutdownTimeout lets ordinary requests finish; a deploy wait that
 // runs longer is cut and its caller polls again.
 const defaultShutdownTimeout = 30 * time.Second
-
-// defaultDrainDelay is the pause between failing readiness and closing the
-// listeners: long enough for kube-proxy and the edge to drop the endpoint.
-func defaultDrainDelay(provisionerMode string) time.Duration {
-	if provisionerMode == "docker" {
-		return 0
-	}
-	return 5 * time.Second
-}
 
 // defaultAutoPauseInterval is the idle sweep's period (EXC-280).
 const defaultAutoPauseInterval = time.Hour
