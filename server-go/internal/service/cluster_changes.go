@@ -79,12 +79,17 @@ type ClusterSettings struct {
 	ReadLoginOffered bool `json:"readLoginOffered"`
 	// Serverless is whether the database sleeps when idle; ServerlessOffered whether
 	// this platform and this database allow the choice (EXC-996).
-	Serverless        bool              `json:"serverless"`
-	ServerlessOffered bool              `json:"serverlessOffered"`
-	CPU               string            `json:"cpu"`
-	Memory            string            `json:"memory"`
-	Parameters        map[string]string `json:"parameters"`
-	TunableParameters []string          `json:"tunableParameters"`
+	// PlanChangeRestarts is true when moving onto the organization's plan now
+	// takes the database away while it restarts; ScheduledPlanChange is the
+	// move planned for later, if any (EXC-1086).
+	PlanChangeRestarts  bool                 `json:"planChangeRestarts"`
+	ScheduledPlanChange *ScheduledPlanChange `json:"scheduledPlanChange,omitempty"`
+	Serverless          bool                 `json:"serverless"`
+	ServerlessOffered   bool                 `json:"serverlessOffered"`
+	CPU                 string               `json:"cpu"`
+	Memory              string               `json:"memory"`
+	Parameters          map[string]string    `json:"parameters"`
+	TunableParameters   []string             `json:"tunableParameters"`
 }
 
 // wholeGibibytes is the only disk size format accepted: what every tier uses.
@@ -126,7 +131,9 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "cpu")
 	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "memory")
 	return &ClusterSettings{
-		ProjectID: projectID, Tier: inst.Tier, OrgTier: orgTier,
+		PlanChangeRestarts:  s.planChangeRestarts(ctx, inst, orgTier, cluster),
+		ScheduledPlanChange: scheduledPlanChange(cluster),
+		ProjectID:           projectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: size.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		StorageUsedBytes: s.databasesSize(ctx, inst, cluster),
 		Instances:        instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, instancePodSelector(cluster.GetName())), MaxCopies: maxCopies, GrowRestartsPrimary: instances <= 1 && !k8s.SpreadsFromTheFirstCopy(cluster), ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
@@ -228,85 +235,124 @@ func (s *ProvisioningService) growDisk(ctx context.Context, inst *domain.Databas
 
 // ApplyOrgTier moves the project's cluster onto its organization's plan: the
 // plan's instances (one per node), CPU, memory, disk and statement guard.
-// tier is the plan the caller expects the organization to be on.
-func (s *ProvisioningService) ApplyOrgTier(ctx context.Context, projectID string, tier domain.TierType) error {
+// tier is the plan the caller expects the organization to be on. A database
+// with one copy that would restart is moved only with AcceptRestart.
+func (s *ProvisioningService) ApplyOrgTier(ctx context.Context, projectID string, tier domain.TierType, options ...TierOption) error {
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return err
 	}
-	if err := s.applyOrgTier(ctx, projectID, tier); err != nil {
+	if err := s.applyOrgTier(ctx, projectID, tier, newTierChoices(options)); err != nil {
 		return err
 	}
 	s.relabelLogPlan(ctx, projectID)
 	return nil
 }
 
-func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string, tier domain.TierType) error {
+func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string, tier domain.TierType, choices tierChoices) error {
 	inst, release, err := s.holdProject(ctx, projectID, OperationTierChange, requireActive)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := s.requireKubernetes(inst); err != nil {
+	if err := s.requireStillPlanned(ctx, inst, choices.planned); err != nil {
 		return err
 	}
-	orgTier, err := s.orgTier(ctx, inst.OrgID)
+	orgTier, plan, err := s.tierChangePlan(ctx, inst, tier)
 	if err != nil {
-		return err
-	}
-	if tier != orgTier {
-		return fmt.Errorf("%w: the organization is on %s, not %s", ErrTierNotOrgPlan, orgTier, tier)
-	}
-	plan, err := s.tierConfig(ctx, orgTier)
-	if err != nil {
-		return err
-	}
-	if plan, err = s.planKeepingCopies(ctx, inst, plan); err != nil {
-		return err
-	}
-	if err := k8s.ValidateTierSizing(plan); err != nil {
 		return err
 	}
 	if inst.DBType == domain.MySQL {
 		return s.applyMySQLPlan(ctx, inst, orgTier, plan)
 	}
-	cluster, err := s.projectCluster(ctx, inst)
+	change, err := s.checkTierChange(ctx, inst, orgTier, plan)
 	if err != nil {
 		return err
 	}
+	if !choices.acceptRestart && k8s.PlanChangeRestarts(change.cluster, change.retiered) {
+		return ErrRestartNotAccepted
+	}
+	return s.commitTierChange(ctx, inst, change)
+}
+
+// tierChangePlan is the organization's plan, sized to the database's own copies.
+func (s *ProvisioningService) tierChangePlan(ctx context.Context, inst *domain.DatabaseInstance, tier domain.TierType) (domain.TierType, config.TierConfig, error) {
+	var none config.TierConfig
+	if err := s.requireKubernetes(inst); err != nil {
+		return "", none, err
+	}
+	orgTier, err := s.orgTier(ctx, inst.OrgID)
+	if err != nil {
+		return "", none, err
+	}
+	if tier != orgTier {
+		return "", none, fmt.Errorf("%w: the organization is on %s, not %s", ErrTierNotOrgPlan, orgTier, tier)
+	}
+	plan, err := s.tierConfig(ctx, orgTier)
+	if err != nil {
+		return "", none, err
+	}
+	if plan, err = s.planKeepingCopies(ctx, inst, plan); err != nil {
+		return "", none, err
+	}
+	return orgTier, plan, k8s.ValidateTierSizing(plan)
+}
+
+// tierChange is a Postgres plan change that passed every check.
+type tierChange struct {
+	orgTier  domain.TierType
+	plan     config.TierConfig
+	cluster  *unstructured.Unstructured
+	retiered *unstructured.Unstructured
+	disk     string
+}
+
+// checkTierChange refuses a plan the database or the platform cannot take, before anything changes.
+func (s *ProvisioningService) checkTierChange(ctx context.Context, inst *domain.DatabaseInstance,
+	orgTier domain.TierType, plan config.TierConfig) (tierChange, error) {
+	var none tierChange
+	cluster, err := s.projectCluster(ctx, inst)
+	if err != nil {
+		return none, err
+	}
 	if err := config.ValidateTenantParameters(k8s.TenantParameters(cluster), plan); err != nil {
-		return fmt.Errorf("%w: %v", ErrTierParametersOutOfBounds, err)
+		return none, fmt.Errorf(wrapWithCause, ErrTierParametersOutOfBounds, err)
 	}
 	disk, err := s.planDisk(ctx, inst, cluster, plan)
 	if err != nil {
-		return err
+		return none, err
 	}
 	if err := s.RequireNodeCount(ctx, orgTier, plan.Instances); err != nil {
-		return err
+		return none, err
 	}
 	if err := s.requireRoomForPlan(ctx, inst, cluster, plan, disk); err != nil {
-		return err
+		return none, err
 	}
-	retiered := s.retieredCluster(ctx, cluster, plan, disk)
-	putBack, err := s.reserveResize(ctx, inst, plan, disk)
+	return tierChange{orgTier: orgTier, plan: plan, cluster: cluster, retiered: s.retieredCluster(ctx, cluster, plan, disk), disk: disk}, nil
+}
+
+func (s *ProvisioningService) commitTierChange(ctx context.Context, inst *domain.DatabaseInstance, change tierChange) error {
+	putBack, err := s.reserveResize(ctx, inst, change.plan, change.disk)
 	if err != nil {
 		return err
 	}
-	if err := s.reserveClusterChange(ctx, cluster, retiered, "moving the database onto the "+string(orgTier)+" plan", func() error {
-		return s.growDisk(ctx, inst, disk, func() error {
-			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, retiered)
+	// The write that resizes the database also ends any change planned for later.
+	next := k8s.WithPlanChange(change.retiered, nil)
+	if err := s.reserveClusterChange(ctx, change.cluster, next, "moving the database onto the "+string(change.orgTier)+" plan", func() error {
+		return s.growDisk(ctx, inst, change.disk, func() error {
+			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, next)
 		})
 	}); err != nil {
 		putBack()
-		return fmt.Errorf("apply the %s plan to the cluster: %w", orgTier, err)
+		return fmt.Errorf("apply the %s plan to the cluster: %w", change.orgTier, err)
 	}
 	previousTier := inst.Tier
-	inst.Tier = orgTier
+	inst.Tier = change.orgTier
 	if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
 		inst.Tier = previousTier
 		putBack()
-		return errors.Join(fmt.Errorf("record the %s plan: %w", orgTier, err), s.restoreSizing(ctx, inst, cluster))
+		return errors.Join(fmt.Errorf("record the %s plan: %w", change.orgTier, err), s.restoreSizing(ctx, inst, change.cluster))
 	}
-	return s.recordPlanCopies(ctx, inst, plan)
+	return s.recordPlanCopies(ctx, inst, change.plan)
 }
 
 // applyMySQLPlan moves a MySQL database onto the plan and records the copies it now runs.
@@ -337,7 +383,11 @@ func (s *ProvisioningService) restoreSizing(ctx context.Context, inst *domain.Da
 	if err != nil {
 		return fmt.Errorf("put the previous size back: %w", err)
 	}
-	if err := s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithSizingOf(current, previous)); err != nil {
+	restored := k8s.WithSizingOf(current, previous)
+	if planned, ok := k8s.ReadPlanChange(previous); ok {
+		restored = k8s.WithPlanChange(restored, planned)
+	}
+	if err := s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, restored); err != nil {
 		return fmt.Errorf("put the previous size back: %w", err)
 	}
 	return nil
