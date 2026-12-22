@@ -91,6 +91,14 @@ describe('SiteFormPage', () => {
   });
 
 
+  test('offers no kind choice while the server does not run server sites (EXC-1107)', async () => {
+    renderPage({ sitesserver: false });
+    // The form is drawn only once the config has answered, so the absence below is a real one.
+    await screen.findByTestId('site-name');
+    expect(screen.queryByTestId('site-kind')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('site-kind-server')).not.toBeInTheDocument();
+  });
+
   test('creates a server-rendered site when the server offers them', async () => {
     const user = userEvent.setup();
     vi.mocked(api.post).mockResolvedValue({ data: siteFixture() } as never);

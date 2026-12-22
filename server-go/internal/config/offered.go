@@ -41,6 +41,19 @@ func (c AppConfig) FunctionRuntimeDockerOffered() bool {
 	return c.ProvisionerMode == provisionerModeDocker && c.DenoRuntimeImage != "" && c.DenoRuntimeSecret != ""
 }
 
+// S3Offered is whether S3 access keys are offered: file storage to keep objects in, and the public address the
+// gateway answers on, which is what a key page tells S3 clients (the chart sets it with s3Gateway.enabled). Without
+// the address a key would be issued with an empty endpoint (EXC-1075).
+func (c AppConfig) S3Offered() bool {
+	return c.FileStorage.Configured() && c.S3PublicURL != ""
+}
+
+// ServerSitesOffered is whether server-rendered sites are offered: sites are available and an outbound Worker is
+// named to filter their egress. It is the condition sites.Service answers server sites by (EXC-1107).
+func (c AppConfig) ServerSitesOffered() bool {
+	return c.SitesAvailable() && c.Sites.OutboundWorker != ""
+}
+
 // Offers says whether the settings a named feature needs are given; the names are the MCP server's.
 func (c AppConfig) Offers(need string) bool {
 	switch need {
@@ -75,6 +88,12 @@ func (c AppConfig) UnofferedFeatures() []string {
 	}
 	if c.ProvisionerMode == "k8s" && !c.ServerlessOffered() {
 		add("serverless databases", "SERVERLESS_WAKER_INGRESS=cilium (set by the chart when the cluster has Cilium)")
+	}
+	if c.FileStorage.Configured() && c.S3PublicURL == "" {
+		add("S3 access keys", "S3_PUBLIC_URL (the chart sets it with s3Gateway.enabled)")
+	}
+	if c.SitesAvailable() && c.Sites.OutboundWorker == "" {
+		add("server-rendered sites", "SITES_OUTBOUND_WORKER (the chart's sites.outboundWorker)")
 	}
 	if missing := c.AppGitBuildsMissing(); len(missing) > 0 {
 		for _, setting := range missing {

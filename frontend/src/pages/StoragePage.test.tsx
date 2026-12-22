@@ -25,15 +25,18 @@ function renderPage(buckets: unknown = [], features: Record<string, boolean> = {
     return { data: { objects: [], prefixes: [] } } as never;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/project/p-1/storage']}>
-        <Routes>
-          <Route path="/project/:projectId/storage" element={<StoragePage />} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/project/p-1/storage']}>
+          <Routes>
+            <Route path="/project/:projectId/storage" element={<StoragePage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 async function openCreate() {
@@ -154,6 +157,13 @@ describe('Storage — S3 access (EXC-630)', () => {
 
   const PHOTOS = [{ id: 'b1', name: 'photos', public: false }];
 
+
+  test('has no S3 access entry while the install does not offer S3 (EXC-1075)', async () => {
+    const { client } = renderPage(PHOTOS, { s3: false });
+    await screen.findByRole('button', { name: /photos/ });
+    await waitFor(() => expect(client.getQueryData(['config'])).toBeDefined());
+    expect(screen.queryByRole('button', { name: 'S3 access' })).not.toBeInTheDocument();
+  });
 
   test('opens the key panel when the feature is on', async () => {
     renderPage(PHOTOS, { s3: true });

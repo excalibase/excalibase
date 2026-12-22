@@ -177,6 +177,9 @@ func reportedFeatures(cfg config.AppConfig, snapshot map[string]bool) map[string
 	reported["dbisolate"] = cfg.DBIsolateOffered()
 	reported["dbipv6"] = cfg.DBIPv6Offered()
 	reported["serverlesswarmpool"] = cfg.ServerlessOffered()
+	// Both were retired flags that report true whatever the install has; they now say what it is set up to run.
+	reported["s3"] = cfg.S3Offered()
+	reported["sitesserver"] = cfg.ServerSitesOffered()
 	if !cfg.IsCloud() {
 		reported[string(features.PlanBudget)] = false
 	}
