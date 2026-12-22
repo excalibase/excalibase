@@ -319,3 +319,24 @@ func TestGate_AServiceAccountPassesOnlyWithItsPermitForThisAction(t *testing.T) 
 		})
 	}
 }
+
+// EXC-1110: a registry with a port, sent the way encodeURIComponent writes it, is not an unsafe path; any other
+// escape in the registry segment still is.
+func TestGate_ARegistryWithAnEscapedColonIsNotAnUnsafePath(t *testing.T) {
+	base := "/api/projects/" + testContainer + "/registry-credentials/"
+	for path, unsafe := range map[string]bool{
+		base + "registry.example.org%3A5000": false,
+		base + "registry.example.org:5000":   false,
+		base + "registry.%65xample.org":      true,
+		base + "registry.example.org%2e":     true,
+	} {
+		c := newCall(&world{attachments: viewer()})
+		c.serve(http.MethodPut, path, person())
+		if len(c.outcomes) != 1 {
+			t.Fatalf("%s: outcomes %+v", path, c.outcomes)
+		}
+		if got := string(c.outcomes[0].Reason) == "unsafe-path"; got != unsafe {
+			t.Errorf("%s: unsafe-path %v, want %v (outcome %+v)", path, got, unsafe, c.outcomes[0])
+		}
+	}
+}

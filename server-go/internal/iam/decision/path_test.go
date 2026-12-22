@@ -89,3 +89,31 @@ func TestCheckPathAgainstWhatNetURLParses(t *testing.T) {
 		}
 	}
 }
+
+// A registry with a port is "host:port", and a client that escapes the segment (encodeURIComponent) sends the
+// colon as %3A. That one escape is allowed in the registry segment; every other escape, and any other route, is not.
+func TestARegistryColonMayBeEscaped(t *testing.T) {
+	base := "/api/projects/" + testProject + "/registry-credentials/"
+	row := rowOf(t, http.MethodPut, base+"registry.example.org")
+	for name, c := range map[string]struct {
+		path, raw string
+		row       *routepolicy.Row
+		want      PathVerdict
+	}{
+		"escaped colon":            {base + "registry.example.org:5000", base + "registry.example.org%3A5000", row, PathClean},
+		"escaped colon lower case": {base + "registry.example.org:5000", base + "registry.example.org%3a5000", row, PathClean},
+		"an escaped slash":         {base + "a/b", base + "a%2Fb", row, PathEncoded},
+		"an escaped dot pair":      {base + "..", base + "%2e%2e", row, PathDotSegment},
+		"an escaped letter":        {base + "registry", base + "regi%73try", row, PathEncoded},
+		"an escaped percent":       {base + "a%b", base + "a%25b", row, PathEncoded},
+		"an escape in the project": {"/api/projects/prj-aaaaaaaaaaaa/registry-credentials/h:1", "/api/projects/prj%2Daaaaaaaaaaaa/registry-credentials/h%3A1", row, PathEncoded},
+	} {
+		if got := CheckPath(c.path, c.raw, c.row); got != c.want {
+			t.Errorf("%s: got %s, want %s", name, got, c.want)
+		}
+	}
+	services := rowOf(t, http.MethodGet, "/api/projects/"+testProject+"/services")
+	if got := CheckPath("/api/projects/"+testProject+"/services:1", "/api/projects/"+testProject+"/services%3A1", services); got != PathEncoded {
+		t.Errorf("another route allowed an escaped colon: %s", got)
+	}
+}
