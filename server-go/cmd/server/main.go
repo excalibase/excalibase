@@ -72,38 +72,6 @@ func main() {
 	runServer(cfg)
 }
 
-// handleCLIArgs processes CLI subcommands. Returns true if a subcommand was handled.
-func handleCLIArgs() bool {
-	if len(os.Args) <= 1 {
-		return false
-	}
-	switch os.Args[1] {
-	case "reset-password":
-		resetPasswordCLI()
-		return true
-	case "recover-instances":
-		recoverInstancesCLI()
-		return true
-	case "vault":
-		vaultCLI()
-		return true
-	case "trust-backfill":
-		trustBackfillCLI()
-		return true
-	case "migrate":
-		migrateCLI()
-		return true
-	case "tenants":
-		os.Exit(tenantsCLI(os.Args[2:]))
-	case "app-registry":
-		os.Exit(appRegistryCLI(os.Args[2:]))
-	case "help", "--help", "-h":
-		printHelp()
-		return true
-	}
-	return false
-}
-
 // checkListenerConfig stops the boot on a cookie, listener, admin host or runtime-image setting that cannot work.
 func checkListenerConfig(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
@@ -942,6 +910,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	registryCreds := registryCredentials(vc, store, appRuntime)
 	if registryCreds != nil {
 		registryCreds.SetInternalRegistry(internalRegistry)
+		registryCreds.SetLocalRegistries(cfg.AppLocalRegistries)
 	}
 	withRegistryCredentials(appDeploySvc, registryCreds)
 	appDeploySvc.SetInternalRegistry(internalRegistry)
