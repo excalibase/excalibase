@@ -149,6 +149,8 @@ func linkReadError(w http.ResponseWriter, op string, err error) {
 type objectHeaders struct {
 	Download     bool
 	CacheControl string
+	// Filename names the saved file of a download; empty leaves the name to the link's path.
+	Filename string
 }
 
 // writeObject answers with the object's own headers and streams its body. An
@@ -165,7 +167,11 @@ func writeObject(w http.ResponseWriter, r *http.Request, obj *storagesvc.Streame
 	}
 	h.Set(hdrContentType, contentType)
 	if oh.Download {
-		h.Set(hdrDisposition, "attachment")
+		disposition := "attachment"
+		if oh.Filename != "" {
+			disposition += `; filename="` + oh.Filename + `"`
+		}
+		h.Set(hdrDisposition, disposition)
 	}
 	h.Set("Accept-Ranges", "bytes")
 	h.Set(cacheControlHeader, oh.CacheControl)

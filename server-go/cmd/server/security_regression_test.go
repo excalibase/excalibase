@@ -138,6 +138,8 @@ var anonymousMayReach = map[string]string{
 	"GET /storage/v1/object/sign/{projectId}/{bucket}/*":                       whyLinkToken,
 	"HEAD /storage/v1/object/sign/{projectId}/{bucket}/*":                      whyLinkToken,
 	"PUT /storage/v1/object/upload/{projectId}/{bucket}/{uploadId}":            whyLinkToken,
+	"GET /storage/v1/object/held-backup/{orgId}/{backupId}":                    whyLinkToken,
+	"HEAD /storage/v1/object/held-backup/{orgId}/{backupId}":                   whyLinkToken,
 	"POST /api/auth/login":                 whySignIn,
 	"POST /api/auth/login/mfa":             "second sign-in step",
 	"POST /api/auth/logout":                "ends the caller's own session",
@@ -245,6 +247,10 @@ func TestEveryOrgRouteRefusesTheOtherTenant(t *testing.T) {
 	checked := 0
 	for _, key := range h.routable(t) {
 		if !hasParam(key.Pattern, routepolicy.ParamOrg) || strings.HasPrefix(key.Pattern, adminPrefix) {
+			continue
+		}
+		// A link's own token binds the org: no identity opens it, and the anonymous walk lists it.
+		if anonymousMayReach[key.String()] == whyLinkToken {
 			continue
 		}
 		base := concreteRequestPath(key.Pattern)

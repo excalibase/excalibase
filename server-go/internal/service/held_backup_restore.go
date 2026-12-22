@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
 
 // A held backup is restored into a NEW database of the project it came from (EXC-944): the new database is added the
@@ -58,11 +59,14 @@ type DumpLoader interface {
 	LoadDump(ctx context.Context, inst *domain.DatabaseInstance, cmd []string, src io.Reader, out io.Writer) error
 }
 
-// HeldObjectStore is the platform backup store as a held backup reads it.
+// HeldObjectStore is the platform backup store as a held backup reads it. Nothing on it mints a link: a customer's
+// download is streamed through the platform's own address (EXC-1136).
 type HeldObjectStore interface {
 	Download(ctx context.Context, bucket, key string) (io.ReadCloser, error)
-	// PresignGet is a read link for one object that expires after ttl and saves as filename.
-	PresignGet(ctx context.Context, bucket, key, filename string, ttl time.Duration) (string, error)
+	// Head says what the object is, with no body.
+	Head(ctx context.Context, bucket, key string) (*storagesvc.StreamedObject, error)
+	// Get opens the object; rangeHeader is the reader's Range value or "".
+	Get(ctx context.Context, bucket, key, rangeHeader string) (*storagesvc.StreamedObject, error)
 }
 
 // HeldObjectStoreFactory opens the platform backup store.
@@ -97,6 +101,8 @@ type HeldBackupRestorerDeps struct {
 	Open       HeldObjectStoreFactory
 	Audit      heldAuditSink
 	Now        func() time.Time
+	// LinkOrigin is the platform's own address, which download links name.
+	LinkOrigin string
 }
 
 // HeldBackupRestorer restores and offers the download of an org's held backups.
@@ -109,6 +115,7 @@ type HeldBackupRestorer struct {
 	open       HeldObjectStoreFactory
 	audit      heldAuditSink
 	now        func() time.Time
+	linkOrigin string
 	loaders    map[domain.DeploymentMode]DumpLoader
 }
 
@@ -118,7 +125,7 @@ func NewHeldBackupRestorer(d HeldBackupRestorerDeps) *HeldBackupRestorer {
 		now = time.Now
 	}
 	return &HeldBackupRestorer{backups: d.Backups, containers: d.Containers, databases: d.Databases, instances: d.Instances,
-		storage: d.Storage, open: d.Open, audit: d.Audit, now: now, loaders: map[domain.DeploymentMode]DumpLoader{}}
+		storage: d.Storage, open: d.Open, audit: d.Audit, now: now, linkOrigin: d.LinkOrigin, loaders: map[domain.DeploymentMode]DumpLoader{}}
 }
 
 // SetLoader is how a database of the mode is reached; a mode with none restores nothing.

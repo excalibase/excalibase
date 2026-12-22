@@ -34,6 +34,7 @@ const (
 	linkSealDomain = "excalibase-link-seal-v1"
 	linkOpDownload = "download"
 	linkOpUpload   = "upload"
+	linkOpHeld     = "held-backup"
 	minLinkKeyLen  = 16
 
 	// LinkSignPath, LinkUploadPath and LinkPublicPath are the route prefixes
@@ -41,6 +42,8 @@ const (
 	LinkSignPath   = "/storage/v1/object/sign/"
 	LinkUploadPath = "/storage/v1/object/upload/"
 	LinkPublicPath = "/storage/v1/object/public/"
+	// LinkHeldBackupPath is the download of a held backup (EXC-1136).
+	LinkHeldBackupPath = "/storage/v1/object/held-backup/"
 )
 
 // ErrLinkInvalid is every refusal of a link: a bad signature, an expired one, a
@@ -160,6 +163,19 @@ func (l *LinkSigner) VerifyUpload(projectID, bucketID, uploadID, mimeType string
 // signature, the same own-host path.
 func (l *LinkSigner) PublicLink(projectID, bucketName, key string) string {
 	return l.origin + LinkPublicPath + url.PathEscape(projectID) + "/" + url.PathEscape(bucketName) + "/" + escapeKeyPath(key)
+}
+
+// HeldBackupLink is a link that reads an org's held backup until the returned
+// time. It names no store: the route finds the object from the record.
+func (l *LinkSigner) HeldBackupLink(orgID, backupID string, ttl time.Duration) (string, time.Time) {
+	at, exp := l.expiry(ttl)
+	query := url.Values{"exp": {exp}, "sig": {l.sign(linkOpHeld, orgID, backupID, exp)}}
+	return l.origin + LinkHeldBackupPath + url.PathEscape(orgID) + "/" + url.PathEscape(backupID) + "?" + query.Encode(), at
+}
+
+// VerifyHeldBackup checks a held-backup link's query values.
+func (l *LinkSigner) VerifyHeldBackup(orgID, backupID, exp, sig string) error {
+	return l.check(sig, exp, linkOpHeld, orgID, backupID)
 }
 
 // Origin is the platform address every link names.
