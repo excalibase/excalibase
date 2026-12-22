@@ -105,6 +105,9 @@ type NetworkConfig struct {
 type MaintenanceWindowConfig struct {
 	Window          string `json:"window,omitempty"`
 	DurationMinutes int    `json:"durationMinutes,omitempty"`
+	// KeepWindow is set when the caller names neither the window nor its length,
+	// so both stay as stored.
+	KeepWindow bool `json:"-"`
 	// AutoUpgrade is nil when the caller names no choice: the database keeps
 	// its current setting, and a database with none takes part.
 	AutoUpgrade *bool `json:"autoMinorVersionUpgrade,omitempty"`
