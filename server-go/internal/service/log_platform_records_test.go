@@ -45,28 +45,60 @@ func TestCustomerLogLineKeepsTheCustomersRoles(t *testing.T) {
 	}
 }
 
-func TestCustomerLogLineDropsThePlatformsStatements(t *testing.T) {
-	const marked = "SELECT /* excalibase:platform */ 1/0"
-	record := func(fields map[string]any) string {
-		fields["user_name"], fields["error_severity"] = "excalibase_app", "ERROR"
-		raw, _ := json.Marshal(map[string]any{"level": "info", "ts": "t", "logger": "postgres", "msg": "record", "logging_pod": "p", "record": fields})
+const markedStatement = "SELECT /* excalibase:platform */ 1/0"
+
+// markedForms is a marked statement in each shape a Kubernetes database's log carries it, of a session of user.
+func markedForms(user string) map[string]string {
+	record := func(logger string, fields map[string]any) string {
+		fields["user_name"], fields["error_severity"], fields["backend_type"] = user, "ERROR", "client backend"
+		raw, _ := json.Marshal(map[string]any{"level": "info", "ts": "t", "logger": logger, "msg": "record", "logging_pod": "p", "record": fields})
 		return string(raw)
 	}
-	for name, form := range map[string]func(string) string{
-		"failed statement": func(s string) string { return record(map[string]any{"message": "division by zero", "query": s}) },
-		"logged statement": func(s string) string { return record(map[string]any{"message": "statement: " + s}) },
-		"audit": func(s string) string {
-			return record(map[string]any{"audit": map[string]string{"audit_type": "SESSION", "statement": s}})
-		},
-		"stderr in CNPG":      func(s string) string { return rawStderr("LOG:  statement: " + s) },
-		"single host":         func(s string) string { return "2026-12-21 05:00:00 UTC [1] STATEMENT:  " + s },
-		"single host, logged": func(s string) string { return "2026-12-21 05:00:00 UTC [1] LOG:  statement: " + s },
-	} {
-		if got, keep := customerLogLine(form(marked)); keep {
+	audit := map[string]any{"audit": map[string]string{"audit_type": "SESSION", "statement": markedStatement}}
+	failed := record("postgres", map[string]any{"message": "division by zero", "query": markedStatement})
+	return map[string]string{
+		"failed statement":    failed,
+		"logged statement":    record("postgres", map[string]any{"message": "statement: " + markedStatement}),
+		"audit":               record("pgaudit", audit),
+		"record cut mid-line": failed[:strings.Index(failed, markedStatement)+len(markedStatement)],
+	}
+}
+
+// A customer cannot hide their own activity by writing the platform's marker into it.
+func TestCustomerLogLineKeepsTheCustomersMarkedStatements(t *testing.T) {
+	for _, user := range []string{"app", "excalibase_app"} {
+		for name, raw := range markedForms(user) {
+			if got, keep := customerLogLine(raw); !keep || !strings.Contains(got, "excalibase:platform") {
+				t.Errorf("%s, %s: got %q, %v", user, name, got, keep)
+			}
+		}
+	}
+	// PostgreSQL's own stderr line names no login.
+	if _, keep := customerLogLine(rawStderr("LOG:  statement: " + markedStatement)); !keep {
+		t.Error("stderr in CNPG: dropped")
+	}
+}
+
+func TestCustomerLogLineDropsThePlatformLoginsMarkedStatements(t *testing.T) {
+	for name, raw := range markedForms("postgres") {
+		// A cut line names no login that can be read.
+		if name == "record cut mid-line" {
+			continue
+		}
+		if got, keep := customerLogLine(raw); keep {
 			t.Errorf("%s: kept %q", name, got)
 		}
-		if _, keep := customerLogLine(form("SELECT 1/0")); !keep {
-			t.Errorf("%s: dropped the customer's statement", name)
+	}
+}
+
+// A single host's plain lines name no login, and its operator is the customer: the marker tells them apart.
+func TestCustomerLogLineDropsMarkedSingleHostLines(t *testing.T) {
+	for _, prefix := range []string{"2026-12-21 05:00:00 UTC [1] STATEMENT:  ", "2026-12-21 05:00:00 UTC [1] LOG:  statement: "} {
+		if got, keep := customerLogLine(prefix + markedStatement); keep {
+			t.Errorf("kept %q", got)
+		}
+		if _, keep := customerLogLine(prefix + "SELECT 1/0"); !keep {
+			t.Errorf("%q: dropped the customer's statement", prefix)
 		}
 	}
 }

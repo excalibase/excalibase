@@ -126,7 +126,7 @@ func TestRealLokiLinesHidePasswordsAndThePlatform(t *testing.T) {
 	pushContainerLines(t, lokiURL, "postgres", at, alterRoleRecord, archiveFailed)
 	pushContainerLines(t, lokiURL, "postgres", at.Add(time.Second),
 		recordBy("postgres", "client backend", "platform command failed"),
-		recordBy("app", "client backend", "statement: SELECT /* excalibase:platform */ 1"))
+		recordBy("postgres", "client backend", "statement: SELECT /* excalibase:platform */ 1"))
 	pushContainerLines(t, lokiURL, "documentdb-gateway", at.Add(2*time.Second), "gateway line")
 	svc, store, _ := setupOpsTest(t)
 	svc.SetLokiURL(lokiURL)

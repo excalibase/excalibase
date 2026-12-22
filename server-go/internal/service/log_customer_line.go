@@ -23,6 +23,9 @@ const (
 	cnpgAuditLogger    = "pgaudit"
 )
 
+// cnpgStart is how every line CloudNativePG wraps starts, also one cut too short to parse.
+const cnpgStart = `{"level":"`
+
 // stderrSeverity is how PostgreSQL's own stderr line starts, with or without its time and pid.
 var stderrSeverity = regexp.MustCompile(`^(?:[^\["']*\[\d+\] )?(?:LOG|WARNING|ERROR|FATAL|PANIC):\s`)
 
@@ -72,10 +75,16 @@ type pgauditPart struct {
 // (EXC-1080). The platform's own records and statements are not theirs.
 func customerLogLine(raw string) (string, bool) {
 	text, keep := databaseLogLine(raw)
-	if !keep || strings.Contains(text, platformsql.Marker) {
+	if !keep || markedPlainLine(raw) {
 		return "", false
 	}
 	return text, true
+}
+
+// markedPlainLine is a single host's line of the platform's statement. Its plain lines name no login, and its
+// operator is the customer. On Kubernetes only a record's login hides it: anyone can write the marker.
+func markedPlainLine(raw string) bool {
+	return !strings.HasPrefix(raw, cnpgStart) && strings.Contains(raw, platformsql.Marker)
 }
 
 // databaseLogLine is the database's part of a line. Of CloudNativePG's JSON only PostgreSQL's and pgaudit's
