@@ -156,7 +156,7 @@ func toTierDTO(tier domain.TierType, tc config.TierConfig) tierConfigDTO {
 func (h *TierHandler) List(w http.ResponseWriter, r *http.Request) {
 	m, err := h.store.ListTierConfigs(r.Context())
 	if err != nil {
-		httpError(w, "list tiers: "+safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	out := make([]tierConfigDTO, 0, len(m))
@@ -198,7 +198,7 @@ func (h *TierHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	current, err := h.currentPlan(r.Context(), tier)
 	if err != nil {
-		httpError(w, "read tier: "+safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	tc.MaxCopies = current.MaxCopies
@@ -228,7 +228,7 @@ func (h *TierHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpError(w, "update tier: "+safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if h.planChanged != nil {

@@ -22,7 +22,7 @@ func (h *VaultHandler) ListProjectSecretNames(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if paths == nil {

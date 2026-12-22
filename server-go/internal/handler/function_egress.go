@@ -125,7 +125,7 @@ func (h *FunctionHandler) GetEgress(w http.ResponseWriter, r *http.Request) {
 	}
 	hosts, err := h.egressStore.GetEgressHosts(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, h.egressResponseFor(hosts))
@@ -164,7 +164,7 @@ func (h *FunctionHandler) PutEgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.egressStore.SetEgressHosts(projectID, hosts); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if err := h.renderEgress(r.Context(), projectID); err != nil {

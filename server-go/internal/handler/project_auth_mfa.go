@@ -55,7 +55,7 @@ func (h *ProvisioningHandler) PutAuthMFA(w http.ResponseWriter, r *http.Request)
 	}
 	view, err := h.authSettingsView(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, view)
@@ -162,7 +162,7 @@ func writeMFAError(w http.ResponseWriter, projectID string, err error) {
 	case errors.Is(err, errMFAVaultReadable):
 		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
 	case errors.Is(err, errMFAKeyWrite):
-		httpError(w, err.Error(), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	default:
 		log.Printf("ERROR: switch MFA of project %s: %v", projectID, err)
 		httpError(w, "failed to save the setting", http.StatusInternalServerError)

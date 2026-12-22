@@ -140,7 +140,7 @@ func writeIssueError(w http.ResponseWriter, err error) {
 	case errors.Is(err, storage.ErrPolicyNotFound):
 		httpError(w, errPolicyNotFound, http.StatusNotFound)
 	default:
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }
 
@@ -716,9 +716,9 @@ func (h *AuthHandler) writeRotationFailure(w http.ResponseWriter, err error) {
 	case errors.Is(err, errKeyCapUnavailable):
 		httpError(w, "access keys are unavailable on this platform", http.StatusServiceUnavailable)
 	case errors.Is(err, errRotationIncomplete):
-		httpError(w, err.Error(), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	default:
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }
 

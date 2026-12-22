@@ -152,6 +152,6 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrDomainOnInternalService):
 		httpError(w, err.Error(), http.StatusConflict)
 	default:
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }

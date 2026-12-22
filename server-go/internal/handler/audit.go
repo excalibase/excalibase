@@ -71,7 +71,7 @@ func (h *AuditHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	logs, err := h.svc.GetAuditLogs(r.Context(), projectID, lines)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]string{"logs": logs})
@@ -81,7 +81,7 @@ func (h *AuditHandler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	cfg, err := h.svc.GetAuditConfig(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, cfg)

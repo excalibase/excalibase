@@ -52,7 +52,7 @@ func knownProjectFromPath(w http.ResponseWriter, r *http.Request, projects Proje
 	}
 	inst, err := projects.FindByProjectID(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return "", false
 	}
 	if inst == nil {

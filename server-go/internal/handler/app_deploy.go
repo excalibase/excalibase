@@ -352,8 +352,7 @@ func (h *AppDeployHandler) writeDiskError(w http.ResponseWriter, err error) {
 		errors.Is(err, storagebudget.ErrExceeded), errors.Is(err, k8s.ErrAppDiskUsageUnavailable), errors.Is(err, k8s.ErrAppDiskBusy):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, k8s.ErrAppDiskJob):
-		log.Printf("app disk: %v", err)
-		httpError(w, err.Error(), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, storage.ErrProjectBusy),
 		errors.Is(err, service.ErrOrgTierUnresolved):
 		h.writeError(w, err)
@@ -397,7 +396,7 @@ func (h *AppDeployHandler) lifecycleAccepted(w http.ResponseWriter, r *http.Requ
 
 func (h *AppDeployHandler) writeError(w http.ResponseWriter, err error) {
 	if !writeAppDeployRefusal(w, err) {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }
 

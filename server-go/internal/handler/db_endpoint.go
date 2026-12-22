@@ -231,9 +231,9 @@ func writeDBEndpointError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrDBAllowListNotObserved),
 		errors.Is(err, service.ErrDBBanNotObserved),
 		errors.Is(err, service.ErrDBIPv6NotObserved):
-		httpError(w, safeError(err), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 	default:
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }
 

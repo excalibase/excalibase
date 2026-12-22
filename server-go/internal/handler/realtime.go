@@ -48,14 +48,14 @@ func (h *RealtimeHandler) Routes(r chi.Router) {
 func (h *RealtimeHandler) ListTables(w http.ResponseWriter, r *http.Request) {
 	svc, db, err := h.dial(r)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	defer db.Close()
 
 	tables, err := svc.ListTables(r.Context())
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if tables == nil {
@@ -69,7 +69,7 @@ func (h *RealtimeHandler) EnableTable(w http.ResponseWriter, r *http.Request) {
 	tbl := chi.URLParam(r, "table")
 	svc, db, err := h.dial(r)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	defer db.Close()
@@ -85,7 +85,7 @@ func (h *RealtimeHandler) DisableTable(w http.ResponseWriter, r *http.Request) {
 	tbl := chi.URLParam(r, "table")
 	svc, db, err := h.dial(r)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	defer db.Close()
@@ -99,13 +99,13 @@ func (h *RealtimeHandler) DisableTable(w http.ResponseWriter, r *http.Request) {
 func (h *RealtimeHandler) EnableAll(w http.ResponseWriter, r *http.Request) {
 	svc, db, err := h.dial(r)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	defer db.Close()
 	count, err := svc.EnableAll(r.Context())
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]int{"added": count})
@@ -114,13 +114,13 @@ func (h *RealtimeHandler) EnableAll(w http.ResponseWriter, r *http.Request) {
 func (h *RealtimeHandler) DisableAll(w http.ResponseWriter, r *http.Request) {
 	svc, db, err := h.dial(r)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	defer db.Close()
 	count, err := svc.DisableAll(r.Context())
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]int{"dropped": count})

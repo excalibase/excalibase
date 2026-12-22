@@ -287,6 +287,10 @@ func schemaError(w http.ResponseWriter, err error, code int) {
 		httpError(w, truncate(mysqlErr.Message, 200), code)
 		return
 	}
+	if code >= http.StatusInternalServerError {
+		writePublicError(w, err, code)
+		return
+	}
 	httpError(w, safeError(err), code)
 }
 

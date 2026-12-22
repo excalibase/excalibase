@@ -40,7 +40,7 @@ func writeAppDeployRefusal(w http.ResponseWriter, err error) bool {
 		w.Header().Set(headerRetryAfter, registryRetryAfter)
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, imagedigest.ErrUnavailable):
-		httpError(w, err.Error(), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, apphost.ErrAppVersionConflict):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, apphost.ErrDeployNotFound):
@@ -54,13 +54,13 @@ func writeAppDeployRefusal(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, k8s.ErrAppPodsRemain):
 		httpError(w, err.Error()+"; retry to finish", http.StatusGatewayTimeout)
 	case errors.Is(err, k8s.ErrAppRollout):
-		httpError(w, err.Error(), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, service.ErrAppOverPlan), errors.Is(err, service.ErrAppDiskDeleteUnconfirmed),
 		errors.Is(err, service.ErrAppDiskUsageAbovePlan), errors.Is(err, apphost.ErrDiskAbovePlan),
 		errors.Is(err, storagebudget.ErrExceeded):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, k8s.ErrAppDiskJob):
-		httpError(w, err.Error(), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, service.ErrOrgTierUnresolved):
 		httpError(w, service.ErrOrgTierUnresolved.Error(), http.StatusInternalServerError)
 	case errors.Is(err, service.ErrAppCapacity):

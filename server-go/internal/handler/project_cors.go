@@ -48,7 +48,7 @@ func (h *ProvisioningHandler) GetCors(w http.ResponseWriter, r *http.Request) {
 	}
 	origins, err := h.corsStore.GetCorsOrigins(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, corsResponseFor(origins))
@@ -77,7 +77,7 @@ func (h *ProvisioningHandler) PutCors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.corsStore.SetCorsOrigins(r.Context(), projectID, origins); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, corsResponseFor(origins))
@@ -126,7 +126,7 @@ func (h *ProvisioningHandler) AddCorsOrigin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, corsOriginResponse{corsResponse: corsResponseFor(origins), Added: added})
@@ -144,7 +144,7 @@ func (h *ProvisioningHandler) RemoveCorsOrigin(w http.ResponseWriter, r *http.Re
 	}
 	removed, origins, err := editor.RemoveCorsOrigin(r.Context(), projectID, origin)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, corsOriginResponse{corsResponse: corsResponseFor(origins), Removed: removed})

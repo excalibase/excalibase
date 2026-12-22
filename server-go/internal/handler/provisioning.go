@@ -280,7 +280,7 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 
 	allInstances, err := h.svc.GetAllInstances()
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -608,7 +608,7 @@ func (h *ProvisioningHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, logsResponse(page))
@@ -646,7 +646,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 			return
 		}
 		log.Printf("rotate credentials of %s: %v", projectID, err)
-		httpError(w, safeError(err), unavailableOr(err, unsettledOr(err, http.StatusInternalServerError)))
+		writePublicError(w, err, unavailableOr(err, unsettledOr(err, http.StatusInternalServerError)))
 		return
 	}
 	h.auditPasswordReset(r, projectID, body.Password != "")

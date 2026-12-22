@@ -77,7 +77,7 @@ func (h *ProvisioningHandler) UpgradeMinorVersion(w http.ResponseWriter, r *http
 			writeOrgGuardError(w, err)
 			return
 		}
-		httpError(w, safeError(err), unsettledOr(err, http.StatusInternalServerError))
+		writePublicError(w, err, unsettledOr(err, http.StatusInternalServerError))
 		return
 	}
 
@@ -103,7 +103,7 @@ func (h *ProvisioningHandler) upgradeMySQLMinor(w http.ResponseWriter, r *http.R
 			writeOrgGuardError(w, err)
 			return
 		}
-		httpError(w, safeError(err), unsettledOr(err, http.StatusInternalServerError))
+		writePublicError(w, err, unsettledOr(err, http.StatusInternalServerError))
 		return
 	}
 	got, err := h.instances.FindByProjectID(projectID)
