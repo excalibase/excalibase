@@ -47,7 +47,7 @@ func TestApplyOrgTierIsHeldToThePlatformBudget(t *testing.T) {
 	mock.Storage = k8s.StorageAllocation{TenantBytes: 7 * gib}
 	svc.SetStorageBudget(budgetOf(mock, 10*gib, 80))
 	before := opsCluster(t, mock)
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); !errors.Is(err, storagebudget.ErrExceeded) {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); !errors.Is(err, storagebudget.ErrExceeded) {
 		t.Fatalf("err = %v, want the budget refusal", err)
 	}
 	if !equalUnstructured(before.Object, opsCluster(t, mock).Object) {

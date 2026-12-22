@@ -44,6 +44,8 @@ The last command prints the **one-time setup token**. No admin account or passwo
 
 The vault unseal key is kept under AWS KMS (`vault.unseal.provider: awskms`, see docs/deployment/production-k8s-runbook.md §3.3.1); only its ciphertext is stored, and provisioning refuses to start when it cannot decrypt it.
 
+**Staff two-step on a self-hosted install (EXC-1125).** The single-host install and the chart set `STUDIO_STAFF_REQUIRE_TWO_STEP=true` (chart: `provisioning.staffRequireTwoStep`, default `true`), so a platform admin with only a password is held at `403 mfa_enrollment_required` on `/api/admin` and every other call until it enrols (Studio's set-up page, or `rke2/enrol-admin.sh` in the service repo). On upgrade an existing install's admin enrols once. To turn it off on purpose set `STUDIO_STAFF_REQUIRE_TWO_STEP=false` in the env file (chart: `staffRequireTwoStep: false`); see `docs/studio-two-step-sign-in.md`. Cloud ignores the variable and always requires it.
+
 **Studio needs HTTPS.** Its only credential is the `__Host-excali_session` cookie, which is `HttpOnly`, `Secure`, `Path=/`, without a `Domain` and `SameSite=Strict`, so a browser stores it only over HTTPS or on `http://localhost`, and a sibling subdomain cannot plant it. Plain HTTP on any other address signs nobody in. When `STUDIO_URL` is a plain `http://` origin (a LAN address or `http://localhost`) the server sends the cookie without `Secure` and the prefix, so sign-in works with no extra setting, and logs a warning because a sibling host can plant it; an https `STUDIO_URL` always keeps it Secure. `STUDIO_INSECURE_COOKIES=true` remains as the explicit form and the server refuses it when `STUDIO_URL` is https. Keep `APP_DOMAIN` and `SITES_BASE_DOMAIN` off the Studio and API hosts; a domain equal to or above them stops the server, and one sharing their registrable domain logs a warning. Writes that ride the cookie must come from `STUDIO_URL`'s origin (or an origin listed explicitly in `CORS_ORIGINS`), so open Studio at exactly that address. `CORS_ORIGINS=*` lets any page call the API with a bearer token but never with the cookie.
 
 **Upgrading:** if TLS ends at a proxy and `STUDIO_URL` is still `http://`, the server now sends non-Secure cookies and a sibling `APP_DOMAIN` on the same registrable domain stops the boot. Set `STUDIO_URL` to the https address users see before upgrading; otherwise sessions are lost.
@@ -380,7 +382,8 @@ Deleting a project **keeps its backups** unless the request carries
 deletion starts, so a retry cannot drop a purge that was already confirmed;
 asking to keep backups after confirming a purge answers `409`.
 
-Kept backups are purged **14 days after the hard delete** by the deletion
+Kept backups are purged **13 days after the hard delete** (7 days of wait plus 13 days is day 20, the longest a deleted
+customer's data may stay) by the deletion
 sweep, from a `retained_backups` record written during the teardown (project,
 deployment mode, purge date). A failed purge keeps its record and is retried
 on the next sweep. `confirmDeleteBackups: true` remains the immediate-erasure
@@ -2578,5 +2581,5 @@ Always on: a project can hold several databases.
 - **On a single host the databases of one project share one network.** A second database can open a connection to the first and to the project's apps; each still needs its own login. Nothing of another project reaches them. Studio and `add_project_database` say this where the database is added. Use Kubernetes when databases of one project must not reach each other at the network level.
 - There is no cap on the number of databases; each must fit the plan's CPU and RAM budget.
 - Each database has a name of its own, required from the second on and unique in the project (a database being deleted keeps its name until it is gone). The first takes the project's name.
-- Deleting one database of several removes that database: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address go; its backups are kept for 14 days; the project, its other databases, its apps and its members stay. A database that still has apps or sites filed under it is refused (409) while others stay: remove them first. Deleting the last database deletes the project, with its apps, files and members.
+- Deleting one database of several removes that database: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address go; its backups are kept for 13 days; the project, its other databases, its apps and its members stay. A database that still has apps or sites filed under it is refused (409) while others stay: remove them first. Deleting the last database deletes the project, with its apps, files and members.
 - The delete call may carry `lastDatabase` (true or false) in its body: what the caller told the user. A delete that finds otherwise is refused with 409, so a stale page never deletes a project it described as staying. Studio sends it; a caller that leaves it out gets the delete as before.

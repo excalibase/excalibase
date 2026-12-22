@@ -539,6 +539,9 @@ func validateProjectIdentity(req domain.ProvisioningRequest) error {
 
 // validateDatabaseRequest checks the settings a database is created with.
 func validateDatabaseRequest(req domain.ProvisioningRequest) error {
+	if err := checkDatabaseType(req.DBType); err != nil {
+		return err
+	}
 	if req.DBType == domain.MySQL {
 		return validateMySQLDatabaseRequest(req)
 	}

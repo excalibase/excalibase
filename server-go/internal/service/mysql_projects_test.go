@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/mysqlkeepalive"
 	"github.com/excalibase/provisioning-poc/internal/mysqltls"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -404,7 +405,7 @@ func TestMySQLVerifyConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if config.Addr != host+":3306" || config.User != "auth_admin" ||
-		config.Passwd != "pw" || config.DBName != "" || config.Net != "tcp" {
+		config.Passwd != "pw" || config.DBName != "" || config.Net != mysqlkeepalive.DialName {
 		t.Errorf("config %+v", config)
 	}
 	forwarded, err := mysqlVerifyConfig(inst, "admin", "pw", dsnOverrides{host: "127.0.0.1", port: "13306"}, ca.PEM)

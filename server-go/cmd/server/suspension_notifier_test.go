@@ -34,11 +34,11 @@ func closureBodyFor(t *testing.T, backups service.BackupStorageSource) string {
 // the closure mail follows whether backup storage is really configured.
 func TestSuspensionNotifier_ClosureMailFollowsTheBackupStorage(t *testing.T) {
 	none := closureBodyFor(t, service.StaticBackupStorage(nil))
-	if strings.Contains(none, "14 days") || !strings.Contains(none, "No backups of the databases exist") {
+	if strings.Contains(none, "13 days") || !strings.Contains(none, "No backups of the databases exist") {
 		t.Errorf("no backup storage, yet the mail promises backups:\n%s", none)
 	}
 	some := closureBodyFor(t, service.StaticBackupStorage(&domain.S3Credentials{Bucket: "b", Endpoint: "https://r2"}))
-	if !strings.Contains(some, "kept for 14 days") {
+	if !strings.Contains(some, "kept for 13 days") {
 		t.Errorf("backup storage is configured, yet the mail does not mention it:\n%s", some)
 	}
 }

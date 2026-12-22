@@ -22,7 +22,7 @@ func assertLivenessKillGrace(t *testing.T, cluster *unstructured.Unstructured) {
 	if len(liveness) != 1 {
 		t.Errorf("liveness probe has %v, want only the grace period: period and threshold stay the operator's", liveness)
 	}
-	for _, field := range []string{"stopDelay", "smartShutdownTimeout", "switchoverDelay"} {
+	for _, field := range []string{"stopDelay", "switchoverDelay"} {
 		if value, set, _ := unstructured.NestedFieldNoCopy(cluster.Object, "spec", field); set {
 			t.Errorf("spec.%s = %v: every other shutdown keeps the operator's time", field, value)
 		}

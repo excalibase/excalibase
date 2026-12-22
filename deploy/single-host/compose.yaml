@@ -378,6 +378,9 @@ services:
       DEPLOYMENT_MODE: selfhosted
       # Accounts by invitation; the first admin registers with the setup token.
       REGISTRATION_MODE: ${REGISTRATION_MODE:-invite}
+      # Platform staff need two-step sign-in on before they act (EXC-1125); without it /api/admin answers a
+      # password-only admin on this host. An operator who must can set it to "false" in the env file, on purpose.
+      STUDIO_STAFF_REQUIRE_TWO_STEP: ${STUDIO_STAFF_REQUIRE_TWO_STEP:-true}
       STUDIO_URL: https://studio.${EXCALIBASE_DOMAIN:?run ./init.sh first}
       # Insecure: only for a plain-http install; never with an https STUDIO_URL (the server refuses it).
       STUDIO_INSECURE_COOKIES: ${STUDIO_INSECURE_COOKIES:-false}

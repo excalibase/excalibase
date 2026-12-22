@@ -11,7 +11,6 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -95,28 +94,6 @@ func (h *ProvisioningHandler) SetServerless(w http.ResponseWriter, r *http.Reque
 	h.writeClusterSettings(w, r, projectID)
 }
 
-// ChangeTier moves the project onto its organization's plan. Body:
-// {"tier": "STANDARD"} — the plan the caller expects the org to be on; any
-// other is refused, because a project's tier follows its org (EXC-470).
-func (h *ProvisioningHandler) ChangeTier(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Tier domain.TierType `json:"tier"`
-	}
-	if !decodeStrict(w, r, &body) {
-		return
-	}
-	if !domain.IsValidTier(body.Tier) {
-		httpError(w, "unknown tier", http.StatusBadRequest)
-		return
-	}
-	projectID := chi.URLParam(r, "projectId")
-	if err := h.svc.ApplyOrgTier(r.Context(), projectID, body.Tier); err != nil {
-		writeClusterChangeError(w, projectID, "tier change", err)
-		return
-	}
-	h.writeClusterSettings(w, r, projectID)
-}
-
 // TuneParameters sets the project's tunable Postgres settings to exactly the
 // given set. Body: {"parameters": {"work_mem": "8MB"}}; {} clears them.
 func (h *ProvisioningHandler) TuneParameters(w http.ResponseWriter, r *http.Request) {
@@ -190,13 +167,13 @@ func clusterChangeStatus(err error) int {
 	var nodes *service.NotEnoughNodesError
 	switch {
 	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink), errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled),
-		errors.Is(err, config.ErrTenantParameter), errors.Is(err, service.ErrKubernetesOnly):
+		errors.Is(err, config.ErrTenantParameter), errors.Is(err, service.ErrKubernetesOnly), errors.Is(err, service.ErrPlanChangeTime):
 		return http.StatusBadRequest
 	case isServerlessConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrServerlessPostgresOnly):
 		return http.StatusBadRequest
-	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), isCopiesConflict(err), isReaderLoginConflict(err):
+	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), errors.Is(err, service.ErrRestartNotAccepted), isCopiesConflict(err), isReaderLoginConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrStorageAbovePlan), errors.Is(err, service.ErrTierNotOrgPlan),
 		errors.Is(err, service.ErrDiskAbovePlanMax), errors.Is(err, service.ErrTierParametersOutOfBounds),
