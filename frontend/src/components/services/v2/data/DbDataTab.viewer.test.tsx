@@ -132,7 +132,13 @@ describe('data tab: a Developer', () => {
 
 describe('data tab: while the role is not known', () => {
   test('writes stay off with no message while it loads', async () => {
-    vi.mocked(api.get).mockImplementation(((url: string) => (url === '/orgs' ? new Promise(() => undefined) : plane.routes[url] ? Promise.resolve({ data: plane.routes[url] }) : url === '/config' ? Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) : Promise.reject(new Error('x')))) as never);
+    const waiting = (url: string): Promise<unknown> => {
+      if (url === '/orgs') return new Promise(() => undefined);
+      if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } });
+      if (url in plane.routes) return Promise.resolve({ data: plane.routes[url] });
+      return Promise.reject(new Error('not mocked'));
+    };
+    vi.mocked(api.get).mockImplementation(waiting as never);
     await openTable();
     await settle();
     expect(screen.getByRole('button', { name: '+ Insert row' })).toBeDisabled();
