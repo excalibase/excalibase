@@ -76,6 +76,7 @@ func wireAppLifecycle(apps *service.AppDeployService, claimer service.ProjectOpe
 	}
 	if vc != nil {
 		apps.SetSecretPurger(vc)
+		apps.ReapSecretsFrom(vc)
 	}
 }
 

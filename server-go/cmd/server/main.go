@@ -743,7 +743,7 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 	disks apphost.DiskLimits, tiers service.TierConfigSource, budget *storagebudget.Budget, restarts handler.AppRestartReader,
 	internal *appregistry.Internal, vault vaultclient.VaultClient) *handler.AppHandler {
 	plans := service.NewOrgPlanTiers(store, sqlStore)
-	h := handler.NewAppHandler(apphost.ReapingSecrets(apphost.NewPostgresAppStore(sqlStore.DB()), vault),
+	h := handler.NewAppHandler(apphost.ReapingSecrets(apphost.NewPostgresAppStore(sqlStore.DB()), vault, apphost.NewPostgresDeployStore(sqlStore.DB())),
 		handler.NewContainerSourceLookup(store, plans, appDatabasesFor(cfg, store)), appPublicRoute(cfg))
 	h.SetDiskLimits(disks)
 	h.SetAppLimits(service.NewAppLimits(plans, tiers))

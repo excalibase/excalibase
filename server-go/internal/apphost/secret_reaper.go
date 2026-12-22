@@ -1,7 +1,6 @@
 package apphost
 
 import (
-	"log"
 	"strings"
 )
 
@@ -47,20 +46,22 @@ type SecretDeleter interface {
 }
 
 // reapingStore removes the vault entry of every secret variable an update
-// drops, once the row write has gone through (EXC-1105).
+// drops, once the row write has gone through and no deploy the platform may
+// still render points at it (EXC-1105).
 type reapingStore struct {
 	Store
-	vault SecretDeleter
+	reaper *SecretReaper
 }
 
 // ReapingSecrets wraps the app store so a successful Update also deletes the
-// vault entries of secret variables the new env no longer holds. With no
-// vault the store is returned as it is.
-func ReapingSecrets(inner Store, vault SecretDeleter) Store {
+// vault entries of secret variables the new env no longer holds, unless a kept
+// deploy still references them (see SecretReaper). With no vault the store is
+// returned as it is.
+func ReapingSecrets(inner Store, vault SecretDeleter, deploys DeployStore) Store {
 	if vault == nil {
 		return inner
 	}
-	return &reapingStore{Store: inner, vault: vault}
+	return &reapingStore{Store: inner, reaper: NewSecretReaper(vault, deploys, inner)}
 }
 
 // Update writes first and deletes after: a failed or stale write never loses a
@@ -77,10 +78,6 @@ func (s *reapingStore) Update(app *App, expectedVersion int) error {
 	if readErr != nil || old == nil || old.Version != expectedVersion {
 		return nil
 	}
-	for _, path := range StaleSecretPaths(app.ProjectID, app.ID, old.Env, app.Env) {
-		if err := s.vault.Delete(path); err != nil {
-			log.Printf("app %s: could not delete the vault entry of a removed secret variable: %v", app.ID, err)
-		}
-	}
+	s.reaper.Reap(app.ProjectID, app.ID, StaleSecretPaths(app.ProjectID, app.ID, old.Env, app.Env))
 	return nil
 }
