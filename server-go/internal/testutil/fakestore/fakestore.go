@@ -62,6 +62,14 @@ func (s *Instances) CountOrgProjects(orgID string) (int, error) {
 	return storage.CountOrgProjectSlots(s.Items, orgID), nil
 }
 
+// OrgSlotHolders lists the projects CountOrgProjects counts.
+func (s *Instances) OrgSlotHolders(orgID string) ([]storage.SlotHolder, error) {
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	return storage.OrgSlotHolders(s.Items, orgID), nil
+}
+
 // Update persists changes to an existing instance, keeping its org.
 func (s *Instances) Update(inst *domain.DatabaseInstance) error {
 	existing, ok := s.Items[inst.ProjectID]
@@ -636,9 +644,16 @@ func (s *Instances) MarkDatabaseAdded(projectID string) error {
 }
 
 // ReopenFailedForDatabase turns a failed project into one without a database.
-func (s *Instances) ReopenFailedForDatabase(projectID string, tier domain.TierType) error {
+func (s *Instances) ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error {
 	return s.applyToRow(projectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
-		return storage.ApplyReopenFailed(stored, tier)
+		updated, err := storage.ApplyReopenFailed(stored, tier)
+		if err != nil {
+			return nil, err
+		}
+		if err := storage.AdmitReopenedFailed(s.Items, stored, maxProjects); err != nil {
+			return nil, err
+		}
+		return updated, nil
 	})
 }
 

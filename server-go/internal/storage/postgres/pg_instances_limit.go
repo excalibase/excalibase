@@ -21,6 +21,7 @@ const orgProjectLimitLockSpace = 421
 // the count can run either inside the admitting transaction or on its own.
 type execQuerier interface {
 	Exec(query string, args ...interface{}) (sql.Result, error)
+	Query(query string, args ...interface{}) (*sql.Rows, error)
 	QueryRow(query string, args ...interface{}) *sql.Row
 }
 
@@ -92,7 +93,8 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 	if err := guardDeletionWrite(context.Background(), tx, inst); err != nil {
 		return err
 	}
-	if err := admitSlotTakingUpdate(tx, inst.ProjectID, orgID, maxProjects); err != nil {
+	before, err := countOrgProjectSlots(tx, orgID, inst.ProjectID)
+	if err != nil {
 		return err
 	}
 	if err := s.admitStatusChange(context.Background(), tx, orgID, inst); err != nil {
@@ -102,6 +104,9 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 		return err
 	}
 	if err := mirrorContainer(tx, inst.ProjectID); err != nil {
+		return err
+	}
+	if err := admitSlotRaise(tx, orgID, inst.ProjectID, before, maxProjects); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -120,22 +125,20 @@ func projectOrg(q execQuerier, projectID string) (string, error) {
 	return orgID, nil
 }
 
-// admitSlotTakingUpdate refuses the write when the row does not hold a slot
-// yet and the organisation has none free. A row that already holds one is
-// left to the update's own status predicate.
-func admitSlotTakingUpdate(q execQuerier, projectID, orgID string, maxProjects int) error {
-	var status string
-	if err := q.QueryRow(`SELECT status FROM database_instances WHERE project_id = $1`, projectID).Scan(&status); err != nil {
-		return fmt.Errorf("read project status: %w", err)
-	}
-	if storage.HoldsOrgProjectSlot(status) {
-		return nil
-	}
-	held, err := countOrgProjectSlots(q, orgID, projectID)
+// admitSlotRaise refuses a write that took a slot the organisation does not have. It runs after the write,
+// inside the transaction that holds the org's lock, and compares the count with the one before it: a row that
+// was already counted (a FAILED database whose project also runs an app) takes no new slot and passes whatever
+// the count, and one that was not (a FAILED project retried, a project coming back from its grace period)
+// needs a free one. The caller rolls back on an error.
+func admitSlotRaise(q execQuerier, orgID, projectID string, before, maxProjects int) error {
+	after, err := countOrgProjectSlots(q, orgID, projectID)
 	if err != nil {
 		return err
 	}
-	return storage.CheckOrgProjectSlot(held, maxProjects)
+	if after <= before {
+		return nil
+	}
+	return storage.CheckOrgProjectSlot(before, maxProjects)
 }
 
 // CountOrgProjects reports how many of the organisation's projects hold a
@@ -144,41 +147,84 @@ func (s *Store) CountOrgProjects(orgID string) (int, error) {
 	return countOrgProjectSlots(s.db, orgID, "")
 }
 
-// countOrgProjectSlots counts one organisation's slot-holding projects (its
-// containers: a project is one slot however many databases it holds), plus
-// one for each restore into a new project still running whose copy does not
-// hold a slot itself: that restore took its slot when it was submitted
-// (EXC-639), for the organisation recorded on the job.
-// The restore registering forProject is the one creating it, so its own hold
-// is not counted against it. The non-slot statuses are excluded in SQL so the
-// count never loads a row, let alone every instance on the platform.
-func countOrgProjectSlots(q execQuerier, orgID, forProject string) (int, error) {
-	var held int
-	err := q.QueryRow(`
-		SELECT
-			(SELECT count(*) FROM projects c
-			 WHERE c.org_id = $1 AND c.deleted_at IS NULL AND c.status <> ALL($6)
-			   -- A container holding only read replicas holds no slot; one that also holds a primary does.
-			   AND NOT (EXISTS (SELECT 1 FROM database_instances r WHERE r.container_id = c.id AND r.kind = 'READ_REPLICA')
-			            AND NOT EXISTS (SELECT 1 FROM database_instances o WHERE o.container_id = c.id AND o.kind <> 'READ_REPLICA')))
-			+
-			-- A database with no live container of its org to count it still holds a slot itself,
-			-- so a failed or stale sync never frees one.
-			(SELECT count(*) FROM database_instances d
-			 WHERE d.org_id = $1 AND d.status <> ALL($2) AND d.kind <> 'READ_REPLICA'
-			   AND NOT EXISTS (SELECT 1 FROM projects p
-			                   WHERE p.id = d.container_id AND p.org_id = d.org_id AND p.deleted_at IS NULL AND p.status <> ALL($6)))
-			+
-			(SELECT count(*) FROM restore_jobs j
-			 WHERE j.org_id = $1 AND j.status = $3 AND j.mode = $4
-			   AND j.new_project_id <> $5
-			   AND NOT EXISTS (SELECT 1 FROM database_instances t
-			                   WHERE t.project_id = j.new_project_id AND t.status <> ALL($2)))`,
+// OrgSlotHolders lists the projects CountOrgProjects counts, by name and
+// status. See storage.OrgSlotHolderStore.
+func (s *Store) OrgSlotHolders(orgID string) ([]storage.SlotHolder, error) {
+	return orgSlotHolders(s.db, orgID, "")
+}
+
+// orgSlotHoldersSQL is the one rule for what holds a slot of an organisation. The count and the list the
+// refusal names are both read from it, so they cannot disagree. It reads, in order:
+//   - the org's project containers (a project is one slot however many databases it holds), except one that
+//     holds only read replicas, and except a failed project: a container whose primary databases all FAILED
+//     and that holds no app and no site (owner decision 21 Dec 2026, EXC-1096); the status shown is the
+//     oldest primary database's, empty when it has none;
+//   - a database with no live container of its org to count it still holds a slot itself, so a failed or
+//     stale sync never frees one (a FAILED database is not one);
+//   - one row for each restore into a new project still running whose copy does not hold a slot itself: that
+//     restore took its slot when it was submitted (EXC-639), for the organisation recorded on the job.
+//
+// $5 is the project registering, whose own hold is not counted against it. The non-slot statuses are
+// excluded in SQL so the read never loads a row, let alone every instance on the platform. It is one plain
+// literal on purpose: no part of it is built from input.
+const orgSlotHoldersSQL = `
+	SELECT c.name,
+	       COALESCE((SELECT o.status FROM database_instances o
+	                 WHERE o.container_id = c.id AND o.kind <> 'READ_REPLICA'
+	                 ORDER BY o.created_at, o.project_id LIMIT 1), '')
+	FROM projects c
+	WHERE c.org_id = $1 AND c.deleted_at IS NULL AND c.status <> ALL($6)
+	  -- A container holding only read replicas holds no slot; one that also holds a primary does.
+	  AND NOT (EXISTS (SELECT 1 FROM database_instances r WHERE r.container_id = c.id AND r.kind = 'READ_REPLICA')
+	           AND NOT EXISTS (SELECT 1 FROM database_instances o WHERE o.container_id = c.id AND o.kind <> 'READ_REPLICA'))
+	  -- A failed project holds no slot; one that also runs an app or a site is in use and keeps it.
+	  AND NOT (EXISTS (SELECT 1 FROM database_instances f WHERE f.container_id = c.id AND f.kind <> 'READ_REPLICA')
+	           AND NOT EXISTS (SELECT 1 FROM database_instances f WHERE f.container_id = c.id AND f.kind <> 'READ_REPLICA' AND f.status <> $7)
+	           AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.container_id = c.id)
+	           AND NOT EXISTS (SELECT 1 FROM sites s WHERE s.container_id = c.id))
+	UNION ALL
+	SELECT COALESCE(d.project_name, ''), d.status FROM database_instances d
+	WHERE d.org_id = $1 AND d.status <> ALL($2) AND d.kind <> 'READ_REPLICA'
+	  AND NOT EXISTS (SELECT 1 FROM projects p
+	                  WHERE p.id = d.container_id AND p.org_id = d.org_id AND p.deleted_at IS NULL AND p.status <> ALL($6))
+	UNION ALL
+	SELECT COALESCE(j.new_project_name, ''), $8 FROM restore_jobs j
+	WHERE j.org_id = $1 AND j.status = $3 AND j.mode = $4
+	  AND j.new_project_id <> $5
+	  AND NOT EXISTS (SELECT 1 FROM database_instances t WHERE t.project_id = j.new_project_id AND t.status <> ALL($2))`
+
+const readOrgProjectsFormat = "read org projects: %w"
+
+// orgSlotHolders reads one organisation's slot-holding projects (see orgSlotHoldersSQL).
+func orgSlotHolders(q execQuerier, orgID, forProject string) ([]storage.SlotHolder, error) {
+	rows, err := q.Query(orgSlotHoldersSQL,
 		orgID, pq.Array(storage.NonSlotStatuses()),
 		domain.RestoreStatusRunning, domain.RestoreModeNewProject, forProject,
-		pq.Array(storage.NonSlotContainerStatuses())).Scan(&held)
+		pq.Array(storage.NonSlotContainerStatuses()), string(domain.StageFailed), string(domain.StatusRestoring))
+	if err != nil {
+		return nil, fmt.Errorf(readOrgProjectsFormat, err)
+	}
+	defer rows.Close()
+	var holders []storage.SlotHolder
+	for rows.Next() {
+		var holder storage.SlotHolder
+		if err := rows.Scan(&holder.Name, &holder.Status); err != nil {
+			return nil, fmt.Errorf(readOrgProjectsFormat, err)
+		}
+		holders = append(holders, holder)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf(readOrgProjectsFormat, err)
+	}
+	return holders, nil
+}
+
+// countOrgProjectSlots counts one organisation's slot-holding projects: the
+// rows of orgSlotHoldersSQL.
+func countOrgProjectSlots(q execQuerier, orgID, forProject string) (int, error) {
+	holders, err := orgSlotHolders(q, orgID, forProject)
 	if err != nil {
 		return 0, fmt.Errorf("count org projects: %w", err)
 	}
-	return held, nil
+	return len(holders), nil
 }

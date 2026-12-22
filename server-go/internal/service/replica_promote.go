@@ -184,7 +184,7 @@ func (s *ProvisioningService) checkPromotable(ctx context.Context, replica, sour
 		return err
 	}
 	if full {
-		return &OrgProjectLimitError{Limit: limit, Tier: source.Tier}
+		return s.limitError(source.OrgID, limit, source.Tier)
 	}
 	return nil
 }
@@ -200,7 +200,7 @@ func (s *ProvisioningService) promotionLimit(ctx context.Context, source *domain
 
 func (s *ProvisioningService) promotionRefusal(err error, limit int, source *domain.DatabaseInstance) error {
 	if errors.Is(err, storage.ErrOrgProjectLimitReached) {
-		return &OrgProjectLimitError{Limit: limit, Tier: source.Tier}
+		return s.limitError(source.OrgID, limit, source.Tier)
 	}
 	return err
 }

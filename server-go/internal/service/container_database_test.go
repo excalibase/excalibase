@@ -434,6 +434,9 @@ func (w silentWriter) RecordAddFailure(ctx context.Context, containerID, reason 
 // lost; that row is retried in a namespace fenced to the container again.
 func TestRetryOfAFailedContainerDatabaseRebuildsItInAFencedNamespace(t *testing.T) {
 	svc, store, mock, container := containerService(t)
+	// The in-memory store counts a project slot for each database row; Postgres counts the container once.
+	// The retry's slot is not what this test is about, so the org is on a plan with no project limit.
+	setOrgTier(svc, "org1", domain.Enterprise)
 	svc.SetContainerStore(unrecordedFailures{svc.containers.(linkedContainers)})
 	ledger := fakestore.NewRetryLedger()
 	deleter := newFakeObjectDeleter()

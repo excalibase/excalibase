@@ -46,7 +46,7 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_instances.go:RecordPauseAttempt":                   "counts a pause attempt",
 	"storage/postgres/pg_container_database.go:markStubFilled":              "moves a stub the fill just admitted from ACTIVE to PROVISIONING, which reserves the same size",
 	"storage/postgres/pg_instances_no_database.go:MarkDatabaseAdded":        "flips a flag; RecordDatabaseChoices already admitted and recorded the size",
-	"storage/postgres/pg_instances_no_database.go:ReopenFailedForDatabase":  "a failed project holds nothing and reopens holding nothing (no database, no reservation); the add that follows admits the database",
+	"storage/postgres/pg_instances_no_database.go:reopenFailedRow":          "a failed project holds nothing and reopens holding nothing (no database, no reservation); the add that follows admits the database, and ReopenFailedForDatabase admits the project slot it takes under the org lock",
 	"storage/postgres/pg_instances_no_database.go:ReturnReopenedToFailed":   "puts a project that holds nothing back to FAILED, which holds nothing",
 	"storage/postgres/pg_major_upgrades.go:UpdateMajorUpgrade":              "records an upgrade run's status on a running database",
 	"storage/postgres/pg_major_upgrades.go:MarkMajorUpgradeConverted":       "records the new version on a running database",
