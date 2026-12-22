@@ -21,14 +21,18 @@ type NotEnoughNodesError struct {
 	Nodes     int
 }
 
-func (e *NotEnoughNodesError) Error() string {
+// Error is what a customer reads: how many machines the platform has is not theirs to know.
+func (e *NotEnoughNodesError) Error() string { return domain.MsgNoRoom }
+
+// Detail is what the log and the staff read.
+func (e *NotEnoughNodesError) Detail() string {
 	return fmt.Sprintf("%d database copies need a machine each, but this platform has only %d machine(s) that can take one",
 		e.Instances, e.Nodes)
 }
 
 // ErrNodePlacementUnknown refuses a multi-instance tier when the nodes could
 // not be read: an unanswered lookup is never taken as room.
-var ErrNodePlacementUnknown = errors.New("could not check that the platform has a node for each database instance")
+var ErrNodePlacementUnknown = errors.New(domain.MsgTryAgain)
 
 // RequireNodesForTier is RequireNodeCount at the tier's current configuration.
 func (s *ProvisioningService) RequireNodesForTier(ctx context.Context, tierType domain.TierType) error {
@@ -98,11 +102,11 @@ func (s *ProvisioningService) usableNodes(ctx context.Context, tierType domain.T
 		return nil, nil
 	}
 	if s.k8sClient == nil {
-		return nil, &NotEnoughNodesError{Tier: tierType, Instances: instances, Nodes: 1}
+		return nil, loggedNotEnoughNodes(&NotEnoughNodesError{Tier: tierType, Instances: instances, Nodes: 1})
 	}
 	capacity, err := s.k8sClient.GetClusterCapacity(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNodePlacementUnknown, err)
+		return nil, withDetail(ErrNodePlacementUnknown, "%v", err)
 	}
 	usable := make([]k8s.NodeCapacity, 0, len(capacity.Nodes))
 	for _, node := range capacity.Nodes {
@@ -111,7 +115,13 @@ func (s *ProvisioningService) usableNodes(ctx context.Context, tierType domain.T
 		}
 	}
 	if len(usable) < instances {
-		return nil, &NotEnoughNodesError{Tier: tierType, Instances: instances, Nodes: len(usable)}
+		return nil, loggedNotEnoughNodes(&NotEnoughNodesError{Tier: tierType, Instances: instances, Nodes: len(usable)})
 	}
 	return usable, nil
+}
+
+// loggedNotEnoughNodes keeps the machine count in the log, where the customer's answer leaves it out.
+func loggedNotEnoughNodes(refused *NotEnoughNodesError) error {
+	log.Printf("INFO: %s", refused.Detail())
+	return refused
 }

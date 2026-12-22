@@ -101,7 +101,7 @@ func TestBlueGreen_ACopyThatNeverGetsReadyLeavesTheOldVersionServingAndDiscardsT
 		t.Errorf("the report must say why the new copies failed: %q", deploy.Spec.Report.LogTail)
 	}
 
-	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "CrashLoopBackOff") {
+	if deploy.Status != apphost.DeployStatusFailed || deploy.FailureReason != deployFailureSentences[domain.FailureCrashing] {
 		t.Fatalf("status %q: %s", deploy.Status, deploy.FailureReason)
 	}
 	if got := kube.LiveSlotOf(testDeployNamespace, app.Name); got != k8s.SlotBlue {

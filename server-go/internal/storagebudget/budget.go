@@ -8,16 +8,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // ErrExceeded refuses an allocation that would take the platform past its budget.
-var ErrExceeded = errors.New("the platform's storage budget would be exceeded")
+var ErrExceeded = errors.New(domain.MsgNoRoom)
 
 // ExceededError names what was asked for against the budget.
 type ExceededError struct {
@@ -26,10 +28,13 @@ type ExceededError struct {
 	Percent                                         int
 }
 
-func (e *ExceededError) Error() string {
-	// Only what is left: a tenant reads this, and the node's size is not theirs to know.
+// Error is what a customer reads: no figure, no word of the platform's own storage.
+func (e *ExceededError) Error() string { return ErrExceeded.Error() }
+
+// Detail is what the log and the staff read: what was asked for against what is left.
+func (e *ExceededError) Detail() string {
 	left := max(e.BudgetBytes-e.AllocatedBytes, 0)
-	return fmt.Sprintf("%v: %s needs %s and %s is left", ErrExceeded, e.What, formatBytes(e.AddBytes), formatBytes(left))
+	return fmt.Sprintf("the storage budget would be exceeded: %s needs %s and %s is left", e.What, formatBytes(e.AddBytes), formatBytes(left))
 }
 
 func (e *ExceededError) Unwrap() error { return ErrExceeded }
@@ -193,8 +198,11 @@ func (b *Budget) check(ctx context.Context, addBytes int64, what string) error {
 		return err
 	}
 	if report.AllocatedBytes+addBytes > report.BudgetBytes {
-		return &ExceededError{What: what, AddBytes: addBytes, AllocatedBytes: report.AllocatedBytes,
+		refused := &ExceededError{What: what, AddBytes: addBytes, AllocatedBytes: report.AllocatedBytes,
 			BudgetBytes: report.BudgetBytes, Capacity: report.CapacityBytes, Percent: report.Percent}
+		// The answer to a customer carries no figure; the log keeps them.
+		log.Printf("INFO: %s", refused.Detail())
+		return refused
 	}
 	return nil
 }

@@ -94,7 +94,7 @@ func (s *ProvisioningService) EnsureOrgProjectCapacity(ctx context.Context, orgI
 func (s *ProvisioningService) orgSlotsFull(orgID string, limit int) (bool, error) {
 	held, err := s.store.CountOrgProjects(orgID)
 	if err != nil {
-		return false, fmt.Errorf("%w: count org projects: %v", ErrProjectStoreUnavailable, err)
+		return false, withDetail(ErrProjectStoreUnavailable, "count org projects: %v", err)
 	}
 	return storage.CheckOrgProjectSlot(held, limit) != nil, nil
 }
@@ -137,7 +137,7 @@ func (s *ProvisioningService) createProjectRow(ctx context.Context, inst *domain
 	case isPlanBudgetRefusal(err):
 		return err
 	default:
-		return fmt.Errorf("%w: create instance: %v", ErrProjectStoreUnavailable, err)
+		return withDetail(ErrProjectStoreUnavailable, "create instance: %v", err)
 	}
 }
 
@@ -174,17 +174,17 @@ var ErrOrgTierUnresolved = errors.New("the organization's plan could not be dete
 // organisation record is the only source: a caller never chooses its tier.
 func (s *ProvisioningService) orgTier(ctx context.Context, orgID string) (domain.TierType, error) {
 	if s.orgStore == nil {
-		return "", fmt.Errorf("%w: no organisation store", ErrOrgTierUnresolved)
+		return "", withDetail(ErrOrgTierUnresolved, "no organisation store")
 	}
 	org, err := s.orgStore.FindOrgByID(ctx, orgID)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return "", withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	if org == nil {
-		return "", fmt.Errorf("%w: organisation not found", ErrOrgTierUnresolved)
+		return "", withDetail(ErrOrgTierUnresolved, "organisation not found")
 	}
 	if !domain.IsValidTier(org.Tier) {
-		return "", fmt.Errorf("%w: organisation has tier %q", ErrOrgTierUnresolved, org.Tier)
+		return "", withDetail(ErrOrgTierUnresolved, "organisation has tier %q", org.Tier)
 	}
 	return org.Tier, nil
 }

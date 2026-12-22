@@ -145,7 +145,7 @@ func (s *ProvisioningService) replicasOf(sourceID string) ([]*domain.DatabaseIns
 	}
 	replicas, err := reader.FindReplicasOf(sourceID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: list replicas: %v", ErrProjectStoreUnavailable, err)
+		return nil, withDetail(ErrProjectStoreUnavailable, "list replicas: %v", err)
 	}
 	return replicas, nil
 }
@@ -192,7 +192,7 @@ func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, n
 	case isCreationRefusal(err):
 		return nil, err
 	default:
-		return nil, fmt.Errorf("%w: create replica: %v", ErrProjectStoreUnavailable, err)
+		return nil, withDetail(ErrProjectStoreUnavailable, "create replica: %v", err)
 	}
 }
 

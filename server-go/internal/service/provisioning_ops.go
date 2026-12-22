@@ -164,7 +164,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		lokiAnswered = err == nil
 	}
 
-	out, err := s.primaryPodLog(ctx, inst, int64(clampLogLines(search.Lines)), search.Since)
+	out, err := s.primaryPodLog(ctx, inst, int64(logFetchLines(search)), search.Since)
 	if err != nil {
 		log.Printf("logs of %s: pod log: %v", projectID, err)
 		if lokiAnswered {
@@ -172,7 +172,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		}
 		return LogPage{}, ErrLogsUnavailable
 	}
-	page.Lines = filterLogLines(out, search.Term)
+	page.Lines = publicLogLines(out, search, false)
 	return page, nil
 }
 
@@ -208,12 +208,12 @@ func (s *ProvisioningService) readEngineLog(ctx context.Context, inst *domain.Da
 	if search.Since > 0 {
 		since = time.Now().Add(-search.Since)
 	}
-	out, err := s.singleHostLogs.Logs(ctx, inst.Namespace, clampLogLines(search.Lines), since)
+	out, err := s.singleHostLogs.Logs(ctx, inst.Namespace, logFetchLines(search), since)
 	if err != nil {
 		log.Printf("logs of %s: engine log: %v", inst.ProjectID, err)
 		return LogPage{}, ErrLogsUnavailable
 	}
-	return LogPage{Lines: filterLogLines(out, search.Term)}, nil
+	return LogPage{Lines: publicLogLines(out, search, false)}, nil
 }
 
 // primaryPodLog is the live log of the database container on the primary.
@@ -233,14 +233,6 @@ func (s *ProvisioningService) primaryPodLog(ctx context.Context, inst *domain.Da
 	return s.k8sClient.PodLogSince(ctx, inst.Namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, lines, window)
 }
 
-// clampLogLines is how many lines one search returns, from Loki or the pod log.
-func clampLogLines(lines int) int {
-	if lines <= 0 {
-		return 100
-	}
-	return min(lines, 5000)
-}
-
 func validateLogSearchTerm(term string) error {
 	if len(term) > maxLogSearchTerm || !utf8.ValidString(term) {
 		return ErrInvalidLogSearch
@@ -251,22 +243,6 @@ func validateLogSearchTerm(term string) error {
 		}
 	}
 	return nil
-}
-
-// filterLogLines keeps the lines containing term, ignoring case.
-func filterLogLines(logs, term string) string {
-	if term == "" {
-		return logs
-	}
-	needle := strings.ToLower(term)
-	var sb strings.Builder
-	for _, line := range strings.Split(logs, "\n") {
-		if line != "" && strings.Contains(strings.ToLower(line), needle) {
-			sb.WriteString(line)
-			sb.WriteByte('\n')
-		}
-	}
-	return sb.String()
 }
 
 // databaseLogSelector selects the project's database pods in its own
@@ -289,30 +265,20 @@ func mysqlLogSelector(namespace, projectID string) string {
 		strconv.Quote(namespace), strconv.Quote(k8s.MySQLClusterName(domain.NewInfraNames(projectID))), strconv.Quote(mysqlContainer))
 }
 
-// projectLogQL keeps the selected lines containing term: a quoted literal,
-// case-insensitive regex, so nothing in the term can leave the filter string
-// or widen the selector.
-func projectLogQL(selector, term string) string {
-	if term == "" {
-		return selector
-	}
-	return selector + " |~ " + strconv.Quote("(?i)"+regexp.QuoteMeta(term))
-}
-
 // getLogsFromLoki queries Loki for the last matching lines of the selected
 // pods. Returns plain-text concatenated lines (one per row) so the existing
 // handler-side response shape stays unchanged.
 func (s *ProvisioningService) getLogsFromLoki(ctx context.Context, base, selector, projectID string, search LogSearch) (string, error) {
-	lines := clampLogLines(search.Lines)
 	window := search.Since
 	if window <= 0 {
 		window = defaultLogSearchWindow
 	}
-	logql := projectLogQL(selector, search.Term)
+	// The term is not sent to Loki: it would drop lines before they are redacted, so a search could tell a hidden
+	// word from an absent one (EXC-1072). The selector alone picks the lines; the term filters them here.
 	end := time.Now()
 	start := end.Add(-window)
 	u := fmt.Sprintf("%s/loki/api/v1/query_range?query=%s&start=%d&end=%d&limit=%d&direction=backward",
-		base, urlEscape(logql), start.UnixNano(), end.UnixNano(), lines)
+		base, urlEscape(selector), start.UnixNano(), end.UnixNano(), logFetchLines(search))
 
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -354,7 +320,8 @@ func (s *ProvisioningService) getLogsFromLoki(ctx context.Context, base, selecto
 			}
 		}
 	}
-	return sb.String(), nil
+	// Loki answers newest first: the lines kept are the newest that match.
+	return publicLogLines(sb.String(), search, true), nil
 }
 
 func urlEscape(s string) string {

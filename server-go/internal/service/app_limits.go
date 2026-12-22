@@ -2,12 +2,11 @@ package service
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
-var errNoAppLimits = fmt.Errorf("%w: no source for the plan's app limit", ErrOrgTierUnresolved)
+var errNoAppLimits = detailed(ErrOrgTierUnresolved, "no source for the plan's app limit")
 
 type appLimits struct {
 	plans PlanTiers
@@ -25,11 +24,11 @@ func (l appLimits) MaxApps(ctx context.Context, projectID string) (int, error) {
 	}
 	tier, err := l.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return 0, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	tc, err := l.tiers.TierConfig(ctx, tier)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return 0, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	return tc.MaxApps, nil
 }

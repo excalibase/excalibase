@@ -57,18 +57,19 @@ func TestHostLogSearchReadsLokiForTheProjectOnly(t *testing.T) {
 	engine := &engineLogs{out: "never read\n"}
 	svc.SetSingleHostLogs(engine)
 
-	page, err := svc.SearchProjectLogs(context.Background(), "host-a", LogSearch{Lines: 50, Term: "Relation\"} or {x=\"", Since: 6 * time.Hour})
+	page, err := svc.SearchProjectLogs(context.Background(), "host-a", LogSearch{Lines: 50, Term: "RELATION", Since: 6 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if page.Lines != "ERROR:  relation \"x\" does not exist\n" {
 		t.Errorf("lines = %q", page.Lines)
 	}
-	want := `{project_id="host-a",component="database"} |~ "(?i)Relation\"\\} or \\{x=\""`
+	want := `{project_id="host-a",component="database"}`
 	if loki.query != want {
 		t.Errorf("query = %s\nwant    %s", loki.query, want)
 	}
-	if loki.limit != "50" || time.Duration(loki.end-loki.start) != 6*time.Hour {
+	// A term filters here, after redaction, so Loki is asked for the whole window's cap, not for 50.
+	if loki.limit != "5000" || time.Duration(loki.end-loki.start) != 6*time.Hour {
 		t.Errorf("limit %s window %v", loki.limit, time.Duration(loki.end-loki.start))
 	}
 	if engine.container != "" {

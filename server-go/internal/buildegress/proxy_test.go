@@ -313,3 +313,25 @@ func TestStripHopRemovesHeadersTheConnectionNames(t *testing.T) {
 		t.Fatalf("left %v", header)
 	}
 }
+
+// A build's output is the customer's to read: the refusal says that the destination is closed to builds, and
+// the policy's reason, with the address it resolved to, stays in the proxy's log (EXC-1070).
+func TestProxyRefusalTellsTheBuildNothingOfTheAddressItResolvedTo(t *testing.T) {
+	upstream := upstreamServer(t)
+	proxy, _, logs := startProxy(t, upstream.Listener.Addr().String(), fakeResolver{})
+	resp, err := proxiedClient(proxy.URL).Get("http://169.254.169.254/latest/meta-data/")
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "refused by the build egress policy") {
+		t.Fatalf("status %d body %q", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), "private") || strings.Contains(string(body), "reserved") || strings.Contains(string(body), "169.254") {
+		t.Fatalf("the build was told why: %q", body)
+	}
+	if !strings.Contains(logs.String(), "private or reserved") {
+		t.Fatalf("the reason belongs in the proxy's log: %q", logs.String())
+	}
+}

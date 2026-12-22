@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/attackview"
 	"github.com/excalibase/provisioning-poc/internal/logdrain"
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
 )
 
 const lokiReadTimeout = 15 * time.Second
@@ -118,7 +119,7 @@ func decodeValue(dec *json.Decoder) (logdrain.Line, bool, error) {
 	if err != nil {
 		return logdrain.Line{}, false, nil
 	}
-	return logdrain.Line{TS: ts, Line: logdrain.TruncateLine(pair[1])}, true, nil
+	return logdrain.Line{TS: ts, Line: logdrain.TruncateLine(logsafe.RedactObjectStore(pair[1]))}, true, nil
 }
 
 func expectDelim(dec *json.Decoder, want json.Delim) error {

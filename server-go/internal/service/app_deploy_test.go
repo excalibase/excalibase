@@ -196,7 +196,7 @@ func TestDeployApp_ImagePullFailure(t *testing.T) {
 	if deploy.Status != apphost.DeployStatusFailed {
 		t.Fatalf("status: got %q want failed", deploy.Status)
 	}
-	if !strings.Contains(deploy.FailureReason, "ImagePullBackOff") {
+	if deploy.FailureReason != deployFailureSentences[domain.FailureImage] {
 		t.Errorf("failure reason should name it: %q", deploy.FailureReason)
 	}
 }
@@ -215,7 +215,7 @@ func TestDeployApp_CrashLoop(t *testing.T) {
 	if deploy.Status != apphost.DeployStatusFailed {
 		t.Fatalf("status: got %q want failed", deploy.Status)
 	}
-	if !strings.Contains(deploy.FailureReason, "CrashLoopBackOff") {
+	if deploy.FailureReason != deployFailureSentences[domain.FailureCrashing] {
 		t.Errorf("failure reason should name it: %q", deploy.FailureReason)
 	}
 }
@@ -398,7 +398,7 @@ func TestDeployApp_InvalidTier(t *testing.T) {
 	svc, _, _ := newDeployTestService(t, app)
 
 	_, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
-	if !errors.Is(err, ErrOrgTierUnresolved) || !strings.Contains(err.Error(), "unknown app tier") {
+	if !errors.Is(err, ErrOrgTierUnresolved) || !strings.Contains(detailOf(err), "unknown app tier") {
 		t.Fatalf("expected an unresolved plan, got %v", err)
 	}
 }

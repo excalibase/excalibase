@@ -88,6 +88,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.forward(w, r)
 }
 
+// What a build is told; the destination's resolved address and the policy's reason are in the proxy's log only,
+// because a build's output is the customer's to read (EXC-1070).
+const (
+	refusedText     = "refused by the build egress policy: this destination is not open to builds"
+	unreachableText = "the destination could not be reached from the build"
+)
+
 // target checks host:port, answering the refusal itself when it is one.
 func (p *Proxy) target(w http.ResponseWriter, r *http.Request, hostport, defaultPort string) (string, bool) {
 	host, port, err := net.SplitHostPort(hostport)
@@ -97,12 +104,12 @@ func (p *Proxy) target(w http.ResponseWriter, r *http.Request, hostport, default
 	checked, err := p.Policy.Resolve(r.Context(), p.Resolver, host, port)
 	if errors.Is(err, ErrRefused) {
 		p.Log.Printf("refused %s %s: %v", r.Method, net.JoinHostPort(host, port), err)
-		http.Error(w, err.Error(), http.StatusForbidden)
+		http.Error(w, refusedText, http.StatusForbidden)
 		return "", false
 	}
 	if err != nil {
 		p.Log.Printf(unreachableLog, net.JoinHostPort(host, port), err)
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		http.Error(w, unreachableText, http.StatusBadGateway)
 		return "", false
 	}
 	return checked.String(), true

@@ -166,7 +166,7 @@ func TestAFullZoneIsAConflictThatSaysSo(t *testing.T) {
 		t.Fatalf("check = %d %s", proven.Code, proven.Body)
 	}
 	response := h.do(t, http.MethodPost, "/"+site.ID+"/domains", []byte(`{"hostname":"blog.example.com"}`))
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "no room for another custom domain") {
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "No more custom domains can be added right now") {
 		t.Fatalf("add = %d %s", response.Code, response.Body)
 	}
 }

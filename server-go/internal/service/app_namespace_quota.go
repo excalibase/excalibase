@@ -11,7 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-var errNoQuotaTiers = fmt.Errorf("%w: no source for the plan's namespace quota", ErrOrgTierUnresolved)
+var errNoQuotaTiers = detailed(ErrOrgTierUnresolved, "no source for the plan's namespace quota")
 
 // SetNamespaceQuotaTiers wires the plan values the namespace quota is sized from (EXC-524).
 func (s *AppDeployService) SetNamespaceQuotaTiers(tiers TierConfigSource) { s.quotaTiers = tiers }
@@ -26,7 +26,7 @@ func (s *AppDeployService) syncNamespaceQuota(ctx context.Context, namespace, pr
 	}
 	plan, err := s.quotaTiers.TierConfig(ctx, tierType)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	held, err := s.apps.List(projectID)
 	if err != nil {
@@ -63,11 +63,11 @@ func (s *AppDeployService) SyncProjectQuota(ctx context.Context, projectID strin
 	}
 	tierType, err := s.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	appTier, err := config.GetAppTierConfig(tierType)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	return s.syncNamespaceQuota(ctx, inst.Namespace, projectID, tierType, appTier)
 }

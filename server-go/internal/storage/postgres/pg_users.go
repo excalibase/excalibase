@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/lib/pq"
 )
 
 // userColumns is the select list every user read shares, in scanUserRow order.
@@ -26,12 +28,18 @@ const (
 	findAllUsersSQL = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at, credential_generation FROM users`
 )
 
+// CreateUser stores the account. A name or address already in use is storage.ErrUserExists: the caller
+// says so in words, and never reads the driver's constraint text (EXC-1069).
 func (s *Store) CreateUser(ctx context.Context, u *domain.User) error {
 	now := time.Now().UTC()
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO users (id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 		u.ID, u.Username, u.Email, u.PasswordHash, u.Role, u.Active, userKind(u), u.EmailVerifiedAt, now, now)
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
+		return storage.ErrUserExists
+	}
 	return err
 }
 

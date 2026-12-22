@@ -99,7 +99,7 @@ func TestBackupHandler_Restore_AcceptsDockerDocumentDBProject(t *testing.T) {
 func TestBackupHandler_Restore_RefusesDockerDocumentDBWhereItIsNotInstalled(t *testing.T) {
 	r, jobs, _ := setupBackupHandlerForDocumentDBOn(t, domain.ModeDocker, true, false)
 	w := postRestore(r)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "DocumentDB is not installed") || filedJobs(jobs) != 0 {
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "DocumentDB is not available") || filedJobs(jobs) != 0 {
 		t.Fatalf("got %d %s jobs %d", w.Code, w.Body.String(), filedJobs(jobs))
 	}
 }
@@ -121,7 +121,7 @@ func TestBackupHandler_Restore_StillProceedsForPlainPostgres(t *testing.T) {
 func TestBackupHandler_Restore_RefusesDocumentDBWhereItIsNotInstalled(t *testing.T) {
 	r, jobs, _ := setupBackupHandlerForDocumentDBOn(t, domain.ModeK8s, true, false)
 	w := postRestore(r)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "DocumentDB is not installed") {
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "DocumentDB is not available") {
 		t.Fatalf("got %d %s, want 409 naming the missing DocumentDB", w.Code, w.Body.String())
 	}
 	if filedJobs(jobs) != 0 {

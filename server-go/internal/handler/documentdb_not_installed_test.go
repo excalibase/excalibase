@@ -17,7 +17,7 @@ func TestCreatingADocumentDBProjectWhereItIsNotInstalledIsAConflict(t *testing.T
 	if !writeProjectCreationError(w, fmt.Errorf("provision: %w", service.ErrDocumentDBNotInstalled)) {
 		t.Fatal("the refusal was not answered")
 	}
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "DocumentDB is not installed") {
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "DocumentDB is not available") {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }
