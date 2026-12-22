@@ -10,7 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
-// An empty account of an owner who never accepted the credit terms (a campaign or an admin entry waited on them)
+// An empty account of an owner who never accepted the credit terms (an admin entry given and taken back)
 // is not a credit that was used up: the refusal asks for the terms first.
 func TestAnEmptyAccountOfAnOwnerWithoutTermsAsksForTheTermsNotForCredit(t *testing.T) {
 	store, org := zeroStore(t, "zt")

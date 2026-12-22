@@ -13,6 +13,16 @@ import (
 
 const creditBulkKeyFormat = "bulk:%s:%s"
 
+// creditBulkLockSpace serialises, per org, a campaign run with an acceptance applying what waits on the org.
+const creditBulkLockSpace = 940
+
+// lockBulkGrants takes that lock for the transaction. It is not the org's account row: an org that was given
+// no credit yet must hold no account, because an empty account reads as credit used up.
+func lockBulkGrants(ctx context.Context, tx *sql.Tx, orgID string) error {
+	_, err := tx.ExecContext(ctx, lockPersonSQL, creditBulkLockSpace, orgID)
+	return err
+}
+
 // bulkAudienceSQL is the orgs of the accounts a bulk grant may reach: active, email-verified, human and not
 // suspended, each with its oldest own org. $1 is the created-before cutoff, $2 the campaign an exclusion
 // looks at (” leaves nothing out), $3 the org id to read after and $4 the page size.
@@ -94,7 +104,7 @@ const bulkTargetSQL = `SELECT u.id, EXISTS (SELECT 1 FROM credit_terms_acceptanc
 	WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND COALESCE(NULLIF(u.kind, ''), 'human') = 'human'
 	  AND NOT EXISTS (SELECT 1 FROM abuse_suspensions a WHERE a.user_id = u.id)`
 
-// BulkGrantOrg gives one org its share of a campaign in one transaction. The org's account row is locked
+// BulkGrantOrg gives one org its share of a campaign in one transaction. The org's grant lock is taken
 // first, and acceptance applies pending grants under the same lock, so a grant racing an acceptance
 // is applied by one of the two and never by both.
 func (s *Store) BulkGrantOrg(ctx context.Context, grant credits.BulkGrant, termsVersion string, now time.Time) (credits.BulkOutcome, error) {
@@ -108,7 +118,7 @@ func (s *Store) BulkGrantOrg(ctx context.Context, grant credits.BulkGrant, terms
 }
 
 func bulkGrantInTx(ctx context.Context, tx *sql.Tx, grant credits.BulkGrant, termsVersion string, now time.Time) (credits.BulkOutcome, error) {
-	if _, err := lockCreditAccount(ctx, tx, grant.OrgID, now); err != nil {
+	if err := lockBulkGrants(ctx, tx, grant.OrgID); err != nil {
 		return "", err
 	}
 	var userID string
@@ -138,6 +148,9 @@ func bulkGrantInTx(ctx context.Context, tx *sql.Tx, grant credits.BulkGrant, ter
 // applyBulkGrant puts a recorded grant in the ledger through the same entry, lot and balance writes the
 // single-org admin grant uses, and marks it applied.
 func applyBulkGrant(ctx context.Context, tx *sql.Tx, grant credits.BulkGrant, now time.Time) error {
+	if _, err := lockCreditAccount(ctx, tx, grant.OrgID, now); err != nil {
+		return err
+	}
 	entry, err := applyAdjustment(ctx, tx, credits.Adjustment{
 		OrgID: grant.OrgID, Amount: grant.Amount, Actor: grant.Actor, Reason: grant.Reason,
 		Details: map[string]any{"campaign": grant.Campaign},
@@ -193,7 +206,7 @@ const waitingOfOrgSQL = `SELECT g.campaign, g.amount_micros, COALESCE(c.reason, 
 	WHERE g.org_id = $1 AND g.status = 'pending' ORDER BY g.campaign FOR UPDATE OF g`
 
 // ApplyPendingBulkGrants lands the grants waiting on the person's own orgs now that they hold the terms.
-// It looks at each org only under that org's account lock, the lock a campaign run takes before it reads
+// It looks at each org only under that org's grant lock, the lock a campaign run takes before it reads
 // the terms: a run that read "not accepted" has committed its pending row before this looks, and a run
 // that comes later reads the acceptance and applies at once. Either way a grant lands once.
 func (s *Store) ApplyPendingBulkGrants(ctx context.Context, userID, termsVersion string, now time.Time) (int, error) {
@@ -215,7 +228,7 @@ func (s *Store) ApplyPendingBulkGrants(ctx context.Context, userID, termsVersion
 func (s *Store) applyWaitingOfOrg(ctx context.Context, orgID, termsVersion string, now time.Time) (int, error) {
 	applied := 0
 	err := s.inCreditTx(ctx, func(tx *sql.Tx) error {
-		if _, err := lockCreditAccount(ctx, tx, orgID, now); err != nil {
+		if err := lockBulkGrants(ctx, tx, orgID); err != nil {
 			return err
 		}
 		var payable bool
