@@ -63,9 +63,7 @@ const listRealtimeTablesSQL = `SELECT /* excalibase:platform */
 		FROM pg_class c
 		JOIN pg_namespace n ON c.relnamespace = n.oid
 		WHERE c.relkind = 'r'
-		  AND n.nspname NOT IN ('auth', 'excalibase', 'information_schema')
-    AND NOT starts_with(n.nspname, 'pg_')
-    AND NOT starts_with(n.nspname, 'excalibase_')
+		  AND ` + realtimeUserSchemaPredicate + `
 		ORDER BY n.nspname, c.relname
 	`
 

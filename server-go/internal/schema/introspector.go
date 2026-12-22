@@ -365,6 +365,11 @@ AND NOT (table_type = 'VIEW' AND EXISTS (
     WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'e'
       AND n.nspname = table_schema AND c.relname = table_name
 ))
+-- The platform's extension schema holds no table of the customer's.
+AND NOT (table_schema = 'extensions' AND EXISTS (
+    SELECT 1 FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner
+    WHERE n.nspname = table_schema AND r.rolsuper
+))
 ORDER BY table_name`
 
 // columnsQuery flags a column unique only when a UNIQUE constraint covers it

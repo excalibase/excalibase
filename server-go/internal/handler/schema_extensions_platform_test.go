@@ -103,13 +103,40 @@ func TestCreatePlatformExtensionRefusesAnotherSchema(t *testing.T) {
 	platform := &recordingExtensions{}
 	router, _ := extensionRouter(t, platform)
 
-	w := extensionRequest(router, http.MethodPost, "/proj-1/extensions", `{"name":"vector","schema":"auth"}`)
+	w := extensionRequest(router, http.MethodPost, "/proj-1/extensions", `{"name":"vector","schema":"public"}`)
 
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "public") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "extensions schema") {
 		t.Errorf("status %d: %s", w.Code, w.Body.String())
 	}
 	if len(platform.calls) != 0 {
 		t.Errorf("calls %v", platform.calls)
+	}
+}
+
+// The database search_path reaches new sessions only, so Studio's own pool is
+// closed after an install, and only after one that happened.
+func TestInstallingAPlatformExtensionClosesTheProjectPool(t *testing.T) {
+	for name, c := range map[string]struct {
+		err     error
+		evicted []string
+	}{"installed": {nil, []string{"proj-1"}}, "failed": {errors.New("exec: boom"), nil}} {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		pools := &mockedPools{fakeProjectDB: &fakeProjectDB{}, app: db, owner: db}
+		h := NewSchemaHandler(pools, time.Second)
+		h.SetPlatformExtensions(&recordingExtensions{err: c.err})
+		router := chi.NewRouter()
+		router.Route("/{projectId}", h.RoutesInner)
+		expectDatabaseName(mock)
+
+		extensionRequest(router, http.MethodPost, "/proj-1/extensions", `{"name":"vector","schema":"extensions"}`)
+
+		if !slices.Equal(pools.evicted, c.evicted) {
+			t.Errorf("%s: evicted %v, want %v", name, pools.evicted, c.evicted)
+		}
 	}
 }
 
@@ -148,6 +175,7 @@ func TestPlatformExtensionFailures(t *testing.T) {
 	}{
 		"in use": {service.ErrExtensionInUse, http.StatusConflict, "cascade"},
 		"busy":   {service.ErrExtensionBusy, http.StatusConflict, "try again"},
+		"taken":  {service.ErrExtensionSchemaTaken, http.StatusConflict, "rename or drop"},
 		"other":  {errors.New("exec: boom"), http.StatusInternalServerError, ""},
 	}
 	for name, c := range cases {

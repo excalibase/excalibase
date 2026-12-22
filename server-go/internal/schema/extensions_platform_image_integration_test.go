@@ -153,6 +153,8 @@ func customerProject(t *testing.T, super *sql.DB) (chi.Router, *containerKube, *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Close() })
+	// A new session each time: the database search_path reaches new ones only.
+	app.SetMaxIdleConns(0)
 	kube := &containerKube{container: container}
 	h := handler.NewSchemaHandler(customerPools{app: app}, 30*time.Second)
 	h.SetPlatformExtensions(service.NewProvisioningService(oneProject{}, nil, kube))

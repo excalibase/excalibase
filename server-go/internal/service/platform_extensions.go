@@ -18,11 +18,10 @@ var (
 	ErrExtensionInUse = errors.New("other objects depend on the extension")
 	// ErrExtensionBusy gave up waiting for a lock another session holds.
 	ErrExtensionBusy = errors.New("the database is busy")
+	// ErrExtensionSchemaTaken refuses a schema of the platform's name that a
+	// customer role made or put something in.
+	ErrExtensionSchemaTaken = errors.New("the extensions schema is taken")
 )
-
-// extensionLockTimeout bounds the wait, as the role scripts' is: a cascade
-// drop waits on the customer's tables, and later queries queue behind it.
-const extensionLockTimeout = "SET lock_timeout = '3s';\n"
 
 // InstallPlatformExtension creates one of the platform's extensions in the
 // project's database as the superuser (EXC-1083).
@@ -53,6 +52,8 @@ func extensionError(err error) error {
 		return fmt.Errorf(wrappedPair, ErrExtensionInUse, err)
 	case strings.Contains(err.Error(), "due to lock timeout"):
 		return fmt.Errorf(wrappedPair, ErrExtensionBusy, err)
+	case strings.Contains(err.Error(), schema.PlatformExtensionSchemaTaken):
+		return fmt.Errorf(wrappedPair, ErrExtensionSchemaTaken, err)
 	}
 	return err
 }
@@ -69,7 +70,6 @@ func (s *ProvisioningService) runExtensionStatement(ctx context.Context, project
 	if inst == nil {
 		return fmt.Errorf("project %s not found", projectID)
 	}
-	statement = extensionLockTimeout + statement
 	if inst.DeploymentMode != domain.ModeDocker {
 		return s.execAsSuperuser(ctx, inst, database, statement)
 	}

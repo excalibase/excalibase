@@ -26,40 +26,6 @@ func IsExtensionAllowed(name string) bool {
 	return extensionAllowlist[strings.ToLower(strings.TrimSpace(name))]
 }
 
-// platformExtensions are the allowed extensions Postgres does not mark
-// trusted, so the customer's login cannot create them: the platform does, as
-// the superuser (EXC-1083). The statements are whole and fixed; no input is
-// ever put into one. earthdistance is not here: it needs cube first, and its
-// functions are unsafe to install where others may create objects.
-var platformExtensions = map[string]struct{ create, drop string }{
-	"vector":  {"CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;", "DROP EXTENSION IF EXISTS vector"},
-	"postgis": {"CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public;", "DROP EXTENSION IF EXISTS postgis"},
-}
-
-// IsPlatformExtension reports whether the platform installs and removes name.
-func IsPlatformExtension(name string) bool {
-	_, ok := platformExtensions[name]
-	return ok
-}
-
-// PlatformCreateSQL is the statement that installs name, if the platform does.
-func PlatformCreateSQL(name string) (string, bool) {
-	statements, ok := platformExtensions[name]
-	return statements.create, ok
-}
-
-// PlatformDropSQL is the statement that removes name, if the platform does.
-func PlatformDropSQL(name string, cascade bool) (string, bool) {
-	statements, ok := platformExtensions[name]
-	if !ok {
-		return "", false
-	}
-	if cascade {
-		return statements.drop + " CASCADE;", true
-	}
-	return statements.drop + ";", true
-}
-
 // OfferPlatformExtensions lists the platform's extensions as ones that can be
 // enabled; call it only where the platform can install them.
 func (i *Introspector) OfferPlatformExtensions() { i.offersPlatformExtensions = true }

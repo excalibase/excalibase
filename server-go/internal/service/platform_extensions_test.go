@@ -19,7 +19,12 @@ func TestInstallPlatformExtensionRunsTheFixedStatementOnThePrimary(t *testing.T)
 	if len(h.kube.ExecStdin) != 1 {
 		t.Fatalf("%d statements sent", len(h.kube.ExecStdin))
 	}
-	if !strings.HasSuffix(h.kube.ExecStdin[0], "\nSET lock_timeout = '3s';\nCREATE EXTENSION IF NOT EXISTS vector SCHEMA public;\n") {
+	// One transaction: the path is set before the fixed statement, never public.
+	assertInOrder(t, h.kube.ExecStdin[0],
+		"BEGIN;", "SET LOCAL lock_timeout = '3s';", "CREATE SCHEMA extensions",
+		"SET LOCAL search_path = extensions, pg_catalog, pg_temp;",
+		"CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;", "SET search_path FROM CURRENT", "COMMIT;")
+	if strings.Contains(h.kube.ExecStdin[0], "SCHEMA public") {
 		t.Errorf("sent %q", h.kube.ExecStdin[0])
 	}
 	if !containsCall(h.kube.Calls, "ExecInPod:"+mongoPrimary) {
@@ -71,14 +76,35 @@ func TestPlatformExtensionStatementsDoNotWaitForALockForever(t *testing.T) {
 	if err := h.svc.RemovePlatformExtension(ctx, mongoProject, "appdb", "vector", true); err != nil {
 		t.Fatal(err)
 	}
-	sent := h.kube.ExecStdin[0]
-	bound := strings.Index(sent, "SET lock_timeout = '3s';\n")
-	if bound < 0 || bound > strings.Index(sent, "DROP EXTENSION") {
-		t.Errorf("sent %q", sent)
-	}
+	assertInOrder(t, h.kube.ExecStdin[0], "BEGIN;", "SET LOCAL lock_timeout = '3s';",
+		"SET LOCAL search_path = extensions, pg_catalog, pg_temp;", "DROP EXTENSION IF EXISTS vector CASCADE;", "COMMIT;")
 
 	h.kube.ExecError[mongoPrimary] = errors.New("exec: exit 3 (stderr: ERROR:  canceling statement due to lock timeout)")
 	if err := h.svc.RemovePlatformExtension(ctx, mongoProject, "appdb", "vector", true); !errors.Is(err, ErrExtensionBusy) {
 		t.Errorf("err %v, want ErrExtensionBusy", err)
+	}
+}
+
+func assertInOrder(t *testing.T, sent string, parts ...string) {
+	t.Helper()
+	at := 0
+	for _, part := range parts {
+		found := strings.Index(sent[at:], part)
+		if found < 0 {
+			t.Errorf("%q is missing or out of order in %q", part, sent)
+			return
+		}
+		at += found + len(part)
+	}
+}
+
+func TestInstallPlatformExtensionSaysWhenTheSchemaIsTaken(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	h.kube.ExecError[mongoPrimary] = errors.New("exec: exit 3 (stderr: ERROR:  the schema extensions is not the platform's)")
+
+	err := h.svc.InstallPlatformExtension(context.Background(), mongoProject, "appdb", "vector")
+
+	if !errors.Is(err, ErrExtensionSchemaTaken) {
+		t.Errorf("err %v, want ErrExtensionSchemaTaken", err)
 	}
 }

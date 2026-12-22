@@ -2,6 +2,7 @@ package schema
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -75,21 +76,27 @@ func TestOfferedExtensionsKeepsInstalledOnesAndSaysWhichCanBeDisabled(t *testing
 	}
 }
 
+// The whole script is fixed: only the statement differs between names.
 func TestPlatformExtensionStatementsAreFixedText(t *testing.T) {
-	cases := map[string]string{
-		"vector":  "CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;",
-		"postgis": "CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public;",
-	}
-	for name, want := range cases {
-		if got, ok := PlatformCreateSQL(name); !ok || got != want {
+	for name, want := range map[string]string{
+		"vector":  "CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;",
+		"postgis": "CREATE EXTENSION IF NOT EXISTS postgis SCHEMA extensions;",
+	} {
+		got, ok := PlatformCreateSQL(name)
+		if !ok || !strings.Contains(got, "SET LOCAL search_path = extensions, pg_catalog, pg_temp;\n"+want+"\n") {
 			t.Errorf("PlatformCreateSQL(%q) = %q, %v", name, got, ok)
 		}
+		if !strings.HasPrefix(got, "BEGIN;\nSET LOCAL lock_timeout = '3s';\n") || !strings.HasSuffix(got, "COMMIT;") {
+			t.Errorf("%s is not one bounded transaction: %q", name, got)
+		}
 	}
-	if got, _ := PlatformDropSQL("vector", false); got != "DROP EXTENSION IF EXISTS vector;" {
-		t.Errorf("drop = %q", got)
-	}
-	if got, _ := PlatformDropSQL("postgis", true); got != "DROP EXTENSION IF EXISTS postgis CASCADE;" {
-		t.Errorf("drop cascade = %q", got)
+	for statement, cascade := range map[string]bool{
+		"DROP EXTENSION IF EXISTS vector;": false, "DROP EXTENSION IF EXISTS vector CASCADE;": true,
+	} {
+		want := "BEGIN;\nSET LOCAL lock_timeout = '3s';\nSET LOCAL search_path = extensions, pg_catalog, pg_temp;\n" + statement + "\nCOMMIT;"
+		if got, _ := PlatformDropSQL("vector", cascade); got != want {
+			t.Errorf("drop = %q, want %q", got, want)
+		}
 	}
 	// Exact names only: nothing is trimmed, lower-cased or quoted into a statement.
 	for _, name := range []string{"", "dblink", "citext", "earthdistance", "Vector", " vector", "vector; DROP ROLE x"} {

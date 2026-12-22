@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/go-chi/chi/v5"
 )
@@ -24,11 +25,9 @@ func (h *SchemaHandler) SetPlatformExtensions(p platformExtensions) {
 	h.introspector.OfferPlatformExtensions()
 }
 
-const platformExtensionSchema = "public"
-
 func (h *SchemaHandler) installPlatformExtension(w http.ResponseWriter, r *http.Request, db *sql.DB, name, extSchema string) bool {
-	if extSchema != "" && extSchema != platformExtensionSchema {
-		httpError(w, "this extension is installed in the public schema only", http.StatusBadRequest)
+	if extSchema != "" && extSchema != schema.PlatformExtensionSchema {
+		httpError(w, "this extension is installed in the extensions schema only", http.StatusBadRequest)
 		return false
 	}
 	database, err := databaseName(r.Context(), db)
@@ -39,6 +38,8 @@ func (h *SchemaHandler) installPlatformExtension(w http.ResponseWriter, r *http.
 		platformExtensionError(w, err)
 		return false
 	}
+	// The database's search_path reaches new sessions only.
+	h.pools.Evict(chi.URLParam(r, projectParam))
 	return true
 }
 
@@ -65,6 +66,10 @@ func databaseName(ctx context.Context, db *sql.DB) (string, error) {
 func platformExtensionError(w http.ResponseWriter, err error) {
 	if errors.Is(err, service.ErrExtensionInUse) {
 		httpError(w, "other objects depend on this extension: disable it with cascade", http.StatusConflict)
+		return
+	}
+	if errors.Is(err, service.ErrExtensionSchemaTaken) {
+		httpError(w, "a schema named extensions is already in use in this database: rename or drop it, then enable again", http.StatusConflict)
 		return
 	}
 	if errors.Is(err, service.ErrExtensionBusy) {
