@@ -4,6 +4,7 @@ import { TabStrip } from '../../../ui/v2/TabStrip';
 import { useRouteProjectId } from '../../../../hooks/useRouteProjectId';
 import { useEnablePerformanceInsights, usePerformanceSummary, useTopQueries, useWaitEvents } from '../../../../hooks/usePerformance';
 import { serverErrorMessage } from '../../../../utils/serverError';
+import { enableNotice } from '../../../../utils/slowQueries';
 import { LoadingRows, PageSection, ProjectPage } from '../ProjectPage';
 import { OverviewPanel, QueriesPanel, WaitsPanel } from './PerformancePanels';
 
@@ -27,7 +28,7 @@ export function PerformanceV2() {
   const missing = summary.data?.available === false || [summary.error, queries.error, waits.error].some(isStatStatementsMissing);
 
   const turnOn = () => enable.mutate(undefined, {
-    onSuccess: (r) => toast.success(r.status ?? 'Enabled: the database restarts in about 30 seconds'),
+    onSuccess: () => toast.success(`Accepted. ${enableNotice('postgresql')}`),
     onError: (err) => toast.error(serverErrorMessage(err, 'Failed to enable')),
   });
 
@@ -49,7 +50,7 @@ export function PerformanceV2() {
             <button type="button" className="pri" disabled={enable.isPending} onClick={turnOn}>
               {enable.isPending ? 'Enabling…' : 'Enable pg_stat_statements'}
             </button>
-            <span className="text-xs text-text-tertiary">Triggers a rolling database restart: about 30 seconds, no data loss.</span>
+            <span className="text-xs text-text-tertiary">{enableNotice('postgresql')}</span>
           </div>
         </PageSection>
       )}

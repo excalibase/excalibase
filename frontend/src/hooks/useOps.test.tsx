@@ -91,7 +91,7 @@ describe('usePerformance', () => {
     const { result } = renderHook(() => useEnablePerformanceInsights('p1'), { wrapper: Wrapper });
     result.current.mutate();
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.post).toHaveBeenCalledWith('/provision/p1/performance/enable');
+    expect(api.post).toHaveBeenCalledWith('/provision/p1/slow-queries/enable');
   });
 });
 
