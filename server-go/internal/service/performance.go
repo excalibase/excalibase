@@ -81,8 +81,7 @@ func (s *PerformanceService) GetSummary(ctx context.Context, projectID string) (
 func (s *PerformanceService) populateSummaryMetrics(ctx context.Context, inst *domain.DatabaseInstance, summary *domain.PerformanceSummary) {
 	const cacheHitSQL = `SELECT ROUND(sum(blks_hit)*100.0/NULLIF(sum(blks_hit)+sum(blks_read),0),2) FROM pg_stat_database`
 
-	summary.ActiveConnections = s.queryInt(ctx, inst, "SELECT count(*) FROM pg_stat_activity WHERE state='active'")
-	summary.TotalConnections = s.queryInt(ctx, inst, "SELECT count(*) FROM pg_stat_activity")
+	summary.ActiveConnections, summary.MaxConnections = s.connectionFigures(ctx, inst)
 	summary.CacheHitRatio = s.queryFloat(ctx, inst, cacheHitSQL)
 	s.summarizeStatements(ctx, inst, summary)
 
@@ -92,6 +91,30 @@ func (s *PerformanceService) populateSummaryMetrics(ctx context.Context, inst *d
 	if out, err := s.execSQL(ctx, inst, databaseSizeSQL(inst)); err == nil {
 		summary.DatabaseSize = strings.TrimSpace(extractFirstLine(out))
 	}
+}
+
+// connectionFiguresSQL is the client sessions and the database's own limit in one
+// statement, so the two always come from the same moment. Background workers are
+// not connections, and every name is pg_catalog's.
+const connectionFiguresSQL = `SELECT pg_catalog.count(*), pg_catalog.current_setting('max_connections') FROM pg_catalog.pg_stat_activity WHERE backend_type OPERATOR(pg_catalog.=) 'client backend'`
+
+// connectionFigures reads the sessions in use and the limit; either both or neither,
+// as half a figure would read as a limit that is not.
+func (s *PerformanceService) connectionFigures(ctx context.Context, inst *domain.DatabaseInstance) (active, limit *int) {
+	out, err := s.execSQL(ctx, inst, connectionFiguresSQL)
+	if err != nil {
+		return nil, nil
+	}
+	used, limitText, ok := strings.Cut(strings.TrimSpace(extractFirstLine(out)), "|")
+	if !ok {
+		return nil, nil
+	}
+	n, usedErr := strconv.Atoi(strings.TrimSpace(used))
+	m, maxErr := strconv.Atoi(strings.TrimSpace(limitText))
+	if usedErr != nil || maxErr != nil || m <= 0 {
+		return nil, nil
+	}
+	return &n, &m
 }
 
 // queryInt runs a single-cell SQL query and returns the int result, or nil on any error.

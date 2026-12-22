@@ -494,8 +494,10 @@ func (r RestoreRequest) RecoveryTarget() map[string]interface{} {
 // --- Performance ---
 
 type PerformanceSummary struct {
+	// ActiveConnections is the client sessions of the database, the figure the
+	// Metrics tab shows, and MaxConnections the database's own limit (EXC-1081).
 	ActiveConnections *int     `json:"activeConnections"`
-	TotalConnections  *int     `json:"totalConnections"`
+	MaxConnections    *int     `json:"maxConnections"`
 	CacheHitRatio     *float64 `json:"cacheHitRatio"`
 	DatabaseSize      string   `json:"databaseSize,omitempty"`
 	SlowQueryCount    *int     `json:"slowQueryCount"`

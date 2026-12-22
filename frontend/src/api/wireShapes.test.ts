@@ -23,7 +23,7 @@ const alertKeys: Record<keyof Alert, true> = {
 };
 
 const performanceSummaryKeys: Record<keyof PerformanceSummary, true> = {
-  activeConnections: true, totalConnections: true, cacheHitRatio: true, databaseSize: true,
+  activeConnections: true, maxConnections: true, cacheHitRatio: true, databaseSize: true,
   slowQueryCount: true, avgQueryTimeMs: true, available: true, unavailableReason: true,
 };
 

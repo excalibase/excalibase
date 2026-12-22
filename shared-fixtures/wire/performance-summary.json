@@ -1,6 +1,6 @@
 {
   "activeConnections": 3,
-  "totalConnections": 12,
+  "maxConnections": 60,
   "cacheHitRatio": 99.4,
   "databaseSize": "48 MB",
   "slowQueryCount": 2,
