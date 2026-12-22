@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/sigv4"
 )
@@ -38,6 +39,12 @@ func (s *Service) Authenticate(ctx context.Context, check sigv4.Check) (*Key, []
 	if _, ok := sigv4.VerifyWithSecret(secret, check); !ok {
 		return nil, nil, sigv4.ErrDenied
 	}
+	// Only after the signature: a caller who has just a key id learns nothing
+	// about the project. The operation is not known yet, so a suspended owner
+	// passes here and is held to the write rule by Access.
+	if err := s.checkProject(ctx, key.ProjectID, OpRead); err != nil {
+		return nil, nil, err
+	}
 	return key, GrantKey(secret), nil
 }
 
@@ -52,5 +59,31 @@ func (s *Service) Access(ctx context.Context, accessKeyID, bucket string, op Ope
 	if !key.Permits(bucket, op) {
 		return nil, nil, ErrNotPermitted
 	}
+	if err := s.checkProject(ctx, key.ProjectID, op); err != nil {
+		return nil, nil, err
+	}
 	return key, GrantKey(secret), nil
+}
+
+// checkProject refuses a project that may not be served. A deleted or
+// being-deleted project is refused for every call, a suspended owner's only
+// for calls that change something (the rule Studio's storage routes follow).
+// A read that fails is returned as itself and the key is left alone.
+func (s *Service) checkProject(ctx context.Context, projectID string, op Operation) error {
+	if s.serving == nil {
+		return nil
+	}
+	err := s.serving.CheckServing(ctx, projectID)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrOwnerSuspended):
+		if op == OpRead {
+			return nil
+		}
+		return ErrProjectNotServing
+	case errors.Is(err, ErrProjectNotServing):
+		return ErrProjectNotServing
+	}
+	return fmt.Errorf("check the project of S3 access key: %w", err)
 }

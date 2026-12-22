@@ -174,7 +174,7 @@ func (e *itEnv) multipartAbortAndIds(t *testing.T) {
 	id, done := startUpload(t, client, "backups", "multi/aborted.bin", []byte("one part"))
 	stranger := e.writer()
 	_, err := stranger.UploadPart(e.ctx, &s3.UploadPartInput{Bucket: aws.String("backups"), Key: aws.String("multi/aborted.bin"), UploadId: aws.String(id), PartNumber: aws.Int32(2), Body: bytes.NewReader([]byte("x"))})
-	if errorCode(t, err) != "AccessDenied" {
+	if errorCode(t, err) != "NoSuchUpload" {
 		t.Fatalf("another key's part: %v", err)
 	}
 	if open, err := e.r2.ListOpenMultipartUploads(e.ctx, "proj-it", storagesvc.UploadWindow{}, 10); err != nil || len(open) == 0 || open[0].BucketID == "" || !strings.HasPrefix(open[0].Key, ".staging/") {

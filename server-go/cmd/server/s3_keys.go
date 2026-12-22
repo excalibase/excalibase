@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -27,6 +28,24 @@ func (s s3KeyStanding) CanUse(ctx context.Context, userID, projectID string) (bo
 	return standing.CanDeploy, err
 }
 
+// s3KeyServing tells the keys which projects may be served: the same read the
+// function runtime uses (orgguard CheckRunning), cached a few seconds per
+// project, so a deletion reaches every gateway call within that time.
+type s3KeyServing struct{ guard *orgguard.Guard }
+
+func (s s3KeyServing) CheckServing(ctx context.Context, projectID string) error {
+	running, err := s.guard.CheckRunning(ctx, projectID)
+	switch {
+	case errors.Is(err, orgguard.ErrOrgSuspended):
+		return s3keys.ErrOwnerSuspended
+	case err != nil:
+		return err
+	case !running:
+		return s3keys.ErrProjectNotServing
+	}
+	return nil
+}
+
 type s3KeyBuckets struct{ storage *storagesvc.Service }
 
 func (b s3KeyBuckets) BucketExists(ctx context.Context, projectID, name string) (bool, error) {
@@ -44,8 +63,15 @@ func newS3Keys(members custommw.DeployTokenStanding, sqlStore storage.PlatformSt
 	if storageSvc == nil || vc == nil {
 		return nil
 	}
-	standing := s3KeyStanding{members: members}
-	return s3keys.NewService(s3keys.NewPostgresStore(sqlStore.DB()), s3keys.NewVaultSecrets(vc), standing, s3KeyBuckets{storage: storageSvc})
+	return s3keys.NewService(s3keys.NewPostgresStore(sqlStore.DB()), s3keys.NewVaultSecrets(vc), s3KeyStanding{members: members}, s3KeyBuckets{storage: storageSvc})
+}
+
+// serveS3KeysByProject makes every gateway call ask the project's standing
+// through the org guard, told the configured replica count like every other
+// guard (EXC-916, EXC-1106). Called from wireS3Keys, in the same expression
+// that builds the gateway handler, so the gateway never runs without it.
+func serveS3KeysByProject(cfg config.AppConfig, keys *s3keys.Service, sqlStore storage.PlatformStore) {
+	keys.SetServing(s3KeyServing{guard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore)})
 }
 
 // wireS3Keys revokes a deleted project's keys and serves them to Studio and MCP.
@@ -54,6 +80,7 @@ func wireS3Keys(cfg config.AppConfig, keys *s3keys.Service, sqlStore storage.Pla
 		return nil
 	}
 	provSvc.SetS3KeyPurger(keys)
+	serveS3KeysByProject(cfg, keys, sqlStore)
 	h := handler.NewS3KeysHandler(keys, cfg.S3PublicURL)
 	h.SetAuditLog(sqlStore)
 	if cfg.S3PublicURL == "" {

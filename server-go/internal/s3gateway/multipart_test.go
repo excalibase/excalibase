@@ -136,11 +136,11 @@ func TestAnUploadIdOpensOnlyForItsOwnKeyAndObject(t *testing.T) {
 	id, done := startUpload(t, owner, "photos", "mine.bin", []byte("mine"))
 	other := g.client(allKeyID, allSecret)
 	_, err := other.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("photos"), Key: aws.String("mine.bin"), UploadId: aws.String(id), PartNumber: aws.Int32(2), Body: strings.NewReader("hijack")})
-	if errorCode(t, err) != "AccessDenied" {
+	if errorCode(t, err) != "NoSuchUpload" {
 		t.Errorf("another key's part: %v", err)
 	}
 	_, err = owner.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String("photos"), Key: aws.String("elsewhere.bin"), UploadId: aws.String(id), MultipartUpload: &types.CompletedMultipartUpload{Parts: done}})
-	if errorCode(t, err) != "AccessDenied" {
+	if errorCode(t, err) != "NoSuchUpload" {
 		t.Errorf("completing onto another key: %v", err)
 	}
 	if stored(t, g, "proj-1", "photos", "elsewhere.bin") != nil || stored(t, g, "proj-1", "photos", "mine.bin") != nil {

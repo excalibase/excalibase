@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestAPartIsRefusedForABadNumberACopyOrAnUnknownUpload(t *testing.T) {
 		"number past the cap":  {"partNumber=10001&uploadId=" + id, nil, http.StatusBadRequest, "InvalidArgument"},
 		"number not a number":  {"partNumber=x&uploadId=" + id, nil, http.StatusBadRequest, "InvalidArgument"},
 		"a copy of another":    {"partNumber=2&uploadId=" + id, map[string]string{"X-Amz-Copy-Source": "/photos/a.txt"}, http.StatusNotImplemented, "NotImplemented"},
-		"an id nobody started": {"partNumber=2&uploadId=forged", nil, http.StatusForbidden, "AccessDenied"},
+		"an id nobody started": {"partNumber=2&uploadId=forged", nil, http.StatusNotFound, "NoSuchUpload"},
 	} {
 		status, raw := g.multipartCall(t, http.MethodPut, "/photos/p.bin?"+c.query, c.headers, []byte("two"))
 		if status != c.status || !strings.Contains(raw, c.code) {
@@ -83,17 +84,38 @@ func TestACompleteWithoutPartsOrWithBrokenXMLOrTooLargeRecordsNothing(t *testing
 	}
 }
 
-func TestAbortAndListOfAnUploadNobodyStartedAreDenied(t *testing.T) {
+func TestAbortAndListOfAnUploadNobodyStartedAreNoSuchUpload(t *testing.T) {
 	g := newRig(t)
 	g.seed()
 	client := g.client(rwdKeyID, rwdSecret)
 	ctx := context.Background()
 	_, err := client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String("photos"), Key: aws.String("x.bin"), UploadId: aws.String("forged")})
-	if errorCode(t, err) != "AccessDenied" {
+	if errorCode(t, err) != "NoSuchUpload" {
 		t.Errorf("abort: %v", err)
 	}
 	_, err = client.ListParts(ctx, &s3.ListPartsInput{Bucket: aws.String("photos"), Key: aws.String("x.bin"), UploadId: aws.String("forged")})
-	if errorCode(t, err) != "AccessDenied" {
+	if errorCode(t, err) != "NoSuchUpload" {
 		t.Errorf("list: %v", err)
+	}
+}
+
+var requestIDTag = regexp.MustCompile(`<RequestId>[^<]*</RequestId>`)
+
+// Another key's upload id and one nobody started answer the same bytes, apart
+// from the request id, so a key cannot tell which uploads exist.
+func TestAnotherKeysUploadIdAndAMadeUpOneAnswerTheSameBytes(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	id, _ := startUpload(t, g.client(allKeyID, allSecret), "photos", "theirs.bin", []byte("x"))
+	ask := func(upload string) (int, string) {
+		return g.multipartCall(t, http.MethodPut, "/photos/theirs.bin?partNumber=1&uploadId="+upload, nil, []byte("two"))
+	}
+	otherStatus, other := ask(id)
+	madeStatus, made := ask("made-up")
+	if otherStatus != http.StatusNotFound || madeStatus != otherStatus || !strings.Contains(other, "NoSuchUpload") {
+		t.Fatalf("%d %s / %d %s", otherStatus, other, madeStatus, made)
+	}
+	if requestIDTag.ReplaceAllString(other, "") != requestIDTag.ReplaceAllString(made, "") {
+		t.Fatalf("the answers differ:\n%s\n%s", other, made)
 	}
 }
