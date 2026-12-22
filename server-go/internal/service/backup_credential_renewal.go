@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -21,8 +22,10 @@ const renewalTimeout = 30 * time.Second
 
 // renewalPassTimeout bounds one whole pass, so a leadership check or a project list that never
 // answers (the platform database's pool was exhausted in EXC-746) ends with the pass and the
-// next one starts, instead of holding the renewer until every login has expired.
-const renewalPassTimeout = 5 * time.Minute
+// next one starts, instead of holding the renewer until every login has expired. One login costs
+// a read and, when due, a write, against a client limit of 20 requests a second, so 5,000 logins
+// need about 8 minutes; the cap leaves room for twice that. A pass that is cut resumes where it stopped.
+const renewalPassTimeout = 15 * time.Minute
 
 // errListPending is the answer while an earlier project list has still not come back.
 var errListPending = errors.New("the previous project list has not answered yet")
@@ -54,6 +57,8 @@ type BackupCredentialRenewer struct {
 	passTimeout time.Duration
 	// listing is set while a project list is in flight, so a list that hangs is not stacked on.
 	listing atomic.Bool
+	// resumeAt is the project the last cut pass had not yet visited; the next pass starts there.
+	resumeAt atomic.Pointer[string]
 	// olderKey counts, within one pass, the logins found on a key other than the current one.
 	olderKey atomic.Int32
 }
@@ -95,18 +100,24 @@ func (r *BackupCredentialRenewer) RenewDue(ctx context.Context) (report RenewalR
 	defer r.finishPass(ctx, &report)
 	metrics.ResetBackupCredentialsExpiry()
 	r.olderKey.Store(0)
+	resumeFrom := r.resumeAt.Load()
 	instances, err := r.listProjects(ctx)
 	if err != nil {
+		r.resumeAt.Store(resumeFrom)
 		report.Failed = append(report.Failed, fmt.Errorf("list projects: %w", err))
 		return report
 	}
 	report.listed = true
-	for _, inst := range instances {
+	r.resumeAt.Store(nil)
+	for _, inst := range r.startingAtResume(instances, resumeFrom) {
 		if !archivesToObjectStore(inst) {
 			continue
 		}
 		if ctx.Err() != nil {
 			// Projects not visited are neither failing nor healthy: their alerts are left as they are.
+			// The next pass starts at this one, so a fleet too big for one pass is still reached.
+			id := inst.ProjectID
+			r.resumeAt.Store(&id)
 			report.listed = false
 			report.Failed = append(report.Failed, fmt.Errorf("the pass ran out of time before project %s: %w", inst.ProjectID, ctx.Err()))
 			break
@@ -114,6 +125,19 @@ func (r *BackupCredentialRenewer) RenewDue(ctx context.Context) (report RenewalR
 		r.renewOne(ctx, inst, &report)
 	}
 	return report
+}
+
+// startingAtResume is the list turned so it begins at the project the last cut pass stopped before,
+// wrapping round to the front; the whole list when there is none or it is gone.
+func (r *BackupCredentialRenewer) startingAtResume(instances []*domain.DatabaseInstance, from *string) []*domain.DatabaseInstance {
+	if from == nil {
+		return instances
+	}
+	at := slices.IndexFunc(instances, func(inst *domain.DatabaseInstance) bool { return inst.ProjectID == *from })
+	if at <= 0 {
+		return instances
+	}
+	return append(slices.Clone(instances[at:]), instances[:at]...)
 }
 
 // renewOne renews one project within its own time limit and records the outcome.
