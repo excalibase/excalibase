@@ -27,7 +27,7 @@ func (c *cancelWatcher) seen(name string, ctx context.Context) { c.cancelled[nam
 func (c *cancelWatcher) S3BeginPut(context.Context, string, string, string, storagesvc.S3PutRequest) (*storagesvc.S3PutTicket, error) {
 	return nil, nil
 }
-func (c *cancelWatcher) S3ConfirmPut(ctx context.Context, _, _, _, _, _, _ string) (*storagesvc.S3Object, error) {
+func (c *cancelWatcher) S3ConfirmPut(ctx context.Context, _, _, _, _ string, _ storagesvc.S3PutDone) (*storagesvc.S3Object, error) {
 	c.seen("confirm", ctx)
 	return &storagesvc.S3Object{}, nil
 }

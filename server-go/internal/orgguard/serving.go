@@ -83,23 +83,32 @@ func (g *Guard) freshFor() time.Duration {
 // CheckRunning is CheckServingUnlessAdmin that also says whether the project is
 // still there to run, from the same read. A nil guard says it is.
 func (g *Guard) CheckRunning(ctx context.Context, projectID string) (bool, error) {
+	running, _, err := g.CheckRunningStatus(ctx, projectID)
+	return running, err
+}
+
+// CheckRunningStatus is CheckRunning that also hands back the status the same
+// read found, for a caller that treats a project that exists but is not ACTIVE
+// differently from one that is gone. The status is empty for a project
+// container, which has none on the guard, and for a project that is not there.
+func (g *Guard) CheckRunningStatus(ctx context.Context, projectID string) (running bool, status string, err error) {
 	if g == nil {
-		return true, nil
+		return true, "", nil
 	}
 	owner, err := g.projectOwnerOf(ctx, projectID, false)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if !owner.known || domain.IsNotServable(owner.status) {
-		return false, nil
+		return false, owner.status, nil
 	}
 	if overridden(ctx) {
-		return true, nil
+		return true, owner.status, nil
 	}
 	if err := g.refuseSuspended(ctx, owner, false); err != nil {
-		return false, err
+		return false, owner.status, err
 	}
-	return true, nil
+	return true, owner.status, nil
 }
 
 // CheckServing refuses while the owner of the project's org is suspended. It

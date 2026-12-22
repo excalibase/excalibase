@@ -29,6 +29,7 @@ type scriptedWriter struct {
 	tiersSeen  []string
 	deleted    []string
 	discarded  []string
+	confirmed  []map[string]string
 }
 
 func (s *scriptedWriter) S3BeginPut(_ context.Context, _, _, tier string, req storagesvc.S3PutRequest) (*storagesvc.S3PutTicket, error) {
@@ -36,7 +37,8 @@ func (s *scriptedWriter) S3BeginPut(_ context.Context, _, _, tier string, req st
 	s.tiersSeen = append(s.tiersSeen, tier)
 	return s.ticket, s.beginErr
 }
-func (s *scriptedWriter) S3ConfirmPut(_ context.Context, _, _, tier, owner, _, _ string) (*storagesvc.S3Object, error) {
+func (s *scriptedWriter) S3ConfirmPut(_ context.Context, _, _, tier, owner string, done storagesvc.S3PutDone) (*storagesvc.S3Object, error) {
+	s.confirmed = append(s.confirmed, done.Metadata)
 	s.tiersSeen = append(s.tiersSeen, tier+"|"+owner)
 	if s.confirmErr != nil {
 		return nil, s.confirmErr
@@ -292,5 +294,27 @@ func TestTierFor_AProjectWithNoStoreOrNoInstanceHasTheTightestPlan(t *testing.T)
 	tier, err := (&StorageHandler{}).TierFor("proj-1")
 	if err != nil || tier != defaultTier {
 		t.Fatalf("tier %q err %v", tier, err)
+	}
+}
+
+// The metadata a put carried is recorded with the object when its upload is accepted, and a put that carries
+// more than S3 allows is refused before bytes are staged or accepted (EXC-1106).
+func TestS3GatewayPut_UserMetadataIsRecordedWithTheObjectAndOversizeIsRefused(t *testing.T) {
+	rig := newWriteRig(t)
+	request := rig.done(false)
+	request.Metadata = map[string]string{"color": "blue"}
+	if status, raw := rig.post(wire.PutDone, request); status != http.StatusOK || len(rig.writer.confirmed) != 1 || rig.writer.confirmed[0]["color"] != "blue" {
+		t.Fatalf("%d %s confirmed %v", status, raw, rig.writer.confirmed)
+	}
+	tooBig := map[string]string{"k": string(bytes.Repeat([]byte{'v'}, wire.MaxUserMetadataBytes))}
+	begin := rig.put("text/plain")
+	begin.Metadata = tooBig
+	if status, raw := rig.post(wire.Put, begin); status != http.StatusBadRequest || errorOf(t, raw).Code != "MetadataTooLarge" || len(rig.writer.begun) != 0 {
+		t.Fatalf("begin: %d %s begun %v", status, raw, rig.writer.begun)
+	}
+	done := rig.done(false)
+	done.Metadata = tooBig
+	if status, raw := rig.post(wire.PutDone, done); status != http.StatusBadRequest || errorOf(t, raw).Code != "MetadataTooLarge" || len(rig.writer.confirmed) != 1 {
+		t.Fatalf("done: %d %s confirmed %v", status, raw, rig.writer.confirmed)
 	}
 }

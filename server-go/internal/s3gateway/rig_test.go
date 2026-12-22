@@ -85,11 +85,23 @@ func newWorld() *world {
 }
 
 func (w *world) put(project, bucket, name string, body []byte) {
+	w.putWithMetadata(project, bucket, name, body, nil)
+}
+
+// putWithMetadata stores an object as a put does: a key already there is replaced, metadata and all.
+func (w *world) putWithMetadata(project, bucket, name string, body []byte, metadata map[string]string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	id := project + "/" + bucket
-	w.objects[id] = append(w.objects[id], storagesvc.Object{
+	kept := w.objects[id][:0:0]
+	for _, o := range w.objects[id] {
+		if o.Key != name {
+			kept = append(kept, o)
+		}
+	}
+	w.objects[id] = append(kept, storagesvc.Object{
 		Key: name, Size: int64(len(body)), ETag: `"etag-` + name + `"`, MimeType: "text/plain", UpdatedAt: time.Unix(1700000300, 0).UTC(),
+		UserMetadata: metadata,
 	})
 	sort.Slice(w.objects[id], func(i, j int) bool { return w.objects[id][i].Key < w.objects[id][j].Key })
 	w.bodies[id+"/"+name] = body
