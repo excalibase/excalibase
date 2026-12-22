@@ -475,3 +475,31 @@ func TestS3Multipart_StartAndPartChecksRunUnderTheStoresCrossProcessLock(t *test
 		t.Fatalf("locks taken from the store: %v, want %q once", store.held, want)
 	}
 }
+
+// The metadata a client gave when it started the upload is recorded with the joined object, and a completion
+// that carries none leaves the object with none (EXC-1154).
+func TestS3CompleteMultipart_RecordsTheUserMetadataOfTheUpload(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	complete := func(key string, metadata map[string]string) {
+		t.Helper()
+		ref, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", key, "text/plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.store.addPart(ref.BackendID, 1, 10)
+		if _, err := f.svc.S3CompleteMultipart(ctx, testProjX, "photos", "FREE", "o", S3Completion{Key: key, Ref: *ref, Parts: []S3Part{{1, "e"}}, Metadata: metadata}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete("with.bin", map[string]string{"color": "blue"})
+	complete("without.bin", nil)
+	with, err := f.svc.S3Stat(ctx, testProjX, "photos", "with.bin")
+	if err != nil || with.UserMetadata["color"] != "blue" || len(with.UserMetadata) != 1 {
+		t.Fatalf("metadata of the joined object = %v, %v", with, err)
+	}
+	without, err := f.svc.S3Stat(ctx, testProjX, "photos", "without.bin")
+	if err != nil || len(without.UserMetadata) != 0 {
+		t.Fatalf("an upload with no metadata must have none: %v, %v", without, err)
+	}
+}

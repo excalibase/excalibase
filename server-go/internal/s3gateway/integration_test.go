@@ -180,6 +180,8 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 	t.Run("puts obey the bucket's cap, the key's flags and the project", env.putLimits)
 	t.Run("deletes remove bytes and rows", env.deletes)
 	t.Run("a multipart upload of three parts reads back byte for byte", env.multipart)
+	t.Run("a multipart upload's metadata is stored, returned and replaced", env.multipartMetadata)
+	t.Run("an aborted upload with metadata leaves nothing; over-limit metadata is refused at create", env.multipartMetadataAbortAndLimit)
 	t.Run("an upload id opens for its own key; abort ends it; parts obey the cap", env.multipartAbortAndIds)
 	t.Run("a revoked key stops at once", env.revoked)
 }
