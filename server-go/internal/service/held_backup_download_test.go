@@ -52,7 +52,7 @@ func TestADownloadLinkIsOnOurHostShortLivedNamedAndAudited(t *testing.T) {
 	if len(f.store.reads) != 0 || len(f.store.openedKeys) != 0 {
 		t.Fatalf("minting a link reads nothing from the store: %v %v", f.store.reads, f.store.openedKeys)
 	}
-	if link.Filename != "shop-hb-1.dump" || HeldDownloadLinkTTL != 5*time.Minute || q.Get("sig") == "" {
+	if link.Filename != "shop-hb-1.dump" || HeldDownloadLinkTTL != 15*time.Minute || q.Get("sig") == "" {
 		t.Fatalf("link %+v ttl %v", link, HeldDownloadLinkTTL)
 	}
 	if left := link.ExpiresAt.Sub(before); left < HeldDownloadLinkTTL-2*time.Second || left > HeldDownloadLinkTTL+2*time.Second {

@@ -17,7 +17,7 @@ import (
 
 // HeldDownloadLinkTTL is how long a download link works to start a download; a transfer that has started runs as long
 // as it needs.
-const HeldDownloadLinkTTL = 5 * time.Minute
+const HeldDownloadLinkTTL = 15 * time.Minute
 
 // heldLinkKeyDomain separates the key of held-backup links from every other use of the backup store's secret.
 const heldLinkKeyDomain = "excalibase-held-backup-links-v1"
