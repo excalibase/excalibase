@@ -239,8 +239,8 @@ func TestSingleHostMySQLProjectFilesItsPlatformLogins(t *testing.T) {
 	if !engine.containers[container] {
 		t.Fatal("the project's container is not running")
 	}
-	if inst.BackupEnabled == nil || !*inst.BackupEnabled || inst.BackupSchedule != "0 */6 * * *" {
-		t.Fatalf("a Free project is backed up every 6 hours by the platform: %v %q", inst.BackupEnabled, inst.BackupSchedule)
+	if inst.BackupEnabled == nil || !*inst.BackupEnabled || inst.BackupSchedule != config.DefaultBackupSchedule {
+		t.Fatalf("a Free project is backed up once a day by the platform: %v %q", inst.BackupEnabled, inst.BackupSchedule)
 	}
 	created := engine.fed()
 	for _, role := range []string{roleAdmin, roleApp, roleAuthAdmin, roleWatcher} {

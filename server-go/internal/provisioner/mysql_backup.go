@@ -142,6 +142,29 @@ func (p *MySQLProvisioner) SetBackupPlan(ctx context.Context, namespace, project
 	})
 }
 
+// policySchedulePath is where a BackupPolicy holds its cron schedule.
+var policySchedulePath = []string{"spec", "schedule"}
+
+// EnsureBackupSchedule puts the project's BackupPolicy on schedule and reports
+// whether it wrote it: a policy made on an older plan's schedule is moved, the
+// job sizing and the deadline stay as they are, and one already on it is not
+// written again (EXC-1084).
+func (p *MySQLProvisioner) EnsureBackupSchedule(ctx context.Context, namespace, projectID, schedule string) (bool, error) {
+	if err := k8s.ValidateBackupSchedule(schedule); err != nil {
+		return false, err
+	}
+	changed := false
+	err := p.updatePolicy(ctx, namespace, projectID, func(policy *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		if current, _, _ := unstructured.NestedString(policy.Object, policySchedulePath...); current == schedule {
+			return nil, nil
+		}
+		out := policy.DeepCopy()
+		changed = true
+		return out, unstructured.SetNestedField(out.Object, schedule, policySchedulePath...)
+	})
+	return changed, err
+}
+
 // ConfigureBackup moves the project's backups onto another schedule; MOCO
 // never deletes old backups, so retention is the platform's purge.
 func (p *MySQLProvisioner) ConfigureBackup(ctx context.Context, namespace, projectID, schedule string, _ int) error {
@@ -150,7 +173,7 @@ func (p *MySQLProvisioner) ConfigureBackup(ctx context.Context, namespace, proje
 	}
 	return p.updatePolicy(ctx, namespace, projectID, func(policy *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 		out := policy.DeepCopy()
-		return out, unstructured.SetNestedField(out.Object, schedule, "spec", "schedule")
+		return out, unstructured.SetNestedField(out.Object, schedule, policySchedulePath...)
 	})
 }
 
@@ -163,6 +186,9 @@ func (p *MySQLProvisioner) updatePolicy(ctx context.Context, namespace, projectI
 	changed, err := change(policy)
 	if err != nil {
 		return err
+	}
+	if changed == nil {
+		return nil
 	}
 	if err := p.client.UpdateCRD(ctx, k8s.MOCOBackupPolicyGVR, namespace, changed); err != nil {
 		return fmt.Errorf("update the backup policy: %w", err)

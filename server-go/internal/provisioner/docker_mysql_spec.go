@@ -30,8 +30,8 @@ const (
 	MySQLSocket = "/tmp/mysqld.sock"
 	// mysqlImageUID is the uid and gid the catalogue image runs as.
 	mysqlImageUID = 10000
-	// mysqlBinlogExpiry keeps binlogs far longer than the 6-hour interval
-	// at which backups ship them.
+	// mysqlBinlogExpiry keeps binlogs (7 days) far longer than the day
+	// between backups, which is what ships them.
 	mysqlBinlogExpiry = "604800"
 	// mysqlMaxPacket replays a large transaction from its binlog; at the
 	// 64MiB default a one-million-row insert failed to replay (EXC-591).

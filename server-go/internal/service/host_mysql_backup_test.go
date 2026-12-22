@@ -224,18 +224,18 @@ func TestHostMySQLBackupIsDueByPlanIntervalAndAfterTheServerChanged(t *testing.T
 	if _, err := f.adapter.RunScheduled(ctx, f.inst); err != nil {
 		t.Fatal(err)
 	}
-	f.tick(5 * time.Hour)
-	if due, _ := f.adapter.BackupDue(ctx, f.inst); due {
-		t.Fatal("a Free project is backed up every 6 hours")
-	}
-	f.tick(time.Hour)
-	if due, _ := f.adapter.BackupDue(ctx, f.inst); !due {
-		t.Fatal("6 hours later a Free project is due")
-	}
-	f.inst.Tier = domain.Standard
-	f.tick(-5 * time.Hour)
-	if due, _ := f.adapter.BackupDue(ctx, f.inst); !due {
-		t.Fatal("a Standard project is backed up every hour")
+	// EXC-1084: one backup a day on every plan, so no tier is due before 24 hours.
+	for _, tier := range []domain.TierType{domain.Free, domain.Standard, domain.Enterprise} {
+		f.inst.Tier = tier
+		f.tick(23 * time.Hour)
+		if due, _ := f.adapter.BackupDue(ctx, f.inst); due {
+			t.Fatalf("a %s project is backed up once a day; due after 23 hours", tier)
+		}
+		f.tick(time.Hour)
+		if due, _ := f.adapter.BackupDue(ctx, f.inst); !due {
+			t.Fatalf("24 hours later a %s project is due", tier)
+		}
+		f.tick(-24 * time.Hour)
 	}
 	f.inst.Tier = domain.Free
 	f.server = serverB
@@ -282,7 +282,7 @@ func TestHostMySQLRestoreToANewProjectReplaysToThePoint(t *testing.T) {
 	}
 	row, _ := instances.FindByProjectID("copy")
 	if row == nil || row.DeploymentMode != domain.ModeDocker || row.DBType != domain.MySQL || row.Namespace != "excalibase-copy-mysql" ||
-		row.BackupEnabled == nil || !*row.BackupEnabled || row.BackupSchedule != "0 */6 * * *" || row.RestoredFromProjectID != "p1" {
+		row.BackupEnabled == nil || !*row.BackupEnabled || row.BackupSchedule != config.DefaultBackupSchedule || row.RestoredFromProjectID != "p1" {
 		t.Fatalf("row %+v", row)
 	}
 	if len(registrar.calls) != 1 {
