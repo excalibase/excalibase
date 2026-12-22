@@ -180,15 +180,15 @@ func TestARecoveryWhoseRemovalFailsLeavesTheReplicaForTheNextPass(t *testing.T) 
 		t.Fatalf("settled %v with its namespace still there", settled)
 	}
 	// The row is fenced FAILED before anything is removed, and says the removal is not done.
-	if row := f.row(t, replica.ProjectID); !removalPending(row) {
+	if row := f.row(t, replica.ProjectID); !removalPending(row, replicaRemovalCleanup) {
 		t.Fatalf("a removal that did not finish is %s / %q", row.Status, row.RollbackLog)
 	}
 	f.kube.DeleteNamespaceError = nil
 	if settled := pod.RecoverInterruptedReplicas(context.Background()); len(settled) != 1 {
 		t.Fatalf("the next pass settled %v", settled)
 	}
-	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StageFailed) || removalPending(row) {
-		t.Fatalf("row %s, removal pending %v", row.Status, removalPending(row))
+	if row := f.row(t, replica.ProjectID); row.Status != string(domain.StageFailed) || removalPending(row, replicaRemovalCleanup) {
+		t.Fatalf("row %s, removal pending %v", row.Status, removalPending(row, replicaRemovalCleanup))
 	}
 }
 
@@ -205,7 +205,7 @@ func TestARecoveryWhoseSourceLoginCannotBeTakenOffLeavesTheReplicaForTheNextPass
 	if len(f.kube.ReplicaAccess) != 1 {
 		t.Fatal("the test did not leave a login on the source")
 	}
-	if row := f.row(t, replica.ProjectID); !removalPending(row) {
+	if row := f.row(t, replica.ProjectID); !removalPending(row, replicaRemovalCleanup) {
 		t.Fatalf("row %s", row.Status)
 	}
 }

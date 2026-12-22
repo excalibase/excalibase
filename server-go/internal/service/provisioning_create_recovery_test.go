@@ -295,8 +295,8 @@ func TestARecoveryCutBeforeTheClusterIsRemovedRunsAgain(t *testing.T) {
 	if got := f.svc.RecoverInterruptedCreates(context.Background()); len(got) != 0 {
 		t.Fatalf("settled with the cluster still there: %v", got)
 	}
-	if got := f.row(t, row.ProjectID); got.Status != "PROVISIONING" {
-		t.Fatalf("status %s: a project whose removal stopped must stay in the build for the next pass", got.Status)
+	if got := f.row(t, row.ProjectID); got.Status != "FAILED" || !removalPending(got, createRemovalCleanup) {
+		t.Fatalf("%s %q: a project whose removal stopped must be fenced and owed to the next pass", got.Status, got.RollbackLog)
 	}
 	if f.claims.held(row.ProjectID) {
 		t.Fatal("the stopped recovery kept the lease")
@@ -310,7 +310,7 @@ func TestARecoveryCutBeforeTheClusterIsRemovedRunsAgain(t *testing.T) {
 	}
 }
 
-func TestARecoveryCutBeforeTheRowIsWrittenRunsAgain(t *testing.T) {
+func TestARecoveryThatCannotFenceRemovesNothing(t *testing.T) {
 	f := newCreateFixture(t)
 	flaky := &failingWrites{FileSystemStore: f.store, failures: 1}
 	f.svc.store = flaky
@@ -320,8 +320,8 @@ func TestARecoveryCutBeforeTheRowIsWrittenRunsAgain(t *testing.T) {
 	if got := f.svc.RecoverInterruptedCreates(context.Background()); len(got) != 0 {
 		t.Fatalf("reported a recovery whose write failed: %v", got)
 	}
-	if f.mock.Namespaces[row.Namespace] {
-		t.Fatal("the first pass did not remove the cluster")
+	if !f.mock.Namespaces[row.Namespace] {
+		t.Fatal("the cluster was removed before the row was fenced")
 	}
 	if got := f.svc.RecoverInterruptedCreates(context.Background()); !slices.Equal(got, []string{row.ProjectID}) {
 		t.Fatalf("second pass recovered %v", got)
