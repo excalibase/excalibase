@@ -90,6 +90,9 @@ func TestPlatformExtensionStatementsAreFixedText(t *testing.T) {
 			t.Errorf("%s is not one bounded transaction: %q", name, got)
 		}
 	}
+}
+
+func TestPlatformExtensionDropsAndRefusalsAreFixedText(t *testing.T) {
 	for statement, cascade := range map[string]bool{
 		"DROP EXTENSION IF EXISTS vector;": false, "DROP EXTENSION IF EXISTS vector CASCADE;": true,
 	} {
