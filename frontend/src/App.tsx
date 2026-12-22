@@ -50,6 +50,7 @@ const SshKeyConfirmPage = lazy(() => import('./pages/SshKeyConfirmPage').then(m 
 const CancelDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.CancelDeletionPage })));
 const ConfirmDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.ConfirmDeletionPage })));
 const DeletionScheduledPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.DeletionScheduledPage })));
+const DeleteNowLinkPage = lazy(() => import('./pages/AccountDeleteNowPages').then(m => ({ default: m.DeleteNowLinkPage })));
 const EmailChangeConfirmPage = lazy(() => import('./pages/EmailChangeConfirmPage').then(m => ({ default: m.EmailChangeConfirmPage })));
 const EmailChangeRevertPage = lazy(() => import('./pages/EmailChangeRevertPage').then(m => ({ default: m.EmailChangeRevertPage })));
 const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })));
@@ -97,6 +98,7 @@ export default function App() {
             <Route path="/account/delete/cancel" element={<CancelDeletionPage />} />
             <Route path="/account/delete/confirm" element={<ConfirmDeletionPage />} />
             <Route path="/account/delete/scheduled" element={<DeletionScheduledPage />} />
+            <Route path="/account/delete/now" element={<DeleteNowLinkPage />} />
             {/* A URL no page serves, signed in or out: say so, not a blank page. */}
             <Route path="*" element={<NotFoundPage />} />
           </Route>

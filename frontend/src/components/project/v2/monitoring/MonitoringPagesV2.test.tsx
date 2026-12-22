@@ -12,7 +12,7 @@ vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const PERF = '/provision/p1/performance';
-const summary = { available: true, cacheHitRatio: 99.4, activeConnections: 3, totalConnections: 12, databaseSize: '48 MB', slowQueryCount: 2, avgQueryTimeMs: 12.5 };
+const summary = { available: true, cacheHitRatio: 99.4, activeConnections: 3, maxConnections: 60, databaseSize: '48 MB', slowQueryCount: 2, avgQueryTimeMs: 12.5 };
 
 beforeEach(() => {
   resetPlane();
@@ -26,7 +26,7 @@ describe('Performance page', () => {
     renderTab(<PerformanceV2 />, '/project/p1');
     expect(await screen.findByRole('heading', { level: 1, name: 'Performance' })).toBeInTheDocument();
     expect(await screen.findByText('99.4%')).toBeInTheDocument();
-    expect(screen.getByText('3 / 12')).toBeInTheDocument();
+    expect(screen.getByText('3 of 60')).toBeInTheDocument();
     expect(screen.getByText('48 MB')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Top queries' }));
     expect(await screen.findByText('select * from orders')).toBeInTheDocument();

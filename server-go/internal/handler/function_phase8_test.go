@@ -142,6 +142,17 @@ func deployFn(t *testing.T, r chi.Router, projectID, fnID, indexContent string) 
 	return w
 }
 
+// deployJobsTarget deploys the plain function "jobs" that the cron rows in
+// these tests point at: a deploy refuses a cron job naming a function the
+// project does not have (EXC-1115), as the cron runner already skips one.
+func deployJobsTarget(t *testing.T, r chi.Router, projectID string) {
+	t.Helper()
+	w := deployFn(t, r, projectID, "jobs", cronBundle(""))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("deploy the jobs target: got %d, body=%s", w.Code, w.Body.String())
+	}
+}
+
 func listCronRows(t *testing.T, db *sql.DB, projectID string) []map[string]any {
 	t.Helper()
 	rows, err := db.Query(`
@@ -197,6 +208,7 @@ func TestDeploy_SyncsCronJobsToDB(t *testing.T) {
 	db, cleanup := setupCronPG(t)
 	defer cleanup()
 	r, _ := buildPhase8Router(t, db)
+	deployJobsTarget(t, r, "proj_cron0001")
 
 	indexTS := cronBundle(`
 { name: "daily-digest",
@@ -235,6 +247,7 @@ func TestDeploy_UpdatesCronJobsOnRedeploy(t *testing.T) {
 	db, cleanup := setupCronPG(t)
 	defer cleanup()
 	r, _ := buildPhase8Router(t, db)
+	deployJobsTarget(t, r, "proj_cron0001")
 
 	first := cronBundle(`
 { name: "a", schedule: { kind: "hourly", minuteUTC: 0 },
@@ -291,6 +304,7 @@ func TestDeploy_ClearsCronJobsWhenBundleDropsThem(t *testing.T) {
 	db, cleanup := setupCronPG(t)
 	defer cleanup()
 	r, _ := buildPhase8Router(t, db)
+	deployJobsTarget(t, r, "proj_cron0001")
 
 	first := cronBundle(`
 { name: "x", schedule: { kind: "hourly", minuteUTC: 15 },
@@ -362,7 +376,7 @@ func TestDeploy_CronSyncRollsBackOnDeployFailure(t *testing.T) {
 
 	indexTS := cronBundle(`
 { name: "should-rollback", schedule: { kind: "hourly", minuteUTC: 0 },
-  fnRef: { moduleName: "jobs", exportName: "x" }, args: {} }
+  fnRef: { moduleName: "fn3", exportName: "x" }, args: {} }
 `)
 	w := deployFn(t, r, "proj_cron0001", "fn3", indexTS)
 	if w.Code == http.StatusCreated {

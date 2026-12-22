@@ -11,7 +11,8 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn
 
 const settings: ClusterSettings = {
   projectId: 'p-1', tier: 'FREE', orgTier: 'FREE', storageSize: '5Gi', storageStart: '5Gi', storageLimit: '5Gi',
-  storageUsedBytes: 1073741824, canChange: true, instances: 1, maxCopies: 0, growRestartsPrimary: false, readLoginOffered: false,
+  storageUsedBytes: 1073741824, canChange: true, instances: 1, maxCopies: 0, growRestartsPrimary: false,
+  planChangeRestarts: false, readLoginOffered: false,
   serverless: true, serverlessOffered: true, cpu: '0.5', memory: '512Mi', parameters: {}, tunableParameters: [],
 };
 

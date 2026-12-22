@@ -30,6 +30,12 @@ that request fails after the commit, the caller gets an error rather than a
 success that scheduled nothing. An action's calls are sent at once and stand
 whatever the action does next.
 
+A deploy is refused with 400, and nothing is changed, when one of its cron jobs
+could never run: the name is longer than 128 characters, the export is not a
+plain identifier, or the module is neither the function being deployed nor one
+already deployed in the project. Deploy the target function first. The check is
+made on deploy only; a job stored earlier is not touched.
+
 ## The two halves
 
 * **Tasks** — every replica may run this half. Due rows are claimed with

@@ -50,3 +50,18 @@ func TestAccountDeletionMailer_TeamOwnersAndTransferSides(t *testing.T) {
 		t.Fatalf("transfer mails %+v", sender.sent[2:])
 	}
 }
+
+func TestAccountDeletionMailer_DeleteNowLinkGoesToItsOwnPageWithTheTokenInTheFragment(t *testing.T) {
+	sender := &recordingSender{}
+	mailer := newTestDeletionMailer(sender, "https://studio.example.test/")
+	if err := mailer.DeletionNowConfirm(context.Background(), "dev@example.test", "tok-now"); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.sent) != 1 || sender.sent[0].To[0] != "dev@example.test" ||
+		!strings.Contains(sender.sent[0].TextBody, "https://studio.example.test/account/delete/now#token=tok-now") {
+		t.Fatalf("sent %+v", sender.sent)
+	}
+	if err := newTestDeletionMailer(&recordingSender{}, "").DeletionNowConfirm(context.Background(), "dev@example.test", "tok"); err == nil {
+		t.Fatal("a link was mailed with no Studio address")
+	}
+}

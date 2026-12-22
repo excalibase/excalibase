@@ -242,7 +242,7 @@ func TestAPlanChangeLeavesAnExistingProjectsBackupSettingsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	setOrgTier(svc, "org1", domain.Standard)
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("a plan change of a project with 30 days hourly must not fail: %v", err)
 	}
 	got, _ := store.FindByProjectID(testOpsDB)

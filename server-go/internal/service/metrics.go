@@ -38,6 +38,8 @@ type MetricsService struct {
 	host       LoopSampler
 	// cluster checks the Kubernetes cluster itself (pod slots, stuck pods); nil elsewhere.
 	cluster LoopSampler
+	// diskNotices tells a project's owners when its disk fills up (EXC-1060).
+	diskNotices *CustomerDiskNotices
 	// samplerExited is closed when the loop StartSampler began has returned.
 	samplerExited chan struct{}
 	// sizes holds each MySQL project's last size answer (EXC-898).

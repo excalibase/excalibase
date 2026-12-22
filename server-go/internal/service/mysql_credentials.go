@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 
+	"github.com/excalibase/provisioning-poc/internal/mysqlkeepalive"
 	"github.com/excalibase/provisioning-poc/internal/mysqltls"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -182,7 +183,7 @@ func mysqlVerifyConfig(inst *domain.DatabaseInstance, username, password string,
 	}
 	config := mysql.NewConfig()
 	config.User, config.Passwd = username, password
-	config.Net, config.Addr = "tcp", net.JoinHostPort(host, port)
+	config.Net, config.Addr = mysqlkeepalive.DialName, net.JoinHostPort(host, port)
 	config.TLS = tlsConfig
 	return config, nil
 }

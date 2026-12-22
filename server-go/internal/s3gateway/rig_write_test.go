@@ -26,7 +26,10 @@ func (w *world) stage(rw http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, stagingPath)
 	want, _ := strconv.ParseInt(r.Header.Get("Content-Length"), 10, 64)
 	body, err := io.ReadAll(r.Body)
-	if err != nil || int64(len(body)) != want || !strings.HasPrefix(r.URL.Path, stagingPath) {
+	// The store insists on the signed length as a length: a body sent chunked
+	// has none, whatever it holds, and is refused.
+	chunked := r.ContentLength != want || len(r.TransferEncoding) > 0
+	if err != nil || chunked || int64(len(body)) != want || !strings.HasPrefix(r.URL.Path, stagingPath) {
 		rw.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -55,8 +58,8 @@ func (w *world) S3BeginPut(_ context.Context, project, bucket, _ string, req sto
 	if !w.hasBucket(project, bucket) {
 		return nil, storagesvc.ErrBucketNotFound
 	}
-	if req.Size <= 0 {
-		return nil, &storagesvc.ValidationError{Msg: "size is required and must be greater than zero"}
+	if req.Size < 0 {
+		return nil, &storagesvc.ValidationError{Msg: "size must not be negative"}
 	}
 	if w.maxObject > 0 && req.Size > w.maxObject {
 		return nil, storagesvc.ErrEntityTooLarge

@@ -203,11 +203,14 @@ func (h *StorageHandler) DeleteBucket(w http.ResponseWriter, r *http.Request) {
 // UpdateBucketAccess replaces what app users may do in the bucket.
 func (h *StorageHandler) UpdateBucketAccess(w http.ResponseWriter, r *http.Request) {
 	var req storagesvc.UpdateBucketAccessRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpError(w, errInvalidBody, http.StatusBadRequest)
+	if !decodeStrict(w, r, &req) {
 		return
 	}
-	bucket, err := h.svc.UpdateBucketAccess(r.Context(), chi.URLParam(r, "projectId"), chi.URLParam(r, "bucket"), req.Access)
+	if req.Access == nil {
+		httpError(w, "access is required; send an empty object to remove every rule", http.StatusBadRequest)
+		return
+	}
+	bucket, err := h.svc.UpdateBucketAccess(r.Context(), chi.URLParam(r, "projectId"), chi.URLParam(r, "bucket"), *req.Access)
 	if err != nil {
 		storageError(w, "update bucket access", err)
 		return

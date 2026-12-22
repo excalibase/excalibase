@@ -69,6 +69,7 @@ describe('SettingsPage — deletion protection', () => {
   test('deleting says the project is kept for 7 days first', async () => {
     renderSettings(false);
     expect(await screen.findByTestId('deletion-grace-note')).toHaveTextContent(/7 days/);
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('Kept backups are purged 13 days after that.');
   });
 
   test('deleting says the containers go offline at once', async () => {

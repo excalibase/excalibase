@@ -3,7 +3,6 @@ import { HardDrive, Loader2 } from 'lucide-react';
 import { ConfirmModal } from './ui/ConfirmModal';
 import {
   refusalMessage,
-  useChangeTier,
   useClusterSettings,
   useResizeStorage,
   useTuneParameters,
@@ -14,6 +13,7 @@ import { formatBytes } from '../utils/formatBytes';
 import { PlanBudgetLeft } from './PlanBudgetLeft';
 import { ClusterCopies } from './ClusterCopies';
 import { ClusterServerless } from './ClusterServerless';
+import { ClusterPlan } from './ClusterPlan';
 import { COMPACT_INPUT_CLASS } from './ui/inputStyles';
 
 interface ClusterSettingsCardProps {
@@ -75,17 +75,16 @@ interface BodyProps {
 
 function ClusterSettingsBody({ projectId, orgId, settings }: BodyProps) {
   const resize = useResizeStorage(projectId);
-  const tier = useChangeTier(projectId);
   const tune = useTuneParameters(projectId);
   const [size, setSize] = useState('');
-  const [confirming, setConfirming] = useState<'resize' | 'tier' | null>(null);
+  const [confirming, setConfirming] = useState<'resize' | null>(null);
 
   const current = gibibytes(settings.storageSize);
   const limit = gibibytes(settings.storageLimit);
   const wanted = Number(size);
   const canResize = Number.isInteger(wanted) && wanted > current && wanted <= limit;
-  const failed = [resize, tier, tune].find((change) => change.isError);
-  const busy = resize.isPending || tier.isPending || tune.isPending;
+  const failed = [resize, tune].find((change) => change.isError);
+  const busy = resize.isPending || tune.isPending;
 
   return (
     <div className="space-y-4 text-xs text-text-secondary">
@@ -128,23 +127,7 @@ function ClusterSettingsBody({ projectId, orgId, settings }: BodyProps) {
         </div>
       )}
 
-      <div className="flex items-center gap-2">
-        <span>
-          Plan: <span className="text-text-primary font-medium">{settings.tier}</span>; organization
-          plan: <span className="text-text-primary font-medium">{settings.orgTier}</span>.
-        </span>
-        {settings.canChange && (
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={settings.tier === settings.orgTier || busy}
-            onClick={() => setConfirming('tier')}
-            data-testid="tier-apply-btn"
-          >
-            Move onto {settings.orgTier}
-          </button>
-        )}
-      </div>
+      <ClusterPlan projectId={projectId} settings={settings} busy={busy} />
 
       <ClusterCopies projectId={projectId} settings={settings} busy={busy} />
 
@@ -175,18 +158,6 @@ function ClusterSettingsBody({ projectId, orgId, settings }: BodyProps) {
         message={`The disk grows from ${settings.storageSize} to ${wanted}Gi while the database keeps running. It cannot be shrunk back.`}
         confirmLabel="Grow"
         loading={resize.isPending}
-      />
-      <ConfirmModal
-        open={confirming === 'tier'}
-        onClose={() => setConfirming(null)}
-        onConfirm={() => {
-          setConfirming(null);
-          tier.mutate(settings.orgTier);
-        }}
-        title={`Move onto the ${settings.orgTier} plan`}
-        message={`The database is resized to the ${settings.orgTier} plan. Instances restart one at a time, and connections drop while each restarts.`}
-        confirmLabel="Move"
-        loading={tier.isPending}
       />
     </div>
   );

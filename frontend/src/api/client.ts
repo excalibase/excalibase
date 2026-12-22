@@ -16,7 +16,7 @@ export const api = axios.create({
   },
 });
 
-const ACCOUNT_DELETION_PAGES = ['/account/delete/scheduled', '/account/delete/cancel', '/account/delete/confirm'];
+const ACCOUNT_DELETION_PAGES = ['/account/delete/scheduled', '/account/delete/cancel', '/account/delete/confirm', '/account/delete/now'];
 
 // 401 → drop the cached profile and send the user to sign in. Clearing the
 // cookie is the server's job (logout, or the cookie's own expiry).

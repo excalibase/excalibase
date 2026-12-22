@@ -584,9 +584,9 @@ curl -sf -X POST -H "Authorization: Bearer $PAT" https://<admin host>/api/provis
 ```
 
 Pause takes a backup first, then sets `cnpg.io/hibernation: "on"`. The call
-returns immediately but the pod stays up to `smartShutdownTimeout` (180 s)
-because the CDC watcher holds a replication session, so expect ~2–3 min until
-compute is actually released (EXC-363). Resume polls
+returns immediately and the pod stays up to `smartShutdownTimeout` (15 s,
+EXC-1086) while the CDC watcher holds a replication session, then stops with a
+fast shutdown. Resume polls
 `status.readyInstances >= 1` for up to 5 min; measured ~25 s.
 
 Idle auto-pause (`docs/idle-pause.md`, EXC-279/280): hourly sweep, one leader

@@ -110,9 +110,10 @@ func TestParseSSHPublicKeyRefusals(t *testing.T) {
 func TestParseSSHPublicKeyRefusesCertificates(t *testing.T) {
 	signer, pub := newEd25519Key(t)
 	cert := &ssh.Certificate{
-		Key:         pub,
-		CertType:    ssh.UserCert,
-		ValidBefore: ssh.CertTimeInfinity,
+		Key:             pub,
+		CertType:        ssh.UserCert,
+		ValidPrincipals: []string{"someone"},
+		ValidBefore:     ssh.CertTimeInfinity,
 	}
 	if err := cert.SignCert(rand.Reader, signer); err != nil {
 		t.Fatal(err)

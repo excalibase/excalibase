@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/google/uuid"
@@ -59,12 +60,29 @@ type AppDomainService struct {
 	route     apphost.Route
 	opts      k8s.AppDomainOptions
 	now       func() time.Time
+	// platformHosts are the install's own hosts; no app may take one as a custom domain (EXC-1098).
+	platformHosts []string
+	// planLimit is how many custom domains an app of the project's plan may hold.
+	planLimit PlanDomainLimit
+}
+
+// PlanDomainLimit answers how many custom domains one app of the project's plan may hold; 0 is no plan limit.
+type PlanDomainLimit interface {
+	DomainsPerApp(ctx context.Context, projectID string) int
+}
+
+// resolverDomainLimit reads the limit from the plan table, which holds an unreadable plan to Free.
+type resolverDomainLimit struct{ limits *freelimits.Resolver }
+
+func (r resolverDomainLimit) DomainsPerApp(ctx context.Context, projectID string) int {
+	return r.limits.ForProject(ctx, projectID).MaxDomainsPerApp
 }
 
 func NewAppDomainService(apps apphost.Store, domains apphost.DomainStore, runtime AppRuntime, instances storage.InstanceStore,
-	dns CNAMEResolver, leases *AppDeployService, route apphost.Route, opts k8s.AppDomainOptions) *AppDomainService {
+	dns CNAMEResolver, leases *AppDeployService, route apphost.Route, opts k8s.AppDomainOptions, platformHosts []string) *AppDomainService {
 	return &AppDomainService{apps: apps, domains: domains, runtime: runtime, instances: instances, dns: dns,
-		leases: leases, route: route, opts: opts, now: func() time.Time { return time.Now().UTC() }}
+		leases: leases, route: route, opts: opts, now: func() time.Time { return time.Now().UTC() },
+		platformHosts: platformHosts, planLimit: resolverDomainLimit{limits: leases.limits}}
 }
 
 func (s *AppDomainService) Add(ctx context.Context, projectID, appID, hostname string) (*DomainView, error) {
@@ -79,12 +97,23 @@ func (s *AppDomainService) Add(ctx context.Context, projectID, appID, hostname s
 	if err != nil {
 		return nil, err
 	}
+	if err := apphost.CheckPlatformHost(host, s.platformHosts); err != nil {
+		return nil, err
+	}
 	domain := &apphost.Domain{ID: uuid.NewString(), ProjectID: projectID, AppID: appID, Hostname: host,
 		Status: apphost.DomainPending, CreatedAt: s.now()}
-	if err := s.domains.Add(domain); err != nil {
+	if err := s.domains.Add(domain, s.domainLimit(ctx, projectID)); err != nil {
 		return nil, err
 	}
 	return s.view(app, domain)
+}
+
+// domainLimit is how many domains a new one may join: the plan's number, never more than the fixed per-app cap.
+func (s *AppDomainService) domainLimit(ctx context.Context, projectID string) int {
+	if plan := s.planLimit.DomainsPerApp(ctx, projectID); plan > 0 && plan < apphost.MaxDomainsPerApp {
+		return plan
+	}
+	return apphost.MaxDomainsPerApp
 }
 
 func (s *AppDomainService) List(projectID, appID string) ([]*DomainView, error) {

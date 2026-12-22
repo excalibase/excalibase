@@ -54,7 +54,7 @@ func TestMySQLPlanChangeMovesTheBackupSchedule(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	inst := provisionMySQL(t, svc, store, "")
 	setOrgTier(svc, "org1", domain.Standard)
-	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	policy := mock.CRDs[inst.Namespace+"/"+k8s.MySQLBackupPolicyName(inst.Infra)]

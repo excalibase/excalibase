@@ -96,4 +96,68 @@ test.describe('Account deletion', () => {
     expect(tokens).toEqual(['mailed-token']);
   });
 
+  test('delete now at the start asks for the words, sends the choice and ends on the page that says it is going', async ({ page }) => {
+    await loginAs(page, USER);
+    await mockConfig(page, true);
+    const calls = await mockAccount(page);
+    await page.route('**/api/auth/account/delete', (route) => {
+      calls.push(`delete ${route.request().postData()}`);
+      return route.fulfill(json({ status: 'deleting', dueAt: DUE }, 202));
+    });
+    await page.goto('/account/security');
+    const zone = page.getByTestId('delete-account');
+    await zone.getByTestId('transfer-org-team').getByLabel('New owner').selectOption('u-2');
+    await zone.getByTestId('transfer-org-team').getByLabel('Your password').fill(PASSWORD);
+    await zone.getByTestId('transfer-org-team').getByRole('button', { name: 'Transfer ownership' }).click();
+    await expect(zone.getByTestId('delete-timing-wait')).toBeChecked();
+
+    await zone.getByTestId('delete-timing-now').check();
+    const button = zone.getByRole('button', { name: 'Delete my account now' });
+    await zone.getByLabel('Your password').fill(PASSWORD);
+    await zone.getByLabel(/type your email address/i).fill(USER.email);
+    await expect(button).toBeDisabled();
+    await zone.getByLabel(/type the words/i).fill('delete now');
+    await expect(button).toBeEnabled();
+    await button.click();
+
+    await expect(page).toHaveURL(/\/account\/delete\/scheduled$/);
+    await expect(page.getByTestId('deletion-now')).toContainText('cannot be undone');
+    expect(calls).toContain(`delete ${JSON.stringify({ password: PASSWORD, confirm: USER.email, deleteNow: true, confirmNow: 'delete now' })}`);
+  });
+
+  test('the cancel link also offers delete now, with the password checked again', async ({ page }) => {
+    await mockVaultGuardReady(page);
+    await mockConfig(page, true);
+    const bodies: unknown[] = [];
+    await page.route('**/api/auth/account/delete/now', (route) => {
+      bodies.push(JSON.parse(route.request().postData() ?? '{}'));
+      return route.fulfill(json({ status: 'deleting' }));
+    });
+    await page.goto('/account/delete/cancel#token=mailed-token');
+    await expect(page.getByRole('button', { name: 'Keep my account' })).toBeVisible();
+    await page.getByRole('button', { name: 'Delete now instead of waiting' }).click();
+    const submit = page.getByRole('button', { name: 'Delete my account now' });
+    await expect(submit).toBeDisabled();
+    await page.getByLabel('Your password').fill(PASSWORD);
+    await page.getByLabel(/type the words/i).fill('delete now');
+    await submit.click();
+    await expect(page.getByTestId('deletion-now-started')).toContainText('cannot be undone');
+    expect(bodies).toEqual([{ token: 'mailed-token', confirmNow: 'delete now', password: PASSWORD }]);
+  });
+
+  test('the second mailed link deletes an account with no password', async ({ page }) => {
+    await mockVaultGuardReady(page);
+    await mockConfig(page, true);
+    const bodies: unknown[] = [];
+    await page.route('**/api/auth/account/delete/now', (route) => {
+      bodies.push(JSON.parse(route.request().postData() ?? '{}'));
+      return route.fulfill(json({ status: 'deleting' }));
+    });
+    await page.goto('/account/delete/now#token=second-link');
+    await expect(page).toHaveURL(/\/account\/delete\/now$/);
+    await page.getByRole('button', { name: 'Delete the account now' }).click();
+    await expect(page.getByTestId('deletion-now-started')).toBeVisible();
+    expect(bodies).toEqual([{ confirmToken: 'second-link' }]);
+  });
+
 });

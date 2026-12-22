@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { CancelDeletionPage, ConfirmDeletionPage, DeletionScheduledPage } from './AccountDeletionPages';
+import { DeleteNowLinkPage } from './AccountDeleteNowPages';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
 
@@ -11,6 +12,10 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 const DUE = '2026-12-19T10:00:00Z';
 const KEEP = 'Keep my account';
 const CONFIRM = 'Delete my account';
+const NOW_CHOICE = 'Delete now instead of waiting';
+const NOW_BUTTON = 'Delete my account now';
+const NOW_WORDS = /type the words/i;
+const PASSWORD = ['Acct', '9', 'pass'].join('');
 
 function HashProbe() {
   return <output data-testid="hash">{useLocation().hash}</output>;
@@ -25,6 +30,7 @@ function renderAt(entry: Entry) {
         <Route path="/account/delete/cancel" element={<CancelDeletionPage />} />
         <Route path="/account/delete/confirm" element={<ConfirmDeletionPage />} />
         <Route path="/account/delete/scheduled" element={<DeletionScheduledPage />} />
+        <Route path="/account/delete/now" element={<DeleteNowLinkPage />} />
         <Route path="/login" element={<p>sign-in page</p>} />
       </Routes>
       <HashProbe />
@@ -133,5 +139,103 @@ describe('DeletionScheduledPage', () => {
   test('without a date it still says how to cancel', () => {
     renderAt('/account/delete/scheduled');
     expect(screen.getByTestId('deletion-scheduled')).toHaveTextContent(/7 days/);
+  });
+});
+
+describe('CancelDeletionPage: delete now during the 7 days', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  async function openNowForm(u: ReturnType<typeof userEvent.setup>) {
+    renderAt({ pathname: '/account/delete/cancel', hash: '#token=tok-cancel' });
+    await u.click(await screen.findByRole('button', { name: NOW_CHOICE }));
+  }
+
+  test('keeping the account is still the first choice, and delete now sends nothing until the words are typed', async () => {
+    const u = userEvent.setup();
+    await openNowForm(u);
+    expect(screen.getByRole('button', { name: KEEP })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: NOW_BUTTON })).toBeDisabled();
+    await u.type(screen.getByLabelText(NOW_WORDS), 'delete');
+    expect(screen.getByRole('button', { name: NOW_BUTTON })).toBeDisabled();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('the cancel token, the typed words and the password go together, then the page says it is going', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'deleting' } } as never);
+    await openNowForm(u);
+    await u.type(screen.getByLabelText('Your password'), PASSWORD);
+    await u.type(screen.getByLabelText(NOW_WORDS), 'Delete Now');
+    await u.click(screen.getByRole('button', { name: NOW_BUTTON }));
+    expect(await screen.findByTestId('deletion-now-started')).toHaveTextContent(/cannot be undone|no way back/i);
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete/now', { token: 'tok-cancel', confirmNow: 'Delete Now', password: PASSWORD });
+  });
+
+  test('an account with no password is told to open the link we mail it', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'confirm_by_email' } } as never);
+    await openNowForm(u);
+    await u.type(screen.getByLabelText(NOW_WORDS), 'delete now');
+    await u.click(screen.getByRole('button', { name: NOW_BUTTON }));
+    expect(await screen.findByTestId('deletion-now-mailed')).toHaveTextContent(/30 minutes/);
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete/now', { token: 'tok-cancel', confirmNow: 'delete now' });
+  });
+
+  test('a wrong password shows the reason and keeps the account', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 403, data: { error: 'incorrect password' } } });
+    await openNowForm(u);
+    await u.type(screen.getByLabelText('Your password'), 'nope');
+    await u.type(screen.getByLabelText(NOW_WORDS), 'delete now');
+    await u.click(screen.getByRole('button', { name: NOW_BUTTON }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('incorrect password');
+    expect(screen.queryByTestId('deletion-now-started')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: KEEP })).toBeInTheDocument();
+  });
+
+  test('a link without a token offers neither choice', () => {
+    renderAt('/account/delete/cancel');
+    expect(screen.getByRole('alert')).toHaveTextContent(/incomplete/i);
+    expect(screen.queryByRole('button', { name: NOW_CHOICE })).not.toBeInTheDocument();
+  });
+});
+
+describe('DeleteNowLinkPage', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('the second mailed link deletes only when the person presses the button', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'deleting' } } as never);
+    renderAt({ pathname: '/account/delete/now', hash: '#token=tok-link' });
+    const button = await screen.findByRole('button', { name: 'Delete the account now' });
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByTestId('hash')).toBeEmptyDOMElement();
+    await u.click(button);
+    expect(await screen.findByTestId('deletion-now-started')).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete/now', { confirmToken: 'tok-link' });
+  });
+
+  test('an expired link shows the reason and no success', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 400, data: { error: 'the link is invalid or has expired' } } });
+    renderAt({ pathname: '/account/delete/now', hash: '#token=old' });
+    await u.click(await screen.findByRole('button', { name: 'Delete the account now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('invalid or has expired');
+    expect(screen.queryByTestId('deletion-now-started')).not.toBeInTheDocument();
+  });
+
+  test('a link without a token says so', () => {
+    renderAt('/account/delete/now');
+    expect(screen.getByRole('alert')).toHaveTextContent(/incomplete/i);
+    expect(screen.queryByRole('button', { name: 'Delete the account now' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DeletionScheduledPage after delete now', () => {
+  test('says the account is going now, with no date and no cancel link', () => {
+    renderAt({ pathname: '/account/delete/scheduled', state: { deleteNow: true, sessionEnded: true } });
+    const page = screen.getByTestId('deletion-now');
+    expect(page).toHaveTextContent(/being deleted now/i);
+    expect(page).not.toHaveTextContent(/cancel link/i);
   });
 });

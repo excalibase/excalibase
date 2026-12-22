@@ -44,7 +44,7 @@ func (s *Service) StartResumableUpload(ctx context.Context, projectID, bucketNam
 	if err := validateObjectKey(req.Key); err != nil {
 		return "", "", err
 	}
-	if err := s.validateUploadRequest(ctx, projectID, tier, bucket, req); err != nil {
+	if err := s.validateUploadRequest(ctx, projectID, tier, bucket, req, false); err != nil {
 		return "", "", err
 	}
 	uploadID, err := randomID("upl")

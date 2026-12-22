@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -8,6 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // walArchiveSampler is the check that alerts when a database cluster has failed
@@ -55,6 +57,37 @@ func backupExpirySampler(cfg config.AppConfig, kube any, instances storage.Insta
 		monitor.SetNotifier(notifier)
 	}
 	return monitor
+}
+
+// tellCustomers lets an upload check tell the failing project's own owners as well as the platform's
+// admins (EXC-1060). A nil sampler or notices has nothing to attach.
+func tellCustomers(sampler service.LoopSampler, notices *service.CustomerDiskNotices, instances storage.InstanceStore) {
+	linker, ok := sampler.(interface {
+		SetCustomerNotices(service.CustomerUploads, service.ProjectsByNamespace)
+	})
+	if ok && notices != nil {
+		linker.SetCustomerNotices(notices, service.ProjectsOfNamespaces(instances))
+	}
+}
+
+// customerDiskNotices tells a project's owners when its disk fills and its uploads fail. The Studio
+// warning needs only the alerts; the mail needs the mailer and the platform database's member list.
+func customerDiskNotices(cfg config.AppConfig, sqlStore storage.PlatformStore, alerts *service.AlertingService, mail email.Sender) *service.CustomerDiskNotices {
+	if alerts == nil {
+		return nil
+	}
+	var audience service.OverBudgetAudience
+	var sentLog service.DiskMailLog
+	if pg, ok := sqlStore.(*pgstore.Store); ok {
+		audience = creditAudience{store: pgstore.NewCreditNoticeStore(pg)}
+		sentLog = pgstore.NewCustomerDiskMailLog(pg)
+	}
+	if !email.Configured(mail) || audience == nil {
+		log.Printf("WARN: customer disk notices: no mailer or member list, so owners see the warning in Studio but are NOT mailed")
+		return service.NewCustomerDiskNotices(alerts, sqlStore, nil, nil, nil, service.DiskNoticeConfig{})
+	}
+	return service.NewCustomerDiskNotices(alerts, sqlStore, audience, mail, sentLog, service.DiskNoticeConfig{
+		From: cfg.EmailFromAddress, FromName: cfg.EmailFromName, SupportEmail: cfg.SupportEmail, StudioURL: cfg.StudioURL})
 }
 
 // wireRenewalAlerts makes the credential renewer raise an alert for a project

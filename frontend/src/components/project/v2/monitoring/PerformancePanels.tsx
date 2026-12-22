@@ -4,6 +4,7 @@ import { tableWrap, tableClass, headRow, th, td } from '../../../services/v2/sec
 import { serverErrorMessage } from '../../../../utils/serverError';
 import type { PerformanceSummary, QueryStat, WaitEvent } from '../../../../hooks/usePerformance';
 import { EmptyNote } from '../ProjectPage';
+import { connectionsLabel } from '../../../services/v2/connectionsLabel';
 
 const DASH = '—';
 const pct = (n: number | null | undefined) => (n == null ? DASH : `${n.toFixed(1)}%`);
@@ -22,7 +23,7 @@ export function OverviewPanel({ result }: { readonly result: UseQueryResult<Perf
   if (!data) return <EmptyNote>No data yet.</EmptyNote>;
   const cards: [string, string | number][] = [
     ['Cache hit ratio', pct(data.cacheHitRatio)],
-    ['Active connections', `${data.activeConnections ?? DASH} / ${data.totalConnections ?? DASH}`],
+    ['Active connections', connectionsLabel(data.activeConnections, data.maxConnections) ?? DASH],
     ['Database size', data.databaseSize || DASH],
     ['Slow queries', data.slowQueryCount ?? DASH],
     ['Average query time', ms(data.avgQueryTimeMs)],

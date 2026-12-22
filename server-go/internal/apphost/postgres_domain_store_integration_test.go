@@ -5,6 +5,7 @@ package apphost_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,10 +22,10 @@ func TestPGDomainStore_AddListGetDelete(t *testing.T) {
 	_, app := createdApp(t, "proj_dom_rt", "app_dom_rt")
 	s := apphost.NewPostgresDomainStore(sharedDB)
 	d := domainFor(app, "shop.example.com")
-	if err := s.Add(d); err != nil {
+	if err := s.Add(d, 0); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if err := s.Add(domainFor(app, "shop.example.com")); !errors.Is(err, apphost.ErrDomainExists) {
+	if err := s.Add(domainFor(app, "shop.example.com"), 0); !errors.Is(err, apphost.ErrDomainExists) {
 		t.Fatalf("duplicate: %v", err)
 	}
 	list, err := s.List(app.ProjectID, app.ID)
@@ -50,12 +51,31 @@ func TestPGDomainStore_AtMostFivePerApp(t *testing.T) {
 	_, app := createdApp(t, "proj_dom_cap", "app_dom_cap")
 	s := apphost.NewPostgresDomainStore(sharedDB)
 	for i := 0; i < apphost.MaxDomainsPerApp; i++ {
-		if err := s.Add(domainFor(app, fmt.Sprintf("d%d.example.com", i))); err != nil {
+		if err := s.Add(domainFor(app, fmt.Sprintf("d%d.example.com", i)), 0); err != nil {
 			t.Fatalf("Add %d: %v", i, err)
 		}
 	}
-	if err := s.Add(domainFor(app, "one-too-many.example.com")); !errors.Is(err, apphost.ErrDomainLimit) {
+	if err := s.Add(domainFor(app, "one-too-many.example.com"), 0); !errors.Is(err, apphost.ErrDomainLimit) {
 		t.Fatalf("sixth: %v", err)
+	}
+}
+
+// EXC-1098: a plan may hold an app to fewer than five; an app already past it keeps what it has.
+func TestPGDomainStore_PlanLimitRefusesNewAndKeepsOld(t *testing.T) {
+	ensureProjects(t, "proj_dom_plan")
+	_, app := createdApp(t, "proj_dom_plan", "app_dom_plan")
+	s := apphost.NewPostgresDomainStore(sharedDB)
+	for i := 0; i < 4; i++ {
+		if err := s.Add(domainFor(app, fmt.Sprintf("p%d.example.com", i)), 0); err != nil {
+			t.Fatalf("Add %d: %v", i, err)
+		}
+	}
+	err := s.Add(domainFor(app, "p5.example.com"), 2)
+	if !errors.Is(err, apphost.ErrDomainLimit) || !strings.Contains(err.Error(), "2 custom domains") {
+		t.Fatalf("a fifth under a limit of 2: %v", err)
+	}
+	if list, _ := s.List(app.ProjectID, app.ID); len(list) != 4 {
+		t.Fatalf("held %d, want the 4 it had", len(list))
 	}
 }
 
@@ -66,11 +86,11 @@ func TestPGDomainStore_OnlyAVerifiedDomainHoldsTheHostname(t *testing.T) {
 	_, squatter := createdApp(t, "proj_dom_squat", "app_dom_squat")
 	s := apphost.NewPostgresDomainStore(sharedDB)
 	squat := domainFor(squatter, "www.victim.example")
-	if err := s.Add(squat); err != nil {
+	if err := s.Add(squat, 0); err != nil {
 		t.Fatal(err)
 	}
 	real := domainFor(owner, "www.victim.example")
-	if err := s.Add(real); err != nil {
+	if err := s.Add(real, 0); err != nil {
 		t.Fatalf("a pending claim must not block the owner: %v", err)
 	}
 	now := time.Now().UTC()
@@ -117,7 +137,7 @@ func TestPGDomainStore_GoesWithItsApp(t *testing.T) {
 	ensureProjects(t, "proj_dom_cascade")
 	s, app := createdApp(t, "proj_dom_cascade", "app_dom_cascade")
 	domains := apphost.NewPostgresDomainStore(sharedDB)
-	if err := domains.Add(domainFor(app, "shop.cascade.example")); err != nil {
+	if err := domains.Add(domainFor(app, "shop.cascade.example"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.PurgeProjectApps(app.ProjectID); err != nil {

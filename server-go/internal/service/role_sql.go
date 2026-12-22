@@ -58,6 +58,20 @@ func BuildProjectRoleResetSQL(roles []RoleVerifier) string {
 	return b.String()
 }
 
+// restorePublicSchemaSQL puts back a public schema the owner dropped, as
+// Postgres makes it: the database owner's, usable by every role (EXC-1077).
+// Without it every grant on public below fails and the registration stops.
+const restorePublicSchemaSQL = `
+DO $excalibase_public$
+BEGIN
+  IF to_regnamespace('public') IS NULL THEN
+    CREATE SCHEMA public AUTHORIZATION pg_database_owner;
+    GRANT USAGE ON SCHEMA public TO PUBLIC;
+  END IF;
+END
+$excalibase_public$;
+`
+
 // sqlTextLiteral renders s as an expression Postgres decodes itself. Only hex
 // digits reach the statement, so no quoting context (dollar quotes,
 // standard_conforming_strings=off) can be broken out of.
@@ -307,6 +321,7 @@ DO $$ BEGIN
 END $$;
 -- CREATE on the database lets a migration create a schema (EXC-599).
 GRANT CREATE ON DATABASE %s TO %s;
+`+restorePublicSchemaSQL+`
 GRANT ALL ON SCHEMA public TO %s;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO %s;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO %s;

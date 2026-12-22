@@ -78,3 +78,23 @@ func TestSelfHostKeepsTwoStepOptionalForAdmins(t *testing.T) {
 		t.Fatalf("self-host with the switch on holds the admin: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// EXC-1125: a self-hosted install that sets the switch (single host and the chart now do) holds a password-only
+// admin on the operator console too, not only on the auth routes; with the switch unset it is served as before.
+func TestSelfHostSwitchHoldsPasswordOnlyAdminOnTheConsole(t *testing.T) {
+	const consolePath = "/api/admin/projects"
+	t.Setenv("STUDIO_STAFF_REQUIRE_TWO_STEP", "true")
+	router, _, admins := staffRouter(t, config.AppConfig{DeploymentMode: "selfhosted"}, true)
+	if w := staffCall(router, http.MethodGet, consolePath, admins[callerAdminSession]); !heldAtEnrolment(w) {
+		t.Fatalf("password-only admin on %s with the switch on: want 403 %s, got %d %s", consolePath, auth.ErrCodeSecondStepEnrolmentRequired, w.Code, w.Body.String())
+	}
+	router, _, admins = staffRouter(t, config.AppConfig{DeploymentMode: "selfhosted"}, false)
+	if w := staffCall(router, http.MethodGet, consolePath, admins[callerAdminSession]); heldAtEnrolment(w) {
+		t.Fatalf("control: an enrolled admin on %s passes the rule: %d %s", consolePath, w.Code, w.Body.String())
+	}
+	t.Setenv("STUDIO_STAFF_REQUIRE_TWO_STEP", "false")
+	router, _, admins = staffRouter(t, config.AppConfig{DeploymentMode: "selfhosted"}, true)
+	if w := staffCall(router, http.MethodGet, consolePath, admins[callerAdminSession]); heldAtEnrolment(w) {
+		t.Fatalf("the deliberate off switch leaves the console to its own rules: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -1,0 +1,154 @@
+import { useState } from 'react';
+import { ConfirmModal } from './ui/ConfirmModal';
+import { refusalMessage, useChangeTier, type ClusterSettings } from '../api/clusterSettings';
+import { COMPACT_INPUT_CLASS } from './ui/inputStyles';
+
+interface ClusterPlanProps {
+  readonly projectId: string;
+  readonly settings: ClusterSettings;
+  readonly busy: boolean;
+}
+
+// The furthest ahead the control plane takes a time.
+const HORIZON_MS = 30 * 24 * 3600_000;
+
+// pickedTime reads a datetime-local value, which is in the browser's own zone;
+// null unless it is ahead and within the horizon.
+function pickedTime(value: string): string | null {
+  const at = new Date(value).getTime();
+  const ahead = at - Date.now();
+  return ahead > 0 && ahead <= HORIZON_MS ? new Date(at).toISOString() : null;
+}
+
+// ClusterPlan moves the database onto the organization's plan. A database with
+// one copy restarts for that, so the owner confirms it or picks a time (EXC-1086).
+export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
+  const change = useChangeTier(projectId);
+  const [confirming, setConfirming] = useState(false);
+  const planned = settings.scheduledPlanChange;
+  const disabled = busy || change.isPending;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <span>
+          Plan: <span className="text-text-primary font-medium">{settings.tier}</span>; organization
+          plan: <span className="text-text-primary font-medium">{settings.orgTier}</span>.
+        </span>
+        {settings.canChange && (
+          <button
+            type="button"
+            className="px-3 py-1.5 bg-accent-primary hover:opacity-90 text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={settings.tier === settings.orgTier || disabled}
+            onClick={() => setConfirming(true)}
+            data-testid="tier-apply-btn"
+          >
+            Move onto {settings.orgTier}
+          </button>
+        )}
+      </div>
+
+      {planned && (
+        <p className={planned.missed ? 'text-color-error' : ''} data-testid="planned-change">
+          {planned.missed
+            ? `The move onto ${planned.tier} planned for ${new Date(planned.at).toLocaleString()} was not made. Choose a new time or move now.`
+            : `The database moves onto ${planned.tier} on ${new Date(planned.at).toLocaleString()}.`}{' '}
+          {settings.canChange && (
+            <button
+              type="button"
+              className="underline disabled:opacity-50"
+              disabled={disabled}
+              onClick={() => change.mutate({ tier: planned.tier, cancelScheduled: true })}
+              aria-label={planned.missed ? 'Dismiss the missed move' : 'Cancel the planned move'}
+            >
+              {planned.missed ? 'Dismiss' : 'Cancel'}
+            </button>
+          )}
+        </p>
+      )}
+      {change.isError && (
+        <p className="text-color-error" data-testid="cluster-settings-error">
+          {refusalMessage(change.error)}
+        </p>
+      )}
+
+      {confirming && (
+        <PlanDialog
+          settings={settings}
+          loading={change.isPending}
+          onClose={() => setConfirming(false)}
+          onChoose={(choice) => {
+            setConfirming(false);
+            change.mutate({ tier: settings.orgTier, ...choice });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+interface PlanDialogProps {
+  readonly settings: ClusterSettings;
+  readonly loading: boolean;
+  readonly onClose: () => void;
+  readonly onChoose: (choice: { acceptRestart?: boolean; at?: string }) => void;
+}
+
+function PlanDialog({ settings, loading, onClose, onChoose }: PlanDialogProps) {
+  const [later, setLater] = useState(false);
+  const [time, setTime] = useState('');
+  const restarts = settings.planChangeRestarts;
+  const at = pickedTime(time);
+
+  const confirm = () => {
+    if (!restarts) return onChoose({});
+    if (!later) return onChoose({ acceptRestart: true });
+    const chosen = pickedTime(time);
+    if (chosen) onChoose({ at: chosen });
+  };
+
+  let confirmLabel = 'Move';
+  if (restarts) confirmLabel = later ? 'Plan the move' : 'Restart now';
+
+  return (
+    <ConfirmModal
+      open
+      onClose={onClose}
+      onConfirm={confirm}
+      title={`Move onto the ${settings.orgTier} plan`}
+      message={
+        restarts
+          ? 'This database has one copy, so changing its size restarts it. It is usually unavailable for less than a minute, and open connections drop.'
+          : `The database is resized to the ${settings.orgTier} plan. Instances restart one at a time, and connections drop while each restarts.`
+      }
+      confirmLabel={confirmLabel}
+      confirmDisabled={restarts && later && !at}
+      loading={loading}
+    >
+      {restarts && (
+        <div className="space-y-2 text-sm text-text-secondary">
+          <label className="flex items-center gap-2">
+            <input type="radio" name="plan-when" checked={!later} onChange={() => setLater(false)} />
+            Restart now
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="plan-when" checked={later} onChange={() => setLater(true)} />
+            Pick a time
+          </label>
+          {later && (
+            <>
+              <input
+                type="datetime-local"
+                value={time}
+                onChange={(event) => setTime(event.target.value)}
+                aria-label="Time of the change"
+                className={COMPACT_INPUT_CLASS}
+              />
+              <p className="text-xs">Your local time, at most 30 days ahead.</p>
+            </>
+          )}
+        </div>
+      )}
+    </ConfirmModal>
+  );
+}

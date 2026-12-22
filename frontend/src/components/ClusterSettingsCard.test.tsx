@@ -21,6 +21,7 @@ const settings: ClusterSettings = {
   instances: 1,
   maxCopies: 0,
   growRestartsPrimary: false,
+  planChangeRestarts: false,
   readLoginOffered: false,
   serverless: false,
   serverlessOffered: false,

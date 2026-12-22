@@ -330,7 +330,10 @@ func urlEscape(s string) string {
 
 // SetMaintenanceWindow sets the maintenance window config.
 func (s *ProvisioningService) SetMaintenanceWindow(ctx context.Context, projectID string, cfg domain.MaintenanceWindowConfig) error {
-	cfg, err := normalizeMaintenanceWindow(cfg)
+	var err error
+	if !cfg.KeepWindow {
+		cfg, err = normalizeMaintenanceWindow(cfg)
+	}
 	if err != nil {
 		return err
 	}
@@ -339,8 +342,10 @@ func (s *ProvisioningService) SetMaintenanceWindow(ctx context.Context, projectI
 		return err
 	}
 	defer release()
-	inst.MaintenanceWindow = cfg.Window
-	inst.MaintenanceWindowDurationMinutes = &cfg.DurationMinutes
+	if !cfg.KeepWindow {
+		inst.MaintenanceWindow = cfg.Window
+		inst.MaintenanceWindowDurationMinutes = &cfg.DurationMinutes
+	}
 	if cfg.AutoUpgrade != nil {
 		inst.AutoMinorVersionUpgrade = cfg.AutoUpgrade
 	}
@@ -539,6 +544,9 @@ func validateProjectIdentity(req domain.ProvisioningRequest) error {
 
 // validateDatabaseRequest checks the settings a database is created with.
 func validateDatabaseRequest(req domain.ProvisioningRequest) error {
+	if err := checkDatabaseType(req.DBType); err != nil {
+		return err
+	}
 	if req.DBType == domain.MySQL {
 		return validateMySQLDatabaseRequest(req)
 	}

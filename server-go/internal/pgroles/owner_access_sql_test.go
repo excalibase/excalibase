@@ -23,16 +23,16 @@ func TestOwnerAccessSQLReplacesWhatThePlatformRoleCouldHavePlanted(t *testing.T)
 	}
 }
 
-// Both functions run with the caller's rights: the trigger as excalibase_app,
-// the registration call as the superuser. Neither may carry DEFINER rights a
+// All functions run with the caller's rights: the triggers as excalibase_app or
+// the owner, the registration calls as the superuser. None may carry DEFINER rights a
 // customer could borrow.
 func TestOwnerAccessSQLFunctionsAreInvokerWithPinnedSearchPath(t *testing.T) {
 	sql := OwnerAccessSQL("app")
 	if strings.Contains(sql, "SECURITY DEFINER") {
 		t.Fatal("an owner-access function runs with its definer's rights")
 	}
-	if got := strings.Count(sql, "SET search_path = pg_catalog, pg_temp"); got != 2 {
-		t.Errorf("pinned search_path appears %d times, want 2", got)
+	if got := strings.Count(sql, "SET search_path = pg_catalog, pg_temp"); got != 4 {
+		t.Errorf("pinned search_path appears %d times, want 4", got)
 	}
 }
 

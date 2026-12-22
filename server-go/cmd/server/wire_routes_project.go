@@ -54,11 +54,13 @@ func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.In
 	r.Group(func(r chi.Router) {
 		// An oversized body is refused before anything is announced.
 		r.Use(custommw.LimitBody(custommw.SchemaBodyLimit))
+		r.Use(d.schemaHandler.RestorePublicSchema)
 		r.Use(d.schemaHandler.AnnounceSchemaChange)
 		d.schemaHandler.RoutesInner(r)
 	})
 	r.Group(func(r chi.Router) {
 		// The import keeps its own, larger upload limit.
+		r.Use(d.schemaHandler.RestorePublicSchema)
 		r.Use(d.schemaHandler.AnnounceSchemaChange)
 		r.Post("/import", d.tableImportHandler.Import)
 	})

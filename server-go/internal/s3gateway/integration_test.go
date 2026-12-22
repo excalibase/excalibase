@@ -175,6 +175,7 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 	t.Run("another project's bucket is unreachable", env.otherProject)
 	t.Run("flags are enforced", env.flags)
 	t.Run("a put lands through staging and reads back byte for byte", env.putRoundTrip)
+	t.Run("an empty file is stored, listed, read and deleted", env.putEmpty)
 	t.Run("puts obey the bucket's cap, the key's flags and the project", env.putLimits)
 	t.Run("deletes remove bytes and rows", env.deletes)
 	t.Run("a multipart upload of three parts reads back byte for byte", env.multipart)

@@ -75,7 +75,7 @@ func clusterChanges() []clusterChange {
 	ctx := context.Background()
 	return []clusterChange{
 		{"resize", OperationResize, func(s *ProvisioningService) error { return s.ResizeStorage(ctx, testOpsDB, "4Gi") }},
-		{"tier", OperationTierChange, func(s *ProvisioningService) error { return s.ApplyOrgTier(ctx, testOpsDB, domain.Free) }},
+		{"tier", OperationTierChange, func(s *ProvisioningService) error { return s.ApplyOrgTier(ctx, testOpsDB, domain.Free, AcceptRestart) }},
 		{"tune", OperationTune, func(s *ProvisioningService) error {
 			return s.TuneParameters(ctx, testOpsDB, map[string]string{"work_mem": "8MB"})
 		}},
@@ -304,7 +304,7 @@ func TestTuneParametersPutsTheClusterBackWhenTheRecordFails(t *testing.T) {
 func TestApplyOrgTierRefusesATierThatIsNotTheOrgsPlan(t *testing.T) {
 	svc, store, mock := setupClusterChangeTest(t)
 	before := opsCluster(t, mock)
-	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Enterprise)
+	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Enterprise, AcceptRestart)
 	if !errors.Is(err, ErrTierNotOrgPlan) || !strings.Contains(err.Error(), string(domain.Free)) {
 		t.Fatalf("err = %v, want ErrTierNotOrgPlan naming the org's plan", err)
 	}
@@ -320,7 +320,7 @@ func TestApplyOrgTierMovesTheClusterOntoTheOrgsPlan(t *testing.T) {
 	svc, store, mock := setupClusterChangeTest(t)
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = threeNodes()
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	cluster := opsCluster(t, mock)
@@ -363,7 +363,7 @@ func TestApplyOrgTierRefusals(t *testing.T) {
 			tc.setup(svc, mock, t)
 			before := opsCluster(t, mock)
 			org, _ := svc.orgTier(context.Background(), "org1")
-			err := svc.ApplyOrgTier(context.Background(), testOpsDB, org)
+			err := svc.ApplyOrgTier(context.Background(), testOpsDB, org, AcceptRestart)
 			if !tc.want(err) {
 				t.Fatalf("err = %v", err)
 			}
@@ -411,7 +411,7 @@ func TestApplyOrgTierIsRefusedWhenNoNodeHasRoomForThePlan(t *testing.T) {
 	seedCluster(t, mock, config.TierConfig{Instances: 1, StorageSize: "2Gi", Memory: "256Mi", CPU: "0.25"}, nil)
 	mock.Capacity = fullNodes()
 	before := opsCluster(t, mock)
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); !errors.Is(err, ErrPlanDoesNotFit) {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); !errors.Is(err, ErrPlanDoesNotFit) {
 		t.Fatalf("err = %v, want ErrPlanDoesNotFit", err)
 	}
 	if !equalUnstructured(before.Object, opsCluster(t, mock).Object) {
@@ -432,7 +432,7 @@ func TestApplyOrgTierCountsOnlyTheGrowthOnTheInstancesOwnNode(t *testing.T) {
 	capacity.Nodes[1].RequestedMemBytes -= 300 << 20
 	mock.Capacity = capacity
 	mock.Pods[testOpsDBNS] = []corev1.Pod{{Spec: corev1.PodSpec{NodeName: "n2"}}}
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	if got := clusterField(t, opsCluster(t, mock), "resources", "requests", "memory"); got != "512Mi" {
@@ -446,7 +446,7 @@ func TestApplyOrgTierToASmallerSizeNeedsNoRoom(t *testing.T) {
 	seedCluster(t, mock, config.TierConfig{Instances: 1, StorageSize: "2Gi", Memory: "1Gi", CPU: "1"}, nil)
 	mock.Capacity = fullNodes()
 	mock.Pods[testOpsDBNS] = []corev1.Pod{{Spec: corev1.PodSpec{NodeName: "n1"}}}
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 }
@@ -464,7 +464,7 @@ func TestApplyOrgTierPutsTheSizeBackWhenTheRecordFails(t *testing.T) {
 	svc, store, mock := setupClusterChangeTest(t)
 	setOrgTier(svc, "org1", domain.Standard)
 	svc.store = failingStatusStore{store}
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err == nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err == nil {
 		t.Fatal("a tier change that could not be recorded reported success")
 	}
 	cluster := opsCluster(t, mock)
@@ -528,7 +528,7 @@ func TestApplyOrgTierRefusesWhenTheOrgsPlanCannotBeRead(t *testing.T) {
 	svc, _, mock := setupClusterChangeTest(t)
 	svc.SetOrgStore(nil)
 	before := opsCluster(t, mock)
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); !errors.Is(err, ErrOrgTierUnresolved) {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); !errors.Is(err, ErrOrgTierUnresolved) {
 		t.Fatalf("err = %v, want ErrOrgTierUnresolved", err)
 	}
 	if !equalUnstructured(before.Object, opsCluster(t, mock).Object) {
@@ -539,12 +539,12 @@ func TestApplyOrgTierRefusesWhenTheOrgsPlanCannotBeRead(t *testing.T) {
 func TestApplyOrgTierRefusesWhenTheNodesCannotBeRead(t *testing.T) {
 	svc, _, mock := setupClusterChangeTest(t)
 	mock.GetPodsError = errors.New("apiserver unavailable")
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); !errors.Is(err, ErrNodePlacementUnknown) {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); !errors.Is(err, ErrNodePlacementUnknown) {
 		t.Fatalf("err = %v, want ErrNodePlacementUnknown", err)
 	}
 	mock.GetPodsError = nil
 	mock.CapacityError = errors.New("apiserver unavailable")
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); !errors.Is(err, ErrNodePlacementUnknown) {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); !errors.Is(err, ErrNodePlacementUnknown) {
 		t.Fatalf("err = %v, want ErrNodePlacementUnknown", err)
 	}
 }
@@ -600,7 +600,7 @@ func TestResizeStorageOnFreeIsRefusedAtItsFixedDisk(t *testing.T) {
 func TestApplyOrgTierKeepsAGrownDiskWithinThePlan(t *testing.T) {
 	svc, store, mock := setupClusterChangeTest(t)
 	setStandardProject(t, svc, store, mock, "80Gi")
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	if got := clusterField(t, opsCluster(t, mock), "storage", "size"); got != "80Gi" {
@@ -644,7 +644,7 @@ func TestApplyOrgTierIsRefusedWhenNoNodeHasAPodSlotForANewInstance(t *testing.T)
 		mock.Capacity.Nodes[i].Name = fmt.Sprintf("n%d", i+1)
 		mock.Capacity.Nodes[i].AllocatablePods, mock.Capacity.Nodes[i].Pods = 110, 110
 	}
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); !errors.Is(err, ErrPlanDoesNotFit) {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); !errors.Is(err, ErrPlanDoesNotFit) {
 		t.Fatalf("err = %v, want ErrPlanDoesNotFit", err)
 	}
 }
@@ -661,7 +661,7 @@ func TestPlanRefusalNamesEachNodeAndWhyItHasNoRoom(t *testing.T) {
 	capacity.Nodes[1].Tainted = true
 	capacity.Nodes[2].AllocatablePods, capacity.Nodes[2].Pods = 110, 110
 	mock.Capacity = capacity
-	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free)
+	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart)
 	if !errors.Is(err, ErrPlanDoesNotFit) {
 		t.Fatalf("err = %v, want ErrPlanDoesNotFit", err)
 	}

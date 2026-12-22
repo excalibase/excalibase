@@ -69,7 +69,9 @@ type CreateBucketRequest struct {
 
 // UpdateBucketAccessRequest replaces a bucket's app-user access rules.
 type UpdateBucketAccessRequest struct {
-	Access BucketAccess `json:"access"`
+	// Access is nil when the body names none, which is refused: an empty object
+	// is how a caller clears the rules.
+	Access *BucketAccess `json:"access"`
 }
 
 // UploadURLRequest carries the metadata we need to mint a signed PUT URL.
