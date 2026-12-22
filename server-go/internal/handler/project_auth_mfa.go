@@ -53,6 +53,7 @@ func (h *ProvisioningHandler) PutAuthMFA(w http.ResponseWriter, r *http.Request)
 		writeMFAError(w, projectID, err)
 		return
 	}
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	view, err := h.authSettingsView(r.Context(), projectID)
 	if err != nil {
 		httpError(w, safeError(err), http.StatusInternalServerError)
