@@ -58,6 +58,14 @@ function Summary({ settings }: { readonly settings: MaintenanceWindow }) {
   );
 }
 
+// Why Save is off, in plain words; null when the window can be saved.
+function windowProblem(time: string, length: number, minMinutes: number): string | null {
+  if (!/^\d{2}:\d{2}$/.test(time)) return 'Choose a start time.';
+  if (!Number.isInteger(length)) return 'Length must be a whole number of minutes.';
+  if (length > MAX_MINUTES) return `A window can be at most ${MAX_MINUTES} minutes.`;
+  return null;
+}
+
 function Editor({ projectId, settings }: { readonly projectId: string; readonly settings: MaintenanceWindow }) {
   const save = useSetMaintenanceWindow(projectId);
   const start = splitWindow(settings.window);
@@ -67,7 +75,7 @@ function Editor({ projectId, settings }: { readonly projectId: string; readonly 
   const [on, setOn] = useState(settings.autoMinorVersionUpgrade);
   const length = Number(minutes);
   const minMinutes = settings.minDurationMinutes ?? 1;
-  const valid = /^\d{2}:\d{2}$/.test(time) && Number.isInteger(length) && length >= minMinutes && length <= MAX_MINUTES;
+  const problem = windowProblem(time, length, minMinutes);
 
   return (
     <form
@@ -97,11 +105,13 @@ function Editor({ projectId, settings }: { readonly projectId: string; readonly 
       </label>
       <button
         type="submit"
-        disabled={!valid || save.isPending}
+        disabled={problem !== null || save.isPending}
+        aria-describedby={problem ? 'maintenance-problem' : undefined}
         className="px-3 py-1.5 bg-accent-primary hover:opacity-90 text-white text-xs font-medium rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
       >
         Save
       </button>
+      {problem && <p id="maintenance-problem" data-testid="maintenance-problem" className="w-full text-color-error">{problem}</p>}
       {save.isError && <p className="w-full text-color-error">{serverErrorMessage(save.error, 'The window was not saved')}</p>}
     </form>
   );
