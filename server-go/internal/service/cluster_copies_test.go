@@ -148,7 +148,7 @@ func TestSetCopies_ARefusedPatchLeavesTheRecordAlone(t *testing.T) {
 // D7: with the feature on a plan change keeps the database's copies.
 func TestApplyOrgTier_KeepsTheDatabasesCopies(t *testing.T) {
 	svc, store, mock := setupCopiesTest(t)
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	if got := opsInstances(t, mock); got != 1 {
@@ -165,7 +165,7 @@ func TestApplyOrgTier_RefusesAPlanBelowTheDatabasesCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	setOrgTier(svc, "org1", domain.Free)
-	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free)
+	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart)
 	if !errors.Is(err, ErrCopiesAbovePlan) {
 		t.Fatalf("err = %v, want ErrCopiesAbovePlan", err)
 	}

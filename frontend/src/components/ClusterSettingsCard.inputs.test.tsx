@@ -10,7 +10,8 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn
 
 const settings = {
   projectId: 'p-1', tier: 'FREE', orgTier: 'FREE', storageSize: '2Gi', storageStart: '5Gi', storageLimit: '5Gi',
-  storageUsedBytes: 1, canChange: true, instances: 1, maxCopies: 0, growRestartsPrimary: false, readLoginOffered: false, serverless: false,
+  storageUsedBytes: 1, canChange: true, instances: 1, maxCopies: 0, growRestartsPrimary: false,
+  planChangeRestarts: false, readLoginOffered: false, serverless: false,
   serverlessOffered: false, cpu: '0.5', memory: '512Mi', parameters: {}, tunableParameters: ['jit', 'work_mem'],
 };
 

@@ -147,7 +147,7 @@ func TestApplyOrgTierRelabelsTheProjectsLogs(t *testing.T) {
 	withLogRetention(svc, plans)
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = threeNodes()
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	if plans.plans[testOpsDBNS] != "standard" {
@@ -162,7 +162,7 @@ func TestApplyOrgTierStandsWhenTheLabelCannotBeWritten(t *testing.T) {
 	withLogRetention(svc, &fakeNamespacePlans{plans: map[string]string{}, fail: errors.New("forbidden")})
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = threeNodes()
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	if inst, _ := store.FindByProjectID(testOpsDB); inst.Tier != domain.Standard {

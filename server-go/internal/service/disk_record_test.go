@@ -61,7 +61,7 @@ func TestResizeStorageKeepsTheRecordWhenTheClusterRefuses(t *testing.T) {
 
 func TestApplyOrgTierRecordsTheDisk(t *testing.T) {
 	svc, store, _ := setupClusterChangeTest(t)
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	if got := recordedDisk(t, store); got != "5Gi" {

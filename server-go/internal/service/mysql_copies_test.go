@@ -137,7 +137,7 @@ func TestSetCopies_MySQLFailedPatchGivesTheBudgetBack(t *testing.T) {
 // A plan change keeps a MySQL database's copies like a Postgres one's.
 func TestApplyOrgTier_MySQLKeepsItsCopies(t *testing.T) {
 	svc, store, mock, inst := setupMySQLCopiesTest(t)
-	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
 	if got := runningMySQLCopies(t, mock, inst); got != 1 {

@@ -70,7 +70,13 @@ func startCopiesReconciler(cfg config.AppConfig, sqlStore storage.PlatformStore,
 	}
 	reconciler := service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: store, Kube: k8sClient, CopiesOn: provSvc.PerDatabaseCopies, Claimer: provSvc, LateSessions: provSvc})
 	log.Printf("Copies reconcile started (every %s)", copiesReconcileInterval)
-	return reconciler.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, copiesReconcileLockID)), copiesReconcileInterval)
+	stopCopies := reconciler.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, copiesReconcileLockID)), copiesReconcileInterval)
+	// Planned plan changes resize the same clusters, on the same installs (EXC-1086).
+	stopPlanChanges := startPlanChanges(sqlStore, provSvc)
+	return func() {
+		stopCopies()
+		stopPlanChanges()
+	}
 }
 
 const (

@@ -21,6 +21,10 @@ export interface ClusterSettings {
   maxCopies: number;
   // True for a one-copy database made before the one-per-machine rule was set at its first copy: growing it restarts the primary once (EXC-1025).
   growRestartsPrimary: boolean;
+  // True when moving onto the organization's plan now takes the database away while it restarts (EXC-1086).
+  planChangeRestarts: boolean;
+  // The move planned for later; missed when it could not be made at its time.
+  scheduledPlanChange?: { tier: string; at: string; missed: boolean };
   // Whether an Admin may add the read-only login: it is switched on and the project has none (EXC-955).
   readLoginOffered: boolean;
   // Whether the database sleeps when idle, and whether this platform and database allow the choice (EXC-996).
@@ -61,11 +65,19 @@ export const useResizeStorage = (projectId: string) =>
       (await api.post<ClusterSettings>(`/provision/${projectId}/storage`, { size })).data,
   );
 
+// A plan change: now, now with a yes to the restart, at a later time, or dropping the planned one.
+export interface TierChange {
+  tier: string;
+  acceptRestart?: boolean;
+  at?: string;
+  cancelScheduled?: boolean;
+}
+
 export const useChangeTier = (projectId: string) =>
-  useClusterChange<string>(
+  useClusterChange<TierChange>(
     projectId,
-    async (tier) =>
-      (await api.post<ClusterSettings>(`/provision/${projectId}/tier`, { tier })).data,
+    async (change) =>
+      (await api.post<ClusterSettings>(`/provision/${projectId}/tier`, change)).data,
   );
 
 export const useSetCopies = (projectId: string) =>
