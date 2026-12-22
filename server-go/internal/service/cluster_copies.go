@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -171,21 +172,39 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 	if err != nil {
 		return err
 	}
-	if err := s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(cluster, copies)); err != nil {
+	if err := s.writeCopies(ctx, inst, cluster, copies); err != nil {
 		putBack()
 		return fmt.Errorf("change the database to %d copies: %w", copies, err)
 	}
 	revertCluster := func() error {
-		revert, err := s.projectCluster(ctx, inst)
-		if err != nil {
-			return err
-		}
-		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, current))
+		return s.writeCopies(ctx, inst, nil, current)
 	}
 	if err := s.recordCopies(ctx, inst, copies, putBack, revertCluster); err != nil {
 		return err
 	}
 	return s.followCopies(ctx, inst, copies)
+}
+
+// writeCopies sets the cluster's instance count. The operator and the platform's
+// own loops also write the cluster, so a write that answers a conflict reads the
+// cluster again and applies the count to that version (EXC-1153). first is the
+// version already read, or nil to read it.
+func (s *ProvisioningService) writeCopies(ctx context.Context, inst *domain.DatabaseInstance, first *unstructured.Unstructured, copies int) error {
+	cluster := first
+	var err error
+	for attempt := 0; attempt < clusterUpdateAttempts; attempt++ {
+		if cluster == nil {
+			if cluster, err = s.projectCluster(ctx, inst); err != nil {
+				return err
+			}
+		}
+		err = s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(cluster, copies))
+		if !apierrors.IsConflict(err) {
+			return err
+		}
+		cluster = nil
+	}
+	return err
 }
 
 // CopiesFollower is a read address that follows a database's copies (EXC-954).
