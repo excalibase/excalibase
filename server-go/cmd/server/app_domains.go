@@ -52,7 +52,7 @@ func buildAppDomainService(cfg config.AppConfig, db *sql.DB, runtime service.App
 	route := appRenderOptions(cfg).Route
 	domains := service.NewAppDomainService(apphost.NewPostgresAppStore(db), apphost.NewPostgresDomainStore(db), runtime, instances,
 		dnscname.Resolver{Server: server, Timeout: appDomainLookupTimeout}, deploys, route.Public(),
-		k8s.AppDomainOptions{Issuer: cfg.AppDomainIssuer, Route: route})
+		k8s.AppDomainOptions{Issuer: cfg.AppDomainIssuer, Route: route}, cfg.PlatformHosts())
 	deploys.SetDomainSync(domains.SyncApp)
 	return domains
 }

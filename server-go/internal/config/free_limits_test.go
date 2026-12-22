@@ -18,6 +18,8 @@ func clearFreeLimitsEnv(t *testing.T) {
 		t.Setenv("FREELIMITS_"+plan+"_OVER_CAP_EGRESS_BPS", "")
 	}
 	t.Setenv("FREELIMITS_CAP_CHECK_SECONDS", "")
+	t.Setenv("FREELIMITS_FREE_MAX_DOMAINS_PER_APP", "")
+	t.Setenv("FREELIMITS_STANDARD_MAX_DOMAINS_PER_APP", "")
 	t.Setenv("FREELIMITS_CAP_MAIL_MAX_ATTEMPTS", "")
 	t.Setenv("FREELIMITS_CAP_MAIL_BACKOFF_SECONDS", "")
 }
@@ -36,13 +38,48 @@ func TestFreeLimitsDefaults(t *testing.T) {
 	}
 }
 
+// EXC-1098: Free apps get two custom domains (owner, 21 Dec); a paid plan keeps the fixed per-app cap.
+func TestFreeAppsGetTwoCustomDomains(t *testing.T) {
+	clearFreeLimitsEnv(t)
+	got := Load().FreeLimits
+	if got.For("FREE").MaxDomainsPerApp != 2 || got.For("STANDARD").MaxDomainsPerApp != 0 || got.For("ENTERPRISE").MaxDomainsPerApp != 0 {
+		t.Errorf("free %+v standard %+v", got.Free, got.Standard)
+	}
+	t.Setenv("FREELIMITS_FREE_MAX_DOMAINS_PER_APP", "3")
+	if Load().FreeLimits.Free.MaxDomainsPerApp != 3 {
+		t.Error("the setting does not change Free's number")
+	}
+	t.Setenv("FREELIMITS_FREE_MAX_DOMAINS_PER_APP", "many")
+	if Load().Validate() == nil {
+		t.Error("a mistyped number must stop the boot")
+	}
+}
+
+func TestPlatformHostsListsEveryOwnHost(t *testing.T) {
+	cfg := AppConfig{AppDomain: "Apps.Platform.test", DBEndpointDomain: "db.platform.test", AdminHost: "admin.platform.test",
+		PublicBaseURL: "https://api.platform.test/v1", StudioURL: "https://studio.platform.test", Sites: SitesConfig{BaseDomain: "sites.platform.test"}}
+	want := []string{"apps.platform.test", "db.platform.test", "admin.platform.test", "sites.platform.test", "api.platform.test", "studio.platform.test"}
+	got := cfg.PlatformHosts()
+	if len(got) != len(want) {
+		t.Fatalf("PlatformHosts = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("PlatformHosts[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if hosts := (AppConfig{}).PlatformHosts(); len(hosts) != 0 {
+		t.Errorf("an empty config lists %v", hosts)
+	}
+}
+
 func TestFreeLimitsComeFromTheEnvironment(t *testing.T) {
 	clearFreeLimitsEnv(t)
 	t.Setenv("FREELIMITS_FREE_EGRESS_BPS", "2500000")
 	t.Setenv("FREELIMITS_FREE_DENY_WEBSOCKET", "true")
 	t.Setenv("FREELIMITS_STANDARD_EGRESS_BPS", "50000000")
 	got := Load().FreeLimits
-	if got.Free != (PlanLimits{EgressBitsPerSecond: 2_500_000, DenyWebSocket: true}) {
+	if got.Free != (PlanLimits{EgressBitsPerSecond: 2_500_000, DenyWebSocket: true, MaxDomainsPerApp: 2}) {
 		t.Errorf("free %+v", got.Free)
 	}
 	if got.Standard.EgressBitsPerSecond != 50_000_000 {

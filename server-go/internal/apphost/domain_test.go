@@ -60,3 +60,26 @@ func TestDomainRoutable(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1098: an app may not take one of the platform's own addresses as a custom domain.
+func TestCheckPlatformHostRefusesOwnAddresses(t *testing.T) {
+	reserved := []string{"api.platform.test", "studio.platform.test", "admin.platform.test", "sites.platform.test", " ", "DB.Platform.Test"}
+	for _, host := range []string{
+		"api.platform.test", "x.api.platform.test", "studio.platform.test", "admin.platform.test", "a.b.admin.platform.test",
+		"sites.platform.test", "shop.sites.platform.test", "db.platform.test", "p1.db.platform.test",
+		"x.excalibase.io", "www.excalibase.com", "a.b.excalibase.co.uk",
+	} {
+		err := apphost.CheckPlatformHost(host, reserved)
+		if !errors.Is(err, apphost.ErrInvalidDomain) || !strings.Contains(err.Error(), "platform address") {
+			t.Errorf("CheckPlatformHost(%q) = %v, want a platform-address refusal", host, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "platform.test") {
+			t.Errorf("CheckPlatformHost(%q) names a platform host: %v", host, err)
+		}
+	}
+	for _, host := range []string{"www.example.com", "notexcalibase.io", "shop.excalibase-fan.com", "api.platform.test.example.com", "xapi.platform.test", "platform.test"} {
+		if err := apphost.CheckPlatformHost(host, reserved); err != nil {
+			t.Errorf("CheckPlatformHost(%q) = %v, want accepted", host, err)
+		}
+	}
+}

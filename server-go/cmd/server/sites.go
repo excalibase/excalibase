@@ -6,7 +6,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -163,7 +162,7 @@ func customDomainOptions(cfg config.AppConfig) *sites.CustomDomainOptions {
 	}
 	log.Printf("INFO: site custom domains enabled; customers point a CNAME at %s", cfg.Sites.CustomDomainTarget())
 	return &sites.CustomDomainOptions{Zone: zone, Target: cfg.Sites.CustomDomainTarget(),
-		ReservedDomains: platformDomains(cfg), MaxOnZone: cfg.Sites.MaxZoneHostnames,
+		ReservedDomains: cfg.PlatformHosts(), MaxOnZone: cfg.Sites.MaxZoneHostnames,
 		Resolver: net.DefaultResolver}
 }
 
@@ -196,17 +195,6 @@ func (g projectGate) ProjectServing(_ context.Context, projectID string) (bool, 
 		return true, nil
 	}
 	return instance.Status != string(domain.StatusPendingDeletion) && !domain.IsDeletionStatus(instance.Status), nil
-}
-
-// platformDomains are the install's own domains, which no customer may add as a custom domain.
-func platformDomains(cfg config.AppConfig) []string {
-	domains := []string{cfg.AppDomain, cfg.DBEndpointDomain}
-	for _, raw := range []string{cfg.PublicBaseURL, cfg.StudioURL} {
-		if parsed, err := url.Parse(strings.TrimSpace(raw)); err == nil && parsed.Hostname() != "" {
-			domains = append(domains, parsed.Hostname())
-		}
-	}
-	return domains
 }
 
 // serverSitesSweepInterval is how often server sites are routed or unrouted again.
