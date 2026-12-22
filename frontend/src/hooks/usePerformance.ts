@@ -22,7 +22,7 @@ export interface WaitEvent {
 // `available` is false, with a reason, when pg_stat_statements is off.
 export interface PerformanceSummary {
   activeConnections: number | null;
-  totalConnections: number | null;
+  maxConnections: number | null;
   cacheHitRatio: number | null;
   databaseSize?: string;
   slowQueryCount: number | null;

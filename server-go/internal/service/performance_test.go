@@ -187,3 +187,56 @@ func TestGetSummaryMissingExtensionIsUnavailableWithItsReason(t *testing.T) {
 		t.Fatalf("summary %+v, err %v", summary, err)
 	}
 }
+
+// The connections card is one reading: the client sessions the Metrics tab counts,
+// against the database's own max_connections (EXC-1081).
+func TestPerformanceSummary_ReportsTheConnectionLimit(t *testing.T) {
+	svc, mock := setupPerfTest(t)
+	mock.ExecOutput[testPerfDBPod] = "1|60"
+	summary, err := svc.GetSummary(context.Background(), testPerfDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ActiveConnections == nil || *summary.ActiveConnections != 1 {
+		t.Errorf("connections = %v, want 1", summary.ActiveConnections)
+	}
+	if summary.MaxConnections == nil || *summary.MaxConnections != 60 {
+		t.Errorf("limit = %v, want the database's 60", summary.MaxConnections)
+	}
+}
+
+func TestPerformanceSummary_ConnectionsAreOneStatementOfClientSessions(t *testing.T) {
+	svc, mock := setupPerfTest(t)
+	mock.ExecOutput[testPerfDBPod] = "1|60"
+	if _, err := svc.GetSummary(context.Background(), testPerfDB); err != nil {
+		t.Fatal(err)
+	}
+	var reads int
+	for _, cmd := range mock.ExecCommands {
+		if !strings.Contains(cmd, "max_connections") {
+			continue
+		}
+		reads++
+		if !strings.Contains(cmd, "client backend") {
+			t.Errorf("background workers and the platform's helpers are not connections: %s", cmd)
+		}
+	}
+	if reads != 1 {
+		t.Errorf("the count and the limit come from %d statements, want one", reads)
+	}
+}
+
+// A reading that cannot be parsed shows nothing rather than half a figure.
+func TestPerformanceSummary_AnUnreadableConnectionReadingIsNeitherNumber(t *testing.T) {
+	for _, answer := range []string{"1", "1|", "1|0", "1|-5", "x|60", "1|x"} {
+		svc, mock := setupPerfTest(t)
+		mock.ExecOutput[testPerfDBPod] = answer
+		summary, err := svc.GetSummary(context.Background(), testPerfDB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.ActiveConnections != nil || summary.MaxConnections != nil {
+			t.Errorf("%q: got %v of %v from an unreadable answer", answer, summary.ActiveConnections, summary.MaxConnections)
+		}
+	}
+}
