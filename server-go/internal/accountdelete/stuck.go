@@ -6,6 +6,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 // The time rules of a deletion that cannot finish (EXC-1127). The platform's own law reading (Vietnam Decree 356
@@ -219,7 +221,7 @@ func (s *Service) tellHolder(ctx context.Context, stuck *Stuck) {
 		log.Printf("account deletion sweep: claim the stuck notice of %s: %v", stuck.UserID, err)
 		return
 	}
-	if !claimed || address == "" {
+	if !claimed || address == "" || emailhash.IsHashed(address) {
 		return
 	}
 	notice := holderNotice(stuck.Blockers)
