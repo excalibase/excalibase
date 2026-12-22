@@ -162,22 +162,25 @@ func (l *LinkSigner) PublicLink(projectID, bucketName, key string) string {
 	return l.origin + LinkPublicPath + url.PathEscape(projectID) + "/" + url.PathEscape(bucketName) + "/" + escapeKeyPath(key)
 }
 
+// Origin is the platform address every link names.
+func (l *LinkSigner) Origin() string { return l.origin }
+
 // SealID turns a store-side upload id into one a client can hold without
-// learning the store key: AES-GCM under a key of ours, bound to the project, so
-// another project's session cannot open it and a damaged one does not open at
+// learning the store key: AES-GCM under a key of ours, bound to the aad it is sealed for (the
+// project, and for an app caller its bucket and user too), so another one cannot open it and a damaged one does not open at
 // all.
-func (l *LinkSigner) SealID(projectID, id string) string {
+func (l *LinkSigner) SealID(aad, id string) string {
 	block, _ := aes.NewCipher(l.sealKey)
 	gcm, _ := cipher.NewGCM(block)
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		panic("crypto/rand failed: " + err.Error())
 	}
-	return base64.RawURLEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(id), []byte(projectID)))
+	return base64.RawURLEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(id), []byte(aad)))
 }
 
 // OpenID reverses SealID.
-func (l *LinkSigner) OpenID(projectID, sealed string) (string, error) {
+func (l *LinkSigner) OpenID(aad, sealed string) (string, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(sealed)
 	if err != nil {
 		return "", ErrLinkInvalid
@@ -187,7 +190,7 @@ func (l *LinkSigner) OpenID(projectID, sealed string) (string, error) {
 	if len(raw) < gcm.NonceSize() {
 		return "", ErrLinkInvalid
 	}
-	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(projectID))
+	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(aad))
 	if err != nil {
 		return "", ErrLinkInvalid
 	}

@@ -58,9 +58,26 @@ The bytes go between the browser and the platform's own address on short-lived
 links (`/upload-url` and `/download-url` return them): the platform reads and
 writes the object store for you, and no link names it. An upload link takes one
 body of up to 64 MiB; a bigger file goes up in parts through the resumable
-route. Use the function
+route (below). Use the function
 flow below when the upload rule needs code (checking a row, a quota of your
 own, attaching the file to a record in the same call).
+
+### Resumable upload (files over 64 MiB)
+
+`POST /storage/v1/{project}/buckets/{bucket}/tus` starts an upload in parts
+(the [tus](https://tus.io) protocol, version 1.0.0). It takes the same sign-in
+as `/upload-url` (the project's API key or a signed-in user's token, as a
+`Bearer` header) and the bucket's rule for your role: the key you name in the
+`key` metadata must be one the rule lets you write, checked when the upload
+starts and again when its last part arrives. Send `Upload-Length` and
+`Upload-Metadata` (`key`, `filetype`), then `PATCH` the `Location` it returns,
+in parts of 8 MiB with `Content-Type: application/offset+octet-stream` and
+`Upload-Offset`; `HEAD` the `Location` to learn the offset after a failure and
+carry on from there. The bucket's size and type limits and the project's quota
+apply at the start and at the end. The `Location` is on this address and
+names no object store; only the user who started an upload can continue it.
+A busy server answers `503` with `Retry-After`: wait and send the part again.
+
 
 ## Surface
 

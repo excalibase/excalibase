@@ -225,6 +225,11 @@ var runtimeRows = []Row{
 	{Methods: options, Pattern: "/storage/v1/object/upload/{projectId}/{bucket}/{uploadId}", Auth: AuthPublic, Param: ParamProject, Owner: OwnerSignedLink, Discloses: NoSecret, Note: "CORS preflight of a link; answers no data"},
 	{Methods: anyVerb, Pattern: "/functions/v1/{projectId}/http/*", Trust: trustExempt, TrustWhy: whyInvokeDeployedFunction, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerFunctionAudience, Discloses: NoSecret},
 	{Methods: anyVerb, Pattern: "/functions/v1/{projectId}/{fnId}", Trust: trustExempt, TrustWhy: whyInvokeDeployedFunction, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerFunctionAudience, Discloses: NoSecret},
+	// Resumable upload for apps and the SDK (EXC-1076): the same sign-in and bucket rule as upload-url.
+	{Methods: tusReads, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus", Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess, Discloses: NoSecret},
+	{Methods: tusWrites, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},
+	{Methods: tusReads, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus/*", Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess, Discloses: NoSecret},
+	{Methods: tusWrites, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus/*", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},
 	// App users reach a bucket through its access rule (EXC-560).
 	{Methods: post, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/upload-url", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},
 	{Methods: post, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/confirm-upload", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},

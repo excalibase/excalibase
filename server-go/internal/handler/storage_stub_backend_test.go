@@ -217,6 +217,14 @@ func (b *storageBackendStub) handler() http.HandlerFunc {
 			b.writeListing(w, r.URL.Query().Get("prefix"))
 			return
 		}
+		if _, starting := r.URL.Query()["uploads"]; starting && r.Method == http.MethodPost {
+			// The stub keeps no multipart state: a resumable upload that reaches the store fails,
+			// the way a store fault does, with an error that names the store's own address.
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`<Error><Code>InternalError</Code><Message>https://acct123.r2.cloudflarestorage.com/` + testPlatformBucket + `/projects/p/buckets/bkt_x</Message></Error>`))
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			b.serveGet(w, r)

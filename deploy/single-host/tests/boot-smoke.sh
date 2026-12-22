@@ -391,7 +391,8 @@ case "$bq" in *" 200"|*" 201") ok "bucket created" ;; *) ko "bucket: $bq" ;; esa
 printf 'kept on a single host' > "$W/hello.txt"
 U=$(c -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' https://studio.localhost:$PORT/api/projects/$PID/storage/buckets/smoke-files/upload-url -d '{"key":"hello.txt","mimeType":"text/plain","size":21}')
 URL=$(echo "$U" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("url",""))' 2>/dev/null)
-case "$URL" in https://files.localhost:$PORT/*) ok "upload link signed for files.<domain>" ;; *) ko "upload link: ${U:0:300}" ;; esac
+case "$URL" in https://api.localhost:$PORT/storage/v1/object/upload/*) ok "upload link is on the API address (EXC-1076)" ;; *) ko "upload link: ${U:0:300}" ;; esac
+case "$U" in *files.localhost*|*bkt_*|*excalibase-storage*|*X-Amz*) ko "upload answer names the store: ${U:0:300}" ;; *) ok "upload answer names no store" ;; esac
 pre=$(c -i -X OPTIONS "$URL" -H "Origin: https://studio.localhost:$PORT" -H 'Access-Control-Request-Method: PUT' -H 'Access-Control-Request-Headers: content-type' | tr -d '\r' | grep -i '^access-control-allow-origin')
 [ -n "$pre" ] && ok "browser preflight allowed ($pre)" || ko "no CORS on the file bucket"
 put=$(c -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: text/plain' --data-binary @"$W/hello.txt" "$URL")

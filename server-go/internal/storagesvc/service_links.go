@@ -36,6 +36,18 @@ var (
 // SetLinkSigner installs the signer every customer link comes from.
 func (s *Service) SetLinkSigner(l *LinkSigner) { s.links = l }
 
+// TryAcquireUploadSlot takes one of the process's upload slots, which the
+// single PUT and every part of a resumable upload share, or says the process is
+// full. The returned function gives the slot back.
+func (s *Service) TryAcquireUploadSlot() (func(), error) {
+	select {
+	case s.uploadSlots <- struct{}{}:
+		return func() { <-s.uploadSlots }, nil
+	default:
+		return nil, ErrUploadBusy
+	}
+}
+
 // Links is the signer, for the layers that must seal ids with the same key.
 func (s *Service) Links() *LinkSigner { return s.links }
 
@@ -181,12 +193,11 @@ func (s *Service) ReceiveUpload(ctx context.Context, projectID, bucketName strin
 	if err != nil {
 		return err
 	}
-	select {
-	case s.uploadSlots <- struct{}{}:
-		defer func() { <-s.uploadSlots }()
-	default:
-		return ErrUploadBusy
+	release, err := s.TryAcquireUploadSlot()
+	if err != nil {
+		return err
 	}
+	defer release()
 	counted := &countingReader{r: io.LimitReader(up.Body, up.Size+1)}
 	key := stagingObjectKey(up.UploadID)
 	if err := streamer.PutStream(ctx, projectID, bucket.ID, key, up.MimeType, counted); err != nil {

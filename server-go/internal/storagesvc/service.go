@@ -324,7 +324,7 @@ func (s *Service) SignUploadURL(ctx context.Context, projectID, bucketName, tier
 		return nil, err
 	}
 	if req.Size > MaxOwnHostPutBytes {
-		return nil, invalidf("a file over %d MiB uploads in parts: use the resumable upload route", MaxOwnHostPutBytes>>20)
+		return nil, invalidf("a file over %d MiB uploads in parts: use the resumable upload route /storage/v1/%s/buckets/%s/tus", MaxOwnHostPutBytes>>20, projectID, bucketName)
 	}
 
 	mediaType, err := normaliseMIME(req.MimeType)

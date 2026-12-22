@@ -47,7 +47,14 @@ func linkIntegrationRig(t *testing.T, ctx context.Context) (chi.Router, *storage
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/storage", func(r chi.Router) { h.Routes(r) })
 	r.Group(func(r chi.Router) { h.PublicRoutes(r) })
+	// The app route: a project's apps and SDK, with their own sign-in and the bucket's rule.
+	apps := NewEndUserStorageHandler(h, endUserVerifierForTest(), &fakeCorsStore{origins: map[string][]string{appProject: {appOrigin}}})
+	r.Route("/storage/v1/{projectId}", apps.Routes)
 	if _, err := svc.CreateBucket(ctx, "proj1", storagesvc.CreateBucketRequest{Name: "media"}); err != nil {
+		t.Fatal(err)
+	}
+	access := storagesvc.BucketAccess{"authenticated": {Read: storagesvc.ScopeAll, Write: storagesvc.ScopeAll}}
+	if _, err := svc.CreateBucket(ctx, appProject, storagesvc.CreateBucketRequest{Name: "files", Access: access}); err != nil {
 		t.Fatal(err)
 	}
 	return r, svc, endpoint
@@ -124,14 +131,14 @@ func TestIntegration_UploadLinkStreamsTheLargestSingleBodyAndReadsBackWithRange(
 	if _, err := svc.ConfirmUpload(ctx, "proj1", "media", "FREE", "u", storagesvc.ConfirmUploadRequest{Key: "big/one.bin", UploadID: out.UploadID}); err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
-	readBack(t, r, svc, "big/one.bin", payload)
+	readBack(t, r, svc, "proj1", "media", "big/one.bin", payload)
 }
 
 // readBack checks a full read and a mid-object range against the bytes sent.
-func readBack(t *testing.T, r chi.Router, svc *storagesvc.Service, key string, payload []byte) {
+func readBack(t *testing.T, r chi.Router, svc *storagesvc.Service, project, bucket, key string, payload []byte) {
 	t.Helper()
 	ctx := context.Background()
-	dl, err := svc.SignDownloadURL(ctx, "proj1", "media", key)
+	dl, err := svc.SignDownloadURL(ctx, project, bucket, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,5 +225,123 @@ func TestIntegration_TwoHundredMegabyteUploadInPartsThenRangedDownload(t *testin
 	if err != nil || len(obj.Objects) != 1 || obj.Objects[0].Size != int64(len(payload)) {
 		t.Fatalf("recorded object: %v %+v", err, obj)
 	}
-	readBack(t, r, svc, "videos/clip.bin", payload)
+	readBack(t, r, svc, "proj1", "media", "videos/clip.bin", payload)
+}
+
+// A customer app uploads 200 MiB through its own resumable route in 8 MiB parts,
+// signed in as an app user, and the object is recorded under that user, reads
+// back whole and by range, and no address the client saw names the store.
+func TestIntegration_AppTwoHundredMegabyteResumableUpload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	r, svc, _ := linkIntegrationRig(t, ctx)
+
+	payload := randomBytes(200*1024*1024, 3)
+	do := func(method, path string, headers map[string]string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+aliceToken)
+		req.Header.Set("Tus-Resumable", "1.0.0")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	md := "key " + b64("videos/app.bin") + ",filetype " + b64("application/octet-stream")
+	created := do("POST", appBucketPath+"/tus", map[string]string{"Upload-Length": strconv.Itoa(len(payload)), "Upload-Metadata": md}, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", created.Code, created.Body.String())
+	}
+	location := created.Header().Get("Location")
+	if !strings.HasPrefix(location, testLinkOrigin+appBucketPath+"/tus/") {
+		t.Fatalf("Location is not on our own origin and route: %s", location)
+	}
+	sealed := strings.TrimPrefix(location, testLinkOrigin+appBucketPath+"/tus/")
+	for _, bad := range []string{"bkt_", "projects/", ".staging", "excalibase-int-links", "+"} {
+		if strings.Contains(sealed, bad) {
+			t.Fatalf("the upload's address shows %q: %s", bad, location)
+		}
+	}
+	path := strings.TrimPrefix(location, testLinkOrigin)
+
+	// Another user cannot append to it.
+	if w := do("HEAD", path, nil, nil); w.Code != http.StatusOK {
+		t.Fatalf("the creator's HEAD: %d", w.Code)
+	}
+	req := httptest.NewRequest("HEAD", path, nil)
+	req.Header.Set("Authorization", "Bearer "+bobToken)
+	req.Header.Set("Tus-Resumable", "1.0.0")
+	if w := httptest.NewRecorder(); func() bool { r.ServeHTTP(w, req); return w.Code != http.StatusNotFound }() {
+		t.Fatal("another user opened the upload")
+	}
+
+	const chunk = 8 * 1024 * 1024
+	started := time.Now()
+	for offset := 0; offset < len(payload); offset += chunk {
+		end := min(offset+chunk, len(payload))
+		w := do("PATCH", path, map[string]string{"Upload-Offset": strconv.Itoa(offset), "Content-Type": "application/offset+octet-stream"}, payload[offset:end])
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("PATCH @%d: %d %s", offset, w.Code, w.Body.String())
+		}
+	}
+	t.Logf("200 MiB through the app route in %s", time.Since(started).Round(time.Second))
+
+	listed, err := svc.ListObjects(ctx, appProject, "files", storagesvc.ListObjectsRequest{Prefix: "videos/app.bin", Limit: 1})
+	if err != nil || len(listed.Objects) != 1 || listed.Objects[0].Size != int64(len(payload)) || listed.Objects[0].OwnerID != endUserOwnerPrefix+"7" {
+		t.Fatalf("recorded object: %v %+v", err, listed)
+	}
+	readBack(t, r, svc, appProject, "files", "videos/app.bin", payload)
+}
+
+// A part larger than the edge's own limit is refused, and a bucket rule
+// withdrawn between the create and the last part stops the upload from landing:
+// the rule is read at the finish too, not only at the create.
+func TestIntegration_AppResumableUploadGuards(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	r, svc, _ := linkIntegrationRig(t, ctx)
+	do := func(method, path string, headers map[string]string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+aliceToken)
+		req.Header.Set("Tus-Resumable", "1.0.0")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	create := func(name string, size int) string {
+		md := "key " + b64(name) + ",filetype " + b64("text/plain")
+		w := do("POST", appBucketPath+"/tus", map[string]string{"Upload-Length": strconv.Itoa(size), "Upload-Metadata": md}, nil)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", name, w.Code, w.Body.String())
+		}
+		return strings.TrimPrefix(w.Header().Get("Location"), testLinkOrigin)
+	}
+	patch := func(path string, offset int, body []byte) *httptest.ResponseRecorder {
+		return do("PATCH", path, map[string]string{"Upload-Offset": strconv.Itoa(offset), "Content-Type": "application/offset+octet-stream"}, body)
+	}
+
+	big := create("too-big-part.bin", 12<<20)
+	if w := patch(big, 0, randomBytes(11<<20, 5)); w.Code < 400 {
+		t.Fatalf("an 11 MiB part was taken: %d", w.Code)
+	}
+
+	path := create("revoked.txt", 10)
+	if w := patch(path, 0, []byte("12345")); w.Code != http.StatusNoContent {
+		t.Fatalf("first part: %d %s", w.Code, w.Body.String())
+	}
+	readOnly := storagesvc.BucketAccess{"authenticated": {Read: storagesvc.ScopeAll}}
+	if _, err := svc.UpdateBucketAccess(ctx, appProject, "files", readOnly); err != nil {
+		t.Fatal(err)
+	}
+	if w := patch(path, 5, []byte("67890")); w.Code != http.StatusForbidden {
+		t.Fatalf("the last part after the rule was withdrawn: %d %s", w.Code, w.Body.String())
+	}
+	listed, err := svc.ListObjects(ctx, appProject, "files", storagesvc.ListObjectsRequest{Prefix: "revoked.txt", Limit: 1})
+	if err != nil || len(listed.Objects) != 0 {
+		t.Fatalf("an upload the rule no longer allowed was recorded: %v %+v", err, listed)
+	}
 }
