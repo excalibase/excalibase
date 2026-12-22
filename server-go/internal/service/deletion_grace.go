@@ -651,6 +651,7 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 			report.Failed = append(report.Failed, inst.ProjectID)
 		}
 	}
+	s.sweepDueContainers(ctx, now, &report)
 	return report
 }
 

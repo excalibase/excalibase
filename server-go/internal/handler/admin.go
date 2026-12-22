@@ -223,7 +223,7 @@ func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) 
 
 	inst, err := h.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		h.forceDropContainer(w, r, projectID)
 		return
 	}
 	opts, reason, err := decodeAdminDrop(r)
@@ -258,7 +258,7 @@ func (h *AdminHandler) ForceDropProject(w http.ResponseWriter, r *http.Request) 
 		deprovision = h.provSvc.DeprovisionInBackground
 	}
 	if err := deprovision(r.Context(), projectID, opts); err != nil {
-		log.Printf("action=force_drop_project project=%s status=failed err=%v", projectID, err)
+		log.Printf(forceDropFailedLog, projectID, err)
 		writeDeprovisionError(w, err)
 		return
 	}
