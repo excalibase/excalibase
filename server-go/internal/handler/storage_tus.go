@@ -2,9 +2,12 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -31,6 +34,9 @@ import (
 // tusUploadIDKey carries the staged upload's id from the create callback to
 // the completion callback through the upload's own metadata.
 const tusUploadIDKey = "excalibaseUploadId"
+
+// tusUploadErrCode is the code of every refusal of an upload that is not about its metadata.
+const tusUploadErrCode = "ERR_TUS_UPLOAD"
 
 type tusCtxKey string
 
@@ -69,14 +75,36 @@ func (h *StorageHandler) EnableResumableUploads(composer *tusd.StoreComposer) er
 func (h *StorageHandler) serveTus(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	uploadID := chi.URLParam(r, "*") // "" for POST to the collection root
+	links := h.svc.Links()
+	if links == nil {
+		httpError(w, errStorageFailed, http.StatusInternalServerError)
+		return
+	}
 
 	mountPath := strings.TrimSuffix(r.URL.Path, uploadID)
 	mountPath = strings.TrimRight(mountPath, "/") // .../storage/tus
 
+	// The id a client holds is sealed: the store's own id is the key of the
+	// bytes, and names the platform bucket and the internal bucket id (EXC-1076).
+	storeID, err := openTusID(links, projectID, uploadID)
+	if err != nil {
+		httpError(w, errObjectNotFound, http.StatusNotFound)
+		return
+	}
 	rr := r.Clone(context.WithValue(r.Context(), tusProjectCtxKey, projectID))
-	rr.URL.Path = "/" + uploadID
+	rr.URL.Path = "/" + storeID
 
-	h.tusd.ServeHTTP(&tusLocationRewriter{ResponseWriter: w, mountPath: mountPath}, rr)
+	h.tusd.ServeHTTP(&tusLocationRewriter{ResponseWriter: w, mountPath: mountPath, seal: func(id string) string { return links.SealID(projectID, id) }}, rr)
+}
+
+// openTusID is the store's id for the sealed one a client sent; the collection
+// root (no id) is "". An id of another project, a damaged one and a raw store
+// key all fail the same way.
+func openTusID(links *storagesvc.LinkSigner, projectID, sealed string) (string, error) {
+	if sealed == "" {
+		return "", nil
+	}
+	return links.OpenID(projectID, sealed)
 }
 
 // prepareTusUpload (tusd PreUploadCreateCallback) validates the target bucket
@@ -102,8 +130,7 @@ func (h *StorageHandler) prepareTusUpload(event tusd.HookEvent) (tusd.HTTPRespon
 		Size:     event.Upload.Size,
 	})
 	if err != nil {
-		return tusd.HTTPResponse{}, tusd.FileInfoChanges{},
-			tusd.NewError("ERR_TUS_UPLOAD", safeError(err), http.StatusBadRequest)
+		return tusd.HTTPResponse{}, tusd.FileInfoChanges{}, tusError(err)
 	}
 	// The upload id travels in the tus metadata, which is the only state that
 	// survives from creation to completion; the completion callback confirms
@@ -143,9 +170,26 @@ func (h *StorageHandler) recordTusUpload(event tusd.HookEvent) (tusd.HTTPRespons
 		Key:      key,
 		UploadID: event.Upload.MetaData[tusUploadIDKey],
 	}); err != nil {
-		return tusd.HTTPResponse{}, err
+		return tusd.HTTPResponse{}, tusError(err)
 	}
 	return tusd.HTTPResponse{}, nil
+}
+
+// tusError maps a storage failure onto what a resumable-upload client may read:
+// the sentences written for the caller, and one fixed sentence for the rest, so
+// no store address or key reaches the answer (EXC-1076).
+func tusError(err error) error {
+	var invalid *storagesvc.ValidationError
+	switch {
+	case errors.Is(err, storagesvc.ErrBucketNotFound), errors.Is(err, storagesvc.ErrObjectNotFound):
+		return tusd.NewError(tusUploadErrCode, err.Error(), http.StatusNotFound)
+	case errors.Is(err, storagesvc.ErrBucketDeleting):
+		return tusd.NewError(tusUploadErrCode, err.Error(), http.StatusConflict)
+	case errors.As(err, &invalid):
+		return tusd.NewError(tusUploadErrCode, invalid.Error(), http.StatusBadRequest)
+	}
+	log.Printf("storage resumable upload: %v", err)
+	return tusd.NewError(tusUploadErrCode, errStorageFailed, http.StatusInternalServerError)
 }
 
 // tusBucketAndKey pulls the target bucket + object key from tus upload
@@ -162,12 +206,18 @@ func tusBucketAndKey(md tusd.MetaData) (bucket, key string) {
 
 // tusLocationRewriter re-inserts the stripped mount path into the Location
 // header tusd emits on upload creation, so the client's follow-up requests hit
-// the project-scoped route again. Unwrap is preserved so tusd's read/write
-// deadline control (net/http.ResponseController) keeps working through the wrap.
+// the project-scoped route again, and swaps the store's upload id in it for the
+// sealed one. A failure answer (5xx) carries one fixed sentence instead of
+// tusd's own text, which for a store fault is the store's error. Unwrap is
+// preserved so tusd's read/write deadline control (net/http.ResponseController)
+// keeps working through the wrap.
 type tusLocationRewriter struct {
 	http.ResponseWriter
 	mountPath string
+	seal      func(id string) string
 	rewritten bool
+	failed    bool
+	wrote     bool
 }
 
 func (w *tusLocationRewriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -176,20 +226,39 @@ func (w *tusLocationRewriter) WriteHeader(statusCode int) {
 	if !w.rewritten {
 		w.rewritten = true
 		if loc := w.Header().Get("Location"); loc != "" {
-			w.Header().Set("Location", injectMountPath(loc, w.mountPath))
+			w.Header().Set("Location", injectMountPath(loc, w.mountPath, w.seal))
 		}
+	}
+	if statusCode >= http.StatusInternalServerError {
+		w.failed = true
+		w.Header().Set(hdrContentType, "text/plain; charset=utf-8")
+		w.Header().Set(hdrContentLength, strconv.Itoa(len(errStorageFailed)))
 	}
 	w.ResponseWriter.WriteHeader(statusCode)
 }
 
+func (w *tusLocationRewriter) Write(p []byte) (int, error) {
+	if !w.failed {
+		return w.ResponseWriter.Write(p)
+	}
+	if !w.wrote {
+		w.wrote = true
+		if _, err := w.ResponseWriter.Write([]byte(errStorageFailed)); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
 // injectMountPath prefixes the path of a tusd-generated absolute Location URL
-// with the storage mount path. tusd emits proto://host/{id} (BasePath "/");
-// the result is proto://host{mountPath}/{id}.
-func injectMountPath(location, mountPath string) string {
+// with the storage mount path and seals the id after it. tusd emits
+// proto://host/{id} (BasePath "/"); the result is proto://host{mountPath}/{sealed id}.
+func injectMountPath(location, mountPath string, seal func(id string) string) string {
 	u, err := url.Parse(location)
 	if err != nil {
 		return location
 	}
-	u.Path = mountPath + u.Path
+	u.RawPath = ""
+	u.Path = mountPath + "/" + seal(strings.TrimPrefix(u.Path, "/"))
 	return u.String()
 }

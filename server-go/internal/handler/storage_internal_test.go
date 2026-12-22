@@ -333,8 +333,8 @@ func TestInternalStorage_UploadURL_AutoProvisionsBucket(t *testing.T) {
 	if !strings.Contains(resp.URL, resp.UploadID) {
 		t.Errorf("signed URL should address the staged upload: %q", resp.URL)
 	}
-	if !strings.Contains(resp.URL, "content-length") {
-		t.Errorf("signed PUT must bind the content length: %q", resp.URL)
+	if !strings.Contains(resp.URL, "size=16") {
+		t.Errorf("the upload link must bind the content length: %q", resp.URL)
 	}
 	// Bucket auto-created.
 	b, err := store.GetBucket(context.Background(), testStorageProjectID, ctxStorageBucket)

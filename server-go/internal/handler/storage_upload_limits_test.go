@@ -96,8 +96,8 @@ func TestStorageRoutes_UploadURL_ReturnsBoundHeaders(t *testing.T) {
 	if out.Headers["Content-Length"] != "16" || out.Headers["Content-Type"] != "image/png" {
 		t.Errorf("bound headers not returned: %+v", out.Headers)
 	}
-	if !strings.Contains(out.URL, "content-length") || !strings.Contains(out.URL, "content-type") {
-		t.Errorf("signed URL does not bind both headers: %s", out.URL)
+	if !strings.Contains(out.URL, "size=16") || !strings.Contains(out.URL, "type=image%2Fpng") {
+		t.Errorf("the upload link does not bind both values: %s", out.URL)
 	}
 }
 

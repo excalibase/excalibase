@@ -491,13 +491,14 @@ services:
       BACKUP_DEFAULT_ENDPOINT: ${BACKUP_DEFAULT_ENDPOINT:-http://objectstore:9000}
       BACKUP_DEFAULT_BUCKET: ${BACKUP_DEFAULT_BUCKET:-excalibase-backups}
       BACKUP_DEFAULT_REGION: ${BACKUP_DEFAULT_REGION:-us-east-1}
-      # Customer files (EXC-560): the bundled store's file bucket, signed for
-      # browsers at files.<domain>, unless .env names an outside bucket.
+      # Customer files (EXC-560): the bundled store's file bucket, unless .env
+      # names an outside bucket. Provisioning reads and writes it itself; every link a
+      # customer gets is on the platform's own address (EXC-1076).
       STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:-excalibase-files}
       STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:-${OBJECTSTORE_FILES_SECRET:?run ./init.sh first}}
       STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-${FILES_PUBLIC_URL:?run ./init.sh first}}
-      # provisioning's own calls reach the bundled store by its internal name;
-      # links stay signed for STORAGE_ENDPOINT. Empty when .env names an outside bucket.
+      # provisioning's own calls reach the bundled store by its internal name.
+      # Empty when .env names an outside bucket.
       STORAGE_INTERNAL_ENDPOINT: ${STORAGE_INTERNAL_ENDPOINT-http://objectstore:9000}
       # Public buckets' links: served by the platform's public origin, which checks the bucket is public (the store itself answers 403 to an unsigned read).
       STORAGE_PUBLIC_URL: ${STORAGE_PUBLIC_URL:-https://api.${EXCALIBASE_DOMAIN:?run ./init.sh first}/storage/v1/public-origin}
@@ -707,9 +708,9 @@ services:
     image: docker.io/excalibase/studio:${TAG:-1.10.0}
     container_name: excalibase-studio
     environment:
-      # Studio uploads files straight to the signed URL, so its page policy must
-      # allow that origin: the same value provisioning signs for (EXC-809).
-      STORAGE_PUBLIC_ORIGIN: ${STORAGE_ENDPOINT:-${FILES_PUBLIC_URL:?run ./init.sh first}}
+      # Studio uploads files to the link provisioning hands out, which names the
+      # platform's own address (EXC-809, EXC-1076): its page policy allows that origin.
+      STORAGE_PUBLIC_ORIGIN: ${API_PUBLIC_ORIGIN:-https://api.${EXCALIBASE_DOMAIN:?run ./init.sh first}}
     depends_on:
       provisioning:
         condition: service_started

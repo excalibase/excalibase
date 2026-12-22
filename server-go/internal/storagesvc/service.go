@@ -44,6 +44,13 @@ type Service struct {
 	parts partLedger
 	// storedParts remembers other uploads' listed parts for a moment (see storedPartsCache).
 	storedParts storedPartsCache
+	// links mints and checks the links customers hold (EXC-1076). Nil mints
+	// nothing: a service without it refuses to hand out a link, it never falls
+	// back to the object store's own address.
+	links *LinkSigner
+	// uploadSlots bounds the uploads streaming through this process at once,
+	// so the memory they hold stays bounded (see ReceiveUpload).
+	uploadSlots chan struct{}
 }
 
 // BucketStore is the persistence shape Service depends on. Implemented by
@@ -89,7 +96,7 @@ type BucketStore interface {
 // per-project byte caps. Pass nil to disable quota enforcement
 // (everyone gets unlimited; useful for self-hosted single-tenant).
 func NewService(store BucketStore, r2 *R2Client, tierQuotas map[string]int64) *Service {
-	s := &Service{store: store, tusR2: r2, tierQuotaBytes: tierQuotas, now: time.Now}
+	s := &Service{store: store, tusR2: r2, tierQuotaBytes: tierQuotas, now: time.Now, uploadSlots: make(chan struct{}, maxConcurrentUploads)}
 	if r2 != nil {
 		s.objects = r2
 	}
@@ -98,8 +105,13 @@ func NewService(store BucketStore, r2 *R2Client, tierQuotas map[string]int64) *S
 
 // NewServiceWithObjectStore wires an arbitrary blob plane. Resumable (tus)
 // uploads stay disabled: the composer needs the concrete S3 client.
+//
+// Its links name links.invalid, an address that resolves nowhere, under a key
+// fixed in the source: a caller that embeds a service without installing a real
+// signer gets links that visibly lead nowhere, never the store's own address.
 func NewServiceWithObjectStore(store BucketStore, objects ObjectStore, tierQuotas map[string]int64) *Service {
-	return &Service{store: store, objects: objects, tierQuotaBytes: tierQuotas, now: time.Now}
+	placeholder, _ := NewLinkSigner("https://links.invalid", []byte("placeholder-link-key-not-a-secret"))
+	return &Service{store: store, objects: objects, tierQuotaBytes: tierQuotas, now: time.Now, links: placeholder, uploadSlots: make(chan struct{}, maxConcurrentUploads)}
 }
 
 // CreateBucket validates name shape + uniqueness and persists.
@@ -311,6 +323,9 @@ func (s *Service) SignUploadURL(ctx context.Context, projectID, bucketName, tier
 	if err := s.validateUploadRequest(ctx, projectID, tier, bucket, req, false); err != nil {
 		return nil, err
 	}
+	if req.Size > MaxOwnHostPutBytes {
+		return nil, invalidf("a file over %d MiB uploads in parts: use the resumable upload route", MaxOwnHostPutBytes>>20)
+	}
 
 	mediaType, err := normaliseMIME(req.MimeType)
 	if err != nil {
@@ -320,13 +335,12 @@ func (s *Service) SignUploadURL(ctx context.Context, projectID, bucketName, tier
 	if err != nil {
 		return nil, err
 	}
-	url, expires, err := s.objects.SignedPutURL(ctx, projectID, bucket.ID,
-		stagingObjectKey(uploadID), mediaType, req.Size, uploadURLTTL)
-	if err != nil {
-		return nil, err
+	if s.links == nil {
+		return nil, errLinksUnset
 	}
-	// The signature covers both headers, so the client must send exactly
-	// these values or the PUT is rejected by the object store itself.
+	url, expires := s.links.UploadLink(projectID, bucket.Name, bucket.ID, uploadID, mediaType, req.Size, uploadURLTTL)
+	// The link pins both values: the route refuses a body of another type or
+	// length, so the client must send exactly these.
 	headers := map[string]string{
 		"Content-Type":   mediaType,
 		"Content-Length": strconv.FormatInt(req.Size, 10),
@@ -591,8 +605,9 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// SignDownloadURL returns either a signed GET URL (private buckets) or
-// the static public URL (public buckets). Public URLs don't expire.
+// SignDownloadURL returns a link on our own host: a signed one for a private
+// bucket, the permanent public one for a public bucket. Neither names the
+// object store (EXC-1076).
 func (s *Service) SignDownloadURL(ctx context.Context, projectID, bucketName, key string) (*DownloadURLResponse, error) {
 	if s.objects == nil {
 		return nil, errObjectStoreUnset
@@ -607,65 +622,21 @@ func (s *Service) SignDownloadURL(ctx context.Context, projectID, bucketName, ke
 	if bucket == nil {
 		return nil, ErrBucketNotFound
 	}
+	if s.links == nil {
+		return nil, errLinksUnset
+	}
 	if bucket.Public {
-		url, err := s.objects.PublicURL(projectID, bucket.ID, key)
-		if err != nil {
-			return nil, invalidf("invalid object key")
-		}
-		return &DownloadURLResponse{URL: url, Public: true}, nil
+		return &DownloadURLResponse{URL: s.links.PublicLink(projectID, bucket.Name, key), Public: true}, nil
 	}
 	// A private object of a type the browser would execute is handed over as
-	// a download: the catalogue knows what was stored, so the signature can
-	// say how it must be served.
+	// a download: the catalogue knows what was stored, so the link can say
+	// how it must be served.
 	download, err := s.servesAsDownload(ctx, bucket.ID, key)
 	if err != nil {
 		return nil, err
 	}
-	url, expires, err := s.objects.SignedGetURL(ctx, projectID, bucket.ID, key, download, 5*time.Minute)
-	if err != nil {
-		return nil, err
-	}
+	url, expires := s.links.DownloadLink(projectID, bucket.Name, bucket.ID, key, download, downloadLinkTTL)
 	return &DownloadURLResponse{URL: url, ExpiresAt: expires, Public: false}, nil
-}
-
-// PublicOriginURL is where the public origin sends a read of the store key
-// projects/<project>/buckets/<bucketID>/<key>. The origin knows the store key
-// only, so the catalogue is asked: an object is served only when it is a row of
-// an active public bucket of that project. Every other case, a private bucket
-// included, is the same ErrObjectNotFound, so nothing says which keys exist.
-func (s *Service) PublicOriginURL(ctx context.Context, projectID, bucketID, key string) (string, error) {
-	if s.objects == nil {
-		return "", errObjectStoreUnset
-	}
-	if validateObjectKey(key) != nil {
-		return "", ErrObjectNotFound
-	}
-	buckets, err := s.store.ListBuckets(ctx, projectID)
-	if err != nil {
-		return "", fmt.Errorf("list buckets for the public origin: %w", err)
-	}
-	for _, bucket := range buckets {
-		if bucket.ID != bucketID {
-			continue
-		}
-		if !bucket.Public || bucket.Status == BucketStatusDeleting {
-			return "", ErrObjectNotFound
-		}
-		return s.publicObjectLink(ctx, projectID, bucket.ID, key)
-	}
-	return "", ErrObjectNotFound
-}
-
-func (s *Service) publicObjectLink(ctx context.Context, projectID, bucketID, key string) (string, error) {
-	obj, err := s.store.GetObject(ctx, bucketID, key)
-	if err != nil {
-		return "", fmt.Errorf("load object for the public origin: %w", err)
-	}
-	if obj == nil {
-		return "", ErrObjectNotFound
-	}
-	url, _, err := s.objects.SignedGetURL(ctx, projectID, bucketID, key, false, 5*time.Minute)
-	return url, err
 }
 
 // servesAsDownload reports whether an object's recorded type is one a browser

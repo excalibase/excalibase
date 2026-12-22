@@ -54,8 +54,11 @@ from the project's allowlist (`project-cors.md`):
 | `GET` | `/download-url/{key}` | read |
 | `DELETE` | `/objects/{key}` | delete |
 
-The bytes go between the browser and the object store on signed URLs; the
-file bucket's CORS rule is in the production runbook §2.1. Use the function
+The bytes go between the browser and the platform's own address on short-lived
+links (`/upload-url` and `/download-url` return them): the platform reads and
+writes the object store for you, and no link names it. An upload link takes one
+body of up to 64 MiB; a bigger file goes up in parts through the resumable
+route. Use the function
 flow below when the upload rule needs code (checking a row, a quota of your
 own, attaching the file to a record in the same call).
 
@@ -98,8 +101,8 @@ runtime error from a hand-rolled bundle that bypasses the typed lib
 ## Direct upload flow (recommended for browser clients)
 
 The Convex direct-upload pattern keeps user blob bytes off the function
-runtime. Bandwidth and CPU stay on the client → R2 path; provisioning
-only mints signed URLs and records metadata.
+runtime. The client sends the bytes to a link on the platform's own address;
+provisioning mints that link and records metadata.
 
 The bytes do not land on the object's own key. They land on a staging key of
 the upload's own, and are copied across only once the platform has read them

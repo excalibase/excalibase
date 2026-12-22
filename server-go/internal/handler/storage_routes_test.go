@@ -170,32 +170,44 @@ func TestStorageRoutes_GetObjectMetadata_NotFound(t *testing.T) {
 	}
 }
 
-func TestStorageRoutes_PublicGetObject_RedirectsForPublicBucket(t *testing.T) {
-	r, _ := newStorageRouter(t)
+func TestStorageRoutes_PublicGetObject_ServesTheBytesOnOurHost(t *testing.T) {
+	r, store, backend := newStorageRouterWithBackend(t)
 	base := "/api/projects/proj-s/storage"
 	_ = doStorage(t, r, "POST", base+"/buckets", map[string]any{"name": "pub", "public": true})
+	bucket, _ := store.GetBucket(context.Background(), "proj-s", "pub")
+	_ = store.CreateObject(context.Background(), &storagesvc.Object{BucketID: bucket.ID, Key: "logo.png", MimeType: "image/png"})
+	backend.putBytes("logo.png", "image/png", []byte("PNGDATA"))
 
 	req := httptest.NewRequest("GET", "/storage/v1/object/public/proj-s/pub/logo.png", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusFound {
-		t.Errorf("public object should 302-redirect, got %d body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK || w.Body.String() != "PNGDATA" {
+		t.Fatalf("public object should be served, got %d body=%q", w.Code, w.Body.String())
 	}
-	if loc := w.Header().Get("Location"); loc == "" {
-		t.Error("expected Location header on public redirect")
+	if loc := w.Header().Get("Location"); loc != "" {
+		t.Errorf("a public read must not redirect to the object store: %s", loc)
+	}
+	if w.Header().Get("Content-Type") != "image/png" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("headers: %v", w.Header())
 	}
 }
 
-func TestStorageRoutes_PublicGetObject_PrivateBucketForbidden(t *testing.T) {
+// A private bucket on the public path is the same 404 as a missing object, so
+// the path does not say which buckets exist.
+func TestStorageRoutes_PublicGetObject_PrivateBucketIsTheSame404(t *testing.T) {
 	r, _ := newStorageRouter(t)
 	base := "/api/projects/proj-s/storage"
 	_ = doStorage(t, r, "POST", base+"/buckets", map[string]any{"name": "priv"})
 
-	req := httptest.NewRequest("GET", "/storage/v1/object/public/proj-s/priv/x.txt", nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden {
-		t.Errorf("private bucket on public path should 403, got %d", w.Code)
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	private := get("/storage/v1/object/public/proj-s/priv/x.txt")
+	unknown := get("/storage/v1/object/public/proj-s/nope/x.txt")
+	if private.Code != http.StatusNotFound || private.Body.String() != unknown.Body.String() || unknown.Code != http.StatusNotFound {
+		t.Errorf("private %d %q vs unknown %d %q", private.Code, private.Body.String(), unknown.Code, unknown.Body.String())
 	}
 }
 
@@ -237,7 +249,8 @@ func TestStorageRoutes_BucketAccessRules(t *testing.T) {
 }
 
 func TestStorageRoutes_PublicOrigin_ServesOnlyPublicBucketObjects(t *testing.T) {
-	r, store := newStorageRouter(t)
+	r, store, backend := newStorageRouterWithBackend(t)
+	backend.putBytes("logo.png", "image/png", []byte("PNGDATA"))
 	ctx := context.Background()
 	for _, b := range []*storagesvc.Bucket{
 		{ID: "pub-id", ProjectID: "proj-s", Name: "pub", Public: true, Status: storagesvc.BucketStatusActive},
@@ -255,8 +268,8 @@ func TestStorageRoutes_PublicOrigin_ServesOnlyPublicBucketObjects(t *testing.T) 
 		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w
 	}
-	if w := get("/storage/v1/public-origin/projects/proj-s/buckets/pub-id/logo.png"); w.Code != http.StatusFound || w.Header().Get("Location") == "" {
-		t.Fatalf("a public bucket's object is served: %d", w.Code)
+	if w := get("/storage/v1/public-origin/projects/proj-s/buckets/pub-id/logo.png"); w.Code != http.StatusOK || w.Body.String() != "PNGDATA" || w.Header().Get("Location") != "" {
+		t.Fatalf("a public bucket's object is served from our host: %d %q", w.Code, w.Body.String())
 	}
 	private := get("/storage/v1/public-origin/projects/proj-s/buckets/priv-id/logo.png")
 	unknown := get("/storage/v1/public-origin/projects/proj-s/buckets/ghost-id/logo.png")
@@ -274,7 +287,7 @@ func TestStorageRoutes_PublicOrigin_ServesOnlyPublicBucketObjects(t *testing.T) 
 // A public link escapes its key once (PublicURL), so the origin must decode it exactly once: a key holding %, ? or #
 // reaches its own object, never another one of the same bucket.
 func TestStorageRoutes_PublicOrigin_DecodesTheKeyExactlyOnce(t *testing.T) {
-	r, store := newStorageRouter(t)
+	r, store, backend := newStorageRouterWithBackend(t)
 	ctx := context.Background()
 	if err := store.CreateBucket(ctx, &storagesvc.Bucket{ID: "pub-id", ProjectID: "proj-s", Name: "pub", Public: true, Status: storagesvc.BucketStatusActive}); err != nil {
 		t.Fatal(err)
@@ -283,6 +296,7 @@ func TestStorageRoutes_PublicOrigin_DecodesTheKeyExactlyOnce(t *testing.T) {
 		if err := store.CreateObject(ctx, &storagesvc.Object{BucketID: "pub-id", Key: key, MimeType: "image/png"}); err != nil {
 			t.Fatal(err)
 		}
+		backend.putBytes(key, "image/png", []byte("bytes of "+key))
 	}
 	get := func(path string) int {
 		w := httptest.NewRecorder()
@@ -292,8 +306,8 @@ func TestStorageRoutes_PublicOrigin_DecodesTheKeyExactlyOnce(t *testing.T) {
 	base := "/storage/v1/public-origin/projects/proj-s/buckets/pub-id/"
 	// x%3fy is a valid but non-canonical escape: Go then keeps RawPath and chi hands over the raw segment.
 	for _, path := range []string{"a%2520b.png", "x%3Fy", "x%3fy", "100%25.png", "dir/c%23d.png"} {
-		if code := get(base + path); code != http.StatusFound {
-			t.Errorf("%s: want 302, got %d", path, code)
+		if code := get(base + path); code != http.StatusOK {
+			t.Errorf("%s: want 200, got %d", path, code)
 		}
 	}
 	// "a b.png" does not exist: a single-escaped space must not be decoded twice onto "a%20b.png" or the reverse.

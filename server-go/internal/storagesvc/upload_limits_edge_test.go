@@ -73,7 +73,7 @@ func TestService_ConfirmUpload_ReportsInspectFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewR2Client: %v", err)
 	}
-	svc := NewService(newMemStore(), r2, nil)
+	svc := newLinkedService(newMemStore(), r2, nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "files"})
 
@@ -101,7 +101,7 @@ func TestService_ConfirmUpload_ReportsCleanupFailureWithReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewR2Client: %v", err)
 	}
-	svc := NewService(newMemStore(), r2, map[string]int64{"free": 1024})
+	svc := newLinkedService(newMemStore(), r2, map[string]int64{"free": 1024})
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "images"})
 
@@ -159,7 +159,7 @@ func TestService_ReapUnconfirmedUploads_RecordsUnreachableBucket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewR2Client: %v", err)
 	}
-	svc := NewService(newMemStore(), r2, nil)
+	svc := newLinkedService(newMemStore(), r2, nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "files"})
 

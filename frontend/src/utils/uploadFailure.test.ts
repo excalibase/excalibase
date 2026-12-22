@@ -44,6 +44,11 @@ describe('uploadFailure', () => {
     expect(uploadFailure('put', axiosFailure(500, '')).message).toBe('while sending the file to storage: HTTP 500');
   });
 
+  test('our own refusal of an upload, read as text, gives its reason', () => {
+    expect(uploadFailure('put', axiosFailure(400, '{"error":"Content-Length must be exactly what the upload link was made for","status":400}')).message)
+      .toBe('while sending the file to storage: HTTP 400, Content-Length must be exactly what the upload link was made for');
+  });
+
   test('a request the browser blocked (CORS or network) says the storage could not be reached', () => {
     expect(uploadFailure('put', axiosFailure(undefined)).message)
       .toBe('while sending the file to storage: the storage service could not be reached (a network or CORS refusal)');

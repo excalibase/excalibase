@@ -1,7 +1,7 @@
 import { isAxiosError } from 'axios';
 
-// The three requests an upload makes: mint a signed URL, PUT the bytes to the
-// object store, confirm the staged upload.
+// The three requests an upload makes: mint an upload link, PUT the bytes to it,
+// confirm the staged upload.
 export type UploadStep = 'sign' | 'put' | 'confirm';
 
 const STEP_NAMES: Record<UploadStep, string> = {
@@ -31,7 +31,7 @@ function xmlText(body: string, tag: string): string | null {
   return match[1].replace(/&(lt|gt|amp|quot|apos);/g, (entity) => XML_ENTITIES[entity]).trim();
 }
 
-// storageRefusal reads an S3 / R2 error body ("<Error><Code>…</Code>
+// storageRefusal reads an S3-style error body ("<Error><Code>…</Code>
 // <Message>…</Message></Error>") into "Code: Message", or null.
 export function storageRefusal(body: unknown): string | null {
   if (typeof body !== 'string' || !body.includes('<Error>')) return null;
@@ -41,8 +41,19 @@ export function storageRefusal(body: unknown): string | null {
   return message ? `${code}: ${message}` : code;
 }
 
+// jsonBody is a body that arrived as text (the upload is read as text) parsed
+// as JSON when it is JSON, and as it came otherwise.
+function jsonBody(data: unknown): unknown {
+  if (typeof data !== 'string') return data;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return data;
+  }
+}
+
 function apiReason(data: unknown): string | null {
-  const reason = (data as { error?: unknown } | null | undefined)?.error;
+  const reason = (jsonBody(data) as { error?: unknown } | null | undefined)?.error;
   return typeof reason === 'string' && reason.trim() !== '' ? reason : null;
 }
 
@@ -57,7 +68,7 @@ export function uploadFailure(step: UploadStep, err: unknown): UploadStepError {
         : 'the server could not be reached';
       return new UploadStepError(step, unreachable);
     }
-    const reason = step === 'put' ? storageRefusal(response.data) : apiReason(response.data);
+    const reason = step === 'put' ? (storageRefusal(response.data) ?? apiReason(response.data)) : apiReason(response.data);
     const status = `HTTP ${response.status}`;
     return new UploadStepError(step, reason ? `${status}, ${reason}` : status, response.status);
   }

@@ -202,7 +202,7 @@ echo "== install"
 ./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS $REGISTRY_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || smoke_leave 1 "init refused the install"
 # The disks file needs the variables init.sh --apps just wrote, so it joins the compose arguments only now.
 P="$P ${DISKS_ARGS:-}"
-sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|; s|^STORAGE_PUBLIC_URL=.*|STORAGE_PUBLIC_URL=https://api.localhost:'"$PORT"'/storage/v1/public-origin|' "$W/.env"
+sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|; s|^STORAGE_PUBLIC_URL=.*|STORAGE_PUBLIC_URL=https://api.localhost:'"$PORT"'/storage/v1/public-origin|; s|^API_PUBLIC_ORIGIN=.*|API_PUBLIC_ORIGIN=https://api.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${APP_REGISTRY:-}" ] && [ -n "${SITE_BUILDS:-}" ] && APP_PREVIEWS=1
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
