@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 const sqlWhere = " WHERE "
@@ -146,11 +147,7 @@ func scanQueryRows(rows *sql.Rows) ([]ColumnMeta, [][]interface{}, error) {
 		}
 		row := make([]interface{}, len(vals))
 		for idx, v := range vals {
-			if b, ok := v.([]byte); ok {
-				row[idx] = string(b)
-			} else {
-				row[idx] = v
-			}
+			row[idx] = cellValue(columns[idx].DataType, v)
 		}
 		resultRows = append(resultRows, row)
 	}
@@ -159,6 +156,20 @@ func scanQueryRows(rows *sql.Rows) ([]ColumnMeta, [][]interface{}, error) {
 	}
 
 	return columns, resultRows, nil
+}
+
+// cellValue is a scanned value as the API writes it. A DATE is a day, so it
+// keeps no time of day or zone; MySQL's driver already answers it as text.
+func cellValue(dataType string, value interface{}) interface{} {
+	switch v := value.(type) {
+	case []byte:
+		return string(v)
+	case time.Time:
+		if dataType == "DATE" {
+			return v.Format(time.DateOnly)
+		}
+	}
+	return value
 }
 
 // InsertRow inserts a new row into a table and returns the inserted row.
