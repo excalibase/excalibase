@@ -145,7 +145,7 @@ func waitForSleepingBackend(t *testing.T, store *Store) {
 	t.Fatal("the campaign run never reached its insert")
 }
 
-// An install that ran a campaign before holds empty accounts already. Migration 206 removes the ones that were
+// An install that ran a campaign before holds empty accounts already. Migration 208 removes the ones that were
 // never given credit, and only those.
 func TestTheMigrationRemovesOnlyAccountsThatWereNeverGivenCredit(t *testing.T) {
 	store := testStore(t)
@@ -165,7 +165,7 @@ func TestTheMigrationRemovesOnlyAccountsThatWereNeverGivenCredit(t *testing.T) {
 	fund(t, store, funded, 5)
 	mustExec(t, store, `INSERT INTO credit_meter_watermarks (org_id, watermark) VALUES ($1, now())`, spent)
 
-	body, err := migrationsFS.ReadFile("migrations/000206_credit_accounts_never_funded.up.sql")
+	body, err := migrationsFS.ReadFile("migrations/000208_credit_accounts_never_funded.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
