@@ -52,6 +52,9 @@ func heartbeatDB(sqlStore storage.PlatformStore) *sql.DB {
 // startPoolPressureMonitor alerts when the platform database pool stays full
 // (EXC-746).
 func startPoolPressureMonitor(cfg config.AppConfig, sqlStore storage.PlatformStore, alerts *service.AlertingService, mail email.Sender) *service.PoolPressureMonitor {
+	// The platform's other leader-only sweep that raises a platform alert shares this wiring (main.go is at its size
+	// limit): the account email retention sweep (EXC-1111d), which runs for the life of the process.
+	_ = wireEmailRetention(cfg, sqlStore, alerts, adminAlertNotifier(cfg, sqlStore, mail, alerts))
 	monitor := newPoolPressureMonitor(cfg, sqlStore, alerts, mail)
 	if monitor != nil {
 		go monitor.Run(context.Background())
