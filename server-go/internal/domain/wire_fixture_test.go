@@ -38,10 +38,12 @@ func assertWireFixture(t *testing.T, name string, dto any) {
 func TestAlertWireShape(t *testing.T) {
 	value, threshold := 95.0, 90.0
 	at := FlexTime{Time: time.Date(2026, 11, 20, 10, 15, 30, 0, time.UTC)}
+	closed := FlexTime{Time: time.Date(2026, 11, 20, 11, 0, 0, 0, time.UTC)}
 	assertWireFixture(t, "alert.json", Alert{
 		ID: "alert-1", ProjectID: "proj-1", Severity: "CRITICAL",
 		Message: "Connections are at 95% of the limit", Metric: "connections",
 		Value: &value, Threshold: &threshold, Timestamp: &at,
+		Resolved: true, ResolvedAt: &closed, ProjectName: "Shop",
 	})
 }
 
