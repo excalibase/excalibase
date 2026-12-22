@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { FolderPlus, Globe, KeyRound, Loader2, Lock } from 'lucide-react';
 import { useBuckets } from '../../../hooks/useStorage';
-import { useStorageOffered } from '../../../hooks/useDeploymentMode';
+import { useFeatureEnabled, useStorageOffered } from '../../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { cn } from '../../../utils/cn';
@@ -25,6 +25,7 @@ interface StorageV2Props {
 export function StorageV2({ initialBucket, embedded = false }: StorageV2Props = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const storage = useStorageOffered();
+  const s3 = useFeatureEnabled('s3').enabled;
   const buckets = useBuckets(storage.offered && !storage.isLoading ? projectId : '');
   const { canDevelop, isLoading: roleLoading } = useProjectRole(projectId);
   const [chosen, setChosen] = useState<string | null>(initialBucket ?? null);
@@ -64,7 +65,7 @@ export function StorageV2({ initialBucket, embedded = false }: StorageV2Props = 
                 </li>
               ))}
             </ul>
-            <button type="button" onClick={() => setShowS3(true)} className={cn(itemClass, 'border-t border-border-primary pt-2 text-text-secondary hover:bg-surface-hover')}><KeyRound className="h-3.5 w-3.5" aria-hidden="true" />S3 access</button>
+            {s3 && <button type="button" onClick={() => setShowS3(true)} className={cn(itemClass, 'border-t border-border-primary pt-2 text-text-secondary hover:bg-surface-hover')}><KeyRound className="h-3.5 w-3.5" aria-hidden="true" />S3 access</button>}
           </nav>
           {showS3 && <div className="min-w-0 flex-1"><S3AccessPanel projectId={projectId} buckets={list} /></div>}
           {!showS3 && current && <ObjectBrowserV2 projectId={projectId} bucket={current} canWrite={canDevelop} onBucketDeleted={() => choose(null)} />}

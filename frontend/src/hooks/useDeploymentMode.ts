@@ -13,6 +13,10 @@ export type Feature =
   | 'dbguard'
   | 'dbisolate'
   | 'dbipv6'
+  // S3 access keys: file storage and the gateway's public address are set (EXC-1075).
+  | 's3'
+  // Server-rendered sites: sites are on and an outbound Worker filters their egress (EXC-1107).
+  | 'sitesserver'
   // Metered installs (EXC-918).
   | 'creditburn'
   // The credit ledger: the sign-up credit, the balance and the statement (EXC-866).

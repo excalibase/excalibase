@@ -107,6 +107,19 @@ describe('storage Access tab', () => {
     { id: 'k3', name: 'avatars-ro', accessKeyId: 'EXCA0003', buckets: ['avatars'], read: true, write: false, delete: false, createdAt: '2026-10-01T00:00:00Z' },
   ];
 
+  test('without S3 offered there are no keys and no endpoint, and no key list is asked for (EXC-1075)', async () => {
+    world.s3 = false;
+    world.keys = KEYS;
+    renderStorage('access');
+    // The app-user section is on screen only once the bucket and the config are in, so the absence below is a real one.
+    expect(await screen.findByText('App user access')).toBeInTheDocument();
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    expect(screen.queryByText('S3 endpoint')).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Keys for this bucket' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create key|new key/i })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/projects/p1/storage/s3-keys');
+  });
+
   test('shows the endpoint for this bucket and only the keys that can reach it', async () => {
     world.keys = KEYS;
     renderStorage('access');

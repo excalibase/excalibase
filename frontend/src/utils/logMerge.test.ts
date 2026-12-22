@@ -12,6 +12,12 @@ describe('log times', () => {
     expect(databaseLineTime('LOG: no time at all')).toBeNull();
   });
 
+  // The shape the server unwraps a PostgreSQL record into (EXC-1080): time, zone, pid, severity, message.
+  test('an unwrapped database record has the time its record states', () => {
+    const line = '2026-12-21 05:04:00.100 UTC [197] ERROR: division by zero DETAIL: d HINT: h';
+    expect(databaseLineTime(line)).toBe(Date.parse('2026-12-21T05:04:00.100Z'));
+  });
+
   test('a JSON database line takes its ts, as text or as epoch seconds', () => {
     expect(databaseLineTime('{"ts":"2026-12-08T10:00:00Z","msg":"a"}')).toBe(Date.parse('2026-12-08T10:00:00Z'));
     expect(databaseLineTime('{"ts":1796724000.5,"msg":"a"}')).toBe(1796724000500);

@@ -305,7 +305,8 @@ func databaseServices(ctx context.Context, q Querier, orgID string) ([]ServiceUs
 		}
 		unrecorded := db.Copies == 0 && !noDatabase && db.Status != string(domain.StatusDeleting)
 		services = append(services, ServiceUse{Kind: KindDatabase, Name: name, ProjectID: projectID, Size: ReservedDatabase(db), Unrecorded: unrecorded})
-		if hasRuntime {
+		// A project waiting for its deletion is stopped, runtime included: it keeps its disk, not its CPU (EXC-1059).
+		if hasRuntime && db.Status != string(domain.StatusPendingDeletion) {
 			services = append(services, ServiceUse{Kind: KindFunctions, Name: name, ProjectID: projectID, Size: ReservedFunctions(tier)})
 		}
 	}

@@ -37,3 +37,21 @@ export function deployImageLabel(deploy: Deploy): string {
   if (deploy.imageRef && deploy.digest) return `${deploy.imageRef} → ${shortDigest(deploy.digest)}`;
   return deploy.image;
 }
+
+// A retry, redeploy and roll back run a deploy's stored settings; every screen says so in these words.
+const RERUN_VALUES = 'Secret variables and references use their current value. To use the current variables, use Deploy.';
+
+export function rerunText(revision: number): string {
+  return `Runs revision ${revision} again with the variables it had. ${RERUN_VALUES}`;
+}
+
+export const RERUN_NOTE = `A retry, redeploy or roll back runs that revision again with the variables it had. ${RERUN_VALUES}`;
+
+// Which earlier revision a redeploy ran again; empty for any other deploy.
+export function redeployLabel(deploy: Deploy, deploys: readonly Deploy[]): string {
+  if (!deploy.redeployOf) return '';
+  const source = deploys.find((other) => other.id === deploy.redeployOf);
+  return source ? `Redeploy of revision ${source.revision}` : 'Redeploy of an earlier revision';
+}
+
+export const PORT_VARIABLE_NOTE = "PORT is passed to your app as you set it. It does not change the port the platform sends traffic to, which is set in the app's settings.";
