@@ -84,7 +84,7 @@ func (s *MigrationService) lockMigrations(ctx context.Context, db *sql.DB) (rele
 		_ = conn.Close()
 		return nil, fmt.Errorf("set migration lock wait: %w", err)
 	}
-	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
+	if _, err := conn.ExecContext(ctx, "SELECT /* excalibase:platform */ pg_advisory_lock($1)", migrationLockKey); err != nil {
 		_ = conn.Close()
 		var pgErr *pq.Error
 		if errors.As(err, &pgErr) && pgErr.Code == lockNotAvailable {
@@ -99,7 +99,7 @@ func (s *MigrationService) lockMigrations(ctx context.Context, db *sql.DB) (rele
 func releaseMigrationLock(ctx context.Context, conn *sql.Conn) {
 	unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseLockBudget)
 	defer cancel()
-	if _, err := conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1)", migrationLockKey); err != nil {
+	if _, err := conn.ExecContext(unlockCtx, "SELECT /* excalibase:platform */ pg_advisory_unlock($1)", migrationLockKey); err != nil {
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	}
 	_ = conn.Close()

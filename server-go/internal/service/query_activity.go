@@ -213,6 +213,7 @@ BEGIN
       FROM pg_stat_activity a JOIN pg_roles r ON r.rolname = a.usename
       WHERE a.datid = ` + target.databaseOID + ` AND a.backend_type = 'client backend'
         AND a.pid <> pg_backend_pid() AND ` + projectStatementRoleFilter + `
+        AND ` + notPlatformStatement("a.query") + `
     ), top AS (
       SELECT * FROM base ORDER BY rank, duration_ms DESC NULLS LAST, pid LIMIT ` + strconv.Itoa(limit) + `
     ), waits AS MATERIALIZED (

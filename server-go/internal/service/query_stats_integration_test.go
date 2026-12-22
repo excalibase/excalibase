@@ -31,12 +31,18 @@ func startStatsPostgres(t *testing.T) *rolePostgres { return startStatsPostgresW
 // startStatsPostgresWith is startStatsPostgres with more server settings, each as "-c name=value" arguments.
 func startStatsPostgresWith(t *testing.T, extra ...string) *rolePostgres {
 	t.Helper()
+	return startStatsPostgresImage(t, testimages.Postgres16Alpine, extra...)
+}
+
+// startStatsPostgresImage is startStatsPostgres on a chosen image.
+func startStatsPostgresImage(t *testing.T, image string, extra ...string) *rolePostgres {
+	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
+	if err := imagepull.EnsureLocal(ctx, image); err != nil {
 		t.Fatal(err)
 	}
 	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
-		return postgres.Run(ctx, testimages.Postgres16Alpine,
+		return postgres.Run(ctx, image,
 			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("p"),
 			testcontainers.WithCmd(append(append([]string{"postgres"}, statsServerArgs...), extra...)...),
 			pgready.Wait(),

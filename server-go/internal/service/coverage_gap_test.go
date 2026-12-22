@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	testSetRealtime = "SELECT excalibase.set_realtime_table"
+	testSetRealtime = "set_realtime_table"
 )
 
 // --- OperatorSetupService ---
@@ -229,7 +229,7 @@ func TestRealtimeService_ListTables_QueryError(t *testing.T) {
 func TestRealtimeService_EnableTable_HappyPath(t *testing.T) {
 	db, mock, _ := sqlmock.New()
 	defer db.Close()
-	mock.ExpectExec(regexp.QuoteMeta(`SELECT excalibase.set_realtime_table($1, $2, $3)`)).
+	mock.ExpectExec(regexp.QuoteMeta(setRealtimeTableSQL)).
 		WithArgs("public", "posts", true).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 

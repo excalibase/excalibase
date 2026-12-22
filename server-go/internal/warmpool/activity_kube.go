@@ -16,18 +16,29 @@ import (
 // the engine opens each pool connection with two SETs in one query. The
 // statement count needs pg_stat_statements, which every project database has
 // (EXC-654); without it the query fails and the database stays awake.
+//
+// The platform's own statements carry platformsql.Marker after their first
+// keyword (EXC-1082). Both housekeeping tests read the text without it, so a
+// marked ping is still a ping and cannot keep a database awake.
+const (
+	markerPattern = `/\* excalibase:platform \*/ ?`
+	// The two expressions read a statement text with the marker taken out.
+	withoutQuery   = `regexp_replace(q.query, '` + markerPattern + `', '')`
+	withoutSession = `regexp_replace(a.query, '` + markerPattern + `', '')`
+)
+
 const activitySQL = `SELECT 'c|' || (extract(epoch FROM now()) * 1000)::bigint
   || '|' || (SELECT coalesce(sum(q.calls), 0) FROM pg_stat_statements q
     JOIN pg_database d ON d.oid = q.dbid JOIN pg_roles r ON r.oid = q.userid
     WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres'
     AND r.rolname NOT IN ('postgres', 'streaming_replica', 'cnpg_metrics_exporter', 'cdc_watcher', 'excalibase_scheduler')
-    AND q.query !~* '^\s*select\s+\$\d+\s*;?\s*$')
+    AND ` + withoutQuery + ` !~* '^\s*select\s+\$\d+\s*;?\s*$')
   || '|' || (SELECT coalesce(extract(epoch FROM stats_reset)::bigint, 0) FROM pg_stat_statements_info)
 UNION ALL
 SELECT 's|' || (extract(epoch FROM a.backend_start) * 1000)::bigint
   || '|' || coalesce((extract(epoch FROM a.state_change) * 1000)::bigint, 0)
   || '|' || coalesce(a.state, '')
-  || '|' || CASE WHEN a.query ~* '^(\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*;)*\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*$' THEN 'h' ELSE 'w' END
+  || '|' || CASE WHEN ` + withoutSession + ` ~* '^(\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*;)*\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*$' THEN 'h' ELSE 'w' END
   || '|' || CASE WHEN a.backend_type = 'client backend' AND a.usename NOT IN ('postgres', 'streaming_replica', 'cnpg_metrics_exporter', 'cdc_watcher', 'excalibase_scheduler') THEN 'c' ELSE 'p' END
 FROM pg_stat_activity a JOIN pg_database d ON d.oid = a.datid
 WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres' AND a.pid <> pg_backend_pid()`

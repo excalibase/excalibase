@@ -155,8 +155,7 @@ func (i *Introspector) GetCheckConstraints(ctx context.Context, db *sql.DB, sche
 	return checks, rows.Err()
 }
 
-const checkConstraintsQuery = `
-SELECT con.conname, pg_get_constraintdef(con.oid),
+const checkConstraintsQuery = `SELECT /* excalibase:platform */ con.conname, pg_get_constraintdef(con.oid),
        COALESCE(ARRAY(SELECT att.attname::text FROM unnest(con.conkey) AS key(num)
                       JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = key.num
                       ORDER BY att.attnum), '{}')
@@ -353,8 +352,7 @@ func (i *Introspector) TestConnection(ctx context.Context, db *sql.DB) bool {
 
 // tablesQuery leaves out the views an extension owns (pg_stat_statements on
 // every new database): nobody made them, and they read as the person's tables.
-const tablesQuery = `
-SELECT table_name, table_schema, table_type
+const tablesQuery = `SELECT /* excalibase:platform */ table_name, table_schema, table_type
 FROM information_schema.tables
 WHERE table_schema = $1
 AND table_type IN ('BASE TABLE', 'VIEW')
@@ -370,8 +368,7 @@ ORDER BY table_name`
 // columnsQuery flags a column unique only when a UNIQUE constraint covers it
 // alone: one that is unique only together with others is not, and a column in
 // several constraints is still one row (EXC-598).
-const columnsQuery = `
-SELECT c.column_name, c.data_type, c.is_nullable, c.column_default,
+const columnsQuery = `SELECT /* excalibase:platform */ c.column_name, c.data_type, c.is_nullable, c.column_default,
        c.ordinal_position, c.character_maximum_length,
        c.numeric_precision, c.numeric_scale,
        COALESCE((SELECT format_type(t.typelem, NULL) FROM pg_type t
@@ -397,8 +394,7 @@ ORDER BY c.ordinal_position`
 // relationshipsQuery lists one row per column pair of each foreign key, the
 // source and target columns paired by position, so a composite key is not a
 // cross product (EXC-598).
-const relationshipsQuery = `
-SELECT
+const relationshipsQuery = `SELECT /* excalibase:platform */
     c.conname AS constraint_name,
     src.relname AS source_table,
     sa.attname AS source_column,
@@ -424,8 +420,7 @@ JOIN pg_attribute ta ON ta.attrelid = c.confrelid AND ta.attnum = k.target_attnu
 WHERE c.contype = 'f' AND n.nspname = $1
 ORDER BY c.conname, k.position`
 
-const indexesQuery = `
-SELECT indexname, tablename, indexdef
+const indexesQuery = `SELECT /* excalibase:platform */ indexname, tablename, indexdef
 FROM pg_indexes
 WHERE schemaname = $1 AND tablename = $2
 ORDER BY indexname`

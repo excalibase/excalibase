@@ -3,10 +3,13 @@ package warmpool
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/platformsql"
 )
 
 type fakeExec struct {
@@ -104,5 +107,22 @@ func TestActivitySQL_LeavesThePlatformsRolesOut(t *testing.T) {
 	list := "NOT IN (" + strings.Join(quoted, ", ") + ")"
 	if strings.Count(activitySQL, list) != 2 {
 		t.Fatalf("the roles %v are not left out of both the statement count and the session list", roles)
+	}
+}
+
+// The housekeeping tests strip the marker the platform puts in its statements;
+// the pattern must be the marker itself, not a copy that drifted.
+func TestActivitySQLStripsExactlyThePlatformMarker(t *testing.T) {
+	pattern := regexp.MustCompile(markerPattern)
+	for text, want := range map[string]string{
+		"SELECT " + platformsql.Marker + " 1": "SELECT 1",
+		"SELECT 1":                            "SELECT 1",
+	} {
+		if got := pattern.ReplaceAllString(text, ""); got != want {
+			t.Errorf("%q -> %q, want %q", text, got, want)
+		}
+	}
+	if !strings.Contains(activitySQL, "regexp_replace(q.query,") || !strings.Contains(activitySQL, "regexp_replace(a.query,") {
+		t.Error("a housekeeping test reads the text with the marker still in it")
 	}
 }

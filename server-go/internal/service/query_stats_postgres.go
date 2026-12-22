@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/platformsql"
 )
 
 // pg_stat_statements is read as the superuser: a lesser role sees other
@@ -37,6 +38,19 @@ func buildProjectStatementRoleFilter() string {
 		"lower(r.rolname) = ANY (ARRAY[" + strings.Join(names, ", ") + "]::text[])" +
 		" OR EXISTS (SELECT 1 FROM unnest(ARRAY[" + strings.Join(prefixes, ", ") + "]::text[]) AS p(prefix)" +
 		" WHERE starts_with(lower(r.rolname), p.prefix))))"
+}
+
+// notPlatformStatement is true for a row whose statement text does not carry the
+// marker the platform puts in its own statements (EXC-1082). The platform's
+// catalog reads run as excalibase_app, the same role as the customer's Studio SQL
+// and the API, so the role cannot tell them apart; the marker comment can. The
+// marker sits just after the statement's first keyword, because Postgres 18
+// cuts a comment in front of a statement out of pg_stat_statements' text; the
+// same window is used by platformsql.IsMarked. pg_stat_activity keeps leading
+// white space, so it is skipped.
+func notPlatformStatement(column string) string {
+	return "NOT coalesce(strpos(left(ltrim(" + column + ", E' \\t\\r\\n'), " + strconv.Itoa(platformsql.SearchWindow) + "), " +
+		sqlQuote(platformsql.Marker) + ") > 0, false)"
 }
 
 func sqlQuote(value string) string {
@@ -87,6 +101,7 @@ BEGIN
         coalesce(sum(s.total_exec_time) / nullif(sum(s.calls), 0), 0) AS mean_ms, sum(s.rows) AS rows
       FROM %I.pg_stat_statements s JOIN pg_roles r ON r.oid = s.userid
       WHERE s.dbid = ` + databaseOID + ` AND ` + projectStatementRoleFilter + `
+        AND ` + notPlatformStatement("s.query") + `
       GROUP BY s.query
     ), top AS (
       SELECT grouped.*, CASE WHEN $1 = 'mean' THEN grouped.mean_ms ELSE grouped.total_ms END AS sort_key

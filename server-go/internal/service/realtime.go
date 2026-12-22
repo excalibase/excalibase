@@ -20,7 +20,7 @@ const DefaultPublicationName = "cdc_watcher_pub"
 // provisioning-time function refuses.
 const realtimeUserSchemaPredicate = pgroles.UserSchemaPredicate
 
-const setRealtimeTableSQL = `SELECT excalibase.set_realtime_table($1, $2, $3)`
+const setRealtimeTableSQL = `SELECT /* excalibase:platform */ excalibase.set_realtime_table($1, $2, $3)`
 
 // TableState is one row of the bulk Realtime page.
 type TableState struct {
@@ -51,8 +51,7 @@ func NewRealtimeServiceWithName(db *sql.DB, publicationName string) *RealtimeSer
 	return &RealtimeService{db: db, publicationName: publicationName}
 }
 
-const listRealtimeTablesSQL = `
-		SELECT
+const listRealtimeTablesSQL = `SELECT /* excalibase:platform */
 			n.nspname AS schema,
 			c.relname AS table_name,
 			EXISTS (

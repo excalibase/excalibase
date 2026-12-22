@@ -111,8 +111,7 @@ func buildDropTriggerSQL(schema, table, name string) string {
 	return "DROP TRIGGER " + QuoteIdent(name) + " ON " + QuoteIdent(schema) + "." + QuoteIdent(table)
 }
 
-const triggersQuery = `
-SELECT
+const triggersQuery = `SELECT /* excalibase:platform */
     t.tgname AS name,
     c.relname AS table_name,
     n.nspname AS schema_name,

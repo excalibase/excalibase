@@ -30,8 +30,7 @@ func PostgresSource(introspector *schema.Introspector) Source {
 	return postgresSource{introspector}
 }
 
-const enumsQuery = `
-SELECT n.nspname, t.typname, string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder),
+const enumsQuery = `SELECT /* excalibase:platform */ n.nspname, t.typname, string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder),
        coalesce(c.table_name, ''), coalesce(c.column_name, '')
 FROM pg_type t
 JOIN pg_namespace n ON n.oid = t.typnamespace
