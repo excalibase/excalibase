@@ -1696,7 +1696,7 @@ Any S3 client (aws cli, rclone, SDKs) reaches a project's buckets at `https://s3
 
 | Variable | Meaning |
 |----------|---------|
-| `S3_PUBLIC_URL` | set, it turns on the gateway and the key page's endpoint (set on both) |
+| `S3_PUBLIC_URL` | set, it turns on the gateway and the key page's endpoint (set on both). Unset on provisioning, the key routes (Studio and MCP) are not mounted and `/api/config` reports `features.s3` false, so no key is issued with an empty endpoint |
 | `PROVISIONING_URL` | provisioning's internal address (required) |
 | `S3_GATEWAY_TOKEN_FILE` / `S3_GATEWAY_TOKEN` | the `svc-s3gateway` token; the file is re-read on every call so a rotation needs no restart |
 | `S3_GATEWAY_LISTEN` | listen address, default `:8333` |

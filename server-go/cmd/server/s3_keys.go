@@ -74,17 +74,20 @@ func serveS3KeysByProject(cfg config.AppConfig, keys *s3keys.Service, sqlStore s
 	keys.SetServing(s3KeyServing{guard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore)})
 }
 
-// wireS3Keys revokes a deleted project's keys and serves them to Studio and MCP.
+// wireS3Keys revokes a deleted project's keys and serves them to Studio and MCP. Keys that exist are always revoked
+// with their project and the gateway always asks the project's standing; the key routes (Studio and MCP) exist only
+// where S3 is offered, so no key is issued with an empty endpoint (EXC-1075).
 func wireS3Keys(cfg config.AppConfig, keys *s3keys.Service, sqlStore storage.PlatformStore, provSvc *service.ProvisioningService) *handler.S3KeysHandler {
 	if keys == nil {
 		return nil
 	}
 	provSvc.SetS3KeyPurger(keys)
 	serveS3KeysByProject(cfg, keys, sqlStore)
+	if !cfg.S3Offered() {
+		log.Println("INFO: S3 access keys are not offered: the key routes are not mounted (set S3_PUBLIC_URL, which the chart does with s3Gateway.enabled)")
+		return nil
+	}
 	h := handler.NewS3KeysHandler(keys, cfg.S3PublicURL)
 	h.SetAuditLog(sqlStore)
-	if cfg.S3PublicURL == "" {
-		log.Println("WARN: S3_PUBLIC_URL is not set; Studio cannot tell S3 clients where the gateway is")
-	}
 	return h
 }

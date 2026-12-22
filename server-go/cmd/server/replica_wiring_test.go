@@ -97,6 +97,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"stop ends inside the grace period":       "boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))",
 		"MCP settings get the tokens":             "settings.Confirmations = d.mcpConfirms",
 		"S3 keys ask the project's standing":      "serveS3KeysByProject(cfg, keys, sqlStore)",
+		"S3 keys go with a deleted project":       "provSvc.SetS3KeyPurger(keys)",
 	} {
 		found := false
 		for _, call := range wired {
