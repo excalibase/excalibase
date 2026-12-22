@@ -45,13 +45,48 @@ describe('migrations', () => {
     renderTab(<MigrationsView project={database()} />);
     const row = (await screen.findByText('init')).closest('tr') as HTMLElement;
     expect(within(row).getByText('first one')).toBeInTheDocument();
-    expect(within(row).getByText('ana')).toBeInTheDocument();
+    expect(await within(row).findByText('Ana')).toBeInTheDocument();
     expect(within(row).getByText('12ms')).toBeInTheDocument();
     expect(within(row).getByText('abcdef12')).toBeInTheDocument();
     for (const name of ['Version', 'Name', 'Status', 'Applied at', 'Applied by', 'Duration', 'Checksum']) expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
     expect(screen.getByText('1 applied')).toBeInTheDocument();
     expect(within(row).getByText('Applied')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
+  });
+
+  describe('Applied by', () => {
+    const history = (appliedBy?: string) => [{ ...HISTORY[0], appliedBy }];
+    beforeEach(() => { plane.routes['/orgs/org-1/members'] = [{ userId: 'ana', username: 'Ana' }]; });
+
+    test("shows the member's name, not the id", async () => {
+      plane.routes['/provision/p1/migrations'] = history('ana');
+      renderTab(<MigrationsView project={database()} />);
+      expect(await screen.findByText('Ana')).toBeInTheDocument();
+      expect(screen.queryByText('ana')).not.toBeInTheDocument();
+    });
+
+    test('the signed-in account sees its own username', async () => {
+      plane.routes['/provision/p1/migrations'] = history('1');
+      renderTab(<MigrationsView project={database()} />);
+      expect(await screen.findByText('u')).toBeInTheDocument();
+    });
+
+    test('an id nobody can read shows Another account, never the id', async () => {
+      plane.routes['/provision/p1/migrations'] = history('stranger-id');
+      renderTab(<MigrationsView project={database()} />);
+      expect(await screen.findByText('init')).toBeInTheDocument();
+      await settle();
+      expect(screen.getByText('Another account')).toBeInTheDocument();
+      expect(screen.queryByText('stranger-id')).not.toBeInTheDocument();
+    });
+
+    test('an empty applied-by stays empty', async () => {
+      plane.routes['/provision/p1/migrations'] = history(undefined);
+      renderTab(<MigrationsView project={database()} />);
+      expect(await screen.findByText('init')).toBeInTheDocument();
+      await settle();
+      expect(screen.queryByText('Another account')).not.toBeInTheDocument();
+    });
   });
 
   test('says when none have run, and a failed load is an error', async () => {
