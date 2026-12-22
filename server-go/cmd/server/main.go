@@ -100,6 +100,8 @@ func handleCLIArgs() bool {
 	case "help", "--help", "-h":
 		printHelp()
 		return true
+	default:
+		os.Exit(refuseUnknownCommand(os.Args[1], os.Stderr))
 	}
 	return false
 }
@@ -942,6 +944,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	registryCreds := registryCredentials(vc, store, appRuntime)
 	if registryCreds != nil {
 		registryCreds.SetInternalRegistry(internalRegistry)
+		registryCreds.SetLocalRegistries(cfg.AppLocalRegistries)
 	}
 	withRegistryCredentials(appDeploySvc, registryCreds)
 	appDeploySvc.SetInternalRegistry(internalRegistry)
