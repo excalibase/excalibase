@@ -141,7 +141,7 @@ tenant. Switching to `cilium` replaces a runtime's NetworkPolicy fence on its
 next deploy or allowlist change (the Cilium fence is applied first, then the
 NetworkPolicy removed). With the default minikube CNI neither is enforced.
 
-**Single host (per-project runtime, `FEATURE_FUNCTIONRUNTIMEDOCKER`).** The
+**Single host (per-project runtime, `DENO_RUNTIME_IMAGE`).** The
 runtime is a gVisor container on its own network. With `APP_EGRESS=internet` and
 an allowlist, the host firewall holds that network to the allowlist's TCP ports,
 as the `networkpolicy` fence does on a cluster; see
