@@ -73,7 +73,7 @@ func serverStatementTimeout(conn *sql.Conn) time.Duration {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	var millis sql.NullInt64
-	err := conn.QueryRowContext(ctx, "SELECT (EXTRACT(EPOCH FROM current_setting('statement_timeout')::interval) * 1000)::bigint").Scan(&millis)
+	err := conn.QueryRowContext(ctx, "SELECT /* excalibase:platform */ (EXTRACT(EPOCH FROM current_setting('statement_timeout')::interval) * 1000)::bigint").Scan(&millis)
 	if err != nil || !millis.Valid {
 		return 0
 	}
