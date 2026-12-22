@@ -49,7 +49,7 @@ func (s *Service) S3BeginPut(ctx context.Context, projectID, bucketName, tier st
 	if req.Size > MaxSingleCopyBytes || (bucket.FileSize > 0 && req.Size > bucket.FileSize) {
 		return nil, ErrEntityTooLarge
 	}
-	if err := s.validateUploadRequest(ctx, projectID, tier, bucket, UploadURLRequest{Key: req.Key, MimeType: req.MimeType, Size: req.Size}); err != nil {
+	if err := s.validateUploadRequest(ctx, projectID, tier, bucket, UploadURLRequest{Key: req.Key, MimeType: req.MimeType, Size: req.Size}, true); err != nil {
 		return nil, err
 	}
 	signer, ok := s.objects.(InternalWriteSigner)

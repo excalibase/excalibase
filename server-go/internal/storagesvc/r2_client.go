@@ -221,9 +221,12 @@ func (r *R2Client) InternalSignedGetURL(ctx context.Context, projectID, bucketID
 
 // InternalSignedPutURL mints an upload link for the platform's own network. It
 // pins the type and length like SignedPutURL, so the link authorises exactly
-// one object of one size.
+// one object of one size. A length of zero is allowed here only: the signer
+// binds content-length above zero only, so an empty link pins the type but not
+// the length, and it never leaves the platform's network (the gateway sends
+// the empty body itself, and the confirm reads the stored size back).
 func (r *R2Client) InternalSignedPutURL(ctx context.Context, projectID, bucketID, key, mimeType string, size int64, ttl time.Duration) (string, error) {
-	if mimeType == "" || size <= 0 {
+	if mimeType == "" || size < 0 {
 		return "", fmt.Errorf("r2: content type and length required to sign an upload")
 	}
 	storeKey, err := objectKey(projectID, bucketID, key)
