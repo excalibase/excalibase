@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -23,7 +22,7 @@ type BackupHandler struct {
 	documentDBEnabled bool
 	// audit records started copies (EXC-667); nil records nothing.
 	audit auditWriter
-	// hosted holds a saved schedule to the plan's backup limit (EXC-1045); a self-hosted install is not.
+	// hosted refuses schedule changes: the plan fixes them (EXC-1045, EXC-1074). A self-hosted install sets its own.
 	hosted bool
 }
 
@@ -49,10 +48,10 @@ func (h *BackupHandler) SetDocumentDBEnabled(enabled bool) { h.documentDBEnabled
 // DocumentDBEnabled reports whether this installation runs DocumentDB.
 func (h *BackupHandler) DocumentDBEnabled() bool { return h.documentDBEnabled }
 
-// SetHosted holds the schedules this handler saves to the plan's backup limit: one backup a day, kept 7 days.
+// SetHosted marks the hosted platform, where the backup schedule is the plan's and cannot be changed.
 func (h *BackupHandler) SetHosted(hosted bool) { h.hosted = hosted }
 
-// Hosted reports whether saved schedules are held to the plan's limit.
+// Hosted reports whether schedule changes are refused.
 func (h *BackupHandler) Hosted() bool { return h.hosted }
 
 // Service exposes the underlying BackupService so the platform can
@@ -429,11 +428,16 @@ func (h *BackupHandler) GetWalLag(w http.ResponseWriter, r *http.Request) {
 // the running cron. Body:
 //
 //	{ "cron": "0 2 * * *", "retentionDays": 7, "enabled": true }
+//
+// Self-hosted only: the hosted platform answers 409.
 func (h *BackupHandler) UpsertSchedule(w http.ResponseWriter, r *http.Request) {
+	if h.refuseHostedSchedule(w) {
+		return
+	}
 	projectID := chi.URLParam(r, "projectId")
 	var body struct {
 		Cron          string `json:"cron"`
-		RetentionDays int    `json:"retentionDays"`
+		RetentionDays *int   `json:"retentionDays"`
 		Enabled       bool   `json:"enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -452,13 +456,14 @@ func (h *BackupHandler) UpsertSchedule(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "scheduler not configured", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.settleScheduleLimits(w, projectID, &body.RetentionDays, body.Cron) {
+	retentionDays, ok := scheduleRetention(w, body.RetentionDays)
+	if !ok {
 		return
 	}
 	sch := &domain.BackupSchedule{
 		ProjectID:     projectID,
 		Cron:          body.Cron,
-		RetentionDays: body.RetentionDays,
+		RetentionDays: retentionDays,
 		Enabled:       body.Enabled,
 	}
 	if err := h.scheduler.Register(r.Context(), sch); err != nil {
@@ -469,33 +474,11 @@ func (h *BackupHandler) UpsertSchedule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, sch)
 }
 
-// settleScheduleLimits holds a hosted project's schedule to its plan's limit: a retention or a frequency past it
-// is a 400, and a retention left out is the plan's, never "keep forever". It reports whether the request goes on.
-func (h *BackupHandler) settleScheduleLimits(w http.ResponseWriter, projectID string, retentionDays *int, cron string) bool {
-	if !h.hosted || h.svc == nil {
-		return true
-	}
-	inst, err := h.svc.GetInstance(projectID)
-	if err != nil || inst == nil {
-		httpError(w, errNotFound, http.StatusNotFound)
-		return false
-	}
-	limit, err := config.BackupLimitFor(inst.Tier)
-	if err != nil {
-		log.Printf("backup schedule for %s: %v", projectID, err)
-		httpError(w, "the backup schedule could not be saved; try again in a moment", http.StatusInternalServerError)
-		return false
-	}
-	if err := errors.Join(limit.CheckRetention(*retentionDays), limit.CheckSchedule(cron)); err != nil {
-		httpError(w, err.Error(), http.StatusBadRequest)
-		return false
-	}
-	*retentionDays = limit.SettleRetention(*retentionDays)
-	return true
-}
-
 // DeleteSchedule removes the persistent schedule + the live cron job.
 func (h *BackupHandler) DeleteSchedule(w http.ResponseWriter, r *http.Request) {
+	if h.refuseHostedSchedule(w) {
+		return
+	}
 	projectID := chi.URLParam(r, "projectId")
 	if h.scheduler == nil {
 		httpError(w, "scheduler not configured", http.StatusServiceUnavailable)

@@ -52,9 +52,6 @@ const (
 // VerificationName is the TXT record that proves control of hostname.
 func VerificationName(hostname string) string { return verificationLabel + hostname }
 
-// excalibaseLabel is the registered-domain label no customer hostname may carry.
-const excalibaseLabel = "excalibase"
-
 // CustomHostname is a customer's own domain serving one site, through Cloudflare for SaaS.
 type CustomHostname struct {
 	ID        string `json:"id"`
@@ -142,18 +139,11 @@ func NormalizeHostname(raw, baseDomain string, reserved []string) (string, error
 	if tld := host[strings.LastIndex(host, ".")+1:]; strings.Trim(tld, "abcdefghijklmnopqrstuvwxyz") != "" {
 		return "", fmt.Errorf("%q is under an internationalised top-level domain, which is not supported", host)
 	}
-	registered, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
+	if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
 		return "", fmt.Errorf("%q is not a host name", host)
 	}
-	if label, _, _ := strings.Cut(registered, "."); label == excalibaseLabel {
-		return "", fmt.Errorf("%q is a domain of the platform's own", host)
-	}
-	for _, domain := range reserved {
-		domain = strings.ToLower(strings.TrimSpace(domain))
-		if domain != "" && (host == domain || strings.HasSuffix(host, "."+domain)) {
-			return "", fmt.Errorf("%q is under the platform's own domain", host)
-		}
+	if err := apphost.CheckPlatformHost(host, reserved); err != nil {
+		return "", errors.New(strings.Replace(err.Error(), apphost.ErrInvalidDomain.Error()+": ", "", 1))
 	}
 	return host, nil
 }

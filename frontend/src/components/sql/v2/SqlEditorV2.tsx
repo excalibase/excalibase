@@ -8,7 +8,7 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import { basicSetup } from 'codemirror';
 import { useAdvisedQuery, useTables } from '../../../hooks/useSchema';
 import { useInstance } from '../../../hooks/useProvisioning';
-import { useProjectRole } from '../../../hooks/useProjectRole';
+import { roleReason, useProjectRole } from '../../../hooks/useProjectRole';
 import { isMySQLProject } from '../../../utils/engine';
 import { sqlDialectFor } from '../../../utils/engineSql';
 import { serverErrorMessage } from '../../../utils/serverError';
@@ -30,21 +30,6 @@ const EDITOR_THEME = EditorView.theme({
   '&': { height: '220px', fontSize: '14px' },
   '.cm-scroller': { overflow: 'auto' },
 });
-
-interface RoleState {
-  readonly isLoading: boolean;
-  readonly failed: boolean;
-  readonly canDevelop: boolean;
-  readonly role: string | null;
-}
-
-// Why Run is off, or null when it is on (or the role is still loading). A role that could not be read turns it off too.
-function readOnlyReason({ isLoading, failed, canDevelop, role }: RoleState): string | null {
-  if (isLoading || canDevelop) return null;
-  if (failed) return "We couldn't load your role on this project, so running SQL is turned off. Reload the page to try again.";
-  if (role === 'viewer') return 'You are a Viewer on this project. Running SQL needs the Developer role or above.';
-  return 'Your role on this project does not allow running SQL. It needs the Developer role or above.';
-}
 
 // The project's SQL editor: tables and history beside a tabbed editor, with the result under it.
 // embedded: inside the database panel's Data tab, whose own list of tables stands in for the sidebar.
@@ -72,7 +57,7 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
   const mysql = isMySQLProject(project);
   const dialect = sqlDialectFor(project);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
-  const blocked = readOnlyReason(role);
+  const blocked = roleReason(role, 'running SQL');
   const canRun = canDevelop && !execute.isPending;
   const backfills = canDevelop;
   const [backfillOffer, setBackfillOffer] = useState<StartBackfill | null>(null);

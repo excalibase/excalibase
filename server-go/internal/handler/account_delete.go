@@ -28,16 +28,21 @@ const (
 	auditActionTransfer       = "org.ownership_transferred"
 	auditResourceOrg          = "org"
 	statusPendingDeletion     = "pending"
+	statusDeletingNow         = "deleting"
+	statusConfirmByEmail      = "confirm_by_email"
+	accountDeleteUnavailable  = "account deletion is unavailable"
+	accountDeleteNowTyped     = "type the words delete now to confirm"
 	transferNeedsPassword     = "set a password first (use the reset link), then transfer the organization"
 	accountDeleteConfirmTyped = "type your account's email address to confirm"
 )
 
 type accountDeleter interface {
 	Preview(ctx context.Context, userID string) (*accountdelete.Holdings, error)
-	Request(ctx context.Context, userID string) (*accountdelete.Outcome, error)
-	StartConfirm(ctx context.Context, user *domain.User) error
+	Request(ctx context.Context, userID string, deleteNow bool) (*accountdelete.Outcome, error)
+	StartConfirm(ctx context.Context, user *domain.User, deleteNow bool) error
 	Confirm(ctx context.Context, userID, token string) (*accountdelete.Outcome, error)
 	Cancel(ctx context.Context, token string) (*accountdelete.Cancelled, error)
+	accountDeleteNower
 }
 
 type ownershipStore interface {
@@ -55,6 +60,7 @@ type AccountDeleteHandler struct {
 	ownership ownershipStore
 	notifier  ownershipNotifier
 	audit     auditWriter
+	users     deletionUsers
 	// tokenLimit bounds guesses at a mailed token; nil adds none.
 	tokenLimit func(http.Handler) http.Handler
 }
@@ -74,6 +80,9 @@ func (h *AccountDeleteHandler) SetOwnership(store ownershipStore, notifier owner
 // SetAuditLog records transfers; the deletion service audits the deletion itself.
 func (h *AccountDeleteHandler) SetAuditLog(audit auditWriter) { h.audit = audit }
 
+// SetUsers wires the account lookup the delete-now route re-checks the password of; without it that route is refused.
+func (h *AccountDeleteHandler) SetUsers(users deletionUsers) { h.users = users }
+
 // SetTokenLimit puts a limiter in front of the two routes that take a mailed token.
 func (h *AccountDeleteHandler) SetTokenLimit(limit func(http.Handler) http.Handler) {
 	h.tokenLimit = limit
@@ -86,9 +95,11 @@ func (h *AccountDeleteHandler) SelfRoutes(r chi.Router) {
 	h.limited(r).Post("/delete/confirm", h.confirm)
 }
 
-// CancelRoute mounts the public cancel under /api/auth/account: the account is switched off, so no session exists.
+// CancelRoute mounts the public cancel, and the public delete-now of the grace period, under /api/auth/account:
+// the account is switched off, so no session exists. Both take the mailed token, so they share the guess limit.
 func (h *AccountDeleteHandler) CancelRoute(r chi.Router) {
 	h.limited(r).Post("/delete/cancel", h.cancel)
+	h.limited(r).Post("/delete/now", h.deleteNowDuringGrace)
 }
 
 func (h *AccountDeleteHandler) limited(r chi.Router) chi.Router {
@@ -143,6 +154,9 @@ type accountDeleteBody struct {
 	Code         string `json:"code"`
 	RecoveryCode string `json:"recoveryCode"`
 	Confirm      string `json:"confirm"`
+	// DeleteNow skips the 7 days; ConfirmNow is then the words typed to say so (EXC-1111c).
+	DeleteNow  bool   `json:"deleteNow"`
+	ConfirmNow string `json:"confirmNow"`
 }
 
 type deletionTokenBody struct {
@@ -174,8 +188,12 @@ func (h *AccountDeleteHandler) request(w http.ResponseWriter, r *http.Request) {
 		httpError(w, accountDeleteConfirmTyped, http.StatusBadRequest)
 		return
 	}
+	if body.DeleteNow && !typedDeleteNow(body.ConfirmNow) {
+		httpError(w, accountDeleteNowTyped, http.StatusBadRequest)
+		return
+	}
 	if h.fresh == nil {
-		httpError(w, "account deletion is unavailable", http.StatusServiceUnavailable)
+		httpError(w, accountDeleteUnavailable, http.StatusServiceUnavailable)
 		return
 	}
 	byEmail, err := h.fresh.Reauthenticate(r, user, FreshAuthProof{Password: body.Password, Code: body.Code, RecoveryCode: body.RecoveryCode})
@@ -184,19 +202,19 @@ func (h *AccountDeleteHandler) request(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if byEmail {
-		if err := h.svc.StartConfirm(r.Context(), user); err != nil {
+		if err := h.svc.StartConfirm(r.Context(), user, body.DeleteNow); err != nil {
 			writeAccountDeletionError(w, "start confirm", err)
 			return
 		}
-		writeJSONStatus(w, http.StatusAccepted, map[string]string{statusKey: "confirm_by_email"})
+		writeJSONStatus(w, http.StatusAccepted, map[string]string{statusKey: statusConfirmByEmail})
 		return
 	}
-	outcome, err := h.svc.Request(r.Context(), user.ID)
+	outcome, err := h.svc.Request(r.Context(), user.ID, body.DeleteNow)
 	if err != nil {
 		writeAccountDeletionError(w, "request", err)
 		return
 	}
-	writeJSONStatus(w, http.StatusAccepted, map[string]any{statusKey: statusPendingDeletion, "dueAt": outcome.DueAt})
+	writeJSONStatus(w, http.StatusAccepted, outcomeBody(outcome))
 }
 
 func (h *AccountDeleteHandler) confirm(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +232,16 @@ func (h *AccountDeleteHandler) confirm(w http.ResponseWriter, r *http.Request) {
 		writeAccountDeletionError(w, "confirm", err)
 		return
 	}
-	writeJSONStatus(w, http.StatusAccepted, map[string]any{statusKey: statusPendingDeletion, "dueAt": outcome.DueAt})
+	writeJSONStatus(w, http.StatusAccepted, outcomeBody(outcome))
+}
+
+// outcomeBody is the answer to a recorded deletion: pending with its date, or deleting when there is no wait.
+func outcomeBody(outcome *accountdelete.Outcome) map[string]any {
+	status := statusPendingDeletion
+	if outcome.DeleteNow {
+		status = statusDeletingNow
+	}
+	return map[string]any{statusKey: status, "dueAt": outcome.DueAt}
 }
 
 func (h *AccountDeleteHandler) cancel(w http.ResponseWriter, r *http.Request) {

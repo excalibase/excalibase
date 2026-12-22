@@ -130,6 +130,43 @@ describe('From the internet', () => {
   });
 });
 
+describe('From the internet on a MySQL project (EXC-1104)', () => {
+  const mysqlProject = () => database({ databaseType: 'MYSQL' });
+  const openMySQL = async (extra: Record<string, unknown>) => {
+    setup({ endpoint: { port: 3306, ...extra } });
+    renderTab(<DbConnectTab project={mysqlProject()} />);
+    await settle();
+    return screen.getByRole('region', { name: 'From the internet' });
+  };
+
+  test('MySQL project shows no psql line', async () => {
+    const card = await openMySQL({ publicEnabled: true });
+    expect(card).not.toHaveTextContent('psql');
+    expect(within(card).queryByRole('button', { name: 'Copy psql command' })).not.toBeInTheDocument();
+  });
+
+  test('once the port is open it shows the mysql command that verifies the server', async () => {
+    const card = await openMySQL({ publicEnabled: true });
+    expect(within(card).getByText(
+      'mysql --host=db.example.test --port=3306 --user=app_user --password --ssl-mode=VERIFY_IDENTITY --ssl-ca=p1-ca.crt shop',
+    )).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Copy mysql command' })).toBeEnabled();
+  });
+
+  test('it says where the certificate file in the command comes from', async () => {
+    const card = await openMySQL({ publicEnabled: true, caCertificate: 'PEM' });
+    expect(card).toHaveTextContent('Download p1-ca.crt under Connection strings below.');
+  });
+
+  test('while the port is off the mysql line is a pattern with a Copy that says why it is off', async () => {
+    const card = await openMySQL({});
+    expect(within(card).getByText(/mysql --host=\[host\] --port=\[port\] --user=\[username\]/)).toBeInTheDocument();
+    const copy = within(card).getByRole('button', { name: 'Copy mysql command' });
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('title', 'Open the public port first');
+  });
+});
+
 describe('Password', () => {
   test('reset is offered, a database user is a link to the roles page, and the one-time rule is stated', async () => {
     await open();

@@ -24,6 +24,7 @@ import { card, Fact } from './sections';
 import { formatInstant } from '../../../utils/instant';
 import { addCreditText } from '../../../utils/support';
 import { RetryFailedCard } from './RetryFailedCard';
+import { connectionsLabel } from './connectionsLabel';
 
 const NOT_AVAILABLE = 'Not available';
 
@@ -47,7 +48,7 @@ function LiveState({ project }: { readonly project: DatabaseInstance }) {
         <Fact label="Status"><ToneBadge {...status} /></Fact>
         <Fact label="Version">{project.postgresVersion ?? project.mysqlVersion ?? NOT_AVAILABLE}</Fact>
         <Fact label="Size">{size ?? disk ?? NOT_AVAILABLE}</Fact>
-        <Fact label="Connections">{metrics?.activeConnections == null ? NOT_AVAILABLE : `${metrics.activeConnections} of ${metrics.maxConnections ?? '—'}`}</Fact>
+        <Fact label="Connections">{connectionsLabel(metrics?.activeConnections, metrics?.maxConnections) ?? NOT_AVAILABLE}</Fact>
         <Fact label="Last backup">{newest ? formatWhen(newest.timestamp) : 'None yet'}</Fact>
         <Fact label="Compute">{compute}</Fact>
       </dl>

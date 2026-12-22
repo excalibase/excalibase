@@ -46,10 +46,11 @@ func TestAlertWireShape(t *testing.T) {
 }
 
 func TestPerformanceSummaryWireShape(t *testing.T) {
-	active, total, slow := 3, 12, 2
+	active, slow := 3, 2
+	limit := 60
 	hit, avg := 99.4, 12.5
 	assertWireFixture(t, "performance-summary.json", PerformanceSummary{
-		ActiveConnections: &active, TotalConnections: &total, CacheHitRatio: &hit,
+		ActiveConnections: &active, MaxConnections: &limit, CacheHitRatio: &hit,
 		DatabaseSize: "48 MB", SlowQueryCount: &slow, AvgQueryTimeMs: &avg,
 		Available: false, UnavailableReason: "pg_stat_statements extension is not enabled",
 	})

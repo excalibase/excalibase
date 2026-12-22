@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useAddColumn, useColumns, useDeleteRow, useDropColumn, useDropTable, useInsertRow, useRows, useUpdateRow } from '../../../../hooks/useSchema';
 import { usePermissionDocument } from '../../../../hooks/usePermissions';
-import { useProjectRole } from '../../../../hooks/useProjectRole';
+import { roleReason, useProjectRole } from '../../../../hooks/useProjectRole';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { DropConfirm, type DropTarget } from '../../../tables/DropConfirm';
@@ -45,7 +45,10 @@ export function TableView({ projectId, table, schema, mysql, onDropped }: TableV
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [bulk, setBulk] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
-  const { canDevelop } = useProjectRole(projectId);
+  const role = useProjectRole(projectId);
+  const { canDevelop } = role;
+  // Writes need the Developer role, as the server's rule does; while the role loads they are off and say nothing.
+  const writeReason = roleReason(role, 'changing data');
   const permissions = usePermissionDocument(projectId, canDevelop);
   const columns = useColumns(projectId, table);
   const rows = useRows(projectId, table, { limit: size, offset: page * size, sort: sort?.col, order: sort?.order });
@@ -138,9 +141,10 @@ export function TableView({ projectId, table, schema, mysql, onDropped }: TableV
     <div className="flex min-w-0 flex-1 flex-col lg:flex-row" data-testid="tables-detail">
       <div className="flex min-w-0 flex-1 flex-col">
         <TableToolbar table={table} total={data?.totalCount} badges={apiBadges(permissions.data, schema, table)}
-          columns={data?.columns ?? []} sort={sort} selected={ticked.length} refreshing={rows.isFetching}
+          columns={data?.columns ?? []} sort={sort} selected={ticked.length} refreshing={rows.isFetching} canWrite={canDevelop} writeReason={writeReason}
           onSort={(next) => move(() => { setSort(next); setPage(0); })} onRefresh={() => void rows.refetch()}
           onColumns={() => setColumnsOpen(true)} onInsert={() => { setSelected(new Set()); setEditing({ kind: 'new' }); }} onExport={exportRows} onDelete={askBulkDelete} />
+        {writeReason && <p data-testid="write-reason" className="border-b border-border-primary px-3.5 py-2 text-xs text-text-tertiary">{writeReason}</p>}
         {bulkError && <p role="alert" data-testid="bulk-delete-error" className="border-b border-border-primary px-3.5 py-2 text-xs text-bad-text">{bulkError}</p>}
         {gridBody()}
         <TableFooter page={page} size={size} total={data?.totalCount ?? 0} onPage={(next) => move(() => setPage(next))} onSize={(next) => move(() => { setSize(next); setPage(0); })} />
@@ -148,12 +152,12 @@ export function TableView({ projectId, table, schema, mysql, onDropped }: TableV
       {editing && columns.data && (
         <RowEditor key={editing.kind === 'new' ? 'new' : editing.original[pk]} mode={editing.kind === 'new' ? 'insert' : 'edit'} title={editing.kind === 'new' ? `Insert row into ${table}` : `Edit row ${editing.number}`}
           columns={columns.data} initial={editing.kind === 'new' ? {} : editing.original}
-          saving={insert.isPending || update.isPending} onSave={save} onClose={() => setEditing(null)}
+          saving={insert.isPending || update.isPending} readOnly={!canDevelop} onSave={save} onClose={() => setEditing(null)}
           onDelete={() => editing.kind === 'edit' && setDrop({ type: 'row', name: editing.original[pk], pkCol: pk })} />
       )}
       <ColumnsPanel open={columnsOpen} table={table} columns={columns.data ?? []} mysql={mysql} adding={addColumn.isPending}
         onAdd={(column) => addColumn.mutate({ tableName: table, ...column })} onDropColumn={(name) => setDrop({ type: 'column', name })}
-        onDropTable={() => setDrop({ type: 'table', name: table })} onClose={() => setColumnsOpen(false)} />
+        onDropTable={() => setDrop({ type: 'table', name: table })} onClose={() => setColumnsOpen(false)} canWrite={canDevelop} writeReason={writeReason} />
       <DropConfirm projectId={projectId} table={table} target={drop} onClose={() => setDrop(null)} onConfirm={confirmDrop}
         loading={dropTable.isPending || dropColumn.isPending || remove.isPending} />
       <ConfirmModal open={bulk} onClose={() => setBulk(false)} onConfirm={deleteSelected} destructive loading={remove.isPending}

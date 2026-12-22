@@ -26,7 +26,10 @@ var _ DomainStore = (*PostgresDomainStore)(nil)
 
 const domainColumns = `id, project_id, app_id, hostname, status, failure_reason, consecutive_failures, verified_at, last_checked_at, created_at`
 
-func (s *PostgresDomainStore) Add(d *Domain) error {
+func (s *PostgresDomainStore) Add(d *Domain, limit int) error {
+	if limit <= 0 {
+		limit = MaxDomainsPerApp
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin domain add: %w", err)
@@ -40,8 +43,8 @@ func (s *PostgresDomainStore) Add(d *Domain) error {
 		d.ProjectID, d.AppID).Scan(&held); err != nil {
 		return fmt.Errorf("count app domains: %w", err)
 	}
-	if held >= MaxDomainsPerApp {
-		return ErrDomainLimit
+	if held >= limit {
+		return NewDomainLimitError(limit)
 	}
 	_, err = tx.Exec(`INSERT INTO app_domains (id, project_id, app_id, hostname, status, created_at, container_id)
 		VALUES ($1, $2, $3, $4, $5, $6, (SELECT container_id FROM apps WHERE project_id = $2 AND id = $3))`, d.ID, d.ProjectID, d.AppID, d.Hostname, d.Status, d.CreatedAt)

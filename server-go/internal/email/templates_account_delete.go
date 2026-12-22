@@ -43,6 +43,7 @@ const deletionRequestedHTML = accountDeleteHTMLOpen + `<p>Your {{.ProductName}} 
 <p>You have been signed out everywhere, and your personal access tokens, SSH keys, S3 keys, site deploy tokens and the service account keys you made no longer work. Projects of organizations you own alone are stopped and will be deleted with the account.</p>
 <p>Changed your mind? <a href="{{.CancelURL}}">Cancel the deletion</a> before {{.Due}}. Your account and projects come back; you then sign in again and make new keys.</p>
 <p style="font-size:12px;word-break:break-all;">{{.CancelURL}}</p>
+<p>Want it gone now instead of waiting? The same page lets you <a href="{{.CancelURL}}">delete everything now</a>. That cannot be undone.</p>
 <p>If you did not ask for this, use the link now and change your password.</p>
 ` + accountDeleteHTMLClose
 
@@ -52,6 +53,8 @@ You have been signed out everywhere, and your personal access tokens, SSH keys, 
 
 Changed your mind? Cancel the deletion before {{.Due}}. Your account and projects come back; you then sign in again and make new keys:
 {{.CancelURL}}
+
+Want it gone now instead of waiting? The same page lets you delete everything now. That cannot be undone.
 
 If you did not ask for this, use the link now and change your password.
 `
@@ -68,6 +71,20 @@ Confirm the deletion within {{.ExpiresMin}} minutes, in the browser where you ar
 {{.ConfirmURL}}
 
 If you did not ask for this, do not use the link, and check who can sign in to your account.
+`
+
+const deletionNowConfirmHTML = accountDeleteHTMLOpen + `<p>Someone asked to delete your {{.ProductName}} account ({{.UserEmail}}) now, without waiting for the 7 days.</p>
+<p><a href="{{.ConfirmURL}}">Delete the account now</a> within {{.ExpiresMin}} minutes. Your account, your projects and their backups are removed for good and cannot be brought back.</p>
+<p style="font-size:12px;word-break:break-all;">{{.ConfirmURL}}</p>
+<p>If you did not ask for this, do not use the link. You can still cancel the deletion with the link in the earlier mail.</p>
+` + accountDeleteHTMLClose
+
+const deletionNowConfirmText = `Someone asked to delete your {{.ProductName}} account ({{.UserEmail}}) now, without waiting for the 7 days.
+
+Delete the account now within {{.ExpiresMin}} minutes. Your account, your projects and their backups are removed for good and cannot be brought back:
+{{.ConfirmURL}}
+
+If you did not ask for this, do not use the link. You can still cancel the deletion with the link in the earlier mail.
 `
 
 const accountDeletedHTML = accountDeleteHTMLOpen + `<p>Your {{.ProductName}} account ({{.UserEmail}}) and the organizations you owned alone have been deleted.</p>
@@ -143,6 +160,18 @@ func BuildAccountDeletionConfirmEmail(d AccountDeletionData) (Message, error) {
 		return Message{}, errAccountDeletionLink
 	}
 	return renderSignIn(deletionConfirmHTML, deletionConfirmText, "Confirm the deletion of your "+d.ProductName+accountSuffix, "account_delete_confirm", d.ProductName, d)
+}
+
+// BuildAccountDeleteNowConfirmEmail renders the link an account with no password deletes itself now with, during its grace.
+func BuildAccountDeleteNowConfirmEmail(d AccountDeletionData) (Message, error) {
+	d, err := prepareAccountDeletionMail(d)
+	if err != nil {
+		return Message{}, err
+	}
+	if siteHost(d.ConfirmURL) == "" || d.ExpiresMin <= 0 {
+		return Message{}, errAccountDeletionLink
+	}
+	return renderSignIn(deletionNowConfirmHTML, deletionNowConfirmText, "Confirm that you want your "+d.ProductName+accountSuffix+" deleted now", "account_delete_now_confirm", d.ProductName, d)
 }
 
 // BuildAccountDeletedEmail renders the final notice once the account is gone.

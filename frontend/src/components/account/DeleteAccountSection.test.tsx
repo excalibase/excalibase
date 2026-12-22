@@ -19,8 +19,8 @@ const DELETE_BUTTON = 'Delete my account';
 
 function Scheduled() {
   const location = useLocation();
-  const state = location.state as { dueAt?: string; sessionEnded?: boolean } | null;
-  return <p data-testid="scheduled-page">{state?.dueAt} {state?.sessionEnded ? 'session ended' : ''}</p>;
+  const state = location.state as { dueAt?: string; sessionEnded?: boolean; deleteNow?: boolean } | null;
+  return <p data-testid="scheduled-page">{state?.dueAt} {state?.sessionEnded ? 'session ended' : ''} {state?.deleteNow ? 'delete now' : ''}</p>;
 }
 
 function mockGets(previews: Array<DeletionPreview | Error>, features: Record<string, boolean> = { accountdelete: true }) {
@@ -85,6 +85,51 @@ describe('DeleteAccountSection', () => {
     expect(button).toBeDisabled();
     await u.type(screen.getByLabelText(/type your email address/i), 'm');
     expect(button).toBeEnabled();
+  });
+
+  test('the default is the 7 days: no typed words, and the request is the one it always was', async () => {
+    const u = userEvent.setup();
+    mockGets([OPEN_PREVIEW]);
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'pending', dueAt: DUE } } as never);
+    renderSection();
+    await u.type(await screen.findByLabelText('Your password'), PASSWORD);
+    expect(screen.getByTestId('delete-timing-wait')).toBeChecked();
+    expect(screen.queryByLabelText(/type the words/i)).not.toBeInTheDocument();
+    await u.type(screen.getByLabelText(/type your email address/i), EMAIL);
+    await u.click(screen.getByRole('button', { name: DELETE_BUTTON }));
+    await screen.findByTestId('scheduled-page');
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete', { password: PASSWORD, confirm: EMAIL });
+  });
+
+  test('delete now needs the address and the words, says it cannot be undone, and ends the session', async () => {
+    const u = userEvent.setup();
+    mockGets([OPEN_PREVIEW]);
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'deleting', dueAt: DUE } } as never);
+    renderSection();
+    await u.type(await screen.findByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByTestId('delete-timing-now'));
+    expect(screen.getByTestId('delete-account')).toHaveTextContent(/no way back/i);
+    const button = screen.getByRole('button', { name: 'Delete my account now' });
+    await u.type(screen.getByLabelText(/type your email address/i), EMAIL);
+    expect(button).toBeDisabled();
+    await u.type(screen.getByLabelText(/type the words/i), 'delete');
+    expect(button).toBeDisabled();
+    await u.type(screen.getByLabelText(/type the words/i), ' now');
+    expect(button).toBeEnabled();
+    await u.click(button);
+    expect(await screen.findByTestId('scheduled-page')).toHaveTextContent('session ended delete now');
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete', { password: PASSWORD, confirm: EMAIL, deleteNow: true, confirmNow: 'delete now' });
+  });
+
+  test('going back to the 7 days drops what was typed for delete now', async () => {
+    const u = userEvent.setup();
+    mockGets([OPEN_PREVIEW]);
+    renderSection();
+    await u.click(await screen.findByTestId('delete-timing-now'));
+    await u.type(screen.getByLabelText(/type the words/i), 'delete now');
+    await u.click(screen.getByTestId('delete-timing-wait'));
+    await u.click(screen.getByTestId('delete-timing-now'));
+    expect(screen.getByLabelText(/type the words/i)).toHaveValue('');
   });
 
   test('a request with the code goes to the scheduled page with its due date, which ends the session', async () => {

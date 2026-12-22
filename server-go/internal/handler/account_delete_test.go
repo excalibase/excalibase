@@ -35,22 +35,33 @@ type fakeAccountDeleter struct {
 	cancelled  []string
 	cancelErr  error
 	confirmErr error
+	// requestedNow and startedNow are the delete-now choice each request and mailed start carried.
+	requestedNow []bool
+	startedNow   []bool
+	// The delete-now route during the grace: pendingErr answers the token lookup, nowErr the deletion itself.
+	pendingErr error
+	nowErr     error
+	nowMailed  []string
+	nowByToken []string
+	nowByLink  []string
 }
 
 func (f *fakeAccountDeleter) Preview(context.Context, string) (*accountdelete.Holdings, error) {
 	return f.holdings, f.err
 }
 
-func (f *fakeAccountDeleter) Request(_ context.Context, userID string) (*accountdelete.Outcome, error) {
+func (f *fakeAccountDeleter) Request(_ context.Context, userID string, deleteNow bool) (*accountdelete.Outcome, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	f.requests = append(f.requests, userID)
-	return &accountdelete.Outcome{DueAt: deleteTestDue}, nil
+	f.requestedNow = append(f.requestedNow, deleteNow)
+	return &accountdelete.Outcome{DueAt: deleteTestDue, DeleteNow: deleteNow}, nil
 }
 
-func (f *fakeAccountDeleter) StartConfirm(_ context.Context, user *domain.User) error {
+func (f *fakeAccountDeleter) StartConfirm(_ context.Context, user *domain.User, deleteNow bool) error {
 	f.started = append(f.started, user.ID)
+	f.startedNow = append(f.startedNow, deleteNow)
 	return f.err
 }
 
@@ -96,6 +107,7 @@ type accountDeleteHarness struct {
 	mails     *recordingTransfers
 	audit     *recordingAudit
 	router    chi.Router
+	handler   *AccountDeleteHandler
 }
 
 func newAccountDeleteHarness() *accountDeleteHarness {
@@ -105,6 +117,14 @@ func newAccountDeleteHarness() *accountDeleteHarness {
 	handler.SetFreshAuth(h.fresh)
 	handler.SetOwnership(h.ownership, h.mails)
 	handler.SetAuditLog(h.audit)
+	h.handler = handler
+	h.rebuild()
+	return h
+}
+
+// rebuild mounts the handler's routes again, after a setting changed.
+func (h *accountDeleteHarness) rebuild() {
+	handler := h.handler
 	user := &domain.User{ID: deleteTestUser, Email: deleteTestEmail, Active: true}
 	signedIn := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +138,6 @@ func newAccountDeleteHarness() *accountDeleteHarness {
 	})
 	router.With(signedIn).Post("/api/orgs/{orgId}/transfer-ownership", handler.TransferOwnership)
 	h.router = router
-	return h
 }
 
 func (h *accountDeleteHarness) do(method, path, body string) *httptest.ResponseRecorder {

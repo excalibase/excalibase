@@ -1,5 +1,6 @@
 import { KeyRound, Link as LinkIcon } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { typeLabel } from '../../utils/typeLabel';
 import type { ColumnInfo } from '../../types/schema';
 
 interface TableNodeFieldProps {
@@ -8,10 +9,6 @@ interface TableNodeFieldProps {
 }
 
 export function TableNodeField({ column, isForeignKey }: TableNodeFieldProps): JSX.Element {
-  const typeDisplay = column.characterMaximumLength
-    ? `${column.dataType}(${column.characterMaximumLength})`
-    : column.dataType;
-
   return (
     <div className="flex items-center h-8 px-3 border-t border-border-primary hover:bg-surface-hover transition-colors text-sm">
       <div className="flex items-center gap-1 w-5 shrink-0">
@@ -30,7 +27,7 @@ export function TableNodeField({ column, isForeignKey }: TableNodeFieldProps): J
       </span>
 
       <span className="text-xs text-text-tertiary truncate ml-2 max-w-[120px]">
-        {typeDisplay}
+        {typeLabel(column)}
       </span>
 
       {!column.nullable && (

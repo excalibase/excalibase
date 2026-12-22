@@ -147,6 +147,7 @@ func (h *ProvisioningHandler) PutAuthProvider(w http.ResponseWriter, r *http.Req
 		httpError(w, "failed to save the provider", http.StatusInternalServerError)
 		return
 	}
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	h.recordAuthProvider(r, projectID, next, secret != "")
 	writeJSON(w, h.authProviderViewFor(next, orgSlug, projectID))
 }
@@ -173,6 +174,7 @@ func (h *ProvisioningHandler) DeleteAuthProvider(w http.ResponseWriter, r *http.
 		httpError(w, "failed to delete the provider", http.StatusInternalServerError)
 		return
 	}
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	if err := h.authOAuth.Secrets.Delete(domain.AuthProviderSecretPath(projectID, provider)); err != nil {
 		log.Printf("ERROR: delete the %s client secret of project %s: %v", provider, projectID, err)
 		httpError(w, "failed to delete the client secret", http.StatusInternalServerError)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
-import { hostRange, useAllowedSources, useSetAllowedSources, type AllowedSources } from '../api/allowedSources';
+import { callerOffer, hostRange, useAllowedSources, useSetAllowedSources, type AllowedSources } from '../api/allowedSources';
 import { refusalMessage } from '../api/clusterSettings';
 import { Button } from './Button';
 
@@ -93,6 +93,7 @@ export function DatabaseAllowList({ projectId }: DatabaseAllowListProps) {
         <AllowListEditor
           current={current}
           allowAny={allowAny}
+          sources={sources}
           draft={draft}
           setDraft={setDraft}
           setAllowAny={setAllowAny}
@@ -116,6 +117,7 @@ export function DatabaseAllowList({ projectId }: DatabaseAllowListProps) {
 interface EditorProps {
   readonly current: AllowedSources;
   readonly allowAny: boolean;
+  readonly sources: readonly string[];
   readonly draft: string;
   readonly saving: boolean;
   readonly setDraft: (value: string) => void;
@@ -124,7 +126,7 @@ interface EditorProps {
   readonly onSave: () => void;
 }
 
-function AllowListEditor({ current, allowAny, draft, saving, setDraft, setAllowAny, add, onSave }: EditorProps) {
+function AllowListEditor({ current, allowAny, sources, draft, saving, setDraft, setAllowAny, add, onSave }: EditorProps) {
   return (
     <div className="space-y-2">
       {!allowAny && (
@@ -150,11 +152,7 @@ function AllowListEditor({ current, allowAny, draft, saving, setDraft, setAllowA
           </Button>
         </div>
       )}
-      {!allowAny && current.callerAddress && (
-        <Button size="sm" variant="ghost" type="button" onClick={() => add(hostRange(current.callerAddress))}>
-          Add my address ({current.callerAddress})
-        </Button>
-      )}
+      {!allowAny && current.callerAddress && <CallerAddress callerAddress={current.callerAddress} sources={sources} add={add} />}
       <label htmlFor="allow-list-any" className="flex items-center gap-2 text-xs text-text-secondary">
         <input id="allow-list-any" type="checkbox" checked={allowAny} onChange={(e) => setAllowAny(e.target.checked)} />
         <span>Allow any address</span>
@@ -172,5 +170,21 @@ function AllowListEditor({ current, allowAny, draft, saving, setDraft, setAllowA
         Save
       </Button>
     </div>
+  );
+}
+
+function CallerAddress({ callerAddress, sources, add }: { readonly callerAddress: string; readonly sources: readonly string[]; readonly add: (entry: string) => void }) {
+  const offer = callerOffer(callerAddress, sources);
+  if (offer.kind === 'ipv4-first') {
+    return (
+      <p className="text-xs text-text-tertiary" data-testid="allow-list-ipv6-note">
+        Your address is IPv6 ({offer.address}). The database address is IPv4: add your IPv4 address or range first.
+      </p>
+    );
+  }
+  return (
+    <Button size="sm" variant="ghost" type="button" onClick={() => add(hostRange(offer.address))}>
+      Add my address ({offer.address})
+    </Button>
   );
 }
