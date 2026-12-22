@@ -201,14 +201,17 @@ func (r *BackupCredentialRenewer) listProjects(ctx context.Context) ([]*domain.D
 	}
 	answer := make(chan listed, 1)
 	go func() {
-		defer r.listing.Store(false)
+		// The flag is cleared before the answer is handed back, so a pass that starts the moment this
+		// one returns is never refused for a list that has in fact answered.
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				log.Printf("ERROR: backup credential renewal: project list panicked: %v\n%s", recovered, debug.Stack())
+				r.listing.Store(false)
 				answer <- listed{err: fmt.Errorf("project list panicked: %v", recovered)}
 			}
 		}()
 		instances, err := r.cfg.Instances.FindAll()
+		r.listing.Store(false)
 		answer <- listed{instances, err}
 	}()
 	select {
