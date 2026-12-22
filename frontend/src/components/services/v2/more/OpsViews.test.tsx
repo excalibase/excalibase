@@ -42,6 +42,7 @@ async function fill(version = 'V2') {
 describe('migrations', () => {
   test('shows the history with every column the old page had', async () => {
     plane.routes['/provision/p1/migrations'] = HISTORY;
+    plane.routes['/orgs/org-1/members'] = [{ userId: 'ana', username: 'Ana' }];
     renderTab(<MigrationsView project={database()} />);
     const row = (await screen.findByText('init')).closest('tr') as HTMLElement;
     expect(within(row).getByText('first one')).toBeInTheDocument();
