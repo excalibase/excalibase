@@ -150,14 +150,14 @@ func (c *ownerAccessCase) noMembershipEitherWay(t *testing.T) {
 	mustFail(t, c.owner, "SET ROLE "+roleApp, "permission denied")
 }
 
-// The owner's own DDL still works and stays its own; the trigger only acts
-// for the platform role.
+// The owner's own DDL still works and stays its own. The platform role may use
+// what the owner made (EXC-1102) but not create beside it.
 func (c *ownerAccessCase) ownerDDLUnaffected(t *testing.T) {
 	mustExec(t, c.owner, "CREATE SCHEMA mine")
 	mustExec(t, c.owner, "CREATE TABLE mine.notes (id int)")
-	if scanBool(t, c.admin, "SELECT has_schema_privilege($1, 'mine', 'USAGE')", roleApp) {
-		t.Fatal("the owner's schema was shared with the platform role by the trigger")
-	}
+	mustExec(t, c.app, "SELECT * FROM mine.notes")
+	mustFail(t, c.app, "CREATE TABLE mine.planted (id int)", "permission denied")
+	mustFail(t, c.app, "DROP TABLE mine.notes", "must be owner")
 }
 
 func (c *ownerAccessCase) reRegistrationKeepsAccess(t *testing.T) {

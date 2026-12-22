@@ -170,10 +170,11 @@ func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster
 	ReportRestoreProgress(ctx, domain.RestoreStepSafetyBackup)
 	id, err := cluster.TakeSafetyBackup(ctx, inst)
 	if err != nil {
-		return nil, &InPlaceRestoreError{
-			Public: "the backup taken before replacing the database did not complete, so nothing was changed; try again",
-			Cause:  err,
+		public, refused := backupRoomWords(err)
+		if !refused {
+			public = "the backup taken before replacing the database did not complete, so nothing was changed; try again"
 		}
+		return nil, &InPlaceRestoreError{Public: public, Cause: err}
 	}
 	target, err := cluster.InPlaceRecoveryTarget(ctx, inst, domain.RestoreRequest{BackupID: id})
 	if err != nil {

@@ -146,3 +146,14 @@ ALTER TABLE orders DROP COLUMN old_status;
 | `ALTER TYPE ... ADD VALUE` followed by more statements | the value cannot be used until the script commits | run it on its own first |
 
 A safe version that uses `CONCURRENTLY` cannot run inside a transaction, so it is offered for a statement run on its own.
+
+## Tables you create with your own login
+
+Tables you create over a direct connection with your database login show in Studio, and Studio and the platform can read
+and write their rows. They appear in the generated API only once a permission is added. Changing or dropping such a
+table still takes your own login.
+
+- This covers your login only, not tables created by other roles you add.
+- A new schema you create is shared the same way. Studio can read and write its tables but cannot create tables in it,
+  except in `public`.
+- If you drop the `public` schema, the next change made in Studio creates it again. The tables it held are gone.

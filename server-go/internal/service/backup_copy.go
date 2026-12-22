@@ -60,7 +60,12 @@ func (s *BackupService) pinCopyToNow(ctx context.Context, inst *domain.DatabaseI
 	ReportRestoreProgress(ctx, domain.RestoreStepSourceBackup)
 	id, err := cluster.TakeSafetyBackup(ctx, inst)
 	if err != nil {
-		return req, fmt.Errorf("%w: %w", ErrCopyBackupFailed, err)
+		failed := fmt.Errorf(wrappedPair, ErrCopyBackupFailed, err)
+		if words, refused := backupRoomWords(err); refused {
+			// InPlaceRestoreError is what carries a job's own public words.
+			return req, &InPlaceRestoreError{Public: words, Cause: failed}
+		}
+		return req, failed
 	}
 	pinned := req
 	pinned.CopyNow = false

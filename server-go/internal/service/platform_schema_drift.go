@@ -223,12 +223,16 @@ func passwordDriftRoles(owner string) []string {
 	return []string{owner, roleApp, roleReader, roleRuntime}
 }
 
+// platformAccessMissingSQL is true of a project registered before the platform
+// login was given the owner's tables (EXC-1102), so the reconcile runs once.
+const platformAccessMissingSQL = "to_regprocedure('" + pgroles.PlatformAccessSignature + "') IS NULL"
+
 // platformProbeSQL asks everything the reconcile checks in one statement: the
 // auth access probe, the platform-schema probe and the stored verifiers. One
 // call costs far less than three.
 func platformProbeSQL(roles []string) string {
 	return "SELECT '" + probeAuthTag + "' || E'\\t' || CASE WHEN (" + authAccessProbeSQL + ") THEN 't' ELSE 'f' END\n" +
-		"UNION ALL SELECT '" + probeSchemasTag + "' || E'\\t' || CASE WHEN (" + platformSchemaDriftProbeSQL() + ") THEN 't' ELSE 'f' END\n" +
+		"UNION ALL SELECT '" + probeSchemasTag + "' || E'\\t' || CASE WHEN (" + platformSchemaDriftProbeSQL() + ") OR " + platformAccessMissingSQL + " THEN 't' ELSE 'f' END\n" +
 		"UNION ALL SELECT rolname || E'\\t' || coalesce(rolpassword, '') FROM pg_authid WHERE rolname = ANY (" + textArraySQL(roles) + ")"
 }
 

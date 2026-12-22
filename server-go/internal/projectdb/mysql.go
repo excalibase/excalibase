@@ -14,6 +14,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/mysqlkeepalive"
 	"github.com/excalibase/provisioning-poc/internal/mysqltls"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 )
@@ -130,7 +131,7 @@ func MySQLConfigFor(creds map[string]string, o Overrides, l PoolLimits, multiSta
 		return nil, ErrTransportSecurityUnstated
 	}
 	config := mysql.NewConfig()
-	config.Net, config.Addr = "tcp", net.JoinHostPort(host, port)
+	config.Net, config.Addr = mysqlkeepalive.DialName, net.JoinHostPort(host, port)
 	config.User, config.Passwd, config.DBName = creds["username"], creds["password"], creds["database"]
 	tlsConfig, err := mysqltls.ClientConfig(creds[domain.CredentialServerCAKey], creds["host"])
 	if err != nil {
