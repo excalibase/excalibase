@@ -5,14 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/credits"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 // creditGrantLockSpace serialises sign-up grants, so an identity is checked
 // against every grant already committed.
 const creditGrantLockSpace = 866
+
+// claimKindEmail is the claim_kind of an address claim.
+const claimKindEmail = "email"
 
 const creditTrialKeyFormat = "grant_trial:user:%s"
 
@@ -48,7 +53,7 @@ func loadGrantCandidate(ctx context.Context, tx *sql.Tx, userID string) (grantCa
 	err := tx.QueryRowContext(ctx,
 		`SELECT u.email_verified_at IS NOT NULL,
 		        u.active AND COALESCE(NULLIF(u.kind, ''), 'human') = 'human' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions a WHERE a.user_id = u.id),
-		        lower(u.email), t.terms_version, t.accepted_at
+		        lower(btrim(u.email)), t.terms_version, t.accepted_at
 		 FROM users u LEFT JOIN credit_terms_acceptances t ON t.user_id = u.id WHERE u.id = $1`, userID).
 		Scan(&candidate.verified, &candidate.active, &candidate.email, &version, &accepted)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -83,7 +88,7 @@ func (s *Store) GrantCreditTrial(ctx context.Context, userID string, rules credi
 	if err != nil {
 		return result, err
 	}
-	plan, err := planGrant(ctx, tx, userID, rules, candidate)
+	plan, err := planGrant(ctx, tx, userID, rules, candidate, s.emailHasher)
 	if err != nil {
 		return result, err
 	}
@@ -102,7 +107,7 @@ func (s *Store) GrantCreditTrial(ctx context.Context, userID string, rules credi
 	return result, tx.Commit()
 }
 
-func planGrant(ctx context.Context, tx *sql.Tx, userID string, rules credits.Rules, candidate grantCandidate) (grantPlan, error) {
+func planGrant(ctx context.Context, tx *sql.Tx, userID string, rules credits.Rules, candidate grantCandidate, hasher *emailhash.Hasher) (grantPlan, error) {
 	if early, done := candidate.verdict(rules); done {
 		return grantPlan{refusal: early}, nil
 	}
@@ -121,8 +126,14 @@ func planGrant(ctx context.Context, tx *sql.Tx, userID string, rules credits.Rul
 		return grantPlan{}, err
 	}
 	// The exact address, lower-cased and nothing else, so a deleted account's address cannot earn again.
-	identities = append(identities, claimKey{"email", candidate.email})
-	taken, err := identityAlreadyClaimed(ctx, tx, userID, identities)
+	identities = append(identities, claimKey{claimKindEmail, candidate.email})
+	// A claim of an account deleted 20 days ago holds the keyed digest of its address instead (EXC-1111d); the plain
+	// claim is checked always, the digest whenever the key is set.
+	lookups := identities
+	if hasher != nil {
+		lookups = append(slices.Clone(identities), claimKey{claimKindEmail, hasher.Hash(candidate.email)})
+	}
+	taken, err := identityAlreadyClaimed(ctx, tx, userID, lookups)
 	if err != nil || taken {
 		return grantPlan{refusal: credits.OutcomeIdentityClaimed, orgID: orgID}, err
 	}
