@@ -7,6 +7,7 @@ import { serverErrorMessage } from '../../../../utils/serverError';
 import { enableNotice } from '../../../../utils/slowQueries';
 import { LoadingRows, PageSection, ProjectPage } from '../ProjectPage';
 import { OverviewPanel, QueriesPanel, WaitsPanel } from './PerformancePanels';
+import { RoleGate } from '../../../shared/RoleGate';
 
 const TABS = [{ key: 'summary', label: 'Overview' }, { key: 'queries', label: 'Top queries' }, { key: 'waits', label: 'Wait events' }] as const;
 type TabKey = (typeof TABS)[number]['key'];
@@ -46,12 +47,14 @@ export function PerformanceV2() {
             <li>Cache hit ratio: watch how well the buffer cache works</li>
             <li>Wait events: find lock contention and I/O waits</li>
           </ul>
-          <div className="flex flex-wrap items-center gap-3">
-            <button type="button" className="pri" disabled={enable.isPending} onClick={turnOn}>
-              {enable.isPending ? 'Enabling…' : 'Enable pg_stat_statements'}
-            </button>
-            <span className="text-xs text-text-tertiary">{enableNotice('postgresql')}</span>
-          </div>
+          <RoleGate projectId={projectId} need="admin" what="turning statistics on" className="space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="pri" disabled={enable.isPending} onClick={turnOn}>
+                {enable.isPending ? 'Enabling…' : 'Enable pg_stat_statements'}
+              </button>
+              <span className="text-xs text-text-tertiary">{enableNotice('postgresql')}</span>
+            </div>
+          </RoleGate>
         </PageSection>
       )}
       {!loading && !missing && (

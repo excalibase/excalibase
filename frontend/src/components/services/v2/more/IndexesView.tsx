@@ -6,6 +6,7 @@ import { isMySQLProject } from '../../../../utils/engine';
 import type { DatabaseInstance } from '../../../../types';
 import { headRow, tableClass, tableWrap, td, th } from '../sections';
 import { ActionError, DropConfirm, EmptyView, Field, ListLoading, LoadFailed, ViewHead, dangerLink, formCard, mono, useSingleFlight } from './MoreParts';
+import { RoleGate, RoleReason } from '../../../shared/RoleGate';
 
 interface DropTarget { readonly name: string; readonly table: string; readonly schema: string | undefined }
 interface Draft { name: string; columns: string[]; unique: boolean; type: string }
@@ -84,7 +85,8 @@ export function IndexesView({ project }: { readonly project: DatabaseInstance })
   return (
     <div data-testid="indexes-page">
       <ViewHead title="Indexes" description="Indexes on the tables of this database."
-        action={<button type="button" className="pri" disabled={!table || creating} onClick={() => setCreating(true)}>New index</button>} />
+        action={<RoleGate projectId={projectId} need="developer" what="changing indexes" quiet><button type="button" className="pri" disabled={!table || creating} onClick={() => setCreating(true)}>New index</button></RoleGate>} />
+      <RoleReason projectId={projectId} need="developer" what="changing indexes" />
       <div className="mb-3 max-w-xs">
         <Field id="index-table" label="Table">
           <select id="index-table" className={INPUT_CLASS} value={choice} onChange={(e) => { setChoice(e.target.value); setCreating(false); }}>
@@ -108,7 +110,7 @@ export function IndexesView({ project }: { readonly project: DatabaseInstance })
                   <td className={`${td} ${mono}`}>{i.columns.join(', ')}</td>
                   <td className={td}>{i.unique ? 'yes' : 'no'}</td>
                   <td className={`${td} text-text-secondary`}>{i.type}</td>
-                  <td className={`${td} text-right`}><button type="button" className={dangerLink} aria-label={`Drop index ${i.name}`} onClick={() => setDropping({ name: i.name, table, schema })}>Drop</button></td>
+                  <td className={`${td} text-right`}><RoleGate projectId={projectId} need="developer" what="changing indexes" quiet><button type="button" className={dangerLink} aria-label={`Drop index ${i.name}`} onClick={() => setDropping({ name: i.name, table, schema })}>Drop</button></RoleGate></td>
                 </tr>
               ))}
             </tbody>

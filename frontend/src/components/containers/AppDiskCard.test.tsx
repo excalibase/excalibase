@@ -6,6 +6,8 @@ import { AppDiskCard } from './AppDiskCard';
 import { api } from '../../api/client';
 import type { App, AppDisk, AppDiskStatus } from '../../api/apps';
 
+vi.mock('../../hooks/useProjectRole', async (original) => (await import('../../test/projectRole')).asOwner(original));
+
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 const MI = 1024 ** 2;

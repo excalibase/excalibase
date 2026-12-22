@@ -6,7 +6,7 @@ import type { App } from '../../../api/apps';
 const app = (id: string, env: App['env'] = []): App => ({ id, name: id, env } as unknown as App);
 const base: ProjectServices = {
   apps: [], sites: [], buckets: [], functions: [], appHosting: true, sitesOn: true,
-  storageOffered: true, functionsOffered: false, loading: false, error: undefined,
+  storageOffered: true, functionsOffered: false, canDevelop: true, canAdmin: true, loading: false, error: undefined,
 };
 const db = { projectId: 'p1' } as ProjectServices['database'];
 

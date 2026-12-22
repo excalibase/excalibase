@@ -11,6 +11,10 @@ import type { DatabaseInstance } from '../types';
 
 const RANK: Record<string, number> = { viewer: 1, developer: 2, admin: 3, owner: 4 };
 
+// The lowest role a write needs, the same rung the server's route asks for.
+export type Rung = 'developer' | 'admin' | 'owner';
+const RUNG_NAME: Record<Rung, string> = { developer: 'Developer', admin: 'Admin', owner: 'Owner' };
+
 export interface ProjectRole {
   role: string | null;
   canDevelop: boolean;
@@ -51,10 +55,18 @@ export function useProjectRole(projectId: string): ProjectRole {
 
 // Why a write is off for this caller, or null when it is on (or the role is still loading, which shows nothing so
 // nothing flashes on and then off). `what` is the action in lower case, such as "running SQL" or "changing data".
-// A role that could not be read turns writes off too. The server refuses the same writes for a Viewer.
-export function roleReason({ isLoading, failed, canDevelop, role }: Pick<ProjectRole, 'isLoading' | 'failed' | 'canDevelop' | 'role'>, what: string): string | null {
-  if (isLoading || canDevelop) return null;
+// A role that could not be read turns writes off too. The server refuses the same writes.
+export function roleReason(state: Pick<ProjectRole, 'isLoading' | 'failed' | 'role'>, what: string, need: Rung = 'developer'): string | null {
+  const { isLoading, failed, role } = state;
+  if (isLoading || holds(role, need)) return null;
   if (failed) return `We couldn't load your role on this project, so ${what} is turned off. Reload the page to try again.`;
-  if (role === 'viewer') return `You are a Viewer on this project. ${what.charAt(0).toUpperCase()}${what.slice(1)} needs the Developer role or above.`;
-  return `Your role on this project does not allow ${what}. It needs the Developer role or above.`;
+  const needed = need === 'owner' ? 'the Owner role' : `the ${RUNG_NAME[need]} role or above`;
+  const sentence = `${what.charAt(0).toUpperCase()}${what.slice(1)} needs ${needed}.`;
+  const held = Object.hasOwn(RANK, role ?? '') ? `${role!.charAt(0).toUpperCase()}${role!.slice(1)}` : null;
+  if (held) return `You are ${/^[AEIOU]/.test(held) ? 'an' : 'a'} ${held} on this project. ${sentence}`;
+  return `Your role on this project does not allow ${what}. It needs ${needed}.`;
+}
+
+export function holds(role: string | null, need: Rung): boolean {
+  return (RANK[role ?? ''] ?? 0) >= RANK[need];
 }

@@ -75,7 +75,7 @@ describe('AppVariables', () => {
 });
 
 describe('ChoiceStep', () => {
-  const services = { project: { projectId: 'p1', noDatabase: false } as never, apps: [], sites: [], buckets: [], functions: [], appHosting: true, sitesOn: false, storageOffered: false, functionsOffered: false, loading: false, error: null } as ProjectServices;
+  const services = { project: { projectId: 'p1', noDatabase: false } as never, apps: [], sites: [], buckets: [], functions: [], appHosting: true, sitesOn: false, storageOffered: false, functionsOffered: false, canDevelop: true, canAdmin: true, loading: false, error: null } as ProjectServices;
   test('an app is named here before step 2', async () => {
     const onApp = vi.fn();
     wrap(<ChoiceStep projectId="p1" services={services} kind="app" name="" onName={() => {}} onKind={() => {}} onCancel={() => {}} onApp={onApp} onCreated={() => {}} onSecret={() => {}} />);

@@ -19,7 +19,7 @@ function readKeys(table: Record<string, true>): string[] {
 
 const alertKeys: Record<keyof Alert, true> = {
   id: true, projectId: true, severity: true, message: true, metric: true,
-  value: true, threshold: true, timestamp: true, resolved: true,
+  value: true, threshold: true, timestamp: true, resolved: true, resolvedAt: true, projectName: true,
 };
 
 const performanceSummaryKeys: Record<keyof PerformanceSummary, true> = {

@@ -30,6 +30,7 @@ import type { Tone } from '../components/containers/appCopy';
 import { TemplateInputs, inputsFilled } from '../components/containers/TemplateInputs';
 import { useHoldSecret } from '../hooks/useHoldSecret';
 import { formatAppSize } from '../components/services/v2/add/appSize';
+import { RoleGate, RoleReason } from '../components/shared/RoleGate';
 
 const SOURCE_TEXT: Record<TemplateVar['source'], string> = {
   literal: '',
@@ -325,15 +326,17 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
         >
           {open ? 'Hide details' : 'Details'}
         </button>
-        <button
-          type="button"
-          className={primaryButton}
-          disabled={blocked(template) || deploy.isPending || confirming || !!deploy.data}
-          onClick={() => setConfirming(true)}
-          data-testid={`template-deploy-${template.id}`}
-        >
-          {deploy.isPending ? 'Deploying…' : 'Deploy'}
-        </button>
+        <RoleGate projectId={projectId} need="developer" what="deploying a template" quiet>
+          <button
+            type="button"
+            className={primaryButton}
+            disabled={blocked(template) || deploy.isPending || confirming || !!deploy.data}
+            onClick={() => setConfirming(true)}
+            data-testid={`template-deploy-${template.id}`}
+          >
+            {deploy.isPending ? 'Deploying…' : 'Deploy'}
+          </button>
+        </RoleGate>
       </div>
     </div>
   );
@@ -378,6 +381,7 @@ export function ContainerTemplatesPage() {
         }
       />
       <HostingGate>
+        <RoleReason projectId={projectId} need="developer" what="deploying a template" />
         <TemplateList projectId={projectId} />
       </HostingGate>
     </div>

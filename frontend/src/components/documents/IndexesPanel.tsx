@@ -4,6 +4,7 @@ import { InlineConfirm } from './InlineConfirm';
 import { apiErrorMessage, type CollectionRef, type IndexSpec, type MongoDocument } from '../../api/documents';
 import { useCreateIndex, useDocumentIndexes, useDropIndex } from '../../hooks/useDocuments';
 import { toEditable } from '../../utils/extendedJson';
+import { RoleGate } from '../shared/RoleGate';
 
 type Direction = '1' | '-1' | 'text' | '2dsphere' | 'hashed';
 
@@ -53,37 +54,39 @@ export function IndexesPanel({ collectionRef }: { readonly collectionRef: Collec
 
   return (
     <div className="space-y-4" data-testid="indexes-panel">
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col text-xs text-text-secondary gap-1">
-          <span>Field</span>
-          <input aria-label="Index field" value={field} onChange={(e) => setField(e.target.value)} placeholder="e.g. email" className={inputClass} />
-        </label>
-        <label className="flex flex-col text-xs text-text-secondary gap-1">
-          <span>Type</span>
-          <select aria-label="Index type" value={direction} onChange={(e) => setDirection(e.target.value as Direction)} className={inputClass}>
-            <option value="1">Ascending (1)</option>
-            <option value="-1">Descending (-1)</option>
-            <option value="text">text</option>
-            <option value="2dsphere">2dsphere</option>
-            <option value="hashed">hashed</option>
-          </select>
-        </label>
-        <label className="flex flex-col text-xs text-text-secondary gap-1">
-          <span>Name (optional)</span>
-          <input aria-label="Index name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. email_1" className={inputClass} />
-        </label>
-        <label className="flex items-center gap-1.5 text-sm text-text-secondary pb-1.5">
-          <input type="checkbox" aria-label="Unique" checked={unique} onChange={(e) => setUnique(e.target.checked)} />
-          <span>Unique</span>
-        </label>
-        <button
-          type="submit"
-          disabled={create.isPending}
-          className="px-3 py-1.5 rounded-md text-sm bg-purple-600 text-white hover:bg-purple-500 disabled:opacity-50"
-        >
-          Create index
-        </button>
-      </form>
+      <RoleGate projectId={collectionRef.projectId} need="developer" what="changing indexes" className="block">
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col text-xs text-text-secondary gap-1">
+            <span>Field</span>
+            <input aria-label="Index field" value={field} onChange={(e) => setField(e.target.value)} placeholder="e.g. email" className={inputClass} />
+          </label>
+          <label className="flex flex-col text-xs text-text-secondary gap-1">
+            <span>Type</span>
+            <select aria-label="Index type" value={direction} onChange={(e) => setDirection(e.target.value as Direction)} className={inputClass}>
+              <option value="1">Ascending (1)</option>
+              <option value="-1">Descending (-1)</option>
+              <option value="text">text</option>
+              <option value="2dsphere">2dsphere</option>
+              <option value="hashed">hashed</option>
+            </select>
+          </label>
+          <label className="flex flex-col text-xs text-text-secondary gap-1">
+            <span>Name (optional)</span>
+            <input aria-label="Index name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. email_1" className={inputClass} />
+          </label>
+          <label className="flex items-center gap-1.5 text-sm text-text-secondary pb-1.5">
+            <input type="checkbox" aria-label="Unique" checked={unique} onChange={(e) => setUnique(e.target.checked)} />
+            <span>Unique</span>
+          </label>
+          <button
+            type="submit"
+            disabled={create.isPending}
+            className="px-3 py-1.5 rounded-md text-sm bg-purple-600 text-white hover:bg-purple-500 disabled:opacity-50"
+          >
+            Create index
+          </button>
+        </form>
+      </RoleGate>
       {error && (
         <p role="alert" className="text-sm text-red-400">
           {error}
@@ -114,12 +117,14 @@ export function IndexesPanel({ collectionRef }: { readonly collectionRef: Collec
                 <td className="text-text-secondary">{index.unique ? 'yes' : ''}</td>
                 <td className="text-right">
                   {indexName !== '_id_' && (
-                    <InlineConfirm
-                      label={`Drop index ${indexName}`}
-                      question="Drop this index?"
-                      busy={drop.isPending}
-                      onConfirm={() => drop.mutate(indexName, { onError: (err) => setError(apiErrorMessage(err)) })}
-                    />
+                    <RoleGate projectId={collectionRef.projectId} need="developer" what="changing indexes" quiet>
+                      <InlineConfirm
+                        label={`Drop index ${indexName}`}
+                        question="Drop this index?"
+                        busy={drop.isPending}
+                        onConfirm={() => drop.mutate(indexName, { onError: (err) => setError(apiErrorMessage(err)) })}
+                      />
+                    </RoleGate>
                   )}
                 </td>
               </tr>

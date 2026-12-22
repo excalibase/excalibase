@@ -32,6 +32,8 @@ async function mockConsole(page: Page, projects: object[]) {
   })));
   await page.route('**/api/orgs', (route) => route.fulfill(json(ORGS)));
   await page.route('**/api/provision', (route) => route.fulfill(json(current)));
+  // One project's own read, which names its org: Resume is offered by the caller's role there.
+  await page.route(/\/api\/provision\/[^/]+$/, (route) => route.fulfill(json(current.find((p) => route.request().url().endsWith(`/${(p as { projectId: string }).projectId}`)))));
   await page.route('**/api/auth/tokens', (route) => route.fulfill(json(TOKENS)));
   await page.route('**/api/projects/*/apps/', (route) => route.fulfill(json([])));
   await page.route('**/api/projects/*/sites/', (route) => route.fulfill(json([])));
