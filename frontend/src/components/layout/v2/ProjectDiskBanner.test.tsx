@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { ProjectDiskBanner } from './ProjectDiskBanner';
 import { api } from '../../../api/client';
@@ -17,7 +17,7 @@ const alert = (over: Partial<Alert>): Alert => ({
 function renderBanner(alerts: Alert[]) {
   vi.mocked(api.get).mockResolvedValue({ data: alerts } as never);
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 60_000 } } })}>
       <MemoryRouter><ProjectDiskBanner projectId="p1" /></MemoryRouter>
     </QueryClientProvider>,
   );
@@ -37,15 +37,69 @@ describe('ProjectDiskBanner', () => {
     expect(screen.getByRole('link', { name: 'Alerts' })).toHaveAttribute('href', '/project/p1/monitoring/alerts');
   });
 
-  test('lists the most serious notice first and every open one', async () => {
-    renderBanner([
-      alert({}),
-      alert({ id: 'a2', severity: 'CRITICAL', message: 'The database disk is 93% full', metric: 'disk.usage.90' }),
-      alert({ id: 'a3', severity: 'CRITICAL', message: 'Backups of this database cannot be uploaded', metric: 'uploads.failing' }),
-    ]);
+  const DISK_80 = 'The database disk is 82% full';
+  const DISK_90 = 'The database disk is 93% full';
+  const UPLOADS = 'Backups of this database cannot be uploaded';
+  const disk90 = alert({ id: 'a2', severity: 'CRITICAL', message: DISK_90, metric: 'disk.usage.90' });
+
+  const bannerLines = async () => {
     const banner = await screen.findByTestId('project-disk-banner');
-    const lines = Array.from(banner.querySelectorAll('span.flex-1')).map((el) => el.textContent);
-    expect(lines).toEqual(['The database disk is 93% full', 'Backups of this database cannot be uploaded', 'The database disk is 82% full']);
+    return Array.from(banner.querySelectorAll('span.flex-1')).map((el) => el.textContent);
+  };
+
+  // EXC-1162: the 80% and 90% alerts are both open on a disk over 90%; only the higher one is news.
+  test.each([
+    ['the lower level first', [alert({}), disk90]],
+    ['the higher level first', [disk90, alert({})]],
+  ])('shows only the highest disk level, with %s', async (_, alerts) => {
+    renderBanner(alerts);
+    expect(await bannerLines()).toEqual([DISK_90]);
+  });
+
+  test('falls back to the 80% warning once the 90% one has closed', async () => {
+    renderBanner([alert({}), alert({ ...disk90, resolved: true })]);
+    expect(await bannerLines()).toEqual([DISK_80]);
+  });
+
+  test('keeps a notice of another kind beside the disk level, the most serious first', async () => {
+    renderBanner([alert({}), alert({ id: 'a3', severity: 'CRITICAL', message: UPLOADS, metric: 'uploads.failing' })]);
+    expect(await bannerLines()).toEqual([UPLOADS, DISK_80]);
+  });
+
+  test('keeps both upload problems, which are different things to fix', async () => {
+    const waiting = 'Backup files are waiting to be uploaded';
+    renderBanner([
+      alert({ id: 'a3', severity: 'CRITICAL', message: UPLOADS, metric: 'uploads.failing' }),
+      alert({ id: 'a4', severity: 'CRITICAL', message: waiting, metric: 'uploads.waiting' }),
+    ]);
+    expect(await bannerLines()).toEqual([UPLOADS, waiting]);
+  });
+
+  // EXC-1162: the mail goes out as the alert opens; an open page must not stay a minute behind it.
+  test('reads the alerts again within 15 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderBanner([alert({})]);
+      await screen.findByText(DISK_80);
+      vi.mocked(api.get).mockResolvedValue({ data: [alert({}), disk90] } as never);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await screen.findByText(DISK_90)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A hidden tab does not poll, and the app turns refetch-on-focus off; the warning turns it back on.
+  test('reads the alerts again as soon as the tab is looked at', async () => {
+    renderBanner([alert({})]);
+    await screen.findByText(DISK_80);
+    vi.mocked(api.get).mockResolvedValue({ data: [alert({}), disk90] } as never);
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(DISK_90)).toBeInTheDocument();
+    focusManager.setFocused(undefined);
   });
 
   test('is absent for resolved alerts and for alerts about something else', async () => {
