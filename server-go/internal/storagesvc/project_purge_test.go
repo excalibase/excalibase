@@ -143,7 +143,7 @@ func TestProjectPrefix(t *testing.T) {
 // With no object store wired the purge says so rather than reporting that it
 // cleared a project it never looked at.
 func TestService_PurgeProjectObjects_RequiresObjectStore(t *testing.T) {
-	svc := NewService(newMemStore(), nil, nil)
+	svc := newLinkedService(newMemStore(), nil, nil)
 	if _, err := svc.PurgeProjectObjects(context.Background(), testProjX); err == nil {
 		t.Fatal("a purge with no object store must not report success")
 	}

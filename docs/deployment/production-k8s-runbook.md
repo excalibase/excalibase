@@ -216,9 +216,10 @@ kubectl create secret generic resend-creds -n "$NS" \
 ### 2.1 The customer file bucket (EXC-560)
 
 Customer files (Storage, `ctx.storage`, uploads from apps) live in a bucket of
-their own, with a key that can reach nothing else. Browsers PUT and GET that
-bucket directly on signed URLs, so it needs a CORS rule; the backup bucket must
-never get one.
+their own, with a key that can reach nothing else. Browsers no longer talk to
+that bucket (EXC-1076): provisioning reads and writes it and serves links on the
+platform's own address, so the CORS rule below is no longer needed for new
+installs. The backup bucket must never get one.
 
 1. Create the bucket, e.g. `excalibase-storage`, in the same R2 account (on
    the production account it already exists, empty).

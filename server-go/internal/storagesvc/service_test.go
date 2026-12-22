@@ -240,7 +240,7 @@ func TestValidateBucketName(t *testing.T) {
 }
 
 func TestService_CreateBucket_Persists(t *testing.T) {
-	svc := NewService(newMemStore(), nil, nil)
+	svc := newLinkedService(newMemStore(), nil, nil)
 	b, err := svc.CreateBucket(context.Background(), testProjX, CreateBucketRequest{
 		Name:   "avatars",
 		Public: true,
@@ -257,7 +257,7 @@ func TestService_CreateBucket_Persists(t *testing.T) {
 }
 
 func TestService_CreateBucket_RejectsDuplicate(t *testing.T) {
-	svc := NewService(newMemStore(), nil, nil)
+	svc := newLinkedService(newMemStore(), nil, nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "avatars"})
 	_, err := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "avatars"})
@@ -276,7 +276,7 @@ func TestService_QuotaEnforcement(t *testing.T) {
 		Endpoint: testR2URL,
 		Bucket:   testPlatformBucket,
 	})
-	svc := NewService(store, r2, map[string]int64{
+	svc := newLinkedService(store, r2, map[string]int64{
 		"free": 1024 * 1024, // 1 MiB
 	})
 	ctx := context.Background()
@@ -312,7 +312,7 @@ func TestService_BucketSizeLimit(t *testing.T) {
 		Endpoint: testR2URL,
 		Bucket:   testPlatformBucket,
 	})
-	svc := NewService(store, r2, nil)
+	svc := newLinkedService(store, r2, nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{
 		Name:          "avatars",
@@ -334,7 +334,7 @@ func TestService_MimeAllowlist(t *testing.T) {
 		Endpoint: testR2URL,
 		Bucket:   testPlatformBucket,
 	})
-	svc := NewService(store, r2, nil)
+	svc := newLinkedService(store, r2, nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{
 		Name:             "images",

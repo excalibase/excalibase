@@ -28,7 +28,7 @@ func newTestR2(t *testing.T) *R2Client {
 
 func TestService_ListBuckets(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, nil)
+	svc := newLinkedService(store, nil, nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "alpha"})
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "beta"})
@@ -70,7 +70,7 @@ func TestService_ConfirmUpload_RecordsObjectAndQuota(t *testing.T) {
 }
 
 func TestService_ConfirmUpload_MissingBucket(t *testing.T) {
-	svc := NewService(newMemStore(), newTestR2(t), nil)
+	svc := newLinkedService(newMemStore(), newTestR2(t), nil)
 	_, err := svc.ConfirmUpload(context.Background(), testProjX, "nope", "FREE", "u", ConfirmUploadRequest{Key: "x", UploadID: testUploadID("x")})
 	if err == nil || !errors.Is(err, ErrBucketNotFound) {
 		t.Errorf("expected bucket-not-found, got %v", err)
@@ -126,7 +126,7 @@ func TestService_ListObjects_ClampsLimit(t *testing.T) {
 }
 
 func TestService_ListObjects_MissingBucket(t *testing.T) {
-	svc := NewService(newMemStore(), newTestR2(t), nil)
+	svc := newLinkedService(newMemStore(), newTestR2(t), nil)
 	_, err := svc.ListObjects(context.Background(), testProjX, "nope", ListObjectsRequest{})
 	if err == nil || !errors.Is(err, ErrBucketNotFound) {
 		t.Errorf("expected bucket-not-found, got %v", err)
@@ -135,7 +135,7 @@ func TestService_ListObjects_MissingBucket(t *testing.T) {
 
 func TestService_SignDownloadURL_PublicBucket(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, newTestR2(t), nil)
+	svc := newLinkedService(store, newTestR2(t), nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "pub", Public: true})
 
@@ -146,17 +146,15 @@ func TestService_SignDownloadURL_PublicBucket(t *testing.T) {
 	if !resp.Public {
 		t.Errorf("expected Public=true")
 	}
-	bucket, _ := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "pub"})
-	_ = bucket
 	stored, _ := store.GetBucket(ctx, testProjX, "pub")
-	if !strings.Contains(resp.URL, "projects/"+testProjX+"/buckets/"+stored.ID+"/logo.png") {
-		t.Errorf("public url missing key path: %s", resp.URL)
+	if !strings.HasSuffix(resp.URL, "/storage/v1/object/public/"+testProjX+"/pub/logo.png") || strings.Contains(resp.URL, stored.ID) {
+		t.Errorf("public url must name the project, the bucket's name and the key, not the bucket id: %s", resp.URL)
 	}
 }
 
 func TestService_SignDownloadURL_PrivateBucket(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, newTestR2(t), nil)
+	svc := newLinkedService(store, newTestR2(t), nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "priv"})
 
@@ -173,7 +171,7 @@ func TestService_SignDownloadURL_PrivateBucket(t *testing.T) {
 }
 
 func TestService_SignDownloadURL_MissingBucket(t *testing.T) {
-	svc := NewService(newMemStore(), newTestR2(t), nil)
+	svc := newLinkedService(newMemStore(), newTestR2(t), nil)
 	_, err := svc.SignDownloadURL(context.Background(), testProjX, "nope", "k")
 	if err == nil || !errors.Is(err, ErrBucketNotFound) {
 		t.Errorf("expected bucket-not-found, got %v", err)
@@ -181,7 +179,7 @@ func TestService_SignDownloadURL_MissingBucket(t *testing.T) {
 }
 
 func TestService_DeleteObject_MissingBucket(t *testing.T) {
-	svc := NewService(newMemStore(), newTestR2(t), nil)
+	svc := newLinkedService(newMemStore(), newTestR2(t), nil)
 	err := svc.DeleteObject(context.Background(), testProjX, "nope", "k")
 	if err == nil || !errors.Is(err, ErrBucketNotFound) {
 		t.Errorf("expected bucket-not-found, got %v", err)
@@ -189,7 +187,7 @@ func TestService_DeleteObject_MissingBucket(t *testing.T) {
 }
 
 func TestService_DeleteBucket_MissingBucket(t *testing.T) {
-	svc := NewService(newMemStore(), newTestR2(t), nil)
+	svc := newLinkedService(newMemStore(), newTestR2(t), nil)
 	err := svc.DeleteBucket(context.Background(), testProjX, "nope")
 	if err == nil || !errors.Is(err, ErrBucketNotFound) {
 		t.Errorf("expected bucket-not-found, got %v", err)
@@ -254,7 +252,7 @@ func TestService_DeleteObject_DecrementsQuota(t *testing.T) {
 }
 
 func TestService_QuotaForTier(t *testing.T) {
-	svc := NewService(newMemStore(), nil, map[string]int64{
+	svc := newLinkedService(newMemStore(), nil, map[string]int64{
 		"free": 100,
 		"pro":  1000,
 	})
@@ -266,7 +264,7 @@ func TestService_QuotaForTier(t *testing.T) {
 		t.Errorf("unknown tier fallback: got %d, want 100", got)
 	}
 	// Nil map → unlimited (0).
-	svcNil := NewService(newMemStore(), nil, nil)
+	svcNil := newLinkedService(newMemStore(), nil, nil)
 	if got := svcNil.quotaForTier("free"); got != 0 {
 		t.Errorf("nil quota map: got %d, want 0", got)
 	}

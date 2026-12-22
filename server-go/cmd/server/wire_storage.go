@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -95,7 +98,6 @@ func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) 
 		Endpoint:         files.Endpoint,
 		Region:           files.Region,
 		Bucket:           files.Bucket,
-		PublicURL:        cfg.StoragePublicURL,
 		InternalEndpoint: files.InternalEndpoint,
 	})
 	if err != nil {
@@ -110,6 +112,37 @@ func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) 
 		"standard":   50 * 1024 * 1024 * 1024,       // 50 GiB
 		"enterprise": 1 * 1024 * 1024 * 1024 * 1024, // 1 TiB
 	}
-	log.Printf("INFO: file storage configured (endpoint=%s bucket=%s)", files.Endpoint, files.Bucket)
-	return storagesvc.NewService(sqlStore, r2, tierQuotas)
+	signer, err := newStorageLinkSigner(cfg)
+	if err != nil {
+		log.Printf("WARN: storage links: %v; storage feature disabled", err)
+		return nil
+	}
+	log.Printf("INFO: file storage configured; links are served from %s", storageLinkOrigin(cfg))
+	svc := storagesvc.NewService(sqlStore, r2, tierQuotas)
+	svc.SetLinkSigner(signer)
+	return svc
+}
+
+// publicOriginSuffix is where STORAGE_PUBLIC_URL points on the platform: the
+// older public links. The platform's own origin is what is before it.
+const publicOriginSuffix = "/storage/v1/public-origin"
+
+// storageLinkOrigin is the origin every customer link names (EXC-1076): the
+// platform's own address, never the object store's. A single host names it in
+// STORAGE_PUBLIC_URL (with its edge port when moved); otherwise it is the
+// platform's public base address.
+func storageLinkOrigin(cfg config.AppConfig) string {
+	if origin, ok := strings.CutSuffix(strings.TrimRight(cfg.StoragePublicURL, "/"), publicOriginSuffix); ok && origin != "" {
+		return origin
+	}
+	return strings.TrimRight(cfg.PublicBaseURL, "/")
+}
+
+// newStorageLinkSigner derives the links' key from the store's own secret, which
+// every replica holds and which changes when the store's credentials rotate (a
+// link lives five minutes). It is one-way: a link never exposes the secret.
+func newStorageLinkSigner(cfg config.AppConfig) (*storagesvc.LinkSigner, error) {
+	mac := hmac.New(sha256.New, []byte(cfg.FileStorage.SecretAccessKey))
+	mac.Write([]byte("excalibase-storage-links-v1"))
+	return storagesvc.NewLinkSigner(storageLinkOrigin(cfg), mac.Sum(nil))
 }

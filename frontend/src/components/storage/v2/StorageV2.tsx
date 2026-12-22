@@ -56,7 +56,7 @@ export function StorageV2({ initialBucket, embedded = false }: StorageV2Props = 
           <nav aria-label="Bucket navigation" className="space-y-1 lg:w-56 lg:shrink-0">
             <ul aria-label="Buckets" className="space-y-1">
               {list.map((bucket) => (
-                <li key={bucket.id}>
+                <li key={bucket.name}>
                   <button type="button" onClick={() => choose(bucket.name)} aria-current={!showS3 && current?.name === bucket.name ? 'true' : undefined}
                     className={cn(itemClass, !showS3 && current?.name === bucket.name ? 'bg-purple-500/10 text-text-primary' : 'text-text-secondary hover:bg-surface-hover')}>
                     {bucket.public ? <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}

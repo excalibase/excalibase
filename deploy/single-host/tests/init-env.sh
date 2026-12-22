@@ -36,6 +36,7 @@ sh "$DIR/../init.sh" --add-email-hash-key --env-file "$WORK/old.env" >/dev/null
 [ "$(stat -c %a "$WORK/old.env")" = 600 ] || fail "the older .env is readable by others"
 if sh "$DIR/../init.sh" --add-email-hash-key --env-file "$WORK/missing.env" >/dev/null 2>&1; then fail "a missing .env was accepted"; fi
 [ "$(value FILES_PUBLIC_URL)" = https://files.example.com ] || fail "file links are not served at files.<domain>"
+[ "$(value API_PUBLIC_ORIGIN)" = https://api.example.com ] || fail "Studio's storage origin is not the platform's own address: $(value API_PUBLIC_ORIGIN)"
 # A public bucket's links go through the platform's public origin, which checks the bucket is public; the bundled
 # store alone answers 403 to an unsigned read.
 [ "$(value STORAGE_PUBLIC_URL)" = https://api.example.com/storage/v1/public-origin ] || fail "public file links are not served by the public origin: $(value STORAGE_PUBLIC_URL)"
@@ -270,6 +271,7 @@ pm() { sed -n "s/^$1=//p" "$WORK/pm.env"; }
 [ "$(pm EDGE_HTTP_PORT):$(pm EDGE_HTTPS_PORT)" = 8080:8443 ] || fail "rootless edge not moved above the privileged ports"
 ! grep -q '^COMPOSE_PROFILES' "$WORK/pm.env" || fail "rootless Podman runs a host firewall it cannot set"
 [ "$(pm FILES_PUBLIC_URL)" = https://files.localhost:8443 ] || fail "file links do not carry the moved edge port"
+[ "$(pm API_PUBLIC_ORIGIN)" = https://api.localhost:8443 ] || fail "Studio's storage origin does not carry the moved edge port"
 [ "$(pm STORAGE_PUBLIC_URL)" = https://api.localhost:8443/storage/v1/public-origin ] || fail "public file links do not carry the moved edge port"
 if host sh "$DIR/../init.sh" --env-file "$WORK/pm2.env" --domain example.com --admin-email me@mydomain.dev \
   --engine podman --engine-socket "$WORK/podman.sock" >"$WORK/out" 2>&1; then

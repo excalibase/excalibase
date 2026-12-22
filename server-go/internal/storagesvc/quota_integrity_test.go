@@ -253,8 +253,8 @@ func TestService_PrivateBucket_AllowsRenderableTypes(t *testing.T) {
 	}
 }
 
-// The signed GET is where a private object of a renderable type is made
-// inert: the signature pins how the response must be served.
+// The download link is where a private object of a renderable type is made
+// inert: the signature pins that it is served as a download.
 func TestService_SignDownloadURL_NeutralisesRenderableTypes(t *testing.T) {
 	svc, _, blobs, bucket := confirmableService(t, nil)
 	ctx := context.Background()
@@ -271,14 +271,14 @@ func TestService_SignDownloadURL_NeutralisesRenderableTypes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignDownloadURL: %v", err)
 	}
-	if !strings.Contains(markup.URL, "response-content-disposition") {
+	if parseLink(t, markup.URL).query.Get("d") != "1" {
 		t.Errorf("markup must be served as a download: %s", markup.URL)
 	}
 	image, err := svc.SignDownloadURL(ctx, testProjX, "files", "logo.png")
 	if err != nil {
 		t.Fatalf("SignDownloadURL: %v", err)
 	}
-	if strings.Contains(image.URL, "response-content-disposition") {
+	if parseLink(t, image.URL).query.Get("d") != "" {
 		t.Errorf("an image should still be served inline: %s", image.URL)
 	}
 }
@@ -369,7 +369,7 @@ func TestService_SignDownloadURL_UnusableRecordedTypeIsDownloaded(t *testing.T) 
 	if err != nil {
 		t.Fatalf("SignDownloadURL: %v", err)
 	}
-	if !strings.Contains(out.URL, "response-content-disposition") {
+	if parseLink(t, out.URL).query.Get("d") != "1" {
 		t.Errorf("an unusable type must be served as a download: %s", out.URL)
 	}
 }

@@ -538,6 +538,8 @@ OBJECTSTORE_FILES_SECRET=$(secret)
 FILES_PUBLIC_URL=https://files.$domain${edge_ports:+:8443}
 # Links to a public bucket's files: the platform's public origin answers only for public buckets.
 STORAGE_PUBLIC_URL=https://api.$domain${edge_ports:+:8443}/storage/v1/public-origin
+# Every file link names the platform's own address (EXC-1076); Studio's page policy allows uploads to it.
+API_PUBLIC_ORIGIN=https://api.$domain${edge_ports:+:8443}
 ENGINE_SOCKET=$engine_socket
 ENGINE_SOCKET_UID=$engine_socket_uid
 ENGINE_SOCKET_GID=$engine_socket_gid

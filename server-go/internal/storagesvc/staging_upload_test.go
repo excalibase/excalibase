@@ -132,8 +132,8 @@ func TestService_ConfirmUpload_CopiesStagedObjectOntoTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignUploadURL: %v", err)
 	}
-	if !strings.Contains(out.URL, stagingPrefix) {
-		t.Errorf("the signed PUT must address the staging namespace: %s", out.URL)
+	if parseLink(t, out.URL).last != out.UploadID {
+		t.Errorf("the upload link must name the staged upload: %s", out.URL)
 	}
 	blobs.put(testProjX, bucket.ID, stagingObjectKey(out.UploadID), 42, "text/plain")
 

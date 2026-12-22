@@ -23,6 +23,7 @@ var (
 	del     = []string{http.MethodDelete}
 	getHead = []string{http.MethodGet, http.MethodHead}
 	getPost = []string{http.MethodGet, http.MethodPost}
+	options = []string{http.MethodOptions}
 	anyVerb = []string{MethodAll}
 )
 

@@ -13,7 +13,7 @@ import (
 // nothing left pointing at them.
 func TestService_DeleteBucket_FailedObjectDeleteKeepsBucket(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, newTestR2(t), nil) // closed port: every R2 call fails
+	svc := newLinkedService(store, newTestR2(t), nil) // closed port: every R2 call fails
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "assets"})
 	bucket, _ := store.GetBucket(ctx, testProjX, "assets")
@@ -36,7 +36,7 @@ func TestService_DeleteBucket_FailedObjectDeleteKeepsBucket(t *testing.T) {
 // bucket record may only go once the object store is observed empty.
 func TestService_DeleteBucket_VerifiesObjectStoreIsEmpty(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, newTestR2(t), nil)
+	svc := newLinkedService(store, newTestR2(t), nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "assets"})
 
@@ -52,7 +52,7 @@ func TestService_DeleteBucket_VerifiesObjectStoreIsEmpty(t *testing.T) {
 // DeleteObject must not report success when the catalogue row survives.
 func TestService_DeleteObject_ReportsObjectStoreFailure(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, newTestR2(t), nil)
+	svc := newLinkedService(store, newTestR2(t), nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "assets"})
 	bucket, _ := store.GetBucket(ctx, testProjX, "assets")

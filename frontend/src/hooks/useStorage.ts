@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { api } from '../api/client';
 import { uploadFailure, type UploadStep } from '../utils/uploadFailure';
+import { TUS_THRESHOLD_BYTES, tusUpload } from '../utils/tusUpload';
 
 // Mirrors server-side storagesvc.Bucket. The two booleans (public,
 // fileSize/MIME constraints) are what the studio surfaces; the rest is
@@ -11,7 +12,6 @@ export type AccessScope = '' | 'own' | 'all';
 export type BucketAccess = Record<string, { read?: AccessScope; write?: AccessScope; delete?: AccessScope }>;
 
 export interface Bucket {
-  id: string;
   projectId: string;
   name: string;
   public: boolean;
@@ -33,7 +33,6 @@ export const useUpdateBucketAccess = (projectId: string, bucket: string) => {
 
 export interface StorageObject {
   id: string;
-  bucketId: string;
   key: string;
   size: number;
   mimeType?: string;
@@ -111,13 +110,22 @@ async function step<T>(name: UploadStep, run: () => Promise<T>): Promise<T> {
   }
 }
 
-// useUploadFile combines: mint signed URL → PUT bytes to R2 → confirm.
-// Two network calls land on Excalibase (mint + confirm); the bytes go
-// directly to R2 to avoid streaming-cost-multipliers.
+// useUploadFile: a file up to the threshold is minted a link, PUT to it and
+// confirmed. A bigger one goes up in parts through the resumable route, which
+// records the object when the last part lands. Either way the bytes pass only
+// through our own host.
 export const useUploadFile = (projectId: string, bucket: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ file, key }: { file: File; key: string }) => {
+      if (file.size > TUS_THRESHOLD_BYTES) {
+        await step('put', () => tusUpload({ projectId, bucket, key, file }));
+        return (
+          await step('confirm', () =>
+            api.get<StorageObject>(`/projects/${projectId}/storage/buckets/${bucket}/objects/${encodeURIComponent(key)}`),
+          )
+        ).data;
+      }
       // Each step reports itself on failure, so a refusal says which request
       // failed and with what status (UploadStepError).
       const sign = await step('sign', () =>
@@ -128,9 +136,9 @@ export const useUploadFile = (projectId: string, bucket: string) => {
         }),
       );
 
-      // PUT directly to R2. Use bare axios (no auth interceptor) so the
-      // Excalibase Authorization header doesn't leak to Cloudflare. The
-      // answer is read as text: a refusal is an S3 XML error body.
+      // PUT to the link. Bare axios (no auth interceptor): the link carries its
+      // own short-lived token, and the session cookie is not sent. The answer
+      // is read as text so a refusal's body can be shown.
       await step('put', () =>
         axios.put(sign.data.url, file, {
           headers: sign.data.headers,
