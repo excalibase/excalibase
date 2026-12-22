@@ -654,23 +654,6 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 	writeUncachedJSON(w, creds)
 }
 
-func (h *ProvisioningHandler) SetMaintenanceWindow(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	var cfg domain.MaintenanceWindowConfig
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
-		return
-	}
-	if err := h.svc.SetMaintenanceWindow(r.Context(), projectID, cfg); err != nil {
-		if writeIfPoolBusy(w, err) {
-			return
-		}
-		httpError(w, safeError(err), unsettledOr(err, http.StatusBadRequest))
-		return
-	}
-	writeJSON(w, map[string]string{"status": "updated"})
-}
-
 func (h *ProvisioningHandler) GetMaintenanceWindow(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	cfg, err := h.svc.GetMaintenanceWindow(projectID)
