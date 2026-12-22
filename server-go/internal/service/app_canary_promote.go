@@ -166,6 +166,7 @@ func (s *AppDeployService) switchToCanary(ctx context.Context, deploy *apphost.D
 	if _, recordErr := s.deploys.FinishCanary(deploy.ID, apphost.DeployStatusSucceeded, "", now, apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true)); recordErr != nil {
 		return fmt.Errorf(wrapWithCause, errPromoteMoved, recordErr)
 	}
+	s.sweepSecrets(deploy)
 	previous := strategyOf(deploy)
 	strategy := apphost.StrategyReport{Kind: apphost.StrategyCanary, Phase: apphost.PhaseStandby, StandbyUntil: &until,
 		StandbyDeployID: run.plan.state.Deploys[run.plan.state.Live], CanaryCopies: previous.CanaryCopies, CanaryPercent: previous.CanaryPercent}

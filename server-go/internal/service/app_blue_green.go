@@ -600,6 +600,7 @@ func (s *AppDeployService) RetireExpiredStandbys(ctx context.Context, now time.T
 			log.Printf("standby sweep: %s: %v", inst.Namespace, err)
 		}
 		retired += stopped
+		s.sweepProjectSecrets(inst.ProjectID, stopped)
 	}
 	return retired
 }
