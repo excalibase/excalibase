@@ -72,7 +72,7 @@ func (i *Introspector) getEnumValues(ctx context.Context, db *sql.DB, schema, ty
 	return values, rows.Err()
 }
 
-const pgTypesQuery = `
+const pgTypesQuery = `/* excalibase:platform */
 SELECT
     t.typname AS name,
     n.nspname AS schema,
@@ -84,7 +84,7 @@ AND t.typtype IN ('e', 'c', 'd', 'r')
 AND t.typname NOT LIKE '\_%'
 ORDER BY t.typname`
 
-const enumValuesQuery = `
+const enumValuesQuery = `/* excalibase:platform */
 SELECT e.enumlabel
 FROM pg_enum e
 JOIN pg_type t ON t.oid = e.enumtypid

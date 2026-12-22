@@ -76,7 +76,7 @@ const genericPlanMinVersion = 160000
 // not be told it needs PostgreSQL 16.
 func genericPlanAvailable(ctx context.Context, conn *sql.Conn) bool {
 	var version int
-	if err := conn.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+	if err := conn.QueryRowContext(ctx, "/* excalibase:platform */ SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
 		return false
 	}
 	return version >= genericPlanMinVersion

@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/platformsql"
 )
 
 // pg_stat_statements is read as the superuser: a lesser role sees other
@@ -37,6 +38,16 @@ func buildProjectStatementRoleFilter() string {
 		"lower(r.rolname) = ANY (ARRAY[" + strings.Join(names, ", ") + "]::text[])" +
 		" OR EXISTS (SELECT 1 FROM unnest(ARRAY[" + strings.Join(prefixes, ", ") + "]::text[]) AS p(prefix)" +
 		" WHERE starts_with(lower(r.rolname), p.prefix))))"
+}
+
+// notPlatformStatement is true for a row whose statement text is not one the
+// platform marked as its own (EXC-1082). The platform's catalog reads run as
+// excalibase_app, the same role as the customer's Studio SQL and the API, so the
+// role cannot tell them apart; the marker comment can. The text is the stored
+// statement text, which keeps its comment: pg_stat_statements replaces only
+// constants. Leading white space is skipped because pg_stat_activity keeps it.
+func notPlatformStatement(column string) string {
+	return "NOT coalesce(starts_with(ltrim(" + column + ", E' \\t\\r\\n'), " + sqlQuote(platformsql.Marker) + "), false)"
 }
 
 func sqlQuote(value string) string {
@@ -87,6 +98,7 @@ BEGIN
         coalesce(sum(s.total_exec_time) / nullif(sum(s.calls), 0), 0) AS mean_ms, sum(s.rows) AS rows
       FROM %I.pg_stat_statements s JOIN pg_roles r ON r.oid = s.userid
       WHERE s.dbid = ` + databaseOID + ` AND ` + projectStatementRoleFilter + `
+        AND ` + notPlatformStatement("s.query") + `
       GROUP BY s.query
     ), top AS (
       SELECT grouped.*, CASE WHEN $1 = 'mean' THEN grouped.mean_ms ELSE grouped.total_ms END AS sort_key

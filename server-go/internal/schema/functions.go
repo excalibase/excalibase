@@ -103,7 +103,7 @@ func buildDropFunctionSQL(schema, name, argTypes string) (string, error) {
 	return "DROP FUNCTION " + QuoteIdent(schema) + "." + QuoteIdent(name) + "(" + argTypes + ")", nil
 }
 
-const functionsQuery = `
+const functionsQuery = `/* excalibase:platform */
 SELECT
     p.proname AS name,
     n.nspname AS schema,

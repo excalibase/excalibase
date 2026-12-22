@@ -99,7 +99,7 @@ func (i *Introspector) TableColumns(ctx context.Context, db *sql.DB) (map[string
 
 const systemSchemaFilter = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_%'`
 
-const functionDetailQuery = `
+const functionDetailQuery = `/* excalibase:platform */
 SELECT
     n.nspname,
     p.proname,
@@ -128,7 +128,7 @@ WHERE p.proname = $2
   AND ` + systemSchemaFilter + `
 ORDER BY n.nspname, p.oid`
 
-const tableColumnsQuery = `
+const tableColumnsQuery = `/* excalibase:platform */
 SELECT n.nspname, c.relname, a.attname
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace

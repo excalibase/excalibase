@@ -66,7 +66,7 @@ func (i *Introspector) DropExtension(ctx context.Context, db *sql.DB, name strin
 	return i.execDDL(ctx, db, "drop extension", stmt)
 }
 
-const extensionsQuery = `
+const extensionsQuery = `/* excalibase:platform */
 SELECT
     a.name,
     e.extversion AS installed_version,
