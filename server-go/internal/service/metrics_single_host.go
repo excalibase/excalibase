@@ -87,6 +87,9 @@ func (s *MetricsService) collectSingleHostMetrics(ctx context.Context, inst *dom
 		metrics.ActiveConnections = intPtr(figures.Connections.Total)
 		metrics.IdleConnections = intPtr(figures.Connections.Idle)
 		metrics.MaxConnections = intPtr(figures.Connections.Max)
+		if figures.Connections.Max > 0 {
+			metrics.ConnectionsUsedPercent = float64Ptr(float64(figures.Connections.Total*100) / float64(figures.Connections.Max))
+		}
 	}
 	if figures.SizeBytes != nil {
 		fillDatabaseSize(metrics, *figures.SizeBytes, storageLimit)

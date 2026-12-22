@@ -231,6 +231,8 @@ export interface DatabaseMetrics {
   activeConnections: number | null;
   idleConnections: number | null;
   maxConnections: number | null;
+  // Why the connection figures are null: the database could not be asked, as when it is out of free connections.
+  connectionsUnavailableReason?: string | null;
   queriesPerSecond: number | null;
   averageQueryLatencyMs: number | null;
   slowQueryCount: number | null;

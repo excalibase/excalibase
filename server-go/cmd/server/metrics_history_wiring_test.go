@@ -177,3 +177,7 @@ func TestWiringWithNoLoopReturnsAStopThatIsSafeToCall(t *testing.T) {
 }
 
 func (*tablePlatformStore) LeaderLock(int64) storage.LeaderLock { return fixedLock{leads: true} }
+
+// The cluster client is what wireMetricsHistory hands to SetRestartSource (EXC-1144): if it stopped
+// satisfying the interface the out-of-memory alert would silently never be wired.
+var _ service.DatabaseRestartSource = (*k8s.Client)(nil)

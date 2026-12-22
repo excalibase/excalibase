@@ -264,7 +264,7 @@ func (n *CustomerDiskNotices) pruneLog(ctx context.Context) {
 func (n *CustomerDiskNotices) openNotices() []domain.Alert {
 	var out []domain.Alert
 	for _, alert := range n.alerts.GetActiveAlerts() {
-		if alert.ProjectID != "" && (strings.HasPrefix(alert.Metric, "disk.usage.") || strings.HasPrefix(alert.Metric, uploadsMetric)) {
+		if alert.ProjectID != "" && noticeKindOf(alert.Metric).tag != "" {
 			out = append(out, alert)
 		}
 	}
@@ -287,6 +287,9 @@ func (n *CustomerDiskNotices) forgetClosed(live map[string]bool) {
 func (n *CustomerDiskNotices) deliver(ctx context.Context, alert domain.Alert, criticalOpen bool) {
 	if alert.Metric == diskWarnMetric && criticalOpen {
 		n.settle(ctx, alert)
+		return
+	}
+	if n.tooYoung(alert) {
 		return
 	}
 	tries := n.triesOf(alert.ID)
@@ -334,7 +337,7 @@ func (n *CustomerDiskNotices) sendAll(ctx context.Context, inst *domain.Database
 			continue
 		}
 		if !tries.held[recipient] {
-			won, claimErr := n.log.Claim(ctx, alert.ID, recipient)
+			won, claimErr := n.log.Claim(ctx, n.claimID(alert), recipient)
 			if claimErr != nil {
 				failures = append(failures, fmt.Errorf("claim the mail: %w", claimErr))
 				continue
@@ -364,7 +367,7 @@ func (n *CustomerDiskNotices) sendAll(ctx context.Context, inst *domain.Database
 func (n *CustomerDiskNotices) release(ctx context.Context, alert domain.Alert, recipient string, tries *diskTries) {
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), diskReadBudget)
 	defer cancel()
-	if err := n.log.Release(releaseCtx, alert.ID, recipient); err != nil {
+	if err := n.log.Release(releaseCtx, n.claimID(alert), recipient); err != nil {
 		log.Printf("ERROR: customer disk notice: give back the claim on the mail of %s: %v", alert.ID, err)
 		tries.held[recipient] = true
 		return
@@ -401,9 +404,9 @@ func (n *CustomerDiskNotices) backoff(tries *diskTries, cause error) {
 func (n *CustomerDiskNotices) message(inst *domain.DatabaseInstance, alert domain.Alert, recipient string) email.Message {
 	return email.Message{
 		To: []string{recipient}, From: n.cfg.From, FromName: n.cfg.FromName, ReplyTo: n.cfg.SupportEmail,
-		Subject: diskSubject(inst, alert, n.stillOpen(alert)), TextBody: n.body(inst, alert),
-		Tags:           map[string]string{"kind": "database-disk"},
-		IdempotencyKey: fmt.Sprintf("database-disk/%s/%s", alert.ID, recipient),
+		Subject: noticeSubject(inst, alert, n.stillOpen(alert)), TextBody: n.body(inst, alert),
+		Tags:           map[string]string{"kind": noticeKindOf(alert.Metric).tag},
+		IdempotencyKey: fmt.Sprintf("%s/%s/%s", noticeKindOf(alert.Metric).tag, alert.ID, recipient),
 	}
 }
 
@@ -438,15 +441,15 @@ func (n *CustomerDiskNotices) body(inst *domain.DatabaseInstance, alert domain.A
 	if n.stillOpen(alert) {
 		fmt.Fprintf(&b, "This was first raised %s ago and is still the case.\n\n", sinceText(n.now().Sub(alert.Timestamp.Time)))
 	}
-	if alert.Value != nil {
-		fmt.Fprintf(&b, "The disk is %.0f%% full now.\n\n", *alert.Value)
+	text := noticeText(alert)
+	if text.now != "" {
+		b.WriteString(text.now + "\n\n")
 	}
-	b.WriteString("What to do\nDelete data you no longer need, or move the database to a plan with a bigger disk. ")
-	b.WriteString("Deleting only helps while the database is running: on a full disk it stops.\n")
+	b.WriteString(text.advice)
 	if n.cfg.StudioURL != "" {
 		fmt.Fprintf(&b, "See it in Studio: %s/project/%s\n", n.cfg.StudioURL, inst.ProjectID)
 	}
-	b.WriteString("\nWe send each of these once when the level is crossed, not on every check.\n" + mailSignOff)
+	b.WriteString("\n" + text.footer + "\n" + mailSignOff)
 	return b.String()
 }
 
@@ -458,7 +461,7 @@ func sinceText(age time.Duration) string {
 	return fmt.Sprintf("%d hours", int(age.Hours()))
 }
 
-// ReconcileDisk closes the open disk warnings of a project that is gone or paused: nothing samples its disk
+// ReconcileDisk closes the open disk, connection, CPU, memory and restart warnings of a project that is gone or paused: nothing samples its disk
 // any more, so nothing else would close them. A project whose record cannot be read is left as it is, and a
 // project that is merely not ACTIVE for now (upgrading, restoring) keeps its warning.
 func (n *CustomerDiskNotices) ReconcileDisk(ctx context.Context) {
@@ -466,7 +469,7 @@ func (n *CustomerDiskNotices) ReconcileDisk(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if open.ProjectID == "" || !strings.HasPrefix(open.Metric, "disk.usage.") {
+		if open.ProjectID == "" || !noticeKindOf(open.Metric).sampled {
 			continue
 		}
 		inst, err := n.instances.FindByProjectID(open.ProjectID)
