@@ -168,6 +168,31 @@ export interface StuckContainerBrief {
   markedAt: string;
 }
 
+// One thing that keeps a due account deletion from finishing, with the platform's own reason (EXC-1127).
+export interface StuckBlockerBrief {
+  kind: 'project' | 'container' | 'shared_org';
+  projectId?: string;
+  projectName?: string;
+  orgId: string;
+  orgName: string;
+  status?: string;
+  reason: string;
+}
+
+// An account deletion more than a day past due. The personal-data deadline is 20 days after the request.
+export interface StuckAccountBrief {
+  userId: string;
+  email: string;
+  deleteNow: boolean;
+  requestedAt: string;
+  dueAt: string;
+  deadlineAt: string;
+  phase: 'stuck' | 'deadline_near' | 'deadline_passed';
+  daysLeft: number;
+  holderNotified: boolean;
+  blockers: StuckBlockerBrief[];
+}
+
 export const ATTENTION_PAGE_SIZE = 20;
 
 const attentionPage = async <T>(path: string, cursor: string | undefined) =>
@@ -176,6 +201,7 @@ const attentionPage = async <T>(path: string, cursor: string | undefined) =>
 export const getSuspensions = (cursor?: string) => attentionPage<SuspendedBrief>('suspensions', cursor);
 export const getFailedProjects = (cursor?: string) => attentionPage<ProjectBrief>('failed-projects', cursor);
 export const getStuckContainers = (cursor?: string) => attentionPage<StuckContainerBrief>('stuck-containers', cursor);
+export const getStuckAccountDeletions = (cursor?: string) => attentionPage<StuckAccountBrief>('stuck-account-deletions', cursor);
 
 export const getOverview = async () => (await api.get<Overview>('/admin/console/overview')).data;
 

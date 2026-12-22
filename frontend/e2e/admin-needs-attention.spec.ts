@@ -16,6 +16,14 @@ const suspended = Array.from({ length: TOTAL }, (_, i) => ({
 }));
 const failed = Array.from({ length: 5 }, (_, i) => ({ projectId: `p${i}`, projectName: `broken-${i}`, orgId: 'o1', ownerEmail: `o${i}@example.test`, ownerStatus: 'active', status: 'FAILED', failureReason: 'no capacity' }));
 
+// EXC-1127: an account deletion that cannot finish, 18 days after it was asked.
+const stuckAccounts = [{
+  userId: 'u-gone', email: 'leaving@example.test', deleteNow: true, requestedAt: new Date(Date.now() - 18 * 24 * 3600_000).toISOString(),
+  dueAt: new Date(Date.now() - 18 * 24 * 3600_000).toISOString(), deadlineAt: new Date(Date.now() + 2 * 24 * 3600_000).toISOString(),
+  phase: 'deadline_near', daysLeft: 2, holderNotified: true,
+  blockers: [{ kind: 'project', projectId: 'prj-shop', projectName: 'Shop', orgId: 'o1', orgName: 'Mine', status: 'FAILED', reason: 'removal failed: namespace stuck terminating' }],
+}];
+
 const behaviourReviews = [
   { id: 11, ownerId: 'u-relay', ownerEmail: 'relay-owner@example.test', orgId: 'o1', projectId: 'p-lab', projectName: 'Lab', appId: 'a-relay', appName: 'relay', tier: 'free', level: 'review', signal: 'relay_symmetry', status: 'open', firstSeen: new Date(Date.now() - 3 * 3600_000).toISOString(), lastSeen: new Date().toISOString(), peak: 80, evidence: {} },
   { id: 12, ownerId: 'u-relay', ownerEmail: 'relay-owner@example.test', orgId: 'o1', projectId: 'p-lab', projectName: 'Lab', appId: 'a-relay', appName: 'relay', tier: 'free', level: 'review', signal: 'sustained_egress', status: 'open', firstSeen: new Date(Date.now() - 2 * 3600_000).toISOString(), lastSeen: new Date().toISOString(), peak: 90, evidence: {} },
@@ -34,6 +42,7 @@ async function stub(page: Page) {
     detection: { state: 'partial', unmeasured: 1, unmeasuredApps: [{ projectId: 'p-lab', appId: 'a-quiet', appName: 'quiet', ownerId: 'u-relay' }] },
   })));
   await page.route('**/api/admin/behaviour/reviews/dismiss', (route) => { dismissed = true; return route.fulfill(json({ status: 'dismissed' })); });
+  await page.route('**/api/admin/attention/stuck-account-deletions**', (route) => route.fulfill(json({ items: stuckAccounts, total: stuckAccounts.length })));
   await page.route('**/api/admin/attention/failed-projects**', (route) => route.fulfill(json({ items: failed, total: failed.length })));
   await page.route('**/api/admin/attention/suspensions**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
@@ -93,6 +102,18 @@ test.describe('needs attention columns', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByText('Lab / relay')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Behaviour · 0' })).toBeVisible();
+  });
+
+  test('a stuck account deletion names its blocker and says the personal data deadline is near', async ({ page }) => {
+    await stub(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Stuck account deletions · 1' })).toBeVisible();
+    const row = page.getByText('leaving@example.test').locator('xpath=ancestor::li[1]');
+    await expect(row.getByText('Delete now')).toBeVisible();
+    await expect(row.getByText(/Personal data deadline in 2 days/)).toBeVisible();
+    await expect(row.getByText('Blocked by Shop: removal failed: namespace stuck terminating')).toBeVisible();
+    await page.screenshot({ path: `${SHOTS_DIR}/needs-attention-stuck-accounts.png`, fullPage: true });
   });
 
   test('a row opens to its full reason', async ({ page }) => {

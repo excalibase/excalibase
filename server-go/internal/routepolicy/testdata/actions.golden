@@ -6,6 +6,7 @@ GET	/api/admin/analytics/traffic	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/analytics/users	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/exec-disks	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/failed-projects	platform:ReadConsole	platform:manage_orgs
+GET	/api/admin/attention/stuck-account-deletions	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/stuck-containers	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/suspensions	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/audit/	platform:ReadConsole	platform:manage_orgs
