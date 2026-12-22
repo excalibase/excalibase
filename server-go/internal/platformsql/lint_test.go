@@ -74,8 +74,7 @@ func parsePackage(t *testing.T, dir string, only []string) *packageIndex {
 	}
 	idx := &packageIndex{fset: token.NewFileSet(), files: map[string]*ast.File{}, decls: map[string]ast.Expr{}}
 	for _, name := range names {
-		base := filepath.Base(name)
-		if strings.HasSuffix(base, "_test.go") || (only != nil && !contains(only, base)) {
+		if !wanted(filepath.Base(name), only) {
 			continue
 		}
 		file, err := parser.ParseFile(idx.fset, name, nil, 0)
@@ -83,15 +82,26 @@ func parsePackage(t *testing.T, dir string, only []string) *packageIndex {
 			t.Fatal(err)
 		}
 		idx.files[name] = file
-		for _, spec := range packageValueSpecs(file) {
-			if len(spec.Names) == len(spec.Values) {
-				for i, n := range spec.Names {
-					idx.decls[n.Name] = spec.Values[i]
-				}
-			}
-		}
+		idx.addDecls(file)
 	}
 	return idx
+}
+
+// wanted is a source file the lint reads: never a test, and only the named
+// files when the entry names any.
+func wanted(base string, only []string) bool {
+	return !strings.HasSuffix(base, "_test.go") && (only == nil || contains(only, base))
+}
+
+func (p *packageIndex) addDecls(file *ast.File) {
+	for _, spec := range packageValueSpecs(file) {
+		if len(spec.Names) != len(spec.Values) {
+			continue
+		}
+		for i, n := range spec.Names {
+			p.decls[n.Name] = spec.Values[i]
+		}
+	}
 }
 
 func contains(list []string, s string) bool {
@@ -128,31 +138,44 @@ func (p *packageIndex) text(expr ast.Expr, all map[string]*packageIndex) (string
 		s, err := strconv.Unquote(e.Value)
 		return s, err == nil
 	case *ast.Ident:
-		if e.Obj != nil {
-			if spec, ok := e.Obj.Decl.(*ast.ValueSpec); ok {
-				for i, n := range spec.Names {
-					if n.Name == e.Name && i < len(spec.Values) {
-						return p.text(spec.Values[i], all)
-					}
-				}
-			}
-			return "", false
-		}
-		if value, ok := p.decls[e.Name]; ok {
-			return p.text(value, all)
-		}
+		return p.identText(e, all)
 	case *ast.SelectorExpr:
-		if pkg, ok := e.X.(*ast.Ident); ok {
-			if other := all[pkg.Name]; other != nil {
-				if value, ok := other.decls[e.Sel.Name]; ok {
-					return other.text(value, all)
-				}
-			}
-		}
+		return p.selectorText(e, all)
 	case *ast.BinaryExpr:
 		left, okLeft := p.text(e.X, all)
 		right, okRight := p.text(e.Y, all)
 		return left + right, e.Op == token.ADD && okLeft && okRight
+	}
+	return "", false
+}
+
+// identText resolves a name in its own scope first (a constant declared in the
+// function), then at package level.
+func (p *packageIndex) identText(id *ast.Ident, all map[string]*packageIndex) (string, bool) {
+	if id.Obj != nil {
+		if spec, ok := id.Obj.Decl.(*ast.ValueSpec); ok {
+			for i, n := range spec.Names {
+				if n.Name == id.Name && i < len(spec.Values) {
+					return p.text(spec.Values[i], all)
+				}
+			}
+		}
+		return "", false
+	}
+	if value, ok := p.decls[id.Name]; ok {
+		return p.text(value, all)
+	}
+	return "", false
+}
+
+func (p *packageIndex) selectorText(sel *ast.SelectorExpr, all map[string]*packageIndex) (string, bool) {
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || all[pkg.Name] == nil {
+		return "", false
+	}
+	other := all[pkg.Name]
+	if value, ok := other.decls[sel.Sel.Name]; ok {
+		return other.text(value, all)
 	}
 	return "", false
 }
