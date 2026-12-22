@@ -41,8 +41,8 @@ func TestAppRolloutSweeper_RunsWhenAppHostingIsOn(t *testing.T) {
 
 func TestWireAppLifecycle_AcceptsMissingPieces(t *testing.T) {
 	deploys := service.NewAppDeployService(nil, nil, k8s.NewMockClient(), fakestore.NewInstances(), nil, k8s.AppRenderOptions{})
-	wireAppLifecycle(deploys, nil, nil)
-	wireAppLifecycle(deploys, service.NewInProcessOperationClaimer(), vaultclient.NewHTTPClient("http://vault.invalid", "pat"))
+	wireAppLifecycle(deploys, nil, nil, nil)
+	wireAppLifecycle(deploys, service.NewInProcessOperationClaimer(), vaultclient.NewHTTPClient("http://vault.invalid", "pat"), nil)
 }
 
 // A deleted project's app rows must go with it; without this wiring they outlive it.

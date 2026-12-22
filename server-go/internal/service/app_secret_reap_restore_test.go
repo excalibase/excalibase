@@ -42,7 +42,7 @@ func TestRemovedSecretVarStillRestoresAfterAFailedDeploy(t *testing.T) {
 	}
 	waitForDeployStatus(t, deploys, first.ID, apphost.DeployStatusSucceeded)
 
-	removeSecretVar(t, apphost.ReapingSecrets(svc.apps, vault, deploys), app)
+	removeSecretVar(t, apphost.ReapingSecrets(svc.apps, vault, deploys, newMemReapMarks()), app)
 
 	key := rolloutKey(app, testDeployNamespace)
 	kube.AppRolloutErr[key] = fmt.Errorf("%w: CrashLoopBackOff", k8s.ErrAppRollout)
@@ -68,7 +68,8 @@ func TestRemovedSecretVarStillRestoresAfterAFailedDeploy(t *testing.T) {
 func TestRemovedSecretVarLeavesTheVaultWhenTheNextDeploySucceeds(t *testing.T) {
 	svc, deploys, _, vault, app := envDeployFixture(t)
 	clock := time.Now()
-	reaper := apphost.NewSecretReaper(vault, deploys, svc.apps).WithClock(func() time.Time { return clock }, func(time.Duration, func()) {})
+	marks := newMemReapMarks()
+	reaper := apphost.NewSecretReaper(vault, marks, deploys, svc.apps).WithClock(func() time.Time { return clock }, func(time.Duration, func()) {})
 	svc.SetSecretSweeper(reaper)
 	ctx := context.Background()
 	first, err := svc.DeployApp(ctx, app.ProjectID, app.ID, "dev-1")
@@ -78,7 +79,7 @@ func TestRemovedSecretVarLeavesTheVaultWhenTheNextDeploySucceeds(t *testing.T) {
 	waitForDeployStatus(t, deploys, first.ID, apphost.DeployStatusSucceeded)
 	path := apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY").Path
 
-	removeSecretVar(t, apphost.ReapingSecrets(svc.apps, vault, deploys), app)
+	removeSecretVar(t, apphost.ReapingSecrets(svc.apps, vault, deploys, marks), app)
 	if _, kept := vault.data[path]; !kept {
 		t.Fatal("the serving deploy still names the secret: the PATCH must not delete it")
 	}
@@ -157,3 +158,20 @@ func TestRedeployOfAnOlderDeployWhoseSecretIsGoneIsRefusedBeforeTheCluster(t *te
 		t.Fatalf("a refused redeploy recorded a deploy or touched the cluster: deploys %d->%d, calls %d->%d", before, len(deploys.deploys), calls, len(kube.Calls))
 	}
 }
+
+// memReapMarks is the reaper's marks in memory; the platform keeps them in its own table.
+type memReapMarks struct{ m map[string]apphost.ReapMark }
+
+func newMemReapMarks() *memReapMarks { return &memReapMarks{m: map[string]apphost.ReapMark{}} }
+
+func (k *memReapMarks) Get(_, _, path string) (*apphost.ReapMark, error) {
+	if mark, ok := k.m[path]; ok {
+		return &mark, nil
+	}
+	return nil, nil
+}
+func (k *memReapMarks) Put(_, _, path string, mark apphost.ReapMark) error {
+	k.m[path] = mark
+	return nil
+}
+func (k *memReapMarks) Delete(_, _, path string) error { delete(k.m, path); return nil }

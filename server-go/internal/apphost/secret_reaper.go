@@ -51,11 +51,11 @@ type reapingStore struct {
 // vault entries of secret variables the new env no longer holds, unless a kept
 // deploy still references them (see SecretReaper). With no vault the store is
 // returned as it is.
-func ReapingSecrets(inner Store, vault SecretVault, deploys DeployStore) Store {
-	if vault == nil {
+func ReapingSecrets(inner Store, vault SecretVault, deploys DeployStore, marks ReapMarks) Store {
+	if vault == nil || marks == nil {
 		return inner
 	}
-	return &reapingStore{Store: inner, reaper: NewSecretReaper(vault, deploys, inner)}
+	return &reapingStore{Store: inner, reaper: NewSecretReaper(vault, marks, deploys, inner)}
 }
 
 // Update writes first and deletes after: a failed or stale write never loses a

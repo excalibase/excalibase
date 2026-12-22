@@ -1,6 +1,7 @@
 package apphost
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -14,23 +15,18 @@ import (
 // secret paths that may have lost their last reference.
 const reapDeployWindow = 100
 
-// SecretVault is the vault the reaper reads, marks and deletes in.
+// SecretVault is the vault the reaper reads and deletes in. It writes nothing there.
 type SecretVault interface {
 	Get(path string) (map[string]string, error)
-	Put(path string, data map[string]string) error
 	Delete(path string) error
 }
 
-const (
-	// ReapGrace is how long a secret must stay unreferenced, with the same value, before its entry is deleted.
-	// The vault records no write time, so the reaper keeps its own: the first sweep that finds the entry
-	// unreferenced writes a marker beside it, and a later sweep deletes only when the marker is this old and
-	// the value is still the one marked. A variable is saved in two steps (its value first, then the app), and
-	// the grace is far longer than the gap between them.
-	ReapGrace = 2 * time.Minute
-	// markerSuffix names the marker of the entry at a path.
-	markerSuffix = ".unreferenced"
-)
+// ReapGrace is how long a secret must stay unreferenced, with the same value, before its entry is deleted.
+// The vault records no write time, so the reaper keeps its own, in ReapMarks: the first sweep that finds the
+// entry unreferenced marks it, and a later sweep deletes only when the mark is this old and the value is still
+// the one marked. A variable is saved in two steps (its value first, then the app), and the grace is far longer
+// than the gap between them.
+const ReapGrace = 2 * time.Minute
 
 // SecretReaper deletes the vault entry of a secret variable once nothing the
 // platform may still render points at it (EXC-1105). A deploy freezes its env
@@ -43,6 +39,7 @@ const (
 // older deploy by hand is not kept: the redeploy is refused and names the variable.
 type SecretReaper struct {
 	vault   SecretVault
+	marks   ReapMarks
 	deploys DeployStore
 	apps    Store
 	now     func() time.Time
@@ -50,8 +47,8 @@ type SecretReaper struct {
 }
 
 // NewSecretReaper reads the app from apps and its deploys from deploys.
-func NewSecretReaper(vault SecretVault, deploys DeployStore, apps Store) *SecretReaper {
-	return &SecretReaper{vault: vault, deploys: deploys, apps: apps, now: time.Now,
+func NewSecretReaper(vault SecretVault, marks ReapMarks, deploys DeployStore, apps Store) *SecretReaper {
+	return &SecretReaper{vault: vault, marks: marks, deploys: deploys, apps: apps, now: time.Now,
 		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) }}
 }
 
@@ -62,7 +59,7 @@ func (r *SecretReaper) WithClock(now func() time.Time, after func(time.Duration,
 }
 
 // Reap handles each candidate path. One a kept deploy or the app's env names is left alone (and loses its
-// marker). One nothing names is marked; once marked for ReapGrace with its value unchanged, it is deleted.
+// mark). One nothing names is marked; once marked for ReapGrace with its value unchanged, it is deleted.
 // A path still inside its grace is looked at again when the grace ends. When what is kept cannot be read it
 // deletes nothing: the entry stays until the next sweep.
 func (r *SecretReaper) Reap(projectID, appID string, candidates []string) {
@@ -75,9 +72,13 @@ func (r *SecretReaper) Reap(projectID, appID string, candidates []string) {
 		return
 	}
 	var waiting []string
+	prefix := AppSecretPrefix(projectID, appID)
 	for _, path := range candidates {
+		if !strings.HasPrefix(path, prefix) {
+			continue // not this app's own secret: never touched here
+		}
 		if kept[path] {
-			r.dropMarker(path)
+			r.dropMark(projectID, appID, path)
 			continue
 		}
 		if r.markOrDelete(projectID, appID, path) {
@@ -89,10 +90,10 @@ func (r *SecretReaper) Reap(projectID, appID string, candidates []string) {
 	}
 }
 
-// Release drops the markers of the secrets app's variables hold: a variable saved again starts over.
+// Release drops the marks of the secrets app's variables hold: a variable saved again starts over.
 func (r *SecretReaper) Release(app *App) {
 	for _, path := range secretPaths(app.Env, AppSecretPrefix(app.ProjectID, app.ID)) {
-		r.dropMarker(path)
+		r.dropMark(app.ProjectID, app.ID, path)
 	}
 }
 
@@ -100,22 +101,19 @@ func (r *SecretReaper) Release(app *App) {
 func (r *SecretReaper) markOrDelete(projectID, appID, path string) (waiting bool) {
 	value, err := r.vault.Get(path)
 	if err != nil {
-		r.dropMarker(path) // nothing stored (or unreadable): there is nothing to delete now
+		r.dropMark(projectID, appID, path) // nothing stored (or unreadable): there is nothing to delete now
 		return false
 	}
-	digest := digestOf(value)
-	marker, err := r.vault.Get(path + markerSuffix)
-	since, parseErr := time.Parse(time.RFC3339, marker["since"])
-	if err != nil || parseErr != nil || marker["digest"] != digest {
-		// first sight, or the value was written again since: the grace starts over
-		fresh := map[string]string{"since": r.now().UTC().Format(time.RFC3339), "digest": digest}
-		if err := r.vault.Put(path+markerSuffix, fresh); err != nil {
-			log.Printf("app %s: could not mark a removed secret variable: %v", appID, err)
-			return false
-		}
-		return true
+	mark, err := r.marks.Get(projectID, appID, path)
+	if err != nil {
+		log.Printf("app %s: removed secret variables stay until the next sweep: %v", appID, err)
+		return false
 	}
-	if r.now().Sub(since) < ReapGrace {
+	if mark == nil || mark.Digest != digestOf(mark.Salt, value) {
+		// first sight, or the value was written again since: the grace starts over
+		return r.startGrace(projectID, appID, path, value)
+	}
+	if r.now().Sub(mark.Since) < ReapGrace {
 		return true
 	}
 	if again, err := r.keptPaths(projectID, appID); err != nil || again[path] {
@@ -125,24 +123,40 @@ func (r *SecretReaper) markOrDelete(projectID, appID, path string) (waiting bool
 		log.Printf("app %s: could not delete the vault entry of a removed secret variable: %v", appID, err)
 		return false
 	}
-	r.dropMarker(path)
+	r.dropMark(projectID, appID, path)
 	return false
 }
 
-func (r *SecretReaper) dropMarker(path string) {
-	if err := r.vault.Delete(path + markerSuffix); err != nil {
-		log.Printf("could not drop a reap marker: %v", err)
+func (r *SecretReaper) startGrace(projectID, appID, path string, value map[string]string) bool {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		log.Printf("app %s: could not mark a removed secret variable: %v", appID, err)
+		return false
+	}
+	saltText := hex.EncodeToString(salt)
+	mark := ReapMark{Since: r.now().UTC(), Salt: saltText, Digest: digestOf(saltText, value)}
+	if err := r.marks.Put(projectID, appID, path, mark); err != nil {
+		log.Printf("app %s: could not mark a removed secret variable: %v", appID, err)
+		return false
+	}
+	return true
+}
+
+func (r *SecretReaper) dropMark(projectID, appID, path string) {
+	if err := r.marks.Delete(projectID, appID, path); err != nil {
+		log.Printf("app %s: could not drop a reap mark: %v", appID, err)
 	}
 }
 
-// digestOf is a fingerprint of a stored value, kept in the marker so a rewrite of the entry is noticed.
-func digestOf(value map[string]string) string {
+// digestOf is a salted fingerprint of a stored value, kept in the mark so a rewrite of the entry is noticed.
+func digestOf(salt string, value map[string]string) string {
 	keys := make([]string, 0, len(value))
 	for k := range value {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	h := sha256.New()
+	fmt.Fprintf(h, "%d:%s;", len(salt), salt)
 	for _, k := range keys {
 		fmt.Fprintf(h, "%d:%s=%d:%s;", len(k), k, len(value[k]), value[k])
 	}

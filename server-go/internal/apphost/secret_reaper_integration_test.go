@@ -41,7 +41,7 @@ func TestReapingStoreAgainstRealVaultAndStore(t *testing.T) {
 	ensureProjects(t, "proj_itest_reap")
 	store := newPGAppStore(t)
 	v := openRealVault(t)
-	reaping := apphost.ReapingSecrets(store, v, apphost.NewPostgresDeployStore(sharedDB))
+	reaping := apphost.ReapingSecrets(store, v, apphost.NewPostgresDeployStore(sharedDB), apphost.NewPostgresReapMarks(sharedDB))
 
 	app := sampleApp("proj_itest_reap", "app_reap", "reaper")
 	app.SetSecretVar("S1")
@@ -62,7 +62,7 @@ func TestReapingStoreAgainstRealVaultAndStore(t *testing.T) {
 	if _, err := v.Get(gone); err != nil {
 		t.Fatalf("the first sight only marks the entry: %v", err)
 	}
-	later := apphost.NewSecretReaper(v, apphost.NewPostgresDeployStore(sharedDB), store).
+	later := apphost.NewSecretReaper(v, apphost.NewPostgresReapMarks(sharedDB), apphost.NewPostgresDeployStore(sharedDB), store).
 		WithClock(func() time.Time { return time.Now().Add(apphost.ReapGrace + time.Minute) }, func(time.Duration, func()) {})
 	later.Reap(app.ProjectID, app.ID, []string{gone})
 	if _, err := v.Get(gone); err == nil {
@@ -98,7 +98,7 @@ func TestRemovedSecretStaysForTheServingDeployThenLeavesTheRealVault(t *testing.
 	store := newPGAppStore(t)
 	deploys := apphost.NewPostgresDeployStore(sharedDB)
 	v := openRealVault(t)
-	reaping := apphost.ReapingSecrets(store, v, deploys)
+	reaping := apphost.ReapingSecrets(store, v, deploys, apphost.NewPostgresReapMarks(sharedDB))
 
 	app := sampleApp("proj_itest_reap2", "app_reap2", "reaper2")
 	app.SetSecretVar("S1")
@@ -125,7 +125,7 @@ func TestRemovedSecretStaysForTheServingDeployThenLeavesTheRealVault(t *testing.
 		t.Fatal(err)
 	}
 	serve(t, deploys, after, "dev-2")
-	reaper := apphost.NewSecretReaper(v, deploys, store).WithClock(time.Now, func(time.Duration, func()) {})
+	reaper := apphost.NewSecretReaper(v, apphost.NewPostgresReapMarks(sharedDB), deploys, store).WithClock(time.Now, func(time.Duration, func()) {})
 	reaper.SweepApp(app.ProjectID, app.ID)
 	if rows := vaultRows(t, path); rows != 1 {
 		t.Fatalf("the entry waits out its grace: rows=%d", rows)
@@ -167,4 +167,57 @@ func vaultRows(t *testing.T, path string) int {
 		t.Fatal(err)
 	}
 	return rows
+}
+
+// The mark of a removed secret is a row of the platform's own table, never a vault entry, and it goes with the
+// secret and with the app.
+func TestReapMarkLivesInTheTableAndGoesWithTheSecretAndTheApp(t *testing.T) {
+	ensureProjects(t, "proj_itest_reap3")
+	store := newPGAppStore(t)
+	v := openRealVault(t)
+	marks := apphost.NewPostgresReapMarks(sharedDB)
+	app := sampleApp("proj_itest_reap3", "app_reap3", "reaper3")
+	app.SetSecretVar("S1")
+	app.SetSecretVar("S2")
+	if err := store.Create(app, 1); err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]string{}
+	for _, name := range []string{"S1", "S2"} {
+		ref := apphost.AppSecretRef(app.ProjectID, app.ID, name)
+		paths[name] = ref.Path
+		if err := v.Put(ref.Path, map[string]string{ref.Key: "v-" + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := v.List("")
+	reaper := apphost.NewSecretReaper(v, marks, apphost.NewPostgresDeployStore(sharedDB), store).
+		WithClock(time.Now, func(time.Duration, func()) {})
+	dropVar(t, store, app, "S1")
+	reaper.Reap(app.ProjectID, app.ID, []string{paths["S1"]})
+	reaper.Reap(app.ProjectID, app.ID, []string{paths["S2"]}) // a kept secret is never marked
+	if after, _ := v.List(""); len(after) != len(before) {
+		t.Fatalf("the vault gained entries: %v -> %v", before, after)
+	}
+	if got, err := marks.Get(app.ProjectID, app.ID, paths["S1"]); err != nil || got == nil || got.Digest == "" {
+		t.Fatalf("S1 must be marked: %v %v", got, err)
+	}
+	if got, _ := marks.Get(app.ProjectID, app.ID, paths["S2"]); got != nil {
+		t.Fatal("S2 is still a variable of the app and must not be marked")
+	}
+	reaper.WithClock(func() time.Time { return time.Now().Add(apphost.ReapGrace + time.Minute) }, func(time.Duration, func()) {})
+	reaper.Reap(app.ProjectID, app.ID, []string{paths["S1"]})
+	if got, _ := marks.Get(app.ProjectID, app.ID, paths["S1"]); got != nil || vaultRows(t, paths["S1"]) != 0 {
+		t.Fatal("the secret and its mark go together")
+	}
+	// a mark outlives neither its app
+	if err := marks.Put(app.ProjectID, app.ID, paths["S2"], apphost.ReapMark{Since: time.Now(), Salt: "s", Digest: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharedDB.Exec(`DELETE FROM apps WHERE project_id = $1 AND id = $2`, app.ProjectID, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := marks.Get(app.ProjectID, app.ID, paths["S2"]); got != nil {
+		t.Fatal("deleting the app must delete its marks")
+	}
 }

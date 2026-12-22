@@ -29,8 +29,11 @@ func (s *AppDeployService) sweepSecrets(deploy *apphost.Deploy) {
 
 // ReapSecretsFrom makes a succeeded deploy delete, from vault, the entries of the app's removed secret
 // variables that no kept deploy names (see apphost.SecretReaper).
-func (s *AppDeployService) ReapSecretsFrom(vault apphost.SecretVault) {
-	s.secretReaper = apphost.NewSecretReaper(vault, s.deploys, s.apps)
+func (s *AppDeployService) ReapSecretsFrom(vault apphost.SecretVault, marks apphost.ReapMarks) {
+	if vault == nil || marks == nil {
+		return
+	}
+	s.secretReaper = apphost.NewSecretReaper(vault, marks, s.deploys, s.apps)
 }
 
 // recordFinish writes a deploy's outcome, then lets a success release the secrets it no longer needs.

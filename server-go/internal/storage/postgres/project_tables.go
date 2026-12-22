@@ -75,6 +75,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"app_net_samples":             ScopeContainer,
 	"app_previews":                ScopeContainer,
 	"apps":                        ScopeContainer,
+	"app_secret_reap_marks":       ScopeOwner,
 	"credit_paused_services":      ScopeContainer,
 	"host_log_budget":             ScopeDatabase,
 	"host_log_cursors":            ScopeDatabase,
