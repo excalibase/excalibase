@@ -432,9 +432,15 @@ func failureSealedFromStart(t *testing.T, lab *failureLab) {
 	if after.Status != string(domain.StageFailed) {
 		t.Errorf("row moved to %s on its own", after.Status)
 	}
-	_, retryErr := lab.svc.Provision(lab.ctx, failureRequest(org))
+	// A FAILED project holds no slot (EXC-1096), so a create beside it is admitted. It is a real, running
+	// project that holds the org's only slot, so it goes before the create this test is about.
+	beside, retryErr := lab.svc.Provision(lab.ctx, failureRequest(org))
 	var limit *OrgProjectLimitError
-	t.Logf("retry with the FAILED row present: slot-held=%t err=%v", errors.As(retryErr, &limit), retryErr)
+	t.Logf("create with the FAILED row present: slot-held=%t err=%v", errors.As(retryErr, &limit), retryErr)
+	if retryErr != nil || beside == nil || beside.Status != string(domain.StatusActive) {
+		t.Fatalf("a FAILED project must not keep the org from creating: %+v %v", beside, retryErr)
+	}
+	lab.removeProject(t, beside.ProjectID)
 
 	scheduled, err := lab.svc.ScheduleDeletion(lab.ctx, row.ProjectID, DeprovisionOptions{})
 	if err != nil || scheduled != nil {

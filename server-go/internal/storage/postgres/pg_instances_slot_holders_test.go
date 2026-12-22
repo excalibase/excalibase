@@ -263,3 +263,32 @@ func TestFailedUpgradeTakesNoNewSlotWhenItMoves(t *testing.T) {
 		t.Fatalf("the project already holds its slot: %v", err)
 	}
 }
+
+// The sequence of the live failed-provisioning test, on the real store: a create beside a FAILED project is
+// admitted and holds the slot; deleting the FAILED row changes nothing; deleting the running project (its
+// container goes with its last database) frees the slot again, so nothing already deleted is counted.
+func TestASlotIsHeldByTheProjectBesideAFailedOneUntilThatOneIsDeleted(t *testing.T) {
+	store := testStore(t)
+	const org = "org-live-seq"
+	if err := store.Create(slotFailedRow("proj-seq-failed", org)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateWithinOrgLimit(instanceRow("proj-seq-running", org), 1); err != nil {
+		t.Fatalf("a create beside a FAILED project must be admitted: %v", err)
+	}
+	if err := store.Delete("proj-seq-failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateWithinOrgLimit(instanceRow("proj-seq-third", org), 1); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
+		t.Fatalf("the running project holds the only slot, got %v", err)
+	}
+	if err := store.Delete("proj-seq-running"); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := store.CountOrgProjects(org); err != nil || held != 0 {
+		t.Fatalf("held = %d (%v) after both were deleted, want 0", held, err)
+	}
+	if err := store.CreateWithinOrgLimit(instanceRow("proj-seq-third", org), 1); err != nil {
+		t.Fatalf("a deleted project must not hold the slot: %v", err)
+	}
+}
