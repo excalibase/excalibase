@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"errors"
 	"io"
 	"math/big"
 	"sync"
@@ -155,6 +156,16 @@ func (d dsaLookalike) Sign(io.Reader, []byte) (*ssh.Signature, error) {
 	return &ssh.Signature{Format: ssh.InsecureKeyAlgoDSA, Blob: make([]byte, 40)}, nil
 }
 
+// dsaKey is a stand-in ssh-dss public key. x/crypto/ssh no longer parses DSA
+// keys at all, so the test builds the key itself with a well-formed wire blob.
+type dsaKey struct{ blob []byte }
+
+func (k dsaKey) Type() string    { return ssh.InsecureKeyAlgoDSA }
+func (k dsaKey) Marshal() []byte { return k.blob }
+func (k dsaKey) Verify([]byte, *ssh.Signature) error {
+	return errors.New("dsa is refused")
+}
+
 func dsaPublicKey(t *testing.T) ssh.PublicKey {
 	t.Helper()
 	bits := func(n int) *big.Int {
@@ -164,16 +175,11 @@ func dsaPublicKey(t *testing.T) ssh.PublicKey {
 		}
 		return v.SetBit(v, n-1, 1)
 	}
-	p := bits(1024)
 	wire := ssh.Marshal(struct {
 		Type       string
 		P, Q, G, Y *big.Int
-	}{ssh.InsecureKeyAlgoDSA, p, bits(160), big.NewInt(2), bits(1000)})
-	pub, err := ssh.ParsePublicKey(wire)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pub
+	}{ssh.InsecureKeyAlgoDSA, bits(1024), bits(160), big.NewInt(2), bits(1000)})
+	return dsaKey{blob: wire}
 }
 
 func TestPasswordAndKeyboardInteractiveAreRefused(t *testing.T) {
