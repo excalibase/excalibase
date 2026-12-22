@@ -90,7 +90,9 @@ func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
 	pushContainerLines(t, lokiURL, "postgres", at, sampleWarning, sampleManager, sampleError)
 	pushContainerLines(t, lokiURL, "plugin-barman-cloud", at.Add(time.Second), "Executing barman-cloud-wal-archive")
 	pushContainerLines(t, lokiURL, "bootstrap-controller", at.Add(2*time.Second), "init container line")
-	svc, _, _ := setupOpsTest(t)
+	// The gateway's line is newer than the first database line and older than the last.
+	pushContainerLines(t, lokiURL, "documentdb-gateway", at.Add(time.Nanosecond), "gateway line")
+	svc, store, _ := setupOpsTest(t)
 	svc.SetLokiURL(lokiURL)
 
 	want := []string{unwrappedWarning, unwrappedError}
@@ -114,5 +116,27 @@ func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
 	}
 	if shown := shownLines(lines); len(lines) != 3 || len(shown) != 2 || shown[0].Line != want[0] || shown[1].Line != want[1] {
 		t.Fatalf("drain read %+v", lines)
+	}
+
+	project, err := store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.DocumentDB = true
+	if err := store.Update(project); err != nil {
+		t.Fatal(err)
+	}
+	inst.DocumentDB = true
+	got, err = svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 100})
+	if err != nil || got != want[1]+"\ngateway line\n"+want[0]+"\n" {
+		t.Fatalf("DocumentDB Logs page = %q, %v", got, err)
+	}
+	lines, err = NewLokiReader(lokiURL, &http.Client{}).ReadLines(context.Background(), drainLogSelector(inst),
+		at.Add(-time.Second).UnixNano(), time.Now().UnixNano(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shown := shownLines(lines); len(shown) != 3 || shown[1].Line != "gateway line" {
+		t.Fatalf("DocumentDB drain read %+v", lines)
 	}
 }

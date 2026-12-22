@@ -164,7 +164,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		lokiAnswered = err == nil
 	}
 
-	out, err := s.primaryPodLog(ctx, inst, int64(logFetchLines(search)), search.Since)
+	out, err := s.podLogLines(ctx, inst, search)
 	if err != nil {
 		log.Printf("logs of %s: pod log: %v", projectID, err)
 		if lokiAnswered {
@@ -172,7 +172,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		}
 		return LogPage{}, ErrLogsUnavailable
 	}
-	page.Lines = publicLogLines(out, search, false)
+	page.Lines = out
 	return page, nil
 }
 
@@ -233,6 +233,31 @@ func (s *ProvisioningService) primaryPodLog(ctx context.Context, inst *domain.Da
 	return s.k8sClient.PodLogSince(ctx, inst.Namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, lines, window)
 }
 
+// podLogLines is the customer's view of the live pod log: the database container, and on a DocumentDB project
+// the gateway too.
+func (s *ProvisioningService) podLogLines(ctx context.Context, inst *domain.DatabaseInstance, search LogSearch) (string, error) {
+	fetch := int64(logFetchLines(search))
+	out, err := s.primaryPodLog(ctx, inst, fetch, search.Since)
+	if err != nil {
+		return "", err
+	}
+	shown := publicLogLines(out, search, false)
+	if !inst.DocumentDB {
+		return shown, nil
+	}
+	window := search.Since
+	if window <= 0 {
+		window = defaultLogSearchWindow
+	}
+	gateway, err := s.k8sClient.PodLogSince(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(),
+		k8s.DocumentDBGatewayContainer, fetch, window)
+	if err != nil {
+		log.Printf("logs of %s: gateway log: %v", inst.ProjectID, err)
+		return shown, nil
+	}
+	return shareLogLines(shown, publicLogLines(gateway, search, false), clampLogLines(search.Lines)), nil
+}
+
 func validateLogSearchTerm(term string) error {
 	if len(term) > maxLogSearchTerm || !utf8.ValidString(term) {
 		return ErrInvalidLogSearch
@@ -251,13 +276,18 @@ func databaseLogSelector(inst *domain.DatabaseInstance) string {
 	if inst.DBType == domain.MySQL {
 		return mysqlLogSelector(inst.Namespace, inst.ProjectID)
 	}
-	return postgresLogSelector(inst.Namespace, inst.Infra)
+	return postgresLogSelector(inst.Namespace, inst.Infra, inst.DocumentDB)
 }
 
-func postgresLogSelector(namespace string, names domain.InfraNames) string {
-	// The container keeps out the backup plugin's sidecar and the init container (EXC-1080).
-	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s,container=%s}",
-		strconv.Quote(namespace), strconv.Quote(names.PostgresCluster()), strconv.Quote(postgresContainer))
+func postgresLogSelector(namespace string, names domain.InfraNames, documentDB bool) string {
+	// The container keeps out the backup plugin's sidecar and the init container (EXC-1080). The gateway is a
+	// DocumentDB project's database front end.
+	container := "container=" + strconv.Quote(postgresContainer)
+	if documentDB {
+		container = "container=~" + strconv.Quote(postgresContainer+"|"+k8s.DocumentDBGatewayContainer)
+	}
+	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s,%s}",
+		strconv.Quote(namespace), strconv.Quote(names.PostgresCluster()), container)
 }
 
 // mysqlLogSelector is MOCO's mysqld container, which writes the error log to
@@ -313,17 +343,12 @@ func (s *ProvisioningService) getLogsFromLoki(ctx context.Context, base, selecto
 		return "", ErrLogsUnavailable
 	}
 
-	var sb strings.Builder
+	var values [][]string
 	for _, stream := range body.Data.Result {
-		for _, v := range stream.Values {
-			if len(v) >= 2 {
-				sb.WriteString(v[1])
-				sb.WriteByte('\n')
-			}
-		}
+		values = append(values, stream.Values...)
 	}
-	// Loki answers newest first: the lines kept are the newest that match.
-	return publicLogLines(sb.String(), search, true), nil
+	// Newest first across the streams: the lines kept are the newest that match.
+	return publicLogLines(newestFirstText(values), search, true), nil
 }
 
 func urlEscape(s string) string {

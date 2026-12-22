@@ -25,12 +25,12 @@ const (
 	sampleStderr  = `{"level":"info","ts":"2026-12-21T05:03:33Z","logger":"postgres","msg":"2026-12-21 05:03:33.795 UTC [21] LOG:  ending log output to stderr","source":"/controller/log/postgres","logging_pod":"proj-a-postgres-1"}`
 
 	unwrappedWarning = `2026-12-21 05:03:37.817 UTC [196] WARNING: role "a" has not been granted membership in role "b"`
-	unwrappedError   = `2026-12-21 05:04:00.100 UTC [197] ERROR: duplicate key value violates unique constraint "t_pkey" DETAIL: Key (id)=(1) already exists. HINT: Use another id.`
+	unwrappedError   = `2026-12-21 05:04:00.100 UTC [197] ERROR: duplicate key value violates unique constraint "t_pkey" DETAIL: Key (id)=(1) already exists. HINT: Use another id. STATEMENT: insert into t values (1)`
 	unwrappedAudit   = `2026-12-21 05:05:00.200 UTC [198] LOG: AUDIT: SESSION,1,1,READ,SELECT,TABLE,public.t,select * from t,<none>`
 )
 
 func TestPostgresLogSelectorNamesTheContainer(t *testing.T) {
-	got := postgresLogSelector("org-proj-a", domain.NewInfraNames("proj-a"))
+	got := postgresLogSelector("org-proj-a", domain.NewInfraNames("proj-a"), false)
 	want := `{namespace="org-proj-a",cnpg_io_cluster="proj-a-postgres",container="postgres"}`
 	if got != want {
 		t.Fatalf("selector = %s, want %s", got, want)
@@ -62,7 +62,13 @@ func TestCustomerLogLineDropsTheOperatorsLines(t *testing.T) {
 		"wal-archive":                          sampleManager,
 		"pg_controldata":                       sampleData,
 		"no logger":                            sampleBackup,
-		"raw stderr text":                      sampleStderr,
+		"collector start-up, ending stderr":    sampleStderr,
+		"collector start-up, redirecting":      rawStderr("2026-12-21 05:03:33.700 UTC [21] LOG:  redirecting log output to logging collector process"),
+		"collector start-up hint, directory":   rawStderr(`2026-12-21 05:03:33.701 UTC [21] HINT:  Future log output will appear in directory "/controller/log".`),
+		"collector start-up hint, csvlog":      rawStderr(`2026-12-21 05:03:33.796 UTC [21] HINT:  Future log output will go to log destination "csvlog".`),
+		"raw line with no severity":            rawStderr("Instance is still down, will retry in 1 second"),
+		"severity only quoted":                 rawStderr(`Refused "x [1] FATAL:  y"`),
+		"raw severity from another logger":     `{"level":"info","ts":"t","logger":"instance-manager","msg":"LOG:  x","logging_pod":"p"}`,
 		"another logger's record":              `{"level":"info","ts":"t","logger":"instance-manager","msg":"record","record":{"message":"x"}}`,
 		"a postgres line that is not a record": `{"level":"info","ts":"t","logger":"postgres","msg":"Refreshed","record":{"message":"x"}}`,
 		"record of nothing":                    `{"level":"info","ts":"t","logger":"postgres","msg":"record"}`,
@@ -171,5 +177,50 @@ func TestLogDrainFullReadOfDroppedLinesAdvancesOnlyThatFar(t *testing.T) {
 	}
 	if want := drainNow.UnixNano() + int64(logdrain.MaxBatchLines) - 1; stored.CursorNS != want {
 		t.Fatalf("cursor = %d, want %d", stored.CursorNS, want)
+	}
+}
+
+func rawStderr(msg string) string {
+	raw, _ := json.Marshal(map[string]string{"level": "info", "ts": "t", "logger": "postgres", "msg": msg, "logging_pod": "proj-a-postgres-1"})
+	return string(raw)
+}
+
+// select 1/0: the customer reads which statement failed.
+func TestCustomerLogLineShowsTheFailedStatement(t *testing.T) {
+	raw := `{"level":"info","ts":"t","logger":"postgres","msg":"record","logging_pod":"p","record":{"log_time":"T UTC","process_id":"1","error_severity":"ERROR","message":"division by zero","query":"select\n1/0"}}`
+	want := "T UTC [1] ERROR: division by zero STATEMENT: select 1/0"
+	if got, keep := customerLogLine(raw); !keep || got != want {
+		t.Fatalf("got %q, %v; want %q", got, keep, want)
+	}
+}
+
+func TestCustomerLogStatementIsRedactedLikeTheMessage(t *testing.T) {
+	raw := `{"level":"info","ts":"t","logger":"postgres","msg":"record","record":{"log_time":"T UTC","process_id":"1","error_severity":"ERROR","message":"boom","query":"select 's3://bucket-x/k', 'aws_secret_access_key=abc123secretvalue'"}}`
+	got := publicLogLines(raw+"\n", LogSearch{Lines: 10}, false)
+	if strings.Contains(got, "bucket-x") || strings.Contains(got, "abc123secretvalue") || !strings.Contains(got, "STATEMENT: select 's3://[object store]") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A crash must be visible: PostgreSQL's own stderr lines with a severity stay, redacted like the rest.
+func TestCustomerLogLineKeepsRawStderrWithASeverity(t *testing.T) {
+	for _, severity := range []string{"LOG", "WARNING", "ERROR", "FATAL", "PANIC"} {
+		for _, msg := range []string{
+			"2026-12-21 05:03:33.795 UTC [21] " + severity + ":  could not write to s3://bucket-x/k",
+			severity + ":  could not write to s3://bucket-x/k",
+		} {
+			got := publicLogLines(rawStderr(msg)+"\n", LogSearch{Lines: 10}, false)
+			want := strings.Replace(msg, "bucket-x/k", "[object store]", 1) + "\n"
+			if got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		}
+	}
+}
+
+func TestCustomerLogLineKeepsRawStderrOnOneLine(t *testing.T) {
+	got, keep := customerLogLine(rawStderr("PANIC:  could not locate a valid checkpoint record\r\nat 0/1"))
+	if !keep || got != "PANIC:  could not locate a valid checkpoint record at 0/1" {
+		t.Fatalf("got %q, %v", got, keep)
 	}
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -10,6 +11,16 @@ const (
 	cnpgPostgresLogger = postgresContainer
 	cnpgAuditLogger    = "pgaudit"
 )
+
+// stderrSeverity is how PostgreSQL's own stderr line starts, with or without its time and pid.
+var stderrSeverity = regexp.MustCompile(`^(?:[^\["']*\[\d+\] )?(?:LOG|WARNING|ERROR|FATAL|PANIC):\s`)
+
+// loggingCollectorStartUp are the two severity lines every start prints before the log moves to the collector, as
+// read on staging. Their two HINT lines carry no severity listed above.
+var loggingCollectorStartUp = []string{
+	"LOG:  redirecting log output to logging collector process",
+	"LOG:  ending log output to stderr",
+}
 
 // cnpgLine is the JSON wrapper CloudNativePG puts around everything its postgres container prints.
 type cnpgLine struct {
@@ -28,6 +39,7 @@ type cnpgRecord struct {
 	Message   string       `json:"message"`
 	Detail    string       `json:"detail"`
 	Hint      string       `json:"hint"`
+	Query     string       `json:"query"`
 	Audit     *pgauditPart `json:"audit"`
 }
 
@@ -44,8 +56,9 @@ type pgauditPart struct {
 }
 
 // customerLogLine is what a customer reads of one line of a database's log, and whether they read it at all
-// (EXC-1080). Of CloudNativePG's JSON only PostgreSQL's and pgaudit's records are theirs, as plain text; the
-// operator's own lines are not. A line that is not that JSON is returned unchanged.
+// (EXC-1080). Of CloudNativePG's JSON only PostgreSQL's and pgaudit's records, and what PostgreSQL itself wrote to
+// stderr with a severity, are theirs, as plain text; the operator's own lines are not. A line that is not that
+// JSON is returned unchanged.
 func customerLogLine(raw string) (string, bool) {
 	if !strings.HasPrefix(raw, "{") {
 		return raw, true
@@ -54,10 +67,30 @@ func customerLogLine(raw string) (string, bool) {
 	if err := json.Unmarshal([]byte(raw), &line); err != nil || !line.fromCNPG() {
 		return raw, true
 	}
-	if line.Msg != "record" || line.Record == nil || (line.Logger != cnpgPostgresLogger && line.Logger != cnpgAuditLogger) {
+	if line.Msg != "record" {
+		return line.stderr()
+	}
+	if line.Record == nil || (line.Logger != cnpgPostgresLogger && line.Logger != cnpgAuditLogger) {
 		return "", false
 	}
 	return line.Record.text(), true
+}
+
+// stderr is a line PostgreSQL wrote before or past its log collector, as when it crashes.
+func (l cnpgLine) stderr() (string, bool) {
+	if l.Logger != cnpgPostgresLogger || !stderrSeverity.MatchString(l.Msg) {
+		return "", false
+	}
+	for _, noise := range loggingCollectorStartUp {
+		if strings.HasSuffix(l.Msg, noise) {
+			return "", false
+		}
+	}
+	return oneLine(l.Msg), true
+}
+
+func oneLine(text string) string {
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text)
 }
 
 func (l cnpgLine) fromCNPG() bool {
@@ -77,7 +110,10 @@ func (r cnpgRecord) text() string {
 	if r.Hint != "" {
 		text += " HINT: " + r.Hint
 	}
-	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text)
+	if r.Query != "" {
+		text += " STATEMENT: " + r.Query
+	}
+	return oneLine(text)
 }
 
 func (a pgauditPart) text() string {

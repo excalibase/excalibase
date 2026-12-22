@@ -1,6 +1,9 @@
 package service
 
 import (
+	"cmp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/logsafe"
@@ -62,4 +65,41 @@ func cutLogLines(logs string, n int, newestFirst bool) string {
 		kept = lines[len(lines)-n:]
 	}
 	return strings.TrimSuffix(strings.Join(kept, ""), "\n") + "\n"
+}
+
+// newestFirstText is the lines of Loki's [time, line] pairs, newest first.
+func newestFirstText(values [][]string) string {
+	pairs := slices.DeleteFunc(values, func(v []string) bool { return len(v) < 2 })
+	at := func(pair []string) int64 {
+		ns, _ := strconv.ParseInt(pair[0], 10, 64)
+		return ns
+	}
+	slices.SortStableFunc(pairs, func(a, b []string) int { return cmp.Compare(at(b), at(a)) })
+	var sb strings.Builder
+	for _, pair := range pairs {
+		sb.WriteString(pair[1])
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+// shareLogLines is at most n lines of two sources, oldest first in each: the newest of both, half each, and what
+// one leaves unused goes to the other. The pod log carries no times to merge them by.
+func shareLogLines(first, second string, n int) string {
+	a, b := logLineList(first), logLineList(second)
+	fromSecond := min(len(b), max(n-len(a), n/2))
+	fromFirst := min(len(a), n-fromSecond)
+	var sb strings.Builder
+	for _, line := range append(a[len(a)-fromFirst:], b[len(b)-fromSecond:]...) {
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+func logLineList(logs string) []string {
+	if logs == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(logs, "\n"), "\n")
 }
