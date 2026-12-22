@@ -5,6 +5,7 @@ import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { TopBar } from './TopBar';
 import { NoticeBar } from './NoticeBar';
+import { ProjectDiskBanner } from './ProjectDiskBanner';
 import { activeTab, ProjectCrumb, ProjectTabs } from './ProjectBar';
 import { PROJECT_NAV, deriveSection, sectionLabel } from '../navigation';
 import { MissingProject, useProjectMissing } from './MissingProject';
@@ -59,6 +60,7 @@ export function ProjectShell() {
     <div data-testid="studio-shell" className="flex h-screen flex-col overflow-hidden bg-bg-primary">
       <TopBar left={<ProjectCrumb />} onSearch={() => changeSearching(true)} />
       <NoticeBar />
+      <ProjectDiskBanner projectId={projectId} />
       <ProjectTabs leading={phone && (
         <MobileNavButton open={drawerShown} onToggle={() => setDrawerOpen((o) => !o)} buttonRef={menuButton} />
       )} />

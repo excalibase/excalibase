@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +68,13 @@ type WALBacklogMonitor struct {
 	alerts     *AlertingService
 	now        func() time.Time
 	notifier   AlertNotifier
+	// customer tells the project's own owners (EXC-1060); nil tells nobody.
+	customer *customerLink
+}
+
+// SetCustomerNotices tells each project's owners while files pile up, and when they have drained.
+func (m *WALBacklogMonitor) SetCustomerNotices(notices CustomerUploads, projects ProjectsByNamespace) {
+	m.customer = &customerLink{notices: notices, projects: projects}
 }
 
 func NewWALBacklogMonitor(clusters ClusterLister, namespaces ClusterNamespaces, exec ExporterExec, alerts *AlertingService, now func() time.Time) *WALBacklogMonitor {
@@ -111,12 +119,19 @@ func (m *WALBacklogMonitor) Sample(ctx context.Context) {
 	}
 	m.readAll(ctx, targets)
 	now := m.now()
+	// keep holds the namespaces whose project warning stands: breached, or not readable this time.
+	keep := maps.Clone(unreadable)
 	for _, target := range targets {
 		if target.readSucceeded {
-			m.track(ctx, target, now)
+			if m.track(ctx, target, now) {
+				keep[target.namespace] = true
+			}
+		} else {
+			keep[target.namespace] = true
 		}
 	}
 	m.resolveGone(ctx, seen, unreadable)
+	m.customer.reconcile(ctx, UploadsWaiting, keep)
 }
 
 // backlogTarget is what to read for a cluster, or nil for one with no running
@@ -180,7 +195,8 @@ func (m *WALBacklogMonitor) readWaiting(ctx context.Context, target *backlogRead
 	return int(waiting), ok
 }
 
-func (m *WALBacklogMonitor) track(ctx context.Context, target *backlogReading, now time.Time) {
+// track raises or closes the platform alert and reports whether the database is over its limit.
+func (m *WALBacklogMonitor) track(ctx context.Context, target *backlogReading, now time.Time) bool {
 	breached := target.waiting >= target.raise || (m.isOpen(target.metric) && target.waiting >= target.lowMark)
 	change := m.alerts.Track("", target.metric, breached, func() domain.Alert {
 		return domain.Alert{
@@ -194,6 +210,10 @@ func (m *WALBacklogMonitor) track(ctx context.Context, target *backlogReading, n
 	if m.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		m.notifier.Notify(ctx, change)
 	}
+	if breached {
+		m.customer.tell(ctx, target.namespace, UploadsWaiting, true)
+	}
+	return breached
 }
 
 func (m *WALBacklogMonitor) isOpen(metric string) bool {
