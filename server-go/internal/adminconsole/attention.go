@@ -76,6 +76,8 @@ type AttentionReader interface {
 type Attention struct {
 	reader AttentionReader
 	now    func() time.Time
+	// stuckAccounts lists the account deletions that cannot finish; nil leaves that list off.
+	stuckAccounts StuckAccountSource
 }
 
 func NewAttention(reader AttentionReader) *Attention {

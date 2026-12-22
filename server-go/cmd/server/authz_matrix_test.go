@@ -479,6 +479,7 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin tenant containers net raw", method: http.MethodGet, path: "/api/admin/tenant-containers/net-raw", unrestrictedOnly: true},
 	{group: "admin tenant containers recreate", method: http.MethodPost, path: "/api/admin/tenant-containers/net-raw/recreate", unrestrictedOnly: true},
 	{group: "admin attention stuck containers", method: http.MethodGet, path: "/api/admin/attention/stuck-containers", unrestrictedOnly: true},
+	{group: "admin attention stuck account deletions", method: http.MethodGet, path: "/api/admin/attention/stuck-account-deletions", unrestrictedOnly: true},
 	{group: "admin signing key status", method: http.MethodGet, path: "/api/admin/signing-key/status", unrestrictedOnly: true},
 	{group: "admin signing key stage", method: http.MethodPost, path: "/api/admin/signing-key/stage", unrestrictedOnly: true},
 	{group: "admin signing key promote", method: http.MethodPost, path: "/api/admin/signing-key/promote", unrestrictedOnly: true},

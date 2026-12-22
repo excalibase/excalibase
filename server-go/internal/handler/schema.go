@@ -51,6 +51,7 @@ type SchemaHandler struct {
 	mysql        *schema.MySQLCatalog
 	instances    storage.InstanceStore
 	publisher    PolicyChangePublisher // optional
+	extensions   platformExtensions    // optional, see SetPlatformExtensions
 	// onProjectStopped ends the project's batched backfills (EXC-935); optional.
 	onProjectStopped func(projectID string)
 }

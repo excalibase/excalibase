@@ -1,6 +1,7 @@
 import { describe, test, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { PipelineDeploys } from './PipelineDeploys';
+import { RERUN_NOTE, rerunText } from './pipelineCopy';
 import { ROLLBACK_WINDOW } from './appCopy';
 import type { Deploy } from '../../api/apps';
 
@@ -58,5 +59,24 @@ describe('PipelineDeploys', () => {
       />,
     );
     expect(screen.queryByTestId('rollback-dep-1')).not.toBeInTheDocument();
+  });
+
+  test('the roll back confirmation says which variables it runs with', () => {
+    render(<PipelineDeploys deploys={[deploy(2, 'succeeded'), deploy(1, 'succeeded')]} busy={false} onRedeploy={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('rollback-dep-1'));
+    expect(screen.getByTestId('rollback-confirm-text')).toHaveTextContent(rerunText(1));
+    expect(screen.getByTestId('rollback-confirm-text')).toHaveTextContent('Database migrations are not touched');
+  });
+
+  test('the list says what Redeploy runs, since that button asks nothing', () => {
+    render(<PipelineDeploys deploys={[deploy(1, 'succeeded')]} busy={false} onRedeploy={vi.fn()} />);
+    expect(screen.getByText(RERUN_NOTE)).toBeInTheDocument();
+  });
+
+  test('a redeploy is marked with the revision it ran again', () => {
+    render(<PipelineDeploys deploys={[deploy(3, 'succeeded', { redeployOf: 'dep-1' }), deploy(2, 'succeeded', { redeployOf: 'gone' }), deploy(1, 'succeeded')]} busy={false} onRedeploy={vi.fn()} />);
+    expect(screen.getByTestId('pipeline-deploy-dep-3')).toHaveTextContent('Redeploy of revision 1');
+    expect(screen.getByTestId('pipeline-deploy-dep-2')).toHaveTextContent('Redeploy of an earlier revision');
+    expect(screen.getByTestId('pipeline-deploy-dep-1')).not.toHaveTextContent('Redeploy of');
   });
 });

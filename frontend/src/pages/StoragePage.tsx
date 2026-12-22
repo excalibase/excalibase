@@ -17,6 +17,7 @@ import { BucketAccessPanel } from '../components/storage/BucketAccessPanel';
 import { S3AccessPanel } from '../components/storage/S3AccessPanel';
 import type { BucketAccess } from '../hooks/useStorage';
 import { formatInstant } from '../utils/instant';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 
 // initialBucket opens that bucket first; the project view uses it to land on the card that was chosen.
 export function StoragePage({ initialBucket }: { readonly initialBucket?: string } = {}) {
@@ -24,6 +25,7 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
   const [selectedBucket, setSelectedBucket] = useState<string | null>(initialBucket ?? null);
   const [showCreate, setShowCreate] = useState(false);
   const [showS3, setShowS3] = useState(false);
+  const s3 = useFeatureEnabled('s3').enabled;
 
   const { data: buckets = [], isLoading: bucketsLoading, error: bucketsError } = useBuckets(projectId!);
 
@@ -83,17 +85,19 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
             </button>
           ))}
         </div>
-        <div className="p-2 border-t border-border-primary">
-          <button
-            type="button"
-            onClick={() => setShowS3(true)}
-            className={`w-full text-left px-3 py-2 rounded-lg text-sm flex items-center gap-2 ${
-              showS3 ? 'bg-accent-primary/10 text-accent-primary' : 'text-text-secondary hover:bg-surface-hover'
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5" /> S3 access
-          </button>
-        </div>
+        {s3 && (
+          <div className="p-2 border-t border-border-primary">
+            <button
+              type="button"
+              onClick={() => setShowS3(true)}
+              className={`w-full text-left px-3 py-2 rounded-lg text-sm flex items-center gap-2 ${
+                showS3 ? 'bg-accent-primary/10 text-accent-primary' : 'text-text-secondary hover:bg-surface-hover'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" /> S3 access
+            </button>
+          </div>
+        )}
       </aside>
 
       <main className="flex-1 bg-surface-card border border-border-primary rounded-xl flex flex-col min-w-0">

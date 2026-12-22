@@ -22,6 +22,9 @@ type AlertingService struct {
 	history     []domain.Alert
 	// store, when set, keeps alerts in place of the file (SetStore).
 	store AlertStore
+	// runs counts, per project and metric, the readings in a row over the line (CheckMetrics).
+	runMu sync.Mutex
+	runs  map[string]int
 }
 
 // AlertStore keeps alerts: the platform DB's alerts table. Lists answer newest first.
@@ -110,46 +113,99 @@ func (s *AlertingService) GetAlertHistory(limit int) []domain.Alert {
 	return s.history[start:]
 }
 
-// alertRule is one usage figure checked against its threshold.
+// alertRule is one usage figure checked against its threshold. A figure raises its alert once it has
+// been at or over raiseAt for raiseAfter readings in a row, and closes it on the first reading under closeAt.
 type alertRule struct {
-	metric string
-	label  string
-	value  *float64
+	metric      string
+	label       string
+	value       *float64
+	raiseAt     float64
+	inclusive   bool
+	raiseAfter  int
+	closeBelow  float64
+	messageForm string
+	threshold   float64
 }
 
-const usageAlertThreshold = 90
+// The usage rules (EXC-1144). CPU and memory are over 90% for five readings in a row (a reading is a
+// minute), connections at 90% or more of max_connections for three. Each closes once it is under 80%.
+const (
+	usageAlertThreshold = 90
+	usageRaiseAfter     = 5
+	usageCloseBelow     = 80
+	connectionsRaiseAt  = 90
+	connectionsRaise    = 3
 
-// CheckMetrics raises an alert when a figure goes over the threshold and
-// resolves it when the figure falls back, so a figure that stays high stays one alert.
+	cpuMetric         = "cpuUsagePercent"
+	memoryMetric      = "memoryUsagePercent"
+	connectionsMetric = "connectionsUsagePercent"
+)
+
+func usageRules(metrics *domain.DatabaseMetrics) []alertRule {
+	return []alertRule{
+		{metric: cpuMetric, label: "CPU", value: metrics.CPUUsagePercent, raiseAt: usageAlertThreshold,
+			raiseAfter: usageRaiseAfter, closeBelow: usageCloseBelow, messageForm: "%s usage at %.1f%%", threshold: usageAlertThreshold},
+		{metric: memoryMetric, label: "Memory", value: metrics.MemoryUsagePercent, raiseAt: usageAlertThreshold,
+			raiseAfter: usageRaiseAfter, closeBelow: usageCloseBelow, messageForm: "%s usage at %.1f%%", threshold: usageAlertThreshold},
+		{metric: connectionsMetric, label: "Connections", value: metrics.ConnectionsUsedPercent, raiseAt: connectionsRaiseAt, inclusive: true,
+			raiseAfter: connectionsRaise, closeBelow: usageCloseBelow, messageForm: "%s are %.0f%% used: new connections are refused at 100%%", threshold: connectionsRaiseAt},
+	}
+}
+
+func (r alertRule) breached() bool {
+	if r.inclusive {
+		return *r.value >= r.raiseAt
+	}
+	return *r.value > r.raiseAt
+}
+
+// CheckMetrics raises an alert when a figure stays over its line for the rule's readings in a row, and
+// resolves it on the first reading under the close line, so a figure that stays high is one alert and a
+// spike raises none. A reading that could not be taken (no figure, or a sample that was not available)
+// neither counts as high nor breaks the run. The run is kept in memory by the replica that samples: a new
+// leader starts it again, which can only delay an alert by a few minutes, never raise a wrong one.
 func (s *AlertingService) CheckMetrics(metrics *domain.DatabaseMetrics) {
 	if metrics == nil || !metrics.MetricsAvailable {
 		return
 	}
 	active := s.GetActiveAlertsForProject(metrics.ProjectID)
-	for _, rule := range []alertRule{
-		{metric: "cpuUsagePercent", label: "CPU", value: metrics.CPUUsagePercent},
-		{metric: "memoryUsagePercent", label: "Memory", value: metrics.MemoryUsagePercent},
-	} {
+	for _, rule := range usageRules(metrics) {
 		if rule.value == nil {
 			continue
 		}
 		open := findAlert(active, rule.metric)
+		run := s.nextRun(metrics.ProjectID+"/"+rule.metric, rule.breached())
 		switch {
-		case *rule.value > usageAlertThreshold && open == nil:
+		case open == nil && run >= rule.raiseAfter:
 			s.AddAlert(domain.Alert{
 				ID:        fmt.Sprintf("%s-%s-%d", rule.metric, metrics.ProjectID, time.Now().UnixNano()),
 				ProjectID: metrics.ProjectID,
 				Severity:  "WARNING",
-				Message:   fmt.Sprintf("%s usage at %.1f%%", rule.label, *rule.value),
+				Message:   fmt.Sprintf(rule.messageForm, rule.label, *rule.value),
 				Metric:    rule.metric,
 				Value:     rule.value,
-				Threshold: float64Ptr(usageAlertThreshold),
+				Threshold: float64Ptr(rule.threshold),
 				Timestamp: &domain.FlexTime{Time: time.Now()},
 			})
-		case *rule.value <= usageAlertThreshold && open != nil:
+		case open != nil && *rule.value < rule.closeBelow:
 			s.resolve(*open)
 		}
 	}
+}
+
+// nextRun counts the readings in a row that were over their line, and starts again at a reading that was not.
+func (s *AlertingService) nextRun(key string, breached bool) int {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.runs == nil {
+		s.runs = map[string]int{}
+	}
+	if !breached {
+		delete(s.runs, key)
+		return 0
+	}
+	s.runs[key]++
+	return s.runs[key]
 }
 
 // AlertChange is what one Track call raised or resolved, for notifying.
@@ -161,7 +217,22 @@ type AlertChange struct {
 // Track keeps one open alert per project and metric while breached is true
 // and resolves it once it is not; newAlert builds the alert to raise.
 func (s *AlertingService) Track(projectID, metric string, breached bool, newAlert func() domain.Alert) AlertChange {
-	open := findAlert(s.GetActiveAlertsForProject(projectID), metric)
+	return s.TrackAmong(s.GetActiveAlertsForProject(projectID), projectID, metric, breached, newAlert)
+}
+
+// OpenForProject reads a project's open alerts, giving up when ctx ends. A table that cannot be read is
+// an error and not an empty list: a caller that read "none" would raise a second alert for each one open.
+func (s *AlertingService) OpenForProject(ctx context.Context, projectID string) ([]domain.Alert, error) {
+	if s.store != nil {
+		return s.store.GetActiveAlertsForProject(ctx, projectID)
+	}
+	return s.GetActiveAlertsForProject(projectID), nil
+}
+
+// TrackAmong is Track against the project's open alerts as the caller has already read them, so a caller
+// that tracks several metrics of one project reads the table once.
+func (s *AlertingService) TrackAmong(active []domain.Alert, projectID, metric string, breached bool, newAlert func() domain.Alert) AlertChange {
+	open := findAlert(active, metric)
 	switch {
 	case breached && open == nil:
 		alert := newAlert()

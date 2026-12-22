@@ -108,6 +108,10 @@ test.describe('Studio v2 app, site, storage and functions panels', () => {
     await expect(table).toContainText('Failed');
     await expect(page.getByRole('button', { name: 'Roll back revision 1' })).toBeVisible();
     await shot(page, 'app-deploys');
+    await page.getByRole('button', { name: 'Roll back revision 1' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Runs revision 1 again with the variables it had. Secret variables and references use their current value. To use the current variables, use Deploy.');
+    await shot(page, 'app-rollback');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     await tabs.getByRole('tab', { name: 'Variables' }).click();
     await expect(page.getByRole('table', { name: 'Variables' })).toContainText('Reference: app → DATABASE_URL');
     await expect(page.getByRole('table', { name: 'Variables' })).not.toContainText('Reveal');

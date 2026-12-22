@@ -52,7 +52,7 @@ export function ExtensionsView({ project }: { readonly project: DatabaseInstance
         action={<input type="search" aria-label="Search extensions" placeholder="Search extensions" value={search} onChange={(e) => setSearch(e.target.value)} className={`${INPUT_CLASS} !w-56`} />} />
       <ActionError error={enable.error} fallback="The extension was not enabled" />
       <Group title="Installed" items={shown.filter((e) => e.installedVersion)}>
-        {(ext) => <button type="button" className={dangerLink} aria-label={`Disable ${ext.name}`} onClick={() => setDropping(ext.name)}>Disable</button>}
+        {(ext) => ext.canDisable && <button type="button" className={dangerLink} aria-label={`Disable ${ext.name}`} onClick={() => setDropping(ext.name)}>Disable</button>}
       </Group>
       <Group title="Available" items={shown.filter((e) => !e.installedVersion)}>
         {(ext) => <button type="button" className={linkButton} aria-label={`Enable ${ext.name}`} disabled={enable.isPending} onClick={() => turnOn(ext.name)}>Enable</button>}

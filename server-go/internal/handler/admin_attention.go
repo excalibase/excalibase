@@ -62,6 +62,12 @@ func (h *AdminAttentionHandler) ExecDisks(w http.ResponseWriter, _ *http.Request
 	}{len(apps), apps, scan.ScannedAt, scan.Stale})
 }
 
+// WithStuckAccounts adds the list of account deletions that cannot finish (EXC-1127); without it the route is not mounted.
+func (h *AdminAttentionHandler) WithStuckAccounts(source adminconsole.StuckAccountSource) *AdminAttentionHandler {
+	h.attention.WithStuckAccounts(source)
+	return h
+}
+
 func NewAdminAttentionHandler(attention *adminconsole.Attention) *AdminAttentionHandler {
 	return &AdminAttentionHandler{attention: attention}
 }
@@ -76,6 +82,9 @@ func (h *AdminAttentionHandler) Routes(r chi.Router) {
 		r.Get("/exec-disks", h.ExecDisks)
 	}
 	r.Get("/stuck-containers", attentionRead(h.attention.StuckContainers, "attention stuck containers"))
+	if h.attention.HasStuckAccounts() {
+		r.Get("/stuck-account-deletions", attentionRead(h.attention.StuckAccounts, "attention stuck account deletions"))
+	}
 }
 
 func attentionRead[T any](read func(ctx context.Context, cursor string, limit int) (adminconsole.CursorPage[T], error), what string) http.HandlerFunc {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -52,8 +53,15 @@ func (emptyAccountDeletion) DeleteNowWithLink(context.Context, string) (*account
 	return nil, accountdelete.ErrTokenInvalid
 }
 
+// noStuckAccounts lists no stuck deletion, so the route matrix reaches the list and gets an empty page.
+type noStuckAccounts struct{}
+
+func (noStuckAccounts) StuckAccountDeletions(context.Context) ([]adminconsole.StuckAccountBrief, error) {
+	return nil, nil
+}
+
 func matrixAccountDelete() accountDeleteParts {
-	return accountDeleteParts{handler: handler.NewAccountDeleteHandler(emptyAccountDeletion{})}
+	return accountDeleteParts{handler: handler.NewAccountDeleteHandler(emptyAccountDeletion{}), stuckAccounts: noStuckAccounts{}}
 }
 
 // The deletion keeps a project it began stopping as queued only on the stop's own failure.

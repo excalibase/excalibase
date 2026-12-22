@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, mockProject, mockSchemaEndpoints, openApp } from './helpers';
+import { loginAs, mockProject, mockSchemaEndpoints, openApp, SHOTS_DIR } from './helpers';
 
 const DIGEST_OLD = `sha256:${'11'.repeat(32)}`;
 const DIGEST_NEW = `sha256:${'22'.repeat(32)}`;
@@ -82,6 +82,8 @@ test.describe('Container pipeline', () => {
     await page.goto('/project/test-project/containers/app-1/pipeline');
     await page.getByTestId('rollback-dep-1').click();
     await expect(page.getByTestId('rollback-confirm-text')).toContainText('Database migrations are not touched');
+    await expect(page.getByTestId('rollback-confirm-text')).toContainText('Runs revision 1 again with the variables it had. Secret variables and references use their current value.');
+    await page.screenshot({ path: `${SHOTS_DIR}/exc1064-pipeline-rollback.png` });
     await page.getByTestId('rollback-confirm-dep-1').click();
     await expect.poll(() => recorded.redeploys).toEqual(['dep-1']);
   });

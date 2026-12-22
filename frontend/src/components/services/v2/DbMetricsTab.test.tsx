@@ -71,6 +71,23 @@ describe('metrics tab', () => {
     expect(within(screen.getByTestId('chart-memory')).getByText('512 MB')).toBeInTheDocument();
   });
 
+  // EXC-1144: a database out of free connections cannot be asked; the page must not say "0 of —".
+  test('connections that could not be read say Unavailable with the reason, never 0', async () => {
+    const reason = 'The database did not answer how many connections are in use. It may be out of free connections.';
+    open({ ...CURRENT, activeConnections: null, maxConnections: null, connectionsUnavailableReason: reason });
+    await screen.findByText('0.25 cores');
+    const chart = screen.getByTestId('chart-connections');
+    expect(within(chart).getByText('Unavailable')).toBeInTheDocument();
+    expect(within(chart).getByText(reason)).toBeInTheDocument();
+    expect(chart).not.toHaveTextContent('0 of');
+  });
+
+  test('connections that are null without a reason keep the plain Not available', async () => {
+    open({ ...CURRENT, activeConnections: null, maxConnections: null });
+    await screen.findByText('0.25 cores');
+    expect(within(screen.getByTestId('chart-connections')).getByText('Not available')).toBeInTheDocument();
+  });
+
   test('a new project with no history draws no charts', async () => {
     open(CURRENT, { metrics: null });
     await screen.findByText('0.25 cores');

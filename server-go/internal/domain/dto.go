@@ -224,13 +224,20 @@ type DatabaseMetrics struct {
 	DiskSizeBytes *int64 `json:"diskSizeBytes"`
 
 	// Database metrics (from CNPG port 9187)
-	ActiveConnections *int     `json:"activeConnections"`
-	IdleConnections   *int     `json:"idleConnections"`
-	MaxConnections    *int     `json:"maxConnections"`
-	QueriesPerSecond  *float64 `json:"queriesPerSecond"`
-	AvgQueryLatencyMs *float64 `json:"averageQueryLatencyMs"`
-	SlowQueryCount    *int     `json:"slowQueryCount"`
-	DatabaseSizeGB    *int64   `json:"databaseSizeGB"`
+	ActiveConnections *int `json:"activeConnections"`
+	IdleConnections   *int `json:"idleConnections"`
+	MaxConnections    *int `json:"maxConnections"`
+	// ConnectionsUnavailableReason says why the connection figures are null: the database could not
+	// be asked, which on a database that is out of free connections is when they matter most (EXC-1144).
+	// It is only on a live read; stored samples keep the null.
+	ConnectionsUnavailableReason *string `json:"connectionsUnavailableReason"`
+	// ConnectionsUsedPercent is the busiest instance's sessions as a share of max_connections. The
+	// sampler checks it against the alert rule; it is neither stored nor sent.
+	ConnectionsUsedPercent *float64 `json:"-"`
+	QueriesPerSecond       *float64 `json:"queriesPerSecond"`
+	AvgQueryLatencyMs      *float64 `json:"averageQueryLatencyMs"`
+	SlowQueryCount         *int     `json:"slowQueryCount"`
+	DatabaseSizeGB         *int64   `json:"databaseSizeGB"`
 	// DatabaseSizeBytes is exact; a DocumentDB project counts the postgres
 	// database its documents live in as well as app (EXC-531).
 	DatabaseSizeBytes *int64 `json:"databaseSizeBytes"`

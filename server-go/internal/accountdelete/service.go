@@ -53,6 +53,11 @@ type Deps struct {
 	ForgetMFA func(ctx context.Context, userID string) error
 	// ForgetS3Secret removes a revoked S3 key's secret from the vault.
 	ForgetS3Secret func(projectID, accessKeyID string) error
+	// Stuck, StuckMail and StuckAlerts are what a deletion that cannot finish reports to (EXC-1127). Each may be
+	// nil: without Stuck nothing is read; without StuckAlerts no alert; without StuckMail the holder is not mailed.
+	Stuck       StuckStore
+	StuckMail   StuckNotifier
+	StuckAlerts StuckAlerts
 }
 
 // Service is the one deletion path the holder's request and the admin's delete share.
@@ -445,6 +450,8 @@ type Report struct {
 	Purged  int
 	Waiting int
 	Failed  int
+	// Stuck is the deletions more than StuckAfter past due.
+	Stuck int
 }
 
 // RunDue keeps each pending deletion's projects scheduled and removes every
@@ -475,6 +482,7 @@ func (s *Service) RunDue(ctx context.Context) Report {
 			report.Failed++
 		}
 	}
+	s.reportStuck(ctx, &report)
 	return report
 }
 

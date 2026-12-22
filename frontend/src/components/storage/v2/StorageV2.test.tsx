@@ -137,6 +137,13 @@ describe('StorageV2', () => {
     expect(screen.queryByTestId('storage-readonly')).not.toBeInTheDocument();
   });
 
+  test('S3 access is not offered while the install does not report it (EXC-1075)', async () => {
+    renderPage({ features: { s3: false } });
+    // The files only list once the config has answered, so the absence below is checked after it.
+    expect(await screen.findByRole('button', { name: 'Download cat.png' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'S3 access' })).not.toBeInTheDocument();
+  });
+
   test('S3 access appears only when the install offers it', async () => {
     renderPage({ features: { s3: true } });
     await userEvent.click(await screen.findByRole('button', { name: 'S3 access' }));

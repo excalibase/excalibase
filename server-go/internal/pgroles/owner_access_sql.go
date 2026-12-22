@@ -6,7 +6,17 @@ import "strings"
 // objects rather than the platform's or Postgres' own.
 const UserSchemaPredicate = `n.nspname NOT IN ('auth', 'excalibase', 'information_schema')
     AND NOT starts_with(n.nspname, 'pg_')
-    AND NOT starts_with(n.nspname, 'excalibase_')`
+    AND NOT starts_with(n.nspname, 'excalibase_')
+    AND NOT ` + platformExtensionSchemaPredicate
+
+// PlatformExtensionSchema is where the platform installs, as the superuser,
+// the extensions a customer's login cannot (EXC-1083).
+const PlatformExtensionSchema = "extensions"
+
+// platformExtensionSchemaPredicate is true of that schema only while a
+// superuser owns it: a customer's own schema of the name stays theirs.
+const platformExtensionSchemaPredicate = `(n.nspname = 'extensions'
+    AND (SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.oid = n.nspowner))`
 
 const (
 	ShareWithOwnerSignature     = "excalibase.share_with_owner(oid)"

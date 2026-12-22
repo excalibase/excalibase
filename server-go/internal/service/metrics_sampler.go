@@ -112,8 +112,10 @@ func (s *MetricsService) SampleAll(ctx context.Context) {
 			s.alerts.CheckMetrics(metrics)
 		}
 		s.tellCustomerOfDisk(ctx, inst, metrics)
+		s.tellCustomerOfRestart(ctx, inst)
 	}
 	if s.diskNotices != nil {
+		s.diskNotices.ReconcileDisk(ctx)
 		s.diskNotices.FlushAsync(ctx)
 	}
 	if err := s.table.PruneMetricsBefore(ctx, time.Now().Add(-metricsRetention)); err != nil {

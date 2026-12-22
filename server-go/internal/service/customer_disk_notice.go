@@ -26,9 +26,15 @@ const (
 	diskWarnAt     = 80.0
 	diskCriticalAt = 90.0
 	diskCloseGap   = 5.0
-	// diskMailGiveUp is the age after which an unsent notice is dropped, and diskFlushBudget bounds one mail pass.
-	diskMailGiveUp  = 24 * time.Hour
-	diskFlushBudget = 2 * time.Minute
+	// diskFlushBudget bounds one mail pass, diskReadBudget one read of a project's open alerts, diskPruneEvery
+	// how often the mail log is pruned, and diskClaimRecheck how long a notice whose mail another leader holds
+	// is left before it is looked at again.
+	diskFlushBudget  = 2 * time.Minute
+	diskReadBudget   = 10 * time.Second
+	diskPruneEvery   = time.Hour
+	diskClaimRecheck = 5 * time.Minute
+	// diskStillAfter is the age from which a mail says the problem is still there.
+	diskStillAfter = 24 * time.Hour
 )
 
 // UploadProblem is why a database's backup files are not reaching the object store.
@@ -56,6 +62,13 @@ type DiskMailLog interface {
 	Sent(ctx context.Context, alertIDs []string) (map[string]bool, error)
 	// MarkSent records that the alert's mail is done.
 	MarkSent(ctx context.Context, alertID string) error
+	// Claim takes the right to mail one alert to one recipient: true for the first caller, false for
+	// every later one while the claim stands, so two leaders never mail the same person the same notice.
+	Claim(ctx context.Context, alertID, recipient string) (bool, error)
+	// Release gives a claim back, after a send that failed, so that the mail is not lost.
+	Release(ctx context.Context, alertID, recipient string) error
+	// Prune drops the records old enough to be of no use.
+	Prune(ctx context.Context) error
 }
 
 // CustomerDiskNotices tells a project's owners and admins, by mail and by a project alert Studio
@@ -67,9 +80,11 @@ type DiskMailLog interface {
 // Disk and Uploads only open and close project alerts: each level is one alert that opens when
 // crossed and closes five points lower. The mail is a separate pass (Flush), once per metrics tick:
 // every open notice that the DiskMailLog does not list as sent is mailed to the org's owners and
-// admins, so a restart or a new leader sends what was not sent and never what was. A mail that
-// fails is retried with a growing wait, by time and not by how often the loop calls, and given up
-// after a day (a notice that old would only be noise).
+// admins, so a restart or a new leader sends what was not sent and never what was. Each mail is claimed
+// before it is sent and the claim is given back when the send fails, so two replicas that both think
+// they lead mail once. A mail that fails is retried with a growing wait, by time and not by how often
+// the loop calls. A notice that is still open after a day is mailed all the same, worded as still the
+// case: a warning before the disk fills is never dropped. Only a notice that has closed is not mailed.
 type CustomerDiskNotices struct {
 	alerts    *AlertingService
 	instances storage.InstanceStore
@@ -81,6 +96,7 @@ type CustomerDiskNotices struct {
 	running   atomic.Bool
 	mu        sync.Mutex
 	tries     map[string]*diskTries
+	prunedAt  time.Time
 }
 
 // diskTries is what one notice's mail has done so far in this process.
@@ -88,6 +104,8 @@ type diskTries struct {
 	count   int
 	next    time.Time
 	reached map[string]bool
+	// held names the recipients whose claim this process still holds, a release having failed.
+	held map[string]bool
 }
 
 // NewCustomerDiskNotices builds the notifier. A nil audience, sender or log leaves only the project alert.
@@ -98,14 +116,26 @@ func NewCustomerDiskNotices(alerts *AlertingService, instances storage.InstanceS
 }
 
 // Disk takes one reading of how full the project's database disk is, in percent.
-func (n *CustomerDiskNotices) Disk(_ context.Context, inst *domain.DatabaseInstance, percent float64) {
-	n.track(inst, diskWarnMetric, percent, diskWarnAt, diskWarningSeverity)
-	n.track(inst, diskCriticalMetric, percent, diskCriticalAt, alertSeverityCritical)
+// The project's open alerts are read once, within diskReadBudget, for both levels; a table that cannot
+// be read leaves every alert as it is.
+func (n *CustomerDiskNotices) Disk(ctx context.Context, inst *domain.DatabaseInstance, percent float64) {
+	if ctx.Err() != nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, diskReadBudget)
+	open, err := n.alerts.OpenForProject(readCtx, inst.ProjectID)
+	cancel()
+	if err != nil {
+		log.Printf("customer disk notice: project %s: read its open alerts: %v", inst.ProjectID, err)
+		return
+	}
+	n.track(open, inst, diskWarnMetric, percent, diskWarnAt, diskWarningSeverity)
+	n.track(open, inst, diskCriticalMetric, percent, diskCriticalAt, alertSeverityCritical)
 }
 
-func (n *CustomerDiskNotices) track(inst *domain.DatabaseInstance, metric string, percent, at float64, severity string) AlertChange {
-	breached := percent >= at || (percent >= at-diskCloseGap && n.isOpen(inst.ProjectID, metric))
-	return n.alerts.Track(inst.ProjectID, metric, breached, func() domain.Alert {
+func (n *CustomerDiskNotices) track(open []domain.Alert, inst *domain.DatabaseInstance, metric string, percent, at float64, severity string) AlertChange {
+	breached := percent >= at || (percent >= at-diskCloseGap && findAlert(open, metric) != nil)
+	return n.alerts.TrackAmong(open, inst.ProjectID, metric, breached, func() domain.Alert {
 		return domain.Alert{
 			ID:       fmt.Sprintf(diskAlertIDFormat, metric, inst.ProjectID, time.Now().UnixNano()),
 			Severity: severity, Value: &percent, Threshold: float64Ptr(at),
@@ -160,15 +190,6 @@ func diskContents(inst *domain.DatabaseInstance) string {
 	return "your data and the files waiting to be uploaded as backups"
 }
 
-func (n *CustomerDiskNotices) isOpen(projectID, metric string) bool {
-	for _, open := range n.alerts.GetActiveAlertsForProject(projectID) {
-		if open.Metric == metric {
-			return true
-		}
-	}
-	return false
-}
-
 // FlushAsync runs the mail pass beside the caller, so a mailer that does not answer never holds the
 // metrics loop; a pass still running makes this a no-op.
 func (n *CustomerDiskNotices) FlushAsync(ctx context.Context) {
@@ -219,13 +240,31 @@ func (n *CustomerDiskNotices) Flush(ctx context.Context) {
 		n.deliver(ctx, alert, critical[alert.ProjectID])
 	}
 	n.forgetClosed(live)
+	n.pruneLog(ctx)
+}
+
+// pruneLog drops old mail records, at most once an hour, from this one place.
+func (n *CustomerDiskNotices) pruneLog(ctx context.Context) {
+	now := n.now()
+	n.mu.Lock()
+	due := n.prunedAt.IsZero() || now.Sub(n.prunedAt) >= diskPruneEvery
+	if due {
+		n.prunedAt = now
+	}
+	n.mu.Unlock()
+	if !due {
+		return
+	}
+	if err := n.log.Prune(ctx); err != nil {
+		log.Printf("customer disk notice: prune the mail log: %v", err)
+	}
 }
 
 // openNotices are the open project alerts this notifier raised, oldest first.
 func (n *CustomerDiskNotices) openNotices() []domain.Alert {
 	var out []domain.Alert
 	for _, alert := range n.alerts.GetActiveAlerts() {
-		if alert.ProjectID != "" && (strings.HasPrefix(alert.Metric, "disk.usage.") || strings.HasPrefix(alert.Metric, uploadsMetric)) {
+		if alert.ProjectID != "" && noticeKindOf(alert.Metric).tag != "" {
 			out = append(out, alert)
 		}
 	}
@@ -242,16 +281,15 @@ func (n *CustomerDiskNotices) forgetClosed(live map[string]bool) {
 	}
 }
 
-// deliver mails one notice, or settles it without a mail: one older than a day, one for a project that
-// is gone or has nobody to tell, and the 80% notice when the 90% one speaks for it.
+// deliver mails one notice, or settles it without a mail: one for a project that is gone or has nobody to
+// tell, and the 80% notice when the 90% one speaks for it. Only open notices get here, so a notice that
+// is still open is mailed however old it is.
 func (n *CustomerDiskNotices) deliver(ctx context.Context, alert domain.Alert, criticalOpen bool) {
-	if alert.Timestamp != nil && n.now().Sub(alert.Timestamp.Time) > diskMailGiveUp {
-		log.Printf("customer disk notice: project %s: giving up on a mail %s old", alert.ProjectID, n.now().Sub(alert.Timestamp.Time).Round(time.Minute))
+	if alert.Metric == diskWarnMetric && criticalOpen {
 		n.settle(ctx, alert)
 		return
 	}
-	if alert.Metric == diskWarnMetric && criticalOpen {
-		n.settle(ctx, alert)
+	if n.tooYoung(alert) {
 		return
 	}
 	tries := n.triesOf(alert.ID)
@@ -277,29 +315,64 @@ func (n *CustomerDiskNotices) deliver(ctx context.Context, alert domain.Alert, c
 		n.settle(ctx, alert)
 		return
 	}
-	if failed := n.sendAll(ctx, inst, alert, recipients, tries); failed != nil {
+	lost, failed := n.sendAll(ctx, inst, alert, recipients, tries)
+	switch {
+	case failed != nil:
 		n.backoff(tries, failed)
-		return
+	case lost:
+		// Another leader holds a claim: its send may still fail and give the claim back, so this notice
+		// is not settled here. It is looked at again later; once that leader settles it, it is skipped.
+		tries.next = n.now().Add(diskClaimRecheck)
+	default:
+		n.settle(ctx, alert)
 	}
-	n.settle(ctx, alert)
 }
 
-func (n *CustomerDiskNotices) sendAll(ctx context.Context, inst *domain.DatabaseInstance, alert domain.Alert, recipients []string, tries *diskTries) error {
+// sendAll mails the notice to each recipient not yet reached. Each mail is claimed first, and the claim is
+// given back if the send fails. lost says some recipient's claim is held by another leader.
+func (n *CustomerDiskNotices) sendAll(ctx context.Context, inst *domain.DatabaseInstance, alert domain.Alert, recipients []string, tries *diskTries) (lost bool, err error) {
 	var failures []error
 	for _, recipient := range recipients {
 		if tries.reached[recipient] {
 			continue
 		}
+		if !tries.held[recipient] {
+			won, claimErr := n.log.Claim(ctx, n.claimID(alert), recipient)
+			if claimErr != nil {
+				failures = append(failures, fmt.Errorf("claim the mail: %w", claimErr))
+				continue
+			}
+			if !won {
+				lost = true
+				continue
+			}
+		}
 		sendCtx, cancel := context.WithTimeout(ctx, adminMailTimeout)
-		_, err := n.sender.Send(sendCtx, n.message(inst, alert, recipient))
+		_, sendErr := n.sender.Send(sendCtx, n.message(inst, alert, recipient))
 		cancel()
-		if err != nil {
-			failures = append(failures, err)
+		if sendErr != nil {
+			failures = append(failures, sendErr)
+			n.release(ctx, alert, recipient, tries)
 			continue
 		}
+		delete(tries.held, recipient)
 		tries.reached[recipient] = true
 	}
-	return errors.Join(failures...)
+	return lost, errors.Join(failures...)
+}
+
+// release gives the claim of a failed send back, on a context that outlives the pass: a claim left behind
+// would stop every leader from ever mailing this person. A release that fails is remembered, so this
+// process still sends on the next try.
+func (n *CustomerDiskNotices) release(ctx context.Context, alert domain.Alert, recipient string, tries *diskTries) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), diskReadBudget)
+	defer cancel()
+	if err := n.log.Release(releaseCtx, n.claimID(alert), recipient); err != nil {
+		log.Printf("ERROR: customer disk notice: give back the claim on the mail of %s: %v", alert.ID, err)
+		tries.held[recipient] = true
+		return
+	}
+	delete(tries.held, recipient)
 }
 
 // settle records the notice as done; a record that cannot be written leaves it to the next pass.
@@ -314,7 +387,7 @@ func (n *CustomerDiskNotices) triesOf(id string) *diskTries {
 	defer n.mu.Unlock()
 	tries := n.tries[id]
 	if tries == nil {
-		tries = &diskTries{reached: map[string]bool{}}
+		tries = &diskTries{reached: map[string]bool{}, held: map[string]bool{}}
 		n.tries[id] = tries
 	}
 	return tries
@@ -331,19 +404,33 @@ func (n *CustomerDiskNotices) backoff(tries *diskTries, cause error) {
 func (n *CustomerDiskNotices) message(inst *domain.DatabaseInstance, alert domain.Alert, recipient string) email.Message {
 	return email.Message{
 		To: []string{recipient}, From: n.cfg.From, FromName: n.cfg.FromName, ReplyTo: n.cfg.SupportEmail,
-		Subject: diskSubject(inst, alert), TextBody: n.body(inst, alert),
-		Tags:           map[string]string{"kind": "database-disk"},
-		IdempotencyKey: fmt.Sprintf("database-disk/%s/%s", alert.ID, recipient),
+		Subject: noticeSubject(inst, alert, n.stillOpen(alert)), TextBody: n.body(inst, alert),
+		Tags:           map[string]string{"kind": noticeKindOf(alert.Metric).tag},
+		IdempotencyKey: fmt.Sprintf("%s/%s/%s", noticeKindOf(alert.Metric).tag, alert.ID, recipient),
 	}
 }
 
-func diskSubject(inst *domain.DatabaseInstance, alert domain.Alert) string {
+// stillOpen is a notice that has been open for over a day by the time it is mailed.
+func (n *CustomerDiskNotices) stillOpen(alert domain.Alert) bool {
+	return alert.Timestamp != nil && n.now().Sub(alert.Timestamp.Time) > diskStillAfter
+}
+
+func diskSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool) string {
 	name := cleanName(inst.ProjectName)
 	switch {
 	case strings.HasPrefix(alert.Metric, uploadsMetric):
+		if still {
+			return fmt.Sprintf("Backups of your database %q are still not being uploaded", name)
+		}
 		return fmt.Sprintf("Backups of your database %q are not being uploaded", name)
 	case alert.Metric == diskCriticalMetric:
+		if still {
+			return fmt.Sprintf("Your database %q disk is still over 90%% full", name)
+		}
 		return fmt.Sprintf("Your database %q disk is over 90%% full", name)
+	}
+	if still {
+		return fmt.Sprintf("Your database %q disk is still over 80%% full", name)
 	}
 	return fmt.Sprintf("Your database %q disk is over 80%% full", name)
 }
@@ -351,16 +438,48 @@ func diskSubject(inst *domain.DatabaseInstance, alert domain.Alert) string {
 func (n *CustomerDiskNotices) body(inst *domain.DatabaseInstance, alert domain.Alert) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hello,\n\nProject %q: %s.\n\n", cleanName(inst.ProjectName), alert.Message)
-	if alert.Value != nil {
-		fmt.Fprintf(&b, "The disk is %.0f%% full now.\n\n", *alert.Value)
+	if n.stillOpen(alert) {
+		fmt.Fprintf(&b, "This was first raised %s ago and is still the case.\n\n", sinceText(n.now().Sub(alert.Timestamp.Time)))
 	}
-	b.WriteString("What to do\nDelete data you no longer need, or move the database to a plan with a bigger disk. ")
-	b.WriteString("Deleting only helps while the database is running: on a full disk it stops.\n")
+	text := noticeText(alert)
+	if text.now != "" {
+		b.WriteString(text.now + "\n\n")
+	}
+	b.WriteString(text.advice)
 	if n.cfg.StudioURL != "" {
 		fmt.Fprintf(&b, "See it in Studio: %s/project/%s\n", n.cfg.StudioURL, inst.ProjectID)
 	}
-	b.WriteString("\nWe send each of these once when the level is crossed, not on every check.\n" + mailSignOff)
+	b.WriteString("\n" + text.footer + "\n" + mailSignOff)
 	return b.String()
+}
+
+// sinceText is an age in days from two days on, in hours before.
+func sinceText(age time.Duration) string {
+	if age >= 48*time.Hour {
+		return fmt.Sprintf("%d days", int(age.Hours()/24))
+	}
+	return fmt.Sprintf("%d hours", int(age.Hours()))
+}
+
+// ReconcileDisk closes the open disk, connection, CPU, memory and restart warnings of a project that is gone or paused: nothing samples its disk
+// any more, so nothing else would close them. A project whose record cannot be read is left as it is, and a
+// project that is merely not ACTIVE for now (upgrading, restoring) keeps its warning.
+func (n *CustomerDiskNotices) ReconcileDisk(ctx context.Context) {
+	for _, open := range n.alerts.GetActiveAlerts() {
+		if ctx.Err() != nil {
+			return
+		}
+		if open.ProjectID == "" || !noticeKindOf(open.Metric).sampled {
+			continue
+		}
+		inst, err := n.instances.FindByProjectID(open.ProjectID)
+		switch {
+		case err != nil:
+			log.Printf("customer disk notice: project %s: %v", open.ProjectID, err)
+		case inst == nil || inst.Status == string(domain.StatusPaused) || domain.IsDeletionStatus(inst.Status):
+			n.alerts.Track(open.ProjectID, open.Metric, false, nil)
+		}
+	}
 }
 
 // SetDiskNotices tells the project's owners of a filling disk from every sample of it.

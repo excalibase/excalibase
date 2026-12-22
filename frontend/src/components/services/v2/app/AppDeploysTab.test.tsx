@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
+import { RERUN_NOTE, rerunText } from '../../../containers/pipelineCopy';
 import { renderApp, route, setupApi, world } from './appTabKit';
 
 vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
@@ -42,7 +43,7 @@ describe('app Deploys tab', () => {
     renderApp('deploys');
     await userEvent.click(await screen.findByRole('button', { name: 'Roll back revision 1' }));
     expect(api.post).not.toHaveBeenCalled();
-    expect(within(screen.getByRole('dialog')).getByText(/Variables are not rolled back/i)).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent(rerunText(1));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Roll back' }));
     expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/api/deploys/d1/redeploy');
   });
@@ -77,9 +78,20 @@ describe('app Deploys tab', () => {
     expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/api/resume', undefined, expect.anything());
   });
 
-  test('the rollback note says variables stay as they are now', async () => {
+  test.each([['Retry', 3], ['Redeploy', 2], ['Roll back', 1]])('%s says which variables it runs with', async (label, revision) => {
     renderApp('deploys');
-    expect(await screen.findByText(/Rollback redeploys an older image with the variables as they are now/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: `${label} revision ${revision}` }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(rerunText(revision));
+  });
+
+  test('the note under the table says the same, and how to use the current variables', async () => {
+    renderApp('deploys');
+    expect(await screen.findByText((text) => text.includes(RERUN_NOTE))).toBeInTheDocument();
+  });
+
+  test('the shared sentence says what keeps its old value and what does not', () => {
+    expect(rerunText(2)).toBe('Runs revision 2 again with the variables it had. Secret variables and references use their current value. To use the current variables, use Deploy.');
+    expect(RERUN_NOTE).toContain('Secret variables and references use their current value.');
   });
 
   test('a viewer sees the history and no deploy controls', async () => {

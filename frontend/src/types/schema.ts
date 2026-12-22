@@ -98,6 +98,8 @@ export interface ExtensionInfo {
   defaultVersion: string;
   schema: string | null;
   comment: string | null;
+  /** Whether this project can remove the installed extension. */
+  canDisable: boolean;
 }
 
 // Policies (RLS)

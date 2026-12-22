@@ -40,6 +40,8 @@ type MetricsService struct {
 	cluster LoopSampler
 	// diskNotices tells a project's owners when its disk fills up (EXC-1060).
 	diskNotices *CustomerDiskNotices
+	// restarts reads whether a database container was killed for lack of memory (EXC-1144).
+	restarts DatabaseRestartSource
 	// samplerExited is closed when the loop StartSampler began has returned.
 	samplerExited chan struct{}
 	// sizes holds each MySQL project's last size answer (EXC-898).
@@ -209,28 +211,7 @@ func (s *MetricsService) collectCNPGMetrics(ctx context.Context, inst *domain.Da
 
 	labeled := parseLabeledMetrics(raw)
 
-	// Connections (sum across all pods for multi-instance)
-	totalActive := sumMetric(labeled, "cnpg_backends_total")
-	if tierInstances > 1 {
-		for i := 2; i <= tierInstances; i++ {
-			pod := inst.Infra.PostgresPod(i)
-			replicaRaw, err := s.execMetricsFetch(ctx, inst.Namespace, pod)
-			if err == nil {
-				totalActive += sumMetric(parseLabeledMetrics(replicaRaw), "cnpg_backends_total")
-			}
-		}
-	}
-	metrics.ActiveConnections = intPtr(totalActive)
-
-	// Idle connections
-	metrics.IdleConnections = intPtr(sumMetricFiltered(labeled, "cnpg_backends_total", "\"idle\""))
-
-	// Max connections is the database's own (60 on the smallest plan made
-	// after bug 56, 100 on older ones): when the exporter does not report it,
-	// it is unknown, never a guessed 100.
-	if v, ok := labeled["cnpg_pg_settings_setting{name=\"max_connections\"}"]; ok {
-		metrics.MaxConnections = intPtr(int(v))
-	}
+	s.collectConnections(ctx, inst, tierInstances, labeled, metrics)
 
 	if size, ok := databaseSizeBytes(labeled, inst.DatabaseName, inst.DocumentDB); ok {
 		gb := size / (1024 * 1024 * 1024)
