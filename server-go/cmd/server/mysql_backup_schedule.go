@@ -1,0 +1,37 @@
+package main
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// mysqlBackupScheduleSweepInterval is how often MySQL projects are checked for
+// the plan's backup schedule (EXC-1084). A project made on an older schedule
+// is moved on the first pass; later passes only read.
+const mysqlBackupScheduleSweepInterval = 10 * time.Minute
+
+// mysqlBackupScheduleLockID leads the sweep across replicas.
+const mysqlBackupScheduleLockID int64 = 0x6168_0acb_1084_5c0d
+
+// startMySQLBackupScheduleSweep starts the sweep where MOCO serves MySQL and
+// reports whether it did.
+func startMySQLBackupScheduleSweep(lock storage.LeaderLock, mysql *provisioner.MySQLProvisioner, store storage.InstanceStore) bool {
+	if mysql == nil {
+		return false
+	}
+	go service.NewMySQLBackupScheduleSweep(mysql, store, service.NewLeadership(lock)).Run(context.Background(), mysqlBackupScheduleSweepInterval)
+	log.Printf("MySQL backups: projects move to the daily schedule (checked every %s)", mysqlBackupScheduleSweepInterval)
+	return true
+}
+
+// startMySQLBackupSweeps starts the sweeps that tend MOCO's backups of every
+// MySQL project: the egress wait of their runs and their daily schedule.
+func startMySQLBackupSweeps(sqlStore storage.PlatformStore, mysql *provisioner.MySQLProvisioner, store storage.InstanceStore) {
+	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), mysql, store)
+	startMySQLBackupScheduleSweep(leaderLock(sqlStore, mysqlBackupScheduleLockID), mysql, store)
+}

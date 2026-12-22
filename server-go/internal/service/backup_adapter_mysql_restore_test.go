@@ -81,7 +81,7 @@ func TestMySQLRestoreIntoANewProject(t *testing.T) {
 		t.Errorf("minted %+v", scopes)
 	}
 	policy := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLBackupPolicyName(domain.NewInfraNames(restoredProject))]
-	if schedule, _, _ := unstructured.NestedString(policy.Object, "spec", "schedule"); schedule != "0 */6 * * *" {
+	if schedule, _, _ := unstructured.NestedString(policy.Object, "spec", "schedule"); schedule != config.DefaultBackupSchedule {
 		t.Errorf("the copy's backups run on %q", schedule)
 	}
 	if name, _, _ := unstructured.NestedString(cluster.Object, "spec", "backupPolicyName"); name == "" {
@@ -90,7 +90,7 @@ func TestMySQLRestoreIntoANewProject(t *testing.T) {
 	row := registrar.calls[0]
 	if row.DBType != domain.MySQL || row.MySQLVersion != "8.4.9" || row.Tier != domain.Free ||
 		row.Host != k8s.MySQLPrimaryHost(domain.NewInfraNames(restoredProject), restoredNS) || row.RestoredFromProjectID != mysqlSourceProject ||
-		row.BackupSchedule != "0 */6 * * *" {
+		row.BackupSchedule != config.DefaultBackupSchedule {
 		t.Errorf("registered %+v", row)
 	}
 }

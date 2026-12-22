@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -312,5 +313,39 @@ func TestMySQLEnsureBackupEgressWait_RetriesConflicts(t *testing.T) {
 	mock.UpdateCRDConflicts = mysqlCronJobWriteAttempts
 	if _, err := prov.EnsureBackupEgressWait(ctx, mysqlTestNS, mysqlTestProject); err == nil {
 		t.Error("a lasting conflict was not reported")
+	}
+}
+
+// EXC-1084: a project made when MySQL backed up hourly or every 6 hours has its
+// BackupPolicy moved to today's schedule, and only the schedule: the job
+// sizing and the deadline stay as they are.
+func TestMySQLEnsureBackupSchedule(t *testing.T) {
+	mock, prov := newMySQLTest(t)
+	if _, err := prov.ProvisionWithRollback(context.Background(), mysqlBackupRequest(), mysqlFree, recordingContext()); err != nil {
+		t.Fatalf("ProvisionWithRollback: %v", err)
+	}
+	key := mysqlTestNS + "/" + k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlTestProject))
+	before := mock.CRDs[key].DeepCopy()
+	changed, err := prov.EnsureBackupSchedule(context.Background(), mysqlTestNS, mysqlTestProject, config.DefaultBackupSchedule)
+	if err != nil || !changed {
+		t.Fatalf("EnsureBackupSchedule on an old schedule: changed=%v err=%v", changed, err)
+	}
+	after := mock.CRDs[key]
+	if schedule, _, _ := unstructured.NestedString(after.Object, "spec", "schedule"); schedule != config.DefaultBackupSchedule {
+		t.Errorf("schedule %q, want %q", schedule, config.DefaultBackupSchedule)
+	}
+	_ = unstructured.SetNestedField(before.Object, config.DefaultBackupSchedule, "spec", "schedule")
+	if !reflect.DeepEqual(before.Object, after.Object) {
+		t.Errorf("more than the schedule changed:\nbefore %v\nafter  %v", before.Object, after.Object)
+	}
+	changed, err = prov.EnsureBackupSchedule(context.Background(), mysqlTestNS, mysqlTestProject, config.DefaultBackupSchedule)
+	if err != nil || changed {
+		t.Errorf("a policy already on the schedule was written again: changed=%v err=%v", changed, err)
+	}
+	if _, err := prov.EnsureBackupSchedule(context.Background(), mysqlTestNS, mysqlTestProject, "nonsense"); err == nil {
+		t.Error("a schedule that is not a schedule was written")
+	}
+	if _, err := prov.EnsureBackupSchedule(context.Background(), mysqlTestNS, "proj-none", config.DefaultBackupSchedule); err == nil {
+		t.Error("a project without a policy answered no error")
 	}
 }
