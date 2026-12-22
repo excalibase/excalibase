@@ -101,6 +101,21 @@ func startLocalstack(ctx context.Context, t *testing.T, bucket string) string {
 	return endpoint
 }
 
+// serveUploadLinks gives the service the platform's own link routes, which
+// every upload link names (EXC-1076).
+func serveUploadLinks(t *testing.T, svc *storagesvc.Service) {
+	t.Helper()
+	router := chi.NewRouter()
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	signer, err := storagesvc.NewLinkSigner(server.URL, []byte("s3gateway-test-link-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetLinkSigner(signer)
+	handler.NewStorageHandler(svc, nil).LinkRoutes(router)
+}
+
 // upload stores an object the way every writer does: staged, confirmed, then
 // recorded in the catalogue.
 func upload(ctx context.Context, t *testing.T, svc *storagesvc.Service, project, bucket, key string, body []byte) {
@@ -133,6 +148,7 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := storagesvc.NewService(platform, r2, nil)
+	serveUploadLinks(t, svc)
 	if err := platform.CreateUser(ctx, &domain.User{ID: "dev", Username: "dev", Email: "dev@example.test", PasswordHash: "x", Role: "user", Active: true}); err != nil {
 		t.Fatal(err)
 	}
