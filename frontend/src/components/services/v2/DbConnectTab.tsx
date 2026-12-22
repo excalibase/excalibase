@@ -8,6 +8,7 @@ import type { DatabaseInstance } from '../../../types';
 import { ConnectApiCard } from './connect/ConnectApiCard';
 import { ConnectCard } from './connect/ConnectCard';
 import { ConnectionDetailsCard } from './connect/ConnectionDetailsCard';
+import { MysqlLine } from './connect/MysqlLine';
 import { PasswordCard } from './connect/PasswordCard';
 import { PsqlLine } from './connect/PsqlLine';
 
@@ -25,7 +26,11 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
       <ConnectCard title="From your apps in this project">
         <p className="text-text-tertiary">Apps get <code className="text-text-primary">DATABASE_URL</code> automatically. Nothing to copy.</p>
       </ConnectCard>
-      <PublicPortCard projectId={project.projectId} status={project.status} footer={<PsqlLine endpoint={endpoint.data} />} />
+      <PublicPortCard
+        projectId={project.projectId}
+        status={project.status}
+        footer={mysql ? <MysqlLine projectId={project.projectId} endpoint={endpoint.data} /> : <PsqlLine endpoint={endpoint.data} />}
+      />
       <PasswordCard projectId={project.projectId} />
       <SshTunnelCard projectId={project.projectId} />
       <div className="empty:hidden">
