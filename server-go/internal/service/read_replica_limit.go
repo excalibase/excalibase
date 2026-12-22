@@ -65,7 +65,7 @@ func replicaHolderList(holders []ReplicaHolder) string {
 // replicaHolders reads the source's replicas to name them. The names only explain a refusal that stands
 // anyway, so a store that cannot list them leaves the sentence without names.
 func (s *ProvisioningService) replicaHolders(sourceID string) []ReplicaHolder {
-	replicas, err := s.replicasOf(sourceID)
+	replicas, err := s.slotReplicas(sourceID)
 	if err != nil {
 		log.Printf("ERROR: list the replicas of %s to name them: %v", sourceID, err)
 		return nil
@@ -82,4 +82,23 @@ func (s *ProvisioningService) replicaHolders(sourceID string) []ReplicaHolder {
 		holders = append(holders, holder)
 	}
 	return holders
+}
+
+// slotReplicas are the replicas that hold the source's slots: the store's own answer when it gives one, and
+// otherwise every replica that did not fail (a failed one never became ready and holds no slot, EXC-1096).
+func (s *ProvisioningService) slotReplicas(sourceID string) ([]*domain.DatabaseInstance, error) {
+	if reader, ok := s.store.(storage.ReplicaSlotReader); ok {
+		return reader.ReplicaSlotHolders(sourceID)
+	}
+	replicas, err := s.replicasOf(sourceID)
+	if err != nil {
+		return nil, err
+	}
+	held := replicas[:0:0]
+	for _, replica := range replicas {
+		if storage.HoldsReplicaSlot(replica) {
+			held = append(held, replica)
+		}
+	}
+	return held, nil
 }

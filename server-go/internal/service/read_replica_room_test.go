@@ -63,3 +63,24 @@ func TestCreateReadReplica_RefusalNamesReplicaHeldByDeletionGrace(t *testing.T) 
 		}
 	}
 }
+
+// A replica that failed before it was ready frees its slot, as a failed project does (EXC-1096); one that is
+// still waiting for deletion keeps it (see the test above).
+func TestCreateReadReplica_AFailedReplicaFreesItsSlot(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+	first, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "two"}); !errors.Is(err, ErrReplicaLimitReached) {
+		t.Fatalf("control: a replica being built holds the slot: %v", err)
+	}
+	stored, _ := svc.store.FindByProjectID(first.ProjectID)
+	stored.Status = string(domain.StageFailed)
+	if err := svc.store.Update(stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "two"}); err != nil {
+		t.Fatalf("a failed replica must free its slot: %v", err)
+	}
+}
