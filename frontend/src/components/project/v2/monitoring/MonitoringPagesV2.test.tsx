@@ -6,6 +6,7 @@ import { PerformanceV2 } from './PerformanceV2';
 import { RequestsV2 } from './RequestsV2';
 import { AlertsV2 } from './AlertsV2';
 import { api } from '../../../../api/client';
+import { formatInstant } from '../../../../utils/instant';
 import { plane, renderTab, resetPlane } from '../../../services/v2/dbTabTestKit';
 
 vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -83,23 +84,60 @@ describe('Requests page', () => {
 });
 
 describe('Alerts page', () => {
-  test('one h1 and each alert with severity, metric, message and state', async () => {
+  const CPU = { id: 'a1', projectId: 'p1', projectName: 'Shop', severity: 'WARNING', message: 'CPU usage at 93.0%', metric: 'cpuUsagePercent', timestamp: '2026-10-25T09:00:00Z', resolved: false };
+
+  test('one h1; each open alert with a plain name, the database name, its message and state', async () => {
     plane.routes['/alerts/project/p1'] = [
-      { id: 'a1', projectId: 'p1', severity: 'CRITICAL', message: 'Disk almost full', metric: 'disk_usage', timestamp: '2026-10-25T09:00:00Z', resolved: false },
-      { id: 'a2', projectId: 'p1', severity: 'WARNING', message: 'CPU high', metric: 'cpu_usage', timestamp: null, resolved: true },
+      CPU,
+      { id: 'a2', projectId: 'p1', projectName: 'Shop', severity: 'CRITICAL', message: 'The database disk is over 80% full', metric: 'disk.usage.80', timestamp: null, resolved: false },
+      { id: 'a3', projectId: 'p1', projectName: 'Shop', severity: 'CRITICAL', message: 'Database restarted', metric: 'databaseMemoryRestart', timestamp: null, resolved: false },
+      { id: 'a4', projectId: 'p1', projectName: 'Shop', severity: 'CRITICAL', message: 'Backups cannot be uploaded', metric: 'uploads.failing', timestamp: null, resolved: false },
+      { id: 'a5', projectId: 'p1', projectName: 'Shop', severity: 'WARNING', message: 'Connections used', metric: 'connectionsUsagePercent', timestamp: null, resolved: false },
+      { id: 'a6', projectId: 'p1', projectName: 'Shop', severity: 'WARNING', message: 'Memory used', metric: 'memoryUsagePercent', timestamp: null, resolved: false },
+      { id: 'a7', projectId: 'p1', projectName: 'Shop', severity: 'WARNING', message: 'Something', metric: 'some_future_key', timestamp: null, resolved: false },
     ];
     renderTab(<AlertsV2 />, '/project/p1');
     expect(await screen.findByRole('heading', { level: 1, name: 'Alerts' })).toBeInTheDocument();
-    expect(await screen.findByText('Disk almost full')).toBeInTheDocument();
-    expect(screen.getByText('disk usage')).toBeInTheDocument();
-    expect(screen.getByText('Firing')).toBeInTheDocument();
-    expect(screen.getByText('Resolved')).toBeInTheDocument();
+    expect(await screen.findByText('CPU usage at 93.0%')).toBeInTheDocument();
+    for (const name of ['CPU', 'Disk', 'Database restarted, out of memory', 'Backups', 'Connections', 'Memory', 'Other']) {
+      expect(screen.getAllByText(name).length).toBeGreaterThan(0);
+    }
+    expect(screen.getAllByText('Shop')).toHaveLength(7);
+    const page = document.body.textContent ?? '';
+    for (const raw of ['cpuUsagePercent', 'disk.usage', 'databaseMemoryRestart', 'uploads.failing', 'connectionsUsagePercent', 'some_future_key', 'p1']) {
+      expect(page).not.toContain(raw);
+    }
+    expect(screen.getAllByText('Firing')).toHaveLength(7);
   });
 
   test('says there are none only after the list loaded', async () => {
     plane.routes['/alerts/project/p1'] = [];
     renderTab(<AlertsV2 />, '/project/p1');
     expect(await screen.findByText('No alerts.')).toBeInTheDocument();
+  });
+
+  test('Recent keeps a resolved alert with when it fired and when it resolved', async () => {
+    plane.routes['/alerts/project/p1'] = [];
+    plane.routes['/alerts/project/p1?recent=1'] = [
+      { ...CPU, resolved: true, resolvedAt: '2026-10-25T10:30:00Z' },
+    ];
+    renderTab(<AlertsV2 />, '/project/p1');
+    expect(await screen.findByText('No alerts.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Recent' }));
+    expect(await screen.findByText('CPU usage at 93.0%')).toBeInTheDocument();
+    expect(screen.getByText('Resolved')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Resolved at' })).toBeInTheDocument();
+    expect(screen.getByText(formatInstant('2026-10-25T09:00:00Z'))).toBeInTheDocument();
+    expect(screen.getByText(formatInstant('2026-10-25T10:30:00Z'))).toBeInTheDocument();
+    expect(screen.queryByText('No alerts.')).not.toBeInTheDocument();
+  });
+
+  test('a resolved alert from before the time was kept says so instead of a blank', async () => {
+    plane.routes['/alerts/project/p1'] = [];
+    plane.routes['/alerts/project/p1?recent=1'] = [{ ...CPU, resolved: true }];
+    renderTab(<AlertsV2 />, '/project/p1');
+    await userEvent.click(await screen.findByRole('tab', { name: 'Recent' }));
+    expect(await screen.findByText('Time not recorded')).toBeInTheDocument();
   });
 
   test('a failed list says why and can be retried', async () => {

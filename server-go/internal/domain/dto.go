@@ -544,6 +544,10 @@ type Alert struct {
 	Threshold *float64  `json:"threshold,omitempty"`
 	Timestamp *FlexTime `json:"timestamp"`
 	Resolved  bool      `json:"resolved"`
+	// ResolvedAt is when the alert closed; nil while it is open, and for alerts that closed before it was kept.
+	ResolvedAt *FlexTime `json:"resolvedAt,omitempty"`
+	// ProjectName is the database's display name, filled in when a project's alerts are read, never stored.
+	ProjectName string `json:"projectName,omitempty"`
 }
 
 // --- Audit ---
