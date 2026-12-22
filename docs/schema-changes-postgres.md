@@ -143,7 +143,7 @@ ALTER TABLE orders DROP COLUMN old_status;
 - A replica runs at most 8 migrations at once; the next answers `503` with `Retry-After`.
 - A migration that runs past the limit is stopped, and its record says so. A versioned migration is one transaction, so a stopped one leaves nothing.
 - If the service restarts while a migration runs, it is ended in the database and its record becomes `FAILED` within about two minutes. A versioned migration says it was rolled back and nothing was applied; one without a version (or an index built `CONCURRENTLY`) says it may have been partly applied, so look at the schema before running it again.
-- Studio shows the migration as Running and updates the list until it ends; `apply_migration` in MCP waits for up to ten minutes and then answers the record with its id and a note.
+- Studio shows the migration as Running and updates the list until it ends; `apply_migration` in MCP waits until its call is 80 seconds old (a proxy cuts a silent call at about 100) and then answers the record with its id and a note.
 
 ## What the checker also flags (EXC-970)
 

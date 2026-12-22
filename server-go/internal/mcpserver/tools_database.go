@@ -51,7 +51,7 @@ func databaseTools() []entry {
 			"While backfills are on, an UPDATE that is not narrowed to a few rows carries a backfill offer in its advice only when nothing ran (check_only) or the database server refused a single statement (a lock timeout, say): the request start_backfill takes, prefilled and not run. After it ran, or if the connection was lost, the advice is the plain warning: never run an UPDATE that may have applied again as a backfill."+confirmDatabaseText, writeTool, executeSQL),
 		tool("execute_sql", "Run one read-only SQL statement on the project's database, in a read-only transaction. Rows come back as data.", readOnlyVariant, executeReadOnlySQL),
 		tool("list_migrations", "List the migration history of the project's database: version, name, checksum, status, who applied it and when. Postgres only: a MySQL project is refused.", readTool, listMigrations),
-		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. With a version, a version already applied is refused (409), and so is one applied with other SQL (an edited migration); a versioned script runs as one transaction and a failure leaves nothing of it, so one with its own BEGIN, COMMIT, ROLLBACK or SAVEPOINT is refused (400), and migrations on one database run one at a time. check_only (needs a version) reads it against the history without running it. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written, and once it has applied the advice is a warning about what it did, not something to run again (no backfill offer, no safeQuery for a script with a bulk UPDATE or DELETE). A migration that takes longer than 20 seconds runs in the background: this tool waits for it for up to ten minutes and answers its final record, or the record with status RUNNING, its id and a note when it is still going; it is not stopped, so do not run it again. Postgres only: a MySQL project is refused (use execute_sql)."+confirmDatabaseText, writeTool, applyMigration),
+		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. With a version, a version already applied is refused (409), and so is one applied with other SQL (an edited migration); a versioned script runs as one transaction and a failure leaves nothing of it, so one with its own BEGIN, COMMIT, ROLLBACK or SAVEPOINT is refused (400), and migrations on one database run one at a time. check_only (needs a version) reads it against the history without running it. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written, and once it has applied the advice is a warning about what it did, not something to run again (no backfill offer, no safeQuery for a script with a bulk UPDATE or DELETE). A migration that takes longer than 20 seconds runs in the background: this tool waits for it until about 80 seconds have passed and answers its final record, or the record with status RUNNING, its id and a note when it is still going; it is not stopped, so do not run it again. Postgres only: a MySQL project is refused (use execute_sql)."+confirmDatabaseText, writeTool, applyMigration),
 		tool("list_permissions", "The project's API permissions: which role may select, insert, update or delete which rows and columns of each table, and which functions are tracked.", readTool, listPermissions),
 		tool("set_permission", "Set or remove one API permission for a (table, role, operation). A table a role has no permission for is hidden from that role. "+
 			"A page's anon role needs select with every column the page reads. "+
@@ -197,12 +197,16 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 		return checkMigration(ctx, c, projectID, request)
 	}
 	var record domain.MigrationRecord
+	// The watch is counted from here: the POST's own wait is part of the time the caller hears nothing.
+	watchUntil := time.Now().Add(migrationWatchLimit)
 	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/migrations/", nil, request, &record); err != nil {
 		return nil, err
 	}
 	out := map[string]any{"migration": record}
 	if record.Status == migrationStatusRunning {
-		final, note := watchMigration(ctx, c, projectID, record)
+		watchCtx, cancel := context.WithDeadline(ctx, watchUntil)
+		defer cancel()
+		final, note := watchMigration(watchCtx, c, projectID, record)
 		out["migration"] = final
 		record = final
 		if note != "" {
@@ -326,28 +330,25 @@ func permissionPath(projectID string, in permissionArgs) (string, error) {
 const migrationStatusRunning = "RUNNING"
 
 // migrationPollEvery and migrationWatchLimit: a migration the service runs in the background is read again every few
-// seconds, for up to ten minutes. Variables so tests can shorten them.
+// seconds, until the whole call is 80 s old. A call that sends no byte is cut at about 100 s by the proxy in front.
+// Variables so tests can shorten them.
 var (
 	migrationPollEvery  = 3 * time.Second
-	migrationWatchLimit = 10 * time.Minute
+	migrationWatchLimit = 80 * time.Second
 )
 
 // maxStatusFailures is how many status reads in a row may fail before the watch ends.
 const maxStatusFailures = 3
 
-// watchMigration waits for a RUNNING migration to end, and returns its final record. When the watch ends first, or
+// watchMigration waits for a RUNNING migration to end, and returns its final record. When ctx ends first, or
 // the status cannot be read, it returns the last record with a note that names the run, so it is never lost.
 func watchMigration(ctx context.Context, c *call, projectID string, record domain.MigrationRecord) (domain.MigrationRecord, string) {
-	deadline := time.NewTimer(migrationWatchLimit)
-	defer deadline.Stop()
 	ticker := time.NewTicker(migrationPollEvery)
 	defer ticker.Stop()
 	failures := 0
 	for record.Status == migrationStatusRunning {
 		select {
 		case <-ctx.Done():
-			return record, stillRunningNote(record.ID)
-		case <-deadline.C:
 			return record, stillRunningNote(record.ID)
 		case <-ticker.C:
 		}

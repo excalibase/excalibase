@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,7 +26,10 @@ var (
 const (
 	interruptedRolledBack = "It was rolled back and nothing was applied. Run it again."
 	interruptedPartial    = "It may have been partly applied; check your schema before running it again."
+	stoppedByOurFault     = "The migration was stopped by an internal error. "
 )
+
+const crashLogFormat = "ERROR: migration %s of %s panicked: %v\n%s"
 
 // migrationRun is one migration running in the background of this replica, from its RUNNING record to its result.
 type migrationRun struct {
@@ -34,6 +38,9 @@ type migrationRun struct {
 	req     domain.MigrationRequest
 	session migrationSession
 	advice  []migrationcheck.Finding
+	// id and projectID never change: they are read without mu.
+	id        string
+	projectID string
 
 	mu     sync.Mutex
 	record domain.MigrationRecord
@@ -52,6 +59,7 @@ func (r *migrationRun) stopBeat() { r.beatStopOnce.Do(func() { close(r.beatStop)
 
 func (s *MigrationService) newRun(inst *domain.DatabaseInstance, req domain.MigrationRequest, session migrationSession, record domain.MigrationRecord, advice []migrationcheck.Finding) *migrationRun {
 	run := &migrationRun{svc: s, inst: inst, req: req, session: session, advice: advice, record: record, done: make(chan struct{})}
+	run.id, run.projectID = record.ID, record.ProjectID
 	run.beatStop = make(chan struct{})
 	s.runsMu.Lock()
 	s.runs[record.ID] = run
@@ -146,6 +154,12 @@ func (r *migrationRun) result() (*domain.MigrationRecord, error) {
 func (r *migrationRun) execute(ctx context.Context) {
 	s := r.svc
 	defer r.finish()
+	scriptReturned := false
+	defer func() {
+		if cause := recover(); cause != nil {
+			r.crashed(ctx, cause, scriptReturned)
+		}
+	}()
 	runCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	capped, cancelCap := context.WithTimeout(runCtx, s.statementTimeout+s.runGrace)
@@ -160,6 +174,7 @@ func (r *migrationRun) execute(ctx context.Context) {
 		execErr = errors.New("The migration could not be started and nothing was run. Run it again.")
 	} else {
 		execErr = r.session.Exec(capped, r.req, s.statementTimeout)
+		scriptReturned = true
 	}
 	execErr = r.explain(capped, runCtx, execErr)
 	if r.abandoned.Load() || errors.Is(context.Cause(runCtx), errSettledElsewhere) {
@@ -199,12 +214,17 @@ func (e *migrationTooLongError) Error() string {
 // settle saves the final record over the RUNNING one. The save is tried again for as long as settleGiveUp: a
 // migration that ran must not be left RUNNING, or the reaper would call it interrupted.
 func (r *migrationRun) settle(runCtx context.Context, execErr error, elapsed time.Duration) {
-	s := r.svc
 	final := r.snapshot()
-	started := time.Now()
 	advice, safeSQL := finalAdvice(runCtx, r.inst.DBType, r.req.SQL, r.advice, execErr)
 	final.Advice, final.SafeSQL, final.ExecutionTimeMs = advice, safeSQL, elapsed.Milliseconds()
 	settleRecord(&final, execErr, final.StartedAt.Time)
+	r.save(runCtx, final)
+}
+
+// save puts the final record over the RUNNING one.
+func (r *migrationRun) save(runCtx context.Context, final domain.MigrationRecord) {
+	s := r.svc
+	started := time.Now()
 	r.mu.Lock()
 	r.record = final
 	r.mu.Unlock()
@@ -231,11 +251,41 @@ func (r *migrationRun) settle(runCtx context.Context, execErr error, elapsed tim
 	}
 }
 
+// crashed records a run that panicked as FAILED, in our own words: the panic is for the log only. A script that had
+// returned may have committed, so no rollback is claimed for it. The advice is dropped rather than worked out again,
+// since that may be what panicked.
+func (r *migrationRun) crashed(ctx context.Context, cause any, scriptReturned bool) {
+	log.Printf(crashLogFormat, r.id, r.projectID, cause, debug.Stack())
+	outcome := interruptedPartial
+	if !scriptReturned {
+		outcome = r.outcomeSentence()
+	}
+	final := r.snapshot()
+	final.Status = migrationStatusFailed
+	final.ErrorMessage = stoppedByOurFault + outcome
+	final.Output = final.ErrorMessage
+	final.AppliedAt, final.Advice, final.SafeSQL, final.Guide = nil, nil, "", ""
+	// A store that panics again leaves the row RUNNING for the reaper.
+	defer func() {
+		if again := recover(); again != nil {
+			log.Printf(crashLogFormat, r.id, r.projectID, again, debug.Stack())
+		}
+	}()
+	r.save(ctx, final)
+}
+
 // heartbeat writes the run's proof of life. Two writes in a row that fail stop the statement: this pod may be cut off
 // from the platform database, where another replica will soon call the run dead and must not find it still going. A
 // record that is no longer RUNNING was settled by another replica, and the statement is stopped the same way.
 func (r *migrationRun) heartbeat(stop context.CancelCauseFunc) {
 	s := r.svc
+	// A panic here would end the process; the run stops as one that cannot prove it is alive.
+	defer func() {
+		if cause := recover(); cause != nil {
+			log.Printf(crashLogFormat, r.id, r.projectID, cause, debug.Stack())
+			stop(errLostContact)
+		}
+	}()
 	ticker := time.NewTicker(s.heartbeatEvery)
 	defer ticker.Stop()
 	failures := 0
@@ -246,7 +296,7 @@ func (r *migrationRun) heartbeat(stop context.CancelCauseFunc) {
 		case <-ticker.C:
 		}
 		attemptCtx, cancel := context.WithTimeout(context.Background(), s.recordTimeout)
-		running, err := s.history.Heartbeat(attemptCtx, r.record.ProjectID, r.record.ID, s.now())
+		running, err := s.history.Heartbeat(attemptCtx, r.projectID, r.id, s.now())
 		cancel()
 		switch {
 		case err != nil:
@@ -266,11 +316,21 @@ func (r *migrationRun) heartbeat(stop context.CancelCauseFunc) {
 // finish gives the lock back and frees the run's slot, then lets the request that waits for it answer.
 func (r *migrationRun) finish() {
 	s := r.svc
-	r.session.Close()
+	r.closeSession()
 	s.runsMu.Lock()
-	delete(s.runs, r.record.ID)
+	delete(s.runs, r.id)
 	s.reserve--
 	s.runsMu.Unlock()
 	s.ending.Done()
 	close(r.done)
+}
+
+// closeSession gives the lock back; a panic while doing so must not keep the slot and the waiting request.
+func (r *migrationRun) closeSession() {
+	defer func() {
+		if cause := recover(); cause != nil {
+			log.Printf(crashLogFormat, r.id, r.projectID, cause, debug.Stack())
+		}
+	}()
+	r.session.Close()
 }
