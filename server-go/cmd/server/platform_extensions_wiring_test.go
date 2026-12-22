@@ -12,7 +12,7 @@ func TestTheSchemaBrowserInstallsExtensionsThroughProvisioning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "deps.schemaHandler.SetPlatformExtensions(provSvc)") {
+	if !strings.Contains(string(body), "wireSchemaHandler(provSvc, deps.schemaHandler)") {
 		t.Error("the schema handler is not given the platform's extension path")
 	}
 }

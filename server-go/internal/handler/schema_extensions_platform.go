@@ -33,7 +33,7 @@ func (h *SchemaHandler) installPlatformExtension(w http.ResponseWriter, r *http.
 	}
 	database, err := databaseName(r.Context(), db)
 	if err == nil {
-		err = h.extensions.InstallPlatformExtension(r.Context(), chi.URLParam(r, "projectId"), database, name)
+		err = h.extensions.InstallPlatformExtension(r.Context(), chi.URLParam(r, projectParam), database, name)
 	}
 	if err != nil {
 		platformExtensionError(w, err)
@@ -45,13 +45,13 @@ func (h *SchemaHandler) installPlatformExtension(w http.ResponseWriter, r *http.
 func (h *SchemaHandler) removePlatformExtension(w http.ResponseWriter, r *http.Request, db *sql.DB, name string, cascade bool) {
 	database, err := databaseName(r.Context(), db)
 	if err == nil {
-		err = h.extensions.RemovePlatformExtension(r.Context(), chi.URLParam(r, "projectId"), database, name, cascade)
+		err = h.extensions.RemovePlatformExtension(r.Context(), chi.URLParam(r, projectParam), database, name, cascade)
 	}
 	if err != nil {
 		platformExtensionError(w, err)
 		return
 	}
-	writeJSON(w, map[string]string{"status": "dropped"})
+	writeJSON(w, map[string]string{"status": keyDropped})
 }
 
 // databaseName asks the customer's own connection which database it is in, so

@@ -37,7 +37,7 @@ func (s *ProvisioningService) RemovePlatformExtension(ctx context.Context, proje
 	}
 	err := s.runExtensionStatement(ctx, projectID, database, statement)
 	if err != nil && strings.Contains(err.Error(), "other objects depend on it") {
-		return fmt.Errorf("%w: %w", ErrExtensionInUse, err)
+		return fmt.Errorf(wrappedPair, ErrExtensionInUse, err)
 	}
 	return err
 }

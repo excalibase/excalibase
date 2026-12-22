@@ -82,18 +82,7 @@ func TestEveryListedExtensionCanBeEnabledAndDisabledOnTheProjectImage(t *testing
 			router, kube, app := customerProject(t, super)
 
 			listed := listExtensions(t, router)
-			t.Logf("listed: %v", slices.Sorted(maps.Keys(listed)))
-			for _, want := range []string{"vector", "postgis", "pgcrypto", "citext"} {
-				if _, ok := listed[want]; !ok {
-					t.Errorf("%s is not listed", want)
-				}
-			}
-			for _, unwanted := range []string{"dblink", "documentdb", "pg_cron", "earthdistance", "pg_stat_statements"} {
-				if _, ok := listed[unwanted]; ok {
-					t.Errorf("%s is listed", unwanted)
-				}
-			}
-
+			assertOffered(t, listed)
 			assertRefusedWithoutExec(t, router, kube)
 			enableAll(t, router, listed)
 			// The control for the refusals: an allowed name does reach exec.
@@ -103,11 +92,31 @@ func TestEveryListedExtensionCanBeEnabledAndDisabledOnTheProjectImage(t *testing
 			assertCustomerUses(t, app)
 			assertInUseIsSaid(t, router, app)
 			disableAll(t, router, listed)
-			var left int
-			if err := super.QueryRow(`SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql'`).Scan(&left); err != nil || left != 0 {
-				t.Errorf("extensions left after disabling: %d, %v", left, err)
-			}
+			assertNothingLeft(t, super)
 		})
+	}
+}
+
+func assertOffered(t *testing.T, listed map[string]schema.ExtensionInfo) {
+	t.Helper()
+	t.Logf("listed: %v", slices.Sorted(maps.Keys(listed)))
+	for _, want := range []string{"vector", "postgis", "pgcrypto", "citext"} {
+		if _, ok := listed[want]; !ok {
+			t.Errorf("%s is not listed", want)
+		}
+	}
+	for _, unwanted := range []string{"dblink", "documentdb", "pg_cron", "earthdistance", "pg_stat_statements"} {
+		if _, ok := listed[unwanted]; ok {
+			t.Errorf("%s is listed", unwanted)
+		}
+	}
+}
+
+func assertNothingLeft(t *testing.T, super *sql.DB) {
+	t.Helper()
+	var left int
+	if err := super.QueryRow(`SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql'`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("extensions left after disabling: %d, %v", left, err)
 	}
 }
 
