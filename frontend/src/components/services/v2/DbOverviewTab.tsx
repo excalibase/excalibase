@@ -10,7 +10,7 @@ import { useDeprovisionDatabase, useListBackups, usePauseProject, useResumeProje
 import { projectOperationMessage } from '../../../hooks/projectFollow';
 import { useTiers } from '../../../api/tiers';
 import { budgetRefusal } from '../../../api/planBudget';
-import type { BackupInfo, DatabaseInstance } from '../../../types';
+import type { BackupInfo, DatabaseInstance, DatabaseMetrics } from '../../../types';
 import { DangerZone } from '../../../pages/SettingsPage';
 import { DeleteDatabaseModal } from '../../containers/DeleteDatabaseModal';
 import { isDeletionProtected } from '../../../utils/deletionProtection';
@@ -24,9 +24,14 @@ import { card, Fact } from './sections';
 import { formatInstant } from '../../../utils/instant';
 import { addCreditText } from '../../../utils/support';
 import { RetryFailedCard } from './RetryFailedCard';
-import { connectionsLabel } from './connectionsLabel';
+import { connectionsOf } from './connectionsLabel';
 
 const NOT_AVAILABLE = 'Not available';
+
+function ConnectionsFact({ metrics }: { readonly metrics: DatabaseMetrics | undefined }) {
+  const { value, reason } = connectionsOf(metrics, NOT_AVAILABLE);
+  return reason ? <span title={reason}>{value}</span> : <>{value}</>;
+}
 
 function LiveState({ project }: { readonly project: DatabaseInstance }) {
   const { data: metrics, dataUpdatedAt } = useCurrentMetrics(project.projectId);
@@ -48,7 +53,7 @@ function LiveState({ project }: { readonly project: DatabaseInstance }) {
         <Fact label="Status"><ToneBadge {...status} /></Fact>
         <Fact label="Version">{project.postgresVersion ?? project.mysqlVersion ?? NOT_AVAILABLE}</Fact>
         <Fact label="Size">{size ?? disk ?? NOT_AVAILABLE}</Fact>
-        <Fact label="Connections">{connectionsLabel(metrics?.activeConnections, metrics?.maxConnections) ?? NOT_AVAILABLE}</Fact>
+        <Fact label="Connections"><ConnectionsFact metrics={metrics} /></Fact>
         <Fact label="Last backup">{newest ? formatWhen(newest.timestamp) : 'None yet'}</Fact>
         <Fact label="Compute">{compute}</Fact>
       </dl>

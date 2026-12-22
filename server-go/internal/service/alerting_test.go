@@ -80,7 +80,9 @@ func TestCheckMetricsHighCPU(t *testing.T) {
 		MetricsAvailable: true,
 		CPUUsagePercent:  &cpu,
 	}
-	svc.CheckMetrics(metrics)
+	for i := 0; i < usageRaiseAfter; i++ {
+		svc.CheckMetrics(metrics)
+	}
 
 	alerts := svc.GetActiveAlerts()
 	if len(alerts) != 1 {

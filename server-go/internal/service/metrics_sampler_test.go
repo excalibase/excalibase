@@ -121,14 +121,16 @@ func TestSampleAllRecordsEveryRunningDatabase(t *testing.T) {
 	metrics, history, _, alertStore, _ := samplerFixture(t)
 
 	before := time.Now()
-	metrics.SampleAll(context.Background())
+	for i := 0; i < usageRaiseAfter; i++ {
+		metrics.SampleAll(context.Background())
+	}
 
 	// The paused, database-less and single-host projects are not sampled.
 	sampledProjects := map[string]domain.DatabaseMetrics{}
 	for _, row := range history.rows {
 		sampledProjects[row.ProjectID] = row
 	}
-	if len(history.rows) != 2 || len(sampledProjects) != 2 || sampledProjects["my-db"].ProjectID == "" {
+	if len(history.rows) != 2*usageRaiseAfter || len(sampledProjects) != 2 || sampledProjects["my-db"].ProjectID == "" {
 		t.Fatalf("rows = %+v, want one for live-db and one for my-db", history.rows)
 	}
 	row := sampledProjects["live-db"]
@@ -179,10 +181,11 @@ func TestAnAlertIsRaisedOnceAndResolvedWhenUsageFalls(t *testing.T) {
 		return &domain.DatabaseMetrics{ProjectID: "live-db", MetricsAvailable: true, CPUUsagePercent: &cpu}
 	}
 
-	alerts.CheckMetrics(reading(high))
-	alerts.CheckMetrics(reading(high))
+	for i := 0; i < usageRaiseAfter+2; i++ {
+		alerts.CheckMetrics(reading(high))
+	}
 	if active := alerts.GetActiveAlertsForProject("live-db"); len(active) != 1 {
-		t.Fatalf("active = %+v, want one alert across two high readings", active)
+		t.Fatalf("active = %+v, want one alert across the high readings", active)
 	}
 
 	alerts.CheckMetrics(reading(low))
@@ -217,8 +220,9 @@ func TestWithoutTheTableAnAlertIsStillRaisedOnceAndResolved(t *testing.T) {
 		return &domain.DatabaseMetrics{ProjectID: "p1", MetricsAvailable: true, MemoryUsagePercent: &memory}
 	}
 
-	alerts.CheckMetrics(reading(high))
-	alerts.CheckMetrics(reading(high))
+	for i := 0; i < usageRaiseAfter+1; i++ {
+		alerts.CheckMetrics(reading(high))
+	}
 	if active := alerts.GetActiveAlertsForProject("p1"); len(active) != 1 || active[0].Metric != "memoryUsagePercent" {
 		t.Fatalf("active = %+v, want one memory alert", active)
 	}
