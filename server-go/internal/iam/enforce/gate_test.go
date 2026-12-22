@@ -158,7 +158,7 @@ func TestGate_RefusalsNeverReachTheHandler(t *testing.T) {
 		"not a member":        {&world{notAMember: true}, http.MethodGet, projectRead, person(), http.StatusNotFound, "not-a-member"},
 		"no attachment holds": {&world{attachments: viewer()}, http.MethodDelete, "/api/projects/" + testContainer, person(), http.StatusForbidden, "no-allow"},
 		"anonymous":           {&world{attachments: viewer()}, http.MethodGet, projectRead, nil, http.StatusUnauthorized, "not-authenticated"},
-		"no row":              {&world{attachments: viewer()}, http.MethodGet, "/api/no-such-route", person(), http.StatusForbidden, "no-route-row"},
+		"no row":              {&world{attachments: viewer()}, http.MethodGet, "/api/no-such-route", person(), http.StatusNotFound, "no-route-row"},
 		"escaped path":        {&world{attachments: viewer()}, http.MethodGet, "/api/projects/" + testContainer + "/%73ervices", person(), http.StatusForbidden, "unsafe-path"},
 		"unreadable grants":   {&world{failGrants: errors.New("down")}, http.MethodGet, projectRead, person(), http.StatusServiceUnavailable, "grants-unavailable"},
 		"a read that panics":  {&world{panicOnRead: true}, http.MethodGet, projectRead, person(), http.StatusServiceUnavailable, "internal-error"},
