@@ -415,7 +415,7 @@ func TestCustomerDisk_TheMailNamesTheProjectTheDiskAndTheWayOut(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
 	lab.pass(91)
 	body := lab.sender.sent[0].TextBody
-	for _, want := range []string{"Shop", "91%", "https://studio.example.test/project/p1", "waiting"} {
+	for _, want := range []string{"Shop", "over 90%", "https://studio.example.test/project/p1", "waiting"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("mail lacks %q:\n%s", want, body)
 		}
@@ -471,5 +471,19 @@ func TestCustomerDisk_AMySQLDiskNamesItsBinaryLogsNotWAL(t *testing.T) {
 	lab.pass(85)
 	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "binary logs") || strings.Contains(body, "uploaded") {
 		t.Fatalf("mail:\n%s", body)
+	}
+}
+
+// EXC-1146: an alert named for 80% never says another figure: the reading may be 81%, the line the customer knows is 80%.
+func TestCustomerDisk_TheMessageNamesTheLineNotTheReading(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.pass(81)
+	open := lab.alerts.GetActiveAlertsForProject("p1")
+	if len(open) != 1 || !strings.Contains(open[0].Message, "over 80% full") || strings.Contains(open[0].Message, "81") {
+		t.Fatalf("alert %+v, want it to say over 80%% and not 81", open)
+	}
+	body := lab.sender.sent[0].TextBody
+	if !strings.Contains(body, "over 80% full") || strings.Contains(body, "81%") {
+		t.Fatalf("mail says:\n%s", body)
 	}
 }

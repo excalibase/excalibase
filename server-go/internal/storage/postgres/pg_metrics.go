@@ -91,8 +91,8 @@ func (s *Store) GetMetricsHistory(ctx context.Context, projectID string, limit i
 
 func (s *Store) SaveAlert(ctx context.Context, a *domain.Alert) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO alerts (id, project_id, severity, message, metric, value, threshold, timestamp, resolved)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		INSERT INTO alerts (id, project_id, severity, message, metric, value, threshold, timestamp, resolved, resolved_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		ON CONFLICT (id) DO UPDATE SET
 			project_id = EXCLUDED.project_id,
 			severity = EXCLUDED.severity,
@@ -101,28 +101,36 @@ func (s *Store) SaveAlert(ctx context.Context, a *domain.Alert) error {
 			value = EXCLUDED.value,
 			threshold = EXCLUDED.threshold,
 			timestamp = EXCLUDED.timestamp,
-			resolved = EXCLUDED.resolved`,
+			resolved = EXCLUDED.resolved,
+			resolved_at = EXCLUDED.resolved_at`,
 		a.ID, a.ProjectID, a.Severity, a.Message, a.Metric, a.Value, a.Threshold,
-		flexTimePtr(a.Timestamp), a.Resolved)
+		flexTimePtr(a.Timestamp), a.Resolved, flexTimePtr(a.ResolvedAt))
 	return err
 }
 
 func (s *Store) GetActiveAlerts(ctx context.Context) ([]domain.Alert, error) {
 	return s.queryAlerts(ctx,
-		`SELECT id, project_id, severity, message, metric, value, threshold, timestamp, resolved
+		`SELECT id, project_id, severity, message, metric, value, threshold, timestamp, resolved, resolved_at
 		 FROM alerts WHERE resolved = FALSE ORDER BY timestamp DESC`)
 }
 
 func (s *Store) GetActiveAlertsForProject(ctx context.Context, projectID string) ([]domain.Alert, error) {
 	return s.queryAlerts(ctx,
-		`SELECT id, project_id, severity, message, metric, value, threshold, timestamp, resolved
+		`SELECT id, project_id, severity, message, metric, value, threshold, timestamp, resolved, resolved_at
 		 FROM alerts WHERE project_id = $1 AND resolved = FALSE ORDER BY timestamp DESC`, projectID)
 }
 
 func (s *Store) GetAlertHistory(ctx context.Context, limit int) ([]domain.Alert, error) {
 	return s.queryAlerts(ctx,
-		`SELECT id, project_id, severity, message, metric, value, threshold, timestamp, resolved
+		`SELECT id, project_id, severity, message, metric, value, threshold, timestamp, resolved, resolved_at
 		 FROM alerts ORDER BY timestamp DESC LIMIT $1`, limit)
+}
+
+// GetAlertHistoryForProject is one project's alerts, open and resolved, newest first.
+func (s *Store) GetAlertHistoryForProject(ctx context.Context, projectID string, limit int) ([]domain.Alert, error) {
+	return s.queryAlerts(ctx,
+		`SELECT id, project_id, severity, message, metric, value, threshold, timestamp, resolved, resolved_at
+		 FROM alerts WHERE project_id = $1 ORDER BY timestamp DESC LIMIT $2`, projectID, limit)
 }
 
 func (s *Store) queryAlerts(ctx context.Context, query string, args ...interface{}) ([]domain.Alert, error) {
@@ -135,13 +143,16 @@ func (s *Store) queryAlerts(ctx context.Context, query string, args ...interface
 	result := make([]domain.Alert, 0)
 	for rows.Next() {
 		var a domain.Alert
-		var ts sql.NullTime
-		err := rows.Scan(&a.ID, &a.ProjectID, &a.Severity, &a.Message, &a.Metric, &a.Value, &a.Threshold, &ts, &a.Resolved)
+		var ts, closedAt sql.NullTime
+		err := rows.Scan(&a.ID, &a.ProjectID, &a.Severity, &a.Message, &a.Metric, &a.Value, &a.Threshold, &ts, &a.Resolved, &closedAt)
 		if err != nil {
 			return nil, err
 		}
 		if ts.Valid {
 			a.Timestamp = &domain.FlexTime{Time: ts.Time}
+		}
+		if closedAt.Valid {
+			a.ResolvedAt = &domain.FlexTime{Time: closedAt.Time}
 		}
 		result = append(result, a)
 	}

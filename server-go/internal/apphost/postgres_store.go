@@ -53,6 +53,9 @@ func (s *PostgresAppStore) Create(app *App, maxApps int) error {
 	if app.PreviewOf != "" {
 		return ErrPreviewAppPath
 	}
+	if err := CheckReservedEnv(nil, app.Env); err != nil {
+		return err
+	}
 	return s.insert(app, maxApps)
 }
 
@@ -250,10 +253,35 @@ func (s *PostgresAppStore) Update(app *App, expectedVersion int) error {
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
 
+	if err := refuseNewReservedEnv(tx, app); err != nil {
+		return err
+	}
 	if err := updateAppInTx(tx, s.budget, app, expectedVersion); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// refuseNewReservedEnv holds an edit to CheckReservedEnv against the row it replaces, under its lock. A
+// deploy's own write is not an edit: it may put an older configuration back. A preview's variables are
+// built from its app's and from the preview set, which have their own checks.
+func refuseNewReservedEnv(tx *sql.Tx, app *App) error {
+	if app.PreviewOf != "" {
+		return nil
+	}
+	var blob []byte
+	err := tx.QueryRow(`SELECT doc FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`, app.ProjectID, app.ID).Scan(&blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrAppNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read app variables for update: %w", err)
+	}
+	held, err := decodeApp(blob)
+	if err != nil {
+		return err
+	}
+	return CheckReservedEnv(held.Env, app.Env)
 }
 
 // keepOtherWriters puts back what only RecordLifecycleFailure and RecordSuspension write.

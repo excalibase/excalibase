@@ -6,6 +6,8 @@ import { api } from '../../../api/client';
 import { useHeldSecret } from '../../../stores/held-secret';
 import { plane, renderTab, resetPlane, settle } from '../../services/v2/dbTabTestKit';
 
+vi.mock('../../../hooks/useProjectRole', async (original) => (await import('../../../test/projectRole')).asOwner(original));
+
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const KEYS = '/projects/p1/sdk-keys/';

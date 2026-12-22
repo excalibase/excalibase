@@ -1,6 +1,7 @@
 package s3gateway_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
 )
@@ -135,17 +137,109 @@ func TestPutObject_AnUnsignedMetadataHeaderIsRefused(t *testing.T) {
 	}
 }
 
-// A multipart upload carries its metadata in a way this change does not, so it is refused rather than stored
-// without it.
-func TestCreateMultipartUpload_WithMetadataIsNotImplementedRatherThanDropped(t *testing.T) {
+// Metadata given at CreateMultipartUpload is stored with the joined object and comes back on HEAD and GET, as it does
+// for a single put (EXC-1154).
+func TestMultipartUpload_MetadataGivenAtCreateComesBackOnHeadAndGet(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	ctx := context.Background()
+	client := g.client(rwdKeyID, rwdSecret)
+	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket: aws.String("photos"), Key: aws.String("big.bin"), Metadata: map[string]string{"color": "blue", "Mixed-Case": "Value"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := randomBytes(1<<20 + 3)
+	part, err := client.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("photos"), Key: aws.String("big.bin"), UploadId: created.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String("photos"), Key: aws.String("big.bin"), UploadId: created.UploadId,
+		MultipartUpload: &types.CompletedMultipartUpload{Parts: []types.CompletedPart{{PartNumber: aws.Int32(1), ETag: part.ETag}}}}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"color": "blue", "mixed-case": "Value"}
+	head, err := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("photos"), Key: aws.String("big.bin")})
+	if err != nil || !sameMetadata(head.Metadata, want) {
+		t.Fatalf("head: %v, %v", head, err)
+	}
+	got, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("photos"), Key: aws.String("big.bin")})
+	if err != nil || !sameMetadata(got.Metadata, want) {
+		t.Fatalf("get: %v, %v", got, err)
+	}
+	_ = got.Body.Close()
+}
+
+// Metadata at S3's limit makes the longest upload id; every later call still carries it and the upload completes.
+func TestMultipartUpload_MetadataAtTheLimitTravelsOnEveryCall(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	ctx := context.Background()
+	client := g.client(rwdKeyID, rwdSecret)
+	value := strings.Repeat("v", wire.MaxUserMetadataBytes-len("note"))
+	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("photos"), Key: aws.String("max.bin"), Metadata: map[string]string{"note": value}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := client.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("photos"), Key: aws.String("max.bin"), UploadId: created.UploadId, PartNumber: aws.Int32(1), Body: strings.NewReader("data")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ListParts(ctx, &s3.ListPartsInput{Bucket: aws.String("photos"), Key: aws.String("max.bin"), UploadId: created.UploadId}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String("photos"), Key: aws.String("max.bin"), UploadId: created.UploadId,
+		MultipartUpload: &types.CompletedMultipartUpload{Parts: []types.CompletedPart{{PartNumber: aws.Int32(1), ETag: part.ETag}}}}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("photos"), Key: aws.String("max.bin")})
+	if err != nil || head.Metadata["note"] != value {
+		t.Fatalf("head: %v, %v", len(head.Metadata["note"]), err)
+	}
+	t.Logf("upload id length at the limit: %d bytes", len(aws.ToString(created.UploadId)))
+}
+
+// Over S3's limit is refused when the upload starts, with the error a put gets, and no upload is begun.
+func TestCreateMultipartUpload_MetadataOverTwoKilobytesIsRefusedAtCreate(t *testing.T) {
 	g := newRig(t)
 	g.seed()
 	_, err := g.client(rwdKeyID, rwdSecret).CreateMultipartUpload(context.Background(), &s3.CreateMultipartUploadInput{
-		Bucket: aws.String("photos"), Key: aws.String("big.bin"), Metadata: map[string]string{"color": "blue"},
+		Bucket: aws.String("photos"), Key: aws.String("big.bin"), Metadata: map[string]string{"k": strings.Repeat("v", wire.MaxUserMetadataBytes)},
 	})
 	var apiErr smithy.APIError
-	if !errors.As(err, &apiErr) || apiErr.ErrorCode() != "NotImplemented" {
-		t.Fatalf("got %v, want NotImplemented", err)
+	if !errors.As(err, &apiErr) || apiErr.ErrorCode() != "MetadataTooLarge" {
+		t.Fatalf("got %v, want MetadataTooLarge", err)
+	}
+	g.world.mu.Lock()
+	defer g.world.mu.Unlock()
+	if g.world.uploads != 0 {
+		t.Fatalf("a refused create began %d uploads", g.world.uploads)
+	}
+}
+
+// A metadata header added after signing is refused at CreateMultipartUpload too, and no upload is begun.
+func TestCreateMultipartUpload_AnUnsignedMetadataHeaderIsRefused(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	req := rawPut{
+		path: "/photos/unsigned.bin?uploads", keyID: rwdKeyID, secret: rwdSecret, payloadHash: unsignedPayload,
+		unsigned: map[string]string{"X-Amz-Meta-Added": "on-the-way"}, body: strings.NewReader(""), length: 0,
+	}
+	if status, raw := g.do(t, http.MethodPost, req); status != http.StatusForbidden || !strings.Contains(raw, "AccessDenied") {
+		t.Fatalf("%d %s", status, raw)
+	}
+	g.world.mu.Lock()
+	began := g.world.uploads
+	g.world.mu.Unlock()
+	if began != 0 {
+		t.Fatalf("an unsigned metadata header began %d uploads", began)
+	}
+	// Control: the same request with the header signed begins one.
+	req.unsigned, req.headers = nil, map[string]string{"X-Amz-Meta-Added": "signed"}
+	req.body = strings.NewReader("")
+	if status, raw := g.do(t, http.MethodPost, req); status != http.StatusOK {
+		t.Fatalf("control: %d %s", status, raw)
 	}
 }
 

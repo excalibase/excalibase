@@ -74,14 +74,14 @@ func (i *Introspector) readOnlyFor(ctx context.Context, conn *sql.Conn, query st
 	}
 	statement, err := tx.PrepareContext(ctx, query)
 	if err != nil {
-		return QueryResult{Error: readOnlyError(err)}
+		return QueryResult{Error: readOnlyError(AsStatementTimeout(err, timeoutFor))}
 	}
 	defer statement.Close()
 	rows, err := statement.QueryContext(ctx, args...)
 	if err != nil {
-		return QueryResult{Error: readOnlyError(err)}
+		return QueryResult{Error: readOnlyError(AsStatementTimeout(err, timeoutFor))}
 	}
-	return readResult(rows)
+	return readResult(rows, timeoutFor)
 }
 
 // readOnlyTransaction is SQLSTATE read_only_sql_transaction.

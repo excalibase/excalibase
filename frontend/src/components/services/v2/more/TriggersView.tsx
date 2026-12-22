@@ -5,6 +5,7 @@ import type { DatabaseInstance } from '../../../../types';
 import { groupBy } from './moreModel';
 import { headRow, tableClass, tableWrap, td, th } from '../sections';
 import { ActionError, DropConfirm, EmptyView, Field, ListLoading, LoadFailed, ViewHead, dangerLink, formCard, mono, useSingleFlight } from './MoreParts';
+import { RoleGate, RoleReason } from '../../../shared/RoleGate';
 
 const EVENTS = ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'];
 const TIMINGS = ['BEFORE', 'AFTER', 'INSTEAD OF'];
@@ -64,8 +65,9 @@ export function TriggersView({ project }: { readonly project: DatabaseInstance }
   const byTable = groupBy(list.data, (t) => t.table);
   return (
     <div data-testid="triggers-page">
-      <ViewHead title="Triggers" description="Triggers defined on tables of this database." action={<button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New trigger</button>} />
+      <ViewHead title="Triggers" description="Triggers defined on tables of this database." action={<RoleGate projectId={projectId} need="developer" what="changing triggers" quiet><button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New trigger</button></RoleGate>} />
       {creating && <NewTriggerForm projectId={projectId} onDone={() => setCreating(false)} />}
+      <RoleReason projectId={projectId} need="developer" what="changing triggers" />
       {list.data.length === 0 && <EmptyView title="No triggers yet">A trigger runs a function when rows of a table change.</EmptyView>}
       <div className="space-y-3">
         {byTable.map(([table, triggers]) => (
@@ -81,7 +83,7 @@ export function TriggersView({ project }: { readonly project: DatabaseInstance }
                     <td className={td}>{t.timing}</td>
                     <td className={`${td} ${mono}`}>{t.function}</td>
                     <td className={`${td} ${t.enabled ? 'text-ok-text' : 'text-text-tertiary'}`}>{t.enabled ? 'enabled' : 'disabled'}</td>
-                    <td className={`${td} text-right`}><button type="button" className={dangerLink} aria-label={`Drop trigger ${t.name}`} onClick={() => setDropping({ name: t.name, table: t.table })}>Drop</button></td>
+                    <td className={`${td} text-right`}><RoleGate projectId={projectId} need="developer" what="changing triggers" quiet><button type="button" className={dangerLink} aria-label={`Drop trigger ${t.name}`} onClick={() => setDropping({ name: t.name, table: t.table })}>Drop</button></RoleGate></td>
                   </tr>
                 ))}
               </tbody>

@@ -7,6 +7,8 @@ import { ContainerFormPage } from './ContainerFormPage';
 import { api } from '../api/client';
 import type { App } from '../api/apps';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() },
 }));

@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { apiErrorMessage, useSetAutoDeploy, type App } from '../../api/apps';
 import { formatWhen } from './appCopy';
 import { shortDigest } from './pipelineCopy';
+import { RoleGate } from '../shared/RoleGate';
 
 const isPinned = (image: string) => image.includes('@');
 
@@ -47,24 +48,26 @@ export function AutoDeployCard({ app }: { readonly app: App }) {
   };
   return (
     <section className="bg-bg-secondary border border-border-primary rounded-lg p-4">
-      <label className="grid grid-cols-[auto_1fr] gap-x-3 items-start">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={checked}
-          disabled={pinned || setAutoDeploy.isPending}
-          onChange={(event) => toggle(event.target.checked)}
-          data-testid="auto-deploy-toggle"
-        />
-        <span className="text-sm font-medium text-text-primary">
-          Auto-deploy when the image tag changes
-        </span>
-        <span className="col-start-2 text-xs text-text-tertiary">
-          Every few minutes the tag is looked up in its registry, with this project's saved
-          registry credential when there is one. When it points at a new digest, that digest is
-          deployed.
-        </span>
-      </label>
+      <RoleGate projectId={app.projectId} need="developer" what="changing auto-deploy" className="block">
+        <label className="grid grid-cols-[auto_1fr] gap-x-3 items-start">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={checked}
+            disabled={pinned || setAutoDeploy.isPending}
+            onChange={(event) => toggle(event.target.checked)}
+            data-testid="auto-deploy-toggle"
+          />
+          <span className="text-sm font-medium text-text-primary">
+            Auto-deploy when the image tag changes
+          </span>
+          <span className="col-start-2 text-xs text-text-tertiary">
+            Every few minutes the tag is looked up in its registry, with this project's saved
+            registry credential when there is one. When it points at a new digest, that digest is
+            deployed.
+          </span>
+        </label>
+      </RoleGate>
       {pinned && (
         <p className="mt-3 text-xs text-text-tertiary" data-testid="auto-deploy-pinned">
           This image is pinned by digest, which never changes. Edit the container to name a tag,

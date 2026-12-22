@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,6 +139,92 @@ func TestMultipartCreate_StartsAnUploadAndSealsAnIdThatOnlyThisKeyOpens(t *testi
 	}
 	if _, err := wire.OpenGrantRef(rig.keys.signing, reply.UploadID, wire.GrantClaims{KeyID: "EXS3KEY", Op: wire.OpMultipart, Bucket: mpBucket, Subject: mpKey}, rig.now.Add(wire.MultipartTTL+time.Second)); err == nil {
 		t.Fatal("the id outlived the upload time")
+	}
+}
+
+// The metadata a client gives at CreateMultipartUpload rides inside the sealed upload id, so it reaches
+// CompleteMultipartUpload, which stores it with the object (EXC-1154).
+func TestMultipartCreate_SealsTheMetadataIntoTheUploadIdAndCompleteHandsItToStorage(t *testing.T) {
+	rig := newMultipartRig(t)
+	metadata := map[string]string{"color": "blue", "owner": "ops|team"}
+	status, raw := rig.call(wire.MultipartCreate, wire.MultipartCreateRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpCreateMultipart, mpKey), Bucket: mpBucket, Key: mpKey, Metadata: metadata})
+	var reply wire.MultipartCreateResponse
+	if status != http.StatusOK || json.Unmarshal(raw, &reply) != nil || reply.UploadID == "" {
+		t.Fatalf("%d %s", status, raw)
+	}
+	upload := rig.upload(wire.OpCompleteMultipart)
+	upload.UploadID = reply.UploadID
+	status, raw = rig.call(wire.MultipartComplete, wire.MultipartCompleteRequest{MultipartUpload: upload, Parts: []wire.PartRef{{Number: 1, ETag: "a"}}})
+	if status != http.StatusOK || len(rig.store.completions) != 1 {
+		t.Fatalf("%d %s", status, raw)
+	}
+	done := rig.store.completions[0]
+	if done.Ref.StagingID != "stg_1" || done.Ref.BackendID != "be_1" || len(done.Metadata) != 2 || done.Metadata["color"] != "blue" || done.Metadata["owner"] != "ops|team" {
+		t.Fatalf("complete got ref %+v metadata %v", done.Ref, done.Metadata)
+	}
+	// The same id serves the other calls of the upload: the metadata does not disturb the upload's own ids.
+	part := rig.upload(wire.OpUploadPart)
+	part.UploadID = reply.UploadID
+	if status, raw = rig.call(wire.MultipartPart, wire.MultipartPartRequest{MultipartUpload: part, PartNumber: 1, Size: 5}); status != http.StatusOK || rig.store.linkRefs[0].BackendID != "be_1" {
+		t.Fatalf("part with the sealed id: %d %s %+v", status, raw, rig.store.linkRefs)
+	}
+}
+
+func TestMultipartCreate_MetadataOverTheLimitIsRefusedAndNothingIsStarted(t *testing.T) {
+	rig := newMultipartRig(t)
+	over := map[string]string{"k": strings.Repeat("v", wire.MaxUserMetadataBytes)}
+	status, raw := rig.call(wire.MultipartCreate, wire.MultipartCreateRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpCreateMultipart, mpKey), Bucket: mpBucket, Key: mpKey, Metadata: over})
+	if status == http.StatusOK || !strings.Contains(string(raw), "MetadataTooLarge") {
+		t.Fatalf("%d %s", status, raw)
+	}
+	rig.untouched(t, "over-limit metadata at create")
+	// Hundreds of tiny entries are inside S3's 2 KB but would make the upload id too long to travel in a query.
+	many := map[string]string{}
+	for i := 0; i < 600; i++ {
+		many[fmt.Sprintf("%03x", i)] = ""
+	}
+	if wire.CheckUserMetadata(many) != nil {
+		t.Fatal("the many-entries case must be inside S3's own limit for this test to mean anything")
+	}
+	status, raw = rig.call(wire.MultipartCreate, wire.MultipartCreateRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpCreateMultipart, mpKey), Bucket: mpBucket, Key: mpKey, Metadata: many})
+	if status == http.StatusOK || !strings.Contains(string(raw), "MetadataTooLarge") {
+		t.Fatalf("many tiny entries: %d %s", status, raw)
+	}
+	// Control: exactly at the limit is accepted.
+	at := map[string]string{"k": strings.Repeat("v", wire.MaxUserMetadataBytes-1)}
+	if status, raw = rig.call(wire.MultipartCreate, wire.MultipartCreateRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpCreateMultipart, mpKey), Bucket: mpBucket, Key: mpKey, Metadata: at}); status != http.StatusOK {
+		t.Fatalf("at the limit: %d %s", status, raw)
+	}
+}
+
+func TestMultipartComplete_AnIdFromBeforeTheChangeCarriesNoMetadataAndStillCompletes(t *testing.T) {
+	rig := newMultipartRig(t)
+	status, raw := rig.call(wire.MultipartComplete, wire.MultipartCompleteRequest{MultipartUpload: rig.upload(wire.OpCompleteMultipart), Parts: []wire.PartRef{{Number: 1, ETag: "a"}}})
+	if status != http.StatusOK || len(rig.store.completions) != 1 || rig.store.completions[0].Metadata != nil {
+		t.Fatalf("%d %s %+v", status, raw, rig.store.completions)
+	}
+}
+
+// An id whose carried metadata is not valid is no upload's id, whoever sealed it, and storage is not reached.
+func TestMultipartCalls_AnUploadIdCarryingUnreadableOrOversizedMetadataIsNoSuchUpload(t *testing.T) {
+	rig := newMultipartRig(t)
+	for name, ref := range map[string]string{
+		"not json":  "stg_1|be_1|{nope",
+		"oversized": `stg_1|be_1|{"k":"` + strings.Repeat("v", wire.MaxUserMetadataBytes) + `"}`,
+	} {
+		upload := rig.upload(wire.OpCompleteMultipart)
+		upload.UploadID = rig.uploadID(mpKey, ref, wire.MultipartTTL)
+		status, raw := rig.call(wire.MultipartComplete, wire.MultipartCompleteRequest{MultipartUpload: upload, Parts: []wire.PartRef{{Number: 1, ETag: "a"}}})
+		if status == http.StatusOK || !strings.Contains(string(raw), "NoSuchUpload") {
+			t.Errorf("%s: %d %s", name, status, raw)
+		}
+	}
+	rig.untouched(t, "an id with bad metadata")
+	// Control: the same shape with valid metadata completes.
+	upload := rig.upload(wire.OpCompleteMultipart)
+	upload.UploadID = rig.uploadID(mpKey, `stg_1|be_1|{"k":"v"}`, wire.MultipartTTL)
+	if status, raw := rig.call(wire.MultipartComplete, wire.MultipartCompleteRequest{MultipartUpload: upload, Parts: []wire.PartRef{{Number: 1, ETag: "a"}}}); status != http.StatusOK {
+		t.Fatalf("control: %d %s", status, raw)
 	}
 }
 

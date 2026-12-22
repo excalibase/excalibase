@@ -12,10 +12,13 @@ import { serverErrorMessage } from '../../../utils/serverError';
 import { formatInstant } from '../../../utils/instant';
 import { EmptyNote, LoadingRows, PageSection, ProjectPage } from './ProjectPage';
 import { SdkKeySecret } from './SdkKeySecret';
+import { RoleGate } from '../../shared/RoleGate';
+import { useProjectGate } from '../../../hooks/useProjectGate';
 
 // The keys of the project's API: a publishable key for the front end, a secret key for a server.
 export function SdkKeysV2() {
   const projectId = useRouteProjectId();
+  const secretKeys = useProjectGate(projectId, 'admin', 'creating a secret key');
   const keys = useSdkKeys(projectId);
   const createKey = useCreateSdkKey(projectId);
   const revokeKey = useRevokeSdkKey(projectId);
@@ -58,22 +61,26 @@ export function SdkKeysV2() {
       {error && <Alert>{error}</Alert>}
       {created && <SdkKeySecret created={created} onDone={() => setCreated(null)} />}
       <PageSection id="sdk-key-new" title="Generate a key">
-        <form onSubmit={generate} className="flex flex-wrap items-end gap-3 text-[13px]">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="sdk-key-name">Key name</label>
-            <input id="sdk-key-name" className="inp" value={name} maxLength={100} placeholder="web app" onChange={(e) => setName(e.target.value)} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="sdk-key-type">Key type</label>
-            <select id="sdk-key-type" className="inp" value={keyType} onChange={(e) => setKeyType(e.target.value as SdkKeyType)}>
-              <option value="publishable">Publishable (front end)</option>
-              <option value="secret">Secret (server only)</option>
-            </select>
-          </div>
-          <button type="submit" className="pri" disabled={createKey.isPending}>Generate key</button>
-        </form>
+        <RoleGate projectId={projectId} need="developer" what="creating an API key">
+          <form onSubmit={generate} className="flex flex-wrap items-end gap-3 text-[13px]">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="sdk-key-name">Key name</label>
+              <input id="sdk-key-name" className="inp" value={name} maxLength={100} placeholder="web app" onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="sdk-key-type">Key type</label>
+              <select id="sdk-key-type" className="inp" value={keyType} onChange={(e) => setKeyType(e.target.value as SdkKeyType)}>
+                <option value="publishable">Publishable (front end)</option>
+                <option value="secret" disabled={!secretKeys.allowed}>Secret (server only){secretKeys.allowed ? '' : ', Admin only'}</option>
+              </select>
+            </div>
+            <button type="submit" className="pri" disabled={createKey.isPending}>Generate key</button>
+          </form>
+        </RoleGate>
       </PageSection>
-      <KeyList keys={keys} onRevoke={setRevoking} />
+      <RoleGate projectId={projectId} need="developer" what="revoking a key" quiet>
+        <KeyList keys={keys} onRevoke={setRevoking} />
+      </RoleGate>
       <PageSection id="sdk-keys-usage-title" title="Use a key from code">
         <div data-testid="sdk-keys-usage"><ConnectSnippets projectId={projectId} /></div>
       </PageSection>

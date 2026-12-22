@@ -42,16 +42,6 @@ func userMetadata(auth *sigv4.Auth, header http.Header) (map[string]string, erro
 	return metadata, nil
 }
 
-// hasUserMetadata is whether the request carries any x-amz-meta-* header.
-func hasUserMetadata(header http.Header) bool {
-	for name := range header {
-		if strings.HasPrefix(name, canonicalMetadataPrefix) && len(name) > len(canonicalMetadataPrefix) {
-			return true
-		}
-	}
-	return false
-}
-
 func decodeMetadataValue(decoder *mime.WordDecoder, value string) string {
 	if decoded, err := decoder.DecodeHeader(value); err == nil {
 		return decoded

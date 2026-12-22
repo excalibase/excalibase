@@ -6,6 +6,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthSettingsV2 } from './AuthSettingsV2';
 import { api } from '../../../api/client';
 
+vi.mock('../../../hooks/useProjectRole', async (original) => (await import('../../../test/projectRole')).asOwner(original));
+
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
 
 const SETTINGS_PATH = '/projects/p1/auth-settings';

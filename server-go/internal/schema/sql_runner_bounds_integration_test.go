@@ -97,7 +97,7 @@ func TestIntegration_ExecuteQuery_BoundSurvivesTheTenantLiftingTheTimeout(t *tes
 		started := time.Now()
 		result := NewIntrospector().WithStatementTimeout(time.Second).ExecuteQuery(context.Background(), appDB, sql)
 		assertCancelledQuickly(t, started, result.Error)
-		if !strings.Contains(strings.ToLower(result.Error), "cancel") && !strings.Contains(result.Error, "timeout") {
+		if !strings.Contains(strings.ToLower(result.Error), "cancel") && !strings.Contains(result.Error, "timeout") && !strings.Contains(result.Error, "was stopped") {
 			t.Errorf("%q: error %q does not say it was cut short", sql, result.Error)
 		}
 	}

@@ -18,6 +18,7 @@ import { ContainersHeader, HostingGate, Spinner } from '../components/containers
 import { ReadFailed } from '../components/containers/ReadFailed';
 import type { TierType } from '../types';
 import { toast } from '../utils/toast';
+import { RoleGate } from '../components/shared/RoleGate';
 
 interface FormProps {
   readonly headless?: boolean;
@@ -131,11 +132,13 @@ export function ContainerFormPage({ headless = false }: { readonly headless?: bo
       </Link>
       <div className="mt-3">
         <HostingGate>
-          {appId ? (
-            <EditLoader projectId={projectId} appId={appId} databaseName={databaseName} databases={databases} mysql={mysql} />
-          ) : (
-            <CreateForm projectId={projectId} tier={instance?.tier} databaseName={databaseName} databases={databases} mysql={mysql} headless={headless} />
-          )}
+          <RoleGate projectId={projectId} need="developer" what="changing containers" className="block">
+            {appId ? (
+              <EditLoader projectId={projectId} appId={appId} databaseName={databaseName} databases={databases} mysql={mysql} />
+            ) : (
+              <CreateForm projectId={projectId} tier={instance?.tier} databaseName={databaseName} databases={databases} mysql={mysql} headless={headless} />
+            )}
+          </RoleGate>
         </HostingGate>
       </div>
     </div>

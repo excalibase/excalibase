@@ -11,11 +11,24 @@ const TONE = {
 } as const;
 
 // The alerts that mean the database's disk is filling or its backup files are not leaving it.
-const DISK_METRICS = ['disk.usage.', 'uploads.'];
+const DISK_LEVEL = 'disk.usage.';
+const DISK_METRICS = [DISK_LEVEL, 'uploads.'];
+// The alert goes out by mail as it opens, so an open page reads it soon after (EXC-1162).
+const REFRESH_MS = 15_000;
 
 const isDiskAlert = (alert: Alert) => !alert.resolved && DISK_METRICS.some((prefix) => alert.metric?.startsWith(prefix));
 
-// The most serious first. Every open notice shows, so a disk at 93% shows both the 90% and the 80% line.
+// disk.usage.90 is level 90; anything else is not a disk level.
+const diskLevel = (alert: Alert) => (alert.metric?.startsWith(DISK_LEVEL) ? Number(alert.metric.slice(DISK_LEVEL.length)) : 0);
+
+// A disk over 90% keeps its 80% alert open, which closes on its own five points under 80. Only the
+// highest open level is shown: the two readings are taken at different times and would contradict.
+function highestDiskLevelOnly(alerts: Alert[]) {
+  const highest = Math.max(0, ...alerts.map(diskLevel));
+  return alerts.filter((alert) => diskLevel(alert) === 0 || diskLevel(alert) === highest);
+}
+
+// The most serious first.
 const bySeverity = (a: Alert, b: Alert) => Number(b.severity === 'CRITICAL') - Number(a.severity === 'CRITICAL');
 
 // The project-wide warning that its database disk is 80% or 90% full, or that its backups are not being
@@ -26,9 +39,10 @@ export function ProjectDiskBanner({ projectId }: { readonly projectId: string })
     queryKey: ['alerts', 'project', projectId],
     queryFn: async () => (await api.get<Alert[]>(`/alerts/project/${projectId}`)).data,
     enabled: !!projectId,
-    refetchInterval: 60_000,
+    refetchInterval: REFRESH_MS,
+    refetchOnWindowFocus: 'always',
   });
-  const open = (Array.isArray(alerts.data) ? alerts.data : []).filter(isDiskAlert).sort(bySeverity);
+  const open = highestDiskLevelOnly((Array.isArray(alerts.data) ? alerts.data : []).filter(isDiskAlert)).sort(bySeverity);
   if (open.length === 0) return null;
   return (
     <div data-testid="project-disk-banner" role="status" className="flex-shrink-0">

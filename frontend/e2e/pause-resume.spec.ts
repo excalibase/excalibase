@@ -30,7 +30,7 @@ async function mockProjectStatus(page: Page, body: Partial<ProjectShape>) {
         contentType: 'application/json',
         body: JSON.stringify({
           projectId: PROJECT,
-          orgId: 'o',
+          orgId: 'org-1',
           databaseType: 'POSTGRESQL',
           tier: 'FREE',
           namespace: 'org-test-project',
@@ -160,7 +160,7 @@ test.describe('Project Pause / Resume', () => {
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            projectId: PROJECT, orgId: 'o', databaseType: 'POSTGRESQL', tier: 'FREE',
+            projectId: PROJECT, orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'FREE',
             namespace: 'n', host: 'h', port: '5432', databaseName: 'app',
             backupEnabled: true, backupSchedule: '', backupRetentionDays: 7,
             createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-05-06T00:00:00Z',

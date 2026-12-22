@@ -21,7 +21,7 @@ type loopCase struct {
 }
 
 func loopCases() map[string]loopCase {
-	deleting, active := string(domain.StatusDeleting), string(domain.StatusActive)
+	deleting, active, failed := string(domain.StatusDeleting), string(domain.StatusActive), string(domain.StageFailed)
 	present := func(m *k8s.MockClient) { m.Namespaces = map[string]bool{testDeployNamespace: true} }
 	return map[string]loopCase{
 		"being deleted, namespace confirmed gone: left alone, quiet": {status: deleting, arrange: func(*k8s.MockClient) {}, wantQuiet: true},
@@ -30,6 +30,10 @@ func loopCases() map[string]loopCase {
 			arrange: func(m *k8s.MockClient) { m.NamespaceExistsError = errNamespaceForbidden }},
 		"being deleted, lookup times out: errors stay": {status: deleting, wantCalled: true,
 			arrange: func(m *k8s.MockClient) { m.NamespaceExistsError = context.DeadlineExceeded }},
+		// A build that failed or was interrupted removes what it made, the namespace included, and keeps its row so
+		// the failure can be read: nothing in that namespace will ever answer.
+		"failed build, namespace confirmed gone: left alone, quiet": {status: failed, arrange: func(*k8s.MockClient) {}, wantQuiet: true},
+		"failed build, namespace still there: errors stay":          {status: failed, arrange: present, wantCalled: true},
 		"live project that lost its namespace: a real fault, errors stay": {status: active, arrange: func(*k8s.MockClient) {}, wantCalled: true},
 	}
 }

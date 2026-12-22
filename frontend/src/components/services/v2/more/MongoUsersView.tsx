@@ -10,6 +10,7 @@ import type { DatabaseInstance } from '../../../../types';
 import { headRow, tableClass, tableWrap, td, th } from '../sections';
 import { DropConfirm, EmptyView, Field, ListLoading, LoadFailed, ViewHead, dangerLink, linkButton } from './MoreParts';
 import { MongoSecret } from './MongoSecret';
+import { RoleGate } from '../../../shared/RoleGate';
 
 const NAME_RULE = 'Use 3-63 lowercase letters, digits or underscores, starting with a letter.';
 type Ask = { readonly kind: 'rotate' | 'delete'; readonly name: string } | null;
@@ -71,11 +72,13 @@ export function MongoUsersView({ project }: { readonly project: DatabaseInstance
       <ViewHead title="Mongo users" description="Extra logins for Mongo drivers and tools, one per application or service. They connect over the MongoDB protocol only and cannot log in with psql or any SQL client. A restored project starts with none of the source project's users: create them again." />
       {error && <p role="alert" className="mb-3 rounded-lg border border-bad-border bg-bad-surface px-3 py-2 text-sm text-bad-text">{error}</p>}
       {shown && <MongoSecret cred={shown} endpoint={endpoint.data} hostsApps={hostsApps} onDone={() => setShown(null)} />}
-      <form onSubmit={(e) => { void submit(e); }} className="mb-1 flex flex-wrap items-end gap-3" aria-label="New Mongo user">
-        <Field id="mongo-user-name" label="User name"><input id="mongo-user-name" className={INPUT_CLASS} value={username} maxLength={63} placeholder="reporting" onChange={(e) => setUsername(e.target.value)} /></Field>
-        <Field id="mongo-user-role" label="Role"><select id="mongo-user-role" className={INPUT_CLASS} value={role} onChange={(e) => setRole(e.target.value as MongoUserRole)}><option value="read">{ROLE_LABELS.read}</option><option value="readWrite">{ROLE_LABELS.readWrite}</option></select></Field>
-        <button type="submit" className="pri" disabled={create.isPending || shown !== null}>{create.isPending ? 'Creating…' : 'Create user'}</button>
-      </form>
+      <RoleGate projectId={project.projectId} need="admin" what="managing Mongo users" className="block">
+        <form onSubmit={(e) => { void submit(e); }} className="mb-1 flex flex-wrap items-end gap-3" aria-label="New Mongo user">
+          <Field id="mongo-user-name" label="User name"><input id="mongo-user-name" className={INPUT_CLASS} value={username} maxLength={63} placeholder="reporting" onChange={(e) => setUsername(e.target.value)} /></Field>
+          <Field id="mongo-user-role" label="Role"><select id="mongo-user-role" className={INPUT_CLASS} value={role} onChange={(e) => setRole(e.target.value as MongoUserRole)}><option value="read">{ROLE_LABELS.read}</option><option value="readWrite">{ROLE_LABELS.readWrite}</option></select></Field>
+          <button type="submit" className="pri" disabled={create.isPending || shown !== null}>{create.isPending ? 'Creating…' : 'Create user'}</button>
+        </form>
+      </RoleGate>
       <p className="mb-3 text-xs text-text-tertiary">3–63 lowercase letters, digits and underscores, starting with a letter.</p>
       {users.isPending && <ListLoading />}
       {users.isError && <LoadFailed what="users" error={users.error} onRetry={() => { void users.refetch(); }} />}
@@ -92,8 +95,10 @@ export function MongoUsersView({ project }: { readonly project: DatabaseInstance
                   <td className={td}>{ROLE_LABELS[u.role] ?? u.role}</td>
                   <td className={`${td} text-text-secondary`}>{u.createdAt ? formatInstant(u.createdAt) : '—'}</td>
                   <td className={`${td} space-x-3 text-right`}>
-                    <button type="button" className={linkButton} aria-label={`Rotate password for ${u.username}`} disabled={shown !== null} onClick={() => { setActionError(null); setAsk({ kind: 'rotate', name: u.username }); }}>Rotate password</button>
-                    <button type="button" className={dangerLink} aria-label={`Delete ${u.username}`} disabled={shown !== null} onClick={() => { setActionError(null); setAsk({ kind: 'delete', name: u.username }); }}>Delete</button>
+                    <RoleGate projectId={project.projectId} need="admin" what="managing Mongo users" quiet>
+                      <button type="button" className={linkButton} aria-label={`Rotate password for ${u.username}`} disabled={shown !== null} onClick={() => { setActionError(null); setAsk({ kind: 'rotate', name: u.username }); }}>Rotate password</button>
+                      <button type="button" className={dangerLink} aria-label={`Delete ${u.username}`} disabled={shown !== null} onClick={() => { setActionError(null); setAsk({ kind: 'delete', name: u.username }); }}>Delete</button>
+                    </RoleGate>
                   </td>
                 </tr>
               ))}

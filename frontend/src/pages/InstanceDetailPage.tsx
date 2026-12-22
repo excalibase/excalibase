@@ -15,6 +15,7 @@ import { NOT_REACHABLE, publicTarget } from '../components/ConnectionParts';
 import { formatInstant } from '../utils/instant';
 import { DatabaseOverviewHeader, ProvisioningSection } from '../components/shared/DatabaseOverviewHeader';
 import { PAGE_CONTAINER_CLASS } from '../components/ui/v2/pageStyles';
+import { RoleGate } from '../components/shared/RoleGate';
 
 type Tab = 'overview' | 'credentials' | 'backups' | 'logs';
 
@@ -146,15 +147,17 @@ export function InstanceDetailPage() {
           {tab === 'backups' && (
             <div className="space-y-4">
               <div className="flex justify-end">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={triggerBackup.isPending}
-                  onClick={() => triggerBackup.mutate(projectId!, { onSuccess: () => refetchBackups() })}
-                >
-                  <RefreshCw className="w-4 h-4 mr-1.5" />
-                  Trigger Backup
-                </Button>
+                <RoleGate projectId={projectId!} need="admin" what="taking a backup">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={triggerBackup.isPending}
+                    onClick={() => triggerBackup.mutate(projectId!, { onSuccess: () => refetchBackups() })}
+                  >
+                    <RefreshCw className="w-4 h-4 mr-1.5" />
+                    Trigger Backup
+                  </Button>
+                </RoleGate>
               </div>
               {(triggerBackup.isSuccess || triggerBackup.isError) && (
                 <p

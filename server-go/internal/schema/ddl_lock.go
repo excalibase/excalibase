@@ -23,6 +23,8 @@ const (
 	openConnectionFormat = "open connection: %w"
 	setLockTimeoutFormat = "set lock timeout: %w"
 	beginTxFormat        = "begin tx: %w"
+
+	setStatementTimeoutFormat = "set statement timeout: %w"
 )
 
 var (
