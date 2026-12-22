@@ -11,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
 )
 
 var (
@@ -172,13 +173,27 @@ func (s *ProvisioningService) planChangeRestarts(ctx context.Context, inst *doma
 }
 
 // RunDuePlanChanges makes every planned change whose time has come. One that
-// fails is tried again on later passes until its window ends.
+// fails is tried again on later passes until its window ends. Provisioning may
+// read clusters in a project's namespace and nowhere else, so each namespace is
+// listed on its own (EXC-1148); one that cannot be read is logged and the rest
+// still run.
 func (s *ProvisioningService) RunDuePlanChanges(ctx context.Context, now time.Time) {
-	clusters, err := s.k8sClient.ListCRDs(ctx, k8s.CNPGClusterGVR, "")
+	namespaces, err := ProjectNamespaces(s.store)(ctx)
 	if err != nil {
-		log.Printf("ERROR: planned plan changes: list databases: %v", err)
+		log.Printf("ERROR: planned plan changes: list project namespaces: %v", err)
 		return
 	}
+	for _, namespace := range namespaces {
+		clusters, err := s.k8sClient.ListCRDs(ctx, k8s.CNPGClusterGVR, namespace)
+		if err != nil {
+			log.Printf("ERROR: planned plan changes: list databases in %s: %v", logsafe.Value(namespace), err)
+			continue
+		}
+		s.runDuePlanChangesIn(ctx, clusters, now)
+	}
+}
+
+func (s *ProvisioningService) runDuePlanChangesIn(ctx context.Context, clusters []*unstructured.Unstructured, now time.Time) {
 	for _, cluster := range clusters {
 		noted, ok := k8s.ReadPlanChange(cluster)
 		if !ok || noted.Missed || now.Before(noted.At) {
