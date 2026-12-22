@@ -85,10 +85,13 @@ func logDetail(err error) string {
 // errorRefHeader carries the reference of a failure the customer was not told the cause of.
 const errorRefHeader = "X-Error-Ref"
 
+// randRead fills the reference's bytes; a test replaces it to reach the case where the system has no randomness.
+var randRead = rand.Read
+
 // errorRef is the reference a customer quotes to support and the log carries.
 func errorRef() string {
 	raw := make([]byte, 4)
-	if _, err := rand.Read(raw); err != nil {
+	if _, err := randRead(raw); err != nil {
 		return "00000000"
 	}
 	return hex.EncodeToString(raw)
