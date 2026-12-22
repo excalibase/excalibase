@@ -8,6 +8,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -83,8 +84,14 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 	if err != nil {
 		return nil, err
 	}
-	maxReplicas, err := s.replicaLimit(ctx, source)
+	plan, err := s.replicaPlan(ctx, source)
 	if err != nil {
+		return nil, err
+	}
+	maxReplicas := plan.MaxReplicas
+	// The replica gets the source's disk, so it is held to the platform's storage room as a new database is:
+	// refused here, not accepted as PROVISIONING and failed seconds later (EXC-1059).
+	if err := s.requireReplicaRoom(ctx, source, plan); err != nil {
 		return nil, err
 	}
 	// The lease is taken before the row exists, so a row anyone can see is one whose builder holds it.
@@ -123,17 +130,23 @@ func replicaName(source *domain.DatabaseInstance, requested string) (string, err
 	return name, nil
 }
 
-// replicaLimit is how many replicas the source's plan allows it.
-func (s *ProvisioningService) replicaLimit(ctx context.Context, source *domain.DatabaseInstance) (int, error) {
+// replicaPlan is the plan of the source's org: how many replicas it allows, and what a copy is sized from.
+func (s *ProvisioningService) replicaPlan(ctx context.Context, source *domain.DatabaseInstance) (config.TierConfig, error) {
 	tier, err := s.orgTier(ctx, source.OrgID)
 	if err != nil {
-		return 0, err
+		return config.TierConfig{}, err
 	}
-	plan, err := s.tierConfig(ctx, tier)
-	if err != nil {
-		return 0, err
+	return s.tierConfig(ctx, tier)
+}
+
+// requireReplicaRoom asks for the room one more copy of the source's disk needs: the platform's storage
+// budget, then a server with room for the volume.
+func (s *ProvisioningService) requireReplicaRoom(ctx context.Context, source *domain.DatabaseInstance, plan config.TierConfig) error {
+	plan.Instances = 1
+	if source.StorageSize != "" {
+		plan.StorageSize = source.StorageSize
 	}
-	return plan.MaxReplicas, nil
+	return s.requireStorageRoom(ctx, source.StorageClass, plan)
 }
 
 // replicasOf lists the replicas of a project. A store that cannot say is an error: a delete guard that reads
@@ -188,7 +201,7 @@ func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, n
 	case errors.Is(err, storage.ErrReplicaSourceInvalid):
 		return nil, fmt.Errorf("%w: the database is no longer a running primary", domain.ErrReplicaSourceUnsuitable)
 	case errors.Is(err, storage.ErrReplicaLimitReached):
-		return nil, err
+		return nil, &ReplicaLimitError{Limit: maxReplicas, Holders: s.replicaHolders(source.ProjectID)}
 	case isCreationRefusal(err):
 		return nil, err
 	default:
