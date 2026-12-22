@@ -24,6 +24,7 @@ function mount(projects: unknown, failProjects = false) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) as never;
     if (url === '/orgs') return Promise.resolve({ data: ORGS }) as never;
+    if (url.endsWith('/my-access')) return Promise.resolve({ data: { actions: { 'project:Create': true } } }) as never;
     if (url === '/provision') return failProjects ? Promise.reject({ response: { status: 403 } }) : Promise.resolve({ data: projects }) as never;
     return Promise.resolve({ data: [] }) as never;
   });
@@ -66,6 +67,6 @@ describe('Instances page', () => {
   test('no projects shows the empty state with a way to create one', async () => {
     mount([]);
     expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /new project/i })).toHaveAttribute('href', '/provision');
+    expect(await screen.findByRole('link', { name: /new project/i })).toHaveAttribute('href', '/provision');
   });
 });

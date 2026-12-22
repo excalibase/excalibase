@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
 // EXC-762 PR 6: New project, sign-in and sign-up, and the admin console on the canvas.
 // Every test fails on a 4xx/5xx answer or a console error.
@@ -85,6 +85,7 @@ test.describe('Sign in and sign up', () => {
     await page.route('**/api/auth/login', (route) => route.fulfill(json({ user: { id: '1', username: 'admin', email: 'a@x.test', role: 'user' } })));
     await page.route('**/api/orgs', (route) => route.fulfill(json(ORGS)));
     await page.route('**/api/provision', (route) => route.fulfill(json([])));
+    await mockOrgAccess(page);
     await page.goto('/login');
     await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible();

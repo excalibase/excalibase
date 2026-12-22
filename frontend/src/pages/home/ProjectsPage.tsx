@@ -11,6 +11,8 @@ import { ResumeButton } from './ResumeButton';
 import { useProjectServices, type LoadedServices } from './useHomeData';
 import type { DatabaseInstance } from '../../types';
 import { ContainerLinks, containerPath } from '../../components/containers/ContainerNav';
+import { useMayCreateProject } from '../../hooks/useMayCreateProject';
+import { useProjectGate } from '../../hooks/useProjectGate';
 import { containerOfDatabase, useProjectContainers, type ProjectContainer } from '../../api/projectContainers';
 import { formatInstant, parseInstant } from '../../utils/instant';
 import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
@@ -78,13 +80,21 @@ function columns(now: Date, containers: readonly ProjectContainer[] | undefined)
   ];
 }
 
+function RowLink({ row, to, label }: { readonly row: ProjectRow; readonly to: string; readonly label: string }) {
+  return <Link to={to} aria-label={`${label} ${nameOf(row)}`} className={ACTION}>{label}</Link>;
+}
+
+// An empty project is only opened by someone who cannot add to it.
+function AddServiceAction({ row, to, label }: { readonly row: ProjectRow; readonly to: string; readonly label: string }) {
+  const { allowed } = useProjectGate(row.project.projectId, 'developer', 'adding a service');
+  return <RowLink row={row} to={to} label={allowed ? label : 'Open'} />;
+}
+
 function RowAction({ row }: { readonly row: ProjectRow }) {
   const action = rowAction(row.project, row.status);
-  return action.resumeProjectId ? (
-    <ResumeButton projectId={action.resumeProjectId} name={nameOf(row)} className={ACTION} />
-  ) : (
-    <Link to={action.to ?? '/'} aria-label={`${action.label} ${nameOf(row)}`} className={ACTION}>{action.label}</Link>
-  );
+  if (action.resumeProjectId) return <ResumeButton projectId={action.resumeProjectId} name={nameOf(row)} className={ACTION} />;
+  const Action = row.status.key === 'empty' ? AddServiceAction : RowLink;
+  return <Action row={row} to={action.to ?? '/'} label={action.label} />;
 }
 
 const STATUS_OPTIONS = [
@@ -118,7 +128,8 @@ const renderRowAction = (row: ProjectRow) => <RowAction row={row} />;
 // The Projects page of the console layout: the projects of the org in the top bar.
 export function ProjectsPage() {
   useDocumentTitle('Projects');
-  const { org } = useCurrentOrg();
+  const { org, isLoading: orgsLoading } = useCurrentOrg();
+  const mayCreate = useMayCreateProject(org?.id, orgsLoading);
   const { data, isLoading, error, refetch } = useMyProjects();
   const projects = useMemo(() => (org ? data.filter((p) => p.orgId === org.id) : data), [org, data]);
   const { byProject } = useProjectServices(projects);
@@ -133,9 +144,11 @@ export function ProjectsPage() {
         {!isLoading && !error && (
           <span className="text-sm text-text-secondary">{org ? `${org.name} · ` : ''}{projects.length} project{projects.length === 1 ? '' : 's'}</span>
         )}
-        <Link to="/provision" className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 min-h-9 text-sm font-medium text-white hover:bg-purple-500">
-          <Plus className="h-4 w-4" aria-hidden="true" /> New project
-        </Link>
+        {mayCreate && (
+          <Link to="/provision" className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 min-h-9 text-sm font-medium text-white hover:bg-purple-500">
+            <Plus className="h-4 w-4" aria-hidden="true" /> New project
+          </Link>
+        )}
       </div>
       <ContainerLinks />
       <DataTable
@@ -153,7 +166,7 @@ export function ProjectsPage() {
         emptyState={
           <div>
             <p>No projects yet.</p>
-            <Link to="/provision" className="mt-2 inline-block text-purple-400 hover:underline">Create your first project</Link>
+            {mayCreate && <Link to="/provision" className="mt-2 inline-block text-purple-400 hover:underline">Create your first project</Link>}
           </div>
         }
       />
