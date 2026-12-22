@@ -120,3 +120,26 @@ func TestAuthenticate_UnreadableProjectIsAnOutage(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A project that exists but cannot be used (paused, pausing, resuming, failed) keeps its files readable and takes
+// no change, the rule a suspended owner is held to (EXC-1106).
+func TestAccess_ReadOnlyProjectMayReadButNotWriteOrDelete(t *testing.T) {
+	h, state, key, _ := servingHarness()
+	state.set(ErrProjectReadOnly)
+	if _, _, err := h.svc.Access(context.Background(), key.AccessKeyID, "photos", OpRead); err != nil {
+		t.Fatalf("the files of a project that cannot run stay readable: %v", err)
+	}
+	for _, op := range []Operation{OpWrite, OpDelete} {
+		if _, _, err := h.svc.Access(context.Background(), key.AccessKeyID, "photos", op); !errors.Is(err, ErrProjectNotServing) {
+			t.Fatalf("op %d must answer as a project that is not available: %v", op, err)
+		}
+	}
+}
+
+func TestAuthenticate_ReadOnlyProjectStillAuthorizes(t *testing.T) {
+	h, state, key, secret := servingHarness()
+	state.set(ErrProjectReadOnly)
+	if _, _, err := h.svc.Authenticate(context.Background(), signedCheck(secret, key.AccessKeyID)); err != nil {
+		t.Fatalf("reads stay open, so the first call must pass: %v", err)
+	}
+}

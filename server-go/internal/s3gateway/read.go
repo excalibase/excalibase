@@ -143,6 +143,7 @@ func setObjectHeaders(w http.ResponseWriter, info *wire.ObjectResponse) {
 	w.Header().Set("ETag", info.ETag)
 	w.Header().Set("Last-Modified", info.LastModified.UTC().Format(http.TimeFormat))
 	w.Header().Set("Accept-Ranges", "bytes")
+	setMetadataHeaders(w, info.Metadata)
 }
 
 // conditionStatus answers If-Match and If-None-Match from the catalogue's ETag.

@@ -527,3 +527,46 @@ func TestPgStorage_LockProjectSerialisesOneName(t *testing.T) {
 		t.Fatal("the lock was not handed on after release")
 	}
 }
+
+// An object's S3 user metadata round-trips through its row; an overwrite replaces it, and a writer that sends none
+// clears it, as a put replaces the bytes (EXC-1106).
+func TestPgStorage_ObjectUserMetadataRoundTripsAndAnOverwriteReplacesIt(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	const project = "proj-meta"
+	now := time.Now().UTC()
+	bkt := &storagesvc.Bucket{ID: "bkt_meta", ProjectID: project, Name: "files", CreatedAt: now, UpdatedAt: now}
+	if err := s.CreateBucket(ctx, bkt); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.DeleteBucket(ctx, project, "files") })
+	record := func(id string, metadata map[string]string) {
+		t.Helper()
+		ok, err := s.RecordObjectWithinQuota(ctx, project, &storagesvc.Object{
+			ID: id, BucketID: bkt.ID, Key: "m.txt", Size: 3, MimeType: "text/plain", CreatedAt: now, UpdatedAt: now, UserMetadata: metadata,
+		}, 0)
+		if err != nil || !ok {
+			t.Fatalf("RecordObjectWithinQuota = %v, %v", ok, err)
+		}
+	}
+	read := func() map[string]string {
+		t.Helper()
+		got, err := s.GetObject(ctx, bkt.ID, "m.txt")
+		if err != nil || got == nil {
+			t.Fatalf("GetObject = %v, %v", got, err)
+		}
+		return got.UserMetadata
+	}
+	record("obj_m1", map[string]string{"color": "blue", "city": "Hà Nội"})
+	if got := read(); len(got) != 2 || got["color"] != "blue" || got["city"] != "Hà Nội" {
+		t.Fatalf("round trip: %v", got)
+	}
+	record("obj_m2", map[string]string{"size": "xl"})
+	if got := read(); len(got) != 1 || got["size"] != "xl" {
+		t.Fatalf("an overwrite must replace the metadata, got %v", got)
+	}
+	record("obj_m3", nil)
+	if got := read(); len(got) != 0 {
+		t.Fatalf("an overwrite with none must clear it, got %v", got)
+	}
+}
