@@ -51,7 +51,7 @@ func (h *SchemaHandler) removePlatformExtension(w http.ResponseWriter, r *http.R
 		platformExtensionError(w, err)
 		return
 	}
-	writeJSON(w, map[string]string{"status": keyDropped})
+	writeJSON(w, map[string]string{statusKey: keyDropped})
 }
 
 // databaseName asks the customer's own connection which database it is in, so
