@@ -284,7 +284,7 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 	if inst.Status == string(domain.StatusActive) {
 		if err := h.svc.RequireRestoreBackupRoom(r.Context(), inst); err != nil {
 			if !writeIfNoBackupRoom(w, err) {
-				httpError(w, safeError(err), http.StatusInternalServerError)
+				writePublicError(w, err, http.StatusInternalServerError)
 			}
 			return
 		}
