@@ -9,6 +9,7 @@
 #             [--auth-hooks] [--s3] [--no-host-firewall] [--app-userns auto|per-app|shared]
 #             [--app-registry] [--app-registry-root /var/lib/excalibase-app-registry]
 #   ./init.sh --grow-subids <platform user> [--max-apps 100]      (as root, once; see below)
+#   ./init.sh --add-email-hash-key [--env-file .env]              (an install made before ACCOUNT_EMAIL_HASH_KEY; once)
 #
 # Studio:     https://studio.<domain>
 # Data plane: https://api.<domain>   (/{projectId}/graphql, /{projectId}/api/v1, /auth)
@@ -151,6 +152,7 @@ app_registry=
 app_registry_root=/var/lib/excalibase-app-registry
 grow_user=
 max_apps=100
+add_email_hash_key=
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -179,6 +181,7 @@ while [ $# -gt 0 ]; do
     --app-registry) app_registry=1; shift ;;
     --app-registry-root) app_registry_root=$2; shift 2 ;;
     --grow-subids) grow_user=$2; shift 2 ;;
+    --add-email-hash-key) add_email_hash_key=1; shift ;;
     --max-apps) max_apps=$2; shift 2 ;;
     *) usage ;;
   esac
@@ -236,6 +239,26 @@ if [ -n "$grow_user" ]; then
   grow_subid_file "$subid_dir/subuid" "$grow_user" "$user_id" "$needed"
   grow_subid_file "$subid_dir/subgid" "$grow_user" "$user_id" "$needed"
   echo "init.sh: now, as $grow_user: podman system migrate (it restarts that user's containers), then restart the platform"
+  exit 0
+fi
+
+secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+# ACCOUNT_EMAIL_HASH_KEY keys the digest a deleted account's address becomes after 20 days (EXC-1111d); an install
+# made before it has no such line. Adds one only when the file has none, and never changes a key that is there:
+# a changed key would stop recognising the addresses already hashed. Back it up with the other secrets.
+if [ -n "$add_email_hash_key" ]; then
+  [ -f "$env_file" ] || { echo "init.sh: $env_file does not exist; a new install gets the key from init.sh itself" >&2; exit 1; }
+  if grep -Eq '^ACCOUNT_EMAIL_HASH_KEY=.+' "$env_file"; then
+    echo "init.sh: ACCOUNT_EMAIL_HASH_KEY is already set in $env_file; left as it is"
+    exit 0
+  fi
+  if grep -Eq '^ACCOUNT_EMAIL_HASH_KEY=' "$env_file"; then
+    echo "init.sh: $env_file has an empty ACCOUNT_EMAIL_HASH_KEY line; fill it in by hand (openssl rand -hex 32), then restart the platform" >&2
+    exit 1
+  fi
+  umask 077
+  printf 'ACCOUNT_EMAIL_HASH_KEY=%s\n' "$(secret)" >>"$env_file"
+  echo "init.sh: added ACCOUNT_EMAIL_HASH_KEY to $env_file; back it up with the other secrets, then restart the platform"
   exit 0
 fi
 
@@ -506,6 +529,8 @@ ADMIN_EMAIL=$admin_email
 POSTGRES_PASSWORD=$(secret)
 SETUP_TOKEN=$(secret)
 TRIAGE_OWNER_REF_KEY=$(secret)
+# Keys the digest a deleted account's address becomes after 20 days. Never change it: the addresses already hashed would stop matching.
+ACCOUNT_EMAIL_HASH_KEY=$(secret)
 # The bundled object store (backups, customer files): its root key and one key per bucket.
 OBJECTSTORE_ROOT_SECRET=$(secret)
 OBJECTSTORE_BACKUPS_SECRET=$(secret)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,6 +45,8 @@ type Store struct {
 	probeDB *sql.DB
 	// budget admits the steps that grow an org's services (EXC-901); nil checks nothing.
 	budget *planbudget.Gate
+	// emailHasher digests a deleted account's address (EXC-1111d); nil while ACCOUNT_EMAIL_HASH_KEY is unset.
+	emailHasher *emailhash.Hasher
 	// allowanceFor looks up a plan's free allowance for credit metering (EXC-866); nil means none.
 	allowanceFor func(tier string) (creditmeter.Allowance, bool)
 	// postStep bounds the samples that wait for a step to commit; made on first use from the pool size.

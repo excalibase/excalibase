@@ -17,14 +17,24 @@ sh "$DIR/../init.sh" --env-file "$WORK/.env" --domain example.com --admin-email 
 [ "$(stat -c %a "$WORK/.env")" = 600 ] || fail ".env is readable by others"
 
 value() { sed -n "s/^$1=//p" "$WORK/.env"; }
-for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY; do
+for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY ACCOUNT_EMAIL_HASH_KEY; do
   echo "$(value $key)" | grep -Eq '^[0-9a-f]{64}$' || fail "$key is not 64 random hex characters"
 done
 for key in OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do
   echo "$(value $key)" | grep -Eq '^[0-9a-f]{64}$' || fail "$key is not 64 random hex characters"
 done
-[ "$(for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do value $key; done | sort -u | wc -l)" = 6 ] \
+[ "$(for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY ACCOUNT_EMAIL_HASH_KEY OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do value $key; done | sort -u | wc -l)" = 7 ] \
   || fail "two secrets are equal"
+# An install made before the key gets one added, once, and a rerun leaves it as it is.
+(umask 077; grep -v '^ACCOUNT_EMAIL_HASH_KEY=' "$WORK/.env" >"$WORK/old.env")
+sh "$DIR/../init.sh" --add-email-hash-key --env-file "$WORK/old.env" >/dev/null
+added=$(sed -n 's/^ACCOUNT_EMAIL_HASH_KEY=//p' "$WORK/old.env")
+echo "$added" | grep -Eq '^[0-9a-f]{64}$' || fail "the key was not added to an older .env"
+sh "$DIR/../init.sh" --add-email-hash-key --env-file "$WORK/old.env" >/dev/null
+[ "$(sed -n 's/^ACCOUNT_EMAIL_HASH_KEY=//p' "$WORK/old.env")" = "$added" ] || fail "a rerun changed the key"
+[ "$(grep -c '^ACCOUNT_EMAIL_HASH_KEY=' "$WORK/old.env")" = 1 ] || fail "the key line is there twice"
+[ "$(stat -c %a "$WORK/old.env")" = 600 ] || fail "the older .env is readable by others"
+if sh "$DIR/../init.sh" --add-email-hash-key --env-file "$WORK/missing.env" >/dev/null 2>&1; then fail "a missing .env was accepted"; fi
 [ "$(value FILES_PUBLIC_URL)" = https://files.example.com ] || fail "file links are not served at files.<domain>"
 [ "$(value API_PUBLIC_ORIGIN)" = https://api.example.com ] || fail "Studio's storage origin is not the platform's own address: $(value API_PUBLIC_ORIGIN)"
 # A public bucket's links go through the platform's public origin, which checks the bucket is public; the bundled
