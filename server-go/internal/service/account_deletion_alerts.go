@@ -125,7 +125,7 @@ func (a *AccountDeletionAlerts) build(kind, severity string, item accountdelete.
 		ID: fmt.Sprintf("account-deletion-%s-%d", item.UserID, now.UnixNano()), Severity: severity, Timestamp: &domain.FlexTime{Time: now},
 		Message: fmt.Sprintf("%s. The account %s asked %s ago (%s, due %s) is still not deleted, %s past due. Blocked by: %s. Personal-data deadline %s.",
 			headline(kind, item), item.UserID, shortDuration(item.Age), how, item.DueAt.UTC().Format(time.RFC3339), shortDuration(item.PastDue),
-			item.BlockerLabels(), item.DeadlineAt().UTC().Format("2006-01-02")),
+			item.BlockerLabels(), item.DeadlineAt().UTC().Format(time.DateOnly)),
 	}
 }
 
