@@ -12,7 +12,7 @@ import (
 // platform marked (EXC-1082); the marker is the shared one, never a copy.
 
 func marked(script string) bool {
-	return strings.Contains(script, "NOT coalesce(starts_with(") && strings.Contains(script, "'"+platformsql.Marker+"'")
+	return strings.Contains(script, "NOT coalesce(strpos(") && strings.Contains(script, "'"+platformsql.Marker+"'")
 }
 
 func TestSlowQueriesScriptLeavesOutPlatformStatements(t *testing.T) {

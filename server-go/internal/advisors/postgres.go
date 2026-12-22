@@ -22,8 +22,7 @@ const indexLeadsWith = `
 (string_to_array(i.indkey::text, ' ')::int2[])[1:cardinality(%[1]s)] @> %[1]s
 AND (string_to_array(i.indkey::text, ' ')::int2[])[1:cardinality(%[1]s)] <@ %[1]s`
 
-var pgForeignKeysQuery = `
-SELECT n.nspname, t.relname, c.conname, t.relkind = 'p', array_agg(a.attname ORDER BY k.position)
+var pgForeignKeysQuery = `SELECT /* excalibase:platform */ n.nspname, t.relname, c.conname, t.relkind = 'p', array_agg(a.attname ORDER BY k.position)
 FROM pg_constraint c
 JOIN pg_class t ON t.oid = c.conrelid
 JOIN pg_namespace n ON n.oid = t.relnamespace
@@ -45,8 +44,7 @@ const estimatedRows = `CASE WHEN t.reltuples >= 0 THEN t.reltuples::bigint ELSE 
 
 // pgUnusedIndexesQuery: never scanned while the table was read, not enforcing
 // uniqueness or a constraint, and not the index a foreign key relies on.
-var pgUnusedIndexesQuery = `
-SELECT n.nspname, t.relname, ic.relname
+var pgUnusedIndexesQuery = `SELECT /* excalibase:platform */ n.nspname, t.relname, ic.relname
 FROM pg_index i
 JOIN pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_class t ON t.oid = i.indrelid
@@ -62,8 +60,7 @@ AND ` + projectRelationOf("t.oid") + `
 ORDER BY 1, 2, 3`
 
 // pgIndexesQuery reads every index with the definition two duplicates share.
-var pgIndexesQuery = `
-SELECT n.nspname, t.relname, ic.relname,
+var pgIndexesQuery = `SELECT /* excalibase:platform */ n.nspname, t.relname, ic.relname,
        concat_ws('|', ic.relam::text, i.indkey::text, i.indclass::text, i.indcollation::text, i.indoption::text,
                  COALESCE(pg_get_expr(i.indexprs, i.indrelid), ''), COALESCE(pg_get_expr(i.indpred, i.indrelid), '')),
        i.indisprimary, i.indisunique,
@@ -76,16 +73,14 @@ JOIN pg_namespace n ON n.oid = t.relnamespace
 WHERE t.relkind IN ('r', 'p', 'm') AND NOT t.relispartition AND ` + projectRelationOf("t.oid") + `
 ORDER BY 1, 2, 3`
 
-var pgNoPrimaryKeyQuery = `
-SELECT n.nspname, t.relname
+var pgNoPrimaryKeyQuery = `SELECT /* excalibase:platform */ n.nspname, t.relname
 FROM pg_class t
 JOIN pg_namespace n ON n.oid = t.relnamespace
 WHERE t.relkind IN ('r', 'p') AND NOT t.relispartition AND ` + projectRelationOf("t.oid") + `
 AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = t.oid AND i.indisprimary)
 ORDER BY 1, 2`
 
-var pgLargeTablesQuery = `
-SELECT n.nspname, t.relname, ` + estimatedRows + `, st.seq_scan, COALESCE(st.idx_scan, 0)
+var pgLargeTablesQuery = `SELECT /* excalibase:platform */ n.nspname, t.relname, ` + estimatedRows + `, st.seq_scan, COALESCE(st.idx_scan, 0)
 FROM pg_stat_user_tables st
 JOIN pg_class t ON t.oid = st.relid
 JOIN pg_namespace n ON n.oid = t.relnamespace

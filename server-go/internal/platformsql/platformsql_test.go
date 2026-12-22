@@ -1,15 +1,20 @@
 package platformsql
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestIsMarkedOnlyAtTheStartOfTheStatement(t *testing.T) {
+func TestIsMarkedOnlyNearTheStartOfTheStatement(t *testing.T) {
 	cases := map[string]bool{
-		Marker + " SELECT 1":           true,
-		"\n\t" + Marker + "\nSELECT 1": true,
-		"SELECT 1 " + Marker:           false,
-		"SELECT 1":                     false,
-		"/* other */ SELECT 1":         false,
-		"":                             false,
+		"SELECT " + Marker + " 1":       true,
+		"\n\tSELECT\n" + Marker + "\n1": true,
+		Marker + " SELECT 1":            true,
+		"SELECT 1 " + Marker:            true,
+		"SELECT 1":                      false,
+		"/* other */ SELECT 1":          false,
+		"":                              false,
+		"SELECT " + strings.Repeat("x", 80) + Marker: false,
 	}
 	for statement, want := range cases {
 		if got := IsMarked(statement); got != want {

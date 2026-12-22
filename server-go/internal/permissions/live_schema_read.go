@@ -8,8 +8,7 @@ import (
 
 // The relation kinds the engine serves: tables, views, materialized views,
 // partitioned and foreign tables.
-const postgresShapesQuery = `
-SELECT c.relname, c.relkind IN ('v', 'm'), a.attname
+const postgresShapesQuery = `SELECT /* excalibase:platform */ c.relname, c.relkind IN ('v', 'm'), a.attname
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
@@ -18,8 +17,7 @@ ORDER BY c.relname, a.attnum`
 
 // postgresKeysQuery orders rows as schema.Introspector.GetRelationships does,
 // which relationship naming relies on.
-const postgresKeysQuery = `
-SELECT c.conname, sn.nspname, src.relname, sa.attname, tn.nspname, tgt.relname
+const postgresKeysQuery = `SELECT /* excalibase:platform */ c.conname, sn.nspname, src.relname, sa.attname, tn.nspname, tgt.relname
 FROM pg_constraint c
 JOIN pg_class src ON src.oid = c.conrelid
 JOIN pg_namespace sn ON sn.oid = src.relnamespace

@@ -58,7 +58,7 @@ func (i *Introspector) CreateRole(ctx context.Context, db *sql.DB, req CreateRol
 		}
 		verifier = &hashed
 	}
-	if _, err := db.ExecContext(ctx, "/* excalibase:platform */ SELECT excalibase.create_role($1, $2, $3)", req.Name, verifier, req.Login); err != nil {
+	if _, err := db.ExecContext(ctx, "SELECT /* excalibase:platform */ excalibase.create_role($1, $2, $3)", req.Name, verifier, req.Login); err != nil {
 		return fmt.Errorf("create role: %w", err)
 	}
 	return nil
@@ -70,14 +70,13 @@ func (i *Introspector) DropRole(ctx context.Context, db *sql.DB, name string) er
 	if pgroles.IsReserved(name) {
 		return fmt.Errorf("cannot drop role %q: %w", name, ErrProtectedRole)
 	}
-	if _, err := db.ExecContext(ctx, "/* excalibase:platform */ SELECT excalibase.drop_role($1)", name); err != nil {
+	if _, err := db.ExecContext(ctx, "SELECT /* excalibase:platform */ excalibase.drop_role($1)", name); err != nil {
 		return fmt.Errorf("drop role: %w", err)
 	}
 	return nil
 }
 
-const rolesQuery = `/* excalibase:platform */
-SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolconnlimit
+const rolesQuery = `SELECT /* excalibase:platform */ rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolconnlimit
 FROM pg_roles
 WHERE rolname NOT LIKE 'pg_%'
 ORDER BY rolname`
