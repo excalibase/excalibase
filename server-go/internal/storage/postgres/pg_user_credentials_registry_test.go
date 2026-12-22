@@ -19,6 +19,7 @@ var notUserCredentials = map[string]string{
 	"abuse_suspensions":         "abuse record about the account",
 	"abuse_triage":              "abuse record about the account",
 	"account_deletions":         "the account's own deletion, and one cannot be started while a change of address can still be undone (refuseOpenEmailUndo at the request and at the confirmation), so none is the mover's; a cancel link only restores the account",
+	"account_email_retention":   "holds an id and the time its address was made unreadable (EXC-1111d); no address, opens nothing",
 	"app_deploys":               "names who started a deploy; opens nothing",
 	"app_net_hourly":            "traffic metering",
 	"app_net_samples":           "traffic metering",
