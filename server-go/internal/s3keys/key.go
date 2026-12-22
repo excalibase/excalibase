@@ -38,6 +38,12 @@ var (
 	ErrLimitReached  = fmt.Errorf("the project already holds %d S3 access keys; revoke one first", MaxKeysPerProject)
 	ErrUnknownKey    = errors.New("unknown, expired or revoked S3 access key")
 	ErrSecretMissing = errors.New("the S3 access key's secret is missing")
+	// ErrProjectNotServing is a project that is deleted or being deleted, or
+	// whose owner is suspended and the call would change something. The key
+	// is refused, never revoked: a cancelled deletion gives it back.
+	ErrProjectNotServing = errors.New("the project is not available")
+	// ErrOwnerSuspended is Serving's answer for a suspended owner; reads stay open.
+	ErrOwnerSuspended = errors.New("the project's owner is suspended")
 )
 
 // InputError is a request the caller can fix.

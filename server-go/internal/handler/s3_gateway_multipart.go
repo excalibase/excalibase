@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/s3gateway/sigv4"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
@@ -50,7 +49,7 @@ func (h *S3GatewayHandler) multipartCall(w http.ResponseWriter, r *http.Request,
 	ref, err := wire.OpenGrantRef(grantKey, request.UploadID, upload, h.now())
 	staging, backend, cut := strings.Cut(ref, refSeparator)
 	if err != nil || !cut {
-		writeGatewayError(w, sigv4.ErrDenied)
+		writeGatewayError(w, storagesvc.ErrNoSuchUpload)
 		return nil, storagesvc.MultipartRef{}, false
 	}
 	return key, storagesvc.MultipartRef{StagingID: staging, BackendID: backend}, true
