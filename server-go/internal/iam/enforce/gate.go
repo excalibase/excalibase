@@ -127,7 +127,8 @@ func (g *Gate) judge(r *http.Request, reads *requestReads) (outcome Outcome) {
 	}
 	match, found := routepolicy.LookupMatch(r.Method, r.URL.Path)
 	if !found {
-		return refusal(r, "", http.StatusForbidden, reasonNoRow)
+		// No row is no route: the same 404 a missing resource gets, never a "forbidden" that reads as a missing right.
+		return refusal(r, "", http.StatusNotFound, reasonNoRow)
 	}
 	if decision.CheckPath(r.URL.Path, r.URL.RawPath, &match.Row) != decision.PathClean {
 		return refusal(r, match.Row.Pattern, http.StatusForbidden, reasonUnsafePath)
