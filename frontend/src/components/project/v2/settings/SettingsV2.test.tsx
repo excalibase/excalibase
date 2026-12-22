@@ -120,6 +120,7 @@ describe('Danger zone', () => {
   test('deleting asks for the name, says the 7-day grace and then deletes', async () => {
     await open();
     expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('7 days');
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('Kept backups are purged 13 days after that.');
     await userEvent.click(screen.getByTestId('delete-project-btn'));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toBeInTheDocument();

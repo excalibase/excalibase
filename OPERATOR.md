@@ -380,7 +380,8 @@ Deleting a project **keeps its backups** unless the request carries
 deletion starts, so a retry cannot drop a purge that was already confirmed;
 asking to keep backups after confirming a purge answers `409`.
 
-Kept backups are purged **14 days after the hard delete** by the deletion
+Kept backups are purged **13 days after the hard delete** (7 days of wait plus 13 days is day 20, the longest a deleted
+customer's data may stay) by the deletion
 sweep, from a `retained_backups` record written during the teardown (project,
 deployment mode, purge date). A failed purge keeps its record and is retried
 on the next sweep. `confirmDeleteBackups: true` remains the immediate-erasure
@@ -2578,5 +2579,5 @@ Always on: a project can hold several databases.
 - **On a single host the databases of one project share one network.** A second database can open a connection to the first and to the project's apps; each still needs its own login. Nothing of another project reaches them. Studio and `add_project_database` say this where the database is added. Use Kubernetes when databases of one project must not reach each other at the network level.
 - There is no cap on the number of databases; each must fit the plan's CPU and RAM budget.
 - Each database has a name of its own, required from the second on and unique in the project (a database being deleted keeps its name until it is gone). The first takes the project's name.
-- Deleting one database of several removes that database: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address go; its backups are kept for 14 days; the project, its other databases, its apps and its members stay. A database that still has apps or sites filed under it is refused (409) while others stay: remove them first. Deleting the last database deletes the project, with its apps, files and members.
+- Deleting one database of several removes that database: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address go; its backups are kept for 13 days; the project, its other databases, its apps and its members stay. A database that still has apps or sites filed under it is refused (409) while others stay: remove them first. Deleting the last database deletes the project, with its apps, files and members.
 - The delete call may carry `lastDatabase` (true or false) in its body: what the caller told the user. A delete that finds otherwise is refused with 409, so a stale page never deletes a project it described as staying. Studio sends it; a caller that leaves it out gets the delete as before.

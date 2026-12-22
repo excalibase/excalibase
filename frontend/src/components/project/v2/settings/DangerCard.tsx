@@ -26,12 +26,12 @@ interface Props {
 
 function graceNote(several: ReturnType<typeof useKnownSiblings>, project: DatabaseInstance): string {
   if (several) {
-    return `Deleting stops the database ${several.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${several.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 14 days after that.`;
+    return `Deleting stops the database ${several.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${several.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.`;
   }
   if (project.noDatabase === true) {
     return 'Deleting takes its containers offline now and permanently removes the project, with its files, 7 days later. Until then an org owner can cancel.';
   }
-  return 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 14 days after that.';
+  return 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 13 days after that.';
 }
 
 // Deletion protection, deletion and its 7-day grace.
