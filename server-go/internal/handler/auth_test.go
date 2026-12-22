@@ -33,6 +33,7 @@ type mockUserStore struct {
 	mu           sync.Mutex
 	users        map[string]*domain.User
 	failSave     bool
+	saveErr      error // what a failing save answers; "db error" when unset
 	failList     bool
 	failExists   bool
 	failDelete   bool
@@ -49,6 +50,9 @@ func (s *mockUserStore) CreateUser(_ context.Context, u *domain.User) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failSave {
+		if s.saveErr != nil {
+			return s.saveErr
+		}
 		return errors.New("db error")
 	}
 	s.users[u.ID] = u
@@ -487,15 +491,15 @@ func TestAuthCreateUser_UsesTheRegistrationRules(t *testing.T) {
 	}
 }
 
-func TestAuthCreateUser_StoreFails_Returns400(t *testing.T) {
+func TestAuthCreateUser_StoreFails_Returns500(t *testing.T) {
 	us := newMockUserStore()
 	us.failSave = true
 	r := setupAuthRouter(t, us, newMockTokenStore())
 
 	w := doRequest(r, "POST", routeAuthUsers,
 		fmt.Sprintf(`{"username":"fail","email":"fail@example.com","password":%q,"role":"platform_viewer"}`, testutil.FixturePassword("fail-user")))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d", w.Code)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", w.Code)
 	}
 }
 

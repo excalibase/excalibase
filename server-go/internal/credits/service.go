@@ -93,7 +93,7 @@ func (s *Service) Overview(ctx context.Context, orgID, userID string) (Overview,
 	if err != nil {
 		return Overview{}, err
 	}
-	return Overview{Account: account, Entries: entries, Burn: burn, Metering: s.rules.Metered, NextExpiry: nextExpiry(account.Lots), Trial: trial, BilledIn: "UTC", TermsVersion: s.rules.TermsVersion, Zero: zero}, nil
+	return Overview{Account: account, Entries: forCustomer(entries), Burn: burn, Metering: s.rules.Metered, NextExpiry: nextExpiry(account.Lots), Trial: trial, BilledIn: "UTC", TermsVersion: s.rules.TermsVersion, Zero: zero}, nil
 }
 
 func nextExpiry(lots []Lot) *time.Time {
@@ -139,11 +139,14 @@ func (s *Service) Entries(ctx context.Context, orgID string, beforeID int64, lim
 	if limit <= 0 || limit > maxEntriesPage {
 		limit = recentEntryCount
 	}
-	return s.ledger.CreditEntries(ctx, orgID, beforeID, limit)
+	entries, err := s.ledger.CreditEntries(ctx, orgID, beforeID, limit)
+	return forCustomer(entries), err
 }
 
 func (s *Service) Statement(ctx context.Context, orgID string, month time.Time) (Statement, error) {
-	return s.ledger.CreditStatement(ctx, orgID, month)
+	statement, err := s.ledger.CreditStatement(ctx, orgID, month)
+	statement.Entries = forCustomer(statement.Entries)
+	return statement, err
 }
 
 // AcceptTerms records that the person accepted the current credit terms, then

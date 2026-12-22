@@ -238,7 +238,7 @@ helm upgrade --install platform-aio charts/platform-aio -n excalibase-platform \
   --set provisioning.backupCredentials.provider=sts \
   --set objectStore.bundled.publicUrl=https://files.example.com \
   --set platformDb.backup.enabled=true \
-  --set-string 'platformDb.backup.schedule=0 0 2 * * *' --set platformDb.backup.retention=30d \
+  --set-string 'platformDb.backup.schedule=0 0 2 * * *' --set platformDb.backup.retention=10d \
   ...
 # install-platform.sh: nothing to set on a fresh install; optionally
 # OBJECT_STORE_PUBLIC_URL=https://files.example.com OBJECT_STORE_SIZE=200Gi

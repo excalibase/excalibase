@@ -148,8 +148,8 @@ type CredentialsResponse struct {
 	Port         int    `json:"port"`
 	DatabaseName string `json:"databaseName"`
 	Username     string `json:"username"`
-	// Password is set only in the answer to a create or a reset, once; the
-	// credentials route never carries it (EXC-759).
+	// Password (and ReaderPassword below) is set only in the answer to a create or a reset, once; the
+	// credentials route never carries it (EXC-759, EXC-1090).
 	Password      string `json:"password,omitempty"`
 	SSLMode       string `json:"sslMode"`
 	ConnectionURL string `json:"connectionUrl"`

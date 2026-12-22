@@ -54,7 +54,6 @@ func TestNormalizePermission_AcceptsEachOperationShape(t *testing.T) {
 		{"insert", `{"check":{},"columns":"*","set":{"owner_id":"X-Excalibase-User-Id","status":"new","n":1,"flag":true,"meta":{"a":1}}}`},
 		{"insert", `{"check":{},"columns":[]}`},
 		{"update", `{"filter":{},"check":{"status":{"_neq":"shipped"}},"columns":["status"],"set":{}}`},
-		{"update", `{"filter":{},"columns":"*"}`},
 		{"delete", `{"filter":{"owner_id":{"_eq":"x-excalibase-user-id"}}}`},
 	}
 	for _, c := range cases {
@@ -88,6 +87,7 @@ func TestNormalizePermission_RefusesWrongShapes(t *testing.T) {
 		{"select needs columns", "select", `{"filter":{}}`},
 		{"insert needs check", "insert", `{"columns":"*"}`},
 		{"update needs filter", "update", `{"columns":"*"}`},
+		{"update needs check", "update", `{"filter":{},"columns":"*"}`},
 		{"delete needs filter", "delete", `{}`},
 		{"check on select", "select", `{"filter":{},"columns":"*","check":{}}`},
 		{"set on select", "select", `{"filter":{},"columns":"*","set":{}}`},
@@ -208,11 +208,11 @@ func TestValidateBoolExp_NodeLimit(t *testing.T) {
 		}
 		return `{"_and":[` + strings.Join(parts, ",") + `]}`
 	}
-	// one node for the root, one per element, one per comparison
-	if err := ValidateBoolExp(json.RawMessage(terms(99))); err != nil {
-		t.Fatalf("199 nodes must be accepted: %v", err)
+	// the engine's count: one node for the _and, one per comparison
+	if err := ValidateBoolExp(json.RawMessage(terms(199))); err != nil {
+		t.Fatalf("200 nodes must be accepted: %v", err)
 	}
-	if err := ValidateBoolExp(json.RawMessage(terms(100))); err == nil {
+	if err := ValidateBoolExp(json.RawMessage(terms(200))); err == nil {
 		t.Fatal("201 nodes must be refused")
 	}
 }

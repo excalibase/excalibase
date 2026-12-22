@@ -32,7 +32,7 @@ func writeAppDeployRefusal(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, apphost.ErrInvalidImage), errors.Is(err, appregistry.ErrInternalImage), errors.Is(err, abuse.ErrEnvLoadsCode):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, imagedigest.ErrNotPublic):
-		httpError(w, err.Error()+"; push the image to a public registry, or set it as the app's image and deploy with no image, which runs it as the node pulls it, without a pinned digest (that unpinned deploy is refused too: name the image by digest and list its registry in APP_LOCAL_REGISTRIES)", http.StatusUnprocessableEntity)
+		httpError(w, err.Error()+"; push the image to a public registry, or set it as the app's image and deploy with no image, which runs it as the node pulls it, without a pinned digest (an unpinned deploy is refused too)", http.StatusUnprocessableEntity)
 	case errors.Is(err, imagedigest.ErrNotFound), errors.Is(err, imagedigest.ErrDenied),
 		errors.Is(err, apphost.ErrLocalRegistryNeedsDigest), errors.Is(err, service.ErrRollbackImageRemoved):
 		httpError(w, err.Error(), http.StatusUnprocessableEntity)

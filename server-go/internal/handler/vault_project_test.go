@@ -19,8 +19,13 @@ func projectNames(h *VaultHandler, projectID string) (int, string) {
 }
 
 func TestListProjectSecretNames_AnswersNamesOnly(t *testing.T) {
-	code, body := projectNames(vaultScopeHandler(t), vaultProjectA)
-	if code != http.StatusOK || !strings.Contains(body, vaultSecretPath) {
+	h := vaultScopeHandler(t)
+	own := "projects/" + vaultProjectA + "/apps/app1/env/API_KEY"
+	if err := h.v.Put(own, map[string]string{"password": "s3cr3t"}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := projectNames(h, vaultProjectA)
+	if code != http.StatusOK || !strings.Contains(body, own) {
 		t.Fatalf("got %d (%s)", code, body)
 	}
 	if strings.Contains(body, "password") {

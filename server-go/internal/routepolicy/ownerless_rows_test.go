@@ -69,6 +69,8 @@ var ownerlessSessionRoutes = map[string]string{
 	"GET /api/auth/sessions/":                "lists the caller's own browser sessions; the store scopes it to the caller (EXC-990)",
 	"DELETE /api/auth/sessions/{sessionId}":  "ends one of the caller's own sessions; the statement is scoped to the caller (EXC-990)",
 	"POST /api/auth/sessions/revoke-others":  "ends the caller's own other sessions; the statement is scoped to the caller (EXC-990)",
+	"GET /api/trust/":                        "the caller's own trust state (EXC-899)",
+	"POST /api/trust/github/start":           "starts the caller's own GitHub verification (EXC-899)",
 	"GET /internal/ssh/keys":                 "refused to anyone but the SSH bastion's token (sshbastion:keys:read) by RequireCapability",
 	"GET /internal/ssh/denylist":             "refused to anyone but the SSH bastion's token (sshbastion:denylist:read) by RequireCapability",
 

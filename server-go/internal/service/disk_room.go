@@ -17,7 +17,7 @@ import (
 
 // ErrDiskRoomShort refuses a disk change when a server that must hold the volume
 // has no room for it: the volumes are cut on the server their copy runs on (EXC-1056).
-var ErrDiskRoomShort = errors.New("a server that holds the database has no disk room for this change")
+var ErrDiskRoomShort = errors.New(domain.MsgNoRoom)
 
 // diskAsk is the disk one copy needs on a server: Want in all, of which a server
 // already holding a copy has Have.
@@ -61,7 +61,7 @@ func (s *ProvisioningService) volumeRoom(ctx context.Context, class string) (map
 	}
 	room, err := s.k8sClient.NodeVolumeRoom(ctx, class)
 	if err != nil {
-		return nil, fmt.Errorf(wrapWithCause, ErrNodePlacementUnknown, err)
+		return nil, withDetail(ErrNodePlacementUnknown, "%v", err)
 	}
 	return room, nil
 }
@@ -112,7 +112,7 @@ func (s *ProvisioningService) RequireDiskSpread(ctx context.Context, class strin
 	}
 	capacity, err := s.k8sClient.GetClusterCapacity(ctx)
 	if err != nil {
-		return fmt.Errorf(wrapWithCause, ErrNodePlacementUnknown, err)
+		return withDetail(ErrNodePlacementUnknown, "%v", err)
 	}
 	ask := diskAsk{Class: class, Want: size.Value()}
 	roomy := 0
@@ -150,7 +150,7 @@ func (s *ProvisioningService) requireDiskGrowth(ctx context.Context, namespace, 
 		}
 	}
 	if len(short) > 0 {
-		return fmt.Errorf("%w: growing to %s (%s)", ErrDiskRoomShort, requested.String(), strings.Join(short, "; "))
+		return withDetail(ErrDiskRoomShort, "growing to %s (%s)", requested.String(), strings.Join(short, "; "))
 	}
 	return nil
 }

@@ -116,6 +116,8 @@ export interface DeleteTarget {
   readonly lastDatabase?: boolean;
   // What the window told the user about the backups: true deletes them with the project, false keeps them 14 days.
   readonly confirmDeleteBackups?: boolean;
+  // true skips the 7-day wait and deletes the backups too; the server wants the project's id typed with it.
+  readonly deleteNow?: boolean;
 }
 
 // A project holding data is stopped (backup first) before its grace period;
@@ -126,10 +128,15 @@ export const useDeprovisionDatabase = (followMs = PROJECT_FOLLOW_MS) => {
 
   return useMutation({
     mutationFn: async (target: string | DeleteTarget) => {
-      const { projectId, lastDatabase, confirmDeleteBackups } = typeof target === 'string' ? { projectId: target, lastDatabase: undefined, confirmDeleteBackups: undefined } : target;
+      const { projectId, lastDatabase, confirmDeleteBackups, deleteNow } = typeof target === 'string' ? { projectId: target, lastDatabase: undefined, confirmDeleteBackups: undefined, deleteNow: undefined } : target;
       // What the page told the user about the project's other databases; the server refuses a delete that finds otherwise.
       // What it told the user about the backups goes the same way; absent leaves the server's recorded choice as it is.
-      const data = { ...(lastDatabase === undefined ? {} : { lastDatabase }), ...(confirmDeleteBackups === undefined ? {} : { confirmDeleteBackups }) };
+      // Delete now carries the project id the person typed to confirm it, and always deletes the backups.
+      const data = {
+        ...(lastDatabase === undefined ? {} : { lastDatabase }),
+        ...(confirmDeleteBackups === undefined && !deleteNow ? {} : { confirmDeleteBackups: confirmDeleteBackups || deleteNow === true }),
+        ...(deleteNow ? { deleteNow: true, confirm: projectId } : {}),
+      };
       const config = Object.keys(data).length === 0 ? RESPOND_ASYNC : { ...RESPOND_ASYNC, data };
       const response = await api.delete<{ status?: string }>(`/provision/${projectId}`, config);
       return settleProject(projectId, 'deletion', response, followMs);

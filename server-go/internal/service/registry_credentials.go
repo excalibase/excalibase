@@ -33,6 +33,15 @@ type RegistryCredentialService struct {
 	instances storage.InstanceStore
 	runtime   AppRuntime
 	internal  *appregistry.Internal
+	// localRegistries are the operator's own registries (APP_LOCAL_REGISTRIES);
+	// a private address is refused unless listed here.
+	localRegistries []string
+}
+
+// SetLocalRegistries names the registries a self-hosted operator runs beside
+// the platform, which may be private addresses.
+func (s *RegistryCredentialService) SetLocalRegistries(hosts []string) {
+	s.localRegistries = slices.Clone(hosts)
 }
 
 // SetInternalRegistry refuses a saved credential for the platform's own registry (EXC-540).
@@ -53,6 +62,9 @@ func (s *RegistryCredentialService) Set(projectID, registry string, cred apphost
 	}
 	if s.internal.NamesHost(normalized) {
 		return "", fmt.Errorf("%w: %w", ErrInvalidRegistryCredential, appregistry.ErrInternalImage)
+	}
+	if err := apphost.CheckPublicRegistryHost(normalized, s.localRegistries); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidRegistryCredential, err)
 	}
 	if err := cred.Validate(); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidRegistryCredential, err)

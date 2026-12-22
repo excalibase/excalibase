@@ -355,10 +355,16 @@ func canReadVaultDetails(r *http.Request) bool {
 
 func (h *VaultHandler) Status(w http.ResponseWriter, r *http.Request) {
 	s := h.v.Status()
-	// Anyone but a platform admin is told the seal state and the unseal KIND (manual, awskms, ...), nothing more:
-	// while the vault is sealed nobody can sign in, so Studio learns from this which unseal screen to show.
-	status := map[string]interface{}{keyInitialized: s.Initialized, keySealed: s.Sealed, keyUnsealProvider: h.unsealProvider}
-	if !canReadVaultDetails(r) {
+	// Anyone but a platform admin is told the seal state, nothing more; while the vault is sealed nobody can sign in,
+	// so then Studio also learns the unseal KIND (manual, awskms, ...) to know which unseal screen to show.
+	status := map[string]interface{}{keyInitialized: s.Initialized, keySealed: s.Sealed}
+	details := canReadVaultDetails(r)
+	// How the vault is unsealed is the operator's: only a screen that cannot work without it learns it, the
+	// setup of a vault not yet initialized and the unseal page of a sealed one (EXC-1070).
+	if details || !s.Initialized || s.Sealed {
+		status[keyUnsealProvider] = h.unsealProvider
+	}
+	if !details {
 		writeJSON(w, status)
 		return
 	}

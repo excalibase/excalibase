@@ -97,6 +97,12 @@ func canonicalCorsOrigin(entry string) (string, error) {
 	if strings.Contains(parsed.Hostname(), CorsWildcard) || parsed.Hostname() == "" {
 		return "", corsOriginError(entry)
 	}
+	if err := checkCorsScheme(entry, parsed.Scheme); err != nil {
+		return "", err
+	}
+	if err := checkCorsHost(entry, parsed.Hostname()); err != nil {
+		return "", err
+	}
 	port, err := canonicalCorsPort(parsed.Scheme, parsed.Port())
 	if err != nil {
 		return "", corsOriginError(entry)

@@ -2,12 +2,11 @@ package service
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
 
-var errNoSiteLimits = fmt.Errorf("%w: no source for the plan's site limits", ErrOrgTierUnresolved)
+var errNoSiteLimits = detailed(ErrOrgTierUnresolved, "no source for the plan's site limits")
 
 type siteLimits struct {
 	plans PlanTiers
@@ -25,11 +24,11 @@ func (l siteLimits) DeployLimits(ctx context.Context, projectID string) (sites.L
 	}
 	tier, err := l.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return sites.Limits{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return sites.Limits{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	tc, err := l.tiers.TierConfig(ctx, tier)
 	if err != nil {
-		return sites.Limits{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return sites.Limits{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	plan := tc.Sites
 	return sites.Limits{

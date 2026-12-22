@@ -124,3 +124,34 @@ func TestIsCorsWildcard(t *testing.T) {
 		t.Fatal("concrete or empty lists are not wildcard")
 	}
 }
+
+func TestParseCorsOrigins_HostAndSchemeReasons(t *testing.T) {
+	longHost := strings.Repeat("a", 250) + ".com"
+	longLabel := strings.Repeat("a", 64) + ".example.com"
+	cases := []struct {
+		name, entry, reason string
+	}{
+		{"ftp scheme", "ftp://x.com", "http:// or https://"},
+		{"ws scheme", "ws://x.com", "http:// or https://"},
+		{"unicode host", "https://ünï.example.com", "xn--"},
+		{"host too long", "https://" + longHost, "253"},
+		{"label too long", "https://" + longLabel, "63"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseCorsOrigins([]string{tc.entry}, false)
+			if !errors.Is(err, ErrInvalidCorsOrigin) || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("%q: want a reason naming %q, got %v", tc.entry, tc.reason, err)
+			}
+		})
+	}
+	for _, entry := range []string{
+		"https://xn--n-0ia8a.example.com",
+		"http://[::1]:3000",
+		"https://" + strings.Repeat("b", 63) + ".example.com",
+	} {
+		if _, err := ParseCorsOrigins([]string{entry}, false); err != nil {
+			t.Errorf("%q must be accepted: %v", entry, err)
+		}
+	}
+}

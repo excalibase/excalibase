@@ -10,6 +10,7 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false }) }));
 
 const GENERATED = 'Gen3rated-Pass-9x2Kq';
+const READER = 'Re4der-Pass-7w3Zp';
 const CHOSEN = 'my chosen passphrase here';
 
 function mockApi(staleReplicas?: StaleReplica[], replicasUnchecked?: boolean, extra: Record<string, unknown> = {}) {
@@ -46,6 +47,30 @@ describe('ResetPasswordButton', () => {
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
     await user.click(screen.getByRole('button', { name: 'Close anyway' }));
     expect(document.body.innerHTML).not.toContain(GENERATED);
+  });
+
+  test('a project with a read-only login is shown its new password too, once, and it is gone after saving', async () => {
+    const user = userEvent.setup();
+    mockApi(undefined, undefined, { readerUsername: 'excalibase_reader', readerPassword: READER });
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    expect(await screen.findByTestId('otp-password')).toHaveTextContent(GENERATED);
+    expect(screen.getByTestId('reset-reader-username')).toHaveTextContent('excalibase_reader');
+    expect(screen.getByTestId('reset-reader-password')).toHaveTextContent(READER);
+    expect(screen.getByTestId('reset-reader-block')).toHaveTextContent(/will not be shown again/i);
+    await user.click(screen.getByRole('button', { name: /i've saved it/i }));
+    await user.click(screen.getByRole('button', { name: 'Close anyway' }));
+    expect(document.body.innerHTML).not.toContain(READER);
+  });
+
+  test('a project with no read-only login shows no reader block', async () => {
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    expect(await screen.findByTestId('otp-password')).toHaveTextContent(GENERATED);
+    expect(screen.queryByTestId('reset-reader-block')).toBeNull();
   });
 
   test('a chosen password is sent and shown back', async () => {

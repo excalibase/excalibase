@@ -51,7 +51,7 @@ func TestLogSearchOnASingleHostReadsTheDatabaseContainer(t *testing.T) {
 			if page.Lines != "ERROR:  relation \"x\" does not exist\n" {
 				t.Errorf("lines = %q", page.Lines)
 			}
-			if logs.container != "c0ffee" || logs.tail != 50 || time.Since(logs.since) < 59*time.Minute || time.Since(logs.since) > 61*time.Minute {
+			if logs.container != "c0ffee" || logs.tail != 5000 || time.Since(logs.since) < 59*time.Minute || time.Since(logs.since) > 61*time.Minute {
 				t.Errorf("read %s tail %d since %v", logs.container, logs.tail, logs.since)
 			}
 		})

@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/pgscram"
 )
 
-// GetRoles returns all non-system roles from pg_roles.
+// GetRoles returns the project's own roles from pg_roles: not the predefined ones, and not the platform's.
 func (i *Introspector) GetRoles(ctx context.Context, db *sql.DB) ([]RoleInfo, error) {
 	rows, err := db.QueryContext(ctx, rolesQuery)
 	if err != nil {
@@ -23,6 +24,11 @@ func (i *Introspector) GetRoles(ctx context.Context, db *sql.DB) ([]RoleInfo, er
 		var r RoleInfo
 		if err := rows.Scan(&r.Name, &r.Login, &r.Superuser, &r.CreateDB, &r.CreateRole, &r.ConnLimit); err != nil {
 			return nil, fmt.Errorf("scan role: %w", err)
+		}
+		// A role the platform holds is not the customer's to list, and so not theirs to drop; the logins the customer
+		// holds (pgroles.CustomerHeldRoles) stay listed (EXC-1070, EXC-1079).
+		if pgroles.IsReserved(r.Name) && !slices.Contains(pgroles.CustomerHeldRoles(), r.Name) {
+			continue
 		}
 		roles = append(roles, r)
 	}

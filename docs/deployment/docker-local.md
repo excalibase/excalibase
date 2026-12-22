@@ -80,7 +80,7 @@ cannot reach the host through the engine.
 ```bash
 git clone https://github.com/excalibase/excalibase.git
 cd excalibase/deploy/single-host
-./init.sh --domain example.com --admin-email you@example.com
+./init.sh --domain example.com --admin-email <your-email>
 ```
 
 `init.sh` writes `.env` (mode 600): random 64-hex secrets
@@ -95,6 +95,12 @@ public hostname on this host as `10.203.250.1`, and one sharing its network by t
 subnet, so a range covering either, such as `10.0.0.0/8`, lets apps reach Studio's sign-in), and the engine
 socket and its group. It refuses to overwrite an existing `.env`: the database
 was created with those secrets.
+
+On a public domain `<your-email>` must be a mailbox of yours: certificates are
+registered to it, and `init.sh` refuses example and reserved addresses
+(`you@example.com`, `*.test`) because certificate authorities do. If Studio has
+no certificate after `up -d`, the edge's log says why:
+`docker logs excalibase-edge` (`podman logs excalibase-edge`).
 
 `--manual-unseal` makes the vault start sealed after every restart and keeps
 its key off the host; see [Manual vault unseal](#manual-vault-unseal).
@@ -130,7 +136,7 @@ SSH tunnel).
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `80` / `443` | Host ports of the edge |
 | `REGISTRATION_MODE` | `invite` | `open` lets anyone who reaches Studio sign up |
 | `ADMIN_PASSWORD` | generated | First admin's password (12+ characters). Set it again when the bootstrap log warns that the service tokens need re-minting after an upgrade |
-| `TAG` | the release this bundle came with (`1.8.3`) | Image tag of the platform services; set it to move to another release |
+| `TAG` | the release this bundle came with (`1.10.0`) | Image tag of the platform services; set it to move to another release |
 | `AIO_EDGE_SUBNET` / `AIO_DATAPLANE_SUBNET` | `10.203.250.0/28` / `10.203.250.16/28` | Change if they clash with your network |
 
 ## Object storage
@@ -212,7 +218,7 @@ sudo apt-get update && sudo apt-get install -y runsc
 sudo runsc install -- --network=host && sudo systemctl restart docker
 docker info | grep runsc              # must list it
 
-./init.sh --domain example.com --admin-email you@example.com --apps
+./init.sh --domain example.com --admin-email <your-email> --apps
 # point *.apps.example.com at this host (a wildcard DNS record), then
 docker compose up -d
 ```
@@ -604,7 +610,7 @@ is made for the platform's user: see
 ```bash
 # As root, once: a 20 GB disk of its own, so built images cannot fill this host's disk.
 sudo ./app-registry-disk.sh --size 20G
-./init.sh --domain example.com --admin-email you@example.com --app-registry
+./init.sh --domain example.com --admin-email <your-email> --app-registry
 docker compose up -d
 # Pushes a small image with the install's own key, reads it back and removes it.
 docker exec excalibase-provisioning /bin/excalibase-provisioning app-registry check
@@ -662,7 +668,7 @@ image, and the gateway that speaks the MongoDB wire protocol runs as a second
 container in the database's network namespace, as the sidecar does in a pod.
 
 ```bash
-./init.sh --domain example.com --admin-email you@example.com --documentdb
+./init.sh --domain example.com --admin-email <your-email> --documentdb
 docker compose up -d
 ```
 
@@ -727,7 +733,7 @@ Studio's Host page (Platform, Host) shows the machine and every container on it,
 the platform's and the projects', when the install asks for it (EXC-670):
 
 ```bash
-./init.sh --domain example.com --admin-email you@example.com --host-metrics
+./init.sh --domain example.com --admin-email <your-email> --host-metrics
 docker compose up -d
 ```
 
@@ -743,7 +749,9 @@ output (the last 5000 lines at most; nothing is stored beyond the engine's own l
 
 No agent is installed. The host figures come from what an unprivileged
 container already sees of `/proc` and `/sys`; `--host-metrics` adds one
-read-only mount, the host's `/proc/1/net/dev`, for the network counters (without
+read-only mount, the host's `/proc/1/net/dev`, for the network counters. Some
+engines cannot mount that file: `init.sh` tries it first, and where it fails
+warns and leaves the mount out (without
 it the network figure is the containers' sum, and Studio says so). Container
 figures come through the engine proxy, which answers a one-sample stats call
 for a container provisioning manages, and for the platform's own containers by
@@ -771,7 +779,7 @@ A project's Logs page searches the bundled Loki when the install asks for it
 found after the container is restored, upgraded or removed:
 
 ```bash
-./init.sh --domain example.com --admin-email you@example.com --host-logs
+./init.sh --domain example.com --admin-email <your-email> --host-logs
 docker compose up -d
 ```
 
@@ -809,7 +817,7 @@ storage (Cloudflare R2, S3, B2), use `--host-logs-s3` in place of `--host-logs`
 (`--host-logs` with it is refused):
 
 ```bash
-./init.sh --domain example.com --admin-email you@example.com --host-logs-s3
+./init.sh --domain example.com --admin-email <your-email> --host-logs-s3
 # fill the blank LOG_S3_* lines it wrote in .env, then
 docker compose up -d
 ```
@@ -886,7 +894,7 @@ Verify: a new line is found by the project's Logs page, and after about 15 minut
 ## End-user auth hooks
 
 ```bash
-./init.sh --domain example.com --admin-email you@example.com --auth-hooks
+./init.sh --domain example.com --admin-email <your-email> --auth-hooks
 ```
 
 Turns on `FEATURE_AUTHHOOKS`: a project Admin points sign-up and sign-in at

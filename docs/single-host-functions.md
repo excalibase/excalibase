@@ -5,13 +5,15 @@ counterpart of the cluster's per-project Deployment. It is off by default.
 
 ## Turn it on
 
-In the install's `.env`:
+It is on once the install names a runtime image and the secret that guards it. In the install's
+`.env`:
 
 ```
-FEATURE_FUNCTIONRUNTIMEDOCKER=true
 DENO_RUNTIME_IMAGE=excalibase/deno-runtime@sha256:<digest>   # pinned; a tag like :latest stops the server
 DENO_RUNTIME_SECRET=<a long random value>                    # shared by provisioning and the runtimes
 ```
+
+Releases 1.10.0 and 1.10.1 also need `FEATURE_FUNCTIONRUNTIMEDOCKER=true`.
 
 It needs app hosting on (`APP_HOSTING`) and gVisor (`runsc`) registered with the container engine
 (`APP_SANDBOX_RUNTIME` is `runsc`, the default). Without gVisor, functions answer 503 and nothing

@@ -58,6 +58,8 @@
 # With APPS=1, MULTI_DATABASE=1 adds a second database to the project (EXC-946, multi-database-journey.sh):
 # only the project's apps reach it, with its own login; it is backed up, restored and deleted on its own.
 # Every run checks the read address (EXC-666, read-address-journey.sh): one copy, none.
+# Every run checks that a schema or permission change made in Studio reaches the engine at once (EXC-1100,
+# schema-change-journey.sh).
 # Every run walks realtime (EXC-612, realtime-journey.sh): a subscriber receives
 # a table's changes across a NATS restart, a pause and a resume.
 # Destroys the bundle's containers and volumes; never run it on an install you keep.
@@ -371,6 +373,7 @@ echo "$RS" | grep -q 'hello from a single host' && ok "REST answers through the 
 AN=$(c -X POST -H 'Content-Type: application/json' https://api.localhost:$PORT/$PID/graphql -d '{"query":"{ publicNotes { id body } }"}' -w ' %{http_code}')
 echo "$AN" | grep -q 'hello from a single host' && ko "anonymous read without a grant: $AN" || ok "no token, no rows (${AN: -3})"
 
+. "$TESTS/schema-change-journey.sh"
 . "$TESTS/realtime-journey.sh"
 
 echo "== backups"

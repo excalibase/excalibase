@@ -1,0 +1,87 @@
+name: Release verify
+
+# A release is complete when this run is green (EXC-1093, docs/RELEASING.md). It checks that the single-host bundle
+# on the ref names the release in every ${TAG:-x.y.z} default and in the docs, that all six first-party images exist
+# at that version, and, when asked, that the Helm repository lists the chart. Nothing here writes: no secret, no tag.
+#
+#   before the git tag:  dispatch with ref=release/X.Y  (images and bundle)
+#   after the service release: dispatch again with check_chart=true  (adds the chart)
+#   a published GitHub release runs it by itself with the chart check
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without the v prefix, e.g. 1.10.0"
+        required: true
+      ref:
+        description: "Branch or tag whose single-host bundle is checked, e.g. release/1.10 or main"
+        default: main
+      check_chart:
+        description: "Also wait up to 20 minutes for the chart in the Helm repository"
+        type: boolean
+        default: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify ${{ inputs.version || github.event.release.tag_name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Work out the version and the ref
+        id: target
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_CHART: ${{ inputs.check_chart }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -eu
+          if [ "$EVENT" = release ]; then
+            version="${RELEASE_TAG#v}"; ref="$RELEASE_TAG"; chart=true
+          else
+            version="$INPUT_VERSION"; ref="$INPUT_REF"; chart="$INPUT_CHART"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version must be MAJOR.MINOR.PATCH with no v prefix, got '$version'"
+            exit 1
+          fi
+          if ! printf '%s' "$ref" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+            echo "::error::ref may only contain letters, digits, '.', '_', '/' and '-'"
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "ref=$ref"
+            echo "chart=$chart"
+          } >> "$GITHUB_OUTPUT"
+
+      # The checks always come from main, so an old release branch is judged by today's rules; the bundle under
+      # test is the checkout of the ref.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          path: tools
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          path: bundle
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Bundle defaults, docs and images
+        env:
+          VERSION: ${{ steps.target.outputs.version }}
+        run: BUNDLE_ROOT="$GITHUB_WORKSPACE/bundle" bash tools/scripts/check-release-bundle.sh "$VERSION"
+
+      - name: Chart in the Helm repository
+        if: steps.target.outputs.chart == 'true'
+        env:
+          VERSION: ${{ steps.target.outputs.version }}
+        run: bash tools/scripts/check-chart-published.sh "$VERSION"

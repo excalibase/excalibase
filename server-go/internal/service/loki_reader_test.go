@@ -157,3 +157,24 @@ func TestDatabaseClusterNameMatchesTheLogSelectors(t *testing.T) {
 		t.Errorf("mysql cluster %s does not match the log selector %s", got, mysqlLogSelector("n", "p1"))
 	}
 }
+
+// A drain sends the database's log to the customer's own destination: the platform's object store is redacted
+// before the line leaves, as it is in the Logs page (EXC-1072).
+func TestLokiReader_ReadLinesRedactsTheObjectStore(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"result":[{"values":[["100","archive to s3://excalibase-staging-backups/proj-1/wals via https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"],["200","checkpoint complete"]]}]}}`))
+	}))
+	defer server.Close()
+	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), `{a="b"}`, 1, 300, 10)
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("lines %+v err %v", lines, err)
+	}
+	for _, word := range []string{"excalibase-staging-backups", "0123456789abcdef", "r2.cloudflarestorage"} {
+		if strings.Contains(lines[0].Line, word) {
+			t.Errorf("%q left in the drain's line: %q", word, lines[0].Line)
+		}
+	}
+	if lines[1].Line != "checkpoint complete" {
+		t.Errorf("an ordinary line changed: %q", lines[1].Line)
+	}
+}

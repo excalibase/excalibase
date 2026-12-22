@@ -88,6 +88,9 @@ jobs:
               - 'tests/cve-watch/**'
               - 'scripts/guard-release-tag.sh'
               - 'scripts/release-*.sh'
+              - 'scripts/check-release-bundle.sh'
+              - 'scripts/check-chart-published.sh'
+              - 'scripts/bump-bundle-tag.sh'
               - 'tests/cd-*.sh'
               - 'tests/release-*.sh'
               - 'scripts/check-coverage-files*.sh'
@@ -343,6 +346,8 @@ jobs:
           bash tests/release-native-tags-test.sh
           bash tests/release-slim-tags-test.sh
           bash tests/release-tags-test.sh
+          bash tests/release-plan-test.sh
+          bash tests/release-bundle-test.sh
 
       - name: CD tag plan
         run: |
@@ -397,7 +402,7 @@ jobs:
         run: sh deploy/egress-limiter/tests/limiter_image_test.sh egress-limiter:ci "${IMAGE_MIRROR:+$IMAGE_MIRROR/}alpine:3.24"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: A noexec mount for the Docker app disk test
         run: |
@@ -754,7 +759,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Checker self-tests
         run: |
@@ -777,7 +782,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: |
             server-go/go.sum
             excalibase-vault/go.sum
@@ -816,7 +821,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       # Fast unit smoke (default build tags, no Docker). The 70% coverage gate
       # + coverage artifact live in the go-integration job, which runs the full
@@ -1012,7 +1017,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true'
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       # govulncheck flags known CVEs in the Go module graph + stdlib reachable
       # from compiled paths. Report-only (continue-on-error): an unfixable upstream
@@ -1125,7 +1130,7 @@ jobs:
         run: sh deploy/ci/third-party-images.sh load go-integration "$RUNNER_TEMP/third-party/third-party-go-integration.tar.gz"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       # The Deno of the runtime image, read from its Dockerfile like the Deno Unit job does.
       - name: Install the Deno version of the runtime image
@@ -1166,7 +1171,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -1210,7 +1215,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run live cluster tests
         run: go test -tags=live ./internal/k8s/ -run 'TestK3s' -skip 'Cilium|StartFence|CrossNodeEdge|MySQLBackup|TestK3sSiteBuild|TestK3sAppBuild' -v -timeout 50m
@@ -1236,7 +1241,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run Cilium tests
         run: go test -tags=live ./internal/k8s/ -run 'TestK3sCilium' -skip 'StartFence|CrossNodeEdge|MySQLBackup' -v -timeout 50m
@@ -1262,7 +1267,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run start-fence probes
         run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*StartFence' -v -timeout 30m
@@ -1288,7 +1293,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run the two-node edge probes
         run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*CrossNodeEdge' -v -count=1 -timeout 40m
@@ -1314,7 +1319,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run MySQL backup egress probes
         run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*MySQLBackup' -v -timeout 40m
@@ -1339,7 +1344,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run the blue-green request loop
         run: go test -tags=live ./internal/service/ -run 'TestLiveBlueGreenSwitchLosesNoRequest' -v -count=1 -timeout 40m
@@ -1364,7 +1369,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run the canary request loop
         run: go test -tags=live ./internal/service/ -run 'TestLiveCanaryShareThenPromoteAndAbort' -v -count=1 -timeout 45m
@@ -1390,7 +1395,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run failed provisioning scenarios
         run: go test -tags=live ./internal/service/ -run 'TestLiveFailedProvisioning' -v -count=1 -timeout 45m
@@ -1416,7 +1421,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run the read replica flow
         run: go test -tags=live ./internal/service/ -run 'TestLiveReadReplicaFlow' -v -count=1 -timeout 45m
@@ -1444,7 +1449,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
       - name: Run the site build Job under gVisor
         run: go test -tags=live ./internal/k8s/ -run 'TestK3sSiteBuild' -v -timeout 30m
@@ -1470,7 +1475,7 @@ jobs:
       - uses: ./.github/actions/mirror-login
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
       - name: Run the app build Job under gVisor
         run: go test -tags=live ./internal/k8s/ -run 'TestK3sAppBuild' -v -timeout 45m
 

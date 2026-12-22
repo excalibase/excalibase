@@ -808,7 +808,7 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.userStore.CreateUser(r.Context(), user); err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
+		writeCreateUserError(w, err)
 		return
 	}
 	// The account verifies like every other; without mail an admin marks it.

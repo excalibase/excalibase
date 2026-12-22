@@ -129,7 +129,7 @@ func TestClusterChangeRefusalsAnswerWithTheirStatus(t *testing.T) {
 			}},
 		{name: "not the org's plan", method: "POST", path: "/tier", body: `{"tier":"ENTERPRISE"}`, want: 409, says: "FREE"},
 		{name: "no such tier", method: "POST", path: "/tier", body: `{"tier":"GOLD"}`, want: 400},
-		{name: "no room for the plan", method: "POST", path: "/tier", body: `{"tier":"FREE"}`, want: 409, says: "no room",
+		{name: "no room for the plan", method: "POST", path: "/tier", body: `{"tier":"FREE"}`, want: 409, says: "We can't create this right now",
 			setup: func(f *clusterChangeFixture) {
 				f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{{Name: "full", AllocatableCPUMilli: 1000, RequestedCPUMilli: 1000}}}
 			}},

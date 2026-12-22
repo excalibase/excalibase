@@ -73,31 +73,39 @@ func ValidateBoolExp(raw json.RawMessage) error {
 	return walker.exp(raw, 1)
 }
 
+// expWalker counts nodes the way the engine does (BoolExpParser.counted): one
+// per comparison, one for an AND of several terms or comparisons, and one for
+// each _and, _or, _not, _exists, relationship and empty object. A different
+// count would let the platform store an expression the engine refuses, and the
+// engine then refuses the whole document (EXC-1068).
 type expWalker struct{ nodes int }
 
-func (w *expWalker) count(depth int) error {
+func (w *expWalker) add() error {
 	w.nodes++
 	if w.nodes > MaxExpressionNodes {
 		return fmt.Errorf("expression has more than %d nodes", MaxExpressionNodes)
-	}
-	if depth > MaxExpressionDepth {
-		return fmt.Errorf("expression is nested deeper than %d", MaxExpressionDepth)
 	}
 	return nil
 }
 
 func (w *expWalker) exp(raw json.RawMessage, depth int) error {
-	if err := w.count(depth); err != nil {
-		return err
+	if depth > MaxExpressionDepth {
+		return fmt.Errorf("expression is nested deeper than %d", MaxExpressionDepth)
 	}
 	fields, err := decodeObject(raw)
 	if err != nil {
 		return errors.New("an expression must be a JSON object")
 	}
+	if len(fields) == 0 {
+		return w.add()
+	}
 	for key, value := range fields {
 		if err := w.term(key, value, depth); err != nil {
 			return err
 		}
+	}
+	if len(fields) > 1 {
+		return w.add()
 	}
 	return nil
 }
@@ -107,12 +115,18 @@ func (w *expWalker) term(key string, value json.RawMessage, depth int) error {
 	case opAnd, opOr:
 		return w.list(key, value, depth)
 	case opNot:
-		return w.exp(value, depth+1)
+		if err := w.exp(value, depth+1); err != nil {
+			return err
+		}
+		return w.add()
 	case opExists:
 		return w.exists(value, depth)
 	}
 	if looksLikeSessionVariable(key) {
-		return w.sessionComparison(key, value, depth)
+		return w.sessionComparison(key, value)
+	}
+	if isComparisonOperator(key) {
+		return fmt.Errorf("operator %q must be keyed by a column", key)
 	}
 	if !columnName.MatchString(key) {
 		return fmt.Errorf("%q is not a column or relationship name", key)
@@ -123,11 +137,14 @@ func (w *expWalker) term(key string, value json.RawMessage, depth int) error {
 	}
 	for op := range fields {
 		if isComparisonOperator(op) {
-			return w.comparison(key, fields, depth)
+			return w.comparison(key, fields)
 		}
 	}
 	// No comparison operator: a relationship to the related table's rows.
-	return w.exp(value, depth+1)
+	if err := w.exp(value, depth+1); err != nil {
+		return err
+	}
+	return w.add()
 }
 
 func (w *expWalker) list(key string, value json.RawMessage, depth int) error {
@@ -140,7 +157,7 @@ func (w *expWalker) list(key string, value json.RawMessage, depth int) error {
 			return err
 		}
 	}
-	return nil
+	return w.add()
 }
 
 func (w *expWalker) exists(value json.RawMessage, depth int) error {
@@ -155,13 +172,13 @@ func (w *expWalker) exists(value json.RawMessage, depth int) error {
 	if err := ValidateQualifiedName(table); err != nil {
 		return fmt.Errorf("_exists._table: %w", err)
 	}
-	return w.exp(fields[opWhere], depth+1)
-}
-
-func (w *expWalker) comparison(column string, ops map[string]json.RawMessage, depth int) error {
-	if err := w.count(depth + 1); err != nil {
+	if err := w.exp(fields[opWhere], depth+1); err != nil {
 		return err
 	}
+	return w.add()
+}
+
+func (w *expWalker) comparison(column string, ops map[string]json.RawMessage) error {
 	for op, value := range ops {
 		if !isComparisonOperator(op) {
 			return fmt.Errorf("%q: %q is not a comparison operator", column, op)
@@ -170,13 +187,26 @@ func (w *expWalker) comparison(column string, ops map[string]json.RawMessage, de
 			return fmt.Errorf("%q %s: %w", column, op, err)
 		}
 	}
+	return w.addComparisons(len(ops))
+}
+
+// addComparisons counts each comparison, and the AND that joins several.
+func (w *expWalker) addComparisons(count int) error {
+	for range count {
+		if err := w.add(); err != nil {
+			return err
+		}
+	}
+	if count > 1 {
+		return w.add()
+	}
 	return nil
 }
 
 // sessionComparison is a session variable compared with a fixed value
 // (EXC-680), e.g. {"X-Excalibase-Aal": {"_eq": "aal2"}}: equality and
 // membership against strings, or whether the request carries it at all.
-func (w *expWalker) sessionComparison(variable string, value json.RawMessage, depth int) error {
+func (w *expWalker) sessionComparison(variable string, value json.RawMessage) error {
 	if !IsSessionVariable(variable) {
 		return fmt.Errorf("%q is not a valid session variable", variable)
 	}
@@ -184,15 +214,12 @@ func (w *expWalker) sessionComparison(variable string, value json.RawMessage, de
 	if err != nil || len(ops) == 0 {
 		return fmt.Errorf("%q must map to comparisons", variable)
 	}
-	if err := w.count(depth + 1); err != nil {
-		return err
-	}
 	for op, operand := range ops {
 		if err := validateSessionOperand(op, operand); err != nil {
 			return fmt.Errorf("%q %s: %w", variable, op, err)
 		}
 	}
-	return nil
+	return w.addComparisons(len(ops))
 }
 
 func validateSessionOperand(op string, value json.RawMessage) error {

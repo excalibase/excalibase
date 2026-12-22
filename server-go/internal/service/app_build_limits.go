@@ -26,11 +26,11 @@ func (l appBuildLimits) AppBuildLimits(ctx context.Context, projectID string) (s
 	}
 	tier, err := l.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return sitebuilds.AppLimits{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return sitebuilds.AppLimits{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	tc, err := l.tiers.TierConfig(ctx, tier)
 	if err != nil {
-		return sitebuilds.AppLimits{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return sitebuilds.AppLimits{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	plan := tc.AppBuilds
 	maxImage, err := resource.ParseQuantity(plan.MaxImage)
@@ -51,7 +51,7 @@ func (l appBuildLimits) LargestAppBuild(ctx context.Context) (sitebuilds.BuildSi
 	for _, tier := range planTiers {
 		tc, err := l.tiers.TierConfig(ctx, tier)
 		if err != nil {
-			return sitebuilds.BuildSize{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+			return sitebuilds.BuildSize{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 		}
 		largest = largerSize(largest, appBuildSize(tc.AppBuilds))
 	}

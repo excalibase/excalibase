@@ -19,6 +19,9 @@ type deprovisionBody struct {
 	// LastDatabase is what the page told the user: true that this is the project's last database, false that
 	// others stay. A delete that finds otherwise is refused. Absent: no expectation (EXC-946).
 	LastDatabase *bool `json:"lastDatabase"`
+	// DeleteNow skips the 7-day wait (EXC-1111b). It needs Confirm, the project's id as the person typed it.
+	DeleteNow *bool  `json:"deleteNow"`
+	Confirm   string `json:"confirm"`
 }
 
 // decodeDeprovisionOptions reads the optional deprovision body. An absent
@@ -27,12 +30,24 @@ type deprovisionBody struct {
 // Malformed JSON is an error so a typo can never silently turn into "keep"
 // or "delete".
 func decodeDeprovisionOptions(r *http.Request) (service.DeprovisionOptions, error) {
-	var body deprovisionBody
-	if r.Body == nil {
-		return service.DeprovisionOptions{}, nil
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+	body, err := decodeDeprovisionBody(r)
+	if err != nil {
 		return service.DeprovisionOptions{}, err
 	}
-	return service.DeprovisionOptions{DeleteBackups: body.ConfirmDeleteBackups, ExpectLastDatabase: body.LastDatabase}, nil
+	return body.options(), nil
+}
+
+func decodeDeprovisionBody(r *http.Request) (deprovisionBody, error) {
+	var body deprovisionBody
+	if r.Body == nil {
+		return body, nil
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		return deprovisionBody{}, err
+	}
+	return body, nil
+}
+
+func (b deprovisionBody) options() service.DeprovisionOptions {
+	return service.DeprovisionOptions{DeleteBackups: b.ConfirmDeleteBackups, ExpectLastDatabase: b.LastDatabase}
 }

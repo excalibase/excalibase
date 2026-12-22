@@ -183,3 +183,12 @@ func TestRegistryCredentialHandler_NoVaultIsUnavailable(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryCredentialHandler_PrivateRegistryAnswers400WithTheReason(t *testing.T) {
+	creds := &fakeRegistryCredentials{stored: map[string]apphost.RegistryCredential{}}
+	creds.err = fmt.Errorf("%w: %w", service.ErrInvalidRegistryCredential, apphost.ErrPrivateRegistry)
+	w := registryRequest(registryRouter(creds), http.MethodPut, "/10.0.0.5", `{"username":"u","password":"p"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "that registry address is private; use a registry that is reachable from the internet") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}

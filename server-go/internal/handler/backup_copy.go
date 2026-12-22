@@ -101,6 +101,14 @@ func (h *BackupHandler) copySource(w http.ResponseWriter, r *http.Request, req d
 		writeRestoreTargetError(w, err)
 		return nil, false
 	}
+	if req.CopyNow {
+		if err := h.svc.RequireRestoreBackupRoom(r.Context(), inst); err != nil {
+			if !writeIfNoBackupRoom(w, err) {
+				writeCopyRefusal(w, err)
+			}
+			return nil, false
+		}
+	}
 	return inst, true
 }
 

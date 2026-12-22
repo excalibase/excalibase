@@ -383,9 +383,14 @@ func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) 
 func (h *ProvisioningHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	tenant, _ := custommw.TenantIDFromContext(r.Context())
-	opts, err := decodeDeprovisionOptions(r)
+	body, err := decodeDeprovisionBody(r)
 	if err != nil {
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
+		return
+	}
+	opts := body.options()
+	if body.DeleteNow != nil && *body.DeleteNow {
+		h.deleteNow(w, r, projectID, body, opts)
 		return
 	}
 	log.Printf("tenant=%s action=deprovision path=%s backups=%s", safeLog(tenant), safeLog(r.URL.Path), backupDisposition(opts))
@@ -420,25 +425,6 @@ func (h *ProvisioningHandler) Delete(w http.ResponseWriter, r *http.Request) {
 // errDeletionStopFailed is the fixed answer when the pause a scheduled
 // deletion starts with does not complete; the cause stays in the server log.
 const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; retry the request"
-
-// deleteResponse reports the deletion and, when the project's backups were
-// kept, the object-store prefix they remain under. The platform has no
-// endpoint that lists or purges the backups of a project whose record is
-// gone, so handing the caller the prefix is the only way they can still find
-// them. See OPERATOR.md, "Backups retained after a project is deleted".
-func (h *ProvisioningHandler) deleteResponse(projectID string, inst *domain.DatabaseInstance) map[string]interface{} {
-	resp := map[string]interface{}{"projectId": projectID, "status": "DELETED"}
-	if inst == nil || inst.DeletionDeleteBackups {
-		return resp
-	}
-	if prefix, ok := h.svc.RetainedBackupPrefix(inst); ok {
-		resp["retainedBackupPrefix"] = prefix
-		resp["retainedBackupsNote"] = "the project's backups were kept and are no longer reachable through this API; " +
-			fmt.Sprintf("they remain in the platform's object store under the prefix above until they are purged "+
-				"%d days after the deletion", int(service.RetainedBackupPeriod.Hours()/24))
-	}
-	return resp
-}
 
 // writeDeprovisionError separates a refused request — the caller asked for
 // something the platform will not do — from a teardown that started and did
@@ -665,7 +651,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 	}
 	h.auditPasswordReset(r, projectID, body.Password != "")
 	h.auditRotationLeftovers(r, projectID, creds)
-	writeJSON(w, creds)
+	writeUncachedJSON(w, creds)
 }
 
 func (h *ProvisioningHandler) SetMaintenanceWindow(w http.ResponseWriter, r *http.Request) {

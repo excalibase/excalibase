@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
 )
 
 // ConnectTimeout bounds dial, TLS and login on a project database.
@@ -63,7 +65,10 @@ func boundedConnector(dsn string, ioTimeout time.Duration) (*pq.Connector, error
 	return connector, nil
 }
 
-// boundedDialer wraps every connection it opens in a deadlineConn.
+// boundedDialer wraps every connection it opens in a deadlineConn. The socket
+// underneath is the platform's own dead-peer dialer (EXC-1043): the deadline
+// bounds how long a wait may last, the socket notices a server that is gone
+// within 25 s, which a 30-minute migration bound alone would not.
 type boundedDialer struct {
 	timeout time.Duration
 }
@@ -79,7 +84,7 @@ func (d boundedDialer) DialTimeout(network, address string, timeout time.Duratio
 }
 
 func (d boundedDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	conn, err := pgkeepalive.NetDialer(0).DialContext(ctx, network, address)
 	if err != nil {
 		return nil, err
 	}

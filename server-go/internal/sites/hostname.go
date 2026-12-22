@@ -22,7 +22,7 @@ var (
 	// ErrProjectNotServing is a deploy or rollback to a project scheduled for or under deletion.
 	ErrProjectNotServing = errors.New("the project is scheduled for deletion; its sites cannot be deployed or routed")
 	// ErrCustomDomainsFull is the install's zone holding as many custom hostnames as it may.
-	ErrCustomDomainsFull = errors.New("this install has no room for another custom domain right now; try again later or ask its operator")
+	ErrCustomDomainsFull = errors.New("No more custom domains can be added right now. Please try again later or contact support.")
 )
 
 // maxHostnameLength leaves room for the challenge label within DNS's 253 characters.

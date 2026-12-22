@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -86,8 +85,8 @@ func TestRestorePlanRefusesWhenTheStorageBudgetHasNoRoom(t *testing.T) {
 	if !errors.Is(err, storagebudget.ErrExceeded) {
 		t.Fatalf("a 50Gi restore into 10Gi of storage: got %v, want the storage budget refusal", err)
 	}
-	if got := publicRestoreFailure(err); !strings.Contains(got, "storage budget") || !strings.Contains(got, "is left") {
-		t.Errorf("the user reads %q, want the budget's own words", got)
+	if got := publicRestoreFailure(err); got != storagebudget.ErrExceeded.Error() {
+		t.Errorf("the user reads %q, want the one sentence with no figure", got)
 	}
 	// Control: the same restore with room for it is planned.
 	if err := restore(t, 1<<40); err != nil {

@@ -16,10 +16,10 @@ import (
 
 var (
 	// ErrAppCapacity refuses a rollout the cluster has no room for; the numbers go to the log only.
-	ErrAppCapacity = errors.New("there is no room to run the app right now; try again later")
+	ErrAppCapacity = errors.New(domain.MsgNoRoomYet)
 	// ErrAppNoSandboxNode: no node carries the app's sandbox runtime, so no
 	// amount of waiting admits it; the operator has to provide one.
-	ErrAppNoSandboxNode = errors.New("no node can run the app's sandbox runtime")
+	ErrAppNoSandboxNode = errors.New("We can't start this app right now. Please contact support.")
 	// ErrAppOverPlan refuses more copies than the organisation's plan allows.
 	ErrAppOverPlan = errors.New("the plan does not allow this many copies")
 )
@@ -56,17 +56,17 @@ func NewOrgPlanTiers(instances storage.InstanceStore, orgs OrgFinder) PlanTiers 
 func (p orgPlanTiers) ProjectPlanTier(ctx context.Context, projectID string) (domain.TierType, error) {
 	inst, err := p.instances.FindByProjectID(projectID)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return "", withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	if inst == nil || inst.OrgID == "" {
-		return "", fmt.Errorf("%w: project has no organisation", ErrOrgTierUnresolved)
+		return "", withDetail(ErrOrgTierUnresolved, "project has no organisation")
 	}
 	org, err := p.orgs.FindOrgByID(ctx, inst.OrgID)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return "", withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	if org == nil || !domain.IsValidTier(org.Tier) {
-		return "", fmt.Errorf("%w: organisation missing or on an unknown plan", ErrOrgTierUnresolved)
+		return "", withDetail(ErrOrgTierUnresolved, "organisation missing or on an unknown plan")
 	}
 	return org.Tier, nil
 }
@@ -80,7 +80,7 @@ func (s *AppDeployService) SetCapacityHeadroom(percent int) { s.headroomPercent 
 // older deploy rolled out again cannot keep a size the organisation left.
 func (s *AppDeployService) planTier(ctx context.Context, projectID string, replicas int) (domain.TierType, config.AppTierConfig, error) {
 	if s.plans == nil {
-		return "", config.AppTierConfig{}, fmt.Errorf("%w: no plan source", ErrOrgTierUnresolved)
+		return "", config.AppTierConfig{}, withDetail(ErrOrgTierUnresolved, "no plan source")
 	}
 	tierType, err := s.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
@@ -88,7 +88,7 @@ func (s *AppDeployService) planTier(ctx context.Context, projectID string, repli
 	}
 	tier, err := config.GetAppTierConfig(tierType)
 	if err != nil {
-		return "", config.AppTierConfig{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return "", config.AppTierConfig{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	if replicas > tier.MaxReplicas {
 		return "", config.AppTierConfig{}, &overPlanError{tier: tierType, allowed: tier.MaxReplicas}
@@ -104,7 +104,7 @@ func (s *AppDeployService) appTier(ctx context.Context, app *apphost.App, replic
 	}
 	tier, err := config.GetAppTierConfig(domain.Free)
 	if err != nil {
-		return "", config.AppTierConfig{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return "", config.AppTierConfig{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	if replicas > tier.MaxReplicas {
 		return "", config.AppTierConfig{}, &overPlanError{tier: domain.Free, allowed: tier.MaxReplicas}
@@ -131,15 +131,15 @@ func (s *AppDeployService) admitSlots(ctx context.Context, namespace string, dep
 	}
 	placement, err := s.runtime.RuntimeClassPlacement(ctx, s.render.RuntimeClass)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	podCPU, podMem, err := requestFootprint(tier.CPURequest, tier.MemoryRequest, placement)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	live, err := s.runtime.LiveAppPods(ctx, namespace, deploy.AppID)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	surge := rolloutSurge(live)
 	if twoSlots {
@@ -149,7 +149,7 @@ func (s *AppDeployService) admitSlots(ctx context.Context, namespace string, dep
 	needPods := int64(max(live.Count, replicas+surge) - live.Count)
 	reserved, err := s.reservedByOtherRollouts(deploy, placement)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	return s.clusterHolds(ctx, placement, podNeed{cpu: needCPU, mem: needMem, perCPU: perCPU, perMem: perMem, pods: needPods},
 		reserved, "app "+deploy.AppID)
@@ -163,13 +163,13 @@ func (s *AppDeployService) clusterHolds(ctx context.Context, placement k8s.Runti
 	reservedCPU, reservedMem := reserved.cpuMilli, reserved.memBytes
 	capacity, err := s.runtime.GetClusterCapacity(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	if capacity.AllocatableCPUMilli == 0 || capacity.AllocatableMemBytes == 0 {
-		return fmt.Errorf("%w: the cluster reports no allocatable capacity", ErrAppCapacity)
+		return withDetail(ErrAppCapacity, "the cluster reports no allocatable capacity")
 	}
 	if !anyNodeMatches(capacity, placement.NodeSelector) {
-		return fmt.Errorf("%w (runtime class %q)", ErrAppNoSandboxNode, s.render.RuntimeClass)
+		return withDetail(ErrAppNoSandboxNode, "runtime class %q", s.render.RuntimeClass)
 	}
 	capacity.HeadroomPercent = s.headroomPercent
 	if err := requirePodSlots(capacity, need.pods+reserved.pods, who); err != nil {
@@ -205,15 +205,15 @@ func (s *AppDeployService) AdmitNewApps(ctx context.Context, projectID string, r
 	}
 	placement, err := s.runtime.RuntimeClassPlacement(ctx, s.render.RuntimeClass)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	podCPU, podMem, err := requestFootprint(tier.CPURequest, tier.MemoryRequest, placement)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	reserved, err := s.reservedByOtherRollouts(&apphost.Deploy{}, placement)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
+		return withDetail(ErrAppCapacity, "%v", err)
 	}
 	need := podNeed{cpu: int64(total) * podCPU, mem: int64(total) * podMem, perCPU: podCPU, perMem: podMem, pods: int64(total)}
 	return s.clusterHolds(ctx, placement, need, reserved, "new apps of project "+projectID)

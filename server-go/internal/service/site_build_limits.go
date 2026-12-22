@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -10,7 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-var errNoSiteBuildLimits = fmt.Errorf("%w: no source for the plan's build limits", ErrOrgTierUnresolved)
+var errNoSiteBuildLimits = detailed(ErrOrgTierUnresolved, "no source for the plan's build limits")
 
 // planTiers are the plans a build may run on; the largest of them sizes the cluster's quota.
 var planTiers = []domain.TierType{domain.Free, domain.Standard, domain.Enterprise}
@@ -31,11 +30,11 @@ func (l siteBuildLimits) BuildLimits(ctx context.Context, projectID string) (sit
 	}
 	tier, err := l.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return sitebuilds.Limits{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return sitebuilds.Limits{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	tc, err := l.tiers.TierConfig(ctx, tier)
 	if err != nil {
-		return sitebuilds.Limits{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return sitebuilds.Limits{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 	}
 	plan := tc.SiteBuilds
 	return sitebuilds.Limits{CPUMillis: plan.CPUMillis, Memory: plan.Memory, Disk: plan.Disk,
@@ -51,7 +50,7 @@ func (l siteBuildLimits) LargestBuild(ctx context.Context) (sitebuilds.BuildSize
 	for _, tier := range planTiers {
 		tc, err := l.tiers.TierConfig(ctx, tier)
 		if err != nil {
-			return sitebuilds.BuildSize{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+			return sitebuilds.BuildSize{}, withDetail(ErrOrgTierUnresolved, "%v", err)
 		}
 		largest = largerSize(largest, siteBuildSize(tc.SiteBuilds))
 	}

@@ -299,6 +299,26 @@ func TestPutPermission_Refusals(t *testing.T) {
 	}
 }
 
+// EXC-1068: an update without check was stored (200), then the engine refused
+// the project's whole document. It is a 400 now, with the way out in the message.
+func TestPutPermission_UpdateWithoutCheckIsRefusedAndNothingIsStored(t *testing.T) {
+	f := newPermissionFixture()
+	path := permBase + "/permissions/tables/public.orders/roles/user/update"
+	body := `{"filter":{"owner_id":{"_eq":"X-Excalibase-User-Id"}},"columns":["status","owner_id"]}`
+
+	w := f.do(http.MethodPut, path, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `use {} to allow any new values`) {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if len(f.store.perms) != 0 || len(f.published.events) != 0 {
+		t.Fatal("a refused write must store and publish nothing")
+	}
+	withCheck := strings.Replace(body, `"columns"`, `"check":{},"columns"`, 1)
+	if w := f.do(http.MethodPut, path, withCheck); w.Code != http.StatusOK {
+		t.Fatalf("the same rule with check {} must be stored, status %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestPutPermission_BodyTooLarge(t *testing.T) {
 	f := newPermissionFixture()
 	body := `{"filter":{},"columns":"*","x":"` + strings.Repeat("a", maxPermissionBody) + `"}`
