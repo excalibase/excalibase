@@ -24,7 +24,6 @@ export function deployProblem(draft: Draft): string | null {
   const paths = draft.files.map((f) => f.path.trim());
   if (draft.id.trim() === '') return 'Give the function an ID.';
   if (draft.name.trim() === '') return 'Give it a display name.';
-  
   if (!paths.includes(INDEX)) return 'A function needs an index.ts file.';
   if (paths.some((p) => p === '')) return 'Every file needs a name.';
   if (new Set(paths).size !== paths.length) return 'Two files have the same name; each file needs its own.';
