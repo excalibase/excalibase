@@ -221,6 +221,9 @@ echo "EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS=15" >> "$W/.env"
 # A second database in a project (EXC-946, multi-database-journey.sh), added through the project's container.
 # The allow-list reports a single host's loopback-only database (EXC-665).
 # Blocked addresses report host-only on a single host (EXC-923).
+# The smoke drives the admin API with the first sign-in's password alone: it turns the staff rule off, the
+# documented opt-out. The default (on) is pinned by single-host.sh.
+echo "STUDIO_STAFF_REQUIRE_TWO_STEP=false" >> "$W/.env"
 printf 'EDGE_BIND_ADDRESS=127.0.0.1\nEDGE_HTTP_PORT=%s\nEDGE_HTTPS_PORT=%s\n' $((PORT-363)) $PORT >> "$W/.env"
 if [ -n "${SITE_BUILDS:-}" ]; then
   # Builds run under the apps' sandbox runtime, set here when apps are not installed.
