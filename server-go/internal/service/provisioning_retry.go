@@ -152,7 +152,7 @@ func (s *ProvisioningService) admitRetry(ctx context.Context, projectID, actorID
 		release()
 		return nil, nil, err
 	}
-	return add, release, nil
+	return add, add.holdUntilRegistered(release), nil
 }
 
 // retryRun is what a retry has done to the cluster and the row so far, so a
