@@ -1,6 +1,7 @@
 import { describe, test, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { DeployHistory } from './DeployHistory';
+import { rerunText } from './pipelineCopy';
 import { ROLLBACK_WINDOW } from './appCopy';
 import type { Deploy } from '../../api/apps';
 
@@ -116,4 +117,10 @@ describe('DeployHistory', () => {
     ]);
     expect(screen.queryByTestId('redeploy-dep-1')).not.toBeInTheDocument();
   });
+});
+
+test('the confirmation says which variables the roll back runs with', () => {
+  render(<DeployHistory deploys={[deploy({ id: 'dep-2', revision: 2 }), deploy({ id: 'dep-1', revision: 1 })]} redeploying={false} onRedeploy={vi.fn()} />);
+  fireEvent.click(screen.getByTestId('redeploy-dep-1'));
+  expect(screen.getByTestId('deploy-row-dep-1')).toHaveTextContent(rerunText(1));
 });

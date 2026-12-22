@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VariableForm } from './VariableForm';
+import { PORT_VARIABLE_NOTE } from '../../../containers/pipelineCopy';
 
 const DB = { name: 'main', mysql: false };
 
@@ -54,4 +55,11 @@ describe('VariableForm', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('the app changed');
     expect(screen.getByRole('button', { name: 'Add variable' })).toBeDisabled();
   });
+});
+
+test('a variable named PORT gets a note that it does not move the port the platform uses', async () => {
+  render(<VariableForm busy={false} onSubmit={vi.fn()} />);
+  expect(screen.queryByText(PORT_VARIABLE_NOTE)).not.toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText('Name'), 'PORT');
+  expect(screen.getByText(PORT_VARIABLE_NOTE)).toBeInTheDocument();
 });

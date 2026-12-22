@@ -3,9 +3,7 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
-	"strconv"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -38,14 +36,10 @@ const (
 	lineEntryOverhead = 192
 )
 
-// drainLogSelector is the project's database container only: the same pods
-// the Logs page reads, without the operator's sidecars.
+// drainLogSelector is the same lines the Logs page reads: the project's
+// database container only, without the operator's sidecars.
 func drainLogSelector(inst *domain.DatabaseInstance) string {
-	if inst.DBType == domain.MySQL {
-		return mysqlLogSelector(inst.Namespace, inst.ProjectID)
-	}
-	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s,container=%s}", strconv.Quote(inst.Namespace),
-		strconv.Quote(inst.Infra.PostgresCluster()), strconv.Quote(postgresContainer))
+	return databaseLogSelector(inst)
 }
 
 // Pull leases at most one batch for each of up to limit due drains, within
@@ -109,16 +103,19 @@ func (s *LogDrainService) batchFor(ctx, readCtx context.Context, drain *domain.L
 		s.deferDrain(ctx, drain.ID, now.Add(logStoreRetry))
 		return logdrain.Batch{}, 0, false
 	}
+	full := len(lines) == logdrain.MaxBatchLines
 	lines, size, cut := boundBatch(lines)
-	if len(lines) == 0 {
-		s.advanceIdle(ctx, drain.ID, from, end, now)
+	to := end
+	if cut || full {
+		lines = endOnWholeTimestamp(lines)
+		to = lines[len(lines)-1].TS
+	}
+	// Lines that are not the customer's still count as read: the cursor moves past them.
+	if lines = shownLines(lines); len(lines) == 0 {
+		s.advanceIdle(ctx, drain.ID, from, to, now)
 		return logdrain.Batch{}, 0, false
 	}
-	batch.From, batch.To, batch.Lines = from, end, lines
-	if cut || len(lines) == logdrain.MaxBatchLines {
-		batch.Lines = endOnWholeTimestamp(lines)
-		batch.To = batch.Lines[len(batch.Lines)-1].TS
-	}
+	batch.From, batch.To, batch.Lines = from, to, lines
 	return batch, size, true
 }
 
@@ -172,6 +169,17 @@ func (s *LogDrainService) skipBacklog(ctx, readCtx context.Context, drain *domai
 		return 0, errors.New("the drain moved meanwhile")
 	}
 	return resume, nil
+}
+
+// shownLines leaves out the lines the reader emptied as not the customer's.
+func shownLines(lines []logdrain.Line) []logdrain.Line {
+	shown := make([]logdrain.Line, 0, len(lines))
+	for _, line := range lines {
+		if line.Line != "" {
+			shown = append(shown, line)
+		}
+	}
+	return shown
 }
 
 // boundBatch keeps lines while their encoded size stays under MaxBatchBytes,

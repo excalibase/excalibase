@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DATABASE_VARIABLES, MYSQL_DATABASE_VARIABLES } from '../../../../api/apps';
 import { looksSecret } from '../../../containers/appFormModel';
+import { PORT_VARIABLE_NOTE } from '../../../containers/pipelineCopy';
 import type { VariableDraft } from './variableEdits';
 
 interface Props {
@@ -57,6 +58,7 @@ export function VariableForm({ editing, initial, database, busy, error, onSubmit
         <input type="checkbox" checked={secret && !referencing} disabled={referencing || looksSecret(name)} onChange={(e) => setSecret(e.target.checked)} />
         Secret <span className="text-text-tertiary">(recommended, on by default)</span>
       </label>
+      {name === 'PORT' && <p className="text-xs text-text-tertiary">{PORT_VARIABLE_NOTE}</p>}
       {database && (
         <label className={field}>Reference a database variable
           <select className="inp" value={reference} onChange={(e) => setReference(e.target.value)}>

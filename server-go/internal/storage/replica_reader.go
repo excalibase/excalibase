@@ -110,6 +110,19 @@ type ReplicaAdmitter interface {
 	CreateReplicaWithinLimit(replica *domain.DatabaseInstance, maxReplicas int) error
 }
 
+// HoldsReplicaSlot reports whether a replica holds one of its source's replica slots, by status alone, as the
+// in-memory stores see it: a FAILED replica never became ready, so it frees its slot, as a failed project
+// does (EXC-1096, orgSlotHoldersSQL). The Postgres store also keeps the slot of a FAILED replica that has a
+// major upgrade run on file, which means it was live.
+func HoldsReplicaSlot(replica *domain.DatabaseInstance) bool {
+	return replica.Status != string(domain.StageFailed)
+}
+
+// ReplicaSlotReader lists the replicas that hold a source's replica slots, by the rule the limit counts with.
+type ReplicaSlotReader interface {
+	ReplicaSlotHolders(sourceProjectID string) ([]*domain.DatabaseInstance, error)
+}
+
 // AdmitReplica applies the ReplicaAdmitter rules the in-memory stores share. Callers hold their own lock
 // around it and write only on nil.
 func AdmitReplica(instances map[string]*domain.DatabaseInstance, replica *domain.DatabaseInstance, maxReplicas int) error {
@@ -123,7 +136,13 @@ func AdmitReplica(instances map[string]*domain.DatabaseInstance, replica *domain
 	if source == nil || source.OrgID != replica.OrgID || source.IsReadReplica() || source.Status != string(domain.StatusActive) {
 		return ErrReplicaSourceInvalid
 	}
-	if len(ReplicasOf(instances, source.ProjectID)) >= maxReplicas {
+	held := 0
+	for _, r := range ReplicasOf(instances, source.ProjectID) {
+		if HoldsReplicaSlot(r) {
+			held++
+		}
+	}
+	if held >= maxReplicas {
 		return ErrReplicaLimitReached
 	}
 	return nil

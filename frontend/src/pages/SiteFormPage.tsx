@@ -5,6 +5,7 @@ import { useCreateSite } from '../api/sites';
 import { primaryButton, secondaryButton } from '../components/containers/ContainerBits';
 import { SitesGate, SitesHeader } from '../components/sites/SiteBits';
 import { siteNameProblem } from '../components/sites/siteName';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
 
 function KindChoice({
@@ -46,6 +47,8 @@ function CreateSiteForm({ projectId }: { readonly projectId: string }) {
   const [name, setName] = useState('');
   const [spaFallback, setSpaFallback] = useState(true);
   const [kind, setKind] = useState<'static' | 'server'>('static');
+  // Server-rendered sites are offered only where the server reports them (EXC-1107); static is the one kind otherwise.
+  const serverOffered = useFeatureEnabled('sitesserver').enabled;
   const server = kind === 'server';
   const problem = name === '' ? null : siteNameProblem(name);
 
@@ -84,7 +87,7 @@ function CreateSiteForm({ projectId }: { readonly projectId: string }) {
           </p>
         )}
       </div>
-      {<KindChoice kind={kind} onChange={setKind} />}
+      {serverOffered && <KindChoice kind={kind} onChange={setKind} />}
       {!server && (
         <label className="flex items-start gap-3 text-sm text-text-primary">
           <input

@@ -66,7 +66,7 @@ type fakeLoki struct {
 	starts  []int64
 }
 
-var selectorPattern = regexp.MustCompile(`^\{namespace="([^"]+)",(cnpg_io_cluster="[^"]+"|app_kubernetes_io_instance="[^"]+",container="mysqld")\}(?: \|~ (".*"))?$`)
+var selectorPattern = regexp.MustCompile(`^\{namespace="([^"]+)",(cnpg_io_cluster="[^"]+",container="postgres"|app_kubernetes_io_instance="[^"]+",container="mysqld")\}(?: \|~ (".*"))?$`)
 
 func (f *fakeLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("query")
@@ -120,7 +120,7 @@ func TestLogSearchReadsOnlyTheProjectsOwnLogs(t *testing.T) {
 	if !strings.Contains(logs, "project A") || strings.Contains(logs, "project B") {
 		t.Fatalf("project A's search returned %q", logs)
 	}
-	want := `{namespace="` + testOpsDBNS + `",cnpg_io_cluster="` + testOpsDB + `-postgres"}`
+	want := `{namespace="` + testOpsDBNS + `",cnpg_io_cluster="` + testOpsDB + `-postgres",container="postgres"}`
 	if len(loki.queries) != 1 || loki.queries[0] != want {
 		t.Fatalf("queries = %q, want A's selector", loki.queries)
 	}

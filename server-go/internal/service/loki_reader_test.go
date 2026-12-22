@@ -150,7 +150,7 @@ func TestLokiReader_InstantVectorSurfacesLokiFailure(t *testing.T) {
 }
 
 func TestDatabaseClusterNameMatchesTheLogSelectors(t *testing.T) {
-	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `"}`; got != postgresLogSelector("n", domain.NewInfraNames("p1")) {
+	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `",container="postgres"}`; got != postgresLogSelector("n", domain.NewInfraNames("p1")) {
 		t.Errorf("postgres cluster %s does not match the log selector %s", got, postgresLogSelector("n", domain.NewInfraNames("p1")))
 	}
 	if got := `{namespace="n",app_kubernetes_io_instance="` + DatabaseClusterName(true, "p1") + `",container="mysqld"}`; got != mysqlLogSelector("n", "p1") {
