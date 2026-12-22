@@ -29,7 +29,9 @@ const (
 )
 
 type Bucket struct {
-	ID           string   `json:"id"`
+	// ID names the bucket inside the object store's keys. It never goes into an
+	// answer (EXC-1076): a customer knows a bucket by its name.
+	ID           string   `json:"-"`
 	ProjectID    string   `json:"projectId"`
 	Name         string   `json:"name"`
 	Public       bool     `json:"public"`
@@ -47,7 +49,7 @@ type Bucket struct {
 // useful for cache validation and resumable uploads.
 type Object struct {
 	ID        string    `json:"id"`
-	BucketID  string    `json:"bucketId"`
+	BucketID  string    `json:"-"`   // internal, see Bucket.ID
 	Key       string    `json:"key"` // path within the bucket, e.g. avatars/123.png
 	Size      int64     `json:"size"`
 	MimeType  string    `json:"mimeType"`

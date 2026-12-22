@@ -309,6 +309,33 @@ func TestNoStorageAnswerNamesTheObjectStore(t *testing.T) {
 	}
 }
 
+// The catalogue answers that succeed are read by the customer too: a bucket or
+// object record must not carry the internal bucket id (EXC-1076).
+func TestCatalogueAnswersCarryNoInternalBucketID(t *testing.T) {
+	rig := newLinkRig(t)
+	rig.r.Put("/api/projects/{projectId}/access/{bucket}", NewStorageHandler(rig.svc, nil).UpdateBucketAccess)
+	rig.seed(t, "n.txt", "text/plain", []byte("abc"))
+	const base = "/api/projects/proj-s/storage/buckets"
+	requests := map[string]*http.Request{
+		"create bucket":   httptest.NewRequest("POST", base, strings.NewReader(`{"name":"more"}`)),
+		"list buckets":    httptest.NewRequest("GET", base, nil),
+		"set access":      httptest.NewRequest("PUT", "/api/projects/proj-s/access/files", strings.NewReader(`{"access":{}}`)),
+		"list objects":    httptest.NewRequest("GET", base+"/files/objects", nil),
+		"object metadata": httptest.NewRequest("GET", base+"/files/objects/n.txt", nil),
+	}
+	for name, req := range requests {
+		w := rig.serve(req)
+		if w.Code >= 300 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+		for _, bad := range []string{"bkt_", rig.bucket.ID, "bucketId"} {
+			if strings.Contains(w.Body.String(), bad) {
+				t.Errorf("%s: the answer shows %q: %s", name, bad, w.Body.String())
+			}
+		}
+	}
+}
+
 func TestTusAnswersOnlyToSealedIDsOfItsOwnProject(t *testing.T) {
 	r, h, _, _ := newTusStorageRouterWithBackend(t)
 	links := h.svc.Links()

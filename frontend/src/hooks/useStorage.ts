@@ -12,7 +12,6 @@ export type AccessScope = '' | 'own' | 'all';
 export type BucketAccess = Record<string, { read?: AccessScope; write?: AccessScope; delete?: AccessScope }>;
 
 export interface Bucket {
-  id: string;
   projectId: string;
   name: string;
   public: boolean;
@@ -34,7 +33,6 @@ export const useUpdateBucketAccess = (projectId: string, bucket: string) => {
 
 export interface StorageObject {
   id: string;
-  bucketId: string;
   key: string;
   size: number;
   mimeType?: string;
