@@ -113,7 +113,8 @@ func TestCors_PutValidatesEntries(t *testing.T) {
 	}{
 		{"absolute origins", corsBody([]string{testCorsOriginA, testCorsOriginB}), http.StatusOK},
 		{"empty list clears", corsBody([]string{}), http.StatusOK},
-		{"missing list clears", map[string]interface{}{}, http.StatusOK},
+		{"missing list is refused", map[string]interface{}{}, http.StatusBadRequest},
+		{"misspelt list is refused", map[string]interface{}{"origins": []string{testCorsOriginA}}, http.StatusBadRequest},
 		{"no scheme", corsBody([]string{"app.example.com"}), http.StatusBadRequest},
 		{"path", corsBody([]string{testCorsOriginA + "/"}), http.StatusBadRequest},
 		{"subdomain wildcard", corsBody([]string{"https://*.example.com"}), http.StatusBadRequest},
@@ -256,5 +257,40 @@ func TestCors_WithoutStoreIsUnavailable(t *testing.T) {
 	}
 	if w := doJSON(f.router, "PUT", testCorsPath, corsBody([]string{testCorsOriginA})); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("PUT without store: %d", w.Code)
+	}
+}
+
+func TestCors_PutWithAWrongFieldNameKeepsTheList(t *testing.T) {
+	f := setupCorsHandler(t)
+	f.cors.origins[testCorsProject] = []string{testCorsOriginA}
+	w := doJSON(f.router, "PUT", testCorsPath, map[string]interface{}{"origins": []string{testCorsOriginB}})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("a misspelt field must be refused, got %d %s", w.Code, w.Body.String())
+	}
+	if got := f.cors.origins[testCorsProject]; !reflect.DeepEqual(got, []string{testCorsOriginA}) {
+		t.Fatalf("a refused PUT changed the list: %v", got)
+	}
+	if w := doJSON(f.router, "PUT", testCorsPath, corsBody([]string{})); w.Code != http.StatusOK {
+		t.Fatalf("an explicit empty list must still clear: %d %s", w.Code, w.Body.String())
+	}
+	if got := f.cors.origins[testCorsProject]; len(got) != 0 {
+		t.Fatalf("explicit empty list must clear, got %v", got)
+	}
+}
+
+func TestCors_AddOriginAnswersTheSpecificReason(t *testing.T) {
+	f := setupCorsHandler(t)
+	for origin, want := range map[string]string{
+		"ftp://x.com":             "http:// or https://",
+		"https://ünï.example.com": "xn--",
+	} {
+		w := doJSON(f.router, http.MethodPost, testCorsPath+"/origins", map[string]string{"origin": origin})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%q: got %d %s, want a reason naming %q", origin, w.Code, w.Body.String(), want)
+		}
+	}
+	w := doJSON(f.router, http.MethodPost, testCorsPath+"/origins", map[string]string{"origin": "*"})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "one origin") {
+		t.Errorf("the wildcard keeps its old answer: %d %s", w.Code, w.Body.String())
 	}
 }
