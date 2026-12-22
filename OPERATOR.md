@@ -634,10 +634,13 @@ s3://excalibase-backups/{projectId}/cloud/{base,wals}/...
   `platform-db-backups`, ScheduledBackup `platform-db-backup`), so the plugin
   must be installed before platform-base when backups are enabled.
   **Retention is 10 days** (`platformDb.backup.retention=10d`, was 30): a
-  deleted account's personal data leaves the live database on day 7 and its
-  last backup is pruned after the next daily backup, so it is gone by about
-  day 18, inside the 20-day deletion limit. A restore can therefore reach back
-  10 days only. After any restore that gives the cluster a new `serverName`,
+  deleted account's row leaves the live database on day 7, and the address that
+  audit rows and other records keep is hashed on day 9 (see "What is kept of a
+  deleted account's address"). A backup taken before then is pruned once the
+  next daily backup is 10 days old, so the address is out of the live database
+  and of the platform backups by about day 20, inside the 20-day deletion
+  limit. An install that keeps platform backups longer holds it longer. A
+  restore can reach back 10 days only. After any restore that gives the cluster a new `serverName`,
   delete the old lineage's prefix from the bucket once the new cluster is
   verified: the Barman Cloud plugin prunes only the current `serverName`
   (plugin-barman-cloud issue 1253), so the old copy would otherwise stay for ever.
@@ -2316,24 +2319,25 @@ project and the background app start refuse a project created by a suspended
 member, so an org in good standing cannot resume such a project until that
 member is unsuspended or the project is recreated.
 
-## What is kept of a deleted account's address (EXC-1111d)
+## What is kept of a deleted account's address (EXC-1111d, EXC-1139)
 
-After an account is deleted its address stays readable for 20 days and is then replaced by a keyed digest (Vietnam Decree 356 Art 5: delete within 20 days; our reading, not a lawyer's). The 20 days count from the account's `studio_account.deleted` audit row. On the leading replica a sweep runs hourly (and once at boot), 200 accounts a batch, and does each account once (`account_email_retention` marks it); it logs counts only, never an address.
+Once an account is asked to be deleted its address stays readable for 9 days from the request and is then replaced by a keyed digest (Vietnam Decree 356 Art 5: delete within 20 days; our reading, not a lawyer's). The 9 days count from the request: `requested_at` while the deletion is pending, and once the account is gone its last `studio_account.delete_requested` audit row (an account with none counts from its `studio_account.deleted` row). A deletion that is still pending then, because a project or a shared org blocks it, is hashed too; it stays pending and finishes as before, with no final mail (there is no address left to send it to). On the leading replica a sweep runs hourly (and once at boot), 200 accounts a batch, and does each account once (`account_email_retention` marks it); it logs counts only, never an address.
 
-| Where | At 20 days |
+| Where | At 9 days |
 |---|---|
 | Audit rows of the account (`studio_account.deleted`, address changes): the `email`, `oldEmail` and `newEmail` keys | replaced by the digest; the rest of the row stays |
 | `credit_grant_claims` (kind `email`) | re-keyed to the digest (the one update the append-only ledger allows) |
 | `abuse_suspensions.email` | replaced by the digest |
 | `credit_notice_deliveries.recipient` | replaced by the digest once the notice is sent, failed or skipped; an unsent one holds the whole account for the next pass |
-| `email_verifications` of the account | deleted; any row expired 20 days is deleted too |
+| `email_verifications` of the account | deleted; any row expired 9 days is deleted too |
+| Still pending only: `users.email`, `studio_identities.email`, `studio_email_changes.old_email` and `new_email` | replaced by the digest. The address is free for a new sign-up from then on; a second account of it that is hashed later keeps `<digest>:<account id>` in `users.email` |
 | `ssh_tunnel_sessions.user_email_copy` | blanked; the session row keeps its own 90 days |
 
-The digest is `ehash1:` plus HMAC-SHA256 under `ACCOUNT_EMAIL_HASH_KEY` of the lower-cased, trimmed address. A new sign-up with the same address is refused a second sign-up credit: the grant check compares the plain claim (accounts deleted less than 20 days ago) and the digest (older ones). Without the key the plain comparison still works; the digest comparison and the sweep do not.
+The digest is `ehash1:` plus HMAC-SHA256 under `ACCOUNT_EMAIL_HASH_KEY` of the lower-cased, trimmed address. A new sign-up with the same address is refused a second sign-up credit: the grant check compares the plain claim (deletions asked less than 9 days ago) and the digest (older ones). Without the key the plain comparison still works; the digest comparison and the sweep do not.
 
 `ACCOUNT_EMAIL_HASH_KEY` (32 or more characters, used for nothing else): a single host gets it from `init.sh` for a new install; an install made before it runs `./init.sh --add-email-hash-key` once (it never changes a key that is there). On Kubernetes the platform-aio chart keeps a Secret across upgrades. While the key is missing the sweep does nothing, logs `ACCOUNT_EMAIL_HASH_KEY is missing` on every tick and raises the platform alert `platform.account-email-hash-key` (mailed to the platform admins like the other platform alerts); the alert resolves when the key is set. **Never change or lose the key.** A new key makes every address already hashed unrecognisable, and a deleted address can then earn a second sign-up credit. Back it up with the other platform secrets (the vault unseal key, the signing keys). Rows hashed under a lost key cannot be recovered or re-hashed: the addresses are gone by design.
 
-A test lists every column that may hold an address and fails when a new one has no rule (`pg_email_columns_integration_test.go`). Not covered: the auth service's own tables, the platform database's backups (their retention, EXC-1111a), and accounts removed without a deleted audit row (sign-up rollbacks hold no customer data).
+A test lists every column that may hold an address and fails when a new one has no rule (`pg_email_columns_integration_test.go`). Not covered: the auth service's own tables, the platform database's backups (a backup taken before day 9 holds the plain address until it is pruned: with 10 days of retention, about day 20), and accounts removed without a deleted audit row (sign-up rollbacks hold no customer data).
 
 ## Credits (EXC-866)
 
@@ -2342,7 +2346,7 @@ Off until `FEATURE_CREDITS=true` (Helm `env.FEATURE_CREDITS`, or `.env` on a sin
 Sign-up: Studio's sign-up form (email and OAuth) shows a credit terms checkbox while the flag is on; ticking it records the terms version and time, and leaving it empty still creates the account, without the credit. Every email-verification path (the link and an admin marking an address verified) tries the grant straight away; the sweeper stays as a backstop and the grant is idempotent. The admin Organizations table gains a Credit column.
 
 - **Money** is integer micro-dollars in an append-only ledger (`credit_entries`; triggers refuse UPDATE, DELETE and TRUNCATE) split across **lots** that each expire on their own date. Σ lots = balance = Σ entries always. There are no foreign keys to orgs or users, so deleting an org leaves its ledger.
-- **Sign-up credit:** a verified person who accepted the credit terms (Usage & credits page) gets it once, on their one free org. Claims on `user:<id>`, on the lower-cased, trimmed email (no other canonicalisation; 20 days after the account is deleted the claim holds its keyed digest instead, see "What is kept of a deleted account's address") and on each linked `github:`/`google:` subject make it once per person; an identity linked later is claimed too, under the same lock a grant holds. There is no limit on how many people hold it: every verified account gets it, and the capacity check on creating a database or app and on restores is what applies when the servers are full. The `credit_waitlist` table of earlier releases is no longer read or written; it is kept. A sweeper runs every minute on the leading replica.
+- **Sign-up credit:** a verified person who accepted the credit terms (Usage & credits page) gets it once, on their one free org. Claims on `user:<id>`, on the lower-cased, trimmed email (no other canonicalisation; 9 days after its deletion is asked the claim holds its keyed digest instead, see "What is kept of a deleted account's address") and on each linked `github:`/`google:` subject make it once per person; an identity linked later is claimed too, under the same lock a grant holds. There is no limit on how many people hold it: every verified account gets it, and the capacity check on creating a database or app and on restores is what applies when the servers are full. The `credit_waitlist` table of earlier releases is no longer read or written; it is kept. A sweeper runs every minute on the leading replica.
 - **Settings** (all read at boot; a bad value stops the boot): `CREDITS_TRIAL_DOLLARS` (300), `CREDITS_TRIAL_DAYS` (90), `CREDITS_ADMIN_GRANT_CAP_DOLLARS` (1000), `CREDITS_TERMS_VERSION` (v1; change it to ask everyone to accept new terms), `CREDITS_TERMS_URL`, `CREDITS_BILLING_STARTS_AT` (RFC3339 date, empty = none; see below).
 - **Expiry:** a lot expires only once the org's meter watermark (`credit_meter_watermarks`) has passed its date, so every hour before it is billed to it first. While no meter runs, an org expires by the clock. Once a meter runs (`Rules.Metered`, set by the metering change), an org the meter has not started on keeps its lots until its first watermark.
 - **Admin:** `POST /api/admin/console/orgs/{orgId}/credits` with `{amountMicros, reason, expiresAt?, stepUpCode}` and an `Idempotency-Key` header. Session only, `manage_orgs`, reason 8 to 500 characters, at most the cap per action; a negative amount takes credit back and is refused below zero. Its audit row is written in the same transaction as the ledger entry. Both grants (this one and the bulk one) need `stepUpCode`: the admin's current authenticator code, checked against their enrolled second step and spent by use (a missing, wrong or already used code answers 403; a locked second step answers 429). A request that is wrong in itself is refused with 400 before the code is looked at, so it does not use the code up.

@@ -127,7 +127,7 @@ func planGrant(ctx context.Context, tx *sql.Tx, userID string, rules credits.Rul
 	}
 	// The exact address, lower-cased and nothing else, so a deleted account's address cannot earn again.
 	identities = append(identities, claimKey{claimKindEmail, candidate.email})
-	// A claim of an account deleted 20 days ago holds the keyed digest of its address instead (EXC-1111d); the plain
+	// A claim of an account deleted 9 days ago holds the keyed digest of its address instead (EXC-1111d); the plain
 	// claim is checked always, the digest whenever the key is set.
 	lookups := identities
 	if hasher != nil {
