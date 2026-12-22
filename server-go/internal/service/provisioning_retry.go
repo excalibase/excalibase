@@ -200,6 +200,10 @@ func (s *ProvisioningService) vetFailedProject(inst *domain.DatabaseInstance) er
 	if inst.NoDatabase || inst.RestoredFromProjectID != "" || isProtected(inst) || isFailedRestore(inst) {
 		return ErrRetryNotRecoverable
 	}
+	// An interrupted create still being removed: the recovery finishes it, and the retry then works.
+	if removalPending(inst, createRemovalCleanup) {
+		return ErrRetryCleanupPending
+	}
 	if mode == domain.ModeDocker {
 		if !rollbackProven(inst, removeFailedBuildCleanup(inst.ProjectID)) {
 			return ErrRetryNotRecoverable

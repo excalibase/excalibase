@@ -31,34 +31,9 @@ const ReplicaInterruptedReason = "the replica's build was interrupted by a resta
 // While it is not done the log says so, and the next pass finishes it.
 const replicaRemovalCleanup = "remove what the interrupted read replica made"
 
-// pendingRemoval is the rollback log of a replica whose settling is fenced but whose removal is not done.
-func pendingRemoval() (string, error) {
-	return provisioner.EncodeCleanupResults([]provisioner.CleanupResult{{Name: replicaRemovalCleanup, OK: false, Error: "not finished"}})
-}
-
+// doneRemoval is the rollback log of a replica whose interrupted build is removed.
 func doneRemoval() (string, error) {
 	return provisioner.EncodeCleanupResults([]provisioner.CleanupResult{{Name: replicaRemovalCleanup, OK: true}})
-}
-
-// removalPending reports a FAILED replica whose interrupted build is not yet removed.
-func removalPending(inst *domain.DatabaseInstance) bool {
-	if inst.Status != string(domain.StageFailed) {
-		return false
-	}
-	for _, result := range parseRollbackLog(inst.RollbackLog) {
-		if result.Name == replicaRemovalCleanup && !result.OK {
-			return true
-		}
-	}
-	return false
-}
-
-// admitReplicaRecovery admits a replica still building or one failed with its removal pending.
-func admitReplicaRecovery(projectID, status string) error {
-	if status == string(domain.StatusProvisioning) || status == string(domain.StageFailed) {
-		return nil
-	}
-	return requireBuilding(projectID, status)
 }
 
 // replicaBuildKey is the lease key of a replica's build.
@@ -92,7 +67,7 @@ func (s *ProvisioningService) RecoverInterruptedReplicas(ctx context.Context) []
 	}
 	var recovered []string
 	for _, inst := range all {
-		if !inst.IsReadReplica() || (inst.Status != string(domain.StatusProvisioning) && !removalPending(inst)) {
+		if !inst.IsReadReplica() || (inst.Status != string(domain.StatusProvisioning) && !removalPending(inst, replicaRemovalCleanup)) {
 			continue
 		}
 		if s.recoverInterruptedReplica(ctx, inst.ProjectID) {
@@ -115,7 +90,7 @@ func (s *ProvisioningService) recoverInterruptedReplica(ctx context.Context, rep
 	}
 	defer releaseBuild()
 	// The project's own lease: a delete that holds it owns the replica now.
-	inst, release, err := s.holdProject(ctx, replicaID, OperationReplicaBuild, admitReplicaRecovery)
+	inst, release, err := s.holdProject(ctx, replicaID, OperationReplicaBuild, admitInterruptedRecovery)
 	if err != nil {
 		if !errors.Is(err, ErrProjectOperationRunning) && !errors.Is(err, storage.ErrProjectStatusChanged) {
 			log.Printf("recover interrupted replica %s: %v", replicaID, err)
@@ -123,7 +98,7 @@ func (s *ProvisioningService) recoverInterruptedReplica(ctx context.Context, rep
 		return false
 	}
 	defer release()
-	if !inst.IsReadReplica() || (inst.Status != string(domain.StatusProvisioning) && !removalPending(inst)) {
+	if !inst.IsReadReplica() || (inst.Status != string(domain.StatusProvisioning) && !removalPending(inst, replicaRemovalCleanup)) {
 		return false
 	}
 	// The login is removed from the vault; a sealed one cannot, so the pass waits for it to open.
@@ -164,23 +139,10 @@ func (s *ProvisioningService) finishReplicaRemoval(ctx context.Context, inst *do
 	return true
 }
 
-// fenceReplicaBuild turns a PROVISIONING replica into FAILED, with its removal pending, before anything is
-// removed. The build's own writes (touch, activate) land only on a PROVISIONING row, so a build whose lease was
-// lost with a database connection, and that is in fact still alive, can no longer make the row ACTIVE after its
-// namespace is gone; and if it wrote ACTIVE first, this write is refused and nothing is removed.
+// fenceReplicaBuild fences a replica's row before anything it made is removed.
 func (s *ProvisioningService) fenceReplicaBuild(inst *domain.DatabaseInstance) bool {
-	pending, err := pendingRemoval()
-	if err != nil {
-		log.Printf("ERROR: encode the removal of replica %s: %v", inst.ProjectID, err)
-		return false
-	}
-	inst.FailureReason = ReplicaInterruptedReason
-	inst.FailureStage, inst.FailureStep = inst.CurrentStage, inst.CurrentStep
-	inst.RollbackLog = pending
-	inst.Status = string(domain.StageFailed)
-	inst.CurrentStage = domain.StageFailed
-	if err := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); err != nil {
-		log.Printf("recover interrupted replica %s: the build moved on first: %v", inst.ProjectID, err)
+	if err := s.fenceBuild(inst, ReplicaInterruptedReason, replicaRemovalCleanup); err != nil {
+		log.Printf("recover interrupted replica %s: mark it failed: %v", inst.ProjectID, err)
 		return false
 	}
 	return true

@@ -29,6 +29,10 @@ const CreateInterruptedReason = "the project's build was interrupted by a restar
 // OperationCreate is the lease a project create holds for its whole build.
 const OperationCreate ProjectOperation = "project create"
 
+// createRemovalCleanup names, in the failed row's rollback log, the removal of what an interrupted create made.
+// While it is there and not done, a pass finishes it and a retry waits.
+const createRemovalCleanup = "remove what the interrupted project create made"
+
 const noProvisionerFormat = "no provisioner for database type %s"
 
 // holdCreate takes the lease of a project about to be created, before its row exists.
@@ -51,8 +55,9 @@ func buildLostProject(err error) bool {
 }
 
 // RecoverInterruptedCreates settles the creates whose process died: a project PROVISIONING with a database of
-// its own whose lease nobody holds. A build alive on another replica holds its lease and is left alone, as is
-// everything the other recoveries own (an add, a read replica, a restore).
+// its own whose lease nobody holds, or one already marked FAILED whose removal a pass did not finish. A build
+// alive on another replica holds its lease and is left alone, as is everything the other recoveries own (an add,
+// a read replica, a restore).
 func (s *ProvisioningService) RecoverInterruptedCreates(ctx context.Context) []string {
 	all, err := s.store.FindAll()
 	if err != nil {
@@ -61,7 +66,7 @@ func (s *ProvisioningService) RecoverInterruptedCreates(ctx context.Context) []s
 	}
 	var recovered []string
 	for _, inst := range all {
-		if !s.isCreateBuild(ctx, inst) {
+		if !removalPending(inst, createRemovalCleanup) && !s.isCreateBuild(ctx, inst) {
 			continue
 		}
 		if s.recoverInterruptedCreate(ctx, inst.ProjectID) {
@@ -91,10 +96,10 @@ func (s *ProvisioningService) isCreateBuild(ctx context.Context, inst *domain.Da
 	return !container.Native
 }
 
-// recoverInterruptedCreate reports whether the project was settled. Every step before the last write can run
-// again, so a pass cut anywhere leaves the row PROVISIONING for the next one.
+// recoverInterruptedCreate reports whether the project was settled. The row is fenced before anything is removed,
+// and every step after that can run again, so a pass cut anywhere is finished by the next one.
 func (s *ProvisioningService) recoverInterruptedCreate(ctx context.Context, projectID string) bool {
-	inst, release, err := s.holdProject(ctx, projectID, OperationCreate, requireBuilding)
+	inst, release, err := s.holdProject(ctx, projectID, OperationCreate, admitInterruptedRecovery)
 	if err != nil {
 		// A held lease is a build alive elsewhere; a changed status is a delete or a restore that came first.
 		if !errors.Is(err, ErrProjectOperationRunning) && !errors.Is(err, storage.ErrProjectStatusChanged) {
@@ -106,26 +111,37 @@ func (s *ProvisioningService) recoverInterruptedCreate(ctx context.Context, proj
 	if inst.NoDatabase || inst.IsReadReplica() || inst.RestoredFromProjectID != "" {
 		return false
 	}
+	building := inst.Status == string(domain.StatusProvisioning)
+	if !building && !removalPending(inst, createRemovalCleanup) {
+		return false // another pod settled it since the listing
+	}
 	// The logins are removed from the vault; a sealed one cannot, and a removal that stopped there would be
 	// logged by every pass. The pass waits for it to open, as a delete does.
 	if s.vault != nil && s.vault.Sealed() {
 		return false
 	}
+	if building {
+		if err := s.fenceBuild(inst, CreateInterruptedReason, createRemovalCleanup); err != nil {
+			log.Printf("recover interrupted create of %s: mark it failed: %v", projectID, err)
+			return false
+		}
+	}
+	return s.finishCreateRemoval(ctx, inst)
+}
+
+// finishCreateRemoval removes what the interrupted create made and records the removal on the fenced row.
+func (s *ProvisioningService) finishCreateRemoval(ctx context.Context, inst *domain.DatabaseInstance) bool {
 	// A pass cut by a stop must still end its removal, as a pass that began is finished.
 	cleanupCtx, cancel := provisioner.CleanupContext(ctx)
 	defer cancel()
 	rollback, err := s.undoInterruptedCreate(cleanupCtx, inst)
 	if err != nil {
-		log.Printf("ERROR: remove what the interrupted create of %s made: %v", projectID, err)
+		log.Printf("ERROR: remove what the interrupted create of %s made: %v (tried again by the next pass)", inst.ProjectID, err)
 		return false
 	}
-	inst.FailureReason = CreateInterruptedReason
-	inst.FailureStage, inst.FailureStep = inst.CurrentStage, inst.CurrentStep
-	inst.RollbackLog = rollback
-	inst.Status = string(domain.StageFailed)
-	inst.CurrentStage = domain.StageFailed
-	if err := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); err != nil {
-		log.Printf("ERROR: record the interrupted create of %s as failed: %v", projectID, err)
+	// A narrow write: the rest of the fenced row may have changed since it was read.
+	if err := s.store.RecordRollbackRetry(inst.ProjectID, rollback, inst.FailureReason, string(domain.StageFailed)); err != nil {
+		log.Printf("ERROR: record the removal of the interrupted create of %s: %v", inst.ProjectID, err)
 		return false
 	}
 	return true
