@@ -25,9 +25,12 @@ func NamespaceGone(ctx context.Context, probe NamespaceProber, namespace string)
 	return err == nil && !exists
 }
 
-// DeletedProjectNamespaceGone says whether a background loop leaves the project alone: its removal has begun and its
-// namespace is confirmed gone, so every call into the namespace can only fail and there is nothing left there to
-// serve. A live project that lost its namespace is a real fault and is not covered: its errors stay visible.
+// DeletedProjectNamespaceGone says whether a background loop leaves the project alone: nothing is serving from it and
+// its namespace is confirmed gone, so every call into the namespace can only fail. Two kinds of row qualify: one whose
+// removal has begun, and one whose build failed (a failed or interrupted build removes what it made, the namespace
+// included, and keeps the row so the failure can be read). A live project that lost its namespace is a real fault and
+// is not covered: its errors stay visible.
 func DeletedProjectNamespaceGone(ctx context.Context, probe NamespaceProber, inst *domain.DatabaseInstance) bool {
-	return inst != nil && domain.IsDeletionStatus(inst.Status) && NamespaceGone(ctx, probe, inst.Namespace)
+	return inst != nil && (domain.IsDeletionStatus(inst.Status) || inst.Status == string(domain.StageFailed)) &&
+		NamespaceGone(ctx, probe, inst.Namespace)
 }
