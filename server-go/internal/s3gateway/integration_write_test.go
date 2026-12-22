@@ -22,6 +22,33 @@ func (e *itEnv) writer() *s3.Client {
 	return client
 }
 
+// User metadata goes through the real gateway, control plane and catalogue: kept, returned on HEAD and GET, replaced
+// by the next put (EXC-1106).
+func (e *itEnv) putMetadata(t *testing.T) {
+	client := e.writer()
+	_, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt"), Body: bytes.NewReader([]byte("hello\n")),
+		Metadata: map[string]string{"color": "blue", "Owner": "ops"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := client.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt")})
+	if err != nil || head.Metadata["color"] != "blue" || head.Metadata["owner"] != "ops" || len(head.Metadata) != 2 {
+		t.Fatalf("head metadata = %v, %v", head, err)
+	}
+	object, err := client.GetObject(e.ctx, &s3.GetObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt")})
+	if err != nil || object.Metadata["color"] != "blue" {
+		t.Fatalf("get metadata = %v, %v", object, err)
+	}
+	_ = object.Body.Close()
+	if _, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt"), Body: bytes.NewReader([]byte("again\n"))}); err != nil {
+		t.Fatal(err)
+	}
+	head, err = client.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt")})
+	if err != nil || len(head.Metadata) != 0 {
+		t.Fatalf("a put with no metadata must clear it: %v, %v", head, err)
+	}
+}
+
 func (e *itEnv) putRoundTrip(t *testing.T) {
 	client := e.writer()
 	payload := make([]byte, 9<<20+3)

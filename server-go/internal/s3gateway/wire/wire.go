@@ -96,6 +96,8 @@ type ObjectRequest struct {
 type ObjectResponse struct {
 	ObjectInfo
 	URL string `json:"url,omitempty"`
+	// Metadata is the object's user-defined metadata, names in lowercase without the header prefix.
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // ErrorBody is a refusal in S3's terms; the gateway turns it into XML.
@@ -114,6 +116,8 @@ type PutRequest struct {
 	Key         string `json:"key"`
 	Size        int64  `json:"size"`
 	ContentType string `json:"contentType,omitempty"`
+	// Metadata is the client's x-amz-meta-* headers, names in lowercase without the prefix.
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // PutResponse is a link on the platform's network onto a staging key, the
@@ -136,6 +140,8 @@ type PutDoneRequest struct {
 	Key         string `json:"key"`
 	UploadID    string `json:"uploadId"`
 	Discard     bool   `json:"discard,omitempty"`
+	// Metadata is the object's user-defined metadata, recorded with the object when the upload is accepted.
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 type PutDoneResponse struct {

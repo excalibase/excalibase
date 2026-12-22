@@ -156,14 +156,18 @@ func bucketStatusOrDefault(status string) string {
 }
 
 func (s *Store) CreateObject(ctx context.Context, o *storagesvc.Object) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO storage_objects (id, bucket_id, key, size, mime_type, etag, owner_id, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	metadata, err := encodeUserMetadata(o.UserMetadata)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO storage_objects (id, bucket_id, key, size, mime_type, etag, owner_id, created_at, updated_at, user_metadata)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		 ON CONFLICT (bucket_id, key) DO UPDATE SET
 		   size = EXCLUDED.size, mime_type = EXCLUDED.mime_type, etag = EXCLUDED.etag,
-		   updated_at = EXCLUDED.updated_at`,
+		   updated_at = EXCLUDED.updated_at, user_metadata = EXCLUDED.user_metadata`,
 		o.ID, o.BucketID, o.Key, o.Size, o.MimeType, o.ETag, o.OwnerID,
-		o.CreatedAt, o.UpdatedAt)
+		o.CreatedAt, o.UpdatedAt, metadata)
 	return err
 }
 
@@ -304,15 +308,19 @@ func (s *Store) RecordObjectWithinQuota(ctx context.Context, projectID string, o
 	if capBytes > 0 && used+delta > capBytes {
 		return false, nil
 	}
+	metadata, err := encodeUserMetadata(o.UserMetadata)
+	if err != nil {
+		return false, err
+	}
 
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO storage_objects (id, bucket_id, key, size, mime_type, etag, owner_id, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		`INSERT INTO storage_objects (id, bucket_id, key, size, mime_type, etag, owner_id, created_at, updated_at, user_metadata)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		 ON CONFLICT (bucket_id, key) DO UPDATE SET
 		   size = EXCLUDED.size, mime_type = EXCLUDED.mime_type, etag = EXCLUDED.etag,
-		   updated_at = EXCLUDED.updated_at`,
+		   updated_at = EXCLUDED.updated_at, user_metadata = EXCLUDED.user_metadata`,
 		o.ID, o.BucketID, o.Key, o.Size, o.MimeType, o.ETag, o.OwnerID,
-		o.CreatedAt, o.UpdatedAt); err != nil {
+		o.CreatedAt, o.UpdatedAt, metadata); err != nil {
 		return false, fmt.Errorf("write object row: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -328,9 +336,29 @@ func (s *Store) RecordObjectWithinQuota(ctx context.Context, projectID string, o
 
 func (s *Store) GetObject(ctx context.Context, bucketID, key string) (*storagesvc.Object, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id, bucket_id, key, size, mime_type, etag, owner_id, created_at, updated_at
+		`SELECT id, bucket_id, key, size, mime_type, etag, owner_id, created_at, updated_at, user_metadata
 		 FROM storage_objects WHERE bucket_id = $1 AND key = $2`, bucketID, key)
-	return scanObject(row)
+	var raw []byte
+	o, err := scanObject(row, &raw)
+	if err != nil || o == nil {
+		return o, err
+	}
+	if err := json.Unmarshal(raw, &o.UserMetadata); err != nil {
+		return nil, fmt.Errorf("decode object metadata: %w", err)
+	}
+	return o, nil
+}
+
+// encodeUserMetadata is the JSON an object's S3 metadata is stored as; none is the empty object, never NULL.
+func encodeUserMetadata(metadata map[string]string) (string, error) {
+	if len(metadata) == 0 {
+		return "{}", nil
+	}
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return "", fmt.Errorf("encode object metadata: %w", err)
+	}
+	return string(encoded), nil
 }
 
 func (s *Store) GetQuotaBytes(ctx context.Context, projectID string) (int64, error) {
@@ -389,11 +417,11 @@ func scanBucket(r scannable) (*storagesvc.Bucket, error) {
 	return &b, nil
 }
 
-func scanObject(r scannable) (*storagesvc.Object, error) {
+func scanObject(r scannable, extra ...any) (*storagesvc.Object, error) {
 	var o storagesvc.Object
 	var mime, etag, owner sql.NullString
 	var created, updated time.Time
-	err := r.Scan(&o.ID, &o.BucketID, &o.Key, &o.Size, &mime, &etag, &owner, &created, &updated)
+	err := r.Scan(append([]any{&o.ID, &o.BucketID, &o.Key, &o.Size, &mime, &etag, &owner, &created, &updated}, extra...)...)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

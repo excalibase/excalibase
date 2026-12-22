@@ -38,8 +38,12 @@ func sha256Hex(b []byte) string {
 type rawPut struct {
 	path, keyID, secret, payloadHash string
 	headers                          map[string]string
-	body                             io.Reader
-	length                           int64
+	// unsigned are headers added after signing, so the signature does not cover them.
+	unsigned map[string]string
+	// repeated are headers sent more than once.
+	repeated map[string][]string
+	body     io.Reader
+	length   int64
 }
 
 // do sends the request signed by a real SDK signer with the payload hash the
@@ -52,9 +56,17 @@ func (g *rig) do(t *testing.T, method string, p rawPut) (int, string) {
 	for name, value := range p.headers {
 		req.Header.Set(name, value)
 	}
+	for name, values := range p.repeated {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
 	creds := aws.Credentials{AccessKeyID: p.keyID, SecretAccessKey: p.secret}
 	if err := v4.NewSigner(s3Signing).SignHTTP(context.Background(), creds, req, p.payloadHash, "s3", "us-east-1", *g.clock); err != nil {
 		t.Fatal(err)
+	}
+	for name, value := range p.unsigned {
+		req.Header.Set(name, value)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
