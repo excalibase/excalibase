@@ -11,6 +11,7 @@ import {
   primaryButton,
   secondaryButton,
 } from '../components/containers/ContainerBits';
+import { AppAddressLink } from '../components/containers/AppDomains';
 import { ReadFailed } from '../components/containers/ReadFailed';
 
 const LIST_POLL_MS = 5000;
@@ -35,14 +36,12 @@ function ContainerRow({ projectId, app }: { readonly projectId: string; readonly
         </Link>
         <p className="text-xs font-mono text-text-tertiary truncate">{app.image}</p>
         {app.url && (
-          <a
-            href={app.url}
-            target="_blank"
-            rel="noreferrer"
-            className="text-xs text-accent-primary-hover hover:underline"
-          >
-            {app.url}
-          </a>
+          <AppAddressLink
+            url={app.url}
+            projectId={projectId}
+            appId={app.id}
+            linkClassName="text-xs text-accent-primary-hover hover:underline"
+          />
         )}
       </div>
       <div className="flex items-center gap-4 flex-shrink-0">

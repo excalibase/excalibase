@@ -41,11 +41,13 @@ function renderPage({
   appHosting = true,
   apps = [app],
   deploys = [deploy({})],
-}: { appHosting?: boolean; apps?: App[]; deploys?: Deploy[] } = {}) {
+  certificate,
+}: { appHosting?: boolean; apps?: App[]; deploys?: Deploy[]; certificate?: { status: string } } = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config')
-      return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting } } as never);
+      return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting, customDomains: certificate !== undefined } } as never);
     if (url === '/projects/proj-1/apps/') return Promise.resolve({ data: apps } as never);
+    if (url === '/projects/proj-1/apps/app-1/certificate') return Promise.resolve({ data: certificate } as never);
     if (url === '/projects/proj-1/registry-credentials/')
       return Promise.resolve({ data: [] } as never);
     if (url.startsWith('/projects/proj-1/apps/app-1/deploys'))
@@ -84,6 +86,20 @@ describe('ContainersPage', () => {
     expect(row).toHaveTextContent('ghcr.io/acme/web:1.4.0');
     expect(await screen.findByTestId('container-status-app-1')).toHaveTextContent('Running');
     expect(screen.getByTestId('container-last-deploy-app-1')).toHaveTextContent('Revision 1');
+  });
+
+  test('an app whose certificate is being issued shows its address as text with the reason, not as a link', async () => {
+    const url = 'https://web-1.apps.example.com';
+    renderPage({ apps: [{ ...app, url }], certificate: { status: 'issuing' } });
+    expect(await screen.findByTestId('address-issuing')).toHaveTextContent('Certificate being issued');
+    expect(screen.queryByRole('link', { name: url })).not.toBeInTheDocument();
+  });
+
+  test('once the certificate is active the address is a link', async () => {
+    const url = 'https://web-1.apps.example.com';
+    renderPage({ apps: [{ ...app, url }], certificate: { status: 'active' } });
+    expect(await screen.findByRole('link', { name: url })).toHaveAttribute('href', url);
+    expect(screen.queryByTestId('address-issuing')).not.toBeInTheDocument();
   });
 
   test('a container that keeps restarting says so beside its status (EXC-651)', async () => {
