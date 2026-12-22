@@ -48,6 +48,8 @@ type KubeClient interface {
 	// via GetCRD (they carry a resourceVersion, which Create rejects).
 	UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error
 	DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error
+	// DeleteJobWithPods deletes a Job and what it owns; one already gone is not an error.
+	DeleteJobWithPods(ctx context.Context, namespace, name string) error
 	// CRDExists reports whether the named resource is still present. Used to
 	// confirm a database Cluster is really gone before its namespace is
 	// deleted — a namespace removed under a live Cluster wedges the
