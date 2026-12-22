@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
 
       # Rendered by the same package provisioning validates against, so the
@@ -65,7 +65,7 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
 
       # Docker Hub, the same registry and the same credentials cd.yml uses
@@ -217,7 +217,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
 
       # Generated from the catalogue rather than committed beside it, so the
