@@ -70,7 +70,7 @@ func (s *Service) previewSetFrom(ctx context.Context, projectID, appID string, h
 		}
 		stored = append(stored, variable)
 	}
-	if err := apphost.ValidatePreviewVariables(stored); err != nil {
+	if err := errors.Join(apphost.ValidatePreviewVariables(stored), apphost.CheckReservedPreviewVariables(held, stored)); err != nil {
 		return nil, nil, &InputError{Reason: err.Error()}
 	}
 	if err := s.checkShared(projectID, appID, stored); err != nil {
