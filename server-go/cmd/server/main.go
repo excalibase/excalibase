@@ -994,7 +994,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		s3KeysHandler:         wireS3Keys(cfg, s3KeyService, sqlStore, provSvc),
 		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc, storageHandler),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
-		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler}),
+		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler, alertSvc}),
 		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildSDKKeyManager(cfg, vc)),
 		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter, enforceGate).withAccess(vc, store),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),

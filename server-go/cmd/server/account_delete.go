@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -34,6 +35,8 @@ const accountDeleteTokensPerMinute = 10
 type accountDeleteParts struct {
 	service *accountdelete.Service
 	handler *handler.AccountDeleteHandler
+	// stuckAccounts is the admin console's list of deletions that cannot finish (EXC-1127).
+	stuckAccounts adminconsole.StuckAccountSource
 }
 
 // accountDeleteArgs are what the deletion reaches beyond the platform database.
@@ -47,6 +50,8 @@ type accountDeleteArgs struct {
 	vault    vaultclient.VaultClient
 	counter  ratelimit.Counter
 	admin    *handler.AuthHandler
+	// alerts is where a deletion that cannot finish raises its platform alerts; nil raises none.
+	alerts *service.AlertingService
 }
 
 func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
@@ -56,6 +61,7 @@ func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
 	mailer := handler.NewAccountDeletionMailer(a.mail, a.cfg.StudioURL, a.cfg.EmailProductName)
 	deps := accountdelete.Deps{Store: pg, Projects: projectLifecycle{prov: a.provSvc, store: a.store}, Notifier: mailer,
 		Auditor: accountdelete.NewAuditLog(a.sqlStore)}
+	deps = stuckReporting(deps, pg, mailer, a.alerts, func() service.AlertNotifier { return adminAlertNotifier(a.cfg, a.sqlStore, a.mail, a.alerts) })
 	if a.mfa != nil {
 		deps.ForgetMFA = a.mfa.Forget
 	}
@@ -73,7 +79,7 @@ func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
 	h.SetOwnership(pg, mailer)
 	h.SetAuditLog(a.sqlStore)
 	h.SetTokenLimit(sharedLimit(a.counter, "account-delete-token", custommw.PerIP, accountDeleteTokensPerMinute, time.Minute))
-	return accountDeleteParts{service: svc, handler: h}
+	return accountDeleteParts{service: svc, handler: h, stuckAccounts: stuckAccountList{store: pg}}
 }
 
 // mountAccountDeleteRoutes mounts the caller's own deletion under /api/auth/account. It ends every
