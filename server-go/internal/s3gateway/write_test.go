@@ -166,13 +166,12 @@ func TestPutRefusalsStoreAndStageNothing(t *testing.T) {
 		err  error
 		code string
 	}{
-		"a read-only key":                          {put(g.client(readKeyID, readSecret), "photos", 5), "AccessDenied"},
-		"a key not listing the bucket":             {put(g.client(rwdKeyID, rwdSecret), "backups", 5), "AccessDenied"},
-		"another project's bucket":                 {put(g.client(otherKeyID, otherSec), "photos", 5), "NoSuchBucket"},
-		"an unknown bucket":                        {put(g.client(allKeyID, allSecret), "nowhere-at-all", 5), "NoSuchBucket"},
-		"an object over the size limit":            {put(g.client(rwdKeyID, rwdSecret), "photos", 11), "EntityTooLarge"},
-		"another project's bucket by name":         {put(g.client(allKeyID, allSecret), "secrets-of-others", 5), "NoSuchBucket"},
-		"an empty object (the catalogue has none)": {put(g.client(rwdKeyID, rwdSecret), "photos", 0), "InvalidArgument"},
+		"a read-only key":                  {put(g.client(readKeyID, readSecret), "photos", 5), "AccessDenied"},
+		"a key not listing the bucket":     {put(g.client(rwdKeyID, rwdSecret), "backups", 5), "AccessDenied"},
+		"another project's bucket":         {put(g.client(otherKeyID, otherSec), "photos", 5), "NoSuchBucket"},
+		"an unknown bucket":                {put(g.client(allKeyID, allSecret), "nowhere-at-all", 5), "NoSuchBucket"},
+		"an object over the size limit":    {put(g.client(rwdKeyID, rwdSecret), "photos", 11), "EntityTooLarge"},
+		"another project's bucket by name": {put(g.client(allKeyID, allSecret), "secrets-of-others", 5), "NoSuchBucket"},
 	}
 	for name, c := range cases {
 		if code := errorCode(t, c.err); code != c.code {
@@ -181,6 +180,64 @@ func TestPutRefusalsStoreAndStageNothing(t *testing.T) {
 	}
 	if g.world.stageHits != 0 || stored(t, g, "proj-1", "photos", "x.bin") != nil || stored(t, g, "proj-2", "secrets-of-others", "x.bin") != nil {
 		t.Fatalf("a refused put reached the store (%d staging hits)", g.world.stageHits)
+	}
+}
+
+// An empty file is a file. The body is empty but the store must still be told
+// its length is zero: Go sends a request whose body is set and whose length is
+// zero chunked, and the signed link pins Content-Length: 0.
+func TestPutObject_EmptyBodyIsSentWithContentLengthZeroNotChunked(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	ctx := context.Background()
+	client := g.client(rwdKeyID, rwdSecret)
+	if _, err := client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("photos"), Key: aws.String("empty.txt"), Body: bytes.NewReader(nil)}); err != nil {
+		t.Fatalf("put of an empty object: %v", err)
+	}
+	body, ok := g.world.body("proj-1", "photos", "empty.txt")
+	if !ok || len(body) != 0 {
+		t.Fatalf("the empty object was not stored as zero bytes: ok=%v len=%d", ok, len(body))
+	}
+	if g.world.stageHits != 1 || g.world.stagedCount() != 0 {
+		t.Fatalf("staging: hits=%d staged=%d", g.world.stageHits, g.world.stagedCount())
+	}
+	got, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("photos"), Key: aws.String("empty.txt")})
+	if err != nil {
+		t.Fatalf("get of an empty object: %v", err)
+	}
+	defer got.Body.Close()
+	raw, _ := io.ReadAll(got.Body)
+	if len(raw) != 0 || aws.ToInt64(got.ContentLength) != 0 {
+		t.Fatalf("read back %d bytes, length %d", len(raw), aws.ToInt64(got.ContentLength))
+	}
+	head, err := client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("photos"), Key: aws.String("empty.txt")})
+	if err != nil || aws.ToInt64(head.ContentLength) != 0 {
+		t.Fatalf("head: %+v, %v", head, err)
+	}
+}
+
+// The digest of an empty body is checked like any other: the store is not told
+// of an empty object whose signature said it was something else.
+func TestPutObject_EmptyBodyWithWrongContentSha256IsRefused(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	status, raw := g.put(t, "/photos/forged-empty.txt", sha256Hex([]byte("AAAA")), nil)
+	if status != http.StatusBadRequest || !strings.Contains(raw, "XAmzContentSHA256Mismatch") {
+		t.Fatalf("an empty body that is not what was signed: %d %s", status, raw)
+	}
+	if _, ok := g.world.body("proj-1", "photos", "forged-empty.txt"); ok || g.world.stageHits != 0 || g.world.stagedCount() != 0 {
+		t.Fatalf("a refused empty put reached the store: hits=%d staged=%d", g.world.stageHits, g.world.stagedCount())
+	}
+}
+
+func TestPutObject_EmptyBodyWithTheEmptyDigestIsStored(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	if status, raw := g.put(t, "/photos/empty-signed.txt", sha256Hex(nil), nil); status != http.StatusOK {
+		t.Fatalf("an empty body signed with its own digest: %d %s", status, raw)
+	}
+	if body, ok := g.world.body("proj-1", "photos", "empty-signed.txt"); !ok || len(body) != 0 {
+		t.Fatalf("not stored as zero bytes: ok=%v len=%d", ok, len(body))
 	}
 }
 

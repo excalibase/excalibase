@@ -308,7 +308,7 @@ func (s *Service) SignUploadURL(ctx context.Context, projectID, bucketName, tier
 	if err := validateObjectKey(req.Key); err != nil {
 		return nil, err
 	}
-	if err := s.validateUploadRequest(ctx, projectID, tier, bucket, req); err != nil {
+	if err := s.validateUploadRequest(ctx, projectID, tier, bucket, req, false); err != nil {
 		return nil, err
 	}
 
@@ -364,8 +364,14 @@ func (s *Service) uploadTarget(ctx context.Context, projectID, bucketName string
 // and per-project storage quotas before a presigned PUT URL is issued.
 // Size and content type are required, not hints: a limit that is only
 // checked when the caller volunteers the metadata is not a limit.
-func (s *Service) validateUploadRequest(ctx context.Context, projectID, tier string, bucket *Bucket, req UploadURLRequest) error {
-	if req.Size <= 0 {
+//
+// A size of zero is refused unless allowEmpty: a link a customer holds cannot
+// pin a length of zero (the signer only binds content-length above zero), so
+// an empty declaration there would stand for any size. Only the S3 gateway
+// asks for allowEmpty, because its links never leave the platform's network
+// and it sends exactly the bytes it was given.
+func (s *Service) validateUploadRequest(ctx context.Context, projectID, tier string, bucket *Bucket, req UploadURLRequest, allowEmpty bool) error {
+	if req.Size < 0 || (req.Size == 0 && !allowEmpty) {
 		return invalidf("size is required and must be greater than zero")
 	}
 	mediaType, err := normaliseMIME(req.MimeType)
@@ -380,8 +386,8 @@ func (s *Service) validateUploadRequest(ctx context.Context, projectID, tier str
 // the declared metadata before a URL is issued, and against what the object
 // store actually holds when the upload is confirmed.
 func (s *Service) enforceObjectLimits(ctx context.Context, projectID, tier string, bucket *Bucket, size int64, mediaType string) error {
-	if size <= 0 {
-		return invalidf("object size must be greater than zero")
+	if size < 0 {
+		return invalidf("object size must not be negative")
 	}
 	if bucket.FileSize > 0 && size > bucket.FileSize {
 		return invalidf("file exceeds bucket size limit %d bytes", bucket.FileSize)

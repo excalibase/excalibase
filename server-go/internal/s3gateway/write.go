@@ -95,7 +95,11 @@ func (s *Server) stage(ctx context.Context, w http.ResponseWriter, link string, 
 		cancel()
 	})
 	defer deadline.Stop()
-	upstream, err := http.NewRequestWithContext(ctx, http.MethodPut, link, guarded)
+	payload, err := stagedPayload(guarded, body.Length())
+	if err != nil {
+		return "", guarded.failure(err)
+	}
+	upstream, err := http.NewRequestWithContext(ctx, http.MethodPut, link, payload)
 	if err != nil {
 		return "", unavailable()
 	}
@@ -117,6 +121,21 @@ func (s *Server) stage(ctx context.Context, w http.ResponseWriter, link string, 
 		return "", guarded.failure(errors.New("the body was not read to its end"))
 	}
 	return resp.Header.Get("ETag"), nil
+}
+
+// stagedPayload is what the store's request carries. An empty body is read to
+// its end here, so the signature's digests are checked before the store is
+// contacted, and is then sent as http.NoBody: a request whose body is set and
+// whose length is zero is sent chunked, with no length, and the signed link
+// pins Content-Length: 0.
+func stagedPayload(guarded io.Reader, length int64) (io.Reader, error) {
+	if length != 0 {
+		return guarded, nil
+	}
+	if _, err := io.Copy(io.Discard, guarded); err != nil {
+		return nil, err
+	}
+	return http.NoBody, nil
 }
 
 // stallReader reads a request body and cuts the transfer when it makes no
