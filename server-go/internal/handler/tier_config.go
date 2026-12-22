@@ -219,6 +219,9 @@ func (h *TierHandler) Update(w http.ResponseWriter, r *http.Request) {
 		httpError(w, safeError(err), http.StatusBadRequest)
 		return
 	}
+	if !h.planOrderKept(w, r, tier, tc, current) {
+		return
+	}
 	if !h.instancesFitThePlatform(w, r, tier, tc.Instances) {
 		return
 	}
