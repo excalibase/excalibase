@@ -100,7 +100,9 @@ func (p emailRetentionPass) run(ctx context.Context) {
 func wireEmailRetention(cfg config.AppConfig, sqlStore storage.PlatformStore, alerts *service.AlertingService, notifier service.AlertNotifier) func() {
 	work, ok := sqlStore.(emailRetentionWork)
 	if !ok {
-		return func() {}
+		return func() {
+			// Nothing was started: a store with no retention work has nothing to stop.
+		}
 	}
 	pass := emailRetentionPass{work: work, alerts: emailRetentionAlerts{alerts: alerts, notifier: notifier}, now: time.Now}
 	hasher, err := emailhash.New(config.AccountEmailHashKey())
