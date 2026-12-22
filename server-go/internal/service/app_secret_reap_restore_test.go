@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -64,7 +67,9 @@ func TestRemovedSecretVarStillRestoresAfterAFailedDeploy(t *testing.T) {
 // Once a deploy without the secret succeeds, nothing restores the old one: the entry goes.
 func TestRemovedSecretVarLeavesTheVaultWhenTheNextDeploySucceeds(t *testing.T) {
 	svc, deploys, _, vault, app := envDeployFixture(t)
-	svc.SetSecretSweeper(apphost.NewSecretReaper(vault, deploys, svc.apps))
+	clock := time.Now()
+	reaper := apphost.NewSecretReaper(vault, deploys, svc.apps).WithClock(func() time.Time { return clock }, func(time.Duration, func()) {})
+	svc.SetSecretSweeper(reaper)
 	ctx := context.Background()
 	first, err := svc.DeployApp(ctx, app.ProjectID, app.ID, "dev-1")
 	if err != nil {
@@ -82,7 +87,73 @@ func TestRemovedSecretVarLeavesTheVaultWhenTheNextDeploySucceeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForDeployStatus(t, deploys, second.ID, apphost.DeployStatusSucceeded)
+	if _, kept := vault.data[path]; !kept {
+		t.Fatal("the entry must wait out its grace first")
+	}
+	clock = clock.Add(apphost.ReapGrace + time.Second)
+	reaper.SweepApp(app.ProjectID, app.ID)
 	if _, kept := vault.data[path]; kept {
 		t.Fatal("no kept deploy names the secret any more: its vault entry must be gone")
+	}
+}
+
+type sweepRecorder struct{ swept []string }
+
+func (r *sweepRecorder) SweepApp(projectID, appID string) {
+	r.swept = append(r.swept, projectID+"/"+appID)
+}
+
+// A blue-green deploy keeps the old version's secrets while its standby is open; the sweep that ends the
+// standby is where they are released.
+func TestRetiringAStandbySweepsTheSecretsOfThatProjectsApps(t *testing.T) {
+	svc, _, _, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app)
+	recorder := &sweepRecorder{}
+	svc.SetSecretSweeper(recorder)
+	if got := svc.RetireExpiredStandbys(context.Background(), time.Now().Add(26*time.Hour)); got != 1 {
+		t.Fatalf("retired %d, want 1", got)
+	}
+	if want := app.ProjectID + "/" + app.ID; len(recorder.swept) != 1 || recorder.swept[0] != want {
+		t.Fatalf("swept %v, want [%s]", recorder.swept, want)
+	}
+	recorder.swept = nil
+	svc.RetireExpiredStandbys(context.Background(), time.Now().Add(27*time.Hour))
+	if len(recorder.swept) != 0 {
+		t.Fatalf("nothing was retired, nothing to sweep: %v", recorder.swept)
+	}
+}
+
+// A redeploy of an older deploy whose secret was reaped is refused with the variable named, before a deploy
+// is recorded or the cluster is touched.
+func TestRedeployOfAnOlderDeployWhoseSecretIsGoneIsRefusedBeforeTheCluster(t *testing.T) {
+	svc, deploys, kube, vault, app := envDeployFixture(t)
+	ctx := context.Background()
+	first, err := svc.DeployApp(ctx, app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, first.ID, apphost.DeployStatusSucceeded)
+	removeSecretVar(t, svc.apps, app)
+	second, err := svc.DeployApp(ctx, app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, second.ID, apphost.DeployStatusSucceeded)
+	delete(vault.data, apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY").Path) // reaped
+	before, calls := len(deploys.deploys), len(kube.Calls)
+
+	_, err = svc.RedeployApp(ctx, app.ProjectID, app.ID, first.ID, "dev-1")
+
+	if err == nil {
+		t.Fatal("the redeploy must be refused: its secret value is gone")
+	}
+	if !strings.Contains(err.Error(), "API_KEY") || strings.Contains(strings.ToLower(err.Error()), "vault") {
+		t.Fatalf("the refusal must name the variable and no internals: %q", err)
+	}
+	if !errors.Is(err, ErrRollbackImageRemoved) {
+		t.Errorf("the refusal must reach the customer as the same 422 the image refusal gets: %v", err)
+	}
+	if len(deploys.deploys) != before || len(kube.Calls) != calls {
+		t.Fatalf("a refused redeploy recorded a deploy or touched the cluster: deploys %d->%d, calls %d->%d", before, len(deploys.deploys), calls, len(kube.Calls))
 	}
 }

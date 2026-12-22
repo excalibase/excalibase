@@ -80,6 +80,9 @@ func (s *AppDeployService) redeployWith(ctx context.Context, projectID, appID, d
 		if err := s.refuseSweptImage(app, source); err != nil {
 			return nil, nil, err
 		}
+		if err := s.refuseGoneSecrets(source); err != nil {
+			return nil, nil, err
+		}
 		origin.CommitSHA = source.CommitSHA
 		meta := deployMeta{origin: origin, imageRef: source.ImageRef, digest: source.Digest, redeployOf: source.ID}
 		return s.rollout(context.WithoutCancel(ctx), app, source.Config, meta)

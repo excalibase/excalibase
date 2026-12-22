@@ -3,6 +3,7 @@ package apphost
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,7 +59,33 @@ func (s *reaperStore) Update(app *App, _ int) error {
 
 type reaperVault struct {
 	paths     map[string]bool
+	data      map[string]map[string]string
 	deleteErr error
+	// onGet runs when the entry at exactly this path is read.
+	onGetPath string
+	onGet     func()
+}
+
+func (v *reaperVault) Get(path string) (map[string]string, error) {
+	if v.onGet != nil && path == v.onGetPath {
+		v.onGet()
+	}
+	if !v.paths[path] {
+		return nil, errors.New("not found")
+	}
+	if d, ok := v.data[path]; ok {
+		return d, nil
+	}
+	return map[string]string{"value": "v:" + path}, nil
+}
+
+func (v *reaperVault) Put(path string, d map[string]string) error {
+	v.paths[path] = true
+	if v.data == nil {
+		v.data = map[string]map[string]string{}
+	}
+	v.data[path] = d
+	return nil
 }
 
 func (v *reaperVault) Delete(path string) error {
@@ -66,7 +93,40 @@ func (v *reaperVault) Delete(path string) error {
 		return v.deleteErr
 	}
 	delete(v.paths, path)
+	delete(v.data, path)
 	return nil
+}
+
+// entries counts the secret entries, not the reaper's markers.
+func (v *reaperVault) entries() int {
+	n := 0
+	for p := range v.paths {
+		if !strings.HasSuffix(p, markerSuffix) {
+			n++
+		}
+	}
+	return n
+}
+
+// tick moves the reaper's clock on by d.
+func tick(r *SecretReaper, d time.Duration) {
+	base := r.now()
+	r.now = func() time.Time { return base.Add(d) }
+}
+
+// settle is a sweep, the grace passing, and the sweep that follows it.
+func settle(r *SecretReaper, paths ...string) {
+	r.Reap("proj1", "app1", paths)
+	tick(r, ReapGrace+time.Second)
+	r.Reap("proj1", "app1", paths)
+}
+
+// graceless gives a store's reaper a fixed clock and no timers.
+func graceless(s Store) *SecretReaper {
+	r := s.(*reapingStore).reaper
+	r.now = func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) }
+	r.after = func(time.Duration, func()) {}
+	return r
 }
 
 func reaperFixture() (*reaperStore, *reaperVault, *App) {
@@ -78,9 +138,13 @@ func reaperFixture() (*reaperStore, *reaperVault, *App) {
 
 func TestReapingStoreDeletesTheRemovedSecretAndKeepsTheRest(t *testing.T) {
 	st, v, next := reaperFixture()
-	if err := ReapingSecrets(st, v, &keptDeploys{}).Update(next, 3); err != nil {
+	store := ReapingSecrets(st, v, &keptDeploys{})
+	r := graceless(store)
+	if err := store.Update(next, 3); err != nil {
 		t.Fatal(err)
 	}
+	tick(r, ReapGrace+time.Second)
+	r.Reap("proj1", "app1", []string{AppSecretRef("proj1", "app1", "S1").Path})
 	if v.paths[AppSecretRef("proj1", "app1", "S1").Path] {
 		t.Fatal("removed secret S1 is still in the vault")
 	}
@@ -95,7 +159,7 @@ func TestReapingStoreDeletesNothingWhenTheWriteFails(t *testing.T) {
 	if err := ReapingSecrets(st, v, &keptDeploys{}).Update(next, 3); !errors.Is(err, ErrAppVersionConflict) {
 		t.Fatalf("want the conflict, got %v", err)
 	}
-	if len(v.paths) != 2 {
+	if v.entries() != 2 {
 		t.Fatalf("a failed write must not delete: %v", v.paths)
 	}
 }
@@ -106,7 +170,7 @@ func TestReapingStoreDeletesNothingWhenTheRowMovedOnSinceTheRead(t *testing.T) {
 	if err := ReapingSecrets(st, v, &keptDeploys{}).Update(next, 3); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.paths) != 2 {
+	if v.entries() != 2 {
 		t.Fatalf("an old record that is not the one replaced must not drive a delete: %v", v.paths)
 	}
 }
@@ -167,6 +231,7 @@ func keptFixture(deploys *keptDeploys) (*SecretReaper, *reaperVault, string) {
 	st.stored.Env = []EnvVar{secretVar("proj1", "app1", "S2")}
 	r := NewSecretReaper(v, deploys, st)
 	r.now = func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) }
+	r.after = func(time.Duration, func()) {}
 	return r, v, AppSecretRef("proj1", "app1", "S1").Path
 }
 
@@ -187,7 +252,7 @@ func TestReapKeepsWhatAKeptDeployStillNames(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r, v, path := keptFixture(c.deploys)
-			r.Reap("proj1", "app1", []string{path})
+			settle(r, path)
 			if got := v.paths[path]; got != c.kept {
 				t.Fatalf("entry present = %v, want %v", got, c.kept)
 			}
@@ -211,7 +276,7 @@ func TestReapKeepsTheStandbyDeployOnlyWhileItsWindowIsOpen(t *testing.T) {
 			serving.Spec.Report = &DeployReport{Strategy: &StrategyReport{Kind: StrategyBlueGreen, StandbyDeployID: "d0", StandbyUntil: &until}}
 			// the store lists newest first, and GetLastSucceeded answers the first succeeded
 			r, v, path := keptFixture(&keptDeploys{all: []*Deploy{serving, standby}})
-			r.Reap("proj1", "app1", []string{path})
+			settle(r, path)
 			if got := v.paths[path]; got != c.kept {
 				t.Fatalf("entry present = %v, want %v", got, c.kept)
 			}
@@ -221,7 +286,7 @@ func TestReapKeepsTheStandbyDeployOnlyWhileItsWindowIsOpen(t *testing.T) {
 
 func TestReapDeletesNothingWhenWhatIsKeptCannotBeRead(t *testing.T) {
 	r, v, path := keptFixture(&keptDeploys{listErr: errors.New("db down")})
-	r.Reap("proj1", "app1", []string{path})
+	settle(r, path)
 	if !v.paths[path] {
 		t.Fatal("an unreadable deploy store must delete nothing")
 	}
@@ -232,10 +297,101 @@ func TestSweepAppReapsASecretOnlyOldDeploysName(t *testing.T) {
 	s2 := secretVar("proj1", "app1", "S2") // an old deploy names it too, but the app's env still holds it
 	r, v, path := keptFixture(&keptDeploys{all: []*Deploy{deployWith("d1", DeployStatusSucceeded), deployWith("d0", DeployStatusSucceeded, s1, s2)}})
 	r.SweepApp("proj1", "app1")
+	tick(r, ReapGrace+time.Second)
+	r.SweepApp("proj1", "app1")
 	if v.paths[path] {
 		t.Fatal("only an old deploy names S1: the sweep must delete it")
 	}
 	if !v.paths[AppSecretRef("proj1", "app1", "S2").Path] {
 		t.Fatal("S2 is still a variable of the app and must stay")
+	}
+}
+
+// The vault records no write time, so a re-added value must be told apart from the removed one by what the
+// reaper itself marked.
+func TestReapNeverDeletesAValueTheCustomerRewroteAfterTheMark(t *testing.T) {
+	r, v, path := keptFixture(&keptDeploys{})
+	r.Reap("proj1", "app1", []string{path}) // the PATCH that removed S1: marked, still there
+	if !v.paths[path] {
+		t.Fatal("the first sight of an unreferenced entry must not delete it")
+	}
+	tick(r, 5*24*time.Hour)
+	// the customer adds S1 again: the value is saved first, the app a moment later
+	v.data[path] = map[string]string{"value": "new-secret"}
+	r.Reap("proj1", "app1", []string{path}) // a sweep lands between the two steps
+	if got, err := v.Get(path); err != nil || got["value"] != "new-secret" {
+		t.Fatalf("the sweep deleted the customer's new value: %v %v", got, err)
+	}
+	tick(r, ReapGrace/2)
+	r.Reap("proj1", "app1", []string{path})
+	if !v.paths[path] {
+		t.Fatal("a value written again starts its grace over")
+	}
+}
+
+func TestReapDeletesOnlyAfterTheGrace(t *testing.T) {
+	r, v, path := keptFixture(&keptDeploys{})
+	r.Reap("proj1", "app1", []string{path})
+	tick(r, ReapGrace-time.Second)
+	r.Reap("proj1", "app1", []string{path})
+	if !v.paths[path] {
+		t.Fatal("deleted inside the grace")
+	}
+	tick(r, ReapGrace)
+	r.Reap("proj1", "app1", []string{path})
+	if v.paths[path] || v.paths[path+markerSuffix] {
+		t.Fatal("the entry and its marker must be gone once the grace has passed")
+	}
+}
+
+func TestReapLooksAgainWhenTheGraceEnds(t *testing.T) {
+	r, _, path := keptFixture(&keptDeploys{})
+	var delay time.Duration
+	r.after = func(d time.Duration, _ func()) { delay = d }
+	r.Reap("proj1", "app1", []string{path})
+	if delay <= ReapGrace {
+		t.Fatalf("a path inside its grace must be looked at once it ends, scheduled after %v", delay)
+	}
+}
+
+func TestReapDropsTheMarkerOfAVariableTheAppHoldsAgain(t *testing.T) {
+	r, v, path := keptFixture(&keptDeploys{})
+	r.Reap("proj1", "app1", []string{path})
+	if !v.paths[path+markerSuffix] {
+		t.Fatal("no marker written")
+	}
+	st := r.apps.(*reaperStore)
+	st.stored.Env = append(st.stored.Env, secretVar("proj1", "app1", "S1"))
+	r.Reap("proj1", "app1", []string{path})
+	if v.paths[path+markerSuffix] || !v.paths[path] {
+		t.Fatal("a referenced entry stays and loses its marker")
+	}
+}
+
+// The app is saved with the variable again after the sweep read what is kept and before it deletes.
+func TestReapLooksOnceMoreRightBeforeItDeletes(t *testing.T) {
+	r, v, path := keptFixture(&keptDeploys{})
+	r.Reap("proj1", "app1", []string{path})
+	tick(r, ReapGrace+time.Second)
+	st := r.apps.(*reaperStore)
+	v.onGetPath = path
+	v.onGet = func() { st.stored.Env = append(st.stored.Env, secretVar("proj1", "app1", "S1")) }
+	r.Reap("proj1", "app1", []string{path})
+	if !v.paths[path] {
+		t.Fatal("deleted a value the app now names")
+	}
+}
+
+func TestSavingTheAppDropsTheMarkersOfItsSecretVariables(t *testing.T) {
+	st, v, next := reaperFixture()
+	store := ReapingSecrets(st, v, &keptDeploys{})
+	graceless(store)
+	marker := AppSecretRef("proj1", "app1", "S2").Path + markerSuffix
+	v.paths[marker] = true
+	if err := store.Update(next, 3); err != nil {
+		t.Fatal(err)
+	}
+	if v.paths[marker] {
+		t.Fatal("S2 is a variable of the saved app: its marker must go")
 	}
 }

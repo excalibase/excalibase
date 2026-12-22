@@ -56,22 +56,15 @@ func TestReapingStoreAgainstRealVaultAndStore(t *testing.T) {
 		}
 	}
 
-	stored, err := reaping.Get(app.ProjectID, app.ID)
-	if err != nil || stored == nil {
-		t.Fatalf("get: %v %v", stored, err)
-	}
-	next := *stored
-	next.Env = nil
-	for _, e := range stored.Env {
-		if e.Name != "S1" {
-			next.Env = append(next.Env, e)
-		}
-	}
-	if err := reaping.Update(&next, stored.Version); err != nil {
-		t.Fatal(err)
-	}
+	dropVar(t, reaping, app, "S1")
 
 	gone := apphost.AppSecretRef(app.ProjectID, app.ID, "S1").Path
+	if _, err := v.Get(gone); err != nil {
+		t.Fatalf("the first sight only marks the entry: %v", err)
+	}
+	later := apphost.NewSecretReaper(v, apphost.NewPostgresDeployStore(sharedDB), store).
+		WithClock(func() time.Time { return time.Now().Add(apphost.ReapGrace + time.Minute) }, func(time.Duration, func()) {})
+	later.Reap(app.ProjectID, app.ID, []string{gone})
 	if _, err := v.Get(gone); err == nil {
 		t.Fatal("the removed secret S1 can still be read from the vault")
 	}
@@ -132,7 +125,13 @@ func TestRemovedSecretStaysForTheServingDeployThenLeavesTheRealVault(t *testing.
 		t.Fatal(err)
 	}
 	serve(t, deploys, after, "dev-2")
-	apphost.NewSecretReaper(v, deploys, store).SweepApp(app.ProjectID, app.ID)
+	reaper := apphost.NewSecretReaper(v, deploys, store).WithClock(time.Now, func(time.Duration, func()) {})
+	reaper.SweepApp(app.ProjectID, app.ID)
+	if rows := vaultRows(t, path); rows != 1 {
+		t.Fatalf("the entry waits out its grace: rows=%d", rows)
+	}
+	reaper.WithClock(func() time.Time { return time.Now().Add(apphost.ReapGrace + time.Minute) }, func(time.Duration, func()) {})
+	reaper.SweepApp(app.ProjectID, app.ID)
 
 	if rows := vaultRows(t, path); rows != 0 {
 		t.Fatalf("no kept deploy names S1: its vault row must be gone, rows=%d", rows)

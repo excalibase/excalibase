@@ -39,12 +39,6 @@ func containsPath(paths []string, path string) bool {
 	return false
 }
 
-// SecretDeleter removes one vault entry for good (the platform vault keeps no
-// older versions: a delete drops the row).
-type SecretDeleter interface {
-	Delete(path string) error
-}
-
 // reapingStore removes the vault entry of every secret variable an update
 // drops, once the row write has gone through and no deploy the platform may
 // still render points at it (EXC-1105).
@@ -57,7 +51,7 @@ type reapingStore struct {
 // vault entries of secret variables the new env no longer holds, unless a kept
 // deploy still references them (see SecretReaper). With no vault the store is
 // returned as it is.
-func ReapingSecrets(inner Store, vault SecretDeleter, deploys DeployStore) Store {
+func ReapingSecrets(inner Store, vault SecretVault, deploys DeployStore) Store {
 	if vault == nil {
 		return inner
 	}
@@ -75,6 +69,7 @@ func (s *reapingStore) Update(app *App, expectedVersion int) error {
 	if err := s.Store.Update(app, expectedVersion); err != nil {
 		return err
 	}
+	s.reaper.Release(app)
 	if readErr != nil || old == nil || old.Version != expectedVersion {
 		return nil
 	}
