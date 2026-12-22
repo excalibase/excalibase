@@ -24,12 +24,12 @@ func recordBy(user, backend, message string) string {
 func TestCustomerLogLineDropsThePlatformRolesRecords(t *testing.T) {
 	for _, user := range []string{"postgres", "streaming_replica", "auth_admin", "cdc_watcher", "excalibase_scheduler",
 		"documentdb", "excalibase_docbrowser", "cnpg_metrics_exporter", "held_restore_0123456789abcdef"} {
-		if got, keep := customerLogLine(recordBy(user, "client backend", "boom")); keep {
+		if got, keep := customerLogLine(recordBy(user, "client backend", "boom"), false); keep {
 			t.Errorf("%s: kept %q", user, got)
 		}
 	}
 	// A read replica's login (replica_<id>) only ever replicates.
-	if got, keep := customerLogLine(recordBy("replica_abc123", "walsender", "boom")); keep {
+	if got, keep := customerLogLine(recordBy("replica_abc123", "walsender", "boom"), false); keep {
 		t.Errorf("walsender: kept %q", got)
 	}
 }
@@ -39,7 +39,7 @@ func TestCustomerLogLineKeepsTheCustomersRoles(t *testing.T) {
 	for _, user := range []string{"", "app", "excalibase_app", "excalibase_runtime", "excalibase_reader",
 		"excalibase_preview_1", "replica_abc123", "held_restore_mine", "Postgres_reports"} {
 		want := "T UTC [1] ERROR: boom"
-		if got, keep := customerLogLine(recordBy(user, "client backend", "boom")); !keep || got != want {
+		if got, keep := customerLogLine(recordBy(user, "client backend", "boom"), false); !keep || got != want {
 			t.Errorf("%q: got %q, %v", user, got, keep)
 		}
 	}
@@ -68,13 +68,13 @@ func markedForms(user string) map[string]string {
 func TestCustomerLogLineKeepsTheCustomersMarkedStatements(t *testing.T) {
 	for _, user := range []string{"app", "excalibase_app"} {
 		for name, raw := range markedForms(user) {
-			if got, keep := customerLogLine(raw); !keep || !strings.Contains(got, "excalibase:platform") {
+			if got, keep := customerLogLine(raw, false); !keep || !strings.Contains(got, "excalibase:platform") {
 				t.Errorf("%s, %s: got %q, %v", user, name, got, keep)
 			}
 		}
 	}
 	// PostgreSQL's own stderr line names no login.
-	if _, keep := customerLogLine(rawStderr("LOG:  statement: " + markedStatement)); !keep {
+	if _, keep := customerLogLine(rawStderr("LOG:  statement: "+markedStatement), false); !keep {
 		t.Error("stderr in CNPG: dropped")
 	}
 }
@@ -85,7 +85,7 @@ func TestCustomerLogLineDropsThePlatformLoginsMarkedStatements(t *testing.T) {
 		if name == "record cut mid-line" {
 			continue
 		}
-		if got, keep := customerLogLine(raw); keep {
+		if got, keep := customerLogLine(raw, false); keep {
 			t.Errorf("%s: kept %q", name, got)
 		}
 	}
@@ -94,10 +94,10 @@ func TestCustomerLogLineDropsThePlatformLoginsMarkedStatements(t *testing.T) {
 // A single host's plain lines name no login, and its operator is the customer: the marker tells them apart.
 func TestCustomerLogLineDropsMarkedSingleHostLines(t *testing.T) {
 	for _, prefix := range []string{"2026-12-21 05:00:00 UTC [1] STATEMENT:  ", "2026-12-21 05:00:00 UTC [1] LOG:  statement: "} {
-		if got, keep := customerLogLine(prefix + markedStatement); keep {
+		if got, keep := customerLogLine(prefix+markedStatement, true); keep {
 			t.Errorf("kept %q", got)
 		}
-		if _, keep := customerLogLine(prefix + "SELECT 1/0"); !keep {
+		if _, keep := customerLogLine(prefix+"SELECT 1/0", true); !keep {
 			t.Errorf("%q: dropped the customer's statement", prefix)
 		}
 	}

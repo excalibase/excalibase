@@ -198,9 +198,9 @@ func (s *AuditService) libraryLoaded(ctx context.Context, inst *domain.DatabaseI
 	return err == nil && strings.Contains(out, "pgaudit")
 }
 
-// GetAuditLogs is the last pgaudit lines of the primary's log. CNPG writes
-// parsed pgaudit records under the "pgaudit" logger and leaves the others as
-// "AUDIT:" messages.
+// GetAuditLogs is the last pgaudit lines of the primary's log, as plain text.
+// CNPG writes parsed pgaudit records under the "pgaudit" logger and leaves the
+// others as "AUDIT:" messages.
 func (s *AuditService) GetAuditLogs(ctx context.Context, projectID string, lines int) (string, error) {
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
@@ -214,19 +214,23 @@ func (s *AuditService) GetAuditLogs(ctx context.Context, projectID string, lines
 	if err != nil {
 		return "", err
 	}
-	var audit []string
+	return auditTrail(podLog, inst.DeploymentMode == domain.ModeDocker, lines), nil
+}
+
+// auditTrail is the audit lines of a log as the customer reads them: under the rules of every database log line
+// (EXC-1138), with who ran each statement. It keeps the newest lines asked for, or all when none are.
+func auditTrail(podLog string, singleHost bool, lines int) string {
+	var audit strings.Builder
 	for _, line := range strings.Split(podLog, "\n") {
 		if strings.Contains(line, `"logger":"pgaudit"`) || strings.Contains(line, "AUDIT:") {
-			audit = append(audit, line)
+			audit.WriteString(line + "\n")
 		}
 	}
-	if lines > 0 && len(audit) > lines {
-		audit = audit[len(audit)-lines:]
+	shown := customerText(customerLogLines(audit.String(), singleHost, auditLogLine))
+	if lines <= 0 {
+		return shown
 	}
-	if len(audit) == 0 {
-		return "", nil
-	}
-	return strings.Join(audit, "\n") + "\n", nil
+	return cutLogLines(shown, lines, false)
 }
 
 func (s *AuditService) GetAuditConfig(ctx context.Context, projectID string) (*domain.AuditConfig, error) {

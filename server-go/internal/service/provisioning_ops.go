@@ -112,6 +112,8 @@ type LogSearch struct {
 	// Since is how far back Loki is searched; zero is an hour. The live pod log
 	// has only what the pod printed since it started.
 	Since time.Duration
+	// singleHost is the project's mode, set by SearchProjectLogs: the marker hides plain lines only there.
+	singleHost bool
 }
 
 // LogPage is one search's lines and, with retention per plan on, how long
@@ -145,7 +147,8 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 	if err != nil {
 		return LogPage{}, err
 	}
-	if s.k8sClient == nil || inst.DeploymentMode == domain.ModeDocker {
+	search.singleHost = inst.DeploymentMode == domain.ModeDocker
+	if s.k8sClient == nil || search.singleHost {
 		return s.searchSingleHostLogs(ctx, inst, search)
 	}
 	page := LogPage{KeptFor: s.logsKeptFor(ctx, inst)}

@@ -108,7 +108,7 @@ func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
 	}
 
 	inst := &domain.DatabaseInstance{ProjectID: testOpsDB, Namespace: testOpsDBNS, DBType: domain.PostgreSQL, Infra: domain.NewInfraNames(testOpsDB)}
-	lines, err := NewLokiReader(lokiURL, &http.Client{}).ReadLines(context.Background(), drainLogSelector(inst),
+	lines, err := NewLokiReader(lokiURL, &http.Client{}).ReadLines(context.Background(), drainLogSelector(inst), false,
 		at.Add(-time.Second).UnixNano(), time.Now().UnixNano(), 100)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestRealLokiLinesHidePasswordsAndThePlatform(t *testing.T) {
 	if found, err := svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 100, Term: "S3cret"}); err != nil || found != "" {
 		t.Fatalf("a search for the password found %q, %v", found, err)
 	}
-	lines, err := NewLokiReader(lokiURL, &http.Client{}).ReadLines(context.Background(), drainLogSelector(inst),
+	lines, err := NewLokiReader(lokiURL, &http.Client{}).ReadLines(context.Background(), drainLogSelector(inst), false,
 		at.Add(-time.Second).UnixNano(), time.Now().UnixNano(), 100)
 	if err != nil {
 		t.Fatal(err)

@@ -49,6 +49,7 @@ type cnpgLine struct {
 type cnpgRecord struct {
 	LogTime   string       `json:"log_time"`
 	UserName  string       `json:"user_name"`
+	Database  string       `json:"database_name"`
 	Backend   string       `json:"backend_type"`
 	ProcessID string       `json:"process_id"`
 	Severity  string       `json:"error_severity"`
@@ -72,25 +73,36 @@ type pgauditPart struct {
 }
 
 // customerLogLine is what a customer reads of one line of a database's log, and whether they read it at all
-// (EXC-1080). The platform's own records and statements are not theirs.
-func customerLogLine(raw string) (string, bool) {
-	text, keep := databaseLogLine(raw)
-	if !keep || markedPlainLine(raw) {
+// (EXC-1080). The platform's own records and statements are not theirs. singleHost is the project's mode.
+func customerLogLine(raw string, singleHost bool) (string, bool) {
+	text, keep := databaseLogLine(raw, cnpgRecord.text)
+	if !keep || (singleHost && markedPlainLine(raw)) {
 		return "", false
 	}
 	return text, true
 }
 
-// markedPlainLine is a single host's line of the platform's statement. Its plain lines name no login, and its
-// operator is the customer. On Kubernetes only a record's login hides it: anyone can write the marker.
+// auditLogLine is customerLogLine for the audit trail, whose records also say who ran them and where (EXC-1138).
+func auditLogLine(raw string, singleHost bool) (string, bool) {
+	text, keep := databaseLogLine(raw, cnpgRecord.auditText)
+	if !keep || (singleHost && markedPlainLine(raw)) {
+		return "", false
+	}
+	return text, true
+}
+
+// markedPlainLine is a plain line of the platform's statement. It names no login, so the marker tells it apart
+// only on a single host, whose operator is the customer. On Kubernetes (MOCO's mysqld, PostgreSQL's stderr)
+// anyone can write the marker: there only a record's login hides a line.
 func markedPlainLine(raw string) bool {
 	return !strings.HasPrefix(raw, cnpgStart) && strings.Contains(raw, platformsql.Marker)
 }
 
 // databaseLogLine is the database's part of a line. Of CloudNativePG's JSON only PostgreSQL's and pgaudit's
 // records of the customer's sessions, and what PostgreSQL itself wrote to stderr with a severity, are theirs, as
-// plain text; the operator's own lines are not. A line that is not that JSON is returned unchanged.
-func databaseLogLine(raw string) (string, bool) {
+// plain text written by render; the operator's own lines are not. A line that is not that JSON is returned
+// unchanged.
+func databaseLogLine(raw string, render func(cnpgRecord) string) (string, bool) {
 	if !strings.HasPrefix(raw, "{") {
 		return raw, true
 	}
@@ -107,7 +119,7 @@ func databaseLogLine(raw string) (string, bool) {
 	if line.Record.ofThePlatform() {
 		return "", false
 	}
-	return line.Record.text(), true
+	return render(*line.Record), true
 }
 
 // ofThePlatform is a record of the platform's own session. Only the platform's logins replicate.
@@ -139,11 +151,27 @@ func (l cnpgLine) fromCNPG() bool {
 
 // text is the record on one line, so its time and severity stay with all of it. Studio reads both from here.
 func (r cnpgRecord) text() string {
+	return r.textBy("")
+}
+
+// auditText is text with the session's login and database, where the record names them.
+func (r cnpgRecord) auditText() string {
+	var who string
+	if r.UserName != "" {
+		who = "user=" + r.UserName + " "
+	}
+	if r.Database != "" {
+		who += "db=" + r.Database + " "
+	}
+	return r.textBy(who)
+}
+
+func (r cnpgRecord) textBy(who string) string {
 	message := r.Message
 	if r.Audit != nil && r.Audit.AuditType != "" {
 		message = r.Audit.text()
 	}
-	text := r.LogTime + " [" + r.ProcessID + "] " + r.Severity + ": " + message
+	text := r.LogTime + " [" + r.ProcessID + "] " + who + r.Severity + ": " + message
 	if r.Detail != "" {
 		text += " DETAIL: " + r.Detail
 	}
@@ -161,12 +189,13 @@ func (a pgauditPart) text() string {
 		a.ObjectType, a.ObjectName, a.Statement, a.Parameter}, ",")
 }
 
-// customerLogLines applies customerLogLine to each line, leaving out those that are not the customer's.
-func customerLogLines(raw string) string {
+// customerLogLines applies customerLogLine or auditLogLine to each line, leaving out those that are not the
+// customer's.
+func customerLogLines(raw string, singleHost bool, read func(string, bool) (string, bool)) string {
 	var sb strings.Builder
 	for _, line := range strings.SplitAfter(raw, "\n") {
 		text, ended := strings.CutSuffix(line, "\n")
-		shown, keep := customerLogLine(text)
+		shown, keep := read(text, singleHost)
 		if !keep {
 			continue
 		}

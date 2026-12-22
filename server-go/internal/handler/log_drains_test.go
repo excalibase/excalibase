@@ -24,7 +24,7 @@ var drainKey = testutil.FixtureSecret("drain-key")
 
 type noLogs struct{}
 
-func (noLogs) ReadLines(_ context.Context, _ string, from, _ int64, _ int) ([]logdrain.Line, error) {
+func (noLogs) ReadLines(_ context.Context, _ string, _ bool, from, _ int64, _ int) ([]logdrain.Line, error) {
 	return []logdrain.Line{{TS: from, Line: "<b>LOG:  checkpoint</b>"}}, nil
 }
 func (noLogs) CountLines(context.Context, string, int64, int64) (int64, error) { return 0, nil }
