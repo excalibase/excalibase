@@ -1,5 +1,6 @@
 import type { Deploy } from '../../../../api/apps';
 import { DEPLOY_STATUS, canRollBack, onPlatformRegistry, plainFailureReason, type Tone } from '../../../containers/appCopy';
+import { redeployLabel } from '../../../containers/pipelineCopy';
 
 export interface DeployAction {
   readonly label: 'Redeploy' | 'Retry' | 'Roll back';
@@ -58,9 +59,11 @@ export function deployRows(deploys: readonly Deploy[], nameOf: NameOf = () => un
     const serving = deploy.id === servingId;
     const liveBefore = servingId !== undefined && list.findIndex((d) => d.id === servingId) > index;
     const allowed = canRollBack(index, serving, windowed(deploy));
+    const shown = describe(deploy, serving, liveBefore);
+    const note = [redeployLabel(deploy, list), shown.note].filter(Boolean).join(' · ');
     return {
       id: deploy.id, revision: deploy.revision, image: deploy.image, who: who(deploy, nameOf), createdAt: deploy.createdAt,
-      ...describe(deploy, serving, liveBefore), action: actionFor(deploy, serving, allowed),
+      ...shown, note, action: actionFor(deploy, serving, allowed),
     };
   });
 }

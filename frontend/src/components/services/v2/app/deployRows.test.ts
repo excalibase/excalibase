@@ -44,6 +44,20 @@ describe('deployRows', () => {
     expect(rows.map((r) => r.who)).toEqual(['mai', 'mai (CI)', 'Another account']);
   });
 
+  test('a redeploy is marked with the revision it ran again, before its other note', () => {
+    const rows = deployRows([deploy(3, 'succeeded', { redeployOf: 'd2' }), deploy(2, 'succeeded', { redeployOf: 'gone' }), deploy(1, 'succeeded')]);
+    expect(rows.map((r) => r.note)).toEqual([
+      'Redeploy of revision 2 · Current version',
+      'Redeploy of an earlier revision · Replaced by a newer deploy',
+      'Replaced by a newer deploy',
+    ]);
+  });
+
+  test('a redeploy still moving carries only the mark', () => {
+    const [row] = deployRows([deploy(2, 'rolling', { redeployOf: 'd1' }), deploy(1, 'succeeded')]);
+    expect(row.note).toBe('Redeploy of revision 1');
+  });
+
   test('a deploy still moving has no action', () => {
     const [row] = deployRows([deploy(2, 'rolling'), deploy(1, 'succeeded')]);
     expect(row.action).toBeNull();

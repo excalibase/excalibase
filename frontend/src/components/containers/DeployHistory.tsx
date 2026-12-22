@@ -3,6 +3,7 @@ import { RotateCcw } from 'lucide-react';
 import type { Deploy } from '../../api/apps';
 import { DEPLOY_STATUS, canRollBack, formatWhen, onPlatformRegistry } from './appCopy';
 import { ToneBadge, primaryButton, secondaryButton } from './ContainerBits';
+import { rerunText } from './pipelineCopy';
 
 interface DeployHistoryProps {
   readonly deploys: Deploy[];
@@ -64,8 +65,7 @@ function DeployRow({
       {confirming && (
         <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-purple-500/30 bg-purple-500/5 px-3 py-2">
           <p className="text-sm text-text-primary">
-            Roll back to revision {deploy.revision}? It runs {deploy.image} again with the settings
-            it had then.
+            Roll back to revision {deploy.revision} ({deploy.image})? {rerunText(deploy.revision)}
           </p>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button

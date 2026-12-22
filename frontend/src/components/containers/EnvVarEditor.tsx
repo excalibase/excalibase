@@ -1,6 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { DATABASE_VARIABLES, MYSQL_DATABASE_VARIABLES, type VarKind } from '../../api/apps';
 import { emptyEnvRow, looksSecret, needsSecretValue, type EnvRow } from './appFormModel';
+import { PORT_VARIABLE_NOTE } from './pipelineCopy';
 import { cn } from '../../utils/cn';
 
 export const inputClass =
@@ -165,6 +166,7 @@ export function EnvVarEditor({ rows, errors, databaseName, mysql, onChange }: En
               <Trash2 className="w-4 h-4" />
             </button>
           </div>
+          {row.name === 'PORT' && <p className="mt-1 text-xs text-text-tertiary">{PORT_VARIABLE_NOTE}</p>}
           {errors?.[index] && <p className="mt-1 text-xs text-bad-text">{errors[index]}</p>}
         </div>
       ))}
