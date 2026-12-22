@@ -18,14 +18,18 @@ const services = (over: Partial<ProjectServices> = {}): ProjectServices => ({
   appHosting: true, sitesOn: true, storageOffered: true, functionsOffered: true, loading: false, error: null, ...over,
 });
 
+const FREE_TIER = { tier: 'FREE', cpu: '0.5', memory: '512Mi', storageSize: '5Gi', instances: 1 };
+const STANDARD_TIER = { tier: 'STANDARD', cpu: '2', memory: '4Gi', storageSize: '50Gi', instances: 3 };
+
 const Where = () => <output data-testid="where">{useLocation().pathname}</output>;
 
-function setup(opts: { services?: ProjectServices; kind?: AddKind; step?: 1 | 2; databaseResponse?: unknown; fit?: unknown } = {}) {
+function setup(opts: { services?: ProjectServices; kind?: AddKind; step?: 1 | 2; databaseResponse?: unknown; fit?: unknown; tiers?: unknown[]; serverless?: boolean } = {}) {
   vi.clearAllMocks();
   vi.mocked(api.get).mockImplementation((async (url: string) => {
     if (url === '/postgres/catalog') return { data: { majors: [{ major: '16', available: true, documentDb: true }] } };
     if (url === '/mysql/catalog') return { data: { defaultVersion: '8.4', versions: [{ version: '8.4' }] } };
-    if (url === '/config') return { data: { deploymentMode: 'cloud', mysql: true, features: {} } };
+    if (url === '/config') return { data: { deploymentMode: 'cloud', mysql: true, features: {}, serverless: opts.serverless === true } };
+    if (url === '/tiers') return { data: opts.tiers ?? [] };
     if (url.includes('app-templates')) return { data: opts.fit ? [{ fit: opts.fit }] : [] };
     return { data: [] };
   }) as never);
@@ -72,9 +76,46 @@ describe('AddServiceDialog', () => {
     expect(screen.queryByText(/0\.5 vCPU/)).toBeNull();
   });
 
-  test('a database states the database size', async () => {
-    setup({ kind: 'database', fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' } });
-    expect(await screen.findByText(/Each database on the free plan: 0\.5 vCPU · 512 MiB/)).toBeInTheDocument();
+  test('a Free org with serverless on sees its sizes and the idle line', async () => {
+    setup({ kind: 'database', fit: { plan: 'FREE' }, tiers: [FREE_TIER, STANDARD_TIER], serverless: true });
+    expect(await screen.findByText(/Each database on the Free plan: 0\.5 vCPU · 512 MiB · 5 GiB disk\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Pauses when idle; you pay disk only while paused/)).toBeInTheDocument();
+  });
+
+  test('a Free org with serverless off sees its sizes and no idle line', async () => {
+    setup({ kind: 'database', fit: { plan: 'FREE' }, tiers: [FREE_TIER, STANDARD_TIER], serverless: false });
+    expect(await screen.findByText(/Each database on the Free plan: 0\.5 vCPU/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pauses when idle/)).toBeNull();
+  });
+
+  test('a Standard org sees the Standard sizes and no idle line', async () => {
+    setup({ kind: 'database', fit: { plan: 'STANDARD' }, tiers: [FREE_TIER, STANDARD_TIER], serverless: true });
+    expect(await screen.findByText(/Each database on the Standard plan: 2 vCPU · 4 GiB · 50 GiB disk, 3 copies\./)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.5 vCPU/)).toBeNull();
+    expect(screen.queryByText(/Pauses when idle/)).toBeNull();
+  });
+
+  test('before the plan is known the note names no size and no idle line', async () => {
+    setup({ kind: 'database', tiers: [FREE_TIER, STANDARD_TIER], serverless: true });
+    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/tiers'));
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('app-templates'))).toBe(true));
+    expect(await screen.findByText(/size follows your organization's plan/)).toBeInTheDocument();
+    expect(screen.queryByText(/vCPU/)).toBeNull();
+    expect(screen.queryByText(/Pauses when idle/)).toBeNull();
+  });
+
+  test('an install with no plan rows names no size and no idle line', async () => {
+    setup({ kind: 'database', fit: { plan: 'FREE' }, tiers: [], serverless: true });
+    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/tiers'));
+    expect(await screen.findByText(/size follows your organization's plan/)).toBeInTheDocument();
+    expect(screen.queryByText(/vCPU/)).toBeNull();
+    expect(screen.queryByText(/Pauses when idle/)).toBeNull();
+  });
+
+  test('an app note carries no idle line', async () => {
+    setup({ kind: 'app', fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' }, serverless: true });
+    expect(await screen.findByText(/each app gets 0\.25 vCPU/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pauses when idle/)).toBeNull();
   });
 
   test('offers only what the install allows', () => {

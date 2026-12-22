@@ -8,7 +8,9 @@ import { passwordProblem } from '../../../../utils/databasePassword';
 import { plainProvisionFailure } from '../../../../utils/provisionFailure';
 import { bucketNameProblem } from '../../../../pages/StoragePage';
 import { ProjectPasswordPanel } from '../../../ProjectPasswordPanel';
-import { appSizeNote, usePlanFit } from './appSize';
+import { appSizeNote, databaseSizeNote, usePlanFit } from './appSize';
+import { useTiers } from '../../../../api/tiers';
+import { useServerlessOffered } from '../../../../hooks/useDeploymentMode';
 import type { ServiceRef } from '../panelState';
 import { addChoices, continueRoute, type AddKind } from './addModel';
 import { ChoiceList } from './ChoiceList';
@@ -19,8 +21,7 @@ import { HINT } from './fieldStyles';
 import type { ProjectServices } from '../useProjectServices';
 
 const APP_NAME_PROBLEM = 'Use 2 to 50 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Names starting with proj- are reserved.';
-const PLAN_TAIL = 'Pauses when idle; you pay disk only while paused. Databases and buckets are created in one step; apps continue to a second step, sites and functions on their own page.';
-const DATABASE_NOTE = `Each database on the free plan: 0.5 vCPU · 512 MiB · 5 GiB disk. ${PLAN_TAIL}`;
+const PLAN_TAIL = 'Databases and buckets are created in one step; apps continue to a second step, sites and functions on their own page.';
 
 interface Props {
   readonly projectId: string;
@@ -50,7 +51,11 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
   const [issued, setIssued] = useState<string | null>(null);
   const busy = useRef(false);
   const choices = addChoices(services);
-  const appNote = appSizeNote(usePlanFit(projectId)) ?? '';
+  const fit = usePlanFit(projectId);
+  const tiers = useTiers();
+  const serverlessOn = useServerlessOffered();
+  const appNote = appSizeNote(fit) ?? '';
+  const databaseNote = databaseSizeNote(fit?.plan, tiers.data, serverlessOn);
   const choice = choices.find((entry) => entry.kind === kind);
   const needsEngine = kind === 'database' && engine === '';
 
@@ -117,7 +122,7 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
       )}
       {kind === 'database' && <DatabaseFields engine={engine} password={password} passwordError={passwordError} onEngine={setEngine} onPassword={setPassword} />}
       {failure && <p role="alert" className="px-5 pb-3 text-[13px] text-bad-text">{failure}</p>}
-      <p className={`${HINT} px-5 pb-4`}>{kind === 'app' ? `${appNote} ${PLAN_TAIL}`.trim() : DATABASE_NOTE}</p>
+      <p className={`${HINT} px-5 pb-4`}>{kind === 'app' ? `${appNote} ${PLAN_TAIL}`.trim() : `${databaseNote} ${PLAN_TAIL}`}</p>
       <div className="flex items-center gap-2 border-t border-border-primary px-5 py-3.5">
         <button type="button" className="btn ml-auto shrink-0 whitespace-nowrap" onClick={onCancel}>Cancel</button>
         <button type="submit" className="pri shrink-0 whitespace-nowrap disabled:opacity-60" disabled={pending || needsEngine}>{pending ? 'Creating…' : (choice?.cta ?? 'Continue')}</button>
