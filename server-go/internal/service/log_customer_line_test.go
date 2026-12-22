@@ -49,7 +49,7 @@ func TestCustomerLogLineUnwrapsPostgresRecords(t *testing.T) {
 		"empty":                   {"", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, keep := customerLogLine(c.raw)
+			got, keep := customerLogLine(c.raw, false)
 			if !keep || got != c.want {
 				t.Fatalf("customerLogLine = %q, %v; want %q", got, keep, c.want)
 			}
@@ -74,7 +74,7 @@ func TestCustomerLogLineDropsTheOperatorsLines(t *testing.T) {
 		"record of nothing":                    `{"level":"info","ts":"t","logger":"postgres","msg":"record"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, keep := customerLogLine(raw); keep {
+			if got, keep := customerLogLine(raw, false); keep {
 				t.Fatalf("kept %q", got)
 			}
 		})
@@ -189,7 +189,7 @@ func rawStderr(msg string) string {
 func TestCustomerLogLineShowsTheFailedStatement(t *testing.T) {
 	raw := `{"level":"info","ts":"t","logger":"postgres","msg":"record","logging_pod":"p","record":{"log_time":"T UTC","process_id":"1","error_severity":"ERROR","message":"division by zero","query":"select\n1/0"}}`
 	want := "T UTC [1] ERROR: division by zero STATEMENT: select 1/0"
-	if got, keep := customerLogLine(raw); !keep || got != want {
+	if got, keep := customerLogLine(raw, false); !keep || got != want {
 		t.Fatalf("got %q, %v; want %q", got, keep, want)
 	}
 }
@@ -219,7 +219,7 @@ func TestCustomerLogLineKeepsRawStderrWithASeverity(t *testing.T) {
 }
 
 func TestCustomerLogLineKeepsRawStderrOnOneLine(t *testing.T) {
-	got, keep := customerLogLine(rawStderr("PANIC:  could not locate a valid checkpoint record\r\nat 0/1"))
+	got, keep := customerLogLine(rawStderr("PANIC:  could not locate a valid checkpoint record\r\nat 0/1"), false)
 	if !keep || got != "PANIC:  could not locate a valid checkpoint record at 0/1" {
 		t.Fatalf("got %q, %v", got, keep)
 	}

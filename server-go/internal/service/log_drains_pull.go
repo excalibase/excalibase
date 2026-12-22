@@ -81,7 +81,7 @@ func (s *LogDrainService) Pull(ctx context.Context, limit int) ([]logdrain.Batch
 }
 
 func (s *LogDrainService) batchFor(ctx, readCtx context.Context, drain *domain.LogDrain, now time.Time) (logdrain.Batch, int, bool) {
-	batch, selector, err := s.prepare(drain)
+	batch, source, err := s.prepare(drain)
 	if err != nil {
 		s.recordFailure(ctx, drain, 0, err.Error(), now)
 		return logdrain.Batch{}, 0, false
@@ -92,12 +92,12 @@ func (s *LogDrainService) batchFor(ctx, readCtx context.Context, drain *domain.L
 		s.deferDrain(ctx, drain.ID, time.Unix(0, from).Add(s.ingestDelay+time.Second))
 		return logdrain.Batch{}, 0, false
 	}
-	if from, err = s.skipBacklog(ctx, readCtx, drain, selector, from, end); err != nil {
+	if from, err = s.skipBacklog(ctx, readCtx, drain, source.selector, from, end); err != nil {
 		log.Printf("log drain %s: skip ahead: %v", drain.ID, err)
 		s.deferDrain(ctx, drain.ID, now.Add(logStoreRetry))
 		return logdrain.Batch{}, 0, false
 	}
-	lines, err := s.logs.ReadLines(readCtx, selector, from+1, end, logdrain.MaxBatchLines)
+	lines, err := s.logs.ReadLines(readCtx, source.selector, source.singleHost, from+1, end, logdrain.MaxBatchLines)
 	if err != nil {
 		log.Printf("log drain %s: read logs: %v", drain.ID, err)
 		s.deferDrain(ctx, drain.ID, now.Add(logStoreRetry))
@@ -121,32 +121,39 @@ func (s *LogDrainService) batchFor(ctx, readCtx context.Context, drain *domain.L
 
 var errLogsNotForwardable = errors.New("the project's logs are not available for forwarding")
 
-// prepare resolves where the drain's batches go and the project's selector.
-func (s *LogDrainService) prepare(drain *domain.LogDrain) (logdrain.Batch, string, error) {
+// drainSource is where a drain reads from, and the project's mode, which decides what a marker hides.
+type drainSource struct {
+	selector   string
+	singleHost bool
+}
+
+// prepare resolves where the drain's batches go and where they are read from.
+func (s *LogDrainService) prepare(drain *domain.LogDrain) (logdrain.Batch, drainSource, error) {
 	inst, err := s.instances(drain.ProjectID)
 	if err != nil {
-		return logdrain.Batch{}, "", errLogsNotForwardable
+		return logdrain.Batch{}, drainSource{}, errLogsNotForwardable
 	}
 	selector, ok := s.drainSelector(inst)
 	if !ok {
-		return logdrain.Batch{}, "", errLogsNotForwardable
+		return logdrain.Batch{}, drainSource{}, errLogsNotForwardable
 	}
 	entry, err := s.readEntry(drain)
 	if err != nil {
 		log.Printf("log drain %s: %v", drain.ID, err)
-		return logdrain.Batch{}, "", errors.New("the drain's key could not be read")
+		return logdrain.Batch{}, drainSource{}, errors.New("the drain's key could not be read")
 	}
 	target := entry.Endpoint
 	if drain.Kind == logdrain.KindDatadog {
 		if target, err = logdrain.DatadogIntakeURL(drain.DatadogSite); err != nil {
-			return logdrain.Batch{}, "", errors.New("the drain's Datadog site is not supported")
+			return logdrain.Batch{}, drainSource{}, errors.New("the drain's Datadog site is not supported")
 		}
 	}
 	if target == "" || (entry.Secret == "" && (drain.Kind == logdrain.KindDatadog || drain.HeaderName != "")) {
-		return logdrain.Batch{}, "", errors.New("the drain's key or endpoint is missing; save it again")
+		return logdrain.Batch{}, drainSource{}, errors.New("the drain's key or endpoint is missing; save it again")
 	}
 	return logdrain.Batch{DrainID: drain.ID, ProjectID: drain.ProjectID, Kind: drain.Kind, Target: target,
-		HeaderName: drain.HeaderName, Secret: entry.Secret}, selector, nil
+			HeaderName: drain.HeaderName, Secret: entry.Secret},
+		drainSource{selector: selector, singleHost: inst.DeploymentMode == domain.ModeDocker}, nil
 }
 
 // skipBacklog moves a drain more than logMaxLag behind to just before end,

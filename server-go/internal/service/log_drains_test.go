@@ -35,7 +35,7 @@ func (f *fakeLogReader) noteDeadline(ctx context.Context) {
 	}
 }
 
-func (f *fakeLogReader) ReadLines(ctx context.Context, selector string, from, to int64, limit int) ([]logdrain.Line, error) {
+func (f *fakeLogReader) ReadLines(ctx context.Context, selector string, _ bool, from, to int64, limit int) ([]logdrain.Line, error) {
 	f.noteDeadline(ctx)
 	f.queries = append(f.queries, selector)
 	f.readArgs = append(f.readArgs, [2]int64{from, to})
