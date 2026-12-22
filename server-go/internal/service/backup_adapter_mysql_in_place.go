@@ -33,23 +33,17 @@ func (a *MySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *do
 }
 
 // TakeSafetyBackup runs a backup now and waits for its run to be in the bucket.
+// A run it gives up on is removed.
 func (a *MySQLBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
-	ref, err := a.TriggerManual(ctx, inst)
+	if err := a.RequireBackupRoom(ctx, inst); err != nil {
+		return "", restoreRoomRefusal(err)
+	}
+	ref, err := a.triggerRun(ctx, inst, max(minSafetyBackupDeadline, 2*a.poller.Timeout))
 	if err != nil {
 		return "", err
 	}
-	err = a.poller.WaitUntilReady(ctx, "safety backup "+ref.ID, func(ctx context.Context) (bool, error) {
-		status, err := a.BackupStatusOf(ctx, inst, ref.ID)
-		if err != nil {
-			log.Printf("in-place restore %s: read safety backup: %v", inst.ProjectID, err)
-			return false, nil
-		}
-		if status == backupStatusFailed {
-			return false, fmt.Errorf("backup %s failed", ref.ID)
-		}
-		return status == backupStatusCompleted, nil
-	})
-	if err != nil {
+	if err := a.awaitSafetyBackup(ctx, inst, ref.ID); err != nil {
+		a.abandonBackup(ctx, inst, ref.ID)
 		return "", err
 	}
 	// Named by its trigger id, as the list names it (EXC-650), once its run

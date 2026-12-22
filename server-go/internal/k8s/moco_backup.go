@@ -45,6 +45,11 @@ const (
 	// MOCODumpFile and MOCOBinlogFile are what a backup directory holds.
 	MOCODumpFile   = "dump.tar"
 	MOCOBinlogFile = "binlog.tar.zst"
+	// mysqlBackupDeadline ends a run that never starts, or never ends, so it
+	// does not wait for disk forever (EXC-1108). Above the time the largest
+	// plan's disk should take to dump; not measured at that size.
+	mysqlBackupDeadline = 12 * time.Hour
+	activeDeadlineField = "activeDeadlineSeconds"
 )
 
 // MySQL job phases as the platform reads them.
@@ -133,6 +138,7 @@ func BuildMySQLBackupPolicy(opts MySQLBackupOpts) (*unstructured.Unstructured, e
 			"successfulJobsHistoryLimit": int64(1),
 			"failedJobsHistoryLimit":     int64(1),
 			"backoffLimit":               int64(1),
+			activeDeadlineField:          int64(mysqlBackupDeadline.Seconds()),
 			"jobConfig":                  job,
 		},
 	}}, nil
@@ -299,6 +305,9 @@ func BuildManualMySQLBackupJob(cronJob *unstructured.Unstructured, at time.Time)
 		"kind":       "Job",
 		"spec":       spec,
 	}}
+	if _, found := spec[activeDeadlineField]; !found {
+		spec[activeDeadlineField] = int64(mysqlBackupDeadline.Seconds())
+	}
 	job.SetName(cronJob.GetName() + manualBackupInfix + at.UTC().Format("20060102150405"))
 	job.SetNamespace(cronJob.GetNamespace())
 	job.SetLabels(labels)
@@ -308,6 +317,11 @@ func BuildManualMySQLBackupJob(cronJob *unstructured.Unstructured, at time.Time)
 		APIVersion: "batch/v1", Kind: "CronJob", Name: cronJob.GetName(), UID: cronJob.GetUID(), Controller: &controller,
 	}})
 	return job, nil
+}
+
+// SetJobDeadline bounds how long a Job may be active.
+func SetJobDeadline(job *unstructured.Unstructured, deadline time.Duration) error {
+	return unstructured.SetNestedField(job.Object, int64(deadline.Seconds()), "spec", activeDeadlineField)
 }
 
 // IsMySQLBackupJob reports whether job is one of the project's backup runs,
@@ -390,5 +404,6 @@ func WithMySQLBackupSchedule(policy *unstructured.Unstructured, schedule string,
 		return nil, err
 	}
 	_ = unstructured.SetNestedField(out.Object, schedule, "spec", "schedule")
+	_ = unstructured.SetNestedField(out.Object, int64(mysqlBackupDeadline.Seconds()), "spec", activeDeadlineField)
 	return out, nil
 }

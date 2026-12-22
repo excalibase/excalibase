@@ -108,6 +108,11 @@ func (a *MySQLBackupAdapter) SetNameLock(lock func(key int64) storage.LeaderLock
 
 // TriggerManual starts a run now from MOCO's CronJob.
 func (a *MySQLBackupAdapter) TriggerManual(ctx context.Context, inst *domain.DatabaseInstance) (BackupRef, error) {
+	return a.triggerRun(ctx, inst, 0)
+}
+
+// triggerRun is TriggerManual with the Job's own deadline; 0 keeps the CronJob's.
+func (a *MySQLBackupAdapter) triggerRun(ctx context.Context, inst *domain.DatabaseInstance, deadline time.Duration) (BackupRef, error) {
 	cron, err := a.kube.GetCRD(ctx, k8s.CronJobGVR, inst.Namespace, k8s.MySQLBackupCronJobName(inst.Infra))
 	if err != nil {
 		return BackupRef{}, fmt.Errorf("the project's backup schedule is not running: %w", err)
@@ -125,6 +130,11 @@ func (a *MySQLBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Dat
 			var err error
 			if job, err = k8s.BuildManualMySQLBackupJob(cron, at); err != nil {
 				return err
+			}
+			if deadline > 0 {
+				if err := k8s.SetJobDeadline(job, deadline); err != nil {
+					return err
+				}
 			}
 			if err := a.recordManualRun(ctx, inst.ProjectID, job.GetName(), at); err != nil {
 				return err

@@ -71,7 +71,10 @@ func (h *BackupHandler) Routes(r chi.Router) {
 
 func (h *BackupHandler) TriggerBackup(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
-	result, err := h.svc.TriggerManualBackup(r.Context(), projectID)
+	result, err := h.svc.TriggerRequestedBackup(r.Context(), projectID)
+	if writeIfNoBackupRoom(w, err) {
+		return
+	}
 	if errors.Is(err, service.ErrBackupsNotConfigured) {
 		httpError(w, err.Error(), http.StatusConflict)
 		return
@@ -276,6 +279,15 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 		}
 		httpError(w, refusal.Error(), status)
 		return
+	}
+	// Only a running database is backed up before it is replaced.
+	if inst.Status == string(domain.StatusActive) {
+		if err := h.svc.RequireRestoreBackupRoom(r.Context(), inst); err != nil {
+			if !writeIfNoBackupRoom(w, err) {
+				httpError(w, safeError(err), http.StatusInternalServerError)
+			}
+			return
+		}
 	}
 	req.TargetProjectID = inst.ProjectID
 	// Left to the platform, "latest" is the newest backup that has completed
