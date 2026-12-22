@@ -52,7 +52,8 @@ type BucketExister interface {
 
 // Serving says whether a key's project may be served right now. CheckServing
 // answers nil for a project that may, ErrProjectNotServing for one that is
-// gone or being deleted, ErrOwnerSuspended for one whose owner is suspended,
+// gone or being deleted, ErrProjectReadOnly for one that exists but is not
+// running, ErrOwnerSuspended for one whose owner is suspended,
 // and any other error when the answer could not be read.
 type Serving interface {
 	CheckServing(ctx context.Context, projectID string) error

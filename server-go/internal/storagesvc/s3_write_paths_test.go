@@ -132,7 +132,7 @@ func TestConfirmUpload_ASaturatedProjectLockRefusesBeforeCopying(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects.put(testProjX, bucket.ID, stagingObjectKey("upl_1"), 5, "text/plain")
-	if _, err := svc.S3ConfirmPut(context.Background(), testProjX, "photos", "FREE", "o", "a.txt", "upl_1"); !errors.Is(err, busy) {
+	if _, err := svc.S3ConfirmPut(context.Background(), testProjX, "photos", "FREE", "o", S3PutDone{Key: "a.txt", UploadID: "upl_1"}); !errors.Is(err, busy) {
 		t.Fatalf("err = %v", err)
 	}
 	if objects.has(testProjX, bucket.ID, "a.txt") {

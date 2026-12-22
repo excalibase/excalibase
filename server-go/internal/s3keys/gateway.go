@@ -66,8 +66,10 @@ func (s *Service) Access(ctx context.Context, accessKeyID, bucket string, op Ope
 }
 
 // checkProject refuses a project that may not be served. A deleted or
-// being-deleted project is refused for every call, a suspended owner's only
-// for calls that change something (the rule Studio's storage routes follow).
+// being-deleted project is refused for every call, a suspended owner's, and a
+// project that is not running (paused, pausing, failed), only for calls that
+// change something (reads follow Studio's storage routes, which refuse only a
+// project under teardown).
 // A read that fails is returned as itself and the key is left alone.
 func (s *Service) checkProject(ctx context.Context, projectID string, op Operation) error {
 	if s.serving == nil {
@@ -78,6 +80,12 @@ func (s *Service) checkProject(ctx context.Context, projectID string, op Operati
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrOwnerSuspended):
+		if op == OpRead {
+			return nil
+		}
+		return ErrProjectNotServing
+	case errors.Is(err, ErrProjectReadOnly):
+		// Reads stay open, as Studio's storage routes keep them open; nothing may change the files.
 		if op == OpRead {
 			return nil
 		}
