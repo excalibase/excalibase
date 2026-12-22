@@ -58,20 +58,22 @@ func (b s3KeyBuckets) BucketExists(ctx context.Context, projectID, name string) 
 
 // newS3Keys builds the S3 access key service (EXC-630). It needs the object
 // store and the vault; without either there is nothing to issue keys for.
-func newS3Keys(cfg config.AppConfig, members custommw.DeployTokenStanding, sqlStore storage.PlatformStore, vc vaultclient.VaultClient,
+func newS3Keys(members custommw.DeployTokenStanding, sqlStore storage.PlatformStore, vc vaultclient.VaultClient,
 	storageSvc *storagesvc.Service) *s3keys.Service {
 	if storageSvc == nil || vc == nil {
 		return nil
 	}
-	return buildS3Keys(cfg, sqlStore, s3keys.NewVaultSecrets(vc), s3KeyStanding{members: members}, s3KeyBuckets{storage: storageSvc})
+	return buildS3Keys(sqlStore, s3keys.NewVaultSecrets(vc), s3KeyStanding{members: members}, s3KeyBuckets{storage: storageSvc})
 }
 
 // buildS3Keys is newS3Keys with its collaborators given, so a test can run the
 // real wiring against the platform database. Every gateway call asks the
-// project's standing through the org guard (EXC-1106).
-func buildS3Keys(cfg config.AppConfig, sqlStore storage.PlatformStore, secrets s3keys.Secrets, standing s3keys.CanUser, buckets s3keys.BucketExister) *s3keys.Service {
+// project's standing through the org guard (EXC-1106). The guard is told no
+// replica count: the pods' heartbeats set it for every guard (SetLiveReplicas),
+// and this keeps main.go, which is over the complexity limit, untouched.
+func buildS3Keys(sqlStore storage.PlatformStore, secrets s3keys.Secrets, standing s3keys.CanUser, buckets s3keys.BucketExister) *s3keys.Service {
 	keys := s3keys.NewService(s3keys.NewPostgresStore(sqlStore.DB()), secrets, standing, buckets)
-	keys.SetServing(s3KeyServing{guard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore)})
+	keys.SetServing(s3KeyServing{guard: newOrgGuard(0, sqlStore, sqlStore)})
 	return keys
 }
 

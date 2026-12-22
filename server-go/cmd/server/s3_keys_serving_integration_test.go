@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
@@ -65,7 +64,7 @@ func TestS3Keys_AProjectInItsDeletionGraceRefusesItsKeyAndTakesItBackOnCancel(t 
 		DBType: domain.PostgreSQL, Tier: domain.Free, Status: string(domain.StatusActive), Namespace: "excalibase-proj-s3"}); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	keys := buildS3Keys(config.AppConfig{}, platform, &memSecrets{m: map[string]string{}}, allowAll{}, anyBucket{})
+	keys := buildS3Keys(platform, &memSecrets{m: map[string]string{}}, allowAll{}, anyBucket{})
 	_, key, err := keys.Create(ctx, s3keys.CreateRequest{ProjectID: "proj-s3", Name: "nas", Actor: "s3-dev",
 		Permissions: s3keys.Permissions{Read: true, Write: true, Delete: true}})
 	if err != nil {

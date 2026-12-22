@@ -805,7 +805,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 
 	storageSvc := buildStorageService(cfg, sqlStore)
 	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc), provSvc, filesPurgerOf(storageSvc))
-	s3KeyService := newS3Keys(cfg, tokenStanding, sqlStore, vc, storageSvc)
+	s3KeyService := newS3Keys(tokenStanding, sqlStore, vc, storageSvc)
 	var storageHandler *handler.StorageHandler
 	if storageSvc != nil {
 		// A deleted project's files are cleared by the teardown itself: afterwards no row,
