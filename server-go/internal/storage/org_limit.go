@@ -34,7 +34,10 @@ var ErrOrgProjectLimitReached = errors.New("organisation has reached its project
 // (planbudget.ReservedDatabase). Retrying a FAILED project takes a slot again, so
 // a retry needs a free one (AdmitOrgProjectUpdate, UpdateIfStatusWithinOrgLimit).
 // A container that also holds an app or a site is not a failed project and keeps
-// counting (see the container clause of orgSlotHoldersSQL).
+// counting, and so does a project that was live and failed later: a failed major
+// upgrade leaves the row FAILED with the customer's data in place, and the upgrade
+// run on file says so (see orgSlotHoldersSQL). This status-only rule is the one the
+// in-memory stores use; they hold no upgrade runs.
 func HoldsOrgProjectSlot(status string) bool {
 	return status != string(domain.StatusPendingDeletion) && status != string(domain.StageFailed) && !domain.IsDeletionStatus(status)
 }

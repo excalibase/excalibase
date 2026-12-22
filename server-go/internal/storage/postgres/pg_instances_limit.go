@@ -158,9 +158,11 @@ func (s *Store) OrgSlotHolders(orgID string) ([]storage.SlotHolder, error) {
 //   - the org's project containers (a project is one slot however many databases it holds), except one that
 //     holds only read replicas, and except a failed project: a container whose primary databases all FAILED
 //     and that holds no app and no site (owner decision 21 Dec 2026, EXC-1096); the status shown is the
-//     oldest primary database's, empty when it has none;
+//     oldest primary database's, empty when it has none. A FAILED database that has a major upgrade run on
+//     file was live: only a live project can be upgraded, and a failed upgrade is the one write that leaves a
+//     once-live row FAILED. It still holds the customer's data and our resources, so it keeps its slot;
 //   - a database with no live container of its org to count it still holds a slot itself, so a failed or
-//     stale sync never frees one (a FAILED database is not one);
+//     stale sync never frees one (a FAILED database is not one, unless it was live: see above);
 //   - one row for each restore into a new project still running whose copy does not hold a slot itself: that
 //     restore took its slot when it was submitted (EXC-639), for the organisation recorded on the job.
 //
@@ -179,12 +181,14 @@ const orgSlotHoldersSQL = `
 	           AND NOT EXISTS (SELECT 1 FROM database_instances o WHERE o.container_id = c.id AND o.kind <> 'READ_REPLICA'))
 	  -- A failed project holds no slot; one that also runs an app or a site is in use and keeps it.
 	  AND NOT (EXISTS (SELECT 1 FROM database_instances f WHERE f.container_id = c.id AND f.kind <> 'READ_REPLICA')
-	           AND NOT EXISTS (SELECT 1 FROM database_instances f WHERE f.container_id = c.id AND f.kind <> 'READ_REPLICA' AND f.status <> $7)
+	           AND NOT EXISTS (SELECT 1 FROM database_instances f WHERE f.container_id = c.id AND f.kind <> 'READ_REPLICA'
+	                           AND (f.status <> $7 OR EXISTS (SELECT 1 FROM database_major_upgrades u WHERE u.project_id = f.project_id)))
 	           AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.container_id = c.id)
 	           AND NOT EXISTS (SELECT 1 FROM sites s WHERE s.container_id = c.id))
 	UNION ALL
 	SELECT COALESCE(d.project_name, ''), d.status FROM database_instances d
-	WHERE d.org_id = $1 AND d.status <> ALL($2) AND d.kind <> 'READ_REPLICA'
+	WHERE d.org_id = $1 AND d.kind <> 'READ_REPLICA'
+	  AND (d.status <> ALL($2) OR (d.status = $7 AND EXISTS (SELECT 1 FROM database_major_upgrades u WHERE u.project_id = d.project_id)))
 	  AND NOT EXISTS (SELECT 1 FROM projects p
 	                  WHERE p.id = d.container_id AND p.org_id = d.org_id AND p.deleted_at IS NULL AND p.status <> ALL($6))
 	UNION ALL

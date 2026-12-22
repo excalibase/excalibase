@@ -199,3 +199,67 @@ func TestReopenOfAFailedSecondDatabaseTakesNoNewSlot(t *testing.T) {
 		t.Fatalf("the project already holds its slot through its live database: %v", err)
 	}
 }
+
+// seedFailedUpgrade makes a project that was live and whose major upgrade failed: its row is FAILED and
+// the upgrade run that failed it is on file. That run is what tells it from a create that failed.
+func seedFailedUpgrade(t *testing.T, store *Store, project, org string) {
+	t.Helper()
+	if err := store.Create(slotFailedRow(project, org)); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	mustExec(t, store, `INSERT INTO database_major_upgrades (id, project_id, engine, from_version, to_version, status)
+		VALUES ($1, $2, 'POSTGRESQL', '16', '17', 'FAILED')`, "run-"+project, project)
+}
+
+// A project that was live and then failed (a major upgrade the deployment could not put back) still has the
+// customer's data and our resources: it keeps its slot, where a create that failed frees it.
+func TestFailedUpgradeKeepsItsSlotWhereAFailedCreateFreesIt(t *testing.T) {
+	store := testStore(t)
+	seedFailedUpgrade(t, store, "proj-upg-failed", "org-upg")
+	if err := store.CreateWithinOrgLimit(instanceRow("proj-upg-next", "org-upg"), 1); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
+		t.Fatalf("a project whose upgrade failed must keep its slot, got %v", err)
+	}
+	holders, err := store.OrgSlotHolders("org-upg")
+	if err != nil || len(holders) != 1 || holders[0].Status != string(domain.StageFailed) {
+		t.Fatalf("holders = %v (%v), want the upgraded project named", holders, err)
+	}
+	if err := store.Create(slotFailedRow("proj-create-failed", "org-create")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateWithinOrgLimit(instanceRow("proj-create-next", "org-create"), 1); err != nil {
+		t.Fatalf("a failed create must free the slot: %v", err)
+	}
+}
+
+// The same holds for a database with no live container to count it.
+func TestFailedUpgradeOfADatabaseWithNoLiveContainerKeepsItsSlot(t *testing.T) {
+	store := testStore(t)
+	seedFailedUpgrade(t, store, "proj-upg-orphan", "org-upg-orphan")
+	if _, err := store.seed().Exec(`UPDATE projects SET status = 'DELETED', deleted_at = now() WHERE org_id = 'org-upg-orphan'`); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := store.CountOrgProjects("org-upg-orphan"); err != nil || held != 1 {
+		t.Fatalf("held = %d (%v), want 1", held, err)
+	}
+	if err := store.Create(slotFailedRow("proj-never-live", "org-never-live")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.seed().Exec(`UPDATE projects SET status = 'DELETED', deleted_at = now() WHERE org_id = 'org-never-live'`); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := store.CountOrgProjects("org-never-live"); err != nil || held != 0 {
+		t.Fatalf("held = %d (%v), want 0 for a failed create", held, err)
+	}
+}
+
+// Retrying nothing: a failed upgrade is not a retry candidate, but writing it to another status never needs
+// a second slot, since it already holds one.
+func TestFailedUpgradeTakesNoNewSlotWhenItMoves(t *testing.T) {
+	store := testStore(t)
+	seedFailedUpgrade(t, store, "proj-upg-move", "org-upg-move")
+	back := slotFailedRow("proj-upg-move", "org-upg-move")
+	back.Status = "ACTIVE"
+	if err := store.UpdateIfStatusWithinOrgLimit(back, string(domain.StageFailed), 1); err != nil {
+		t.Fatalf("the project already holds its slot: %v", err)
+	}
+}

@@ -67,7 +67,7 @@ const (
 	stateCreating   = "being created"
 	stateRestoring  = "being restored"
 	stateNoDatabase = "no database"
-	stateFailedUsed = "failed, but still has an app or a site"
+	stateFailedUsed = "failed, but still in use"
 )
 
 // holderState says in the customer's words what state a project that holds a slot is in.
