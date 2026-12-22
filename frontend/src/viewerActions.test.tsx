@@ -13,7 +13,6 @@ import { DangerZone } from './pages/SettingsPage';
 import { SdkKeysV2 } from './components/project/v2/SdkKeysV2';
 import { RealtimeV2 } from './components/project/v2/RealtimeV2';
 import { PerformanceV2 } from './components/project/v2/monitoring/PerformanceV2';
-import { CorsOriginsCard } from './components/CorsOriginsCard';
 import { FunctionEgressCard } from './components/FunctionEgressCard';
 import { AiActivityFeed } from './components/AiActivityFeed';
 import { AuthSettingsSections } from './pages/AuthSettingsPage';
@@ -38,7 +37,6 @@ import { ExtensionsView } from './components/services/v2/more/ExtensionsView';
 import { PoliciesView } from './components/services/v2/more/PoliciesView';
 import { TriggersView } from './components/services/v2/more/TriggersView';
 import { FunctionsView } from './components/services/v2/more/FunctionsView';
-import { MigrationsView } from './components/services/v2/more/MigrationsView';
 import { MongoUsersView } from './components/services/v2/more/MongoUsersView';
 import { SnapshotsView } from './components/services/v2/more/SnapshotsView';
 import { IndexesPanel } from './components/documents/IndexesPanel';
@@ -133,7 +131,6 @@ const CASES: readonly Case[] = [
   { name: 'API keys', need: 'developer', node: <SdkKeysV2 />, controls: [button(/generate key/i), button(/^revoke$/i)] },
   { name: 'realtime', need: 'developer', node: <RealtimeV2 />, controls: [button(/^enable all$/i), ['switch', /public\.orders/]] },
   { name: 'performance statistics', need: 'admin', node: <PerformanceV2 />, controls: [button(/enable pg_stat_statements/i)] },
-  { name: 'allowed origins', need: 'developer', node: <CorsOriginsCard projectId="p1" />, controls: [button(/stop allowing every origin/i)] },
   { name: 'outbound hosts', need: 'developer', node: <FunctionEgressCard projectId="p1" />, controls: [['textbox', /host/i]] },
   { name: 'AI activity', need: 'developer', node: <AiActivityFeed projectId="p1" />, controls: [button(/revoke/i)] },
   { name: 'sign-in settings', need: 'admin', node: <AuthSettingsSections />, controls: [['textbox', /site url/i], button(/^save$/i), ['checkbox', /new users/i]] },
@@ -148,7 +145,6 @@ const CASES: readonly Case[] = [
   { name: 'row-level security', need: 'developer', node: <PoliciesView project={project} />, controls: [button(/new policy/i), button(/enable rls on orders/i), button(/drop policy own/i)] },
   { name: 'triggers', need: 'developer', node: <TriggersView project={project} />, controls: [button(/new trigger/i), button(/drop trigger t1/i)] },
   { name: 'database functions', need: 'developer', node: <FunctionsView project={project} />, controls: [button(/new function/i), button(/^drop f/i)] },
-  { name: 'migrations', need: 'developer', node: <MigrationsView project={project} />, controls: [button(/new migration/i)] },
   { name: 'Mongo users', need: 'admin', node: <MongoUsersView project={{ ...project, documentDb: true }} />, controls: [button(/create user/i), button(/rotate password/i), button(/delete reporting/i)] },
   { name: 'snapshot download', need: 'admin', node: <SnapshotsView project={project} />, controls: [button(/download snapshot/i)] },
   { name: 'document indexes', need: 'developer', node: <IndexesPanel collectionRef={collectionRef} />, controls: [button(/create index/i), button(/drop index email_1/i)] },

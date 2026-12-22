@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useProjectRead } from './useProjectGate';
 import type { SqlFinding } from '../types/schema';
 
 export interface MigrationRecord {
@@ -25,13 +26,14 @@ export interface MigrationRequest {
 }
 
 export const useMigrations = (projectId: string) => {
+  const { ask } = useProjectRead(projectId, 'developer');
   return useQuery({
     queryKey: ['migrations', projectId],
     queryFn: async () => {
       const response = await api.get<MigrationRecord[]>(`/provision/${projectId}/migrations`);
       return response.data;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && ask,
   });
 };
 

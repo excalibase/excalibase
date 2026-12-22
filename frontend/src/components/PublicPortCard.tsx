@@ -9,6 +9,7 @@ import { DatabaseAllowList } from './DatabaseAllowList';
 import { DatabaseBans } from './DatabaseBans';
 import { Button } from './Button';
 import { SshTunnelNote } from './SshTunnelNote';
+import { useProjectRead } from '../hooks/useProjectGate';
 
 interface PublicPortCardProps {
   readonly projectId: string;
@@ -39,6 +40,8 @@ export function PublicPortCard({ projectId, status, footer }: PublicPortCardProp
   const ipv6On = useFeatureEnabled('dbipv6').enabled;
   const sources = useAllowedSources(projectId, !!current);
   const access = sources.data?.access;
+  const read = useProjectRead(projectId, 'developer');
+  if (read.blocked) return null;
   if (current?.singleHost)
     return (
       <SingleHostPort host={current.host} port={current.port} available={current.available}>

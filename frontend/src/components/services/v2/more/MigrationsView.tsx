@@ -13,6 +13,7 @@ import { MigrationForm } from './MigrationForm';
 import { useAccountNames } from '../app/useAccountNames';
 import type { NameOf } from '../app/deployRows';
 import { RoleGate, RoleReason } from '../../../shared/RoleGate';
+import { useProjectGate, useProjectRead } from '../../../../hooks/useProjectGate';
 
 const DEFAULT_SQL = `-- Example: add a new table
 CREATE TABLE IF NOT EXISTS orders (
@@ -51,6 +52,8 @@ function History({ migrations, nameOf }: { readonly migrations: readonly Migrati
 export function MigrationsView({ project }: { readonly project: DatabaseInstance }) {
   const projectId = project.projectId;
   const list = useMigrations(projectId);
+  const read = useProjectRead(projectId, 'developer');
+  const { reason } = useProjectGate(projectId, 'developer', 'seeing migrations');
   const nameOf = useAccountNames(projectId);
   const { mutate: apply, isPending: applying, reset: resetApply } = useApplyMigration(projectId);
   const { mutate: plan, isPending: reviewing, reset: resetPlan } = usePlanMigration(projectId);
@@ -101,6 +104,7 @@ export function MigrationsView({ project }: { readonly project: DatabaseInstance
     });
   };
 
+  if (read.blocked) return <EmptyView testId="migrations-page" title="Migrations are not shown for your role">{reason}</EmptyView>;
   if (list.isPending) return <ListLoading />;
   if (list.isError) return <LoadFailed what="migrations" error={list.error} onRetry={() => { void list.refetch(); }} />;
   return (
