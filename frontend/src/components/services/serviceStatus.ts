@@ -30,3 +30,18 @@ export function databaseServiceStatus(
   if (project.currentStage === 'FAILED') return DATABASE_STATUS.FAILED;
   return DATABASE_STATUS[project.status] ?? { label: project.status, tone: 'neutral' };
 }
+
+// Words for a status shown as plain text (the container page's service rows). A status named here uses the platform's
+// own words; any other is spaced and capitalised, so a raw status such as PENDING_DELETION never reaches a customer.
+const SERVICE_STATUS_WORDS: Record<string, string> = {
+  PENDING_DELETION: DATABASE_STATUS.PENDING_DELETION.label,
+  DELETING: DATABASE_STATUS.DELETING.label,
+  BACKUPS_PENDING_DELETE: 'Deleted, backups pending purge',
+};
+
+export function serviceStatusLabel(status: string): string {
+  const known = SERVICE_STATUS_WORDS[status];
+  if (known) return known;
+  const spaced = status.replaceAll('_', ' ').toLowerCase();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
