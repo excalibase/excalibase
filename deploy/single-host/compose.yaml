@@ -392,6 +392,8 @@ services:
       REQUEST_METRICS_TARGETS: graphql-metrics:9464,auth-metrics:9465
       # Keys the triage agent's owner reference; required while the flag above is on (EXC-756).
       TRIAGE_OWNER_REF_KEY: ${TRIAGE_OWNER_REF_KEY:-}
+      # Keys the digest a deleted account's address becomes after 20 days (EXC-1111d); empty leaves the sweep off and raises an alert.
+      ACCOUNT_EMAIL_HASH_KEY: ${ACCOUNT_EMAIL_HASH_KEY:-}
       # The same ACCESS_TOKEN_TTL_SECONDS feeds auth's ACCESS_TTL, so the two cannot drift: it is how long a
       # retired signing key stays published (EXC-17).
       SIGNING_KEY_ACCESS_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-3600}
