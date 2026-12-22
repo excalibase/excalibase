@@ -161,7 +161,22 @@ type AlertChange struct {
 // Track keeps one open alert per project and metric while breached is true
 // and resolves it once it is not; newAlert builds the alert to raise.
 func (s *AlertingService) Track(projectID, metric string, breached bool, newAlert func() domain.Alert) AlertChange {
-	open := findAlert(s.GetActiveAlertsForProject(projectID), metric)
+	return s.TrackAmong(s.GetActiveAlertsForProject(projectID), projectID, metric, breached, newAlert)
+}
+
+// OpenForProject reads a project's open alerts, giving up when ctx ends. A table that cannot be read is
+// an error and not an empty list: a caller that read "none" would raise a second alert for each one open.
+func (s *AlertingService) OpenForProject(ctx context.Context, projectID string) ([]domain.Alert, error) {
+	if s.store != nil {
+		return s.store.GetActiveAlertsForProject(ctx, projectID)
+	}
+	return s.GetActiveAlertsForProject(projectID), nil
+}
+
+// TrackAmong is Track against the project's open alerts as the caller has already read them, so a caller
+// that tracks several metrics of one project reads the table once.
+func (s *AlertingService) TrackAmong(active []domain.Alert, projectID, metric string, breached bool, newAlert func() domain.Alert) AlertChange {
+	open := findAlert(active, metric)
 	switch {
 	case breached && open == nil:
 		alert := newAlert()

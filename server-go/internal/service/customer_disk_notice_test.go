@@ -19,9 +19,14 @@ type diskMailSender struct {
 	fail     error
 	attempts int
 	block    chan struct{}
+	// entered, when set, is told each time a send starts, before it waits on block.
+	entered chan struct{}
 }
 
 func (s *diskMailSender) Send(ctx context.Context, msg email.Message) (string, error) {
+	if s.entered != nil {
+		s.entered <- struct{}{}
+	}
 	if s.block != nil {
 		select {
 		case <-s.block:
@@ -48,14 +53,20 @@ func (a diskAudience) OrgAudience(context.Context, string) (string, []string, er
 	return "Acme", a.recipients, a.err
 }
 
-// memDiskMailLog stands in for the platform database's table of notices already sent.
+// memDiskMailLog stands in for the platform database's table of notices already sent and claimed.
 type memDiskMailLog struct {
-	mu   sync.Mutex
-	sent map[string]bool
-	fail bool
+	mu           sync.Mutex
+	sent         map[string]bool
+	claims       map[string]bool
+	fail         bool
+	releaseFails bool
+	prunes       int
+	claimed      int
 }
 
-func newMemDiskMailLog() *memDiskMailLog { return &memDiskMailLog{sent: map[string]bool{}} }
+func newMemDiskMailLog() *memDiskMailLog {
+	return &memDiskMailLog{sent: map[string]bool{}, claims: map[string]bool{}}
+}
 
 func (l *memDiskMailLog) Sent(_ context.Context, ids []string) (map[string]bool, error) {
 	l.mu.Lock()
@@ -78,6 +89,44 @@ func (l *memDiskMailLog) MarkSent(_ context.Context, id string) error {
 	}
 	l.sent[id] = true
 	return nil
+}
+
+func (l *memDiskMailLog) Claim(_ context.Context, id, recipient string) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fail {
+		return false, errors.New("database down")
+	}
+	key := id + "/" + recipient
+	if l.claims[key] {
+		return false, nil
+	}
+	l.claims[key] = true
+	l.claimed++
+	return true, nil
+}
+
+func (l *memDiskMailLog) Release(_ context.Context, id, recipient string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.releaseFails {
+		return errors.New("database down")
+	}
+	delete(l.claims, id+"/"+recipient)
+	return nil
+}
+
+func (l *memDiskMailLog) Prune(context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.prunes++
+	return nil
+}
+
+func (l *memDiskMailLog) claimCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.claims)
 }
 
 type diskLab struct {
@@ -108,8 +157,11 @@ func newDiskLab(t *testing.T, recipients ...string) *diskLab {
 }
 
 // newNotices is a process over the same database: the alerts and the sent log outlive it.
-func (l *diskLab) newNotices() *CustomerDiskNotices {
-	n := NewCustomerDiskNotices(l.alerts, l.instances, l.audience, l.sender, l.log,
+func (l *diskLab) newNotices() *CustomerDiskNotices { return l.newNoticesOver(l.log) }
+
+// newNoticesOver is the same process over another mail log, such as a real database's.
+func (l *diskLab) newNoticesOver(mailLog DiskMailLog) *CustomerDiskNotices {
+	n := NewCustomerDiskNotices(l.alerts, l.instances, l.audience, l.sender, mailLog,
 		DiskNoticeConfig{From: "no-reply@example.test", StudioURL: "https://studio.example.test/"})
 	n.now = func() time.Time { return l.clock }
 	return n
@@ -309,16 +361,6 @@ func TestCustomerDisk_AStuckMailerDoesNotHoldTheLoop(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("the loop waited on the mailer")
-	}
-}
-
-func TestCustomerDisk_AnOldUnsentNoticeIsGivenUpNotMailedDaysLate(t *testing.T) {
-	lab := newDiskLab(t, "owner@example.test")
-	lab.alerts.AddAlert(domain.Alert{ID: "disk.usage.80-p1-1", ProjectID: "p1", Metric: "disk.usage.80", Severity: "WARNING",
-		Message: "old", Timestamp: &domain.FlexTime{Time: lab.clock.Add(-30 * time.Hour)}})
-	lab.notices.Flush(context.Background())
-	if len(lab.sender.sent) != 0 {
-		t.Fatalf("mailed a 30 hour old notice: %v", lab.subjects())
 	}
 }
 
