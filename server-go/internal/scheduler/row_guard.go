@@ -56,6 +56,15 @@ const (
 	maxCronNameLen   = 128
 )
 
+// MaxCronNameLen is the longest cron job name, in characters, the sweep reads.
+const MaxCronNameLen = maxCronNameLen
+
+// ValidModule reports whether the sweep would dispatch to this module name.
+func ValidModule(name string) bool { return validModuleName(name) }
+
+// ValidExport reports whether the sweep would dispatch this export name.
+func ValidExport(name string) bool { return validExportName(name) }
+
 func validModuleName(name string) bool {
 	if name == "" || len(name) > maxModuleNameLen {
 		return false
