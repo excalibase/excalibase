@@ -116,7 +116,7 @@ func TestSuspensionMail_AnOrgClosureSaysTheDataIsBeingDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg := sender.messages[0]
-	for _, want := range []string{"closed", "being deleted", "14 days", "support@example.test", "https://example.test/acceptable-use"} {
+	for _, want := range []string{"closed", "being deleted", "13 days", "support@example.test", "https://example.test/acceptable-use"} {
 		if !strings.Contains(msg.TextBody, want) {
 			t.Errorf("closure mail lacks %q:\n%s", want, msg.TextBody)
 		}
@@ -193,7 +193,7 @@ func TestClosureMail_NamesTheBackupRetentionWhenBackupsAreKept(t *testing.T) {
 
 func TestClosureMail_SaysNoBackupsExistWhenNoTargetIsConfigured(t *testing.T) {
 	body := closureMessage(t, SuspensionMailConfig{SupportEmail: "support@example.test"})
-	if strings.Contains(body, "14 days") || strings.Contains(body, "Backups of the databases are kept") {
+	if strings.Contains(body, "13 days") || strings.Contains(body, "Backups of the databases are kept") {
 		t.Errorf("promises backups that do not exist:\n%s", body)
 	}
 	if !strings.Contains(body, "No backups of the databases exist") {

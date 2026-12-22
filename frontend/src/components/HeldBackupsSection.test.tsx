@@ -19,7 +19,7 @@ const LINK_URL = '/orgs/o1/retained-backups/bk-1/download-link';
 function mockApi(features: Record<string, boolean>, held: unknown, fail = false) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features } } as never);
-    if (url === '/orgs/o1/retained-backups') return fail ? Promise.reject(new Error('boom')) : Promise.resolve({ data: { backups: held, retentionDays: 14 } } as never);
+    if (url === '/orgs/o1/retained-backups') return fail ? Promise.reject(new Error('boom')) : Promise.resolve({ data: { backups: held, retentionDays: 13 } } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -39,7 +39,7 @@ describe('HeldBackupsSection', () => {
     expect(screen.getByText('valkey vk-1')).toBeInTheDocument();
     expect(screen.getByText('1.5 KiB')).toBeInTheDocument();
     expect(screen.getByText(new Date(backup.retainedUntil).toLocaleDateString())).toBeInTheDocument();
-    expect(screen.getByText(/Held for 14 days/)).toBeInTheDocument();
+    expect(screen.getByText(/Held for 13 days/)).toBeInTheDocument();
   });
 
   test('says Loading until the list arrives, and takes the period from the server', async () => {

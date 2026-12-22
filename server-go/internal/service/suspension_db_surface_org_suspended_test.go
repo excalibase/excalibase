@@ -65,7 +65,7 @@ func TestDatabaseChanges_RefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
 			return s.TuneParameters(ctx, testOpsDB, map[string]string{"work_mem": "8MB"})
 		},
 		"EnableQueryStats": func(s *ProvisioningService) error { return s.EnableQueryStats(ctx, testOpsDB) },
-		"ApplyOrgTier":     func(s *ProvisioningService) error { return s.ApplyOrgTier(ctx, testOpsDB, domain.Free) },
+		"ApplyOrgTier":     func(s *ProvisioningService) error { return s.ApplyOrgTier(ctx, testOpsDB, domain.Free, AcceptRestart) },
 		"CreateMongoUser": func(s *ProvisioningService) error {
 			_, err := s.CreateMongoUser(ctx, testOpsDB, "extra", MongoRoleReadWrite)
 			return err

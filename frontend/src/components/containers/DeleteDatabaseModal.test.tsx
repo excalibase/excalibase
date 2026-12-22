@@ -195,7 +195,7 @@ describe('DeleteDatabaseModal', () => {
     expect(text).toMatch(
       /its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address/,
     );
-    expect(text).toMatch(/backups are kept for 14 days/);
+    expect(text).toMatch(/backups are kept for 13 days/);
     expect(text).not.toMatch(/files, apps and members stay/i);
     expect(text).toMatch(/its apps and its members/);
     expect(screen.getByPlaceholderText('ledger')).toBeTruthy();
@@ -264,7 +264,7 @@ describe('DeleteDatabaseModal', () => {
       expect(box().checked).toBe(false);
       const text = screen.getByTestId('delete-backups-effect').textContent ?? '';
       expect(text).toMatch(/copy of the disk of each app/);
-      expect(text).toMatch(/kept for 14 days/);
+      expect(text).toMatch(/kept for 13 days/);
       fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
       fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
       expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false });
@@ -278,7 +278,7 @@ describe('DeleteDatabaseModal', () => {
       const text = screen.getByTestId('delete-backups-effect').textContent ?? '';
       expect(text).toMatch(/No copy of any app's disk is made/);
       expect(text).toMatch(/deleted with the project/);
-      expect(text).not.toMatch(/kept for 14 days/);
+      expect(text).not.toMatch(/kept for 13 days/);
       fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
       fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
       expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: true });

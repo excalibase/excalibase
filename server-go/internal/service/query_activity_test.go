@@ -52,7 +52,10 @@ func assertActivityScript(t *testing.T, sql string) {
 			t.Errorf("the script lacks %q (order active first, keep blockers past the cap)", want)
 		}
 	}
-	if strings.Contains(sql, "a.query,") || strings.Contains(sql, "a.query ") {
+	// The one allowed read of a.query is the platform-marker test in the WHERE
+	// clause (EXC-1082): a yes or no, never a value that is selected.
+	otherwise := strings.ReplaceAll(sql, notPlatformStatement("a.query"), "")
+	if strings.Contains(otherwise, "a.query,") || strings.Contains(otherwise, "a.query ") {
 		t.Error("the live statement text of pg_stat_activity must never be selected")
 	}
 }

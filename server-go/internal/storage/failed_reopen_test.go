@@ -32,7 +32,7 @@ func TestFileSystemStore_ReopenFailedForDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.ReopenFailedForDatabase("p", domain.Standard); err != nil {
+	if err := store.ReopenFailedForDatabase("p", domain.Standard, 0); err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
 	got, _ := store.FindByProjectID("p")
@@ -60,11 +60,11 @@ func TestFileSystemStore_ReopenFailedForDatabaseRefusesWhatIsNotFailed(t *testin
 		if err := store.Create(inst); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.ReopenFailedForDatabase(inst.ProjectID, domain.Free); !errors.Is(err, ErrProjectStatusChanged) {
+		if err := store.ReopenFailedForDatabase(inst.ProjectID, domain.Free, 0); !errors.Is(err, ErrProjectStatusChanged) {
 			t.Fatalf("%s: got %v, want ErrProjectStatusChanged", inst.ProjectID, err)
 		}
 	}
-	if err := store.ReopenFailedForDatabase("missing", domain.Free); !errors.Is(err, ErrProjectNotFound) {
+	if err := store.ReopenFailedForDatabase("missing", domain.Free, 0); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("missing: got %v", err)
 	}
 }
@@ -77,7 +77,7 @@ func TestFileSystemStore_ReturnReopenedToFailed(t *testing.T) {
 	if err := store.Create(failedProject("p")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReopenFailedForDatabase("p", domain.Free); err != nil {
+	if err := store.ReopenFailedForDatabase("p", domain.Free, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.ReturnReopenedToFailed("p"); err != nil {
@@ -112,5 +112,30 @@ func TestFileSystemStore_ReturnReopenedRefusesAProjectWithNoFailureOnRecord(t *t
 	}
 	if err := store.ReturnReopenedToFailed("bare"); !errors.Is(err, ErrProjectStatusChanged) {
 		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
+	}
+}
+
+// A failed project holds no slot (EXC-1096), so reopening it for a retry takes one: with the org full the
+// retry is refused and the project stays FAILED; with a slot free it goes ahead.
+func TestFileSystemStore_ReopenFailedForDatabaseNeedsAFreeSlot(t *testing.T) {
+	store, err := NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(failedProject("p")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(&domain.DatabaseInstance{ProjectID: "live", OrgID: "o", Tier: domain.Free, Status: rowActive}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.ReopenFailedForDatabase("p", domain.Free, 1); !errors.Is(err, ErrOrgProjectLimitReached) {
+		t.Fatalf("a full org must refuse the retry, got %v", err)
+	}
+	if got, _ := store.FindByProjectID("p"); got.Status != rowFailed {
+		t.Fatalf("a refused retry must leave the project FAILED, got %s", got.Status)
+	}
+	if err := store.ReopenFailedForDatabase("p", domain.Free, 2); err != nil {
+		t.Fatalf("a free slot must admit the retry: %v", err)
 	}
 }

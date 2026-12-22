@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"log"
 	"maps"
 	"slices"
@@ -70,12 +71,13 @@ func edgePeer(cfg config.AppConfig) k8s.EdgePeer {
 
 // wireAppLifecycle shares the lease with every replica and lets a deleted app
 // take its secret values with it; with no vault none could have been stored.
-func wireAppLifecycle(apps *service.AppDeployService, claimer service.ProjectOperationClaimer, vc vaultclient.VaultClient) {
+func wireAppLifecycle(apps *service.AppDeployService, claimer service.ProjectOperationClaimer, vc vaultclient.VaultClient, marks apphost.ReapMarks) {
 	if claimer != nil {
 		apps.SetOperationClaimer(claimer)
 	}
 	if vc != nil {
 		apps.SetSecretPurger(vc)
+		apps.ReapSecretsFrom(vc, marks)
 	}
 }
 

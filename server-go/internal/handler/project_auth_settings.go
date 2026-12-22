@@ -88,8 +88,8 @@ func (h *ProvisioningHandler) authSettingsView(ctx context.Context, projectID st
 
 // PutAuthSettings serves PUT /api/projects/{projectId}/auth-settings with
 // body {"requireEmailVerification": bool, "siteUrl": string}. The site URL is
-// validated and canonicalised before anything is written. The auth service
-// picks up the change on its next /info refresh (TTL, not push).
+// validated and canonicalised before anything is written. A saved change is
+// announced, so the auth service reads /info again at once.
 func (h *ProvisioningHandler) PutAuthSettings(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := h.authSettingsRequestProject(w, r)
 	if !ok {
@@ -224,6 +224,7 @@ func (h *ProvisioningHandler) putAuthSettingsWithSignIn(w http.ResponseWriter, r
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	h.recordAuthSignIn(r, projectID, settings, signIn)
 	response := authSettingsResponseFor(settings)
 	response.AllowNewUsers = signIn.AllowNewUsers

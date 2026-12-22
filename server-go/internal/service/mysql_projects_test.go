@@ -111,8 +111,8 @@ func TestProvisionMySQLProject(t *testing.T) {
 	if inst.Host != k8s.MySQLPrimaryHost(inst.Infra, inst.Namespace) || inst.Port == nil || *inst.Port != 3306 {
 		t.Errorf("endpoint %s:%v", inst.Host, inst.Port)
 	}
-	if inst.BackupEnabled == nil || !*inst.BackupEnabled || inst.BackupSchedule != "0 */6 * * *" {
-		t.Errorf("a Free MySQL project is backed up every 6 hours; recorded %v %q", inst.BackupEnabled, inst.BackupSchedule)
+	if inst.BackupEnabled == nil || !*inst.BackupEnabled || inst.BackupSchedule != config.DefaultBackupSchedule {
+		t.Errorf("a Free MySQL project is backed up once a day; recorded %v %q", inst.BackupEnabled, inst.BackupSchedule)
 	}
 	for _, cmd := range mock.ExecCommands {
 		if strings.Contains(cmd, "psql") {
@@ -451,5 +451,18 @@ func TestAMySQLOwnerIsCreatedWithTheChosenPasswordAndShownOnlyAsATemplate(t *tes
 	if creds.Password != "" || strings.Contains(creds.ConnectionURL, chosenOwnerPassword) ||
 		!strings.Contains(creds.ConnectionURL, "<password>@<host>:<port>") || !strings.Contains(creds.JDBCURL, "<host>:<port>") {
 		t.Errorf("credentials %+v", creds)
+	}
+}
+
+// EXC-1084: the refusal says what is true now, not the old hourly / 6-hourly plan schedules.
+func TestErrMySQLBackupScheduleFixed_NamesTheDailyBackup(t *testing.T) {
+	text := ErrMySQLBackupScheduleFixed.Error()
+	for _, stale := range []string{"hourly", "6 hours", "Standard", "Free"} {
+		if strings.Contains(text, stale) {
+			t.Errorf("the refusal still says %q: %s", stale, text)
+		}
+	}
+	if !strings.Contains(text, "once a day") {
+		t.Errorf("the refusal does not name the daily backup: %s", text)
 	}
 }

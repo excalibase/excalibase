@@ -120,8 +120,54 @@ func (s *Store) admitAddedDatabase(ctx context.Context, tx *sql.Tx, inst *domain
 // ReopenFailedForDatabase turns a failed project into one without a database.
 // See storage.ProjectDatabaseStore. The plan reservation is cleared with it, so
 // the add that follows is admitted against the org's budget as a new database.
-func (s *Store) ReopenFailedForDatabase(projectID string, tier domain.TierType) error {
-	res, err := s.db.Exec(`
+func (s *Store) ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error {
+	if maxProjects <= 0 {
+		res, err := reopenFailedRow(s.db, projectID, tier)
+		if err != nil {
+			return err
+		}
+		return s.explainReopenRefused(res, projectID)
+	}
+	return s.reopenFailedWithinOrgLimit(projectID, tier, maxProjects)
+}
+
+// reopenFailedWithinOrgLimit reopens the project only while its organisation has a free slot. A FAILED project
+// holds none (EXC-1096) and the reopened one does, so the write is admitted under the org's slot lock, the way a
+// create is: the count is taken before and after, and a write that raises it past the limit is rolled back.
+func (s *Store) reopenFailedWithinOrgLimit(projectID string, tier domain.TierType, maxProjects int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin reopen of failed project: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+
+	orgID, err := projectOrg(tx, projectID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(orgSlotLockSQL, orgProjectLimitLockSpace, orgID); err != nil {
+		return fmt.Errorf(lockSlotsFormat, err)
+	}
+	before, err := countOrgProjectSlots(tx, orgID, projectID)
+	if err != nil {
+		return err
+	}
+	res, err := reopenFailedRow(tx, projectID, tier)
+	if err != nil {
+		return err
+	}
+	if err := s.explainReopenRefused(res, projectID); err != nil {
+		return err
+	}
+	if err := admitSlotRaise(tx, orgID, projectID, before, maxProjects); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// reopenFailedRow is the write of ReopenFailedForDatabase.
+func reopenFailedRow(q execQuerier, projectID string, tier domain.TierType) (sql.Result, error) {
+	res, err := q.Exec(`
 		UPDATE database_instances SET
 			status = 'ACTIVE', current_stage = 'COMPLETED', current_step = '', no_database = TRUE, tier = $2,
 			host = '', read_only_host = '', port = NULL, database_name = '', username = '',
@@ -130,9 +176,9 @@ func (s *Store) ReopenFailedForDatabase(projectID string, tier domain.TierType) 
 		WHERE project_id = $1 AND status = 'FAILED' AND NOT no_database AND status <> ALL($3)`,
 		projectID, tier, pq.Array(deletionStatuses))
 	if err != nil {
-		return fmt.Errorf("reopen failed project: %w", err)
+		return nil, fmt.Errorf("reopen failed project: %w", err)
 	}
-	return s.explainReopenRefused(res, projectID)
+	return res, nil
 }
 
 // ReturnReopenedToFailed undoes ReopenFailedForDatabase. See storage.ProjectDatabaseStore.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -78,6 +79,14 @@ type WALArchiveMonitor struct {
 	firstSeen map[string]time.Time
 	// paused names the namespaces of projects their owner paused; nil reads none.
 	paused func(ctx context.Context) (map[string]bool, error)
+	// customer tells the failing project's own owners (EXC-1060); nil tells nobody.
+	customer *customerLink
+}
+
+// SetCustomerNotices tells each project's owners, at the same threshold as the platform's admins,
+// that its uploads fail and when they work again.
+func (m *WALArchiveMonitor) SetCustomerNotices(notices CustomerUploads, projects ProjectsByNamespace) {
+	m.customer = &customerLink{notices: notices, projects: projects}
 }
 
 func NewWALArchiveMonitor(clusters ClusterLister, namespaces ClusterNamespaces, alerts *AlertingService, after time.Duration, now func() time.Time) *WALArchiveMonitor {
@@ -135,16 +144,24 @@ func (m *WALArchiveMonitor) Sample(ctx context.Context) {
 		m.self.track(ctx, now, nil, []string{walMonitorProject})
 	}
 	failing := map[string]bool{}
+	// keep holds the namespaces whose project warning stands: still failing, or not readable this time.
+	keep := maps.Clone(unreadable)
 	for _, failure := range k8s.ArchivingFailures(m.withoutOwnerPaused(ctx, clusters)) {
 		metric := walArchiveMetricPrefix + failure.Namespace + "/" + failure.Cluster
 		failing[metric] = true
 		since := m.since(metric, failure, now)
-		change := m.alerts.Track("", metric, m.isOpen(metric) || now.Sub(since) >= m.after, func() domain.Alert {
+		breached := m.isOpen(metric) || now.Sub(since) >= m.after
+		change := m.alerts.Track("", metric, breached, func() domain.Alert {
 			return m.alertFor(failure, now.Sub(since), now)
 		})
 		m.notify(ctx, change)
+		if breached {
+			m.customer.tell(ctx, failure.Namespace, UploadsFailing, true)
+			keep[failure.Namespace] = true
+		}
 	}
 	m.resolveRecovered(ctx, failing, unreadable)
+	m.customer.reconcile(ctx, UploadsFailing, keep)
 }
 
 func (m *WALArchiveMonitor) list(ctx context.Context, namespace string) ([]*unstructured.Unstructured, error) {

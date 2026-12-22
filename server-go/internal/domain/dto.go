@@ -105,6 +105,9 @@ type NetworkConfig struct {
 type MaintenanceWindowConfig struct {
 	Window          string `json:"window,omitempty"`
 	DurationMinutes int    `json:"durationMinutes,omitempty"`
+	// KeepWindow is set when the caller names neither the window nor its length,
+	// so both stay as stored.
+	KeepWindow bool `json:"-"`
 	// AutoUpgrade is nil when the caller names no choice: the database keeps
 	// its current setting, and a database with none takes part.
 	AutoUpgrade *bool `json:"autoMinorVersionUpgrade,omitempty"`
@@ -494,8 +497,10 @@ func (r RestoreRequest) RecoveryTarget() map[string]interface{} {
 // --- Performance ---
 
 type PerformanceSummary struct {
+	// ActiveConnections is the client sessions of the database, the figure the
+	// Metrics tab shows, and MaxConnections the database's own limit (EXC-1081).
 	ActiveConnections *int     `json:"activeConnections"`
-	TotalConnections  *int     `json:"totalConnections"`
+	MaxConnections    *int     `json:"maxConnections"`
 	CacheHitRatio     *float64 `json:"cacheHitRatio"`
 	DatabaseSize      string   `json:"databaseSize,omitempty"`
 	SlowQueryCount    *int     `json:"slowQueryCount"`

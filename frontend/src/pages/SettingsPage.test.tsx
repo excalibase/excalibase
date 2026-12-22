@@ -69,6 +69,7 @@ describe('SettingsPage — deletion protection', () => {
   test('deleting says the project is kept for 7 days first', async () => {
     renderSettings(false);
     expect(await screen.findByTestId('deletion-grace-note')).toHaveTextContent(/7 days/);
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('Kept backups are purged 13 days after that.');
   });
 
   test('deleting says the containers go offline at once', async () => {
@@ -109,7 +110,7 @@ describe('SettingsPage — deletion protection', () => {
   test('a restore refused because the plan is full shows why', async () => {
     renderSettings(false, { status: 'PENDING_DELETION', deletionDueAt: '2026-10-05T10:00:00Z' });
     const refusal =
-      'Your plan allows 1 project(s) and they are in use; delete one or move to a larger plan before restoring this project';
+      'Your plan allows 1 project and it is in use by "shop" (running); delete one to free a slot, or move to a larger plan';
     vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409, data: { error: refusal } } });
 
     await userEvent.click(await screen.findByTestId('cancel-deletion-btn'));

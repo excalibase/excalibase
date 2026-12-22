@@ -41,7 +41,8 @@ const (
 // RetainedServiceBackupPeriod is how long a deleted container's kept service backups are held before the purge
 // removes them. They are listed read-only (RetainedServiceBackupReader) and nothing restores them yet. A database removed
 // with its backups kept is dumped straight into this table (HeldServiceBackupWriter,).
-const RetainedServiceBackupPeriod = 14 * 24 * time.Hour
+// 13 days, with the 7-day wait, keeps a deleted project inside the 20-day rule (owner decision 2026-12-22).
+const RetainedServiceBackupPeriod = 13 * 24 * time.Hour
 
 // ErrContainerExists is a container whose id or legacy id is already taken.
 var ErrContainerExists = errors.New("project container already exists")

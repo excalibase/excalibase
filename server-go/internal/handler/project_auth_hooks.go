@@ -95,6 +95,7 @@ func (h *ProvisioningHandler) PutAuthHook(w http.ResponseWriter, r *http.Request
 		httpError(w, errAuthHooksSave, http.StatusInternalServerError)
 		return
 	}
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	details, _ := json.Marshal(map[string]any{"hook": hook, "enabled": next.Enabled, "host": domain.AuthHookURLHost(next.URL)})
 	h.writeAuthAudit(r, projectID, auditActionAuthHookUpdate, auditResourceAuthHook, hook, string(details))
 	h.writeAuthHooks(r.Context(), w, projectID, callerMayChangeAuthHooks(r))
@@ -194,6 +195,8 @@ func (h *ProvisioningHandler) DeleteAuthHookSecret(w http.ResponseWriter, r *htt
 		httpError(w, errAuthHooksSave, http.StatusInternalServerError)
 		return
 	}
+	// Announced here: the hooks are already off even if the vault delete fails.
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	if err := h.authOAuth.Secrets.Delete(domain.AuthHooksSecretPath(projectID)); err != nil {
 		log.Printf("ERROR: delete the hook secret of project %s: %v", projectID, err)
 		httpError(w, "failed to delete the secret", http.StatusInternalServerError)

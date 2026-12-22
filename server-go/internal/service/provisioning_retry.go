@@ -200,6 +200,10 @@ func (s *ProvisioningService) vetFailedProject(inst *domain.DatabaseInstance) er
 	if inst.NoDatabase || inst.RestoredFromProjectID != "" || isProtected(inst) || isFailedRestore(inst) {
 		return ErrRetryNotRecoverable
 	}
+	// An interrupted create still being removed: the recovery finishes it, and the retry then works.
+	if removalPending(inst, createRemovalCleanup) {
+		return ErrRetryCleanupPending
+	}
 	if mode == domain.ModeDocker {
 		if !rollbackProven(inst, removeFailedBuildCleanup(inst.ProjectID)) {
 			return ErrRetryNotRecoverable
@@ -338,9 +342,14 @@ func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun,
 		return nil, err
 	}
 	run.requested = true
-	databases := s.store.(storage.ProjectDatabaseStore)
-	if err := databases.ReopenFailedForDatabase(inst.ProjectID, tier); err != nil {
+	// A failed project holds no project slot, so the retry takes one and needs a free one.
+	limit, err := s.orgProjectLimit(ctx, tier)
+	if err != nil {
 		return nil, err
+	}
+	databases := s.store.(storage.ProjectDatabaseStore)
+	if err := databases.ReopenFailedForDatabase(inst.ProjectID, tier, limit); err != nil {
+		return nil, s.slotRefusal(err, inst.OrgID, limit, tier)
 	}
 	run.reopened = true
 	reopened, err := s.GetInstance(inst.ProjectID)

@@ -40,6 +40,9 @@ done
 render BACKUP_DEFAULT_ENDPOINT=https://acct.r2.cloudflarestorage.com BACKUP_DEFAULT_ACCESS_KEY_ID=r2key \
   BACKUP_DEFAULT_SECRET_ACCESS_KEY=r2secret | grep -q 'BACKUP_DEFAULT_ENDPOINT: https://acct.r2.cloudflarestorage.com' \
   || { echo "an outside backup bucket does not override the bundled store" >&2; exit 1; }
+# EXC-1125: staff two-step is on unless the env file turns it off on purpose, and the off switch reaches provisioning.
+render STUDIO_STAFF_REQUIRE_TWO_STEP=false | grep -q 'STUDIO_STAFF_REQUIRE_TWO_STEP: "false"' \
+  || { echo "STUDIO_STAFF_REQUIRE_TWO_STEP=false does not reach provisioning" >&2; exit 1; }
 # Manual unseal (EXC-579) reaches provisioning when chosen.
 render VAULT_UNSEAL_PROVIDER=manual | grep -q 'VAULT_UNSEAL_PROVIDER: manual' \
   || { echo "VAULT_UNSEAL_PROVIDER=manual does not reach provisioning" >&2; exit 1; }

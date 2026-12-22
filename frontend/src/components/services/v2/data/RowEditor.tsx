@@ -11,6 +11,8 @@ interface RowEditorProps {
   readonly onSave: (draft: Record<string, string>) => void;
   readonly onDelete?: () => void;
   readonly onClose: () => void;
+  // Someone who may only read sees the fields and cannot change, save or delete them.
+  readonly readOnly?: boolean;
 }
 
 // An insert leaves out columns the database numbers itself.
@@ -26,7 +28,7 @@ function hint(column: ColumnInfo, mode: 'edit' | 'insert'): string {
 }
 
 // The row beside the grid: every column as a field, the primary key fixed.
-export function RowEditor({ mode, title, columns, initial, saving, onSave, onDelete, onClose }: RowEditorProps) {
+export function RowEditor({ mode, title, columns, initial, saving, onSave, onDelete, onClose, readOnly = false }: RowEditorProps) {
   const [draft, setDraft] = useState(initial);
   const prefix = useId();
   const shown = mode === 'insert' ? columns.filter((column) => !generated(column)) : columns;
@@ -36,23 +38,23 @@ export function RowEditor({ mode, title, columns, initial, saving, onSave, onDel
         <span className="font-semibold">{title}</span>
         <button type="button" className="ghost ml-auto" aria-label="Close row editor" onClick={onClose}><X className="h-4 w-4" aria-hidden="true" /></button>
       </div>
-      <form className="flex flex-1 flex-col gap-3 overflow-y-auto p-4" onSubmit={(event) => { event.preventDefault(); onSave(draft); }} id={`${prefix}-form`}>
+      <form className="flex flex-1 flex-col gap-3 overflow-y-auto p-4" onSubmit={(event) => { event.preventDefault(); if (!readOnly) onSave(draft); }} id={`${prefix}-form`}>
         {shown.map((column) => {
           const fixed = mode === 'edit' && column.primaryKey;
           return (
             <label key={column.name} className="flex flex-col gap-1.5 text-[13px]">
               {column.name}
               <span className="text-xs text-text-tertiary">{hint(column, mode)}</span>
-              <input className="inp" value={draft[column.name] ?? ''} disabled={fixed} placeholder={column.nullable ? 'NULL' : ''}
+              <input className="inp" value={draft[column.name] ?? ''} disabled={fixed} readOnly={readOnly} placeholder={column.nullable ? 'NULL' : ''}
                 onChange={(event) => setDraft((current) => ({ ...current, [column.name]: event.target.value }))} />
             </label>
           );
         })}
       </form>
       <div className="mt-auto flex gap-2 border-t border-border-primary px-4 py-3.5">
-        {mode === 'edit' && onDelete && <button type="button" className="dng" onClick={onDelete}>Delete row</button>}
-        <button type="button" className="btn ml-auto" onClick={onClose}>Cancel</button>
-        <button type="submit" form={`${prefix}-form`} className="pri" disabled={saving}>{mode === 'insert' ? 'Insert' : 'Save'}</button>
+        {!readOnly && mode === 'edit' && onDelete && <button type="button" className="dng" onClick={onDelete}>Delete row</button>}
+        <button type="button" className="btn ml-auto" onClick={onClose}>{readOnly ? 'Close' : 'Cancel'}</button>
+        {!readOnly && <button type="submit" form={`${prefix}-form`} className="pri" disabled={saving}>{mode === 'insert' ? 'Insert' : 'Save'}</button>}
       </div>
     </aside>
   );

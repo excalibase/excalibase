@@ -79,6 +79,45 @@ describe('DatabaseAllowList', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith(SOURCES_URL, { sources: ['198.51.100.23/32'] }));
   });
 
+  // EXC-1099: the server needs one IPv4 entry (the public database address is IPv4), so
+  // a button that adds a lone IPv6 address would only lead to a refused Save.
+  const ipv6Caller = { ...listed, sources: [], access: 'unset', publicEnabled: false, callerAddress: '2001:db8::7' };
+
+  test('an IPv6 caller with no IPv4 entry sees the note, not the button', async () => {
+    mockGets(ipv6Caller);
+    wrap(<DatabaseAllowList projectId="p-1" />);
+    expect(await screen.findByText(/your address is ipv6 \(2001:db8::7\)/i)).toHaveTextContent('add your IPv4 address or range first');
+    expect(screen.queryByRole('button', { name: /add my address/i })).not.toBeInTheDocument();
+  });
+
+  test('with an IPv4 entry in the draft the button adds the IPv6 address and Save sends both', async () => {
+    mockGets(ipv6Caller);
+    vi.mocked(api.put).mockResolvedValue({ data: listed } as never);
+    wrap(<DatabaseAllowList projectId="p-1" />);
+    await userEvent.type(await screen.findByLabelText('Address or range'), '203.0.113.9');
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await userEvent.click(await screen.findByRole('button', { name: /add my address \(2001:db8::7\)/i }));
+    await userEvent.click(screen.getByTestId('allow-list-save'));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(SOURCES_URL, { sources: ['203.0.113.9', '2001:db8::7/128'] }));
+    expect(screen.queryByText(/your address is ipv6/i)).not.toBeInTheDocument();
+  });
+
+  test('removing the last IPv4 entry brings the note back', async () => {
+    mockGets({ ...ipv6Caller, sources: ['203.0.113.0/24'], access: 'listed' });
+    wrap(<DatabaseAllowList projectId="p-1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove 203.0.113.0/24' }));
+    expect(await screen.findByText(/your address is ipv6/i)).toBeInTheDocument();
+  });
+
+  test('an IPv4-mapped caller is offered in its IPv4 form, which the server asks for', async () => {
+    mockGets({ ...ipv6Caller, callerAddress: '::ffff:198.51.100.23' });
+    vi.mocked(api.put).mockResolvedValue({ data: listed } as never);
+    wrap(<DatabaseAllowList projectId="p-1" />);
+    await userEvent.click(await screen.findByRole('button', { name: /add my address \(198\.51\.100\.23\)/i }));
+    await userEvent.click(screen.getByTestId('allow-list-save'));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(SOURCES_URL, { sources: ['198.51.100.23/32'] }));
+  });
+
   test('allowing any address is an explicit, warned choice', async () => {
     mockGets(listed);
     vi.mocked(api.put).mockResolvedValue({ data: { ...listed, access: 'any', sources: [] } } as never);

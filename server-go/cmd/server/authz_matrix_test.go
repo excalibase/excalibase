@@ -209,7 +209,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 			apphost.NewPostgresDomainStore(offlineDB(t)), mock, instances, nil,
 			service.NewAppDeployService(apphost.NewPostgresAppStore(offlineDB(t)), apphost.NewPostgresDeployStore(offlineDB(t)),
 				mock, instances, nil, k8s.AppRenderOptions{}),
-			apphost.Route{}, k8s.AppDomainOptions{})),
+			apphost.Route{}, k8s.AppDomainOptions{}, nil)),
 		appNetworkHandler: handler.NewAppNetworkHandler(service.NewAppNetworkService(
 			matrixAppNetworkSettings{}, instances, mock, nil)),
 		// No vault: past the gates the shared-variable routes answer 503, which is not a gate refusal.

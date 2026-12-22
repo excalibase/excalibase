@@ -824,7 +824,7 @@ func (s *ProvisioningService) requireBackupTarget(req *domain.ProvisioningReques
 }
 
 const (
-	defaultBackupSchedule      = "0 2 * * *"
+	defaultBackupSchedule      = config.DefaultBackupSchedule
 	defaultBackupRetentionDays = 7
 )
 

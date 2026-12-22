@@ -16,6 +16,7 @@ import (
 	pgmod "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/platformsql"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
@@ -243,6 +244,15 @@ func TestActivityIntegration_ThePlatformAloneLetsItSleep(t *testing.T) {
 	exec(t, client, "SELECT count(*) FROM jobs")
 	if cur = db.sample(); !Active(&prev, cur) {
 		t.Fatalf("a client's query read as idle: %+v -> %+v", prev, cur)
+	}
+
+	// The platform's own probe is marked (EXC-1082) and is still housekeeping: the
+	// marker must not turn it into work that keeps a database awake. It runs before
+	// the plain ping because pg_stat_statements keeps the text it saw first.
+	prev = cur
+	exec(t, client, "SELECT "+platformsql.Marker+" 1")
+	if cur = db.sample(); Active(&prev, cur) {
+		t.Fatalf("a marked platform ping read as activity: %+v -> %+v", prev, cur)
 	}
 
 	// A housekeeping query from a client's driver or pool is still not work.

@@ -105,6 +105,9 @@ func writeGatewayError(w http.ResponseWriter, err error) {
 		s3err = sigv4.ErrDenied
 	case errors.Is(err, s3keys.ErrNotPermitted):
 		s3err = &sigv4.Error{Status: http.StatusForbidden, Code: "AccessDenied", Message: "the access key may not do this"}
+	case errors.Is(err, s3keys.ErrProjectNotServing):
+		// 403, not 503: clients retry a 503, and a deleted project does not come back by itself.
+		s3err = &sigv4.Error{Status: http.StatusForbidden, Code: "AccessDenied", Message: "the project is not available"}
 	case errors.Is(err, storagesvc.ErrBucketNotFound):
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchBucket", Message: "the specified bucket does not exist"}
 	case errors.Is(err, storagesvc.ErrEntityTooLarge):

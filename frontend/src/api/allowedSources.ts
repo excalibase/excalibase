@@ -58,3 +58,21 @@ export const hostRange = (address: string): string => {
   const bits = address.includes(':') ? 128 : 32;
   return `${address}/${bits}`;
 };
+
+const MAPPED_IPV4 = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
+
+// An entry or address is IPv6 when it has a colon; an IPv4-mapped IPv6 address
+// is written in its IPv4 form, as the server asks.
+export const ipv4Form = (address: string): string => MAPPED_IPV4.exec(address)?.[1] ?? address;
+export const isIPv6 = (address: string): boolean => address.includes(':');
+
+// What "Add my address" may offer. The server needs at least one IPv4 entry (the
+// public database address is IPv4), so an IPv6 caller is offered only once the
+// draft holds one (EXC-1099).
+export type CallerOffer = { kind: 'add'; address: string } | { kind: 'ipv4-first'; address: string };
+
+export function callerOffer(callerAddress: string, draft: readonly string[]): CallerOffer {
+  const address = ipv4Form(callerAddress);
+  if (!isIPv6(address) || draft.some((entry) => !isIPv6(entry))) return { kind: 'add', address };
+  return { kind: 'ipv4-first', address };
+}

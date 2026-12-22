@@ -1,6 +1,6 @@
 import type { ProjectEndpoint } from '../../../../api/projectEndpoint';
 import { publicTarget } from '../../../ConnectionParts';
-import { CopyButton } from './CopyRow';
+import { CommandLine } from './CommandLine';
 
 const SSL_PLAN = 'require';
 
@@ -13,11 +13,5 @@ export function PsqlLine({ endpoint }: { readonly endpoint?: ProjectEndpoint }) 
   const command = target
     ? `psql "postgresql://${encodeURIComponent(endpoint.username)}@${target.host}:${target.port}/${endpoint.database}?sslmode=${sslmode}"`
     : 'psql "postgresql://[username]@[host]:[port]/[database]?sslmode=require"';
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-text-tertiary">
-      {target ? 'Connect with' : 'Once open, connect with'}
-      <code className="min-w-0 flex-1 break-all text-text-primary">{command}</code>
-      <CopyButton value={command} label="Copy psql command" disabledReason={target ? undefined : 'Open the public port first'} />
-    </div>
-  );
+  return <CommandLine command={command} ready={target !== null} copyLabel="Copy psql command" />;
 }

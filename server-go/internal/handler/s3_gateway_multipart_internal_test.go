@@ -215,19 +215,42 @@ func TestMultipartCalls_AreRefusedBeforeStorageForAKeyWithoutWriteOrAWrongGrant(
 	}
 }
 
-func TestMultipartCalls_AnUploadIdFromAnotherKeyBucketOrTimeIsOneDenial(t *testing.T) {
+func TestMultipartCalls_AnUploadIdFromAnotherKeyBucketOrTimeIsNoSuchUploadForAValidKey(t *testing.T) {
 	ids := map[string]func(*multipartRig) string{
 		"another key":          func(m *multipartRig) string { return m.uploadID("other.bin", "stg_1|be_1", wire.MultipartTTL) },
 		"expired":              func(m *multipartRig) string { return m.uploadID(mpKey, "stg_1|be_1", -time.Second) },
 		"a ref without a pipe": func(m *multipartRig) string { return m.uploadID(mpKey, "stg_1", wire.MultipartTTL) },
-		"forged":               func(*multipartRig) string { return "AAAA.bbbb" },
-		"empty":                func(*multipartRig) string { return "" },
+		"another key's secret": func(m *multipartRig) string {
+			return wire.SealGrant(bytes.Repeat([]byte{9}, 32), wire.GrantClaims{KeyID: "EXS3KEY", Op: wire.OpMultipart, Bucket: mpBucket, Subject: mpKey, Ref: "stg_1|be_1", Expires: m.now.Add(wire.MultipartTTL).Unix()})
+		},
+		"forged": func(*multipartRig) string { return "AAAA.bbbb" },
+		"empty":  func(*multipartRig) string { return "" },
 	}
 	for name, id := range ids {
 		t.Run(name, func(t *testing.T) {
 			rig := newMultipartRig(t)
 			request := rig.upload(wire.OpAbortMultipart)
 			request.UploadID = id(rig)
+			status, raw := rig.call(wire.MultipartAbort, request)
+			if body := errorOf(t, raw); status != http.StatusNotFound || body.Code != "NoSuchUpload" || body.Message != "the specified upload does not exist" {
+				t.Fatalf("%d %s", status, raw)
+			}
+			rig.untouched(t, name)
+		})
+	}
+}
+
+// Control: the id is not what is refused for a key that may not write; that key
+// is told nothing about uploads.
+func TestMultipartCalls_AKeyWithoutWriteIsStillDeniedWhateverTheUploadId(t *testing.T) {
+	for name, id := range map[string]string{"a real id": "", "a made-up id": "AAAA.bbbb"} {
+		t.Run(name, func(t *testing.T) {
+			rig := newMultipartRig(t)
+			rig.keys.key.Write = false
+			request := rig.upload(wire.OpAbortMultipart)
+			if id != "" {
+				request.UploadID = id
+			}
 			status, raw := rig.call(wire.MultipartAbort, request)
 			if body := errorOf(t, raw); status != http.StatusForbidden || body.Code != "AccessDenied" {
 				t.Fatalf("%d %s", status, raw)

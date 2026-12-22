@@ -24,7 +24,8 @@ func TestHoldsOrgProjectSlot_PerStatus(t *testing.T) {
 		{string(domain.StatusPausing), true},
 		{string(domain.StatusPaused), true},
 		{string(domain.StatusResuming), true},
-		{string(domain.StageFailed), true},
+		// Owner decision 21 Dec 2026 (EXC-1096): a failed project does not count against the plan.
+		{string(domain.StageFailed), false},
 		{string(domain.StatusPendingDeletion), false},
 		{string(domain.StatusDeleting), false},
 		{string(domain.StatusBackupsPendingDelete), false},
@@ -46,8 +47,8 @@ func TestNonSlotStatuses_MatchThePredicate(t *testing.T) {
 			t.Fatalf("%q is filtered out by the store queries but holds a slot", status)
 		}
 	}
-	if len(NonSlotStatuses()) != 3 {
-		t.Fatalf("expected the grace period and the two deletion statuses, got %v", NonSlotStatuses())
+	if len(NonSlotStatuses()) != 4 {
+		t.Fatalf("expected the grace period, the two deletion statuses and FAILED, got %v", NonSlotStatuses())
 	}
 }
 

@@ -12,6 +12,7 @@ import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
 import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
+import { serviceStatusLabel } from '../components/services/serviceStatus';
 import { isLeaving, useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
 import { useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
@@ -45,7 +46,6 @@ const ADMIN_ROLES = new Set(['owner', 'admin']);
 export const ADD_DENIED = 'Only an owner or admin can add a database.';
 
 const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
-const statusLabel = (status: string): string => status.charAt(0) + status.slice(1).toLowerCase();
 const databasesFirst = (services: readonly ContainerService[]): ContainerService[] =>
   [...services].sort((a, b) => Number(b.kind === DATABASE) - Number(a.kind === DATABASE));
 
@@ -54,25 +54,29 @@ interface ServiceRowProps {
   // The database's own name and the apps that read it, with more than one database per project on.
   readonly database?: ProjectDatabase;
   readonly readers?: readonly string[];
+  // True when the project's apps list was refused or failed, so "Reading apps..." would never end.
+  readonly readersFailed?: boolean;
 }
 
-const readersText = (readers?: readonly string[]): string => {
-  if (!readers) return 'Reading apps...';
+const readersText = (readers?: readonly string[], failed?: boolean): string => {
+  if (!readers) return failed ? 'Apps could not be read' : 'Reading apps...';
   return readers.length === 0 ? 'No app reads it yet' : `Read by ${readers.join(', ')}`;
 };
 
 function DatabaseReaders({
   database,
   readers,
+  readersFailed,
 }: {
   readonly database: ProjectDatabase;
   readonly readers?: readonly string[];
+  readonly readersFailed?: boolean;
 }) {
   return (
     <p data-testid={`database-apps-${database.id}`} className="mt-1 text-xs text-text-tertiary">
       <span className="font-mono">{database.databaseName || 'starting'}</span>
       {' · '}
-      {readersText(readers)}
+      {readersText(readers, readersFailed)}
     </p>
   );
 }
@@ -80,12 +84,12 @@ function DatabaseReaders({
 function databaseOf(
   usage: ReturnType<typeof useContainerDatabases>,
   service: ContainerService,
-): Pick<ServiceRowProps, 'database' | 'readers'> {
+): Pick<ServiceRowProps, 'database' | 'readers' | 'readersFailed'> {
   const database = usage.databases.find((candidate) => candidate.id === service.id);
-  return { database, readers: database ? usage.appsReading(database.databaseName) : undefined };
+  return { database, readers: database ? usage.appsReading(database.databaseName) : undefined, readersFailed: usage.appsError };
 }
 
-function ServiceRow({ service, database, readers }: ServiceRowProps) {
+function ServiceRow({ service, database, readers, readersFailed }: ServiceRowProps) {
   const name =
     service.kind === DATABASE ? (
       <Link
@@ -109,10 +113,10 @@ function ServiceRow({ service, database, readers }: ServiceRowProps) {
           </span>
           {name}
         </span>
-        {database && <DatabaseReaders database={database} readers={readers} />}
+        {database && <DatabaseReaders database={database} readers={readers} readersFailed={readersFailed} />}
       </span>
       <ToneBadge
-        label={statusLabel(service.status)}
+        label={serviceStatusLabel(service.status)}
         tone={STATUS_TONES[service.status] ?? 'neutral'}
       />
     </li>

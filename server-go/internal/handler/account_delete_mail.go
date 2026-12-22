@@ -15,6 +15,7 @@ import (
 const (
 	accountDeleteCancelPath  = "/account/delete/cancel"
 	accountDeleteConfirmPath = "/account/delete/confirm"
+	accountDeleteNowPath     = "/account/delete/now"
 )
 
 // AccountDeletionMailer sends the mails of an account's deletion and of an
@@ -64,6 +65,25 @@ func (m *AccountDeletionMailer) DeletionConfirm(ctx context.Context, address, to
 		return err
 	}
 	logEmailSent("account_delete_confirm", address, messageID, "")
+	return nil
+}
+
+// DeletionNowConfirm mails an account with no password the link that deletes it now during its grace period.
+func (m *AccountDeletionMailer) DeletionNowConfirm(ctx context.Context, address, token string) error {
+	if !m.CanMail() {
+		return email.ErrNotConfigured
+	}
+	msg, err := email.BuildAccountDeleteNowConfirmEmail(email.AccountDeletionData{UserEmail: address, ProductName: m.productName,
+		ConfirmURL: m.link(accountDeleteNowPath, token), ExpiresMin: int(accountdelete.ConfirmWindow.Minutes())})
+	if err != nil {
+		return err
+	}
+	msg.To = []string{address}
+	messageID, err := m.sender.Send(ctx, msg)
+	if err != nil {
+		return err
+	}
+	logEmailSent("account_delete_now_confirm", address, messageID, "")
 	return nil
 }
 

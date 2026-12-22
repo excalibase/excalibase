@@ -50,12 +50,25 @@ type BucketExister interface {
 	BucketExists(ctx context.Context, projectID, name string) (bool, error)
 }
 
+// Serving says whether a key's project may be served right now. CheckServing
+// answers nil for a project that may, ErrProjectNotServing for one that is
+// gone or being deleted, ErrOwnerSuspended for one whose owner is suspended,
+// and any other error when the answer could not be read.
+type Serving interface {
+	CheckServing(ctx context.Context, projectID string) error
+}
+
+// SetServing makes every gateway call ask the project's standing first. A
+// service without it serves every project its keys name.
+func (s *Service) SetServing(serving Serving) { s.serving = serving }
+
 // Service issues, lists, resolves and revokes keys.
 type Service struct {
 	store    Store
 	secrets  Secrets
 	standing CanUser
 	buckets  BucketExister
+	serving  Serving
 	now      func() time.Time
 
 	// cache holds secrets by access key id. A secret never changes for an

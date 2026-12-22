@@ -19,7 +19,7 @@ import (
 
 // probeSQL is the cheapest statement that proves a connection reached a
 // serving postgres rather than a listening socket.
-const probeSQL = "SELECT 1"
+const probeSQL = "SELECT /* excalibase:platform */ 1"
 
 // defaultProbeTimeout bounds a single probe. A recovered database that has
 // been observed ready either answers promptly or is not serving.

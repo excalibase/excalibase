@@ -33,6 +33,7 @@ Rules are set in Studio (Storage → bucket → App access) or with
             "staff": {"write": "all", "delete": "all"}}}
 ```
 
+* The body must carry `access` and nothing else; `{"access":{}}` removes every rule.
 * `own` reaches keys under `<userId>/`, the signed-in user's id; `all` every
   key; leaving an operation out grants nothing. A role with no rule gets
   nothing, and an unknown bucket is refused exactly like one without a rule.

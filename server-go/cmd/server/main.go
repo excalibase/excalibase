@@ -711,7 +711,7 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 	disks apphost.DiskLimits, tiers service.TierConfigSource, budget *storagebudget.Budget, restarts handler.AppRestartReader,
 	internal *appregistry.Internal, vault vaultclient.VaultClient) *handler.AppHandler {
 	plans := service.NewOrgPlanTiers(store, sqlStore)
-	h := handler.NewAppHandler(apphost.NewPostgresAppStore(sqlStore.DB()),
+	h := handler.NewAppHandler(apphost.ReapingSecrets(apphost.NewPostgresAppStore(sqlStore.DB()), vault, apphost.NewPostgresDeployStore(sqlStore.DB()), apphost.NewPostgresReapMarks(sqlStore.DB())),
 		handler.NewContainerSourceLookup(store, plans, appDatabasesFor(cfg, store)), appPublicRoute(cfg))
 	h.SetDiskLimits(disks)
 	h.SetAppLimits(service.NewAppLimits(plans, tiers))
@@ -743,7 +743,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		apphost.NewPostgresAppStore(sqlStore.DB()), apphost.NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore)),
 		appRuntime, store, appEnv, appRenderOptions(cfg))
 	appDeploySvc.SetAppDatabases(appDatabases)
-	wireAppLifecycle(appDeploySvc, a.claimer, vc)
+	wireAppLifecycle(appDeploySvc, a.claimer, vc, apphost.NewPostgresReapMarks(sqlStore.DB()))
 	appDeploySvc.SetProxyGuard(newProxyGuard(cfg, sqlStore))
 	appDeploySvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	appDeploySvc.SetContainerGate(newTrustGate(cfg, store, sqlStore))
@@ -777,7 +777,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
 	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store)
-	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), provSvc.MySQLProvisioner(), store)
+	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.

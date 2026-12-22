@@ -164,8 +164,8 @@ func (s *AppTemplateService) refusals(ctx context.Context, projectID string, tpl
 		refuse("the project has nowhere to run apps yet")
 	}
 	if fit.AppsHeld+fit.AppsNeeded > fit.AppsAllowed {
-		refuse("the template needs %d apps and the project holds %d of the %d its %s plan allows",
-			fit.AppsNeeded, fit.AppsHeld, fit.AppsAllowed, fit.Plan)
+		refuse("the template needs %d apps and the project holds %d of the %d its %s plan allows. %s",
+			fit.AppsNeeded, fit.AppsHeld, fit.AppsAllowed, fit.Plan, apphost.AppsCountedNote)
 	}
 	names := map[string]bool{}
 	for _, app := range held {

@@ -52,6 +52,11 @@ if prov.get("CORS_ORIGINS") == "*":
 if prov.get("REGISTRATION_MODE") != "invite":
     failures.append(f"REGISTRATION_MODE={prov.get('REGISTRATION_MODE')!r}, want invite on a self-hosted box")
 
+# EXC-1125: this install is DEPLOYMENT_MODE=selfhosted, where staff two-step is only on when asked: an admin
+# with a password alone must be held at enrolment unless the operator turned it off on purpose.
+if prov.get("STUDIO_STAFF_REQUIRE_TWO_STEP") != "true":
+    failures.append(f"STUDIO_STAFF_REQUIRE_TWO_STEP={prov.get('STUDIO_STAFF_REQUIRE_TWO_STEP')!r}, want true by default")
+
 # Internal networks: no route out, and nothing on them is reachable from outside.
 for name in ("platform", "engine", "dataplane"):
     if not networks[name].get("internal"):

@@ -60,10 +60,14 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 		}
 		checks = append(checks, monitor)
 	}
+	customers := customerDiskNotices(cfg, sqlStore, alerts, mail)
+	metrics.SetDiskNotices(customers)
 	if archive := walArchiveSampler(cfg, k8sClient, sqlStore, alerts, notifier); archive != nil {
+		tellCustomers(archive, customers, sqlStore)
 		checks = append(checks, archive)
 	}
 	if backlog := walBacklogSampler(cfg, k8sClient, sqlStore, alerts, notifier); backlog != nil {
+		tellCustomers(backlog, customers, sqlStore)
 		checks = append(checks, backlog)
 	}
 	if expiry := backupExpirySampler(cfg, k8sClient, sqlStore, alerts, notifier); expiry != nil {

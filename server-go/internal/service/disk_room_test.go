@@ -196,7 +196,7 @@ func TestApplyOrgTier_RefusesAPlanWhoseDiskAServerHoldingACopyCannotGrowTo(t *te
 	svc, _, mock := setupCopiesTest(t)
 	withVolumeRoom(svc, mock, map[string]int64{"node-0": gibibyte, "node-1": 500 * gibibyte, "node-2": 500 * gibibyte})
 	before := opsCluster(t, mock)
-	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard)
+	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart)
 	if !errors.Is(err, ErrDiskRoomShort) {
 		t.Fatalf("err = %v, want ErrDiskRoomShort: the copy on node-0 cannot grow to the plan's disk", err)
 	}
@@ -205,7 +205,7 @@ func TestApplyOrgTier_RefusesAPlanWhoseDiskAServerHoldingACopyCannotGrowTo(t *te
 	}
 	// Control: the same change when node-0 has the room.
 	mock.VolumeRoom["node-0"] = 500 * gibibyte
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("with room on every server the plan applies: %v", err)
 	}
 }
@@ -252,7 +252,7 @@ func TestApplyOrgTier_MySQLRefusesADiskAServerHoldingACopyCannotGrowTo(t *testin
 	svc.SetStorageClassPolicy(config.StorageClassPolicy{Default: "tenant"})
 	mock.Pods[inst.Namespace] = []corev1.Pod{{Spec: corev1.PodSpec{NodeName: "node-0"}}}
 	mock.VolumeRoom = map[string]int64{"node-0": gibibyte}
-	err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard)
+	err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard, AcceptRestart)
 	if !errors.Is(err, ErrDiskRoomShort) {
 		t.Fatalf("err = %v, want ErrDiskRoomShort", err)
 	}
@@ -260,7 +260,7 @@ func TestApplyOrgTier_MySQLRefusesADiskAServerHoldingACopyCannotGrowTo(t *testin
 		t.Errorf("a refused plan change recorded tier %s disk %s", again.Tier, again.StorageSize)
 	}
 	mock.VolumeRoom["node-0"] = 500 * gibibyte
-	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard); err != nil {
+	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard, AcceptRestart); err != nil {
 		t.Fatalf("with room the plan applies: %v", err)
 	}
 }

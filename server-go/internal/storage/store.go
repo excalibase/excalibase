@@ -168,8 +168,11 @@ type ProjectDatabaseStore interface {
 	// the state the add path builds from (EXC-762). The failure, its rollback
 	// log and the project's settings are kept; the details of the failed build
 	// and any plan reservation are cleared. ErrProjectStatusChanged when the
-	// project is not FAILED or has no database row.
-	ReopenFailedForDatabase(projectID string, tier domain.TierType) error
+	// project is not FAILED or has no database row. A FAILED project holds no
+	// project slot (EXC-1096) and the reopened one does, so with maxProjects
+	// above zero the write is refused with ErrOrgProjectLimitReached while the
+	// organisation has none free; zero or less means unlimited.
+	ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error
 	// ReturnReopenedToFailed undoes ReopenFailedForDatabase while the project
 	// is still ACTIVE without a database and carries the failure.
 	ReturnReopenedToFailed(projectID string) error

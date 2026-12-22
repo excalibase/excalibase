@@ -60,9 +60,11 @@ export function useContainerDatabases(container: ProjectContainer | undefined) {
     true,
   );
   if (!container)
-    return { enabled: false, databases: [] as ProjectDatabase[], appsReading: () => undefined };
+    return { enabled: false, appsError: false, databases: [] as ProjectDatabase[], appsReading: () => undefined };
   return {
     enabled: true,
+    // The apps list could not be read (refused, or the project is not serving): the page says so, not "Reading".
+    appsError: apps.isError,
     databases: databasesOf(container.services, instances.data ?? []),
     // undefined until the project's apps have been read
     appsReading: (databaseName: string) =>

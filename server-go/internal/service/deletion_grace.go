@@ -16,8 +16,10 @@ const (
 	// its disk, before the sweep hard-deletes it (owner decision 2026-09-28).
 	DeletionGracePeriod = 7 * 24 * time.Hour
 	// RetainedBackupPeriod is how long a deleted project's kept backups stay
-	// in the object store after the hard delete (owner decision 2026-09-28).
-	RetainedBackupPeriod = 14 * 24 * time.Hour
+	// in the object store after the hard delete. 13 days, so that the 7-day wait
+	// and the kept backups end by day 20 (owner decision 2026-12-22, the
+	// 20-day rule; first set to 14 days on 2026-09-28).
+	RetainedBackupPeriod = 13 * 24 * time.Hour
 	// PauseReasonDeletion is the pause reason a scheduled deletion records.
 	PauseReasonDeletion = "deletion"
 )
@@ -537,7 +539,7 @@ func (s *ProvisioningService) restoreSlotLimit(ctx context.Context, orgID string
 		return 0, err
 	}
 	if full {
-		return 0, &RestoreProjectLimitError{Limit: limit}
+		return 0, s.restoreLimitError(orgID, limit)
 	}
 	return limit, nil
 }
@@ -570,7 +572,7 @@ func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *
 	if err := s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StatusPendingDeletion), limit); err != nil {
 		s.takeBackFailedCancel(ctx, inst.ProjectID)
 		if errors.Is(err, storage.ErrOrgProjectLimitReached) {
-			return &RestoreProjectLimitError{Limit: limit}
+			return s.restoreLimitError(inst.OrgID, limit)
 		}
 		return err
 	}

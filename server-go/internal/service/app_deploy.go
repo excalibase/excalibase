@@ -63,11 +63,12 @@ func fenced(ctx context.Context) bool {
 }
 
 type AppDeployService struct {
-	apps      apphost.Store
-	deploys   apphost.DeployStore
-	runtime   AppRuntime
-	instances storage.InstanceStore
-	resolver  k8s.Resolver
+	secretReaper SecretSweeper // EXC-1105: reaps the vault entries of removed secret variables; nil reaps none
+	apps         apphost.Store
+	deploys      apphost.DeployStore
+	runtime      AppRuntime
+	instances    storage.InstanceStore
+	resolver     k8s.Resolver
 	// render carries the sandbox runtime class and extra egress deny ranges.
 	render k8s.AppRenderOptions
 	// databases names the container whose every database an app's fence opens; nil is the project's own namespace.
@@ -902,9 +903,7 @@ func (s *AppDeployService) finish(deploy *apphost.Deploy, status, failureReason,
 	deploy.Status = status
 	deploy.FailureReason = failureReason
 	deploy.FinishedAt = &now
-	if err := s.deploys.Finish(deploy.ID, status, failureReason, now, appStatus); err != nil {
-		log.Printf("finish deploy %s as %s: %v", deploy.ID, status, err)
-	}
+	s.recordFinish(deploy, now, appStatus)
 }
 
 // Applies only from pending/rolling, so a late write loses instead of

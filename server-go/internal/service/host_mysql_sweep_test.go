@@ -37,12 +37,12 @@ func TestHostMySQLSweepBacksUpDueRunningProjectsOnly(t *testing.T) {
 	f.tick(time.Hour)
 	sweep.Sweep(ctx)
 	if runs := f.keys("backups/p1/mysql/runs/"); len(runs) != 2 {
-		t.Fatalf("a Free project was backed up again within 6 hours: %v", runs)
+		t.Fatalf("a Free project was backed up again within a day: %v", runs)
 	}
-	f.tick(5 * time.Hour)
+	f.tick(23 * time.Hour)
 	sweep.Sweep(ctx)
 	if runs := f.keys("backups/p1/mysql/runs/"); len(runs) != 4 {
-		t.Fatalf("a Free project is backed up after 6 hours: %v", runs)
+		t.Fatalf("a Free project is backed up after 24 hours: %v", runs)
 	}
 }
 

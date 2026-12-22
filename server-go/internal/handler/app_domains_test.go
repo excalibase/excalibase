@@ -125,6 +125,7 @@ func TestAppDomainHandler_Refusals(t *testing.T) {
 	cases := map[error]int{
 		fmt.Errorf("%w: apex", apphost.ErrInvalidDomain):        http.StatusBadRequest,
 		apphost.ErrDomainLimit:                                  http.StatusConflict,
+		apphost.NewDomainLimitError(2):                          http.StatusConflict,
 		apphost.ErrDomainExists:                                 http.StatusConflict,
 		apphost.ErrDomainClaimed:                                http.StatusConflict,
 		service.ErrProjectOperationRunning:                      http.StatusConflict,

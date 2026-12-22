@@ -27,6 +27,7 @@ async function mockWorld(page: Page, project: Record<string, unknown> = PROJECT)
   await at('**/api/auth/me', { id: '1', username: 'admin', email: 'admin@test.com', role: 'admin' });
   await at('**/api/notices/active', { notice: null });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
+  await at('**/api/orgs/org-1/members', [{ userId: 'ana', username: 'Ana', email: 'ana@test.com', role: 'developer' }]);
   await mockOrgAccess(page);
   await at('**/api/provision', [project]);
   await at('**/api/projects', []);

@@ -48,3 +48,13 @@ export function useProjectRole(projectId: string): ProjectRole {
     failed: project.isError || orgs.isError,
   };
 }
+
+// Why a write is off for this caller, or null when it is on (or the role is still loading, which shows nothing so
+// nothing flashes on and then off). `what` is the action in lower case, such as "running SQL" or "changing data".
+// A role that could not be read turns writes off too. The server refuses the same writes for a Viewer.
+export function roleReason({ isLoading, failed, canDevelop, role }: Pick<ProjectRole, 'isLoading' | 'failed' | 'canDevelop' | 'role'>, what: string): string | null {
+  if (isLoading || canDevelop) return null;
+  if (failed) return `We couldn't load your role on this project, so ${what} is turned off. Reload the page to try again.`;
+  if (role === 'viewer') return `You are a Viewer on this project. ${what.charAt(0).toUpperCase()}${what.slice(1)} needs the Developer role or above.`;
+  return `Your role on this project does not allow ${what}. It needs the Developer role or above.`;
+}

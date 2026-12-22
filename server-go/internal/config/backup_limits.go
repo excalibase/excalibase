@@ -16,6 +16,10 @@ var ErrBackupRetentionLimit = errors.New("backups are kept for 7 days at most; u
 // ErrBackupFrequencyLimit refuses a request to back up more often than the plan does.
 var ErrBackupFrequencyLimit = errors.New("backups run once a day at most; use a schedule such as \"0 2 * * *\"")
 
+// DefaultBackupSchedule is the one daily time every backed-up database runs at, Postgres and MySQL alike
+// (EXC-1084): the single source, so the two engines never drift apart.
+const DefaultBackupSchedule = "0 2 * * *"
+
 // BackupLimit is what a hosted project may ask of its backups: one full backup a day, kept RetentionDays
 // days (EXC-1045, owner 12-21: "should 7 days only"; every plan alike, more is refused for now). Self-hosted
 // installs pay for their own storage and are not held to it.

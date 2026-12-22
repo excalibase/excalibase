@@ -16,6 +16,8 @@ type PlanLimits struct {
 	EgressBitsPerSecond int64
 	// DenyWebSocket refuses WebSocket upgrades on the app's public routes.
 	DenyWebSocket bool
+	// MaxDomainsPerApp is how many custom domains one app may hold (EXC-1098); 0 leaves the fixed per-app cap.
+	MaxDomainsPerApp int
 }
 
 // EgressCap is a plan's monthly outbound allowance. Past MonthlyBytes a project's apps are throttled to
@@ -43,6 +45,9 @@ type FreeLimitsConfig struct {
 
 	err error
 }
+
+// defaultFreeDomainsPerApp is what the owner set for Free apps (21 Dec 2026): two custom domains.
+const defaultFreeDomainsPerApp = 2
 
 // defaultFreeEgressBPS is about 1 Mbit/s.
 const defaultFreeEgressBPS = 1_000_000
@@ -88,6 +93,7 @@ func loadFreeLimits() FreeLimitsConfig {
 	plan := func(prefix string, d PlanLimits) PlanLimits {
 		limits := d
 		limits.EgressBitsPerSecond = envNonNegative(prefix+"_EGRESS_BPS", d.EgressBitsPerSecond, &errs)
+		limits.MaxDomainsPerApp = int(envNonNegative(prefix+"_MAX_DOMAINS_PER_APP", int64(d.MaxDomainsPerApp), &errs))
 		if raw := strings.TrimSpace(os.Getenv(prefix + "_DENY_WEBSOCKET")); raw != "" {
 			deny, err := strconv.ParseBool(raw)
 			if err != nil {
@@ -110,7 +116,7 @@ func loadFreeLimits() FreeLimitsConfig {
 		CapCheckEvery:      capCheckEvery(&errs),
 		CapMailMaxAttempts: int(envNonNegative("FREELIMITS_CAP_MAIL_MAX_ATTEMPTS", defaultCapMailAttempts, &errs)),
 		CapMailBackoff:     time.Duration(envNonNegative("FREELIMITS_CAP_MAIL_BACKOFF_SECONDS", defaultCapMailBackoffSeconds, &errs)) * time.Second,
-		Free:               plan("FREELIMITS_FREE", PlanLimits{EgressBitsPerSecond: defaultFreeEgressBPS}),
+		Free:               plan("FREELIMITS_FREE", PlanLimits{EgressBitsPerSecond: defaultFreeEgressBPS, MaxDomainsPerApp: defaultFreeDomainsPerApp}),
 		Standard:           plan("FREELIMITS_STANDARD", PlanLimits{}),
 	}
 	if len(errs) > 0 {

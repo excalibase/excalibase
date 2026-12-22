@@ -41,6 +41,9 @@ export async function loginAs(page: Page, user = { id: '1', username: 'admin', e
   // VaultGuard renders a global loader until vault/status + setup-status
   // resolve; without these stubs every authenticated route hangs.
   await mockVaultGuardReady(page);
+  // Every project page carries the disk warning banner, which reads the project's open alerts: none unless a spec
+  // answers this route itself (a route registered later wins).
+  await page.route('**/api/alerts/project/*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
 }
 
 export async function mockCloudMode(page: Page) {
@@ -67,6 +70,13 @@ export async function mockInstances(page: Page, projectId = 'test-project') {
 export async function mockProject(page: Page, projectId = 'test-project') {
   await mockInstances(page, projectId);
   await mockOrgAccess(page);
+  // The caller's role in the project's org, as GET /orgs answers it: Studio turns writes on from this.
+  await page.route(/\/api\/orgs(\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([{ id: 'org-1', name: 'Org One', slug: 'org-one', tier: 'FREE', ownerId: '1', role: 'owner' }]),
+    }),
+  );
   await page.route(`**/api/provision/${projectId}`, (route) =>
     route.fulfill({
       status: 200, contentType: 'application/json',

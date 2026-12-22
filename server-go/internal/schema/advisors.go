@@ -57,8 +57,7 @@ func (i *Introspector) RunSecurityAdvisor(ctx context.Context, db *sql.DB, schem
 
 // perf-0001: Unindexed Foreign Keys
 func (i *Introspector) checkUnindexedForeignKeys(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT c.conname, t.relname AS table_name, a.attname AS column_name
+	const query = `SELECT /* excalibase:platform */ c.conname, t.relname AS table_name, a.attname AS column_name
 		FROM pg_constraint c
 		JOIN pg_class t ON t.oid = c.conrelid
 		JOIN pg_namespace n ON n.oid = t.relnamespace
@@ -98,8 +97,7 @@ func (i *Introspector) checkUnindexedForeignKeys(ctx context.Context, db *sql.DB
 
 // perf-0004: No Primary Key
 func (i *Introspector) checkNoPrimaryKey(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT c.relname AS table_name
+	const query = `SELECT /* excalibase:platform */ c.relname AS table_name
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind = 'r' AND n.nspname = $1
@@ -135,8 +133,7 @@ func (i *Introspector) checkNoPrimaryKey(ctx context.Context, db *sql.DB, schema
 
 // perf-0005: Unused Index
 func (i *Introspector) checkUnusedIndexes(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT s.indexrelname AS index_name, s.relname AS table_name, s.idx_scan
+	const query = `SELECT /* excalibase:platform */ s.indexrelname AS index_name, s.relname AS table_name, s.idx_scan
 		FROM pg_stat_user_indexes s
 		JOIN pg_index i ON i.indexrelid = s.indexrelid
 		WHERE s.schemaname = $1 AND s.idx_scan = 0 AND NOT i.indisunique AND NOT i.indisprimary`
@@ -170,8 +167,7 @@ func (i *Introspector) checkUnusedIndexes(ctx context.Context, db *sql.DB, schem
 
 // perf-0009: Duplicate Index
 func (i *Introspector) checkDuplicateIndexes(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT a.indexrelname AS index_a, b.indexrelname AS index_b, a.relname AS table_name
+	const query = `SELECT /* excalibase:platform */ a.indexrelname AS index_a, b.indexrelname AS index_b, a.relname AS table_name
 		FROM pg_stat_user_indexes a
 		JOIN pg_stat_user_indexes b ON a.relid = b.relid AND a.indexrelid != b.indexrelid
 		JOIN pg_index ia ON ia.indexrelid = a.indexrelid
@@ -208,8 +204,7 @@ func (i *Introspector) checkDuplicateIndexes(ctx context.Context, db *sql.DB, sc
 
 // sec-0006: Multiple Permissive Policies
 func (i *Introspector) checkMultiplePermissivePolicies(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT tablename, COUNT(*) as policy_count
+	const query = `SELECT /* excalibase:platform */ tablename, COUNT(*) as policy_count
 		FROM pg_policies
 		WHERE schemaname = $1 AND permissive = 'PERMISSIVE'
 		GROUP BY tablename
@@ -243,8 +238,7 @@ func (i *Introspector) checkMultiplePermissivePolicies(ctx context.Context, db *
 
 // sec-0007: Policy Exists RLS Disabled
 func (i *Introspector) checkPolicyExistsRLSDisabled(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT DISTINCT p.tablename
+	const query = `SELECT /* excalibase:platform */ DISTINCT p.tablename
 		FROM pg_policies p
 		JOIN pg_class c ON c.relname = p.tablename
 		JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = p.schemaname
@@ -277,8 +271,7 @@ func (i *Introspector) checkPolicyExistsRLSDisabled(ctx context.Context, db *sql
 
 // sec-0008: RLS Enabled No Policy
 func (i *Introspector) checkRLSEnabledNoPolicy(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT c.relname AS table_name
+	const query = `SELECT /* excalibase:platform */ c.relname AS table_name
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relrowsecurity
@@ -311,8 +304,7 @@ func (i *Introspector) checkRLSEnabledNoPolicy(ctx context.Context, db *sql.DB, 
 
 // sec-0010: Security Definer View
 func (i *Introspector) checkSecurityDefinerView(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT c.relname FROM pg_catalog.pg_class c
+	const query = `SELECT /* excalibase:platform */ c.relname FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = $1
 		AND c.relkind = 'v'
@@ -345,8 +337,7 @@ func (i *Introspector) checkSecurityDefinerView(ctx context.Context, db *sql.DB,
 
 // sec-0011: Function Search Path Mutable
 func (i *Introspector) checkFunctionSearchPathMutable(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT p.proname AS function_name
+	const query = `SELECT /* excalibase:platform */ p.proname AS function_name
 		FROM pg_proc p
 		JOIN pg_namespace n ON n.oid = p.pronamespace
 		WHERE n.nspname = $1 AND p.proconfig IS NULL
@@ -379,8 +370,7 @@ func (i *Introspector) checkFunctionSearchPathMutable(ctx context.Context, db *s
 
 // sec-0013: RLS Disabled in Public
 func (i *Introspector) checkRLSDisabledInPublic(ctx context.Context, db *sql.DB, schema string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT c.relname AS table_name
+	const query = `SELECT /* excalibase:platform */ c.relname AS table_name
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relrowsecurity`
@@ -412,8 +402,7 @@ func (i *Introspector) checkRLSDisabledInPublic(ctx context.Context, db *sql.DB,
 
 // sec-0014: Extension in Public
 func (i *Introspector) checkExtensionInPublic(ctx context.Context, db *sql.DB, _ string) ([]AdvisorFinding, error) {
-	const query = `
-		SELECT e.extname
+	const query = `SELECT /* excalibase:platform */ e.extname
 		FROM pg_extension e
 		JOIN pg_namespace n ON n.oid = e.extnamespace
 		WHERE n.nspname = 'public' AND e.extname != 'plpgsql'`

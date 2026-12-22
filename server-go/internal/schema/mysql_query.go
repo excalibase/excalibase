@@ -287,7 +287,7 @@ func execScript(ctx context.Context, conn *sql.Conn, query string) (int64, error
 func mysqlMessage(err error) string {
 	var refusal *mysql.MySQLError
 	if errors.As(err, &refusal) {
-		return fmt.Sprintf("%s (MySQL error %d)", refusal.Message, refusal.Number)
+		return fmt.Sprintf("%s (MySQL error %d)", ScrubMySQLClientHost(refusal.Number, refusal.Message), refusal.Number)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "the statement ran past its time limit and was stopped"

@@ -130,10 +130,11 @@ func (s *ProvisioningService) missingRuntimeLogin(ctx context.Context, projectID
 	return !filed[vaultCredentialPath(projectID, roleRuntime)], nil
 }
 
-// reconcilesRoles is a running Postgres project with a database.
+// reconcilesRoles is a running Postgres project with a database that takes
+// writes. A read replica joins once its promotion has made its row a primary.
 func reconcilesRoles(inst *domain.DatabaseInstance) bool {
 	return inst != nil && inst.DBType == domain.PostgreSQL && !inst.NoDatabase &&
-		inst.Status == string(domain.StatusActive)
+		inst.Status == string(domain.StatusActive) && !inst.IsReadReplica()
 }
 
 func (s *ProvisioningService) reconcileProject(ctx context.Context, projectID string) error {
@@ -371,6 +372,7 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	s.logPausedBackups(s.ReconcilePausedBackups(ctx))
 	logArchiveTimeouts(s.ReconcileArchiveTimeouts(ctx))
 	logMemoryGuards(s.ReconcileMemoryGuards(ctx))
+	logSmartShutdown(s.ReconcileSmartShutdown(ctx))
 	logDocumentWatchers(s.ReconcileDocumentWatchers(ctx))
 	report := s.ReconcileProjectRoles(ctx)
 	for _, failure := range report.Failed {

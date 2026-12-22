@@ -26,7 +26,7 @@ var ErrNotForMySQL = errors.New("not available for MySQL projects")
 
 // ErrMySQLBackupScheduleFixed refuses a schedule in a MySQL request: the plan
 // sets it, and the interval is how far back a restore can reach.
-var ErrMySQLBackupScheduleFixed = errors.New("MySQL backups run on the plan's schedule (hourly on Standard, every 6 hours on Free); remove backup.schedule")
+var ErrMySQLBackupScheduleFixed = errors.New("MySQL backups run once a day on every plan, with the binary logs between them kept for a point-in-time restore; remove backup.schedule")
 
 // validateMySQLDatabaseRequest checks the settings a MySQL database is
 // created with: a catalogued version (or none, for the newest) and nothing

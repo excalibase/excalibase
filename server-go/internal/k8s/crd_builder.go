@@ -448,8 +448,8 @@ func buildClusterSpec(opts PostgreSQLClusterOpts) map[string]interface{} {
 	}
 	if opts.DocumentDB {
 		spec["stopDelay"] = int64(documentDBStopDelaySeconds)
-		spec["smartShutdownTimeout"] = int64(documentDBSmartShutdownSeconds)
 	}
+	applySmartShutdown(spec)
 	applyLivenessKillGrace(spec)
 
 	if initdb := buildInitDB(opts); len(initdb) > 0 {

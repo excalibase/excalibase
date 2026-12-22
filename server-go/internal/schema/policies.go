@@ -103,8 +103,7 @@ func buildDropPolicySQL(table, name string) string {
 	return "DROP POLICY " + QuoteIdent(name) + " ON " + QuoteIdent(table)
 }
 
-const policiesQuery = `
-SELECT
+const policiesQuery = `SELECT /* excalibase:platform */
     policyname,
     tablename,
     cmd,

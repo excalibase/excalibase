@@ -151,7 +151,7 @@ func TestR2_InternalSignedPutURLPinsTheKeyAndRefusesAnUnboundedUpload(t *testing
 			return c.InternalSignedPutURL(context.Background(), testProjABC, "files", "a.txt", "", 10, time.Minute)
 		},
 		"no length": func() (string, error) {
-			return c.InternalSignedPutURL(context.Background(), testProjABC, "files", "a.txt", "text/plain", 0, time.Minute)
+			return c.InternalSignedPutURL(context.Background(), testProjABC, "files", "a.txt", "text/plain", -1, time.Minute)
 		},
 		"a traversal key": func() (string, error) {
 			return c.InternalSignedPutURL(context.Background(), testProjABC, "files", "../escape", "text/plain", 10, time.Minute)
@@ -160,5 +160,16 @@ func TestR2_InternalSignedPutURLPinsTheKeyAndRefusesAnUnboundedUpload(t *testing
 		if link, err := call(); err == nil || link != "" {
 			t.Errorf("%s: link %q err %v", name, link, err)
 		}
+	}
+}
+
+// The gateway's own link takes an empty object; a customer's link (SignedPutURL) does not.
+func TestR2_InternalSignedPutURLTakesAnEmptyObjectButTheCustomerLinkDoesNot(t *testing.T) {
+	c := newR2(t)
+	if _, err := c.InternalSignedPutURL(context.Background(), testProjABC, "files", "a.txt", "text/plain", 0, time.Minute); err != nil {
+		t.Errorf("an empty object was not signed for the gateway: %v", err)
+	}
+	if _, _, err := c.SignedPutURL(context.Background(), testProjABC, "files", "a.txt", "text/plain", 0, 0); err == nil {
+		t.Error("a customer link was signed for a length the signer cannot pin")
 	}
 }

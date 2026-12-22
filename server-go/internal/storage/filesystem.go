@@ -96,6 +96,14 @@ func (s *FileSystemStore) CountOrgProjects(orgID string) (int, error) {
 	return CountOrgProjectSlots(s.cache, orgID), nil
 }
 
+// OrgSlotHolders lists the projects counted by CountOrgProjects.
+func (s *FileSystemStore) OrgSlotHolders(orgID string) ([]SlotHolder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return OrgSlotHolders(s.cache, orgID), nil
+}
+
 // UpdateIfStatusWithinOrgLimit persists the write only while the row holds
 // expected and, when it takes a slot back, the org has one free. See
 // InstanceStore.
@@ -569,9 +577,16 @@ func (s *FileSystemStore) MarkDatabaseAdded(projectID string) error {
 
 // ReopenFailedForDatabase turns a failed project into one without a database.
 // See ProjectDatabaseStore.
-func (s *FileSystemStore) ReopenFailedForDatabase(projectID string, tier domain.TierType) error {
+func (s *FileSystemStore) ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error {
 	return s.applyToRow(projectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
-		return ApplyReopenFailed(stored, tier)
+		updated, err := ApplyReopenFailed(stored, tier)
+		if err != nil {
+			return nil, err
+		}
+		if err := AdmitReopenedFailed(s.cache, stored, maxProjects); err != nil {
+			return nil, err
+		}
+		return updated, nil
 	})
 }
 

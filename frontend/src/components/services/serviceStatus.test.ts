@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { databaseServiceStatus } from './serviceStatus';
+import { databaseServiceStatus, serviceStatusLabel } from './serviceStatus';
 import type { DatabaseInstance } from '../../types';
 
 const project = (status: string, currentStage = 'COMPLETED') =>
@@ -33,5 +33,19 @@ describe('databaseServiceStatus', () => {
       label: 'SOMETHING_NEW',
       tone: 'neutral',
     });
+  });
+});
+
+describe('serviceStatusLabel', () => {
+  test.each([
+    ['PENDING_DELETION', 'Scheduled for deletion'],
+    ['DELETING', 'Deleting'],
+    ['BACKUPS_PENDING_DELETE', 'Deleted, backups pending purge'],
+    ['ACTIVE', 'Active'],
+    ['PAUSED', 'Paused'],
+    ['SOME_NEW_STATE', 'Some new state'],
+    ['', ''],
+  ])('%s reads as %s', (status, label) => {
+    expect(serviceStatusLabel(status)).toBe(label);
   });
 });

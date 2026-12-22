@@ -151,7 +151,7 @@ func TestCopyRefusals(t *testing.T) {
 		{"backups off", noBackups, roomyPlan{}, `{"name":"x"}`, 409, service.ErrCopyNeedsBackups.Error()},
 		{"now while paused", paused, roomyPlan{}, `{"name":"x"}`, 409, service.ErrCopyNowNeedsRunning.Error()},
 		{"documentdb not installed", documentDB, roomyPlan{}, `{"name":"x"}`, 409, service.ErrDocumentDBNotInstalled.Error()},
-		{"no free slot", backedUpProject(), fullPlan{}, `{"name":"x"}`, 409, "project limit of 1"},
+		{"no free slot", backedUpProject(), fullPlan{}, `{"name":"x"}`, 409, "Your plan allows 1 project"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestCopyErrorMappings(t *testing.T) {
 		{"already running", func(w *httptest.ResponseRecorder) { h.writeCopyStartError(w, storage.ErrRestoreAlreadyRunning) }, 409, "already running"},
 		{"start at the limit", func(w *httptest.ResponseRecorder) {
 			h.writeCopyStartError(w, &service.OrgProjectLimitError{Limit: 2, Tier: domain.Standard})
-		}, 409, "project limit of 2"},
+		}, 409, "Your plan allows 2 projects"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

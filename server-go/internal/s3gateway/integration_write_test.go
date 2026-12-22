@@ -53,6 +53,43 @@ func (e *itEnv) putRoundTrip(t *testing.T) {
 	}
 }
 
+// An empty file goes through the real signer and a real store: the staged
+// object has zero bytes, the catalogue row says size 0, and it lists, reads,
+// heads and deletes like any other.
+func (e *itEnv) putEmpty(t *testing.T) {
+	client := e.writer()
+	out, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/empty.txt"), Body: bytes.NewReader(nil), ContentType: aws.String("text/plain")})
+	if err != nil || aws.ToString(out.ETag) == "" {
+		t.Fatalf("PutObject of an empty object = %v, %v", out, err)
+	}
+	row, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", "put/empty.txt")
+	if err != nil || row.Size != 0 {
+		t.Fatalf("catalogue row = %+v, %v", row, err)
+	}
+	head, err := client.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/empty.txt")})
+	if err != nil || aws.ToInt64(head.ContentLength) != 0 {
+		t.Fatalf("HeadObject = %+v, %v", head, err)
+	}
+	object, err := client.GetObject(e.ctx, &s3.GetObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/empty.txt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer object.Body.Close()
+	if got, _ := io.ReadAll(object.Body); len(got) != 0 {
+		t.Fatalf("read back %d bytes of an empty object", len(got))
+	}
+	listed, err := client.ListObjectsV2(e.ctx, &s3.ListObjectsV2Input{Bucket: aws.String("backups"), Prefix: aws.String("put/empty")})
+	if err != nil || len(listed.Contents) != 1 || aws.ToInt64(listed.Contents[0].Size) != 0 {
+		t.Fatalf("listing = %+v, %v", listed, err)
+	}
+	if _, err := client.DeleteObject(e.ctx, &s3.DeleteObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/empty.txt")}); err != nil {
+		t.Fatalf("deleting an empty object: %v", err)
+	}
+	if _, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", "put/empty.txt"); err == nil {
+		t.Fatal("the empty object's row survived its delete")
+	}
+}
+
 func (e *itEnv) putLimits(t *testing.T) {
 	if _, err := e.svc.CreateBucket(e.ctx, "proj-it", storagesvc.CreateBucketRequest{Name: "tiny", FileSizeLimit: 16}); err != nil {
 		t.Fatal(err)
@@ -137,7 +174,7 @@ func (e *itEnv) multipartAbortAndIds(t *testing.T) {
 	id, done := startUpload(t, client, "backups", "multi/aborted.bin", []byte("one part"))
 	stranger := e.writer()
 	_, err := stranger.UploadPart(e.ctx, &s3.UploadPartInput{Bucket: aws.String("backups"), Key: aws.String("multi/aborted.bin"), UploadId: aws.String(id), PartNumber: aws.Int32(2), Body: bytes.NewReader([]byte("x"))})
-	if errorCode(t, err) != "AccessDenied" {
+	if errorCode(t, err) != "NoSuchUpload" {
 		t.Fatalf("another key's part: %v", err)
 	}
 	if open, err := e.r2.ListOpenMultipartUploads(e.ctx, "proj-it", storagesvc.UploadWindow{}, 10); err != nil || len(open) == 0 || open[0].BucketID == "" || !strings.HasPrefix(open[0].Key, ".staging/") {

@@ -86,7 +86,7 @@ func TestRestoreIntoANewProjectAtThePlanLimitOffersTheReplace(t *testing.T) {
 	if body["code"] != "project_limit_reached" {
 		t.Errorf("code: %v", body["code"])
 	}
-	if msg, _ := body["error"].(string); !strings.Contains(msg, "project limit of 1") || !strings.Contains(msg, "restore into this project") {
+	if msg, _ := body["error"].(string); !strings.Contains(msg, "Your plan allows 1 project") || !strings.Contains(msg, "restore into this project") {
 		t.Errorf("message: %q", msg)
 	}
 }

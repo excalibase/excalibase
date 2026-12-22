@@ -217,3 +217,37 @@ func TestListLeavesOutADeletedContainer(t *testing.T) {
 		t.Fatalf("only the live container is listed: %s %v", w.Body, err)
 	}
 }
+
+// A create at the plan's limit answers with the sentence the service builds, for the caller's own org and the
+// plan's limit; the org comes from the request the membership check passed.
+func TestCreateAtTheLimitAnswersTheServiceSentence(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleAdmin, 1)
+	var askedOrg string
+	var askedLimit int
+	f.handler.SetLimitSentence(func(_ context.Context, orgID string, limit int) string {
+		askedOrg, askedLimit = orgID, limit
+		return "the sentence"
+	})
+	f.create(t)
+
+	w := f.do(http.MethodPost, "/api/projects", `{"orgId":"org-1","name":"Second"}`)
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"error":"the sentence"`) {
+		t.Fatalf("%d %s, want 409 with the service's sentence", w.Code, w.Body)
+	}
+	if askedOrg != containerOrg || askedLimit != 1 {
+		t.Fatalf("the sentence was built for org %q limit %d, want %q and 1", askedOrg, askedLimit, containerOrg)
+	}
+}
+
+// Without a sentence builder the refusal is the short fixed text, still a 409.
+func TestCreateAtTheLimitWithoutASentenceKeepsTheFixedText(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleAdmin, 1)
+	f.create(t)
+
+	w := f.do(http.MethodPost, "/api/projects", `{"orgId":"org-1","name":"Second"}`)
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "your plan's project limit is reached") {
+		t.Fatalf("%d %s, want 409 with the fixed text", w.Code, w.Body)
+	}
+}

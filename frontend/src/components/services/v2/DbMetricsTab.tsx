@@ -13,6 +13,7 @@ import { Spinner, ToneBadge } from '../../containers/ContainerBits';
 import { StatusBadge } from '../../shared/StatusBadge';
 import { MetricChart, type ChartPoint } from './MetricChart';
 import { Fact, Notice, Section } from './sections';
+import { connectionsLabel } from './connectionsLabel';
 
 const NOT_AVAILABLE = 'Not available';
 const HISTORY_POINTS = 30;
@@ -39,7 +40,7 @@ function Cards({ metrics, history }: { readonly metrics: DatabaseMetrics; readon
   const measured = (history?.metrics ?? []).filter((m) => m.metricsAvailable);
   const drawn = hasUsage(measured.map((m) => ({ cpu: m.cpuUsagePercent, memory: m.memoryUsagePercent })));
   const series = (pick: (m: DatabaseMetrics) => number | null): ChartPoint[] => (drawn ? measured.map((m) => ({ value: pick(m) })) : []);
-  const connections = metrics.activeConnections == null ? NOT_AVAILABLE : `${metrics.activeConnections} of ${metrics.maxConnections ?? '—'}`;
+  const connections = connectionsLabel(metrics.activeConnections, metrics.maxConnections) ?? NOT_AVAILABLE;
   return (
     <>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5">

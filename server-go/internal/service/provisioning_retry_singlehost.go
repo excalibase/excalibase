@@ -60,11 +60,16 @@ func (s *ProvisioningService) rebuildSingleHostProject(ctx context.Context, inst
 	inst.CurrentStage = domain.StageValidating
 	inst.CurrentStep = ""
 	inst.FailureReason, inst.FailureStage, inst.FailureStep, inst.RollbackLog = "", "", "", ""
-	if err := s.store.UpdateIfStatus(inst, string(domain.StageFailed)); err != nil {
+	// A failed project holds no project slot, so the retry takes one and needs a free one.
+	limit, err := s.orgProjectLimit(ctx, orgPlan)
+	if err == nil {
+		err = s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StageFailed), limit)
+	}
+	if err != nil {
 		putDiskBack()
 		putBack()
 		s.auditRetryRefused(ctx, &retryRun{inst: inst, actorID: actorID})
-		return nil, err
+		return nil, s.slotRefusal(err, inst.OrgID, limit, orgPlan)
 	}
 	req.ProjectName = inst.ProjectID
 	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier, fail: s.handleProvisionFailure}, nil

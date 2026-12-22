@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { api } from './client';
 import {
-  adminDeleteUser, cancelAccountDeletion, confirmAccountDeletion, getDeletionPreview, refusedOrgs, requestAccountDeletion,
+  adminDeleteUser, cancelAccountDeletion, confirmAccountDeletion, deleteAccountNow, deleteAccountNowByLink, getDeletionPreview, refusedOrgs, requestAccountDeletion,
   tokenFromFragment, transferOrgOwnership,
 } from './accountDelete';
 
@@ -28,6 +28,23 @@ describe('account deletion api', () => {
     expect(await requestAccountDeletion({ password: '', recoveryCode: 'AAAAA-BBBBB', confirm: 'dev@test.com' }))
       .toEqual({ status: 'confirm_by_email' });
     expect(api.post).toHaveBeenLastCalledWith('/auth/account/delete', { recoveryCode: 'AAAAA-BBBBB', confirm: 'dev@test.com' });
+  });
+
+  test('delete now at the start sends the choice and the typed words, and answers deleting', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'deleting', dueAt: '2026-12-19T00:00:00Z' } } as never);
+    expect(await requestAccountDeletion({ password: PASSWORD, confirm: 'dev@test.com', confirmNow: 'delete now' }))
+      .toEqual({ status: 'deleting', dueAt: '2026-12-19T00:00:00Z' });
+    expect(api.post).toHaveBeenLastCalledWith('/auth/account/delete', { password: PASSWORD, confirm: 'dev@test.com', deleteNow: true, confirmNow: 'delete now' });
+  });
+
+  test('delete now during the 7 days posts the cancel token with the proof, or the second link alone', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'deleting' } } as never);
+    expect(await deleteAccountNow({ token: 'tok-c', confirmNow: 'delete now', password: PASSWORD, code: '' }))
+      .toEqual({ status: 'deleting' });
+    expect(api.post).toHaveBeenLastCalledWith('/auth/account/delete/now', { token: 'tok-c', confirmNow: 'delete now', password: PASSWORD });
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'deleting' } } as never);
+    await deleteAccountNowByLink('tok-link');
+    expect(api.post).toHaveBeenLastCalledWith('/auth/account/delete/now', { confirmToken: 'tok-link' });
   });
 
   test('confirm and cancel post the mailed token', async () => {

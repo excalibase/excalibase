@@ -56,6 +56,7 @@ func (h *ProvisioningHandler) DeleteGuestCaptcha(w http.ResponseWriter, r *http.
 		httpError(w, "failed to save the setting", http.StatusInternalServerError)
 		return
 	}
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	if err := h.authOAuth.Secrets.Delete(domain.GuestCaptchaSecretPath(projectID)); err != nil {
 		log.Printf("ERROR: delete the Turnstile secret of project %s: %v", projectID, err)
 		httpError(w, "failed to delete the secret", http.StatusInternalServerError)
@@ -71,6 +72,7 @@ func (h *ProvisioningHandler) finishGuestCaptcha(w http.ResponseWriter, r *http.
 			httpError(w, "failed to save the setting", http.StatusInternalServerError)
 			return
 		}
+		h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	}
 	h.writeAuthAudit(r, projectID, action, auditResourceAuthSettings, projectID, `{"guestCaptchaSecretSet":`+strconv.FormatBool(set)+`}`)
 	signIn, err := h.storedAuthSignIn(r.Context(), projectID)

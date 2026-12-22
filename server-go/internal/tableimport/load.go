@@ -96,7 +96,7 @@ func maxSource(opts Options) int {
 
 func (l Loader) prepareTable(ctx context.Context, tx *sql.Tx, opts Options) error {
 	// set_config(..., true) is SET LOCAL: it ends with the transaction.
-	if _, err := tx.ExecContext(ctx, "SELECT set_config('statement_timeout', $1, true), set_config('lock_timeout', $2, true)",
+	if _, err := tx.ExecContext(ctx, "SELECT /* excalibase:platform */ set_config('statement_timeout', $1, true), set_config('lock_timeout', $2, true)",
 		strconv.FormatInt(l.StatementTimeout.Milliseconds(), 10), strconv.FormatInt(l.LockTimeout.Milliseconds(), 10)); err != nil {
 		return fmt.Errorf("set timeouts: %w", err)
 	}
@@ -111,7 +111,7 @@ func (l Loader) prepareTable(ctx context.Context, tx *sql.Tx, opts Options) erro
 }
 
 func checkAppendTarget(ctx context.Context, tx *sql.Tx, opts Options) error {
-	rows, err := tx.QueryContext(ctx, `SELECT column_name FROM information_schema.columns
+	rows, err := tx.QueryContext(ctx, `SELECT /* excalibase:platform */ column_name FROM information_schema.columns
 		WHERE table_schema = $1 AND table_name = $2`, opts.Schema, opts.Table)
 	if err != nil {
 		return classify(err, nil)

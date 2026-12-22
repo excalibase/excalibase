@@ -41,7 +41,7 @@ func TestS3BeginPut_RefusesWhatTheBucketAndTheQuotaRefuse(t *testing.T) {
 		"over the bucket's size cap":      {S3PutRequest{Key: "a.png", MimeType: "image/png", Size: 101}, ErrEntityTooLarge},
 		"over what one copy can move":     {S3PutRequest{Key: "a.png", MimeType: "image/png", Size: MaxSingleCopyBytes + 1}, ErrEntityTooLarge},
 		"a type the bucket does not take": {S3PutRequest{Key: "a.txt", MimeType: "text/plain", Size: 10}, nil},
-		"an empty object":                 {S3PutRequest{Key: "a.png", MimeType: "image/png", Size: 0}, nil},
+		"a negative length":               {S3PutRequest{Key: "a.png", MimeType: "image/png", Size: -1}, nil},
 		"a key under the staging area":    {S3PutRequest{Key: ".staging/upl_x", MimeType: "image/png", Size: 10}, nil},
 	} {
 		_, err := f.svc.S3BeginPut(ctx, testProjX, "photos", "FREE", c.req)
@@ -169,5 +169,81 @@ func TestS3ConfirmPut_ParallelPutsNeverStoreBytesTheQuotaRefused(t *testing.T) {
 	}
 	if stored != used {
 		t.Fatalf("the store holds %d bytes but the quota charged %d", stored, used)
+	}
+}
+
+// An empty file is a file: any S3 store takes it, and `aws s3 cp` of one must
+// work. The ticket pins a length of zero, and the bucket's rules still apply.
+func TestS3BeginPut_AcceptsAnEmptyObject(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{AllowedMimeTypes: []string{"text/plain"}}, map[string]int64{"free": 10})
+	ctx := context.Background()
+	ticket, err := f.svc.S3BeginPut(ctx, testProjX, "photos", "FREE", S3PutRequest{Key: "empty.txt", MimeType: "text/plain", Size: 0})
+	if err != nil {
+		t.Fatalf("an empty object was refused: %v", err)
+	}
+	if ticket.Headers["Content-Length"] != "0" {
+		t.Fatalf("the ticket must pin a length of zero: %+v", ticket.Headers)
+	}
+	// What an empty object does not get past: the bucket's type list.
+	if _, err := f.svc.S3BeginPut(ctx, testProjX, "photos", "FREE", S3PutRequest{Key: "empty.png", MimeType: "image/png", Size: 0}); err == nil {
+		t.Fatal("an empty object of a type the bucket refuses was accepted")
+	}
+}
+
+func TestS3ConfirmPut_RecordsAnEmptyObjectAndChargesZero(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, map[string]int64{"free": 10})
+	ctx := context.Background()
+	// A quota that is exactly used up still takes an object that costs nothing.
+	f.store.put(testProjX, f.bucket.ID, stagingObjectKey("upl_full"), 10, "text/plain")
+	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "full.txt", "upl_full"); err != nil {
+		t.Fatal(err)
+	}
+	f.store.put(testProjX, f.bucket.ID, stagingObjectKey("upl_e"), 0, "text/plain")
+	accepted, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "empty.txt", "upl_e")
+	if err != nil {
+		t.Fatalf("an empty staged object was refused: %v", err)
+	}
+	if accepted.Size != 0 || accepted.ETag == "" || accepted.ETag == `""` {
+		t.Fatalf("accepted = %+v", accepted)
+	}
+	stat, err := f.svc.S3Stat(ctx, testProjX, "photos", "empty.txt")
+	if err != nil || stat.Size != 0 {
+		t.Fatalf("stat = %+v, %v", stat, err)
+	}
+	used, err := f.svc.store.GetQuotaBytes(ctx, testProjX)
+	if err != nil || used != 10 {
+		t.Fatalf("an empty object was charged: used %d, %v", used, err)
+	}
+	if err := f.svc.S3Delete(ctx, testProjX, "photos", "empty.txt"); err != nil {
+		t.Fatalf("deleting an empty object: %v", err)
+	}
+}
+
+// A length below zero is never a length: the staged bytes are read back, so a
+// store that reports one is refused rather than recorded.
+func TestEnforceObjectLimits_RefusesANegativeSize(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	if err := f.svc.enforceObjectLimits(context.Background(), testProjX, "FREE", f.bucket, -1, "text/plain"); err == nil {
+		t.Fatal("a negative size was accepted")
+	}
+}
+
+// Controls: a link a customer holds cannot pin a length of zero (the signer
+// binds content-length only above zero), so Studio's and tus's uploads keep
+// refusing an empty declaration.
+func TestSignUploadURL_StillRefusesAnEmptyObjectForStudio(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	for name, size := range map[string]int64{"empty": 0, "negative": -1} {
+		if _, err := f.svc.SignUploadURL(ctx, testProjX, "photos", "FREE", UploadURLRequest{Key: "e.txt", MimeType: "text/plain", Size: size}); err == nil {
+			t.Errorf("%s: a customer link was signed", name)
+		}
+	}
+}
+
+func TestStartResumableUpload_StillRefusesAnEmptyObject(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	if _, _, err := f.svc.StartResumableUpload(context.Background(), testProjX, "photos", "FREE", UploadURLRequest{Key: "e.txt", MimeType: "text/plain", Size: 0}); err == nil {
+		t.Fatal("an empty resumable upload was accepted")
 	}
 }

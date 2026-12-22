@@ -56,8 +56,8 @@ func (h *ProvisioningHandler) GetCors(w http.ResponseWriter, r *http.Request) {
 
 // PutCors serves PUT /api/projects/{projectId}/cors with body
 // {"allowedOrigins": [...], "allowWildcard": false}. The list replaces the
-// project's setting; it is validated before anything is written. The data
-// plane picks it up on its next /info refresh (TTL, not push).
+// project's setting; it is validated before anything is written. A saved
+// change is announced, so the data plane reads /info again at once.
 func (h *ProvisioningHandler) PutCors(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := h.corsRequestProject(w, r)
 	if !ok {
@@ -80,6 +80,7 @@ func (h *ProvisioningHandler) PutCors(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
+	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	writeJSON(w, corsResponseFor(origins))
 }
 
@@ -129,6 +130,9 @@ func (h *ProvisioningHandler) AddCorsOrigin(w http.ResponseWriter, r *http.Reque
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
+	if added {
+		h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
+	}
 	writeJSON(w, corsOriginResponse{corsResponse: corsResponseFor(origins), Added: added})
 }
 
@@ -146,6 +150,9 @@ func (h *ProvisioningHandler) RemoveCorsOrigin(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
+	}
+	if removed {
+		h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)
 	}
 	writeJSON(w, corsOriginResponse{corsResponse: corsResponseFor(origins), Removed: removed})
 }

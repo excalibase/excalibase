@@ -17,6 +17,9 @@ interface TableToolbarProps {
   readonly columns: readonly ColumnMeta[];
   readonly sort: SortChoice | null;
   readonly selected: number;
+  // False for someone who may only read: Insert and Delete stay off, with the reason as their tooltip.
+  readonly canWrite: boolean;
+  readonly writeReason: string | null;
   readonly refreshing: boolean;
   readonly onSort: (sort: SortChoice | null) => void;
   readonly onRefresh: () => void;
@@ -55,7 +58,7 @@ export function TableToolbar(props: TableToolbarProps) {
           <>
             <span className="text-text-secondary" aria-live="polite">{selected} selected</span>
             <button type="button" className="btn" onClick={props.onExport}>Export</button>
-            <button type="button" className="dng" onClick={props.onDelete}>Delete</button>
+            <button type="button" className="dng" onClick={props.onDelete} disabled={!props.canWrite} title={props.writeReason ?? undefined}>Delete</button>
           </>
         ) : (
           <>
@@ -66,7 +69,7 @@ export function TableToolbar(props: TableToolbarProps) {
             </button>
           </>
         )}
-        <button type="button" className="pri" onClick={props.onInsert} data-testid="insert-row-btn">+ Insert row</button>
+        <button type="button" className="pri disabled:opacity-60" onClick={props.onInsert} disabled={!props.canWrite} title={props.writeReason ?? undefined} data-testid="insert-row-btn">+ Insert row</button>
       </span>
     </div>
   );
