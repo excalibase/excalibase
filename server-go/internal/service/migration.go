@@ -17,6 +17,11 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
+// MigrationStatementTimeout bounds each statement of a customer migration. It
+// replaces the plan's short limit (15 s on the Free plan) for the migration only, so a normal schema
+// change on a big table finishes; the SQL editor and the API keep their own.
+const MigrationStatementTimeout = 5 * time.Minute
+
 type MigrationService struct {
 	store         storage.InstanceStore
 	vault         vaultclient.VaultClient
@@ -27,6 +32,8 @@ type MigrationService struct {
 	recordBackoff time.Duration
 	recordTimeout time.Duration
 	locks         schema.LockPolicy
+	// statementTimeout is how long one statement of a migration may run.
+	statementTimeout time.Duration
 }
 
 // dsnOverrides lets local dev point the tenant connection at a port-forward
@@ -47,6 +54,8 @@ func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultCli
 		recordBackoff: recordWait,
 		recordTimeout: recordAttemptTimeout,
 		locks:         schema.DefaultLockPolicy(),
+
+		statementTimeout: MigrationStatementTimeout,
 		overrides: dsnOverrides{
 			host:    os.Getenv("SCHEMA_DB_HOST"),
 			port:    os.Getenv("SCHEMA_DB_PORT"),
@@ -89,7 +98,7 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance) (*sql.DB,
 	if err != nil {
 		return nil, err
 	}
-	// No statement timeout bounds a migration, so its read bound is long.
+	// The migration sets its own statement timeout (MigrationStatementTimeout); the read bound is longer still.
 	db, err := projectdb.OpenPostgres(dsn, projectdb.MigrationIOTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("open tenant connection: %w", err)
@@ -213,9 +222,9 @@ func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) 
 // an unversioned one runs as it always has.
 func (s *MigrationService) execScript(ctx context.Context, db *sql.DB, req domain.MigrationRequest) (int64, error) {
 	if req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL) {
-		return s.locks.ExecPostgresAtomic(ctx, db, req.SQL)
+		return s.locks.ExecPostgresAtomicWithin(ctx, db, req.SQL, s.statementTimeout)
 	}
-	return s.locks.ExecPostgres(ctx, db, req.SQL)
+	return s.locks.ExecPostgresWithin(ctx, db, req.SQL, s.statementTimeout)
 }
 
 func (s *MigrationService) refuseRepeat(ctx context.Context, projectID string, req domain.MigrationRequest) error {

@@ -128,7 +128,7 @@ func TestIntegration_ExecuteReadOnlyQuery_IsBounded(t *testing.T) {
 	if result.Error == "" || time.Since(started) > 10*time.Second {
 		t.Fatalf("not cut short: %+v after %s", result, time.Since(started))
 	}
-	if !strings.Contains(strings.ToLower(result.Error), "cancel") && !strings.Contains(result.Error, "timeout") {
+	if !strings.Contains(result.Error, "ran longer than 1 second and was stopped") {
 		t.Errorf("error %q does not say it was cut short", result.Error)
 	}
 }
