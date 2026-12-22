@@ -49,7 +49,7 @@ func (f *fakeAppStore) Create(app *apphost.App, maxApps int) error {
 	if f.failWith != nil {
 		return f.failWith
 	}
-	if err := app.Validate(); err != nil {
+	if err := errors.Join(app.Validate(), apphost.CheckReservedEnv(nil, app.Env)); err != nil {
 		return err
 	}
 	held := 0
@@ -121,10 +121,10 @@ func (f *fakeAppStore) Update(app *apphost.App, expectedVersion int) error {
 	if f.failWith != nil {
 		return f.failWith
 	}
-	if err := app.Validate(); err != nil {
+	existing, ok := f.apps[appKey(app.ProjectID, app.ID)]
+	if err := errors.Join(app.Validate(), apphost.CheckReservedEnv(existing.Env, app.Env)); err != nil {
 		return err
 	}
-	existing, ok := f.apps[appKey(app.ProjectID, app.ID)]
 	if !ok {
 		return apphost.ErrAppNotFound
 	}
