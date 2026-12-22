@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -70,7 +71,7 @@ func (p LockPolicy) ExecPostgresWithin(ctx context.Context, db *sql.DB, script s
 		defer resetLockTimeout(conn)
 	}
 	if limit > 0 {
-		if _, err := conn.ExecContext(ctx, statementTimeoutSQL("SET", limit)); err != nil {
+		if _, err := conn.ExecContext(ctx, setStatementTimeoutSQL, timeoutMillis(limit), false); err != nil {
 			return 0, fmt.Errorf(setStatementTimeoutFormat, err)
 		}
 		defer resetStatementTimeout(conn)
@@ -99,11 +100,14 @@ func stoppedByTimeout(conn *sql.Conn, err error, limit time.Duration) error {
 	return AsStatementTimeout(err, limit)
 }
 
-// statementTimeoutSQL is the statement that sets statement_timeout to limit:
-// verb is SET for the session or SET LOCAL for the transaction. At least one
-// millisecond, since Postgres reads 0 as no limit.
-func statementTimeoutSQL(verb string, limit time.Duration) string {
-	return fmt.Sprintf("%s statement_timeout = %d", verb, max(1, limit.Milliseconds()))
+// setStatementTimeoutSQL sets statement_timeout: for the transaction when the
+// second argument is true, for the session otherwise.
+const setStatementTimeoutSQL = "SELECT /* excalibase:platform */ set_config('statement_timeout', $1, $2)"
+
+// timeoutMillis is limit as statement_timeout takes it, in milliseconds. At
+// least one, since Postgres reads 0 as no limit.
+func timeoutMillis(limit time.Duration) string {
+	return strconv.FormatInt(max(1, limit.Milliseconds()), 10)
 }
 
 // postgresLockSetting is the lock_timeout a script runs under, unless it sets
