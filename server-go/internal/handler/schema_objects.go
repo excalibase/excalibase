@@ -134,7 +134,11 @@ func (h *SchemaHandler) CreateExtension(w http.ResponseWriter, r *http.Request) 
 		httpError(w, "extension not permitted", http.StatusBadRequest)
 		return
 	}
-	if err := h.introspector.CreateExtension(r.Context(), db, body.Name, body.Schema); err != nil {
+	if h.extensions != nil && schema.IsPlatformExtension(body.Name) {
+		if !h.installPlatformExtension(w, r, db, body.Name, body.Schema) {
+			return
+		}
+	} else if err := h.introspector.CreateExtension(r.Context(), db, body.Name, body.Schema); err != nil {
 		schemaError(w, err, http.StatusInternalServerError)
 		return
 	}
@@ -151,6 +155,10 @@ func (h *SchemaHandler) DropExtension(w http.ResponseWriter, r *http.Request) {
 	}
 	extName := chi.URLParam(r, "extName")
 	cascade := r.URL.Query().Get("cascade") == "true"
+	if h.extensions != nil && schema.IsPlatformExtension(extName) {
+		h.removePlatformExtension(w, r, db, extName, cascade)
+		return
+	}
 	if err := h.introspector.DropExtension(r.Context(), db, extName, cascade); err != nil {
 		schemaError(w, err, http.StatusInternalServerError)
 		return

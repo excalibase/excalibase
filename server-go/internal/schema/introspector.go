@@ -27,8 +27,10 @@ const (
 
 // Introspector provides PostgreSQL schema introspection.
 type Introspector struct {
-	statementTimeout time.Duration
-	lockPolicy       LockPolicy
+	// offersPlatformExtensions: see OfferPlatformExtensions.
+	offersPlatformExtensions bool
+	statementTimeout         time.Duration
+	lockPolicy               LockPolicy
 }
 
 func NewIntrospector() *Introspector {

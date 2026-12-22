@@ -240,6 +240,7 @@ func runServer(cfg config.AppConfig) {
 	// waiting for it (EXC-431).
 	provSvc.AddDeletionObserver(deps.schemaHandler)
 	provSvc.AddCredentialObserver(deps.schemaHandler)
+	deps.schemaHandler.SetPlatformExtensions(provSvc)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
 	deps.wakerHandler, deps.projectWakeHandler = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc)
