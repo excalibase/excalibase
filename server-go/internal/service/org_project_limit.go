@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -11,16 +10,16 @@ import (
 )
 
 // OrgProjectLimitError is the single refusal a caller is given when their
-// organisation has no free project slot. It names the limit and the tier —
-// what the caller can act on — and never the organisation id.
+// organisation has no free project slot. It names the limit and the customer's
+// own projects that hold the slots, with their state, and never the
+// organisation id or a project id. Tier is for the caller's code, not its words.
 type OrgProjectLimitError struct {
-	Limit int
-	Tier  domain.TierType
+	Limit   int
+	Tier    domain.TierType
+	Holders []storage.SlotHolder
 }
 
-func (e *OrgProjectLimitError) Error() string {
-	return fmt.Sprintf("organization has reached its project limit of %d for the %s tier", e.Limit, e.Tier)
-}
+func (e *OrgProjectLimitError) Error() string { return limitSentence(e.Limit, e.Holders) }
 
 // Unwrap lets callers recognise the refusal through the store's sentinel
 // without depending on which store answered.
@@ -28,14 +27,14 @@ func (e *OrgProjectLimitError) Unwrap() error { return storage.ErrOrgProjectLimi
 
 // RestoreProjectLimitError refuses restoring a project in its deletion grace
 // period while every slot of the organisation's plan is in use: the deleted
-// project gave its slot up, so getting it back needs a free one.
+// project gave its slot up, so getting it back needs a free one. It says what
+// every other limit refusal says.
 type RestoreProjectLimitError struct {
-	Limit int
+	Limit   int
+	Holders []storage.SlotHolder
 }
 
-func (e *RestoreProjectLimitError) Error() string {
-	return fmt.Sprintf("Your plan allows %d project(s) and they are in use; delete one or move to a larger plan before restoring this project", e.Limit)
-}
+func (e *RestoreProjectLimitError) Error() string { return limitSentence(e.Limit, e.Holders) }
 
 // Unwrap identifies the refusal as the project limit.
 func (e *RestoreProjectLimitError) Unwrap() error { return storage.ErrOrgProjectLimitReached }
@@ -85,7 +84,7 @@ func (s *ProvisioningService) EnsureOrgProjectCapacity(ctx context.Context, orgI
 		return err
 	}
 	if full {
-		return &OrgProjectLimitError{Limit: limit, Tier: tierType}
+		return s.limitError(orgID, limit, tierType)
 	}
 	return nil
 }
@@ -131,7 +130,7 @@ func (s *ProvisioningService) createProjectRow(ctx context.Context, inst *domain
 	case err == nil:
 		return nil
 	case errors.Is(err, storage.ErrOrgProjectLimitReached):
-		return &OrgProjectLimitError{Limit: limit, Tier: tierType}
+		return s.limitError(inst.OrgID, limit, tierType)
 	case errors.Is(err, storage.ErrProjectExists):
 		return err
 	case isPlanBudgetRefusal(err):

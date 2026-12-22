@@ -192,6 +192,7 @@ func (o *RestoreOrchestrator) Start(ctx context.Context, source *domain.Database
 		case errors.Is(err, storage.ErrRestoreAlreadyRunning):
 			return nil, err
 		case errors.Is(err, storage.ErrOrgProjectLimitReached):
+			refuse.Holders = orgSlotHolders(o.instances, source.OrgID)
 			return nil, refuse
 		}
 		return nil, fmt.Errorf("persist restore job: %w", err)

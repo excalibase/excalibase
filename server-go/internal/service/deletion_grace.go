@@ -539,7 +539,7 @@ func (s *ProvisioningService) restoreSlotLimit(ctx context.Context, orgID string
 		return 0, err
 	}
 	if full {
-		return 0, &RestoreProjectLimitError{Limit: limit}
+		return 0, s.restoreLimitError(orgID, limit)
 	}
 	return limit, nil
 }
@@ -572,7 +572,7 @@ func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *
 	if err := s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StatusPendingDeletion), limit); err != nil {
 		s.takeBackFailedCancel(ctx, inst.ProjectID)
 		if errors.Is(err, storage.ErrOrgProjectLimitReached) {
-			return &RestoreProjectLimitError{Limit: limit}
+			return s.restoreLimitError(inst.OrgID, limit)
 		}
 		return err
 	}

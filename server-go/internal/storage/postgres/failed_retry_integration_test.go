@@ -93,14 +93,14 @@ func TestReopenFailedForDatabaseAndBack(t *testing.T) {
 	if err := store.Create(failedRow("p-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReopenFailedForDatabase("p-1", domain.Standard); err != nil {
+	if err := store.ReopenFailedForDatabase("p-1", domain.Standard, 0); err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
 	got, _ := store.FindByProjectID("p-1")
 	if got.Status != "ACTIVE" || !got.NoDatabase || got.Tier != domain.Standard || got.Host != "" || got.Port != nil || got.FailureReason != "boom" || got.RollbackLog == "" {
 		t.Fatalf("reopened %+v", got)
 	}
-	if err := store.ReopenFailedForDatabase("p-1", domain.Free); !errors.Is(err, storage.ErrProjectStatusChanged) {
+	if err := store.ReopenFailedForDatabase("p-1", domain.Free, 0); !errors.Is(err, storage.ErrProjectStatusChanged) {
 		t.Fatalf("reopen twice: %v, want ErrProjectStatusChanged", err)
 	}
 	if err := store.ReturnReopenedToFailed("p-1"); err != nil {
@@ -119,13 +119,13 @@ func TestReopenFailedForDatabaseRefusesALiveProjectAndAMissingOne(t *testing.T) 
 	if err := store.Create(live); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReopenFailedForDatabase("p-live", domain.Free); !errors.Is(err, storage.ErrProjectStatusChanged) {
+	if err := store.ReopenFailedForDatabase("p-live", domain.Free, 0); !errors.Is(err, storage.ErrProjectStatusChanged) {
 		t.Fatalf("live: %v", err)
 	}
 	if err := store.ReturnReopenedToFailed("p-live"); !errors.Is(err, storage.ErrProjectStatusChanged) {
 		t.Fatalf("a live project with a database goes nowhere: %v", err)
 	}
-	if err := store.ReopenFailedForDatabase("nope", domain.Free); !errors.Is(err, storage.ErrProjectNotFound) {
+	if err := store.ReopenFailedForDatabase("nope", domain.Free, 0); !errors.Is(err, storage.ErrProjectNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
 }
@@ -140,7 +140,7 @@ func TestReopenFailedForDatabaseClearsTheReservation(t *testing.T) {
 	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 1 WHERE project_id = 'p-res'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReopenFailedForDatabase("p-res", domain.Free); err != nil {
+	if err := store.ReopenFailedForDatabase("p-res", domain.Free, 0); err != nil {
 		t.Fatal(err)
 	}
 	var copies int

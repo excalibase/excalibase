@@ -285,11 +285,24 @@ func (u updateMovesFirst) UpdateIfStatus(inst *domain.DatabaseInstance, status s
 	return u.FileSystemStore.UpdateIfStatus(inst, status)
 }
 
+// The retry's write takes the project's slot too, so it is this one that the retry makes.
+func (u updateMovesFirst) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, status string, maxProjects int) error {
+	u.move()
+	return u.FileSystemStore.UpdateIfStatusWithinOrgLimit(inst, status, maxProjects)
+}
+
 // The plan budget admits the project's move out of FAILED in the store's write, under the org lock (the
 // real store: admitStatusChange), so a full budget refuses there, after the attempt was recorded and audited.
 type budgetFullStore struct{ *storage.FileSystemStore }
 
-func (budgetFullStore) UpdateIfStatus(*domain.DatabaseInstance, string) error {
+func (budgetFullStore) UpdateIfStatus(*domain.DatabaseInstance, string) error { return budgetRefusal() }
+
+// The retry's write takes the project's slot too, so it is this one that the retry makes.
+func (budgetFullStore) UpdateIfStatusWithinOrgLimit(*domain.DatabaseInstance, string, int) error {
+	return budgetRefusal()
+}
+
+func budgetRefusal() error {
 	return &planbudget.Refusal{
 		Dimension: "CPU", Need: planbudget.Size{CPUMilli: 2000}, Left: planbudget.Size{CPUMilli: 500}, Budget: planbudget.Size{CPUMilli: 4000},
 	}

@@ -76,7 +76,9 @@ func buildContainerProjects(sqlStore storage.PlatformStore, provSvc *service.Pro
 		limit, _, err := provSvc.OrgProjectLimit(ctx, orgID)
 		return limit, err
 	}
-	return handler.NewContainerProjectHandler(projects, sqlStore, limit)
+	h := handler.NewContainerProjectHandler(projects, sqlStore, limit)
+	h.SetLimitSentence(provSvc.ProjectLimitSentence)
+	return h
 }
 
 // newProvisioningService builds provisioning over the platform store and gives it the store's project

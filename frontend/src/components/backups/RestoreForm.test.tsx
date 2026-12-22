@@ -21,7 +21,7 @@ const LIMIT = {
   response: {
     status: 409,
     data: {
-      error: 'organization has reached its project limit of 1 for the FREE tier; restore into this project instead, which replaces its current data',
+      error: 'Your plan allows 1 project and it is in use by "shop" (running); delete one to free a slot, or move to a larger plan; restore into this project instead, which replaces its current data',
       code: 'project_limit_reached',
     },
   },
@@ -58,7 +58,7 @@ describe('RestoreForm on a plan at its project limit', () => {
     await userEvent.click(screen.getByRole('button', { name: /Restore Latest Backup/i }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('project limit of 1');
+    expect(alert).toHaveTextContent('Your plan allows 1 project');
     await userEvent.click(within(alert).getByRole('button', { name: /Restore into this project instead/i }));
 
     expect(screen.getByRole('radio', { name: /This project/i })).toBeChecked();

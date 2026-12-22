@@ -438,7 +438,7 @@ func TestCancelDeletionIsRefusedWhenThePlanIsFull(t *testing.T) {
 	if !errors.As(err, &limitErr) || !errors.Is(err, storage.ErrOrgProjectLimitReached) {
 		t.Fatalf("CancelDeletion = %v, want *RestoreProjectLimitError", err)
 	}
-	want := "Your plan allows 1 project(s) and they are in use; delete one or move to a larger plan before restoring this project"
+	want := `Your plan allows 1 project and it is in use by "replacement" (running); delete one to free a slot, or move to a larger plan`
 	if err.Error() != want {
 		t.Fatalf("message = %q, want %q", err.Error(), want)
 	}

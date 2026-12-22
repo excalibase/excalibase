@@ -1,8 +1,11 @@
 package storage
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -22,12 +25,21 @@ var ErrOrgProjectLimitReached = errors.New("organisation has reached its project
 // AdmitOrgProjectUpdate). The teardown states keep their row until teardown is
 // observed complete, and a stuck teardown must not hold the slot forever.
 //
-// FAILED holds a slot on purpose: a failed provision leaves a project the user
-// can still see, retry or delete, and its resources may well exist. It stops
-// counting the moment the user deletes it, which is the moment they decide the
-// slot is free.
+// FAILED holds no slot (owner decision 21 Dec 2026, EXC-1096: "a failed project
+// does not count against the plan"). It used to hold one on purpose, because a
+// failed provision leaves a project the user can still see, retry or delete; but
+// a Free customer whose first attempt failed then could not even try again. A
+// failed provision has already run its own rollback (handleProvisionFailure), and
+// the plan budget already counts a FAILED project as holding nothing
+// (planbudget.ReservedDatabase). Retrying a FAILED project takes a slot again, so
+// a retry needs a free one (AdmitOrgProjectUpdate, UpdateIfStatusWithinOrgLimit).
+// A container that also holds an app or a site is not a failed project and keeps
+// counting, and so does a project that was live and failed later: a failed major
+// upgrade leaves the row FAILED with the customer's data in place, and the upgrade
+// run on file says so (see orgSlotHoldersSQL). This status-only rule is the one the
+// in-memory stores use; they hold no upgrade runs.
 func HoldsOrgProjectSlot(status string) bool {
-	return status != string(domain.StatusPendingDeletion) && !domain.IsDeletionStatus(status)
+	return status != string(domain.StatusPendingDeletion) && status != string(domain.StageFailed) && !domain.IsDeletionStatus(status)
 }
 
 // NonSlotStatuses lists the statuses HoldsOrgProjectSlot rejects, for stores
@@ -37,6 +49,7 @@ func NonSlotStatuses() []string {
 		string(domain.StatusPendingDeletion),
 		string(domain.StatusDeleting),
 		string(domain.StatusBackupsPendingDelete),
+		string(domain.StageFailed),
 	}
 }
 
@@ -53,6 +66,35 @@ func CheckOrgProjectSlot(held, maxProjects int) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %d of %d slots held", ErrOrgProjectLimitReached, held, maxProjects)
+}
+
+// SlotHolder is one project that holds a slot, as the customer is told about it:
+// the name they gave it and its status. Nothing else about it leaves the store.
+type SlotHolder struct {
+	Name   string
+	Status string
+}
+
+// OrgSlotHolderStore lists the projects holding an organisation's slots. The
+// stores that count slots implement it; the list is exactly what the count counts.
+type OrgSlotHolderStore interface {
+	OrgSlotHolders(orgID string) ([]SlotHolder, error)
+}
+
+// OrgSlotHolders lists the slot-holding projects of one organisation, for the
+// stores that hold every instance in memory. It uses the same rule as
+// CountOrgProjectSlots, so the list and the count cannot disagree.
+func OrgSlotHolders(instances map[string]*domain.DatabaseInstance, orgID string) []SlotHolder {
+	var holders []SlotHolder
+	for _, inst := range instances {
+		if inst.OrgID == orgID && !inst.IsReadReplica() && HoldsOrgProjectSlot(inst.Status) {
+			holders = append(holders, SlotHolder{Name: inst.ProjectName, Status: inst.Status})
+		}
+	}
+	slices.SortFunc(holders, func(a, b SlotHolder) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Status, b.Status))
+	})
+	return holders
 }
 
 // CountOrgProjectSlots counts the slot-holding projects of one organisation (a read replica holds none, EXC-956),
@@ -99,4 +141,16 @@ func AdmitOrgProjectUpdate(instances map[string]*domain.DatabaseInstance, inst *
 		return nil
 	}
 	return CheckOrgProjectSlot(CountOrgProjectSlots(instances, stored.OrgID), maxProjects)
+}
+
+// AdmitReopenedFailed is the slot check of ReopenFailedForDatabase for the
+// in-memory stores: a FAILED project holds no slot and the reopened one does,
+// so it needs a free one. These stores keep one row per database and count
+// each as a project; Postgres counts a project container once, however many
+// databases it holds (see orgSlotHoldersSQL). Callers hold their own lock.
+func AdmitReopenedFailed(instances map[string]*domain.DatabaseInstance, failed *domain.DatabaseInstance, maxProjects int) error {
+	if failed.IsReadReplica() {
+		return nil
+	}
+	return CheckOrgProjectSlot(CountOrgProjectSlots(instances, failed.OrgID), maxProjects)
 }

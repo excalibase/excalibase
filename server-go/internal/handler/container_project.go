@@ -28,6 +28,10 @@ type ContainerOrgs interface {
 // ProjectLimit says how many projects the org's plan allows; zero or less is unlimited.
 type ProjectLimit func(ctx context.Context, orgID string) (int, error)
 
+// ProjectLimitSentence is the sentence a project refused for want of a slot is answered with: the plan's limit
+// and the caller's own projects that hold the slots. The service builds it, as it does for every other path.
+type ProjectLimitSentence func(ctx context.Context, orgID string, limit int) string
+
 // ContainerProjectView is a project container as the API shows it.
 type ContainerProjectView struct {
 	ID        string                  `json:"id"`
@@ -47,6 +51,7 @@ type ContainerProjectHandler struct {
 	projects storage.ProjectWriteStore
 	orgs     ContainerOrgs
 	limit    ProjectLimit
+	refusal  ProjectLimitSentence
 	guard    *orgguard.Guard
 	// databases adds a database to a project; nil where none can be built.
 	databases ContainerDatabaseAdder
@@ -56,6 +61,9 @@ func NewContainerProjectHandler(projects storage.ProjectWriteStore, orgs Contain
 	return &ContainerProjectHandler{projects: projects, orgs: orgs, limit: limit}
 }
 
+// SetLimitSentence says what a refused create answers; without it the answer is the short fixed text.
+func (h *ContainerProjectHandler) SetLimitSentence(refusal ProjectLimitSentence) { h.refusal = refusal }
+
 // SetOrgGuard refuses creating a project in the org of a suspended owner.
 func (h *ContainerProjectHandler) SetOrgGuard(guard *orgguard.Guard) { h.guard = guard }
 
@@ -63,6 +71,8 @@ const (
 	errContainerNotEmpty = "this project still holds services; delete them first"
 	errKeepBackups       = "keep_backups must be true or false"
 	errContainerFailed   = "the project request failed"
+	// errProjectLimitReached is the refusal when the sentence naming the holders cannot be built.
+	errProjectLimitReached = "your plan's project limit is reached"
 )
 
 type createContainerRequest struct {
@@ -95,12 +105,25 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 	project, err := h.createProject(r.Context(), req.OrgID, user.ID, name)
 	switch {
 	case errors.Is(err, storage.ErrOrgProjectLimitReached):
-		httpError(w, "your plan's project limit is reached", http.StatusConflict)
+		httpError(w, h.limitRefusal(r.Context(), req.OrgID), http.StatusConflict)
 	case err != nil:
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 	default:
 		writeJSONStatus(w, http.StatusCreated, containerView(r.Context(), project, []domain.ProjectService{}))
 	}
+}
+
+// limitRefusal is the answer to a create at the plan's limit. The org is the caller's own (it passed the
+// membership check above), never a name taken from the request body alone.
+func (h *ContainerProjectHandler) limitRefusal(ctx context.Context, orgID string) string {
+	if h.refusal == nil || h.limit == nil {
+		return errProjectLimitReached
+	}
+	limit, err := h.limit(ctx, orgID)
+	if err != nil || limit <= 0 {
+		return errProjectLimitReached
+	}
+	return h.refusal(ctx, orgID, limit)
 }
 
 func (h *ContainerProjectHandler) createProject(ctx context.Context, orgID, ownerID, name string) (*domain.Project, error) {

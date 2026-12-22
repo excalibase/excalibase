@@ -20,9 +20,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// orgLimitRefusal is the exact text a caller at their project limit is given.
-// It names the limit and the tier, and nothing about the organisation.
-const orgLimitRefusal = "organization has reached its project limit of 1 for the FREE tier"
+// orgLimitRefusal is the exact text a caller at their project limit is given by a store that cannot name the
+// projects holding the slots. It names the limit, and nothing about the organisation or the plan's internals.
+const orgLimitRefusal = "Your plan allows 1 project and it is in use; delete one to free a slot, or move to a larger plan"
+
+// orgLimitRefusalHead is what every such refusal starts with, named holders or not.
+const orgLimitRefusalHead = "Your plan allows 1 project and it is in use"
 
 // unlimitedCapacity is the capacity checker for restore tests whose subject is
 // not the organisation's project limit.
@@ -187,8 +190,8 @@ func TestRestore_OrgAtItsLimitAnswers409(t *testing.T) {
 		t.Fatalf("decode body: %v", err)
 	}
 	// The refusal names the limit and the restore the plan still allows.
-	if !strings.HasPrefix(body.Error, orgLimitRefusal) || !strings.Contains(body.Error, "restore into this project instead") {
-		t.Fatalf("body: got %q, want %q and the in-place offer", body.Error, orgLimitRefusal)
+	if !strings.HasPrefix(body.Error, orgLimitRefusalHead) || !strings.Contains(body.Error, "restore into this project instead") {
+		t.Fatalf("body: got %q, want %q and the in-place offer", body.Error, orgLimitRefusalHead)
 	}
 	if body.Code != "project_limit_reached" {
 		t.Fatalf("code: got %q", body.Code)
@@ -316,7 +319,7 @@ func TestRestoreThatLosesTheLastSlotAtSubmissionIsTheProjectLimit(t *testing.T) 
 	req := httptest.NewRequest("POST", "/api/provision/p1/backup/restore", strings.NewReader(`{"newProjectName":"dst"}`))
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "project limit of 1 for the FREE tier") {
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), orgLimitRefusalHead) {
 		t.Fatalf("got %d %s, want 409 naming the limit", w.Code, w.Body.String())
 	}
 	if !strings.Contains(w.Body.String(), `"code":"project_limit_reached"`) {

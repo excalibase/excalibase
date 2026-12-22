@@ -136,7 +136,7 @@ func TestCancelDeletionRoute(t *testing.T) {
 func TestCancelDeletionAtThePlanLimitIsAConflict(t *testing.T) {
 	r, store := graceRouter(t, &pausingStub{})
 	doRequest(r, "DELETE", "/api/provision/"+graceHandlerProject, "")
-	_ = store.Create(&domain.DatabaseInstance{ProjectID: "grace-new", OrgID: "org1", Status: "ACTIVE"})
+	_ = store.Create(&domain.DatabaseInstance{ProjectID: "grace-new", ProjectName: "replacement", OrgID: "org1", Status: "ACTIVE"})
 
 	w := doRequest(r, "POST", "/api/provision/"+graceHandlerProject+"/deletion/cancel", "")
 	if w.Code != http.StatusConflict {
@@ -144,7 +144,7 @@ func TestCancelDeletionAtThePlanLimitIsAConflict(t *testing.T) {
 	}
 	var body map[string]string
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	want := "Your plan allows 1 project(s) and they are in use; delete one or move to a larger plan before restoring this project"
+	want := `Your plan allows 1 project and it is in use by "replacement" (running); delete one to free a slot, or move to a larger plan`
 	if body["error"] != want {
 		t.Fatalf("error = %q, want %q", body["error"], want)
 	}
