@@ -134,6 +134,34 @@ describe('Danger zone', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/deletion/cancel'));
   });
 
+  test('a project waiting out its 7 days can be deleted now after typing its id, backups included', async () => {
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
+    await userEvent.click(await screen.findByTestId('delete-now-btn'));
+    const confirm = await screen.findByTestId('modal-confirm');
+    expect(confirm).toBeDisabled();
+    await userEvent.type(screen.getByTestId('confirm-input'), 'p1');
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/provision/p1', {
+      headers: { Prefer: 'respond-async' },
+      data: { confirmDeleteBackups: true, deleteNow: true, confirm: 'p1' },
+    }));
+  });
+
+  test('delete now is not offered to someone whose role cannot delete', async () => {
+    plane.routes['/orgs/org-1/my-access'] = { actions: { 'project:Delete': false } };
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z' });
+    await screen.findByTestId('cancel-deletion-btn');
+    await settle();
+    expect(screen.queryByTestId('delete-now-btn')).not.toBeInTheDocument();
+  });
+
+  test('a project not yet scheduled shows no separate delete now button in the danger zone', async () => {
+    await open();
+    await screen.findByTestId('delete-project-btn');
+    expect(screen.queryByTestId('delete-now-btn')).not.toBeInTheDocument();
+  });
+
   test('a refused protection change shows the reason', async () => {
     vi.mocked(api.patch).mockRejectedValue({ response: { data: { error: 'Only an owner can do this' } } });
     await open();
