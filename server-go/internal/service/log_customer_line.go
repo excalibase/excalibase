@@ -60,6 +60,10 @@ type pgauditPart struct {
 // stderr with a severity, are theirs, as plain text; the operator's own lines are not. A line that is not that
 // JSON is returned unchanged.
 func customerLogLine(raw string) (string, bool) {
+	// The DocumentDB gateway image's own wrapper (charts/documentdb-gateway/gateway_guard.sh), not the database.
+	if strings.HasPrefix(raw, "gateway guard: ") {
+		return "", false
+	}
 	if !strings.HasPrefix(raw, "{") {
 		return raw, true
 	}

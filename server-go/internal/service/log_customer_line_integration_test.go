@@ -140,3 +140,50 @@ func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
 		t.Fatalf("DocumentDB drain read %+v", lines)
 	}
 }
+
+// Against a real Loki, neither the Logs page, a search nor a drain carries a password, the gateway image's wrapper
+// line or the operator's command.
+func TestRealLokiLinesHidePasswordsAndThePlatform(t *testing.T) {
+	lokiURL := startCustomerLinesLoki(t)
+	at := time.Now().Add(-time.Minute)
+	pushContainerLines(t, lokiURL, "postgres", at, alterRoleRecord, archiveFailed)
+	pushContainerLines(t, lokiURL, "documentdb-gateway", at.Add(time.Second),
+		"gateway guard: role probe failing: psql: error: connection refused", "gateway line")
+	svc, store, _ := setupOpsTest(t)
+	svc.SetLokiURL(lokiURL)
+	inst, err := store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.DocumentDB = true
+	if err := store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "gateway line\n" + archiveShown + "\n" + alterRoleShown + "\n"
+	var got string
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		out, err := svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 100})
+		if got = out; err == nil && out == want {
+			break
+		}
+	}
+	if got != want {
+		t.Fatalf("Logs page = %q", got)
+	}
+	if found, err := svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 100, Term: "S3cret"}); err != nil || found != "" {
+		t.Fatalf("a search for the password found %q, %v", found, err)
+	}
+	lines, err := NewLokiReader(lokiURL, &http.Client{}).ReadLines(context.Background(), drainLogSelector(inst),
+		at.Add(-time.Second).UnixNano(), time.Now().UnixNano(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drained []string
+	for _, line := range shownLines(lines) {
+		drained = append(drained, line.Line)
+	}
+	if strings.Join(drained, "\n") != alterRoleShown+"\n"+archiveShown+"\ngateway line" {
+		t.Fatalf("drain read %q", drained)
+	}
+}
