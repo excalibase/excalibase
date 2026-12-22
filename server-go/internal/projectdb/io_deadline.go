@@ -23,8 +23,7 @@ const ProbeIOTimeout = 10 * time.Second
 
 // MigrationIOTimeout bounds each read and write of a migration. A migration
 // statement may run for service.MigrationStatementTimeout (a script can lift
-// its own limit) and an index build on a large table can take many minutes,
-// so this only ends the wait on a server that is gone.
+// its own limit), so this only ends the wait on a server that is gone.
 const MigrationIOTimeout = 30 * time.Minute
 
 // poolIOMargin is how long a pooled read outlives the session's

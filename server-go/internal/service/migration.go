@@ -18,9 +18,11 @@ import (
 )
 
 // MigrationStatementTimeout bounds each statement of a customer migration. It
-// replaces the plan's short limit (15 s on the Free plan) for the migration only, so a normal schema
-// change on a big table finishes; the SQL editor and the API keep their own.
-const MigrationStatementTimeout = 5 * time.Minute
+// replaces the plan's short limit (15 s on the Free plan) for the migration only; the
+// SQL editor and the API keep their own. It stays under the 100 s after which Cloudflare
+// closes a proxied request: a longer one would end in an edge 524 page while the SQL keeps
+// running, never in the plain sentence. Longer migrations need to run in the background (EXC-1155).
+const MigrationStatementTimeout = 90 * time.Second
 
 type MigrationService struct {
 	store         storage.InstanceStore

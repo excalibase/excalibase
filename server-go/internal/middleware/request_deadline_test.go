@@ -94,17 +94,16 @@ func TestRequestDeadline_KeepsAnEarlierDeadline(t *testing.T) {
 	}
 }
 
-// A migration waits up to its own statement limit, longer than an ordinary request may.
-func TestRequestDeadline_MigrationsAreLongRoutes(t *testing.T) {
-	if deadlineFor(t, "POST", "/api/provision/p1/migrations/", nil) {
-		t.Error("POST /migrations/ got a deadline")
-	}
+// A migration is an ordinary request: its statement limit (90 s) is under the
+// request deadline, so no longer route is needed.
+func TestRequestDeadline_MigrationsKeepTheOrdinaryDeadline(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
+		{"POST", "/api/provision/p1/migrations/"},
 		{"GET", "/api/provision/p1/migrations/"},
 		{"POST", "/api/provision/p1/migrations/pending"},
 	} {
 		if !deadlineFor(t, tc.method, tc.path, nil) {
-			t.Errorf("%s %s lost its deadline", tc.method, tc.path)
+			t.Errorf("%s %s has no deadline", tc.method, tc.path)
 		}
 	}
 }
