@@ -68,7 +68,32 @@ func (h *AlertHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 
 func (h *AlertHandler) GetForProject(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
-	writeJSON(w, h.svc.GetActiveAlertsForProject(projectID))
+	alerts := h.svc.GetActiveAlertsForProject(projectID)
+	if r.URL.Query().Get("recent") == "1" {
+		alerts = h.svc.GetAlertHistoryForProject(projectID, recentAlertsLimit)
+	}
+	writeJSON(w, h.withProjectName(projectID, alerts))
+}
+
+// recentAlertsLimit is how many of a project's alerts, open and resolved, the Recent view reads.
+const recentAlertsLimit = 50
+
+// withProjectName puts the database's display name on each alert, so a page never has to show the project id.
+// A name that cannot be read leaves the alerts as they are.
+func (h *AlertHandler) withProjectName(projectID string, alerts []domain.Alert) []domain.Alert {
+	if h.instances == nil {
+		return alerts
+	}
+	inst, err := h.instances.FindByProjectID(projectID)
+	if err != nil || inst == nil || inst.ProjectName == "" {
+		return alerts
+	}
+	named := make([]domain.Alert, len(alerts))
+	for i, alert := range alerts {
+		alert.ProjectName = inst.ProjectName
+		named[i] = alert
+	}
+	return named
 }
 
 // writeScoped answers with only the alerts whose project the caller may see.

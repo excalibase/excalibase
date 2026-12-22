@@ -49,6 +49,8 @@ type S3Completion struct {
 	Key   string
 	Ref   MultipartRef
 	Parts []S3Part
+	// Metadata is the user-defined metadata (x-amz-meta-*) the client gave when it started the upload.
+	Metadata map[string]string
 }
 
 // S3PartInfo is a stored part as a listing shows it.
@@ -305,7 +307,7 @@ func (s *Service) S3CompleteMultipart(ctx context.Context, projectID, bucketName
 		return nil, err
 	}
 	s.forgetUpload(ref.BackendID)
-	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: done.Key, UploadID: ref.StagingID, joined: true})
+	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: done.Key, UploadID: ref.StagingID, joined: true, userMetadata: done.Metadata})
 }
 
 // S3AbortMultipart drops an upload and the parts it holds.

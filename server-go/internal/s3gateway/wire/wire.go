@@ -185,6 +185,9 @@ type MultipartCreateRequest struct {
 	Bucket      string `json:"bucket"`
 	Key         string `json:"key"`
 	ContentType string `json:"contentType,omitempty"`
+	// Metadata is the client's x-amz-meta-* headers, names in lowercase without the prefix. The control plane
+	// seals it into the upload id, so it reaches CompleteMultipartUpload without being stored anywhere.
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 type MultipartCreateResponse struct {

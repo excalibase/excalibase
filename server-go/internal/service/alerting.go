@@ -113,6 +113,38 @@ func (s *AlertingService) GetAlertHistory(limit int) []domain.Alert {
 	return s.history[start:]
 }
 
+// projectHistoryStore is an AlertStore that can read one project's history by itself, so a quiet project
+// is not crowded out of a platform-wide page by a busy one.
+type projectHistoryStore interface {
+	GetAlertHistoryForProject(ctx context.Context, projectID string, limit int) ([]domain.Alert, error)
+}
+
+// GetAlertHistoryForProject is the project's alerts, open and resolved, newest first, at most limit of them
+// (the whole bounded history when limit is not positive).
+func (s *AlertingService) GetAlertHistoryForProject(projectID string, limit int) []domain.Alert {
+	if limit <= 0 || limit > maxAlertHistory {
+		limit = maxAlertHistory
+	}
+	if s.store != nil {
+		if reader, ok := s.store.(projectHistoryStore); ok {
+			alerts, err := reader.GetAlertHistoryForProject(context.Background(), projectID, limit)
+			if err != nil {
+				log.Printf("alerts: read history of %s: %v", projectID, err)
+				return []domain.Alert{}
+			}
+			return alerts
+		}
+	}
+	all := s.GetAlertHistory(0)
+	out := make([]domain.Alert, 0)
+	for i := len(all) - 1; i >= 0 && len(out) < limit; i-- {
+		if all[i].ProjectID == projectID {
+			out = append(out, all[i])
+		}
+	}
+	return out
+}
+
 // alertRule is one usage figure checked against its threshold. A figure raises its alert once it has
 // been at or over raiseAt for raiseAfter readings in a row, and closes it on the first reading under closeAt.
 type alertRule struct {
@@ -290,6 +322,8 @@ func findAlert(alerts []domain.Alert, metric string) *domain.Alert {
 
 func (s *AlertingService) resolve(alert domain.Alert) {
 	alert.Resolved = true
+	closedAt := &domain.FlexTime{Time: time.Now()}
+	alert.ResolvedAt = closedAt
 	if s.store != nil {
 		s.save(alert)
 		return
@@ -299,11 +333,13 @@ func (s *AlertingService) resolve(alert domain.Alert) {
 	for i := range s.active {
 		if s.active[i].ID == alert.ID {
 			s.active[i].Resolved = true
+			s.active[i].ResolvedAt = closedAt
 		}
 	}
 	for i := range s.history {
 		if s.history[i].ID == alert.ID {
 			s.history[i].Resolved = true
+			s.history[i].ResolvedAt = closedAt
 		}
 	}
 	s.saveHistory()
