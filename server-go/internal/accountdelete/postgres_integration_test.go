@@ -473,7 +473,7 @@ func TestPostgres_PasswordlessRequestSpendsTheConfirmation(t *testing.T) {
 	w := newWorld(t)
 	w.user(alice, "user")
 	ctx := context.Background()
-	if err := w.store.SaveDeletionConfirm(ctx, alice, accountdelete.HashToken("confirm"), baseTime.Add(accountdelete.ConfirmWindow)); err != nil {
+	if err := w.store.SaveDeletionConfirm(ctx, alice, accountdelete.HashToken("confirm"), baseTime.Add(accountdelete.ConfirmWindow), false); err != nil {
 		t.Fatal(err)
 	}
 	wrong := selfRequest(baseTime)
@@ -494,7 +494,7 @@ func TestPostgres_PasswordlessRequestSpendsTheConfirmation(t *testing.T) {
 	if w.count(`SELECT count(*) FROM account_deletions WHERE status = 'pending' AND confirm_hash IS NULL`) != 1 {
 		t.Fatal("the confirmation was not spent")
 	}
-	if err := w.store.SaveDeletionConfirm(ctx, alice, accountdelete.HashToken("again"), baseTime); !errors.Is(err, accountdelete.ErrAlreadyPending) {
+	if err := w.store.SaveDeletionConfirm(ctx, alice, accountdelete.HashToken("again"), baseTime, false); !errors.Is(err, accountdelete.ErrAlreadyPending) {
 		t.Fatalf("a confirmation over a pending deletion: %v", err)
 	}
 }
@@ -644,7 +644,7 @@ func TestPostgres_SelfDeletionWaitsForAnOpenEmailUndo(t *testing.T) {
 	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); !errors.Is(err, accountdelete.ErrEmailUndoOpen) {
 		t.Fatalf("self request while the undo is open: %v", err)
 	}
-	if err := w.store.SaveDeletionConfirm(ctx, alice, accountdelete.HashToken("confirm"), baseTime.Add(accountdelete.ConfirmWindow)); !errors.Is(err, accountdelete.ErrEmailUndoOpen) {
+	if err := w.store.SaveDeletionConfirm(ctx, alice, accountdelete.HashToken("confirm"), baseTime.Add(accountdelete.ConfirmWindow), false); !errors.Is(err, accountdelete.ErrEmailUndoOpen) {
 		t.Fatalf("confirmation while the undo is open: %v", err)
 	}
 	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice' AND active`) != 1 {

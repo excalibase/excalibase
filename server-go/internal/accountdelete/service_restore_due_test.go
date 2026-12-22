@@ -34,7 +34,7 @@ func TestCancel_RetryLeavesALaterDeletion(t *testing.T) {
 	ctx := context.Background()
 	first := testNow.Add(GracePeriod)
 	h.projects.due = &first
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.projects.restoreErr = errors.New("project limit reached")
@@ -57,7 +57,7 @@ func TestCancel_RetryLeavesADeletionMadeAfterAStopTheCancelOutran(t *testing.T) 
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
 	h.svc.SetBackground(func(func()) {})
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	first := testNow.Add(GracePeriod)
@@ -86,7 +86,7 @@ func TestCancel_RetryLeavesADeletionMadeAfterAStopTheCancelOutran(t *testing.T) 
 func stopOutrunByACancel(t *testing.T, h *harness) {
 	ctx := context.Background()
 	h.svc.SetBackground(func(func()) {})
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.projects.duringSchedule = func() {

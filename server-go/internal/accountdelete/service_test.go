@@ -23,10 +23,11 @@ var testNow = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
 // fakeStore keeps one account's deletion in memory and refuses as the real store does.
 type fakeStore struct {
-	mu        sync.Mutex
-	holdings  Holdings
-	pending   *Request
-	confirm   string
+	mu       sync.Mutex
+	holdings Holdings
+	pending  *Request
+	confirm  string
+	fakeDeleteNowStore
 	requests  []Request
 	purged    bool
 	projectsN int
@@ -65,11 +66,6 @@ func (f *fakeStore) DeletionHoldings(context.Context, string) (*Holdings, error)
 	return &h, nil
 }
 
-func (f *fakeStore) SaveDeletionConfirm(_ context.Context, _, hash string, _ time.Time) error {
-	f.confirm = hash
-	return nil
-}
-
 func (f *fakeStore) RequestDeletion(_ context.Context, req Request) (*Revoked, error) {
 	h, _ := f.DeletionHoldings(context.Background(), req.UserID)
 	if req.ConfirmHash != "" && req.ConfirmHash != f.confirm {
@@ -78,15 +74,16 @@ func (f *fakeStore) RequestDeletion(_ context.Context, req Request) (*Revoked, e
 	if err := Refuse(h, req.RefuseSuspended); err != nil {
 		return nil, err
 	}
+	deleteNow := f.applyDeleteNow(&req)
 	f.requests = append(f.requests, req)
 	f.pending = &req
 	f.queued = nil
-	f.confirm = ""
+	f.confirm, f.confirmNow = "", false
 	var scheduled []string
 	for _, p := range f.holdings.Projects {
 		scheduled = append(scheduled, p.ID)
 	}
-	return &Revoked{Email: testEmail, Sessions: 2, Keys: f.holdings.Keys, Scheduled: scheduled,
+	return &Revoked{Email: testEmail, Sessions: 2, Keys: f.holdings.Keys, Scheduled: scheduled, DeleteNow: deleteNow,
 		OrgOwners: map[string][]string{"org-team": {"owner@example.test"}}, OrgNames: map[string]string{"org-team": "Team"}}, nil
 }
 
@@ -197,7 +194,7 @@ func (f *fakeStore) PendingDeletions(context.Context) ([]Due, error) {
 	for _, p := range f.holdings.Projects {
 		scheduled = append(scheduled, p.ID)
 	}
-	due := []Due{{UserID: f.pending.UserID, RequestedBy: f.pending.RequestedBy, DueAt: f.pending.DueAt, Scheduled: scheduled}}
+	due := []Due{{UserID: f.pending.UserID, RequestedBy: f.pending.RequestedBy, DueAt: f.pending.DueAt, Scheduled: scheduled, DeleteNow: f.pending.DeleteNow}}
 	if f.cancelAfterList {
 		f.pending = nil
 	}
@@ -205,7 +202,7 @@ func (f *fakeStore) PendingDeletions(context.Context) ([]Due, error) {
 }
 
 func (f *fakeStore) PurgeAccount(context.Context, string) (*Purged, error) {
-	if f.pending == nil || f.pending.DueAt.After(f.dbNow) {
+	if f.pending == nil || f.pending.DueAt.After(f.dbNow) && !f.pending.DeleteNow {
 		return nil, ErrNotDue
 	}
 	if f.purgeErr != nil {
@@ -235,6 +232,7 @@ type fakeProjects struct {
 	afterRestore func()
 	// scheduleErr, when set, is what a schedule answers, leaving the status as it was.
 	scheduleErr error
+	fakeDeleteNowProjects
 }
 
 func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) (*time.Time, error) {
@@ -278,8 +276,9 @@ type fakeNotifier struct {
 	canMail     bool
 	cancelToken string
 	confirmTok  string
-	deleted     []string
-	teams       []string
+	fakeDeleteNowMail
+	deleted []string
+	teams   []string
 }
 
 func (n *fakeNotifier) CanMail() bool { return n.canMail }
@@ -331,7 +330,7 @@ func soloHoldings() Holdings {
 
 func TestRequest_SchedulesSoloProjectsAndMailsACancelLink(t *testing.T) {
 	h := newHarness(soloHoldings())
-	out, err := h.svc.Request(context.Background(), testUser)
+	out, err := h.svc.Request(context.Background(), testUser, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +386,7 @@ func TestRequest_RefusesWhatBlocksIt(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(c.holdings)
-			_, err := h.svc.Request(context.Background(), testUser)
+			_, err := h.svc.Request(context.Background(), testUser, false)
 			if !c.check(err) {
 				t.Fatalf("got %v", err)
 			}
@@ -401,7 +400,7 @@ func TestRequest_RefusesWhatBlocksIt(t *testing.T) {
 func TestRequest_RefusedWithoutMail(t *testing.T) {
 	h := newHarness(soloHoldings())
 	h.mail.canMail = false
-	if _, err := h.svc.Request(context.Background(), testUser); !errors.Is(err, ErrMailUnavailable) {
+	if _, err := h.svc.Request(context.Background(), testUser, false); !errors.Is(err, ErrMailUnavailable) {
 		t.Fatalf("got %v", err)
 	}
 	if len(h.store.requests) != 0 {
@@ -412,7 +411,7 @@ func TestRequest_RefusedWithoutMail(t *testing.T) {
 func TestConfirm_PasswordlessNeedsTheMailedToken(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
-	if err := h.svc.StartConfirm(ctx, &domain.User{ID: testUser, Email: testEmail}); err != nil {
+	if err := h.svc.StartConfirm(ctx, &domain.User{ID: testUser, Email: testEmail}, false); err != nil {
 		t.Fatal(err)
 	}
 	if h.mail.confirmTok == "" || len(h.store.requests) != 0 {
@@ -432,7 +431,7 @@ func TestConfirm_PasswordlessNeedsTheMailedToken(t *testing.T) {
 func TestCancel_InsideGraceRestoresTheProjects(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.svc.Cancel(ctx, "not-the-token"); !errors.Is(err, ErrTokenInvalid) {
@@ -452,7 +451,7 @@ func TestCancel_InsideGraceRestoresTheProjects(t *testing.T) {
 func TestCancel_AfterGraceRefused(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.SetClock(func() time.Time { return testNow.Add(GracePeriod + time.Minute) })
@@ -467,7 +466,7 @@ func TestCancel_AfterGraceRefused(t *testing.T) {
 func TestRunDue_WaitsForProjectsThenPurges(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if r := h.svc.RunDue(ctx); r.Purged != 0 || h.store.purged {
@@ -492,7 +491,7 @@ func TestRunDue_ReschedulesAProjectWhoseScheduleFailed(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
 	h.svc.SetBackground(func(func()) {})
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.RunDue(ctx)
@@ -562,7 +561,7 @@ func TestRequest_CancelDuringSchedulingStopsTheRest(t *testing.T) {
 		h.store.pending = nil
 		h.store.mu.Unlock()
 	}
-	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+	if _, err := h.svc.Request(context.Background(), testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.projects.scheduled) != 1 {
@@ -583,7 +582,7 @@ func TestCancel_WhileSchedulingAnswersBusy(t *testing.T) {
 	ctx := context.Background()
 	var busyErr error
 	h.projects.afterSchedule = func() { _, busyErr = h.store.CancelDeletion(ctx, h.store.pending.CancelHash, testNow) }
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(busyErr, ErrBusy) || h.store.cancelled {
@@ -598,7 +597,7 @@ func TestCancel_WhileSchedulingAnswersBusy(t *testing.T) {
 func TestRunDue_DoesNotScheduleACancelledDeletion(t *testing.T) {
 	h := newHarness(threeProjects())
 	h.svc.SetBackground(func(func()) {})
-	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+	if _, err := h.svc.Request(context.Background(), testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.store.cancelAfterList = true
@@ -615,7 +614,7 @@ func TestCancel_ReportsProjectsItCouldNotRestore(t *testing.T) {
 		t.Run("status "+status, func(t *testing.T) {
 			h := newHarness(soloHoldings())
 			ctx := context.Background()
-			if _, err := h.svc.Request(ctx, testUser); err != nil {
+			if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 				t.Fatal(err)
 			}
 			h.projects.status[testProj] = status
@@ -637,7 +636,7 @@ func TestCancel_LiveProjectCountsAsRestored(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
 	h.projects.scheduleErr = ErrProjectStopFailed
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
@@ -672,7 +671,7 @@ func TestAdminDelete_PurgeThatMustWaitAnswersPending(t *testing.T) {
 func TestSchedule_FailureLeavesTheProjectUnqueued(t *testing.T) {
 	h := newHarness(soloHoldings())
 	h.projects.scheduleErr = errors.New("an operation is already running on the project")
-	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+	if _, err := h.svc.Request(context.Background(), testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.store.queued) != 0 || h.store.busy {
@@ -684,7 +683,7 @@ func TestSchedule_FailureLeavesTheProjectUnqueued(t *testing.T) {
 func TestSchedule_UnrecordedProjectIsNotScheduled(t *testing.T) {
 	h := newHarness(soloHoldings())
 	h.store.queueErr = errors.New("connection refused")
-	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+	if _, err := h.svc.Request(context.Background(), testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.projects.scheduled) != 0 || h.store.busy {
@@ -696,7 +695,7 @@ func TestSchedule_UnrecordedProjectIsNotScheduled(t *testing.T) {
 func TestSchedule_LeasedElsewhereSchedulesNothing(t *testing.T) {
 	h := newHarness(threeProjects())
 	h.svc.SetBackground(func(func()) {})
-	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+	if _, err := h.svc.Request(context.Background(), testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.store.busy = true
@@ -710,11 +709,11 @@ func TestSchedule_LeasedElsewhereSchedulesNothing(t *testing.T) {
 func TestCancel_RequestWaitsForTheRestore(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	var during error
-	h.projects.afterRestore = func() { _, during = h.svc.Request(ctx, testUser) }
+	h.projects.afterRestore = func() { _, during = h.svc.Request(ctx, testUser, false) }
 	if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
 		t.Fatal(err)
 	}
@@ -722,7 +721,7 @@ func TestCancel_RequestWaitsForTheRestore(t *testing.T) {
 		t.Fatalf("request during the restore: %v, restores finished %d", during, h.store.finished)
 	}
 	h.projects.afterRestore = nil
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatalf("request after the restore: %v", err)
 	}
 }
@@ -746,7 +745,7 @@ func TestRunDue_FinishesAnUnfinishedRestore(t *testing.T) {
 func TestSchedule_RetryFailureKeepsAnEarlierQueuedProject(t *testing.T) {
 	h := newHarness(soloHoldings())
 	h.projects.scheduleErr = ErrProjectStopFailed
-	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+	if _, err := h.svc.Request(context.Background(), testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.projects.scheduleErr = errors.New("an operation is already running on the project")
@@ -760,7 +759,7 @@ func TestSchedule_RetryFailureKeepsAnEarlierQueuedProject(t *testing.T) {
 func TestCancel_FailedRestoreStaysOpenUntilTheSweepRetries(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
+	if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 		t.Fatal(err)
 	}
 	h.projects.restoreErr = errors.New("project limit reached")
@@ -782,7 +781,7 @@ func TestCancel_GoneProjectEndsTheRestore(t *testing.T) {
 		t.Run("status "+status, func(t *testing.T) {
 			h := newHarness(soloHoldings())
 			ctx := context.Background()
-			if _, err := h.svc.Request(ctx, testUser); err != nil {
+			if _, err := h.svc.Request(ctx, testUser, false); err != nil {
 				t.Fatal(err)
 			}
 			h.projects.status[testProj] = status

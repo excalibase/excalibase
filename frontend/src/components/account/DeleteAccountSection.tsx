@@ -8,6 +8,7 @@ import { getDeletionPreview, refusedOrgs, requestAccountDeletion, type DeletionP
 import { serverErrorMessage } from '../../utils/serverError';
 import { formatInstant } from '../../utils/instant';
 import { EMPTY_REAUTH, FIELD_CLASS, ReauthFields, toProof } from './ReauthFields';
+import { AccountTimingChoice, DeleteNowWordsField, isDeleteNowWords } from './AccountTimingChoice';
 import { TransferOwnership } from './TransferOwnership';
 
 export const DELETION_PREVIEW_KEY = ['account-deletion-preview'];
@@ -82,20 +83,28 @@ function DeleteForm({ twoStepOn, onRefused }: { readonly twoStepOn: boolean; rea
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mailed, setMailed] = useState(false);
-  const confirmed = email !== '' && typed.trim().toLowerCase() === email.toLowerCase();
+  const [now, setNow] = useState(false);
+  const [words, setWords] = useState('');
+  // What was typed for one choice never confirms the other.
+  const choose = (next: boolean) => {
+    setNow(next);
+    setWords('');
+  };
+  const confirmed = email !== '' && typed.trim().toLowerCase() === email.toLowerCase() && (!now || isDeleteNowWords(words));
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const outcome = await requestAccountDeletion({ ...toProof(reauth), confirm: typed.trim() });
+      const outcome = await requestAccountDeletion({ ...toProof(reauth), confirm: typed.trim(), ...(now ? { confirmNow: words.trim() } : {}) });
       if (outcome.status === 'confirm_by_email') {
         setMailed(true);
         return;
       }
       // Every session ended with the request: the public page drops the signed-in state once it is shown.
-      navigate(SCHEDULED_PATH, { replace: true, state: { dueAt: outcome.dueAt, sessionEnded: true } });
+      const state = outcome.status === 'deleting' ? { deleteNow: true, sessionEnded: true } : { dueAt: outcome.dueAt, sessionEnded: true };
+      navigate(SCHEDULED_PATH, { replace: true, state });
     } catch (err) {
       setError(serverErrorMessage(err, 'Could not delete your account'));
       if (refusedOrgs(err).length > 0) onRefused();
@@ -113,14 +122,16 @@ function DeleteForm({ twoStepOn, onRefused }: { readonly twoStepOn: boolean; rea
   }
   return (
     <form className="space-y-3" onSubmit={(event) => void submit(event)}>
+      <AccountTimingChoice now={now} onChange={choose} />
       <ReauthFields value={reauth} onChange={setReauth} twoStepOn={twoStepOn}
         passwordHint="Signed up with Google or GitHub and never set a password? Leave it empty: we email you a link to confirm." />
       <label className="block text-sm text-text-secondary">
         <span>Type your email address, <span className="font-mono text-text-primary">{email}</span>, to confirm</span>
         <input className={`mt-1 block ${FIELD_CLASS}`} autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
       </label>
+      {now && <DeleteNowWordsField value={words} onChange={setWords} />}
       <Button type="submit" variant="danger" disabled={busy || !confirmed}>
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />} Delete my account
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />} {now ? 'Delete my account now' : 'Delete my account'}
       </Button>
       {error && <p role="alert" className="text-bad-text">{error}</p>}
     </form>

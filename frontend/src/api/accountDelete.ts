@@ -46,7 +46,12 @@ export interface FreshProof {
   recoveryCode?: string;
 }
 
-export type DeletionRequested = { status: 'pending'; dueAt: string } | { status: 'confirm_by_email' };
+// 'deleting' is a deletion with no wait: the account is going now and there is no date (EXC-1111c).
+export type DeletionRequested = { status: 'pending'; dueAt: string } | { status: 'deleting'; dueAt: string } | { status: 'confirm_by_email' };
+
+// Delete now during the 7 days, from the mailed cancel page: the cancel token and the proof, or the second mailed link's token.
+export type DeleteNowAnswer = { status: 'deleting' } | { status: 'confirm_by_email' };
+export const DELETE_NOW_WORDS = 'delete now';
 
 export type AdminDeleteResult = { status: 'deleted' } | { status: 'pending'; detail?: string };
 
@@ -56,8 +61,18 @@ const filled = (body: Record<string, string | undefined>) =>
 export const getDeletionPreview = async (): Promise<DeletionPreview> =>
   (await api.get<DeletionPreview>('/auth/account/deletion-preview')).data;
 
-export const requestAccountDeletion = async (proof: FreshProof & { confirm: string }): Promise<DeletionRequested> =>
-  (await api.post<DeletionRequested>('/auth/account/delete', filled({ ...proof }))).data;
+// With deleteNow the typed words go too; without it the body is what it always was.
+export const requestAccountDeletion = async (proof: FreshProof & { confirm: string; confirmNow?: string }): Promise<DeletionRequested> => {
+  const { confirmNow, ...rest } = proof;
+  const body = confirmNow === undefined ? filled({ ...rest }) : { ...filled({ ...rest }), deleteNow: true, confirmNow };
+  return (await api.post<DeletionRequested>('/auth/account/delete', body)).data;
+};
+
+export const deleteAccountNow = async (body: FreshProof & { token: string; confirmNow: string }): Promise<DeleteNowAnswer> =>
+  (await api.post<DeleteNowAnswer>('/auth/account/delete/now', filled({ ...body }))).data;
+
+export const deleteAccountNowByLink = async (confirmToken: string): Promise<DeleteNowAnswer> =>
+  (await api.post<DeleteNowAnswer>('/auth/account/delete/now', { confirmToken })).data;
 
 export const confirmAccountDeletion = async (token: string): Promise<DeletionRequested> =>
   (await api.post<DeletionRequested>('/auth/account/delete/confirm', { token })).data;

@@ -105,3 +105,32 @@ func TestBuildOwnershipTransferredEmail(t *testing.T) {
 	}
 	assertBodies(t, msg, "old@example.test", "new@example.test", "Team")
 }
+
+func TestBuildAccountDeletionRequestedEmail_OffersDeleteNowAndSaysItCannotBeUndone(t *testing.T) {
+	msg, err := BuildAccountDeletionRequestedEmail(deletionData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBodies(t, msg, "delete everything now", "cannot be undone")
+}
+
+func TestBuildAccountDeleteNowConfirmEmail(t *testing.T) {
+	data := deletionData()
+	data.ConfirmURL, data.ExpiresMin = "https://studio.example.test/account/delete/now#token=xyz", 30
+	msg, err := BuildAccountDeleteNowConfirmEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Subject != "Confirm that you want your Excalibase account deleted now" || msg.Tags["template"] != "account_delete_now_confirm" {
+		t.Fatalf("subject %q tags %v", msg.Subject, msg.Tags)
+	}
+	assertBodies(t, msg, data.ConfirmURL, "30 minutes", "cannot be brought back", "cancel the deletion")
+	data.ConfirmURL = "javascript:alert(1)"
+	if _, err := BuildAccountDeleteNowConfirmEmail(data); err == nil {
+		t.Fatal("built a mail with a non-http link")
+	}
+	data.ConfirmURL, data.ExpiresMin = "https://studio.example.test/x", 0
+	if _, err := BuildAccountDeleteNowConfirmEmail(data); err == nil {
+		t.Fatal("built a mail with no expiry")
+	}
+}

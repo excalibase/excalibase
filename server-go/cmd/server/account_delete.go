@@ -69,6 +69,7 @@ func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
 		a.mfa.SetPasswordless(a.sqlStore)
 		h.SetFreshAuth(a.mfa)
 	}
+	h.SetUsers(a.sqlStore)
 	h.SetOwnership(pg, mailer)
 	h.SetAuditLog(a.sqlStore)
 	h.SetTokenLimit(sharedLimit(a.counter, "account-delete-token", custommw.PerIP, accountDeleteTokensPerMinute, time.Minute))
@@ -130,6 +131,13 @@ func scheduleError(err error) error {
 // database stopping) by pauseTimeout.
 func accountDeleteLease(pauseTimeout time.Duration) time.Duration {
 	return max(accountdelete.DefaultLease, 4*pauseTimeout)
+}
+
+// DeleteProjectNow deletes the project at once, backups included (EXC-1111b's delete now); the answer comes when
+// the project is recorded as DELETING and the teardown goes on after it.
+func (p projectLifecycle) DeleteProjectNow(ctx context.Context, projectID string) error {
+	_, err := p.prov.DeleteNowInBackground(ctx, projectID, service.DeprovisionOptions{})
+	return err
 }
 
 func (p projectLifecycle) CancelProjectDeletion(ctx context.Context, projectID string) error {

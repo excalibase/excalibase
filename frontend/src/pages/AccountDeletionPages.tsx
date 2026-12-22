@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AuthAlert, AuthButton, AuthHeading, AuthLink } from '../components/auth/v2/AuthParts';
-import { cancelAccountDeletion, confirmAccountDeletion, tokenFromFragment } from '../api/accountDelete';
+import { cancelAccountDeletion, confirmAccountDeletion } from '../api/accountDelete';
+import { DeleteNowForm } from './AccountDeleteNowPages';
+import { INCOMPLETE_LINK as INCOMPLETE, useMailedToken } from './useMailedToken';
 import { SCHEDULED_PATH } from '../components/account/DeleteAccountSection';
 import { useAuthStore } from '../stores/auth-store';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -10,26 +12,12 @@ import { formatInstant } from '../utils/instant';
 
 // The public pages of an account's deletion (EXC-989): where the mailed links land, and where a request ends.
 
-const INCOMPLETE = 'This link is incomplete. Open it again from the email.';
-
 function SignInLink() {
   return <AuthLink to="/login">Sign in</AuthLink>;
 }
 
 function Alert({ text }: { readonly text: string }) {
   return <AuthAlert>{text}</AuthAlert>;
-}
-
-// The token is read once and the fragment dropped, so it does not stay in the address bar or the history.
-function useMailedToken(): string {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [token] = useState(() => tokenFromFragment(location.hash));
-  const hasFragment = location.hash !== '';
-  useEffect(() => {
-    if (hasFragment) navigate({ pathname: location.pathname }, { replace: true, state: location.state });
-  }, [hasFragment, navigate, location.pathname, location.state]);
-  return token;
 }
 
 // The mailed cancel link: the account is switched off, so this works without a session.
@@ -72,6 +60,7 @@ export function CancelDeletionPage() {
         <>
           <p className="text-sm text-text-secondary">Your account is scheduled for deletion. Cancel it to keep the account and its projects.</p>
           <AuthButton type="button" busy={busy} label="Keep my account" disabled={busy} onClick={() => void cancel()} />
+          <DeleteNowForm token={token} />
         </>
       )}
     </div>
@@ -127,7 +116,7 @@ export function ConfirmDeletionPage() {
 // Where a request ends: the session is gone, so the page is public and says how to cancel.
 export function DeletionScheduledPage() {
   useDocumentTitle('Account deletion scheduled');
-  const state = useLocation().state as { dueAt?: string; sessionEnded?: boolean } | null;
+  const state = useLocation().state as { dueAt?: string; sessionEnded?: boolean; deleteNow?: boolean } | null;
   const dueAt = state?.dueAt;
   const sessionEnded = state?.sessionEnded === true;
   const clearAuth = useAuthStore((store) => store.clearAuth);
@@ -135,6 +124,16 @@ export function DeletionScheduledPage() {
   useEffect(() => {
     if (sessionEnded) clearAuth();
   }, [sessionEnded, clearAuth]);
+  if (state?.deleteNow) {
+    return (
+      <div data-testid="deletion-now" className="space-y-3">
+        <AuthHeading title="Your account is being deleted now" />
+        <p className="text-sm text-text-secondary">
+          You are signed out everywhere. Your account, its projects and their backups are being removed, and this cannot be undone. We email you when it is done.
+        </p>
+      </div>
+    );
+  }
   return (
     <div data-testid="deletion-scheduled" className="space-y-3">
       <AuthHeading title="Account deletion scheduled" />
