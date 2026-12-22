@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/emailhash"
@@ -62,7 +61,7 @@ func lockPendingAccount(ctx context.Context, tx *sql.Tx, userID string) (bool, e
 func (s *Store) hashAccountRows(ctx context.Context, tx *sql.Tx, userID string) ([]string, error) {
 	found, err := s.hashUserEmail(ctx, tx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("account row: %w", err)
+		return nil, stepError{"account row", err}
 	}
 	for _, column := range accountAddressColumns {
 		plain, err := s.hashColumn(ctx, tx, userID, column.read, func(old, hashed string) error {
@@ -70,7 +69,7 @@ func (s *Store) hashAccountRows(ctx context.Context, tx *sql.Tx, userID string) 
 			return err
 		})
 		if err != nil {
-			return nil, fmt.Errorf(whatFailed, column.name, err)
+			return nil, stepError{column.name, err}
 		}
 		found = append(found, plain...)
 	}

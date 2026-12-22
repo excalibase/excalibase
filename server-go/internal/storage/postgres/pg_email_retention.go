@@ -151,34 +151,34 @@ func (s *Store) makeAccountUnreadable(ctx context.Context, account deletedAccoun
 	}
 	addresses, err := s.hashAuditRows(ctx, tx, userID)
 	if err != nil {
-		return 0, fmt.Errorf("audit rows: %w", err)
+		return 0, stepError{"audit rows", err}
 	}
 	addresses = append(addresses, own...)
 	claimed, err := s.hashColumn(ctx, tx, userID, accountClaimsSQL, func(old, hashed string) error { return moveClaim(ctx, tx, userID, old, hashed) })
 	if err != nil {
-		return 0, fmt.Errorf("grant claims: %w", err)
+		return 0, stepError{"grant claims", err}
 	}
 	abused, err := s.hashColumn(ctx, tx, userID, accountAbuseSQL, func(_, hashed string) error {
 		_, err := tx.ExecContext(ctx, updateAbuseSQL, userID, hashed)
 		return err
 	})
 	if err != nil {
-		return 0, fmt.Errorf("abuse record: %w", err)
+		return 0, stepError{"abuse record", err}
 	}
 	for _, step := range []struct{ name, query string }{{"session copies", blankSSHCopySQL}, {"mailed links", dropVerificationSQL}} {
 		if _, err := tx.ExecContext(ctx, step.query, userID); err != nil {
-			return 0, fmt.Errorf(whatFailed, step.name, err)
+			return 0, stepError{step.name, err}
 		}
 	}
 	unsent, err := s.hashRecipients(ctx, tx, append(addresses, append(claimed, abused...)...))
 	if err != nil {
-		return 0, fmt.Errorf("notice recipients: %w", err)
+		return 0, stepError{"notice recipients", err}
 	}
 	if unsent {
 		return retentionWaiting, nil
 	}
 	if _, err := tx.ExecContext(ctx, markRetainedSQL, userID, account.requestedAt.UTC()); err != nil {
-		return 0, fmt.Errorf("mark: %w", err)
+		return 0, stepError{"mark", err}
 	}
 	return retentionDone, tx.Commit()
 }
@@ -321,11 +321,25 @@ func (s *Store) PurgeStaleEmailVerifications(ctx context.Context, cutoff time.Ti
 	return result.RowsAffected()
 }
 
+// stepError names the step of an account's pass that failed. Its name holds no value of a row.
+type stepError struct {
+	step string
+	err  error
+}
+
+func (e stepError) Error() string { return e.step + ": " + e.err.Error() }
+
+func (e stepError) Unwrap() error { return e.err }
+
 // scrubbedError is a failure with the database's own words left out: a constraint message names the row's values,
-// and here a value can be an address. Only the step (already in the text) and the SQLSTATE stay.
+// and here a value can be an address. Only the step and the SQLSTATE stay.
 type scrubbedError struct{ err error }
 
 func (e scrubbedError) Error() string {
+	var at stepError
+	if errors.As(e.err, &at) {
+		return at.step + ": " + scrubbedError{at.err}.Error()
+	}
 	var pqErr *pq.Error
 	switch {
 	case errors.As(e.err, &pqErr):
