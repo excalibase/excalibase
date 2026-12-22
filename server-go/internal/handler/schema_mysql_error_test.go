@@ -29,3 +29,19 @@ func TestSchemaError_AnswersAMySQLRefusalWithItsMessage(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1084: a login or grant refusal names the client's address, which is the
+// platform's pod; the customer reads the address scrubbed, as in the schema
+// package's own refusals.
+func TestSchemaError_AMySQLAccessRefusalHidesTheClientAddress(t *testing.T) {
+	refusal := &mysql.MySQLError{Number: 1045, Message: "Access denied for user 'admin'@'10.42.7.19' (using password: YES)"}
+	w := httptest.NewRecorder()
+	schemaError(w, fmt.Errorf("create table: %w", refusal), http.StatusInternalServerError)
+	body := w.Body.String()
+	if strings.Contains(body, "10.42.7.19") {
+		t.Fatalf("the pod address reached the customer: %s", body)
+	}
+	if !strings.Contains(body, "Access denied for user 'admin'@'%'") {
+		t.Errorf("want the refusal with a wildcard host, got %d %s", w.Code, body)
+	}
+}

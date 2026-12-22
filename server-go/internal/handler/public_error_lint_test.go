@@ -43,7 +43,7 @@ var ownErrorTextBaseline = map[string]int{
 	"auth_tokens.go":                 2,
 	"backfill.go":                    3,
 	"backup_copy.go":                 3,
-	"backup.go":                      9,
+	"backup.go":                      8,
 	"cancel_deletion.go":             1,
 	"credits_bulk.go":                2,
 	"credits.go":                     2,
