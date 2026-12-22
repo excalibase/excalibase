@@ -4,6 +4,7 @@ import { INPUT_CLASS } from '../../../ui/inputStyles';
 import type { DatabaseInstance } from '../../../../types';
 import { headRow, tableClass, tableWrap, td, th } from '../sections';
 import { ActionError, DropConfirm, EmptyView, Field, ListLoading, LoadFailed, ViewHead, dangerLink, formCard, useSingleFlight } from './MoreParts';
+import { RoleGate, RoleReason } from '../../../shared/RoleGate';
 
 const yesNo = (value: boolean) => (value ? 'yes' : 'no');
 
@@ -47,7 +48,8 @@ export function RolesView({ project }: { readonly project: DatabaseInstance }) {
   if (roles.isError) return <LoadFailed what="roles" error={roles.error} onRetry={() => { void roles.refetch(); }} />;
   return (
     <div data-testid="roles-page">
-      <ViewHead title="Roles" description="The logins of this database and what they may do." action={<button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New role</button>} />
+      <ViewHead title="Roles" description="The logins of this database and what they may do." action={<RoleGate projectId={projectId} need="developer" what="changing roles" quiet><button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New role</button></RoleGate>} />
+      <RoleReason projectId={projectId} need="developer" what="changing roles" />
       {creating && <NewRoleForm projectId={projectId} onDone={() => setCreating(false)} />}
       {roles.data.length === 0 ? <EmptyView title="No roles found" /> : (
         <div className={tableWrap}>
@@ -62,7 +64,7 @@ export function RolesView({ project }: { readonly project: DatabaseInstance }) {
                   <td className={td}>{yesNo(r.createDb)}</td>
                   <td className={td}>{yesNo(r.createRole)}</td>
                   <td className={`${td} text-text-secondary`}>{r.connLimit === -1 ? 'unlimited' : String(r.connLimit)}</td>
-                  <td className={`${td} text-right`}>{!r.superuser && <button type="button" className={dangerLink} aria-label={`Drop role ${r.name}`} onClick={() => setDropping(r.name)}>Drop</button>}</td>
+                  <td className={`${td} text-right`}>{!r.superuser && <RoleGate projectId={projectId} need="developer" what="changing roles" quiet><button type="button" className={dangerLink} aria-label={`Drop role ${r.name}`} onClick={() => setDropping(r.name)}>Drop</button></RoleGate>}</td>
                 </tr>
               ))}
             </tbody>

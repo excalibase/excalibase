@@ -11,6 +11,7 @@ import { serverErrorMessage } from '../../../../utils/serverError';
 import { formatInstant } from '../../../../utils/instant';
 import type { DatabaseInstance } from '../../../../types';
 import { PageSection } from '../ProjectPage';
+import { RoleGate } from '../../../shared/RoleGate';
 
 // Why a control is off for someone whose role or policies do not allow it.
 const NOT_ALLOWED = 'Your role in this organization does not allow this.';
@@ -126,7 +127,9 @@ function DeletionScheduled({ project, mayDelete }: { readonly project: DatabaseI
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn" data-testid="cancel-deletion-btn" disabled={cancel.isPending} onClick={() => cancel.mutate(project.projectId)}>Cancel deletion</button>
+        <RoleGate projectId={project.projectId} need="owner" what="cancelling the deletion">
+          <button type="button" className="btn" data-testid="cancel-deletion-btn" disabled={cancel.isPending} onClick={() => cancel.mutate(project.projectId)}>Cancel deletion</button>
+        </RoleGate>
         {mayDelete && <DeleteNowInstead project={project} />}
       </div>
     </div>

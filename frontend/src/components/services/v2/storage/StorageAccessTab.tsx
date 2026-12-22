@@ -9,6 +9,7 @@ import { CopyRow } from '../connect/CopyRow';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { Spinner } from '../../../containers/ContainerBits';
 import { Section, headRow, tableClass, tableWrap, td, th } from '../sections';
+import { RoleGate } from '../../../shared/RoleGate';
 
 interface Props {
   readonly projectId: string;
@@ -90,9 +91,13 @@ function S3KeysSection({ projectId, bucket, canWrite, created, onCreated }: Prop
         {keys.isLoading && <Spinner />}
         {keys.error != null && <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(keys.error, 'The keys could not be loaded')}</p>}
         {error && <p role="alert" className="text-xs text-bad-text">{error}</p>}
-        {keys.data && <KeysTable keys={mine} bucket={bucket.name} canWrite={canWrite} onRevoke={setRevoking} />}
+        {keys.data && <RoleGate projectId={projectId} need="admin" what="managing S3 keys" quiet className="block">
+          <KeysTable keys={mine} bucket={bucket.name} canWrite={canWrite} onRevoke={setRevoking} />
+        </RoleGate>}
         {created && <NewKeyNotice created={created} onDone={() => onCreated(null)} />}
-        {canWrite && !created && <CreateKeyForm projectId={projectId} buckets={[bucket]} lockedBucket={bucket.name} onCreated={onCreated} onError={setError} />}
+        {canWrite && !created && <RoleGate projectId={projectId} need="admin" what="managing S3 keys" className="block">
+          <CreateKeyForm projectId={projectId} buckets={[bucket]} lockedBucket={bucket.name} onCreated={onCreated} onError={setError} />
+        </RoleGate>}
         <p className="text-xs text-text-tertiary">A new key is limited to this bucket. Its secret is shown once, when you create it.</p>
       </Section>
       <ConfirmModal

@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FunctionEgressCard } from './FunctionEgressCard';
 import { api } from '../api/client';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({
   api: { get: vi.fn(), put: vi.fn() },
 }));

@@ -18,10 +18,11 @@ export function EmptyServices({ services }: { readonly services: ProjectServices
   const [params] = useSearchParams();
   return (
     <section data-testid="services-empty" className="mx-auto max-w-2xl space-y-5 py-10 text-center">
-      <h2 className="text-lg font-semibold text-text-primary">Add your first service</h2>
+      <h2 className="text-lg font-semibold text-text-primary">{services.canDevelop ? 'Add your first service' : 'No services yet'}</h2>
       <p className="text-sm text-text-secondary">
         A project holds the services that belong together: a database, apps, sites and storage. Start with whichever you need now.
       </p>
+      {!services.canDevelop && <p className="text-sm text-text-tertiary">Adding a service needs the Developer role or above on this project.</p>}
       <ul className="grid gap-3 text-left sm:grid-cols-2">
         {addChoices(services).map(({ kind, label, detail }) => (
           <li key={kind}>

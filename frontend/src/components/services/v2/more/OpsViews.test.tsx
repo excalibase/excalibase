@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
 import { database, plane, renderTab, resetPlane, settle } from '../dbTabTestKit';
@@ -181,7 +181,8 @@ describe('snapshots', () => {
     expect(form.getAttribute('action')).toMatch(/\/provision\/p1\/snapshot\/export$/);
     const fields = () => [...form.querySelectorAll('input[type=hidden]')].map((i) => [(i as HTMLInputElement).name, (i as HTMLInputElement).value]);
     expect(fields()).toEqual([['format', 'custom']]);
-    return userEvent.selectOptions(screen.getByLabelText('Format'), 'plain')
+    return waitFor(() => expect(screen.getByLabelText('Format')).toBeEnabled())
+      .then(() => userEvent.selectOptions(screen.getByLabelText('Format'), 'plain'))
       .then(() => userEvent.click(screen.getByRole('checkbox', { name: 'Schema only' })))
       .then(() => {
         expect(fields()).toEqual([['format', 'plain'], ['schemaOnly', 'true']]);

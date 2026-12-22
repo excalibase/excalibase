@@ -13,6 +13,8 @@ import {
 } from '../components/containers/ContainerBits';
 import { AppAddressLink } from '../components/containers/AppDomains';
 import { ReadFailed } from '../components/containers/ReadFailed';
+import { RoleReason } from '../components/shared/RoleGate';
+import { useProjectGate } from '../hooks/useProjectGate';
 
 const LIST_POLL_MS = 5000;
 
@@ -65,6 +67,7 @@ function ContainerRow({ projectId, app }: { readonly projectId: string; readonly
 }
 
 function EmptyState({ projectId }: { readonly projectId: string }) {
+  const { allowed: canCreate } = useProjectGate(projectId, 'developer', 'adding a container');
   return (
     <div
       className="rounded-lg border border-dashed border-border-secondary px-4 py-8 text-center"
@@ -76,14 +79,14 @@ function EmptyState({ projectId }: { readonly projectId: string }) {
         size your project's plan includes, so there is nothing extra to choose. You only need an
         image and the port it listens on.
       </p>
-      <div className="mt-5 flex justify-center gap-2">
+      {canCreate && <div className="mt-5 flex justify-center gap-2">
         <Link to={`/project/${projectId}/containers/new`} className={primaryButton}>
           New container
         </Link>
         <Link to={`/project/${projectId}/containers/templates`} className={secondaryButton}>
           Start from a template
         </Link>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -107,13 +110,14 @@ function ContainersList({ projectId }: { readonly projectId: string }) {
 export function ContainersPage() {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const { enabled } = useAppHostingEnabled();
+  const { allowed: canCreate } = useProjectGate(projectId, 'developer', 'adding a container');
   return (
     <div data-testid="containers-page">
       <ContainersHeader
         title="Containers"
         subtitle="Run your own container image next to this project's database."
         actions={
-          enabled && (
+          enabled && canCreate && (
             <>
               <Link
                 to={`/project/${projectId}/containers/templates`}
@@ -134,6 +138,7 @@ export function ContainersPage() {
         }
       />
       <HostingGate>
+        <RoleReason projectId={projectId} need="developer" what="adding a container" />
         <ContainersList projectId={projectId} />
         <RegistryCredentials projectId={projectId} />
       </HostingGate>

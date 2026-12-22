@@ -6,6 +6,7 @@ import type { DatabaseInstance } from '../../../../types';
 import { headRow, tableClass, tableWrap, td, th } from '../sections';
 import { ActionError, DropConfirm, EmptyView, Field, ListLoading, LoadFailed, ViewHead, dangerLink, formCard, mono, useSingleFlight } from './MoreParts';
 import { groupBy } from './moreModel';
+import { RoleGate, RoleReason } from '../../../shared/RoleGate';
 
 const COMMANDS = ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 const BLANK = { name: '', table: '', command: 'ALL', roles: 'public', using: '', withCheck: '' };
@@ -56,13 +57,16 @@ export function PoliciesView({ project }: { readonly project: DatabaseInstance }
   if (policies.isError) return <LoadFailed what="policies" error={policies.error} onRetry={() => { void policies.refetch(); }} />;
   return (
     <div data-testid="rls-page">
-      <ViewHead title="Row-level security" description="Policies decide which rows a role may read or change." action={<button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New policy</button>} />
+      <ViewHead title="Row-level security" description="Policies decide which rows a role may read or change." action={<RoleGate projectId={projectId} need="developer" what="changing row-level security" quiet><button type="button" className="pri" disabled={creating} onClick={() => setCreating(true)}>New policy</button></RoleGate>} />
       {creating && <NewPolicyForm projectId={projectId} tableNames={baseTables} onDone={() => setCreating(false)} />}
+      <RoleReason projectId={projectId} need="developer" what="changing row-level security" />
       <section aria-label="Enable RLS per table" className="mb-4">
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-tertiary">Enable RLS per table</h4>
-        <div className="flex flex-wrap gap-2">
-          {baseTables.map((t) => <button key={t} type="button" className="btn" aria-label={`Enable RLS on ${t}`} disabled={enabling !== null} onClick={() => { enable.reset(); setAsking(t); }}>{t}</button>)}
-        </div>
+        <RoleGate projectId={projectId} need="developer" what="changing row-level security" quiet>
+          <div className="flex flex-wrap gap-2">
+            {baseTables.map((t) => <button key={t} type="button" className="btn" aria-label={`Enable RLS on ${t}`} disabled={enabling !== null} onClick={() => { enable.reset(); setAsking(t); }}>{t}</button>)}
+          </div>
+        </RoleGate>
         {tables.isError && <ActionError error={tables.error} fallback="The tables could not be loaded" />}
       </section>
       <ConfirmModal open={asking !== null} onClose={() => setAsking(null)} onConfirm={() => { turnOn(); }} title="Enable row-level security" confirmLabel="Enable RLS" loading={enable.isPending}
@@ -84,7 +88,7 @@ export function PoliciesView({ project }: { readonly project: DatabaseInstance }
                     <td className={td}>{p.roles}</td>
                     <td className={`${td} ${mono}`}>{p.using || '-'}</td>
                     <td className={`${td} ${mono}`}>{p.withCheck || '-'}</td>
-                    <td className={`${td} text-right`}><button type="button" className={dangerLink} aria-label={`Drop policy ${p.name}`} onClick={() => setDropping({ table, name: p.name })}>Drop</button></td>
+                    <td className={`${td} text-right`}><RoleGate projectId={projectId} need="developer" what="changing row-level security" quiet><button type="button" className={dangerLink} aria-label={`Drop policy ${p.name}`} onClick={() => setDropping({ table, name: p.name })}>Drop</button></RoleGate></td>
                   </tr>
                 ))}
               </tbody>

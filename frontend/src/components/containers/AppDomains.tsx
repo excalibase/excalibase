@@ -16,6 +16,7 @@ import {
 import { inputClass } from './EnvVarEditor';
 import { ToneBadge, primaryButton, secondaryButton } from './ContainerBits';
 import type { Tone } from './appCopy';
+import { RoleGate } from '../shared/RoleGate';
 
 const STATUS: Record<DomainStatus, { label: string; tone: Tone }> = {
   pending: { label: 'Waiting for DNS', tone: 'neutral' },
@@ -176,42 +177,44 @@ export function AppDomains({
       <h4 className="text-sm font-semibold text-text-primary flex items-center gap-2">
         <Globe className="w-4 h-4" /> Custom domains
       </h4>
-      {domains.length > 0 && (
-        <ul className="bg-surface-card border border-border-primary rounded-lg divide-y divide-border-primary">
-          {domains.map((domain) => (
-            <DomainRow
-              key={domain.id}
-              domain={domain}
-              busy={busy}
-              onVerify={(id) => verify.mutate(id)}
-              onRemove={(id) => remove.mutate(id)}
-            />
-          ))}
-        </ul>
-      )}
-      <SubdomainOnlyNotice testId="domain-subdomain-only" />
-      <form onSubmit={submit} className="flex gap-2">
-        <input
-          aria-label="Domain"
-          placeholder="shop.example.com"
-          value={hostname}
-          onChange={(event) => {
-            setHostname(event.target.value);
-            setCheckedHost('');
-          }}
-          onBlur={() => setCheckedHost(hostname)}
-          className={inputClass}
-          data-testid="domain-input"
-        />
-        <button
-          type="submit"
-          disabled={busy || !hostname.trim()}
-          className={primaryButton}
-          data-testid="domain-add"
-        >
-          Add
-        </button>
-      </form>
+      <RoleGate projectId={projectId} need="developer" what="changing domains" className="block space-y-3">
+        {domains.length > 0 && (
+          <ul className="bg-surface-card border border-border-primary rounded-lg divide-y divide-border-primary">
+            {domains.map((domain) => (
+              <DomainRow
+                key={domain.id}
+                domain={domain}
+                busy={busy}
+                onVerify={(id) => verify.mutate(id)}
+                onRemove={(id) => remove.mutate(id)}
+              />
+            ))}
+          </ul>
+        )}
+        <SubdomainOnlyNotice testId="domain-subdomain-only" />
+        <form onSubmit={submit} className="flex gap-2">
+          <input
+            aria-label="Domain"
+            placeholder="shop.example.com"
+            value={hostname}
+            onChange={(event) => {
+              setHostname(event.target.value);
+              setCheckedHost('');
+            }}
+            onBlur={() => setCheckedHost(hostname)}
+            className={inputClass}
+            data-testid="domain-input"
+          />
+          <button
+            type="submit"
+            disabled={busy || !hostname.trim()}
+            className={primaryButton}
+            data-testid="domain-add"
+          >
+            Add
+          </button>
+        </form>
+      </RoleGate>
       <BareDomainWarning
         hostname={checkedHost}
         onUse={(suggested) => {

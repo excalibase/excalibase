@@ -21,11 +21,11 @@ const ALL: readonly AddChoice[] = [
 // Only what this install offers and this caller may create.
 export function addChoices(services: ProjectServices): AddChoice[] {
   const offered: Record<AddKind, boolean> = {
-    database: services.project?.noDatabase === true && services.project.canAddDatabase === true,
-    app: services.appHosting,
-    site: services.sitesOn,
-    functions: services.functionsOffered,
-    storage: services.storageOffered,
+    database: services.canAdmin && services.project?.noDatabase === true && services.project.canAddDatabase === true,
+    app: services.canDevelop && services.appHosting,
+    site: services.canDevelop && services.sitesOn,
+    functions: services.canDevelop && services.functionsOffered,
+    storage: services.canDevelop && services.storageOffered,
   };
   return ALL.filter((choice) => offered[choice.kind]);
 }
@@ -73,6 +73,8 @@ export function unavailableReason(kind: AddKind, services: ProjectServices): Una
       ? { testId: 'add-database-not-allowed', text: 'This project has no database. Only an org admin or owner can add one.' }
       : { testId: 'add-database-has-one', text: 'This project already has a database.' };
   }
+  const installed = { app: services.appHosting, site: services.sitesOn, functions: services.functionsOffered, storage: services.storageOffered };
+  if (installed[kind] && !services.canDevelop) return { testId: 'add-service-not-allowed', text: 'Adding a service needs the Developer role or above on this project.' };
   if (kind === 'app') return { testId: 'containers-unavailable', text: 'Containers are not available on this installation. An administrator can turn app hosting on.' };
   return { testId: 'add-service-unavailable', text: 'This installation does not offer that service.' };
 }
