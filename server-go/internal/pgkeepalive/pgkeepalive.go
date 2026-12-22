@@ -80,7 +80,7 @@ func OpenDB(dsn string) (*sql.DB, error) {
 type Dialer struct{}
 
 func (Dialer) netDialer(timeout time.Duration) *net.Dialer {
-	return &net.Dialer{Timeout: timeout, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: Idle, Interval: Interval, Count: Count}, Control: limitUnacked}
+	return NetDialer(timeout)
 }
 
 // Dial implements pq.Dialer.
