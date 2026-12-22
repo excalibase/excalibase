@@ -91,8 +91,27 @@ describe('RowEditor', () => {
   });
 });
 
+describe('RowEditor read-only', () => {
+  test('shows the values, cannot change them, and has no Save or Delete row', () => {
+    const columns = [col('id', { primaryKey: true, dataType: 'int4' })];
+    render(<RowEditor mode="edit" title="Edit row 2" columns={columns} initial={{ id: '2' }} saving={false} readOnly onSave={vi.fn()} onDelete={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete row' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+  });
+});
+
 describe('TableToolbar', () => {
-  const base = { table: 'orders', total: 1, badges: [], columns: COLUMNS, sort: null, selected: 0, refreshing: false, onSort: vi.fn(), onRefresh: vi.fn(), onColumns: vi.fn(), onInsert: vi.fn(), onExport: vi.fn(), onDelete: vi.fn() };
+  const base = { table: 'orders', total: 1, badges: [], columns: COLUMNS, sort: null, selected: 0, refreshing: false, onSort: vi.fn(), onRefresh: vi.fn(), onColumns: vi.fn(), onInsert: vi.fn(), onExport: vi.fn(), onDelete: vi.fn(), canWrite: true, writeReason: null };
+
+  test('without write rights Insert and Delete are off and carry the reason', () => {
+    const { rerender } = render(<TableToolbar {...base} canWrite={false} writeReason="Viewers cannot." />);
+    expect(screen.getByRole('button', { name: '+ Insert row' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '+ Insert row' })).toHaveAttribute('title', 'Viewers cannot.');
+    rerender(<TableToolbar {...base} selected={2} canWrite={false} writeReason="Viewers cannot." />);
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled();
+  });
 
   test('says 1 row, and picks a sort column', async () => {
     const onSort = vi.fn();
@@ -146,7 +165,7 @@ describe('TableFooter', () => {
 
 describe('ColumnsPanel', () => {
   const setup = (extra = {}) => {
-    const props = { open: true, table: 'orders', columns: [col('id', { primaryKey: true, dataType: 'int4' })], mysql: false, adding: false, onAdd: vi.fn(), onDropColumn: vi.fn(), onDropTable: vi.fn(), onClose: vi.fn(), ...extra };
+    const props = { open: true, table: 'orders', columns: [col('id', { primaryKey: true, dataType: 'int4' })], mysql: false, adding: false, onAdd: vi.fn(), onDropColumn: vi.fn(), onDropTable: vi.fn(), onClose: vi.fn(), canWrite: true, writeReason: null, ...extra };
     render(<ColumnsPanel {...props} />);
     return props;
   };
@@ -167,6 +186,13 @@ describe('ColumnsPanel', () => {
     expect(onDropColumn).toHaveBeenCalledWith('id');
     await userEvent.click(screen.getByRole('button', { name: 'Drop table' }));
     expect(onDropTable).toHaveBeenCalledTimes(1);
+  });
+
+  test('without write rights the columns are listed and nothing can be added or dropped', () => {
+    setup({ canWrite: false, writeReason: 'Read only.' });
+    expect(screen.getByTestId('column-row-id')).toBeInTheDocument();
+    expect(screen.getByText('Read only.')).toBeInTheDocument();
+    for (const name of ['Add column', 'Drop table', 'Drop column id']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
   });
 
   test('stays closed when not open', () => {

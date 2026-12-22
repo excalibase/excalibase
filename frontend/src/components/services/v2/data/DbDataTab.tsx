@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTables } from '../../../../hooks/useSchema';
-import { useProjectRole } from '../../../../hooks/useProjectRole';
+import { roleReason, useProjectRole } from '../../../../hooks/useProjectRole';
 import { isMySQLProject } from '../../../../utils/engine';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import type { DatabaseInstance } from '../../../../types';
@@ -27,7 +27,8 @@ export function DbDataTab({ project }: { readonly project: DatabaseInstance }) {
   const { view, table } = parseDataState(params);
   const projectId = project.projectId;
   const tables = useTables(projectId);
-  const { canDevelop } = useProjectRole(projectId);
+  const role = useProjectRole(projectId);
+  const { canDevelop } = role;
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const mysql = isMySQLProject(project);
@@ -49,7 +50,7 @@ export function DbDataTab({ project }: { readonly project: DatabaseInstance }) {
   return (
     <div className="-mx-5 -mb-5 -mt-5 flex min-h-[28rem] flex-col text-[13px] md:flex-row md:[min-height:calc(100vh-17rem)]" data-testid="tables-page">
       <DataSidebar tables={list} error={error} view={view} table={open} schemaName={mysql ? (project.databaseName ?? '') : 'public'}
-        onNew={() => setCreating(true)} onImport={mysql ? undefined : () => setImporting(true)} />
+        canWrite={canDevelop} writeReason={roleReason(role, 'changing data')} onNew={() => setCreating(true)} onImport={mysql ? undefined : () => setImporting(true)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Suspense fallback={<div className="p-4"><Skeleton className="h-6 w-1/3" /></div>}>{body()}</Suspense>
       </div>

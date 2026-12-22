@@ -22,6 +22,8 @@ interface World {
   apps?: Record<string, unknown>[];
   // The install hosts apps unless a test says otherwise.
   appHosting?: boolean;
+  // How the apps list answers: normally, never, or with an error.
+  appsCall?: 'pending' | 'fails';
 }
 
 let world: World;
@@ -31,6 +33,8 @@ function install() {
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', singleHost: world.singleHost === true, appHosting: world.appHosting !== false, features: world.features } } as never);
     if (url === '/projects') return Promise.resolve({ data: [world.container] } as never);
     if (url === '/provision') return Promise.resolve({ data: world.instances ?? [] } as never);
+    if (url === '/projects/db-1/apps/' && world.appsCall === 'pending') return new Promise(() => undefined) as never;
+    if (url === '/projects/db-1/apps/' && world.appsCall === 'fails') return Promise.reject(new Error('refused'));
     if (url === '/projects/db-1/apps/') return Promise.resolve({ data: world.apps ?? [] } as never);
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'Org', slug: 'o', ownerId: 'u9', tier: 'FREE', role: world.role }] } as never);
     if (url === '/postgres/catalog' || url.includes('catalog')) return Promise.resolve({ data: { majors: [{ major: '17', available: true, documentDb: false }] } } as never);
@@ -70,6 +74,22 @@ describe('ProjectContainerPage', () => {
     expect(rows[0]).toHaveTextContent('Active');
     expect(rows[1]).toHaveTextContent('web');
     expect(rows[1]).toHaveTextContent('App');
+  });
+
+  test('a database scheduled for deletion says so in words, not as Pending_deletion', async () => {
+    world.container = { ...base, services: [db('PENDING_DELETION')] };
+    renderPage();
+    const row = await screen.findByTestId('service-row');
+    expect(row).toHaveTextContent('Scheduled for deletion');
+    expect(row).not.toHaveTextContent(/pending_deletion/i);
+  });
+
+  test('a status the page has no words for is spaced and capitalised, with no underscore', async () => {
+    world.container = { ...base, services: [db('SOME_NEW_STATE')] };
+    renderPage();
+    const row = await screen.findByTestId('service-row');
+    expect(row).toHaveTextContent('Some new state');
+    expect(row).not.toHaveTextContent('_');
   });
 
   test('links a database to the existing database page', async () => {
@@ -224,6 +244,21 @@ describe('ProjectContainerPage', () => {
       const ledgerRow = screen.getByTestId('database-apps-db-2');
       expect(ledgerRow).toHaveTextContent('ledger_db');
       expect(ledgerRow).toHaveTextContent('Read by web, api');
+    });
+
+    test('while the apps are being read the line says so', async () => {
+      world.appsCall = 'pending';
+      renderPage();
+      expect(await screen.findByTestId('database-apps-db-2')).toHaveTextContent('Reading apps...');
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/projects/db-1/apps/'));
+      expect(screen.getByTestId('database-apps-db-2')).toHaveTextContent('Reading apps...');
+    });
+
+    test('when the apps list is refused the line says the apps could not be read, not Reading apps forever', async () => {
+      world.appsCall = 'fails';
+      renderPage();
+      await waitFor(() => expect(screen.getByTestId('database-apps-db-2')).toHaveTextContent('Apps could not be read'));
+      expect(screen.queryByText('Reading apps...')).toBeNull();
     });
 
     test('says so when no app reads a database', async () => {

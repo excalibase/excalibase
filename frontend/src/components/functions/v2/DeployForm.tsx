@@ -3,7 +3,7 @@ import { useCreateEdgeFunction } from '../../../hooks/useEdgeFunctions';
 import type { EdgeFunction } from '../../../types/edgefn';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { Alert } from '../../ui/v2/PageParts';
-import { canDeploy, draftOf, blankDraft, type Draft } from './functionDraft';
+import { canDeploy, deployProblem, draftOf, blankDraft, type Draft } from './functionDraft';
 import { FilesEditor } from './FilesEditor';
 
 interface Props {
@@ -15,13 +15,13 @@ interface Props {
   readonly onDone: (name: string | null) => void;
 }
 
-const duplicate = (draft: Draft): boolean => new Set(draft.files.map((f) => f.path.trim())).size !== draft.files.length;
 
 // Deploys one function: a new one, or a deployed one's source sent again under its id.
 export function DeployForm({ projectId, editing, onNew, onDone }: Props) {
   const create = useCreateEdgeFunction(projectId);
   const inFlight = useRef(false);
   const [draft, setDraft] = useState<Draft>(() => (editing ? draftOf(editing) : blankDraft()));
+  const problem = deployProblem(draft);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const redeploy = editing !== null;
@@ -65,8 +65,8 @@ export function DeployForm({ projectId, editing, onNew, onDone }: Props) {
         </div>
       </div>
       <FilesEditor draft={draft} active={active} onActive={setActive} onChange={setDraft} />
-      {duplicate(draft) && <p data-testid="files-problem" className="text-xs text-bad-text">Two files have the same name; each file needs its own.</p>}
-      <button type="button" className="pri" disabled={create.isPending || !canDeploy(draft)} onClick={() => { void deploy(); }} data-testid="submit-fn-btn">
+      {problem && <p id="deploy-problem" data-testid="files-problem" className="text-xs text-bad-text">{problem}</p>}
+      <button type="button" className="pri" aria-describedby={problem ? 'deploy-problem' : undefined} disabled={create.isPending || problem !== null} onClick={() => { void deploy(); }} data-testid="submit-fn-btn">
         {create.isPending ? 'Deploying…' : verb}
       </button>
     </section>
