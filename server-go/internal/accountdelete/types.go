@@ -16,6 +16,9 @@ import (
 // same as a project's deletion grace (owner decision 2026-12-11).
 const GracePeriod = 7 * 24 * time.Hour
 
+// DeleteNowWords are the words a person types to skip the wait: with the address, they say the deletion cannot be undone.
+const DeleteNowWords = "delete now"
+
 // ConfirmWindow is how long the link mailed to an account with no password stays good.
 const ConfirmWindow = 30 * time.Minute
 
@@ -190,6 +193,9 @@ type Request struct {
 	ConfirmHash string
 	// RefuseSuspended refuses a suspended account (the holder's own request).
 	RefuseSuspended bool
+	// DeleteNow asks for no grace period (EXC-1111c): the deletion is due at once and has no cancel link.
+	// An open confirmation that carries the choice makes it so as well.
+	DeleteNow bool
 }
 
 // Revoked is what a request switched off at once.
@@ -203,6 +209,8 @@ type Revoked struct {
 	// OrgOwners maps an org one of the revoked keys acted in to its other owners' addresses.
 	OrgOwners map[string][]string
 	OrgNames  map[string]string
+	// DeleteNow is true when the recorded deletion has no grace period and no cancel link (EXC-1111c).
+	DeleteNow bool
 }
 
 // Cancelled is what a cancel gives back: Queued are the projects the deletion moved toward deletion.
@@ -239,6 +247,8 @@ type Due struct {
 	RequestedBy string
 	DueAt       time.Time
 	Scheduled   []string
+	// DeleteNow marks a deletion with no grace period: its projects are deleted at once, not scheduled.
+	DeleteNow bool
 }
 
 // Purged is an account the sweep removed.
@@ -252,7 +262,8 @@ type Purged struct {
 type Store interface {
 	DeletionHoldings(ctx context.Context, userID string) (*Holdings, error)
 	// SaveDeletionConfirm opens the mailed confirmation of an account with no password.
-	SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time) error
+	// deleteNow is the choice the confirmation carries to the request it ends in.
+	SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time, deleteNow bool) error
 	// RequestDeletion re-reads the holdings under locks, refuses as the errors above say, and otherwise
 	// switches the account off, revokes its credentials and keys and records the deletion.
 	RequestDeletion(ctx context.Context, req Request) (*Revoked, error)
@@ -273,10 +284,33 @@ type Store interface {
 	// when its deletion is no longer pending, and then the queued project (if any) goes to the restore, or to a
 	// later pending deletion of the account.
 	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queued Queued) (pending bool, err error)
+	// PendingAccount names the account whose pending deletion the mailed cancel token belongs to, within its grace.
+	PendingAccount(ctx context.Context, cancelHash string) (string, error)
+	// SaveExpediteConfirm opens the second mailed link an account with no password needs to delete now during its
+	// grace, and answers the address to mail it to.
+	SaveExpediteConfirm(ctx context.Context, cancelHash, confirmHash string, confirmBy time.Time) (email string, err error)
+	// ExpediteDeletion makes a pending deletion due at once, with no cancel link left and every project of the
+	// orgs it owned alone listed for deletion. The key is the cancel token's digest, or the confirm link's.
+	ExpediteDeletion(ctx context.Context, key ExpediteKey) (*Expedited, error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
 	// PurgeAccount removes an account due by the database's clock and the orgs it owned alone, once their
 	// projects are gone.
 	PurgeAccount(ctx context.Context, userID string) (*Purged, error)
+}
+
+// ExpediteKey names the pending deletion to expedite by the digest of one of its two mailed tokens.
+type ExpediteKey struct {
+	// CancelHash is the cancel token's digest; the holder's password has been checked for it.
+	CancelHash string
+	// ConfirmHash is the digest of the second link mailed to an account with no password.
+	ConfirmHash string
+}
+
+// Expedited is a deletion made due at once: the projects to delete now, with the account's address.
+type Expedited struct {
+	UserID   string
+	Email    string
+	Projects []string
 }
 
 // ProjectLifecycle gives a project the deletion grace period and takes it back.
@@ -284,6 +318,8 @@ type ProjectLifecycle interface {
 	// ScheduleProjectDeletion answers the due date the schedule set; nil when it set none.
 	ScheduleProjectDeletion(ctx context.Context, projectID string) (*time.Time, error)
 	CancelProjectDeletion(ctx context.Context, projectID string) error
+	// DeleteProjectNow deletes the project at once, backups included, whatever its grace period was (EXC-1111b).
+	DeleteProjectNow(ctx context.Context, projectID string) error
 	// ProjectStatus is "" for a project that is gone.
 	ProjectStatus(ctx context.Context, projectID string) (string, error)
 	// ProjectDeletion is when the project's deletion was scheduled and its due date; nil when none is scheduled.

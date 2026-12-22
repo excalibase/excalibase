@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	saveConfirmSQL = `INSERT INTO account_deletions (user_id, status, requested_by, due_at, confirm_hash) VALUES ($1, 'confirming', 'self', $3, $2) ON CONFLICT (user_id) DO UPDATE SET confirm_hash = EXCLUDED.confirm_hash, due_at = EXCLUDED.due_at, requested_at = now() WHERE account_deletions.status = 'confirming'`
+	saveConfirmSQL = `INSERT INTO account_deletions (user_id, status, requested_by, due_at, confirm_hash, delete_now) VALUES ($1, 'confirming', 'self', $3, $2, $4) ON CONFLICT (user_id) DO UPDATE SET confirm_hash = EXCLUDED.confirm_hash, due_at = EXCLUDED.due_at, delete_now = EXCLUDED.delete_now, requested_at = now() WHERE account_deletions.status = 'confirming'`
 	switchOffSQL   = `UPDATE users SET active = false, updated_at = $2 WHERE id = $1`
-	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, scheduled_projects = EXCLUDED.scheduled_projects, queued_projects = '{}', busy_until = NULL, busy_token = NULL, busy_since = NULL WHERE account_deletions.status = 'confirming'`
+	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects, delete_now) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6, $7) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, now_confirm_by = NULL, delete_now = EXCLUDED.delete_now, scheduled_projects = EXCLUDED.scheduled_projects, queued_projects = '{}', busy_until = NULL, busy_token = NULL, busy_since = NULL WHERE account_deletions.status = 'confirming'`
 	lockKeysSQL    = `SELECT 1 FROM service_account_keys WHERE created_by = $1 FOR UPDATE`
 	endTokensSQL   = `DELETE FROM access_tokens WHERE user_id = $1`
 	revokeSSHSQL   = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
@@ -29,11 +29,11 @@ const (
 )
 
 // SaveDeletionConfirm opens the confirmation an account with no password needs; a pending deletion refuses it.
-func (s *PostgresStore) SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time) error {
+func (s *PostgresStore) SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time, deleteNow bool) error {
 	if err := refuseOpenEmailUndo(ctx, s.db, userID, time.Now()); err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, saveConfirmSQL, userID, confirmHash, confirmBy)
+	result, err := s.db.ExecContext(ctx, saveConfirmSQL, userID, confirmHash, confirmBy, deleteNow)
 	if err != nil {
 		return fmt.Errorf("save deletion confirmation: %w", err)
 	}
@@ -55,8 +55,13 @@ func (s *PostgresStore) RequestDeletion(ctx context.Context, req Request) (*Revo
 	if err != nil {
 		return nil, err
 	}
-	if err := checkConfirmation(ctx, tx, req); err != nil {
+	confirmedNow, err := checkConfirmation(ctx, tx, req)
+	if err != nil {
 		return nil, err
+	}
+	if confirmedNow || req.DeleteNow {
+		// No grace period, so nothing to cancel: the deletion is due now and no cancel link exists.
+		req.DeleteNow, req.DueAt, req.CancelHash = true, req.Now, ""
 	}
 	if req.RequestedBy == RequestedBySelf {
 		if err := refuseOpenEmailUndo(ctx, tx, req.UserID, req.Now); err != nil {
@@ -70,7 +75,7 @@ func (s *PostgresStore) RequestDeletion(ctx context.Context, req Request) (*Revo
 	if err != nil {
 		return nil, err
 	}
-	revoked.Email = user.email
+	revoked.Email, revoked.DeleteNow = user.email, req.DeleteNow
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit deletion: %w", err)
 	}
@@ -90,32 +95,34 @@ func refuseOpenEmailUndo(ctx context.Context, q querier, userID string, now time
 	return nil
 }
 
-// checkConfirmation spends nothing itself: the record that follows clears the confirmation.
-func checkConfirmation(ctx context.Context, tx *sql.Tx, req Request) error {
+// checkConfirmation spends nothing itself: the record that follows clears the confirmation. It answers the choice
+// the confirmation carries, delete now or not.
+func checkConfirmation(ctx context.Context, tx *sql.Tx, req Request) (deleteNow bool, err error) {
 	if req.ConfirmHash == "" {
-		return nil
+		return false, nil
 	}
 	var status, confirmHash string
 	var confirmBy time.Time
-	err := tx.QueryRowContext(ctx, lockPendingSQL, req.UserID).Scan(&status, &confirmHash, &confirmBy)
+	err = tx.QueryRowContext(ctx, lockConfirmSQL, req.UserID).Scan(&status, &confirmHash, &confirmBy, &deleteNow)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (status != statusConfirming || confirmHash != req.ConfirmHash || !confirmBy.After(req.Now)) {
-		return ErrTokenInvalid
+		return false, ErrTokenInvalid
 	}
-	return err
+	return deleteNow, err
 }
 
 func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings) (*Revoked, error) {
 	revoked := &Revoked{OrgOwners: map[string][]string{}, OrgNames: map[string]string{}}
 	recorded := 0
 	// A project already going was the holder's own delete: not this request's to schedule or a cancel's to restore.
+	// A deletion with no grace period takes those too: nothing waits 7 days.
 	for _, project := range holdings.Projects {
-		if !ownDeletionUnderway(project) {
+		if req.DeleteNow || !ownDeletionUnderway(project) {
 			revoked.Scheduled = append(revoked.Scheduled, project.ID)
 		}
 	}
 	steps := []step{
 		{"switch the account off", switchOffSQL, []any{req.UserID, req.Now}, nil},
-		{"record the deletion", recordSQL, []any{req.UserID, req.RequestedBy, req.Now, req.DueAt, req.CancelHash, pq.Array(nonNil(revoked.Scheduled))}, &recorded},
+		{"record the deletion", recordSQL, []any{req.UserID, req.RequestedBy, req.Now, req.DueAt, req.CancelHash, pq.Array(nonNil(revoked.Scheduled)), req.DeleteNow}, &recorded},
 		// Keys before tokens, the order the undo of an address change takes them in, so the two cannot deadlock.
 		{"lock the service account keys", lockKeysSQL, []any{req.UserID}, nil},
 		{"end sessions and access tokens", endTokensSQL, []any{req.UserID}, &revoked.Sessions},

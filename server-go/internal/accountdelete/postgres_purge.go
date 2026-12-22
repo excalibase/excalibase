@@ -30,10 +30,10 @@ const (
 	// The lease ends now, so the sweep's next pass retries what did not come back.
 	keepRestoringSQL = `UPDATE account_deletions SET queued_projects = $2, restore_due = restore_due - $3::text[], busy_until = now() WHERE user_id = $1 AND status = 'restoring'`
 	staleRestoresSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects, restore_due, GREATEST(restored_at, busy_since + make_interval(secs => 2 * $1))`
-	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
+	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	// The database's clock ends the grace, as it does for the cancel.
 	// An admin delete has no grace, so a host clock ahead of the database never holds it back.
-	purgeClaimSQL = `SELECT u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.due_at <= now() OR d.requested_by <> 'self') FOR UPDATE`
+	purgeClaimSQL = `SELECT u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.due_at <= now() OR d.requested_by <> 'self' OR d.delete_now) FOR UPDATE`
 	// The lock project creation and the org delete take (pg_orgs.go), so no project lands in an org being deleted.
 	orgSlotLockSQL = `SELECT pg_advisory_xact_lock(421, hashtext($1))`
 	// Containers too, as the org delete trigger counts them (000141), so the wait is read here, not from its refusal.
@@ -168,7 +168,7 @@ func (s *PostgresStore) PendingDeletions(ctx context.Context) ([]Due, error) {
 	var pending []Due
 	for rows.Next() {
 		var due Due
-		if err := rows.Scan(&due.UserID, &due.RequestedBy, &due.DueAt, pq.Array(&due.Scheduled)); err != nil {
+		if err := rows.Scan(&due.UserID, &due.RequestedBy, &due.DueAt, pq.Array(&due.Scheduled), &due.DeleteNow); err != nil {
 			return nil, err
 		}
 		pending = append(pending, due)

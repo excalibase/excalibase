@@ -20,11 +20,11 @@ func (emptyAccountDeletion) Preview(context.Context, string) (*accountdelete.Hol
 	return nil, accountdelete.ErrNotFound
 }
 
-func (emptyAccountDeletion) Request(context.Context, string) (*accountdelete.Outcome, error) {
+func (emptyAccountDeletion) Request(context.Context, string, bool) (*accountdelete.Outcome, error) {
 	return nil, accountdelete.ErrNotFound
 }
 
-func (emptyAccountDeletion) StartConfirm(context.Context, *domain.User) error {
+func (emptyAccountDeletion) StartConfirm(context.Context, *domain.User, bool) error {
 	return accountdelete.ErrNotFound
 }
 
@@ -33,6 +33,22 @@ func (emptyAccountDeletion) Confirm(context.Context, string, string) (*accountde
 }
 
 func (emptyAccountDeletion) Cancel(context.Context, string) (*accountdelete.Cancelled, error) {
+	return nil, accountdelete.ErrTokenInvalid
+}
+
+func (emptyAccountDeletion) PendingAccount(context.Context, string) (string, error) {
+	return "", accountdelete.ErrTokenInvalid
+}
+
+func (emptyAccountDeletion) StartDeleteNowConfirm(context.Context, string) error {
+	return accountdelete.ErrTokenInvalid
+}
+
+func (emptyAccountDeletion) DeleteNowWithPassword(context.Context, string) (*accountdelete.Outcome, error) {
+	return nil, accountdelete.ErrTokenInvalid
+}
+
+func (emptyAccountDeletion) DeleteNowWithLink(context.Context, string) (*accountdelete.Outcome, error) {
 	return nil, accountdelete.ErrTokenInvalid
 }
 

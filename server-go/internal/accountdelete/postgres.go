@@ -19,6 +19,7 @@ const (
 	otherAdminsSQL = `SELECT id FROM users WHERE role = 'platform_admin' AND kind <> 'service' AND active AND id <> $1 ORDER BY id FOR UPDATE`
 	pendingSQL     = `SELECT status, COALESCE(confirm_hash, ''), due_at FROM account_deletions WHERE user_id = $1`
 	lockPendingSQL = `SELECT status, COALESCE(confirm_hash, ''), due_at FROM account_deletions WHERE user_id = $1 FOR UPDATE`
+	lockConfirmSQL = `SELECT status, COALESCE(confirm_hash, ''), due_at, delete_now FROM account_deletions WHERE user_id = $1 FOR UPDATE`
 	// Members of an org besides the account, counting project-only members.
 	ownedOrgsSQL     = `SELECT o.id, o.name, (SELECT count(*) FROM (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id UNION SELECT p.user_id FROM project_members p WHERE p.org_id = o.id) other WHERE other.user_id <> $1) FROM orgs o WHERE o.owner_id = $1 ORDER BY o.created_at, o.id`
 	lockOwnedOrgsSQL = `SELECT id FROM orgs WHERE owner_id = $1 ORDER BY id FOR UPDATE`

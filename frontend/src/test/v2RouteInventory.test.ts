@@ -13,7 +13,7 @@ const ON_THE_CANVAS: Record<string, string> = {
   LoginPage: 'PR 6', RegisterPage: 'PR 6', VerifyEmailPage: 'PR 6', ForgotPasswordPage: 'PR 6', ResetPasswordPage: 'PR 6',
   SshKeysPage: 'EXC-966 (no canvas screen; built like the Account pages)', SshKeyConfirmPage: 'EXC-966 (no canvas screen; built like the mail link pages)',
   SetupPage: 'PR 10', OAuthCompletePage: 'PR 10', EmailChangeConfirmPage: 'PR 10', EmailChangeRevertPage: 'PR 10',
-  CancelDeletionPage: 'PR 10', ConfirmDeletionPage: 'PR 10', DeletionScheduledPage: 'PR 10',
+  CancelDeletionPage: 'PR 10', ConfirmDeletionPage: 'PR 10', DeletionScheduledPage: 'PR 10', DeleteNowLinkPage: 'PR 10',
   DashboardPage: 'PR 1 (home)', OrgsPage: 'PR 9', OrgDetailPage: 'PR 5',
   InstancesPage: 'redirects into the project shell', ProjectContainerPage: 'PR 9', InstanceDetailPage: 'PR 3',
   PlatformAdminPage: 'PR 6 and PR 10', AdminUserDetailPage: 'PR 10', HostMonitoringPage: 'PR 10',

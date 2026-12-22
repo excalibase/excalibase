@@ -19,6 +19,8 @@ const (
 	AuditRequested = "studio_account.delete_requested"
 	AuditCancelled = "studio_account.delete_cancelled"
 	AuditDeleted   = "studio_account.deleted"
+	// AuditDeleteNow records that the holder skipped the grace period, at the request or during the grace.
+	AuditDeleteNow = "studio_account.delete_now"
 	AuditResource  = "user"
 )
 
@@ -30,6 +32,8 @@ type Notifier interface {
 	CanMail() bool
 	DeletionRequested(ctx context.Context, address string, dueAt time.Time, cancelToken string)
 	DeletionConfirm(ctx context.Context, address, token string) error
+	// DeletionNowConfirm mails an account with no password the link that deletes it now during its grace.
+	DeletionNowConfirm(ctx context.Context, address, token string) error
 	AccountDeleted(ctx context.Context, address string)
 	TeamKeysRevoked(ctx context.Context, owners []string, orgName, memberEmail string, keys []Key)
 }
@@ -81,18 +85,22 @@ func (s *Service) Preview(ctx context.Context, userID string) (*Holdings, error)
 // Outcome is the answer to a request.
 type Outcome struct {
 	DueAt time.Time
-	// Deleted is true when an admin's deletion removed the account in the call.
+	// Deleted is true when a deletion removed the account in the call.
 	Deleted bool
+	// DeleteNow is true when there is no grace period and nothing to cancel: the account and its projects are going.
+	DeleteNow bool
 }
 
 // Request records the holder's own deletion: the account is switched off and
 // its credentials revoked now, and a cancel link is mailed for the grace period.
-func (s *Service) Request(ctx context.Context, userID string) (*Outcome, error) {
-	return s.requestSelf(ctx, userID, "")
+// With deleteNow there is no grace period and no cancel link (EXC-1111c).
+func (s *Service) Request(ctx context.Context, userID string, deleteNow bool) (*Outcome, error) {
+	return s.requestSelf(ctx, userID, "", deleteNow)
 }
 
-// StartConfirm mails an account with no password the link its request needs.
-func (s *Service) StartConfirm(ctx context.Context, user *domain.User) error {
+// StartConfirm mails an account with no password the link its request needs; deleteNow is the choice the
+// request that link ends in will carry.
+func (s *Service) StartConfirm(ctx context.Context, user *domain.User, deleteNow bool) error {
 	if !s.canMail() {
 		return ErrMailUnavailable
 	}
@@ -107,7 +115,7 @@ func (s *Service) StartConfirm(ctx context.Context, user *domain.User) error {
 	if err != nil {
 		return err
 	}
-	if err := s.deps.Store.SaveDeletionConfirm(ctx, user.ID, hash, s.now().UTC().Add(ConfirmWindow)); err != nil {
+	if err := s.deps.Store.SaveDeletionConfirm(ctx, user.ID, hash, s.now().UTC().Add(ConfirmWindow), deleteNow); err != nil {
 		return err
 	}
 	return s.deps.Notifier.DeletionConfirm(ctx, user.Email, token)
@@ -118,10 +126,10 @@ func (s *Service) Confirm(ctx context.Context, userID, token string) (*Outcome, 
 	if token == "" {
 		return nil, ErrTokenInvalid
 	}
-	return s.requestSelf(ctx, userID, HashToken(token))
+	return s.requestSelf(ctx, userID, HashToken(token), false)
 }
 
-func (s *Service) requestSelf(ctx context.Context, userID, confirmHash string) (*Outcome, error) {
+func (s *Service) requestSelf(ctx context.Context, userID, confirmHash string, deleteNow bool) (*Outcome, error) {
 	if !s.canMail() {
 		return nil, ErrMailUnavailable
 	}
@@ -131,14 +139,26 @@ func (s *Service) requestSelf(ctx context.Context, userID, confirmHash string) (
 	}
 	now := s.now().UTC()
 	req := Request{UserID: userID, RequestedBy: RequestedBySelf, Now: now, DueAt: now.Add(GracePeriod),
-		CancelHash: hash, ConfirmHash: confirmHash, RefuseSuspended: true}
+		CancelHash: hash, ConfirmHash: confirmHash, RefuseSuspended: true, DeleteNow: deleteNow}
+	// The store makes it due now and drops the cancel link when the request, or the confirmation it spends, says delete now.
 	revoked, err := s.deps.Store.RequestDeletion(ctx, req)
 	if err != nil {
 		return nil, err
 	}
+	if revoked.DeleteNow {
+		return s.afterDeleteNow(ctx, userID, revoked, now), nil
+	}
 	s.afterRequest(ctx, userID, userID, revoked, req.DueAt)
 	s.deps.Notifier.DeletionRequested(context.WithoutCancel(ctx), revoked.Email, req.DueAt, token)
 	return &Outcome{DueAt: req.DueAt}, nil
+}
+
+// afterDeleteNow does what follows a request with no grace period: the same notices as any request, then every
+// project is deleted at once, and the account goes with the last of them. No cancel link is mailed.
+func (s *Service) afterDeleteNow(ctx context.Context, userID string, revoked *Revoked, now time.Time) *Outcome {
+	s.afterRequest(ctx, userID, userID, revoked, now)
+	s.audit(ctx, AuditDeleteNow, userID, userID, map[string]any{"projects": revoked.Scheduled})
+	return &Outcome{DueAt: now, DeleteNow: true}
 }
 
 // AdminDelete is the platform admin's delete: no grace for the account and no
@@ -180,9 +200,22 @@ func (s *Service) afterRequest(ctx context.Context, actorID, userID string, revo
 		"keysRevoked": len(revoked.Keys), "projectsScheduled": revoked.Scheduled,
 	})
 	s.mailTeams(context.WithoutCancel(ctx), revoked)
-	scheduled := revoked.Scheduled
+	scheduled, deleteNow := revoked.Scheduled, revoked.DeleteNow
 	detached := context.WithoutCancel(ctx)
-	s.background(func() { s.schedule(detached, userID, scheduled) })
+	s.background(func() {
+		s.schedule(detached, userID, scheduled, deleteNow)
+		if deleteNow {
+			s.purgeAfterDeleteNow(detached, userID)
+		}
+	})
+}
+
+// purgeAfterDeleteNow removes the account as soon as its projects are gone; while one is still being deleted the
+// sweep's next pass does it.
+func (s *Service) purgeAfterDeleteNow(ctx context.Context, userID string) {
+	if err := s.purge(ctx, userID); err != nil && !purgeWaits(err) {
+		log.Printf("account deletion: %s: %v", userID, err)
+	}
 }
 
 func (s *Service) mailTeams(ctx context.Context, revoked *Revoked) {
@@ -201,9 +234,9 @@ func (s *Service) mailTeams(ctx context.Context, revoked *Revoked) {
 // going is left as it is, and a failure is retried by the sweep. Each project
 // is scheduled under a lease on the pending deletion, which a cancel waits
 // out: once a cancel is through, nothing more is scheduled.
-func (s *Service) schedule(ctx context.Context, userID string, projects []string) {
+func (s *Service) schedule(ctx context.Context, userID string, projects []string, deleteNow bool) {
 	for _, projectID := range projects {
-		if !s.scheduleOne(ctx, userID, projectID) {
+		if !s.scheduleOne(ctx, userID, projectID, deleteNow) {
 			return
 		}
 	}
@@ -211,7 +244,7 @@ func (s *Service) schedule(ctx context.Context, userID string, projects []string
 
 // scheduleOne reports false when the deletion is no longer pending, is leased by another schedule, or
 // cannot be read, so the rest stop until the sweep's next pass.
-func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) bool {
+func (s *Service) scheduleOne(ctx context.Context, userID, projectID string, deleteNow bool) bool {
 	claim, err := s.deps.Store.ClaimScheduling(ctx, userID)
 	if err != nil {
 		log.Printf("account deletion: lease the deletion of %s: %v", userID, err)
@@ -220,13 +253,34 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) boo
 	if claim == nil {
 		return false
 	}
-	queued := s.queue(ctx, claim, projectID)
+	queued := Queued{}
+	if deleteNow {
+		s.deleteProjectNow(ctx, projectID)
+	} else {
+		queued = s.queue(ctx, claim, projectID)
+	}
 	pending, err := s.release(context.WithoutCancel(ctx), claim, queued)
 	if err != nil {
 		log.Printf("account deletion: end the lease on the deletion of %s: %v", userID, err)
 		return false
 	}
 	return pending
+}
+
+// deleteProjectNow deletes one project of a deletion with no grace period. One that is gone, or whose teardown
+// is already running, is left alone; a failure is logged and the sweep tries again.
+func (s *Service) deleteProjectNow(ctx context.Context, projectID string) {
+	status, err := s.deps.Projects.ProjectStatus(ctx, projectID)
+	if err != nil {
+		log.Printf("account deletion: read project %s: %v", projectID, err)
+		return
+	}
+	if status == "" || domain.IsDeletionStatus(status) {
+		return
+	}
+	if err := s.deps.Projects.DeleteProjectNow(ctx, projectID); err != nil {
+		log.Printf("account deletion: delete project %s now: %v", projectID, err)
+	}
 }
 
 // releaseAttempts bounds the retries of a failed release; the claim's token keeps a late one from ending a
@@ -406,7 +460,7 @@ func (s *Service) RunDue(ctx context.Context) Report {
 	}
 	now := s.now().UTC()
 	for _, due := range pending {
-		s.schedule(ctx, due.UserID, due.Scheduled)
+		s.schedule(ctx, due.UserID, due.Scheduled, due.DeleteNow)
 		if due.DueAt.After(now) {
 			continue
 		}

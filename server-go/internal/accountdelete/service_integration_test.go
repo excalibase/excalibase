@@ -33,6 +33,11 @@ type dbProjects struct {
 	// failRestore, when it answers an error, fails the cancel of the project's deletion.
 	failRestore func(projectID string) error
 	restored    []string
+	// onDeleteNow runs first; an error it returns is the delete's, and nothing is removed.
+	onDeleteNow func(projectID string) error
+	deletedNow  []string
+	// remove deletes the project's rows, its container too, as a finished teardown does.
+	remove func(projectID string) error
 }
 
 func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID string) (*time.Time, error) {
@@ -47,6 +52,19 @@ func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID stri
 		return nil, err
 	}
 	return &due, nil
+}
+
+// DeleteProjectNow is the teardown finished: the project's row is gone, as the sweep leaves it.
+func (p *dbProjects) DeleteProjectNow(ctx context.Context, projectID string) error {
+	if p.onDeleteNow != nil {
+		if err := p.onDeleteNow(projectID); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	p.deletedNow = append(p.deletedNow, projectID)
+	p.mu.Unlock()
+	return p.remove(projectID)
 }
 
 func (p *dbProjects) CancelProjectDeletion(ctx context.Context, projectID string) error {
@@ -99,14 +117,18 @@ func (p *dbProjects) wasRestored(projectID string) bool {
 	return slices.Contains(p.restored, projectID)
 }
 
-type tokenMail struct{ cancelToken string }
+type tokenMail struct{ cancelToken, nowToken string }
 
 func (m *tokenMail) CanMail() bool { return true }
 func (m *tokenMail) DeletionRequested(_ context.Context, _ string, _ time.Time, token string) {
 	m.cancelToken = token
 }
 func (m *tokenMail) DeletionConfirm(context.Context, string, string) error { return nil }
-func (m *tokenMail) AccountDeleted(context.Context, string)                {}
+func (m *tokenMail) DeletionNowConfirm(_ context.Context, _, token string) error {
+	m.nowToken = token
+	return nil
+}
+func (m *tokenMail) AccountDeleted(context.Context, string) {}
 func (m *tokenMail) TeamKeysRevoked(context.Context, []string, string, string, []accountdelete.Key) {
 }
 
@@ -126,7 +148,7 @@ func newServiceWorld(t *testing.T, projectIDs ...string) *serviceWorld {
 	for _, id := range projectIDs {
 		w.project(id, orgSolo)
 	}
-	sw := &serviceWorld{world: w, projects: &dbProjects{db: w.db}, mail: &tokenMail{}}
+	sw := &serviceWorld{world: w, projects: &dbProjects{db: w.db, remove: w.pg.Delete}, mail: &tokenMail{}}
 	sw.svc = accountdelete.NewService(accountdelete.Deps{Store: w.store, Projects: sw.projects, Notifier: sw.mail})
 	sw.svc.SetClock(func() time.Time { return baseTime })
 	sw.svc.SetBackground(func(work func()) { work() })
@@ -155,7 +177,7 @@ func TestService_CancelLeavesAProjectTheUserWasDeletingDeleted(t *testing.T) {
 		return nil
 	}
 	ctx := context.Background()
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	// The user's own stop finishes and marks the project pending deletion itself.
@@ -183,7 +205,7 @@ func TestService_CancelRestoresOnlyWhatTheDeletionQueued(t *testing.T) {
 		return errors.New("an operation is already running on the project")
 	}
 	ctx := context.Background()
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
@@ -202,7 +224,7 @@ func TestService_CancelRestoresOnlyWhatTheDeletionQueued(t *testing.T) {
 func TestService_RequestDuringACancelsRestoreLeavesNoProjectBehind(t *testing.T) {
 	sw := newServiceWorld(t, projOne, projTwo)
 	ctx := context.Background()
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	var duringRestore error
@@ -210,7 +232,7 @@ func TestService_RequestDuringACancelsRestoreLeavesNoProjectBehind(t *testing.T)
 	sw.projects.onRestore = func(string) {
 		if !asked {
 			asked = true
-			_, duringRestore = sw.svc.Request(ctx, alice)
+			_, duringRestore = sw.svc.Request(ctx, alice, false)
 		}
 	}
 	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
@@ -220,7 +242,7 @@ func TestService_RequestDuringACancelsRestoreLeavesNoProjectBehind(t *testing.T)
 	if !errors.Is(duringRestore, accountdelete.ErrRestoring) {
 		t.Fatalf("a request while the cancel was still restoring the projects: %v", duringRestore)
 	}
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatalf("a request once the cancel is done: %v", err)
 	}
 	// The project sweep removes what is pending deletion once its own grace ends.
@@ -255,7 +277,7 @@ func TestService_SchedulingHoldsNoConnectionAcrossThePause(t *testing.T) {
 		_, cancelErr = sw.store.CancelDeletion(ctx, cancelHash, baseTime)
 		return nil
 	}
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	if inUse != 0 {
@@ -277,7 +299,7 @@ func TestService_SchedulingHoldsNoConnectionAcrossThePause(t *testing.T) {
 func TestService_FailedRestoreIsRetriedBySweep(t *testing.T) {
 	sw := newServiceWorld(t, projOne)
 	ctx := context.Background()
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	failures := 1
@@ -328,7 +350,7 @@ func TestService_ProjectStoppedAfterACancelIsRestoredBySweep(t *testing.T) {
 	sw.project(projOne, orgSolo)
 	ctx := context.Background()
 	sw.svc.SetBackground(func(func()) {})
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	cancelMidSchedule(sw, ctx, nil)
@@ -357,11 +379,11 @@ func TestService_RequestRefusedWhileACancelledDeletionsScheduleRuns(t *testing.T
 	sw.project(projOne, orgSolo)
 	ctx := context.Background()
 	sw.svc.SetBackground(func(func()) {})
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	var during error
-	cancelMidSchedule(sw, ctx, func() { _, during = sw.svc.Request(ctx, alice) })
+	cancelMidSchedule(sw, ctx, func() { _, during = sw.svc.Request(ctx, alice, false) })
 	sw.svc.RunDue(ctx)
 	if during == nil {
 		t.Fatal("a new request was taken while the cancelled deletion's schedule still ran")
@@ -374,7 +396,7 @@ func TestService_RequestRefusedWhileACancelledDeletionsScheduleRuns(t *testing.T
 	if sw.status(projOne) != "ACTIVE" || sw.count(`SELECT count(*) FROM account_deletions`) != 0 {
 		t.Fatalf("project %s, deletion rows %d once the schedule ended", sw.status(projOne), sw.count(`SELECT count(*) FROM account_deletions`))
 	}
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatalf("a request once everything settled: %v", err)
 	}
 }
@@ -384,7 +406,7 @@ func TestService_RequestRefusedWhileACancelledDeletionsScheduleRuns(t *testing.T
 func TestService_ProjectInAnOpenRestoreOutlivesItsGrace(t *testing.T) {
 	sw := newServiceWorld(t, projOne)
 	ctx := context.Background()
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	sw.projects.failRestore = func(string) error { return errors.New("the project limit is reached") }
@@ -427,7 +449,7 @@ func TestService_RetryLeavesAProjectTheUserDeletedAgain(t *testing.T) {
 	sw.svc.SetClock(func() time.Time { return baseTime })
 	sw.svc.SetBackground(func(work func()) { work() })
 	ctx := context.Background()
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
@@ -455,7 +477,7 @@ func TestService_RetryLeavesADeletionMadeAfterAStopTheCancelOutran(t *testing.T)
 	sw := newServiceWorld(t, projOne)
 	ctx := context.Background()
 	sw.svc.SetBackground(func(func()) {})
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	sw.projects.onSchedule = func(projectID string) error {
@@ -501,7 +523,7 @@ func TestService_RestoreCancelsTheDeletionOfAScheduleThatNeverReleased(t *testin
 	sw.svc.SetBackground(func(func()) {})
 	sw.svc.SetRetryWait(0)
 	ctx := context.Background()
-	if _, err := sw.svc.Request(ctx, alice); err != nil {
+	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	sw.projects.onSchedule = func(projectID string) error {
