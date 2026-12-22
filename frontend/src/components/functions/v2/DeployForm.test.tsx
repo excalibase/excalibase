@@ -29,6 +29,19 @@ describe('DeployForm', () => {
     expect(onNew).toHaveBeenCalledOnce();
   });
 
+  test('a new function with an empty display name says what is missing and the button stays off', async () => {
+    mount(null);
+    await userEvent.type(screen.getByLabelText('ID (slug)'), 'a');
+    const button = screen.getByRole('button', { name: 'Deploy' });
+    expect(button).toBeDisabled();
+    expect(screen.getByText('Give it a display name.')).toBeInTheDocument();
+    expect(button).toHaveAccessibleDescription('Give it a display name.');
+    await userEvent.type(screen.getByLabelText('Display name'), 'A');
+    expect(button).toBeEnabled();
+    expect(screen.queryByText('Give it a display name.')).toBeNull();
+    expect(button).not.toHaveAttribute('aria-describedby');
+  });
+
   test('a new function cannot be deployed until it has an id and a name', async () => {
     mount(null);
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled();

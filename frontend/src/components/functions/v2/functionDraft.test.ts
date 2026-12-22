@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { addFile, blankDraft, canDeploy, draftOf, removeFile, renameFile, setContent, DEFAULT_INDEX_TS, INDEX } from './functionDraft';
+import { addFile, blankDraft, canDeploy, deployProblem, draftOf, removeFile, renameFile, setContent, DEFAULT_INDEX_TS, INDEX } from './functionDraft';
 
 describe('function draft', () => {
   test('a blank draft has the starter index.ts and cannot be deployed without an id and a name', () => {
@@ -57,5 +57,23 @@ describe('function draft', () => {
     const draft = draftOf(fn);
     expect(draft).toEqual({ id: 'hello', name: 'Hello', files: fn.files });
     expect(draft.files).not.toBe(fn.files);
+  });
+});
+
+describe('deployProblem', () => {
+  const ok = { id: 'a', name: 'A', files: [{ path: INDEX, content: '' }] };
+  test.each([
+    ['no id', { ...ok, id: ' ' }, 'Give the function an ID.'],
+    ['no display name', { ...ok, name: '' }, 'Give it a display name.'],
+    ['no index.ts', { ...ok, files: [{ path: 'main.ts', content: '' }] }, 'A function needs an index.ts file.'],
+    ['an unnamed file', { ...ok, files: [...ok.files, { path: '  ', content: '' }] }, 'Every file needs a name.'],
+    ['two files with one name', { ...ok, files: [...ok.files, { path: 'b.ts', content: '' }, { path: 'b.ts', content: '' }] }, 'Two files have the same name; each file needs its own.'],
+  ])('%s says why', (_label, draft, reason) => {
+    expect(deployProblem(draft)).toBe(reason);
+    expect(canDeploy(draft)).toBe(false);
+  });
+  test('a good draft has no problem', () => {
+    expect(deployProblem(ok)).toBeNull();
+    expect(canDeploy(ok)).toBe(true);
   });
 });

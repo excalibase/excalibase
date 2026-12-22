@@ -18,12 +18,20 @@ export const blankDraft = (): Draft => ({ id: '', name: '', files: [{ path: INDE
 
 export const draftOf = (fn: EdgeFunction): Draft => ({ id: fn.id, name: fn.name, files: fn.files.map((f) => ({ ...f })) });
 
-// The server needs an id, a name and an index.ts; two files with one path would overwrite each other.
-export function canDeploy(draft: Draft): boolean {
+// Why this draft cannot be deployed, in plain words; null when it can. The server needs an id, a name and an
+// index.ts; two files with one path would overwrite each other.
+export function deployProblem(draft: Draft): string | null {
   const paths = draft.files.map((f) => f.path.trim());
-  return draft.id.trim() !== '' && draft.name.trim() !== '' && paths.includes(INDEX)
-    && paths.every((p) => p !== '') && new Set(paths).size === paths.length;
+  if (draft.id.trim() === '') return 'Give the function an ID.';
+  if (draft.name.trim() === '') return 'Give it a display name.';
+  
+  if (!paths.includes(INDEX)) return 'A function needs an index.ts file.';
+  if (paths.some((p) => p === '')) return 'Every file needs a name.';
+  if (new Set(paths).size !== paths.length) return 'Two files have the same name; each file needs its own.';
+  return null;
 }
+
+export const canDeploy = (draft: Draft): boolean => deployProblem(draft) === null;
 
 const replaceAt = (draft: Draft, index: number, change: Partial<EdgeFile>): Draft => ({
   ...draft,
