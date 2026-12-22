@@ -90,9 +90,8 @@ func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
 	pushContainerLines(t, lokiURL, "postgres", at, sampleWarning, sampleManager, sampleError)
 	pushContainerLines(t, lokiURL, "plugin-barman-cloud", at.Add(time.Second), "Executing barman-cloud-wal-archive")
 	pushContainerLines(t, lokiURL, "bootstrap-controller", at.Add(2*time.Second), "init container line")
-	// The gateway's line is newer than the first database line and older than the last.
 	pushContainerLines(t, lokiURL, "documentdb-gateway", at.Add(time.Nanosecond), "gateway line")
-	svc, store, _ := setupOpsTest(t)
+	svc, _, _ := setupOpsTest(t)
 	svc.SetLokiURL(lokiURL)
 
 	want := []string{unwrappedWarning, unwrappedError}
@@ -117,38 +116,18 @@ func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
 	if shown := shownLines(lines); len(lines) != 3 || len(shown) != 2 || shown[0].Line != want[0] || shown[1].Line != want[1] {
 		t.Fatalf("drain read %+v", lines)
 	}
-
-	project, err := store.FindByProjectID(testOpsDB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project.DocumentDB = true
-	if err := store.Update(project); err != nil {
-		t.Fatal(err)
-	}
-	inst.DocumentDB = true
-	got, err = svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 100})
-	if err != nil || got != want[1]+"\ngateway line\n"+want[0]+"\n" {
-		t.Fatalf("DocumentDB Logs page = %q, %v", got, err)
-	}
-	lines, err = NewLokiReader(lokiURL, &http.Client{}).ReadLines(context.Background(), drainLogSelector(inst),
-		at.Add(-time.Second).UnixNano(), time.Now().UnixNano(), 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if shown := shownLines(lines); len(shown) != 3 || shown[1].Line != "gateway line" {
-		t.Fatalf("DocumentDB drain read %+v", lines)
-	}
 }
 
-// Against a real Loki, neither the Logs page, a search nor a drain carries a password, the gateway image's wrapper
-// line or the operator's command.
+// Against a real Loki, neither the Logs page, a search nor a drain carries a password, the operator's command, the
+// platform's records and statements, or the gateway's output.
 func TestRealLokiLinesHidePasswordsAndThePlatform(t *testing.T) {
 	lokiURL := startCustomerLinesLoki(t)
 	at := time.Now().Add(-time.Minute)
 	pushContainerLines(t, lokiURL, "postgres", at, alterRoleRecord, archiveFailed)
-	pushContainerLines(t, lokiURL, "documentdb-gateway", at.Add(time.Second),
-		"gateway guard: role probe failing: psql: error: connection refused", "gateway line")
+	pushContainerLines(t, lokiURL, "postgres", at.Add(time.Second),
+		recordBy("postgres", "client backend", "platform command failed"),
+		recordBy("app", "client backend", "statement: SELECT /* excalibase:platform */ 1"))
+	pushContainerLines(t, lokiURL, "documentdb-gateway", at.Add(2*time.Second), "gateway line")
 	svc, store, _ := setupOpsTest(t)
 	svc.SetLokiURL(lokiURL)
 	inst, err := store.FindByProjectID(testOpsDB)
@@ -160,7 +139,7 @@ func TestRealLokiLinesHidePasswordsAndThePlatform(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "gateway line\n" + archiveShown + "\n" + alterRoleShown + "\n"
+	want := archiveShown + "\n" + alterRoleShown + "\n"
 	var got string
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
 		out, err := svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 100})
@@ -183,7 +162,7 @@ func TestRealLokiLinesHidePasswordsAndThePlatform(t *testing.T) {
 	for _, line := range shownLines(lines) {
 		drained = append(drained, line.Line)
 	}
-	if strings.Join(drained, "\n") != alterRoleShown+"\n"+archiveShown+"\ngateway line" {
+	if strings.Join(drained, "\n") != alterRoleShown+"\n"+archiveShown {
 		t.Fatalf("drain read %q", drained)
 	}
 }

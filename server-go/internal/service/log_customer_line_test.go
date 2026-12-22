@@ -16,7 +16,7 @@ import (
 
 // The shapes CloudNativePG's postgres container prints, as read from a running cluster.
 const (
-	sampleWarning = `{"level":"info","ts":"2026-12-21T05:03:37.817855861Z","logger":"postgres","msg":"record","logging_pod":"proj-a-postgres-1","record":{"log_time":"2026-12-21 05:03:37.817 UTC","user_name":"postgres","database_name":"app","process_id":"196","connection_from":"[local]","command_tag":"REVOKE ROLE","error_severity":"WARNING","sql_state_code":"01000","message":"role \"a\" has not been granted membership in role \"b\"","backend_type":"client backend"}}`
+	sampleWarning = `{"level":"info","ts":"2026-12-21T05:03:37.817855861Z","logger":"postgres","msg":"record","logging_pod":"proj-a-postgres-1","record":{"log_time":"2026-12-21 05:03:37.817 UTC","user_name":"app","database_name":"app","process_id":"196","connection_from":"[local]","command_tag":"REVOKE ROLE","error_severity":"WARNING","sql_state_code":"01000","message":"role \"a\" has not been granted membership in role \"b\"","backend_type":"client backend"}}`
 	sampleError   = `{"level":"info","ts":"2026-12-21T05:04:00Z","logger":"postgres","msg":"record","logging_pod":"proj-a-postgres-1","record":{"log_time":"2026-12-21 05:04:00.100 UTC","process_id":"197","connection_from":"10.42.1.7:51000","error_severity":"ERROR","message":"duplicate key value violates unique constraint \"t_pkey\"","detail":"Key (id)=(1)\nalready exists.","hint":"Use another id.","query":"insert into t values (1)"}}`
 	sampleAudit   = `{"level":"info","ts":"2026-12-21T05:05:00Z","logger":"pgaudit","msg":"record","logging_pod":"proj-a-postgres-1","record":{"log_time":"2026-12-21 05:05:00.200 UTC","process_id":"198","error_severity":"LOG","message":"","audit":{"audit_type":"SESSION","statement_id":"1","substatement_id":"1","class":"READ","command":"SELECT","object_type":"TABLE","object_name":"public.t","statement":"select * from t","parameter":"<none>"}}}`
 	sampleManager = `{"level":"info","ts":"2026-12-21T05:06:00Z","logger":"wal-archive","msg":"Archived WAL file","logging_pod":"proj-a-postgres-1","walName":"000000010000000000000001"}`
@@ -30,7 +30,7 @@ const (
 )
 
 func TestPostgresLogSelectorNamesTheContainer(t *testing.T) {
-	got := postgresLogSelector("org-proj-a", domain.NewInfraNames("proj-a"), false)
+	got := postgresLogSelector("org-proj-a", domain.NewInfraNames("proj-a"))
 	want := `{namespace="org-proj-a",cnpg_io_cluster="proj-a-postgres",container="postgres"}`
 	if got != want {
 		t.Fatalf("selector = %s, want %s", got, want)

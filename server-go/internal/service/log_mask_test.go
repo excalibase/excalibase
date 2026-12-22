@@ -62,24 +62,6 @@ func TestAlterRolePasswordIsMaskedOnEveryPath(t *testing.T) {
 	}
 }
 
-// The wrapper the gateway image adds around the gateway (charts/documentdb-gateway/gateway_guard.sh).
-func TestGatewayGuardLinesAreDropped(t *testing.T) {
-	guard := []string{
-		"gateway guard: armed: this instance is the primary",
-		`gateway guard: role probe failing: psql: error: connection to server at "localhost" (::1), port 5432 failed`,
-		"gateway guard: role probe recovered",
-		"gateway guard: Postgres has not answered for 15s, ending client connections",
-	}
-	raw := strings.Join(append(guard, "gateway listening"), "\n") + "\n"
-	if got := publicLogLines(raw, LogSearch{Lines: 10}, false); got != "gateway listening\n" {
-		t.Errorf("got %q", got)
-	}
-	_, _, batches := drainThrough(t, append(guard, "gateway listening")...)
-	if len(batches) != 1 || len(batches[0].Lines) != 1 || batches[0].Lines[0].Line != "gateway listening" {
-		t.Fatalf("batches = %+v", batches)
-	}
-}
-
 // The DETAIL is PostgreSQL's (src/backend/archive/shell_archive.c, REL_17_STABLE) and the command is
 // CloudNativePG's archive_command (pkg/postgres/configuration.go, v1.31.0).
 const (

@@ -3,8 +3,19 @@ package service
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/platformsql"
 )
+
+// platformLogRoles are the logins only the platform uses: the roles its schemas trust (not those a customer holds
+// the password of) and CloudNativePG's metrics role (warmpool/activity_kube.go:34).
+var platformLogRoles = append(pgroles.PlatformSchemaRoles(), "cnpg_metrics_exporter")
+
+// heldRestoreLogin is the login a held restore makes for itself (held_backup_restore_commands.go:36).
+var heldRestoreLogin = regexp.MustCompile(`^held_restore_[0-9a-f]{16}$`)
 
 // The loggers whose records are the customer's; CloudNativePG names PostgreSQL's as it names its container.
 const (
@@ -34,6 +45,8 @@ type cnpgLine struct {
 // cnpgRecord is the part of a PostgreSQL or pgaudit log record a customer reads.
 type cnpgRecord struct {
 	LogTime   string       `json:"log_time"`
+	UserName  string       `json:"user_name"`
+	Backend   string       `json:"backend_type"`
 	ProcessID string       `json:"process_id"`
 	Severity  string       `json:"error_severity"`
 	Message   string       `json:"message"`
@@ -56,14 +69,19 @@ type pgauditPart struct {
 }
 
 // customerLogLine is what a customer reads of one line of a database's log, and whether they read it at all
-// (EXC-1080). Of CloudNativePG's JSON only PostgreSQL's and pgaudit's records, and what PostgreSQL itself wrote to
-// stderr with a severity, are theirs, as plain text; the operator's own lines are not. A line that is not that
-// JSON is returned unchanged.
+// (EXC-1080). The platform's own records and statements are not theirs.
 func customerLogLine(raw string) (string, bool) {
-	// The DocumentDB gateway image's own wrapper (charts/documentdb-gateway/gateway_guard.sh), not the database.
-	if strings.HasPrefix(raw, "gateway guard: ") {
+	text, keep := databaseLogLine(raw)
+	if !keep || strings.Contains(text, platformsql.Marker) {
 		return "", false
 	}
+	return text, true
+}
+
+// databaseLogLine is the database's part of a line. Of CloudNativePG's JSON only PostgreSQL's and pgaudit's
+// records of the customer's sessions, and what PostgreSQL itself wrote to stderr with a severity, are theirs, as
+// plain text; the operator's own lines are not. A line that is not that JSON is returned unchanged.
+func databaseLogLine(raw string) (string, bool) {
 	if !strings.HasPrefix(raw, "{") {
 		return raw, true
 	}
@@ -77,7 +95,16 @@ func customerLogLine(raw string) (string, bool) {
 	if line.Record == nil || (line.Logger != cnpgPostgresLogger && line.Logger != cnpgAuditLogger) {
 		return "", false
 	}
+	if line.Record.ofThePlatform() {
+		return "", false
+	}
 	return line.Record.text(), true
+}
+
+// ofThePlatform is a record of the platform's own session. Only the platform's logins replicate.
+func (r cnpgRecord) ofThePlatform() bool {
+	return r.Backend == "walsender" || slices.Contains(platformLogRoles, r.UserName) ||
+		heldRestoreLogin.MatchString(r.UserName)
 }
 
 // stderr is a line PostgreSQL wrote before or past its log collector, as when it crashes.

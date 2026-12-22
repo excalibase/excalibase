@@ -28,6 +28,7 @@ var platformPatterns = []struct {
 	{regexp.MustCompile(`\b[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.svc(?:\.cluster\.local)?\b`), "[internal host]"},
 	// The names CloudNativePG gives a cluster's instances, services and replication slots.
 	{regexp.MustCompile(`\b(?:[a-z0-9]+(?:-[a-z0-9]+)*-postgres-(?:rw|ro|r|\d+)|_cnpg_[a-z0-9_]+)\b`), "[database instance]"},
+	{regexp.MustCompile(`\bstreaming_replica\b`), "[platform role]"},
 	// A private address is hidden only where PostgreSQL names a connection's end, not in the customer's data.
 	{regexp.MustCompile(`(\bhost(?:addr)?=|\bclient=|\bhost "|server at ")` + privateAddress), "${1}" + addressMark},
 	{regexp.MustCompile(`\(` + privateAddress + `\)(, port)`), "(" + addressMark + ")${1}"},

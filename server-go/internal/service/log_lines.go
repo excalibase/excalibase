@@ -80,24 +80,3 @@ func newestFirstText(values [][]string) string {
 	}
 	return sb.String()
 }
-
-// shareLogLines is at most n lines of two sources, oldest first in each: the newest of both, half each, and what
-// one leaves unused goes to the other. The pod log carries no times to merge them by.
-func shareLogLines(first, second string, n int) string {
-	a, b := logLineList(first), logLineList(second)
-	fromSecond := min(len(b), max(n-len(a), n/2))
-	fromFirst := min(len(a), n-fromSecond)
-	var sb strings.Builder
-	for _, line := range append(a[len(a)-fromFirst:], b[len(b)-fromSecond:]...) {
-		sb.WriteString(line)
-		sb.WriteByte('\n')
-	}
-	return sb.String()
-}
-
-func logLineList(logs string) []string {
-	if logs == "" {
-		return nil
-	}
-	return strings.Split(strings.TrimSuffix(logs, "\n"), "\n")
-}
