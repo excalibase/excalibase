@@ -39,6 +39,10 @@ var publicSentinels = []error{
 	errRotationIncomplete,
 	errMFAKeyWrite,
 	imagedigest.ErrUnavailable,
+	// A backup, restore or copy refused for want of disk room (EXC-1108): the sentences are written for customers.
+	service.ErrNoRoomForBackup,
+	service.ErrNoRoomForRestoreBackup,
+	service.ErrBackupRoomUnknown,
 }
 
 // publicText is the sentence an error may be answered with, and whether it has one.

@@ -17,7 +17,7 @@ func writeIfNoBackupRoom(w http.ResponseWriter, err error) bool {
 		service.ErrBackupRoomUnknown:      http.StatusServiceUnavailable,
 	} {
 		if errors.Is(err, refusal) {
-			httpError(w, refusal.Error(), status)
+			writePublicError(w, err, status)
 			return true
 		}
 	}
