@@ -11,7 +11,7 @@ export const TUS_CHUNK_BYTES = 8 * 1024 * 1024;
 const TUS_VERSION = '1.0.0';
 const MAX_ATTEMPTS = 3;
 
-const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+const b64 = (text: string) => btoa(String.fromCodePoint(...new TextEncoder().encode(text)));
 
 export interface TusUploadArgs {
   projectId: string;

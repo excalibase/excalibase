@@ -92,19 +92,7 @@ func (h *EndUserStorageHandler) corsMiddleware(next http.Handler) http.Handler {
 		}
 		allowed := projectCorsGrant(r, chi.URLParam(r, "projectId"), h.cors)
 		if allowed != "" {
-			w.Header().Set("Access-Control-Allow-Origin", allowed)
-			if resumable {
-				w.Header().Set("Access-Control-Expose-Headers", tusExposeHeaders)
-			}
-			if r.Method == http.MethodOptions {
-				w.Header().Set("Access-Control-Allow-Methods", endUserCORSMethods)
-				w.Header().Set("Access-Control-Allow-Headers", functionCORSHeaders)
-				if resumable {
-					w.Header().Set("Access-Control-Allow-Methods", endUserCORSMethods+", PATCH, HEAD")
-					w.Header().Set("Access-Control-Allow-Headers", functionCORSHeaders+", "+tusRequestHeaders)
-				}
-				w.Header().Set("Access-Control-Max-Age", "3600")
-			}
+			setEndUserCORSHeaders(w.Header(), allowed, resumable, r.Method == http.MethodOptions)
 		}
 		if r.Method != http.MethodOptions {
 			next.ServeHTTP(w, r)
@@ -116,6 +104,26 @@ func (h *EndUserStorageHandler) corsMiddleware(next http.Handler) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+// setEndUserCORSHeaders writes the grant for an allowed origin. A preflight
+// also learns the methods and headers; the resumable route names tus's own.
+func setEndUserCORSHeaders(h http.Header, origin string, resumable, preflight bool) {
+	h.Set("Access-Control-Allow-Origin", origin)
+	if resumable {
+		h.Set("Access-Control-Expose-Headers", tusExposeHeaders)
+	}
+	if !preflight {
+		return
+	}
+	methods, headers := endUserCORSMethods, functionCORSHeaders
+	if resumable {
+		methods += ", PATCH, HEAD"
+		headers += ", " + tusRequestHeaders
+	}
+	h.Set("Access-Control-Allow-Methods", methods)
+	h.Set("Access-Control-Allow-Headers", headers)
+	h.Set("Access-Control-Max-Age", "3600")
 }
 
 // endUserObject is an object as an app user sees it: no uploader identity.
