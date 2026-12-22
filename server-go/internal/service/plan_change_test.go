@@ -3,9 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -273,4 +278,81 @@ func TestRoleReconcileShortensSmartShutdown(t *testing.T) {
 	if got := opsCluster(t, mock).Object["spec"].(map[string]interface{})["smartShutdownTimeout"]; got != int64(15) {
 		t.Errorf("smartShutdownTimeout = %v", got)
 	}
+}
+
+// namespacedKube answers as the cluster does for provisioning: it may list
+// database clusters inside a project's namespace and nowhere else (EXC-910,
+// EXC-1148). A list across all namespaces is refused.
+type namespacedKube struct {
+	*k8s.MockClient
+	asked []string
+}
+
+func (n *namespacedKube) ListCRDs(ctx context.Context, gvr schema.GroupVersionResource, namespace string) ([]*unstructured.Unstructured, error) {
+	n.asked = append(n.asked, namespace)
+	if namespace == "" {
+		return nil, apierrors.NewForbidden(schema.GroupResource{Group: gvr.Group, Resource: gvr.Resource}, "", errors.New("cannot list at the cluster scope"))
+	}
+	return n.MockClient.ListCRDs(ctx, gvr, namespace)
+}
+
+// EXC-1148: the pass lists clusters one project namespace at a time. With the
+// cluster-wide list it used, every pass was refused and no planned change ran.
+func TestPlannedChangesRunWhereOnlyNamespacedListsAreAllowed(t *testing.T) {
+	svc, mock := setupPlanChangeTest(t)
+	kube := &namespacedKube{MockClient: mock}
+	svc.k8sClient = kube
+	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
+	if err := svc.ScheduleTierChange(context.Background(), testOpsDB, domain.Standard, at); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
+	svc.RunDuePlanChanges(context.Background(), at.Add(time.Second))
+	assertMoved(t, svc, mock)
+	for _, namespace := range kube.asked {
+		if namespace == "" {
+			t.Fatalf("listed clusters across all namespaces: %v", kube.asked)
+		}
+	}
+	if len(kube.asked) == 0 {
+		t.Fatal("never listed clusters")
+	}
+}
+
+// unreadableKube refuses the list of the namespaces it names.
+type unreadableKube struct {
+	*k8s.MockClient
+	refused map[string]bool
+}
+
+func (u *unreadableKube) ListCRDs(ctx context.Context, gvr schema.GroupVersionResource, namespace string) ([]*unstructured.Unstructured, error) {
+	if u.refused[namespace] {
+		return nil, errors.New("namespace not readable")
+	}
+	return u.MockClient.ListCRDs(ctx, gvr, namespace)
+}
+
+// A namespace that cannot be read does not stop the planned changes in the others.
+func TestPlannedChangesRunPastAnUnreadableNamespace(t *testing.T) {
+	svc, store, mock := func() (*ProvisioningService, *storage.FileSystemStore, *k8s.MockClient) {
+		s, m := setupPlanChangeTest(t)
+		return s, s.store.(*storage.FileSystemStore), m
+	}()
+	refused := map[string]bool{}
+	for i := 0; i < 20; i++ {
+		namespace := fmt.Sprintf("org1-broken-%d", i)
+		refused[namespace] = true
+		if err := store.Create(&domain.DatabaseInstance{
+			ProjectID: fmt.Sprintf("broken-%d", i), OrgID: "org1", Namespace: namespace,
+			DBType: domain.PostgreSQL, Tier: domain.Free, Status: "ACTIVE",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.k8sClient = &unreadableKube{MockClient: mock, refused: refused}
+	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
+	if err := svc.ScheduleTierChange(context.Background(), testOpsDB, domain.Standard, at); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
+	svc.RunDuePlanChanges(context.Background(), at.Add(time.Second))
+	assertMoved(t, svc, mock)
 }
