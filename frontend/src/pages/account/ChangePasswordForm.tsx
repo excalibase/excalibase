@@ -4,6 +4,7 @@ import { changePassword } from '../../api/account';
 import { Button } from '../../components/Button';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
 import { CodeField, Field } from './fields';
+import { countOf } from '../../utils/plural';
 
 const NO_PASSWORD = 'This account has no password yet (you sign in with Google or GitHub). Set one with the emailed reset link below.';
 
@@ -32,7 +33,7 @@ export function ChangePasswordForm({ twoStepOn }: { readonly twoStepOn: boolean 
     setBusy(true);
     try {
       const { accessTokensRevoked } = await changePassword({ currentPassword: current, newPassword: next, revokeAccessKeys: revokeKeys, ...(twoStepOn ? { code } : {}) });
-      const keys = accessTokensRevoked > 0 ? ` ${accessTokensRevoked} access key(s) were revoked.` : '';
+      const keys = accessTokensRevoked > 0 ? ` ${countOf(accessTokensRevoked, 'access key was', 'access keys were')} revoked.` : '';
       setDone(`Password changed. Every other session was signed out.${keys}`);
       setCurrent('');
       setNext('');

@@ -1,6 +1,7 @@
 import type { Deploy, PreDeployRun, RollbackOutcome, StrategyReport } from '../../api/apps';
 import { restartableDeployId, SwitchBackButton, warmDeployId } from './SwitchBackButton';
 import { CanaryBanner } from './CanaryBanner';
+import { countOf } from '../../utils/plural';
 
 const ROLLBACK_HEADLINE: Record<RollbackOutcome, string> = {
   'previous-kept': 'Your previous deploy is still serving. The new copies were removed.',
@@ -89,7 +90,7 @@ function minutesOrSeconds(seconds: number): string {
     const minutes = seconds / 60;
     return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
   }
-  return `${seconds} seconds`;
+  return countOf(seconds, 'second');
 }
 
 function preDeployLine(run: PreDeployRun): string {
@@ -97,7 +98,7 @@ function preDeployLine(run: PreDeployRun): string {
     case 'succeeded':
       return 'The pre-deploy command passed.';
     case 'timed-out':
-      return `The pre-deploy command did not finish within ${run.timeoutSeconds} seconds.`;
+      return `The pre-deploy command did not finish within ${countOf(run.timeoutSeconds, 'second')}.`;
     case 'running':
       return 'The pre-deploy command is running.';
     default:

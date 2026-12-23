@@ -9,6 +9,7 @@ import {
   formatSize,
   networkLabel,
 } from '../../utils/hostMetrics';
+import { countOf } from '../../utils/plural';
 
 const CONTAINERS_NOTE = "host interfaces not readable; showing the containers' sum";
 
@@ -30,7 +31,7 @@ export function HostCards({ sample }: { readonly sample: HostSample }) {
       icon: <Cpu className="w-4 h-4" />,
       label: 'CPU',
       value: formatPercent(sample.cpuPercent),
-      subtitle: sample.cpuCount == null ? undefined : `${sample.cpuCount} cores`,
+      subtitle: sample.cpuCount == null ? undefined : countOf(sample.cpuCount, 'core'),
       color: 'text-blue-400',
     },
     {

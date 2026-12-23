@@ -21,6 +21,7 @@ import {
   type ReadSettings,
   type TargetChoice,
 } from '../../api/tableImport';
+import { countOf } from '../../utils/plural';
 
 interface ImportTablePanelProps {
   readonly open: boolean;
@@ -397,7 +398,7 @@ function ResultStep({
   return (
     <div className="space-y-2 text-sm text-text-primary" data-testid="import-result">
       <p>
-        Imported {result.rows} rows into {result.schema}.{result.table}. 0 rows failed.
+        Imported {countOf(result.rows, 'row')} into {result.schema}.{result.table}. 0 rows failed.
       </p>
       <p className="text-xs text-text-tertiary">
         {granted.length === 0

@@ -7,6 +7,7 @@ import { relativeTime } from '../../../utils/relativeTime';
 import { Button } from '../../Button';
 import { ReasonDialog } from '../ReasonDialog';
 import { InfiniteColumn } from './InfiniteColumn';
+import { countOf } from '../../../utils/plural';
 
 // One app (or one owner as a whole) with every signal raised on it.
 interface Group {
@@ -63,7 +64,7 @@ function DetectionNotice({ detection }: { readonly detection: BehaviourDetection
     case 'off':
       return <li className="text-xs text-text-tertiary">Behaviour detection is off on this install.</li>;
     case 'partial':
-      return <li className="text-xs text-warn-text">{detection.unmeasured} running apps are not measured{names ? `: ${names}` : ''}. They are not counted as clean.</li>;
+      return <li className="text-xs text-warn-text">{countOf(detection.unmeasured, 'running app')} {detection.unmeasured === 1 ? 'is' : 'are'} not measured{names ? `: ${names}` : ''}. {detection.unmeasured === 1 ? 'It is' : 'They are'} not counted as clean.</li>;
     default:
       return null;
   }

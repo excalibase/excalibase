@@ -3,6 +3,7 @@ import { Button } from '../Button';
 import { TypedConfirmDialog } from './v2/TypedConfirmDialog';
 import { adminDeleteUser, refusedOrgs, type DeletionOrg, type DeletionProject } from '../../api/accountDelete';
 import { serverErrorMessage } from '../../utils/serverError';
+import { countOf } from '../../utils/plural';
 
 export type AdminDeleteOutcome =
   | { readonly kind: 'deleted'; readonly email: string }
@@ -59,7 +60,7 @@ export function AdminDeleteAccount({ target, onFinished, onCancel }: {
   );
 }
 
-const orgLabel = (org: DeletionOrg) => `${org.name} (${org.otherMembers} other ${org.otherMembers === 1 ? 'member' : 'members'})`;
+const orgLabel = (org: DeletionOrg) => `${org.name} (${countOf(org.otherMembers, 'other member')})`;
 const projectsNote = (projects: readonly string[]) => (projects.length > 0 ? ' (' + projects.join(', ') + ')' : '');
 
 function outcomeText(outcome: AdminDeleteOutcome): string {

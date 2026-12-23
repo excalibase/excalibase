@@ -3,6 +3,7 @@ import { useSitesEnabled } from '../../hooks/useDeploymentMode';
 import type { SiteDeploy, SiteLimits } from '../../api/sites';
 import type { Tone } from '../containers/appCopy';
 import { ContainersHeader, Spinner } from '../containers/ContainerBits';
+import { countOf } from '../../utils/plural';
 
 interface PageHeaderProps {
   readonly title: string;
@@ -61,7 +62,7 @@ export function SiteLimitsNote({
 }) {
   return (
     <p className="mt-4 text-xs text-text-tertiary" data-testid="sites-limits">
-      {held} of {limits.maxSites} sites on your plan. Each deploy up to{' '}
+      {held} of {countOf(limits.maxSites, 'site')} on your plan. Each deploy up to{' '}
       {mebibytes(limits.maxDeployBytes)}, {limits.maxFiles.toLocaleString('en-US')} files,{' '}
       {mebibytes(limits.maxFileBytes)} per file; {limits.maxDeploysPerHour} deploys an hour per
       project.

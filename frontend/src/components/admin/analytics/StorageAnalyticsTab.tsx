@@ -3,6 +3,7 @@ import { useStorageAnalytics } from '../../../hooks/useAdminAnalytics';
 import { formatBytes } from '../../../utils/formatBytes';
 import { BarChart } from './BarChart';
 import { KpiRow, Lede, Loaded, Notice, Panel, shortDay } from './AnalyticsKit';
+import { countOf } from '../../../utils/plural';
 
 const ACCENT = 'fill-accent-primary';
 const ERROR = 'fill-color-error';
@@ -40,7 +41,7 @@ function Body({ data }: { readonly data: StorageAnalytics }) {
         </Notice>
       )}
       <KpiRow items={[
-        { label: 'Database size', value: measured ? data.databaseBytes : null, display: formatBytes(data.databaseBytes), note: measured ? `${data.projectsMeasured} projects, latest sample` : 'not sampled' },
+        { label: 'Database size', value: measured ? data.databaseBytes : null, display: formatBytes(data.databaseBytes), note: measured ? `${countOf(data.projectsMeasured, 'project')}, latest sample` : 'not sampled' },
         { label: 'Backups', value: backups.total === 0 ? null : backups.completed, note: backups.total === 0 ? `none recorded in ${data.windowDays} days` : `completed of ${backups.total}, last ${data.windowDays} days`, tone: backups.failed > 0 ? 'bad' : 'neutral' },
         { label: 'File storage', value: data.objectBytes, display: data.objectBytes === 0 ? '0 B' : formatBytes(data.objectBytes), note: 'app buckets' },
         { label: 'Volume pool', value: null, note: 'see the Capacity tab' },
@@ -57,7 +58,7 @@ function Body({ data }: { readonly data: StorageAnalytics }) {
             label="Backups" labels={backups.perDay.map((day) => shortDay(day.day))} every={5}
             series={[backups.perDay.map((day) => day.total - (day.flagged ?? 0)), backups.perDay.map((day) => day.flagged ?? 0)]}
             seriesClasses={[ACCENT, ERROR]}
-            tip={(i) => `${backups.perDay[i].total} backups, ${backups.perDay[i].flagged ?? 0} failed`}
+            tip={(i) => `${countOf(backups.perDay[i].total, 'backup')}, ${backups.perDay[i].flagged ?? 0} failed`}
           />
         </Panel>
       )}
