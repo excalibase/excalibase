@@ -43,8 +43,8 @@ type Client struct {
 	storage      StorageReserver
 	canaryStatus CanaryStatus
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
-	mysql               bool
-	sshBastion          bool
+	mysql      bool
+	sshBastion bool
 	volumeRoomSettings
 	// nodeFailureSeconds is how long tenant pods tolerate a node that is not ready or unreachable; 0 is the cluster default.
 	nodeFailureSeconds int
