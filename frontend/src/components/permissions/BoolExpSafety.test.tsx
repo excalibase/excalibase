@@ -68,10 +68,30 @@ describe('typed text that is not a value yet', () => {
 });
 
 describe('an empty exclusion list', () => {
-  test('says that it matches every row', async () => {
+  test('is an unfinished value: it is said, and the JSON tab is held', async () => {
     const u = userEvent.setup();
-    render(<Harness start='{"id":{"_eq":""}}' />);
+    const onPending = vi.fn();
+    render(<Harness start='{"id":{"_eq":""}}' onPending={onPending} />);
     await u.selectOptions(screen.getByLabelText('Operator'), '_nin');
-    expect(screen.getByText(/empty list matches every row/i)).toBeInTheDocument();
+    expect(screen.getByText('Type at least one value')).toBeInTheDocument();
+    expect(onPending).toHaveBeenLastCalledWith(true);
+    expect(validateBoolExpText(screen.getByTestId('stored').textContent ?? '').error).toContain('every row');
   });
+
+  test.each(['number', 'boolean'])('a %s list can be built', async (type) => {
+    const u = userEvent.setup();
+    render(<Harness start='{"id":{"_in":["a"]}}' />);
+    await u.selectOptions(screen.getByLabelText('Value type'), type);
+    expect(screen.getByLabelText('Value type')).toHaveValue(type);
+    expect(stored()).toEqual({ id: { _in: [type === 'number' ? 0 : true] } });
+  });
+});
+
+test('the second-step preset leaves a number it would round alone', () => {
+  const text = '{"id":{"_eq":12345678901234567}}';
+  expect(requireSecondStep(text)).toBe(text);
+});
+
+test('an empty comparison object stays on the JSON tab', () => {
+  expect(parseTree('{"id":{}}')).toMatchObject({ ok: false });
 });

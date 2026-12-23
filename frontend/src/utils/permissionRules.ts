@@ -2,6 +2,7 @@
 // (server-go/internal/permissions, docs/features/permissions.md §1, §4). The
 // server stays the judge; this only catches a mistake before it is sent.
 
+import { everyRowProblem, roundedNumber } from './matchesEveryRow';
 import { duplicateKey, duplicateKeyProblem } from '../components/policyEditor/duplicateKey';
 
 export const MAX_EXPRESSION_DEPTH = 16;
@@ -190,7 +191,9 @@ export function validateBoolExpText(text: string): { value: BoolExp | null; erro
   }
   const twice = duplicateKey(text);
   if (twice !== null) return { value: null, error: duplicateKeyProblem(twice) };
-  const error = validateBoolExp(parsed);
+  const rounded = roundedNumber(text);
+  if (rounded !== null) return { value: null, error: `${rounded} is too large to keep exactly; compare it as text` };
+  const error = validateBoolExp(parsed) ?? everyRowProblem(parsed as Record<string, unknown>);
   return error ? { value: null, error } : { value: parsed as BoolExp, error: null };
 }
 
@@ -218,7 +221,7 @@ export function requireSecondStep(text: string): string {
       return text;
     }
     // Rewriting it would drop one of the two keys.
-    if (duplicateKey(text) !== null) return text;
+    if (duplicateKey(text) !== null || roundedNumber(text) !== null) return text;
   }
   if (!isPlainObject(current) || Object.keys(current).length === 0) {
     return JSON.stringify(SECOND_STEP_CHECK, null, 2);

@@ -33,6 +33,8 @@ function scalarOf(type: ValueType, text: string): Parsed<Scalar> {
 
 function listOf(type: ValueType, text: string): Parsed<Operand> {
   const items = text.split(',').map((item) => item.trim()).filter(Boolean).map((item) => scalarOf(type, item));
+  // An empty list under _nin matches every row, so a list is written only once it holds a value.
+  if (items.length === 0) return { ok: false, error: 'Type at least one value' };
   const bad = items.find((item) => !item.ok);
   return bad && !bad.ok ? bad : { ok: true, value: items.flatMap((item) => (item.ok ? [item.value] : [])) };
 }
@@ -77,7 +79,11 @@ export function RuleValue({ rule, onChange }: Readonly<{ rule: Rule; onChange: (
   const type = valueType(rule.value);
   const textOnly = rule.op === '_like' || rule.op === '_nlike' || isSessionVariable(rule.field);
   const types: ValueType[] = textOnly ? ['text', 'session'] : ['text', 'number', 'boolean', 'session'];
-  const retype = (next: ValueType) => onChange(list && next !== 'session' ? [] : STARTS[next]);
+  // A number or true/false list starts with one value on screen: an empty list has no type to keep.
+  const retype = (next: ValueType) => {
+    if (!list || next === 'session') onChange(STARTS[next]);
+    else onChange(next === 'text' ? [] : [STARTS[next]]);
+  };
   // A session variable holds a list as one name; anything else under _in is typed with commas.
   const asList = list && type !== 'session';
   return (
@@ -94,7 +100,6 @@ export function RuleValue({ rule, onChange }: Readonly<{ rule: Rule; onChange: (
         )
         : <DraftInput key={`${rule.field} ${rule.op} ${type}`} value={rule.value} onCommit={onChange}
           read={(text) => (asList ? listOf(type, text) : scalarOf(type, text))} />}
-      {rule.op === '_nin' && Array.isArray(rule.value) && rule.value.length === 0 && <span className="text-xs text-bad-text">An empty list matches every row.</span>}
     </>
   );
 }
