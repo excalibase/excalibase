@@ -80,7 +80,9 @@ type PauseService struct {
 	podSlots PodSlotReader
 	// orgGuard refuses to start a project of an organisation whose owner is abuse-suspended (EXC-843); nil allows all.
 	orgGuard *orgguard.Guard
-	standing StandingAnnouncer // closes the realtime sockets of a paused project (EXC-293)
+	// deletionDropped brings back what a deletion that is given up had taken offline.
+	deletionDropped func(context.Context, string)
+	standing        StandingAnnouncer // closes the realtime sockets of a paused project (EXC-293)
 
 	mu sync.Mutex
 }
@@ -234,28 +236,6 @@ func (s *PauseService) hold(ctx context.Context, projectID string, op ProjectOpe
 // either already there or not a pause's to touch.
 func pausable(status string) bool {
 	return status == "ACTIVE" || status == string(domain.StatusPausing)
-}
-
-// resumable decides whether a resume has work to do, from observation rather
-// than from the label. PAUSED and RESUMING are plainly resumable. PAUSING is
-// the interesting one: a pause that failed after the database was already
-// down leaves that label on a project whose workload is stopped, and without
-// asking the provisioner there is no way to tell it from a pause that failed
-// before anything was stopped — which must not be "resumed" into starting a
-// database that never went away.
-func (s *PauseService) resumable(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (bool, error) {
-	switch inst.Status {
-	case string(domain.StatusPaused), string(domain.StatusResuming):
-		return true, nil
-	case string(domain.StatusPausing):
-		stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
-		if err != nil {
-			return false, fmt.Errorf("read workload state for %s: %w", inst.ProjectID, err)
-		}
-		return stopped, nil
-	default:
-		return false, nil
-	}
 }
 
 // Pause takes the project to PAUSED through observed stages: replication
@@ -585,17 +565,18 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 	if errors.Is(cause, storage.ErrProjectDeleting) {
 		return cause
 	}
-	clientErr := ErrPauseRetrying
+	clientErr, dropped := pauseRetryingError(inst.PauseReason), false
 	if step == pauseStepBackup {
-		clientErr = ErrPauseBackupNotCompleted
-		inst.Status = "ACTIVE"
-		inst.PauseReason = ""
+		clientErr, dropped = backToRunning(inst)
 	}
 	log.Printf("pause %s stopped at %s: %v", inst.ProjectID, step, cause)
 	inst.CurrentStep = step
 	inst.FailureReason = clientErr.Error()
 	if err := s.persistFrom(inst, string(domain.StatusPausing)); err != nil {
 		return err
+	}
+	if dropped {
+		s.tellDeletionDropped(context.Background(), inst.ProjectID)
 	}
 	return clientErr
 }
@@ -704,11 +685,15 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		return nil, err
 	}
 
+	kept := takeDeletionBack(inst)
 	inst.Status = string(domain.StatusResuming)
 	inst.CurrentStep = resumeStepStartWorkload
 	inst.FailureReason = ""
 	if err := s.persist(inst); err != nil {
 		return nil, err
+	}
+	if kept {
+		s.tellDeletionDropped(ctx, projectID)
 	}
 	return func() error {
 		step, err := s.runResume(ctx, pauser, inst)

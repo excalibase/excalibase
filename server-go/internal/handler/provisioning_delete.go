@@ -40,16 +40,16 @@ func (h *ProvisioningHandler) delete(w http.ResponseWriter, r *http.Request, pro
 	scheduled, err := schedule(r.Context(), projectID, opts)
 	if err != nil {
 		log.Printf("tenant=%s action=deprovision status=failed err=%v", tenant, err)
-		writeDeprovisionError(w, err)
+		h.writeDeletionFailure(w, projectID, shownID, err)
 		return
 	}
 	if scheduled != nil {
 		log.Printf("tenant=%s action=deprovision status=scheduled", tenant)
 		writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{
-			projectParam:    projectID,
-			statusKey:       scheduled.Status,
-			"deletionDueAt": scheduled.DeletionDueAt,
-			"deleteBackups": scheduled.DeletionDeleteBackups || (opts.DeleteBackups != nil && *opts.DeleteBackups),
+			projectParam:     projectID,
+			statusKey:        scheduled.Status,
+			"deletionDueAt":  scheduled.DeletionDueAt,
+			deleteBackupsKey: scheduled.DeletionDeleteBackups || (opts.DeleteBackups != nil && *opts.DeleteBackups),
 		})
 		return
 	}

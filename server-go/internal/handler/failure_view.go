@@ -26,6 +26,8 @@ var customerSafeFailures = []string{
 	service.RestoreInterruptedReason,
 	service.HeldRestoreInterruptedReason,
 	service.ReplicaInterruptedReason,
+	service.DeletionContinuesNotice,
+	service.DeletionDroppedReason,
 }
 
 // backupIDPattern is what a backup id looks like inside an in-place restore

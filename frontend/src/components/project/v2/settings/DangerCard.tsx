@@ -1,3 +1,4 @@
+import { DELETION_CONTINUES, deletionUnfinished } from '../../../../utils/pausedSentence';
 import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { useCancelDeletion, useDeprovisionDatabase, useSetDeletionProtection } from '../../../../hooks/useProvisioning';
@@ -48,12 +49,13 @@ export function DangerCard({ project, protectedFromDeletion, onDelete, deleting,
   return (
     <PageSection id="settings-danger" title="Danger zone" tone="danger">
       {deleting && <p role="status" data-testid="delete-pending" className={NOTE}>Stopping the project for deletion: taking a backup, then stopping the database. This can take a few minutes.</p>}
-      {deleteError != null && !deleting && (
+      {deletionUnfinished(project) && !deleting && <p role="status" data-testid="deletion-continues" className={NOTE}>{DELETION_CONTINUES}</p>}
+      {deleteError != null && !deleting && !deletionUnfinished(project) && (
         <p role="alert" data-testid="delete-error" className="break-words text-xs text-bad-text">
           The project was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
         </p>
       )}
-      {project.status === 'PENDING_DELETION' ? <DeletionScheduled project={project} mayDelete={mayDelete} /> : (
+      {project.status === 'PENDING_DELETION' ? <DeletionScheduled project={project} mayDelete={mayDelete} /> : deletionUnfinished(project) ? null : (
         <>
           <p className={NOTE} data-testid="deletion-grace-note">{graceNote(several, project)}</p>
           <p className={NOTE} data-testid="deletion-protection-state">

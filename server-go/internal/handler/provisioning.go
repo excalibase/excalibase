@@ -377,7 +377,7 @@ func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) 
 
 // errDeletionStopFailed is the fixed answer when the pause a scheduled
 // deletion starts with does not complete; the cause stays in the server log.
-const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; retry the request"
+const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; apps may be paused and can be resumed; retry the request"
 
 // writeDeprovisionError separates a refused request — the caller asked for
 // something the platform will not do — from a teardown that started and did
