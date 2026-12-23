@@ -61,10 +61,10 @@ describe('a row-level security policy on the Visual and JSON tabs', () => {
     await u.clear(builder().getByLabelText('Value'));
     await u.type(builder().getByLabelText('Value'), '-7');
     expect(sql()).toHaveValue('"id" = -7');
-    await u.selectOptions(builder().getByLabelText('Operator'), 'IN');
+    await u.selectOptions(builder().getByLabelText('Comparison'), 'IN');
     await u.click(builder().getByRole('button', { name: 'Add value' }));
     expect(sql()).toHaveValue('"id" IN (-7, 0)');
-    await u.selectOptions(builder().getByLabelText('Operator'), 'IS NULL');
+    await u.selectOptions(builder().getByLabelText('Comparison'), 'IS NULL');
     expect(sql()).toHaveValue('"id" IS NULL');
     await u.click(builder().getByRole('button', { name: 'Add group' }));
     await u.selectOptions(builder().getByLabelText('Match'), 'OR');

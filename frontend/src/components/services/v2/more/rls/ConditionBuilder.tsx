@@ -61,7 +61,7 @@ function ConditionFields({ number, condition, columns, onChange, onRemove }: Rea
       <select aria-label="Column" className="inp" value={condition.column} onChange={(e) => onChange({ ...condition, column: e.target.value })}>
         {names.map((name) => <option key={name} value={name}>{name}</option>)}
       </select>
-      <select aria-label="Operator" className="inp" value={condition.op}
+      <select aria-label="Comparison" className="inp" value={condition.op}
         onChange={(e) => onChange({ ...condition, op: e.target.value as Operator, values: valuesFor(e.target.value as Operator, condition.values) })}>
         {OPERATORS.map((op) => <option key={op} value={op}>{op}</option>)}
       </select>
