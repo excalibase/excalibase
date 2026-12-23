@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { shouldRetryStatus, statusRetryDelay } from '../api/statusRetry';
+import { useUnsavedVaultKeys } from '../stores/unsaved-vault-keys';
 
 interface VaultStatus {
   initialized: boolean;
@@ -49,7 +50,9 @@ export function useInitVault() {
       const { data } = await api.post<VaultInitResult>('/vault/init', { shares, threshold });
       return data;
     },
-    onSuccess: () => {
+    onSuccess: ({ shares, threshold }) => {
+      // Kept before the status is asked again: the new status may say that set-up is complete.
+      useUnsavedVaultKeys.getState().keep({ shares, threshold });
       queryClient.invalidateQueries({ queryKey: ['vault', 'status'] });
     },
   });

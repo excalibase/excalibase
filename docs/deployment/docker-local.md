@@ -236,6 +236,19 @@ sign-in gives 10, each works once, and every unseal after a restart that needs a
 new sign-in uses one. Keep them at hand, and make new ones on your account's security page
 (**Regenerate recovery codes**) before they run out.
 
+**Lost the key before you saved it** (the page was closed or reloaded)? While
+the vault is still open, that is before provisioning restarts, an admin can make
+a new one; the old one stops working. Create an access token in Studio (your
+account's access tokens), then:
+
+```bash
+curl -s -X POST https://studio.<domain>/api/vault/rekey -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"shares":1,"threshold":1}'
+```
+
+Do not restart anything before you hold the new key. Once the vault is sealed
+there is no way to get one.
+
 Lose every copy of the key and the vault, with the projects' credentials in
 it, cannot be recovered. Unseal attempts are limited to 10 a minute per address
 and recorded in the audit log, without the key.

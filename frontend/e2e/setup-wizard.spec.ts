@@ -147,6 +147,46 @@ test.describe('Setup wizard', () => {
     await expect(continueBtn).toBeEnabled();
   });
 
+  // EXC-1222: the server's vault is open straight after its initialization, and the keys are shown once.
+  test('the unseal keys stay until they are confirmed saved, though the vault is open', async ({ page }) => {
+    const state = await mockSetupAPIs(page, {
+      initialized: false,
+      sealed: true,
+      threshold: 0,
+      shares: 0,
+      progress: 0,
+      hasAdmin: true,
+    });
+    await page.route('**/api/vault/init', (route) => {
+      state.initialized = true;
+      state.sealed = false;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ shares: ['the-only-key'], threshold: 1 }),
+      });
+    });
+
+    await page.goto('/setup');
+    await page.getByTestId('vault-init-submit').click();
+    await expect(page.getByText('the-only-key')).toBeVisible();
+
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(10_000);
+    await expect(page.getByText('the-only-key')).toBeVisible();
+    await expect(page).toHaveURL(/\/setup$/);
+    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+    expect(stored).not.toContain('the-only-key');
+
+    const download = page.waitForEvent('download');
+    await page.getByTestId('vault-shares-download').click();
+    expect((await download).suggestedFilename()).toBe('excalibase-unseal-keys.txt');
+
+    await page.getByTestId('vault-shares-confirm').check();
+    await page.getByTestId('vault-shares-continue').click();
+    await expect(page).not.toHaveURL(/\/setup$/);
+  });
+
   test('unseal step accepts shares and leaves the wizard on completion', async ({ page }) => {
     await mockSetupAPIs(page, {
       initialized: true,
