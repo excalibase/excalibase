@@ -81,7 +81,7 @@ func workflowError(doing string, err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ErrNotFound
 	}
-	return fmt.Errorf("%s: %w", doing, err)
+	return fmt.Errorf(whatFailed, doing, err)
 }
 
 // queryAll reads every row of a query.
@@ -151,11 +151,11 @@ func (s *Store) DeleteWorkflow(ctx context.Context, projectID, workflowID string
 func (s *Store) execOneWorkflow(ctx context.Context, doing, query string, args ...any) error {
 	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("%s: %w", doing, err)
+		return fmt.Errorf(whatFailed, doing, err)
 	}
 	changed, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("%s: %w", doing, err)
+		return fmt.Errorf(whatFailed, doing, err)
 	}
 	if changed == 0 {
 		return model.ErrNotFound

@@ -476,14 +476,7 @@ func checkDecideAndClaimRunTogether(t *testing.T, store *Store) {
 	}()
 	go func() {
 		defer wg.Done()
-		for range 20 {
-			claims, err := store.ClaimTasks(ctx, model.ClaimRequest{Now: time.Now().Add(time.Second), Limit: 1, PerProject: 1, Lease: time.Minute})
-			if err != nil {
-				t.Errorf("claim: %v", err)
-			}
-			claimed = append(claimed, claims...)
-			time.Sleep(10 * time.Millisecond)
-		}
+		claimed = claimOneByOne(t, store, 20)
 	}()
 	wg.Wait()
 	for _, claim := range claimed {
@@ -538,6 +531,20 @@ func waitUntilBlocked(t *testing.T, store *Store) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the decision never waited for the claim")
+}
+
+// claimOneByOne claims a task at a time, spread over the decisions it runs against.
+func claimOneByOne(t *testing.T, store *Store, times int) []model.Claim {
+	var claimed []model.Claim
+	for range times {
+		claims, err := store.ClaimTasks(context.Background(), model.ClaimRequest{Now: time.Now().Add(time.Second), Limit: 1, PerProject: 1, Lease: time.Minute})
+		if err != nil {
+			t.Errorf("claim: %v", err)
+		}
+		claimed = append(claimed, claims...)
+		time.Sleep(10 * time.Millisecond)
+	}
+	return claimed
 }
 
 func checkListExecutionsFiltersAndScopes(t *testing.T, store *Store) {
