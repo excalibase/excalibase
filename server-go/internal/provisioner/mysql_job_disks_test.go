@@ -170,20 +170,49 @@ func TestReleaseFinishedJobDisks_FreesACountedAttemptOfARunningJob(t *testing.T)
 	}
 }
 
-// The pod's log is the only place the real cause is written.
-func TestReleaseFinishedJobDisks_ReadsAFailedRunsLogBeforeRemovingIt(t *testing.T) {
+// A dump or replay error can hold table names and row data, which staff never
+// read: the platform log gets the job, the exit code and a known class only.
+func TestReleaseFinishedJobDisks_LogsAFailedRunsClassAndNeverItsLog(t *testing.T) {
 	job := k8s.MySQLBackupCronJobName(domain.NewInfraNames(diskProject)) + "-29000005"
-	pod := failedDiskPod(job, "a", "backup", time.Now())
-	mock := diskMock([]*unstructured.Unstructured{diskJob(job, "Failed")}, pod)
-	mock.PodLogs = map[string]string{diskNamespace + "/" + pod.Name + "/backup": "dump: access denied"}
-	logged := captureLog(t)
-	if err := release(t, mock); err != nil {
+	const secret = "salaries"
+	for said, class := range map[string]string{
+		"ERROR 1062 at line 3: Duplicate entry 'ada@x.test' for key 'salaries.email'": "duplicate key",
+		"ERROR 1045: Access denied for user (table salaries)":                         "access denied",
+		"write salaries.ibd: no space left on device":                                 "no space left",
+		"dial tcp: connect: connection refused while dumping salaries":                "connection failed",
+		"NoSuchKey: the backup of salaries":                                           "backup file missing",
+		"something new about salaries":                                                "unknown",
+	} {
+		t.Run(class, func(t *testing.T) {
+			pod := failedDiskPod(job, "a", "backup", time.Now())
+			mock := diskMock([]*unstructured.Unstructured{diskJob(job, "Failed")}, pod)
+			mock.PodLogs = map[string]string{diskNamespace + "/" + pod.Name + "/backup": said}
+			logged := captureLog(t)
+			if err := release(t, mock); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{job, diskProject, "exit code 1", class} {
+				if !strings.Contains(logged.String(), want) {
+					t.Errorf("log %q does not say %q", logged.String(), want)
+				}
+			}
+			if strings.Contains(logged.String(), secret) || strings.Contains(logged.String(), "ada@x.test") {
+				t.Errorf("the run's own log reached the platform log: %q", logged.String())
+			}
+		})
+	}
+}
+
+// The jobs are MOCO's, named after the database's stored names.
+func TestReleaseFinishedJobDisks_FindsBackupRunsByTheStoredNames(t *testing.T) {
+	stored := domain.NewInfraNames("first-key")
+	run := k8s.MySQLBackupCronJobName(stored) + "-29000010"
+	mock := diskMock([]*unstructured.Unstructured{diskJob(run, "Complete")}, diskPod(run, "a", corev1.PodSucceeded))
+	if err := releaseNamed(t, mock, stored); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"dump: access denied", pod.Name, diskProject} {
-		if !strings.Contains(logged.String(), want) {
-			t.Errorf("log %q does not say %q", logged.String(), want)
-		}
+	if left := podNames(mock); len(left) != 0 {
+		t.Errorf("the backup pod still holds its work volume: %v", left)
 	}
 }
 
