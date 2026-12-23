@@ -19,7 +19,7 @@ func (s *ProvisioningService) handleProvisionFailure(
 	pc *provisioner.ProvisionContext,
 ) *domain.ProvisioningResponse {
 	s.recordProvisionFailure(ctx, inst, req, err, pc)
-	inst.Status = "FAILED"
+	inst.Status = string(domain.StageFailed)
 	inst.CurrentStage = domain.StageFailed
 	// Protection starts at ACTIVE. The last write of a build may have failed after it was set, and a
 	// protected failed project can be neither retried nor deleted (EXC-1203).

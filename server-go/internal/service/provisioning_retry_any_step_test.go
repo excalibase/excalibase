@@ -40,13 +40,13 @@ func (c *cutNamespaceCreate) CreateProjectNamespace(ctx context.Context, name, o
 	return errCut
 }
 
-// lostActivation refuses the write that would record the project ACTIVE.
-type lostActivation struct {
+// refusedActivation refuses the write that would record the project ACTIVE.
+type refusedActivation struct {
 	*storage.FileSystemStore
 	lost bool
 }
 
-func (l *lostActivation) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
+func (l *refusedActivation) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
 	if l.lost && inst.Status == rowActive {
 		return errCut
 	}
@@ -143,7 +143,7 @@ func TestACreateThatFindsItsNamespaceTakenRemovesNothing(t *testing.T) {
 func TestACreateWhoseLastWriteFailsCanBeTriedAgain(t *testing.T) {
 	svc, store, _ := setupProvisioningTest(t)
 	retryReady(t, svc)
-	lost := &lostActivation{FileSystemStore: store, lost: true}
+	lost := &refusedActivation{FileSystemStore: store, lost: true}
 	svc.store = lost
 	resp := createToFail(t, svc)
 	lost.lost = false
