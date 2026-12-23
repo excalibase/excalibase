@@ -91,19 +91,32 @@ func (k *KeepAwakeRules) appReason(ctx context.Context, inst *domain.DatabaseIns
 	}
 	found := ""
 	for _, owner := range owners {
-		apps, err := k.apps.List(owner)
-		if err != nil {
-			return "", fmt.Errorf("list the apps of %s: %w", owner, err)
+		reason, err := k.appsReason(inst, owner)
+		if err != nil || reason == KeepAwakeApp {
+			return reason, err
 		}
-		for _, app := range apps {
-			if !appUsesDatabase(app, inst, owner == inst.ProjectID) {
-				continue
-			}
-			if app.Status != apphost.StatusDeleting {
-				return KeepAwakeApp, nil
-			}
-			found = KeepAwakeDeletingApp
+		if reason != "" {
+			found = reason
 		}
+	}
+	return found, nil
+}
+
+// appsReason looks at one project's apps; a live app is said before a deleted one.
+func (k *KeepAwakeRules) appsReason(inst *domain.DatabaseInstance, owner string) (string, error) {
+	apps, err := k.apps.List(owner)
+	if err != nil {
+		return "", fmt.Errorf("list the apps of %s: %w", owner, err)
+	}
+	found := ""
+	for _, app := range apps {
+		if !appUsesDatabase(app, inst, owner == inst.ProjectID) {
+			continue
+		}
+		if app.Status != apphost.StatusDeleting {
+			return KeepAwakeApp, nil
+		}
+		found = KeepAwakeDeletingApp
 	}
 	return found, nil
 }

@@ -81,6 +81,9 @@ type SleepLoopConfig struct {
 	Now       func() time.Time
 }
 
+// projectFailed names the database a pass failed on.
+const projectFailed = "%s: %w"
+
 // defaultWakeGrace outlasts the waker's 90 s hold and a wake's own waits.
 const defaultWakeGrace = 5 * time.Minute
 
@@ -173,7 +176,7 @@ func (l *SleepLoop) Pass(ctx context.Context) SleepReport {
 		}
 		ready, err := l.look(ctx, db)
 		if err != nil {
-			report.Failed = append(report.Failed, fmt.Errorf("%s: %w", db.DB.ProjectID, err))
+			report.Failed = append(report.Failed, fmt.Errorf(projectFailed, db.DB.ProjectID, err))
 		}
 		if ready {
 			idle = append(idle, db)
@@ -182,7 +185,7 @@ func (l *SleepLoop) Pass(ctx context.Context) SleepReport {
 	for _, db := range l.unkept(ctx, idle) {
 		slept, err := l.sleep(ctx, db)
 		if err != nil {
-			report.Failed = append(report.Failed, fmt.Errorf("%s: %w", db.DB.ProjectID, err))
+			report.Failed = append(report.Failed, fmt.Errorf(projectFailed, db.DB.ProjectID, err))
 		}
 		if slept {
 			report.Slept = append(report.Slept, db.DB.ProjectID)
