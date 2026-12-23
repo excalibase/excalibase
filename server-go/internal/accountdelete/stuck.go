@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,8 @@ const (
 	BlockerContainer = "container"
 	// BlockerSharedOrg is an org the account owned alone when it asked, which has other members now.
 	BlockerSharedOrg = "shared_org"
+	// BlockerSuspension is a suspension of an account that asked for its own deletion (EXC-1134).
+	BlockerSuspension = "suspension"
 )
 
 // maxReasonLength cuts a failure text an admin reads in a list.
@@ -63,6 +66,8 @@ type Blocker struct {
 // Reason is what an admin reads: why this blocker is still there, in the platform's own words.
 func (b Blocker) Reason() string {
 	switch {
+	case b.Kind == BlockerSuspension:
+		return "the account is suspended; it is removed once the suspension is lifted"
 	case b.Kind == BlockerSharedOrg:
 		return "the org has other members now; ownership must move before the account can go"
 	case b.Failure != "":
@@ -83,6 +88,9 @@ func (b Blocker) Reason() string {
 
 // Label names the blocker in an alert: the project or the org, with its id.
 func (b Blocker) Label() string {
+	if b.Kind == BlockerSuspension {
+		return "the account's suspension"
+	}
 	if b.Kind == BlockerSharedOrg {
 		return fmt.Sprintf("org %s (%s)", b.OrgName, b.OrgID)
 	}
@@ -219,7 +227,7 @@ func (s *Service) reportStuck(ctx context.Context, report *Report) {
 // tellHolder mails the holder of a delete-now once. The mail is claimed before it is sent, so two replicas send
 // one, and given back when the send fails so the next pass tries again. Without outgoing mail nothing is claimed.
 func (s *Service) tellHolder(ctx context.Context, stuck *Stuck) {
-	if !stuck.DeleteNow || stuck.Notified || s.deps.StuckMail == nil || !s.deps.StuckMail.CanMail() {
+	if !stuck.DeleteNow || stuck.Notified || stuck.held() || s.deps.StuckMail == nil || !s.deps.StuckMail.CanMail() {
 		return
 	}
 	address, claimed, err := s.deps.Stuck.ClaimStuckNotice(ctx, stuck.UserID, StuckAfter)
@@ -241,10 +249,18 @@ func (s *Service) tellHolder(ctx context.Context, stuck *Stuck) {
 	s.audit(ctx, AuditStuckNotified, "", stuck.UserID, map[string]any{"blockers": len(stuck.Blockers)})
 }
 
+// held says the account's suspension is what keeps it: nothing to mail the holder about, they were told.
+func (s Stuck) held() bool {
+	return slices.ContainsFunc(s.Blockers, func(b Blocker) bool { return b.Kind == BlockerSuspension })
+}
+
 // holderNotice names what blocks the deletion as the holder knows it.
 func holderNotice(blockers []Blocker) StuckNotice {
 	var notice StuckNotice
 	for _, b := range blockers {
+		if b.Kind == BlockerSuspension {
+			continue
+		}
 		if b.Kind == BlockerSharedOrg {
 			notice.Orgs = append(notice.Orgs, b.OrgName)
 			continue

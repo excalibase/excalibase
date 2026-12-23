@@ -13,6 +13,7 @@ export type AdminDeleteOutcome =
 interface Target {
   readonly id: string;
   readonly email: string;
+  readonly status?: string;
 }
 
 function refusedProjects(err: unknown): string[] {
@@ -31,6 +32,9 @@ async function deleteAccount(target: Target): Promise<AdminDeleteOutcome> {
   }
 }
 
+const DESCRIPTION = 'The account is switched off and every credential it holds is revoked at once. The organizations it owns alone and their projects are deleted; audit, abuse records and the credit claim are kept.';
+const SUSPENDED_NOTE = 'This account is suspended: once it is deleted, this address can then sign up again.';
+
 // The platform admin's delete of one account (EXC-989), through the same deletion service as the holder's own:
 // the address is typed out first, and the dialog closes on any answer, which the notice then explains.
 export function AdminDeleteAccount({ target, onFinished, onCancel }: {
@@ -48,7 +52,7 @@ export function AdminDeleteAccount({ target, onFinished, onCancel }: {
   return (
     <TypedConfirmDialog
       title={`Delete ${target.email}`}
-      description="The account is switched off and every credential it holds is revoked at once. The organizations it owns alone and their projects are deleted; audit, abuse records and the credit claim are kept."
+      description={target.status === 'suspended' ? `${DESCRIPTION} ${SUSPENDED_NOTE}` : DESCRIPTION}
       word={target.email}
       confirmLabel="Delete account"
       danger

@@ -506,7 +506,7 @@ func (s *Service) finishStaleRestores(ctx context.Context, report *Report) {
 // purgeWaits says the purge refused for now and the sweep tries again.
 func purgeWaits(err error) bool {
 	return errors.Is(err, ErrProjectsRemain) || errors.Is(err, ErrRestoreRunning) || errors.Is(err, ErrOrgShared) ||
-		errors.Is(err, ErrNotDue)
+		errors.Is(err, ErrNotDue) || errors.Is(err, ErrSuspended)
 }
 
 func (s *Service) purge(ctx context.Context, userID string) error {

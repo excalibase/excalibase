@@ -123,6 +123,11 @@ describe('NeedsAttention', () => {
     expect(screen.queryByText('Nothing needs attention.')).not.toBeInTheDocument();
   });
 
+  test('a suspension is named as what holds a deletion', async () => {
+    renderCard(empty, { stuckAccounts: [stuckAccount({ blockers: [{ kind: 'suspension', orgId: '', orgName: '', reason: 'the account is suspended' }] })] });
+    expect(await screen.findByText('Blocked by Suspension: the account is suspended')).toBeInTheDocument();
+  });
+
   test('a shared org and a passed deadline read in plain words, and a deletion with nothing named says so', async () => {
     renderCard(empty, { stuckAccounts: [
       stuckAccount({ userId: 'u1', email: 'one@x.test', phase: 'deadline_passed', daysLeft: 0, blockers: [{ kind: 'shared_org', orgId: 'o9', orgName: 'Team Orange', reason: 'the org has other members now' }] }),

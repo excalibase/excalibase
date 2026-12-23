@@ -62,6 +62,16 @@ describe('AdminDeleteAccount', () => {
     expect(onFinished).toHaveBeenCalledWith({ kind: 'refused', email: TARGET.email, message: 'turn deletion protection off on these projects first', projects: ['billing-db'] });
   });
 
+  test('for a suspended account the confirmation says the address can sign up again', () => {
+    render(<AdminDeleteAccount target={{ ...TARGET, status: 'suspended' }} onFinished={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('dialog')).toHaveTextContent('this address can then sign up again');
+  });
+
+  test('for any other account it says nothing about signing up', () => {
+    render(<AdminDeleteAccount target={{ ...TARGET, status: 'active' }} onFinished={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('sign up again');
+  });
+
   test('cancel leaves without a call', async () => {
     const { onCancel } = renderFlow();
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));

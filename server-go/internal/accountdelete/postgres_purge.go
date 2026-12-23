@@ -33,7 +33,10 @@ const (
 	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	// The database's clock ends the grace, as it does for the cancel.
 	// An admin delete has no grace, so a host clock ahead of the database never holds it back.
-	purgeClaimSQL = `SELECT u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.due_at <= now() OR d.requested_by <> 'self' OR d.delete_now) FOR UPDATE`
+	purgeClaimSQL = `SELECT u.email, d.requested_by FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.due_at <= now() OR d.requested_by <> 'self' OR d.delete_now) FOR UPDATE`
+	// Asked in its own statement once the account row is locked: a suspension that committed while the claim waited
+	// for that lock is seen only by a new statement.
+	heldSQL = `SELECT EXISTS (SELECT 1 FROM abuse_suspensions WHERE user_id = $1)`
 	// The lock project creation and the org delete take (pg_orgs.go), so no project lands in an org being deleted.
 	orgSlotLockSQL = `SELECT pg_advisory_xact_lock(421, hashtext($1))`
 	// Containers too, as the org delete trigger counts them (000141), so the wait is read here, not from its refusal.
@@ -188,12 +191,8 @@ func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string) (*Purge
 		return nil, err
 	}
 	purged := &Purged{UserID: userID}
-	err = tx.QueryRowContext(ctx, purgeClaimSQL, userID).Scan(&purged.Email)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotDue
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read deletion: %w", err)
+	if err := claimPurge(ctx, tx, purged); err != nil {
+		return nil, err
 	}
 	if purged.Orgs, err = claimSoloOrgs(ctx, tx, userID); err != nil {
 		return nil, err
@@ -205,6 +204,30 @@ func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string) (*Purge
 		return nil, fmt.Errorf("commit purge: %w", err)
 	}
 	return purged, nil
+}
+
+// claimPurge locks a due deletion. The holder's own waits while the account is suspended (EXC-1134), so waiting
+// out the grace is no way back in under the same address; an admin's delete is a staff choice and goes on.
+func claimPurge(ctx context.Context, tx *sql.Tx, purged *Purged) error {
+	var requestedBy string
+	err := tx.QueryRowContext(ctx, purgeClaimSQL, purged.UserID).Scan(&purged.Email, &requestedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotDue
+	}
+	if err != nil {
+		return fmt.Errorf("read deletion: %w", err)
+	}
+	if requestedBy != RequestedBySelf {
+		return nil
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx, heldSQL, purged.UserID).Scan(&held); err != nil {
+		return fmt.Errorf("read the suspension: %w", err)
+	}
+	if held {
+		return ErrSuspended
+	}
+	return nil
 }
 
 // claimSoloOrgs returns the ids of the account's orgs, locked by the caller, or why they cannot go yet.
