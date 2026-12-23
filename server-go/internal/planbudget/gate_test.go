@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -381,4 +382,81 @@ func TestTheReportPassesOnEveryStoreError(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+// Disk held by a project waiting for its deletion is named to a reader who may see that project, and is
+// "a deleted project" to everyone else, in Error() too, which is stored and read later. Who may not delete it
+// is told who can (EXC-1059).
+func TestADiskRefusalNamesTheProjectWaitingForItsDeletionOnlyToWhoMaySeeIt(t *testing.T) {
+	db, _ := openScript(t, okLock, tierIs("FREE"), databases(runningDatabase("p1"), waitingDatabase("p-old", 3)), apps())
+
+	err := gateOn().Admit(context.Background(), db, "org-1", grows(Size{DiskBytes: 1 << 30}))
+
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("got %v, want a refusal", err)
+	}
+	held := " is waiting for deletion and still holds 3 GiB of disk"
+	for name, tc := range map[string]struct {
+		rights Rights
+		tail   string
+	}{
+		"may see and delete": {rights(true, true), "; name-of-p-old" + held + ", which delete now frees"},
+		"may only see":       {rights(true, false), "; name-of-p-old" + held + "; an admin of the organisation can delete it now"},
+		"may see nothing":    {rights(false, false), "; a deleted project" + held + "; an admin of the organisation can delete it now"},
+		"nobody is reading":  {nil, "; a deleted project" + held + "; an admin of the organisation can delete it now"},
+	} {
+		if got := refusal.Message(tc.rights); !strings.HasSuffix(got, tc.tail) {
+			t.Errorf("%s: %q, want it to end %q", name, got, tc.tail)
+		}
+	}
+	if strings.Contains(err.Error(), "p-old") {
+		t.Fatalf("the stored sentence names the project: %q", err.Error())
+	}
+	err = gateOn().Admit(context.Background(), db, "org-1", grows(Size{CPUMilli: 2000}))
+	if err == nil || strings.Contains(err.Error(), "deleted project") {
+		t.Fatalf("a CPU refusal has nothing to do with it: %v", err)
+	}
+}
+
+// What a waiting project holds is all its disk, its apps' volumes included: delete now removes those too. A
+// project of apps only, held by a placeholder row without a database, is one of them.
+func TestADiskRefusalCountsEveryDiskOfAWaitingProject(t *testing.T) {
+	volume := []byte(`{"tier":"FREE","replicas":0,"status":"STOPPED","disk":{"size":"2Gi"}}`)
+	appsOnly := []driver.Value{"p-apps", "tools", "FREE", "PENDING_DELETION", true, "", int64(0), int64(0), int64(0), int64(0), false}
+	db, _ := openScript(t, okLock, tierIs("FREE"), databases(waitingDatabase("p-old", 1), appsOnly),
+		apps([]driver.Value{"p-old", volume, false, "web"}, []driver.Value{"p-apps", volume, false, "cron"}))
+
+	err := gateOn().Admit(context.Background(), db, "org-1", grows(Size{DiskBytes: 1 << 30}))
+
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("got %v, want a refusal", err)
+	}
+	want := []Holding{{ProjectID: "p-old", Name: "name-of-p-old", DiskBytes: 3 << 30}, {ProjectID: "p-apps", Name: "tools", Databaseless: true, DiskBytes: 2 << 30}}
+	if !slices.Equal(refusal.Waiting, want) {
+		t.Fatalf("waiting %+v, want %+v", refusal.Waiting, want)
+	}
+}
+
+func TestADiskRefusalNamesTenWaitingProjectsAndSumsTheRest(t *testing.T) {
+	refusal := &Refusal{Dimension: "disk"}
+	for i := range 12 {
+		refusal.Waiting = append(refusal.Waiting, Holding{ProjectID: fmt.Sprintf("p%d", i), Name: fmt.Sprintf("shop-%d", i), DiskBytes: 1 << 30})
+	}
+
+	got := refusal.Message(rights(true, true))
+
+	if !strings.Contains(got, "shop-9 is waiting") || strings.Contains(got, "shop-10") ||
+		!strings.HasSuffix(got, "; and 2 more waiting for deletion, holding 2 GiB of disk") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func waitingDatabase(id string, gib int64) []driver.Value {
+	return []driver.Value{id, "name-of-" + id, "FREE", "PENDING_DELETION", false, "", int64(500), int64(512 << 20), gib << 30, int64(1), false}
+}
+
+func rights(see, remove bool) Rights {
+	return func(string, bool) (bool, bool) { return see, remove }
 }

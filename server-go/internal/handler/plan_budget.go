@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
@@ -39,7 +40,7 @@ func writePlanBudgetRefusal(w http.ResponseWriter, err error) bool {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusConflict)
 	_ = json.NewEncoder(w).Encode(planBudgetBody{
-		Error: refusal.Error(), Code: planBudgetCode, Dimension: refusal.Dimension,
+		Error: refusal.Message(custommw.MaySee(w)), Code: planBudgetCode, Dimension: refusal.Dimension,
 		Need: refusal.Need, Left: refusal.Left, Budget: refusal.Budget, Step: refusal.Step, CreditExhausted: refusal.CreditExhausted, NeedsTerms: refusal.NeedsTerms, Status: http.StatusConflict,
 	})
 	return true
