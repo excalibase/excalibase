@@ -8,6 +8,9 @@ import { useAuthStore } from './stores/auth-store';
 
 vi.mock('./api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
+// A page's code is loaded on its first visit, which a busy machine may not do within the default second.
+const FIRST_LOAD = { timeout: 15_000 };
+
 function serve(features: object) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const bodies: Record<string, unknown> = {
@@ -33,10 +36,10 @@ function renderAt(path: string) {
 describe('/usage is served', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('the page is served', async () => {
+  test('the page is served', { timeout: 20_000 }, async () => {
     serve({});
     renderAt('/usage');
-    expect(await screen.findByTestId('usage-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('usage-page', {}, FIRST_LOAD)).toBeInTheDocument();
   });
 });
 
@@ -46,9 +49,9 @@ describe.each([
 ])('%s is served', (path, testId) => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('the page is served', async () => {
+  test('the page is served', { timeout: 20_000 }, async () => {
     serve({});
     renderAt(path);
-    expect(await screen.findByTestId(testId)).toBeInTheDocument();
+    expect(await screen.findByTestId(testId, {}, FIRST_LOAD)).toBeInTheDocument();
   });
 });
