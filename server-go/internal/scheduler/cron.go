@@ -186,11 +186,12 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		}
 		// A run is already queued for the future: the next one is computed
 		// only after it passes, or a moving "now" re-enqueues every tick.
-		if lastEnqueued.Valid && lastEnqueued.Time.After(now) {
+		// One due within a moment counts as passed: a sweep a little early must not cost the job a period.
+		if lastEnqueued.Valid && lastEnqueued.Time.After(now.Add(cr.sweepSlack())) {
 			sweep.Next = earlierOf(sweep.Next, lastEnqueued.Time)
 			continue
 		}
-		nextDue, ok := cr.nextEnqueue(projectID, name, scheduleRaw, now)
+		nextDue, ok := cr.nextEnqueue(projectID, name, scheduleRaw, cr.countFrom(lastEnqueued, now))
 		if !ok {
 			continue
 		}
@@ -233,9 +234,25 @@ func (cr *CronRunner) admissible(name, projectID, moduleName, exportName string)
 	return cr.deployed(name, moduleName)
 }
 
-// nextEnqueue parses a registry schedule and returns the due time to enqueue,
+// maxSweepSlack is how early a sweep may come and still queue the next run.
+const maxSweepSlack = 10 * time.Second
+
+func (cr *CronRunner) sweepSlack() time.Duration {
+	return min(maxSweepSlack, cr.minInterval/4)
+}
+
+// countFrom is the moment the next run is counted from: the last queued run while the runs keep their beat,
+// so a sweep's own lateness does not add up, and now once a whole minimum interval has been missed.
+func (cr *CronRunner) countFrom(lastEnqueued sql.NullTime, now time.Time) time.Time {
+	if lastEnqueued.Valid && now.Sub(lastEnqueued.Time) < cr.minInterval {
+		return lastEnqueued.Time
+	}
+	return now
+}
+
+// nextEnqueue parses a registry schedule and returns the due time after from,
 // clipped to the platform minimum cadence.
-func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, now time.Time) (time.Time, bool) {
+func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, from time.Time) (time.Time, bool) {
 	var schedule struct {
 		Kind       string `json:"kind"`
 		Expression string `json:"expression,omitempty"`
@@ -249,14 +266,14 @@ func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, no
 		cr.logger.Printf("scheduler: cron %s/%s bad schedule: %v", projectID, name, err)
 		return time.Time{}, false
 	}
-	nextDue, ok := nextDueAt(schedule, now, cr.parser)
+	nextDue, ok := nextDueAt(schedule, from, cr.parser)
 	if !ok {
 		cr.logger.Printf("scheduler: cron %s/%s unsupported schedule kind=%q", projectID, name, schedule.Kind)
 		return time.Time{}, false
 	}
 	// A schedule finer than the platform minimum is clipped: the cadence
 	// a tenant asks for cannot set the platform's load.
-	if earliest := now.Add(cr.minInterval); nextDue.Before(earliest) {
+	if earliest := from.Add(cr.minInterval); nextDue.Before(earliest) {
 		nextDue = earliest
 	}
 	// The database keeps microseconds; report the time the row will hold.
