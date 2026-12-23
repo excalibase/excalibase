@@ -18,6 +18,14 @@ function dayText(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
+// The kinds, types and states of a held backup are the server's codes; a member reads these words for them.
+const WORDS: Record<string, string> = {
+  app_disk: 'app disk', app_disk_tar: 'disk archive', app_no_disk: 'no disk', storage: 'files', bucket_files: 'stored files',
+  pg_dump: 'database dump', mysqldump: 'database dump', pg_basebackup: 'full copy', full: 'full copy',
+  COMPLETED: 'Complete', FAILED: 'Failed', RUNNING: 'In progress',
+};
+const wordsFor = (code: string): string => WORDS[code] ?? code;
+
 const ACTION_CLASS = 'px-2 py-1 rounded border border-border-primary text-text-primary disabled:opacity-50 disabled:cursor-not-allowed';
 
 const UNSAFE_LINK_TEXT = 'The download link was not a secure link, so it was not opened.';
@@ -57,9 +65,9 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
     <>
       <tr data-testid="held-backup" className="border-t border-border-primary">
         <td className="py-2 pr-4 text-text-primary">{backup.projectName || backup.projectId}</td>
-        <td className="py-2 pr-4">{backup.kind} {backup.serviceId}</td>
-        <td className="py-2 pr-4">{backup.type}</td>
-        <td className="py-2 pr-4">{backup.status}</td>
+        <td className="py-2 pr-4">{wordsFor(backup.kind)} {backup.serviceId}</td>
+        <td className="py-2 pr-4">{wordsFor(backup.type)}</td>
+        <td className="py-2 pr-4">{wordsFor(backup.status)}</td>
         <td className="py-2 pr-4">{sizeText(backup.sizeBytes)}</td>
         <td className="py-2 pr-4">{dayText(backup.takenAt)}</td>
         <td className="py-2 pr-4">{dayText(backup.retainedUntil)}</td>

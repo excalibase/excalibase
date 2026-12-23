@@ -32,6 +32,16 @@ function renderSection() {
 describe('HeldBackupsSection', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  test('says kind, type and status in words, not as the server codes them', async () => {
+    mockApi({ projectcontainers: true }, [{ ...backup, kind: 'storage', serviceId: 'b1', type: 'bucket_files' }]);
+    renderSection();
+    const row = await screen.findByTestId('held-backup');
+    expect(row).toHaveTextContent('files b1');
+    expect(row).toHaveTextContent('stored files');
+    expect(row).toHaveTextContent('Complete');
+    expect(row).not.toHaveTextContent(/bucket_files|COMPLETED/);
+  });
+
   test('lists what is held', async () => {
     mockApi({ projectcontainers: true }, [backup]);
     renderSection();
