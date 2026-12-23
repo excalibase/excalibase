@@ -49,7 +49,8 @@ func (c *Client) NodeVolumeRoom(ctx context.Context, storageClass string) (map[s
 	if err != nil {
 		return nil, fmt.Errorf("%w: list LVM nodes: %v", ErrStorageCapacityUnknown, err)
 	}
-	room, err := lvmRoom(nodes.Items, pattern, classParam(class.Parameters, "thinprovision") == "yes", classParam(class.Parameters, "thinpoolname"))
+	thinClass := classParam(class.Parameters, "thinprovision") == "yes"
+	room, err := lvmRoom(nodes.Items, pattern, thinClass, classParam(class.Parameters, "thinpoolname"))
 	if err != nil {
 		return nil, err
 	}
@@ -57,8 +58,21 @@ func (c *Client) NodeVolumeRoom(ctx context.Context, storageClass string) (map[s
 	if err != nil {
 		return nil, fmt.Errorf("%w: list volume claims: %v", ErrStorageCapacityUnknown, err)
 	}
-	for i := range claims.Items {
-		claim := &claims.Items[i]
+	takePendingClaims(room, claims.Items, storageClass)
+	// A thin pool is overprovisioned by design: what its claims ask for bounds nothing.
+	if thinClass {
+		return room, nil
+	}
+	if err := c.boundByCommitted(ctx, room, nodes.Items, pattern, claims.Items); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStorageCapacityUnknown, err)
+	}
+	return room, nil
+}
+
+// takePendingClaims takes off the claims of the class placed on a server whose volume is not made yet.
+func takePendingClaims(room map[string]int64, claims []corev1.PersistentVolumeClaim, storageClass string) {
+	for i := range claims {
+		claim := &claims[i]
 		node := claim.Annotations[selectedNodeAnnotation]
 		if claim.Status.Phase != corev1.ClaimPending || node == "" ||
 			claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName != storageClass {
@@ -68,7 +82,6 @@ func (c *Client) NodeVolumeRoom(ctx context.Context, storageClass string) (map[s
 			room[node] = max(0, room[node]-claim.Spec.Resources.Requests.Storage().Value())
 		}
 	}
-	return room, nil
 }
 
 // classParam reads a StorageClass parameter the way the driver does: keys in any case, values as written.

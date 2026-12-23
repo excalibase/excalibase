@@ -1,6 +1,9 @@
 package k8s
 
-import "context"
+import (
+	"context"
+	"maps"
+)
 
 // MockLVM is what the mock answers about the LVM driver's storage.
 type MockLVM struct {
@@ -11,6 +14,8 @@ type MockLVM struct {
 	VolumeRoom      map[string]int64
 	VolumeRoomErr   error
 	VolumeRoomAsked []string
+	// VolumeRoomThen, when set, answers every read after the first: the room that went while a change was checked.
+	VolumeRoomThen map[string]int64
 }
 
 func (m *MockClient) NodeVolumeRoom(ctx context.Context, storageClass string) (map[string]int64, error) {
@@ -19,6 +24,9 @@ func (m *MockClient) NodeVolumeRoom(ctx context.Context, storageClass string) (m
 	m.VolumeRoomAsked = append(m.VolumeRoomAsked, storageClass)
 	if m.VolumeRoomErr != nil {
 		return nil, m.VolumeRoomErr
+	}
+	if m.VolumeRoomThen != nil && len(m.VolumeRoomAsked) > 1 {
+		return maps.Clone(m.VolumeRoomThen), nil
 	}
 	if m.VolumeRoom == nil {
 		return nil, nil

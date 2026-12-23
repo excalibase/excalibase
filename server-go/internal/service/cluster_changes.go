@@ -193,6 +193,10 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	}
 	grown := k8s.WithStorageSize(cluster, size)
 	return s.reserveClusterChange(ctx, cluster, grown, "growing the database's disk to "+size, func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireDiskGrowth(ctx, inst.Namespace, s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, size, func() error {
 			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown)
 		})
@@ -338,6 +342,10 @@ func (s *ProvisioningService) commitTierChange(ctx context.Context, inst *domain
 	// The write that resizes the database also ends any change planned for later.
 	next := k8s.WithPlanChange(change.retiered, nil)
 	if err := s.reserveClusterChange(ctx, change.cluster, next, "moving the database onto the "+string(change.orgTier)+" plan", func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireRoomForPlan(ctx, inst, change.cluster, change.plan, change.disk); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, change.disk, func() error {
 			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, next)
 		})

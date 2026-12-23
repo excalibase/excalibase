@@ -361,6 +361,10 @@ func (s *ProvisioningService) reserveMySQLPlan(ctx context.Context, inst *domain
 		return err
 	}
 	apply := func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireMySQLDiskGrowth(ctx, inst, cluster, disk); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, disk, func() error {
 			return mysql.SetPlan(ctx, inst.Namespace, inst.ProjectID, plan, disk)
 		})
