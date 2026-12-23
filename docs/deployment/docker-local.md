@@ -644,9 +644,10 @@ after `compose.app-disks.yaml` if that is there), and `docker compose up -d`.
   `nosuid,nodev,noexec`. The registry cannot grow past it. The directory
   above it must be root's and writable by nobody else. Docker waits for the
   mount at boot but starts without it: if the disk does not mount (a damaged
-  file, say), the `app-registry-disk` one-shot keeps zot down and everything
-  else runs; the bare mount point is root's, so zot could not write there
-  anyway. On an SELinux host the disk is mounted into the containers with `:z`.
+  file, say), the `app-registry-disk` one-shot fails and says why, and
+  everything else runs. zot's wait for it is optional (Compose 2.20 or newer),
+  so zot may still start; the bare mount point is root's, so it cannot write
+  there. On an SELinux host the disk is mounted into the containers with `:z`.
 - **Taking it out.** `sudo ./app-registry-disk.sh --remove` unmounts the disk
   and removes the mount unit and Docker's ordering after it (or the fstab
   line). `<root>.img` and its images stay; delete the file to free the space.

@@ -177,7 +177,8 @@ Options=$options
 [Install]
 WantedBy=local-fs.target
 UNIT
-  # The engine waits for the mount but starts without it: the registry's own check keeps zot down then, nothing else.
+  # The engine waits for the mount but starts without it: the registry's own check then fails and nothing else does.
+  # zot may still start; it cannot write the bare, root-owned mount point.
   remove_dropins "$unit"
   dropin=$(dropin_for "$unit")
   install -d "$(dirname "$dropin")"

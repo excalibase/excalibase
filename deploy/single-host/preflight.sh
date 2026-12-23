@@ -3,6 +3,7 @@
 # hooks able to reach the host itself. Runs before
 # Postgres initialises, so a bad .env never becomes a database password.
 # init.sh generates values that pass.
+# The app registry overlay needs Compose 2.20 or newer; an older one refuses the file before this runs.
 set -eu
 
 weak="password password123 changeme secret admin postgres hana001 example test"
