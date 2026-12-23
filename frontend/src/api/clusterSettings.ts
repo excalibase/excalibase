@@ -40,8 +40,12 @@ export interface ClusterSettings {
 
 const settingsKey = (projectId: string) => ['cluster-settings', projectId];
 
+// How often the settings are read again while a disk that could not grow is shown: the server keeps trying.
+export const DISK_GROW_POLL_MS = 15_000;
+
 export const useClusterSettings = (projectId: string, enabled: boolean) =>
   useQuery({
+    refetchInterval: (query) => (query.state.data?.diskGrowFailed ? DISK_GROW_POLL_MS : false),
     queryKey: settingsKey(projectId),
     queryFn: async () => (await api.get<ClusterSettings>(`/provision/${projectId}/cluster`)).data,
     enabled: enabled && !!projectId,

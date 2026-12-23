@@ -227,12 +227,14 @@ function Danger({ project }: { readonly project: DatabaseInstance }) {
 
 // The project reads Active while its disk cannot grow, so the overview says it.
 function DiskGrowNotice({ project }: { readonly project: DatabaseInstance }) {
-  const { data } = useClusterSettings(project.projectId, project.status === 'ACTIVE' && !project.noDatabase);
+  // A single host has no cluster to read.
+  const readable = project.status === 'ACTIVE' && !project.noDatabase && project.deploymentMode !== 'docker';
+  const { data } = useClusterSettings(project.projectId, readable);
   if (!data?.diskGrowFailed) return null;
   return (
     <div role="alert" className="space-y-1 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-text-primary">
       <p className="font-semibold">The disk could not be made bigger</p>
-      <p>There is no room for it right now. The database may be unavailable until there is. It keeps trying, and your data is safe.</p>
+      <p>We could not add the extra space yet. The database may be unavailable until we can. It keeps trying.</p>
       <SupportLink lead="Need help with this?" />
     </div>
   );
