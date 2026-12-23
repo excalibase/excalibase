@@ -41,6 +41,7 @@ const STATUS_TONES: Record<string, Tone> = {
   RUNNING: 'success',
   PROVISIONING: 'progress',
   FAILED: 'error',
+  DOWN: 'error',
 };
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 // The entry of a project that has no database: it locates the project and is not a service.
@@ -118,8 +119,8 @@ function ServiceRow({ service, database, readers, readersFailed }: ServiceRowPro
         {database && <DatabaseReaders database={database} readers={readers} readersFailed={readersFailed} />}
       </span>
       <ToneBadge
-        label={serviceStatusLabel(service.status)}
-        tone={STATUS_TONES[service.status] ?? 'neutral'}
+        label={serviceStatusLabel(service.databaseState ?? service.status)}
+        tone={STATUS_TONES[service.databaseState ?? service.status] ?? 'neutral'}
       />
     </li>
   );

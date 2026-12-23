@@ -346,3 +346,34 @@ func TestAdminAlertMail_AHungAlertReadIsCutOffAndTheMailStillGoesOut(t *testing.
 		t.Fatalf("digest = %q, want every queued alert", body)
 	}
 }
+
+// EXC-1202: a lost server takes several databases down at once. Their alerts share a metric and differ by
+// project: one mail names them all, and one that is back up again is left out.
+func TestAdminAlertMail_AlertsOfOneMetricForSeveralProjectsAreAllMailed(t *testing.T) {
+	alerts := NewAlertingService(t.TempDir())
+	sender := &captureSender{}
+	var flush []func()
+	mailer := NewAdminAlertMail(AdminAlertMailConfig{Admins: fakeAdmins{emails: []string{"a@x.io"}}, Sender: sender,
+		Batch: time.Second, OpenAlerts: alerts.OpenAlertKeys,
+		Schedule: func(_ time.Duration, f func()) { flush = append(flush, f) }})
+	for _, project := range []string{"p1", "p2", "p3"} {
+		alert := domain.Alert{ID: project, ProjectID: project, Metric: databaseDownMetric, Severity: alertSeverityCritical,
+			Message: "database of " + project + " is down"}
+		alerts.AddAlert(alert)
+		mailer.Notify(context.Background(), AlertChange{Raised: &alert})
+	}
+	back := findAlert(alerts.GetActiveAlertsForProject("p2"), databaseDownMetric)
+	alerts.TrackAmong([]domain.Alert{*back}, "p2", databaseDownMetric, false, nil)
+
+	flush[0]()
+
+	if len(flush) != 1 || len(sender.sent) != 1 {
+		t.Fatalf("%d mails scheduled, %d sent", len(flush), len(sender.sent))
+	}
+	body := sender.sent[0].TextBody
+	for project, named := range map[string]bool{"p1": true, "p2": false, "p3": true} {
+		if strings.Contains(body, "of "+project+" is down") != named {
+			t.Errorf("%s named=%v in %q", project, !named, body)
+		}
+	}
+}

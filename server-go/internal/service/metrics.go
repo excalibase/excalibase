@@ -42,6 +42,8 @@ type MetricsService struct {
 	diskNotices *CustomerDiskNotices
 	// restarts reads whether a database container was killed for lack of memory (EXC-1144).
 	restarts DatabaseRestartSource
+	// down says which databases have no copy up (EXC-1202).
+	down *DatabaseDownWatch
 	// samplerExited is closed when the loop StartSampler began has returned.
 	samplerExited chan struct{}
 	// sizes holds each MySQL project's last size answer (EXC-898).
@@ -191,9 +193,11 @@ func (s *MetricsService) collectMySQLMetrics(ctx context.Context, inst *domain.D
 	return metrics
 }
 
+const healthDown = "DOWN"
+
 func healthOf(inst *domain.DatabaseInstance) string {
 	if inst.Status == "FAILED" {
-		return "DOWN"
+		return healthDown
 	}
 	return "HEALTHY"
 }

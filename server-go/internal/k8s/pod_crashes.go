@@ -36,6 +36,8 @@ type ContainerCrash struct {
 	RestartCount int32
 	LastExit     *ContainerExit
 	Deleting     bool
+	// Ready is a container that serves, in a pod that is ready.
+	Ready bool
 }
 
 // AppContainerStates reads the containers of the app's pods.
@@ -89,11 +91,14 @@ func (c *Client) containerStates(ctx context.Context, namespace, selector string
 
 func podContainerStates(pod *corev1.Pod) []ContainerCrash {
 	states := make([]ContainerCrash, 0, len(pod.Status.ContainerStatuses))
+	// A pod on a lost server keeps its containers' last word; only the pod's own condition turns.
+	podReady := servesTraffic(*pod)
 	for _, status := range pod.Status.ContainerStatuses {
 		states = append(states, ContainerCrash{
 			PodUID: string(pod.UID), PodName: pod.Name, Container: status.Name,
 			RestartCount: status.RestartCount, LastExit: lastExitOf(status),
 			Deleting: pod.DeletionTimestamp != nil,
+			Ready:    status.Ready && podReady,
 		})
 	}
 	return states

@@ -65,6 +65,7 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	if source, ok := k8sClient.(service.DatabaseRestartSource); ok {
 		metrics.SetRestartSource(source)
 	}
+	metrics.SetDatabaseDownWatch(databaseDownWatch(k8sClient, alerts, notifier))
 	if archive := walArchiveSampler(cfg, k8sClient, sqlStore, alerts, notifier); archive != nil {
 		tellCustomers(archive, customers, sqlStore)
 		checks = append(checks, archive)
@@ -102,6 +103,31 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 // metricsLoopRuns is a single host, where host monitoring and the request charts run, or Kubernetes (EXC-673).
 func metricsLoopRuns(cfg config.AppConfig, k8sClient k8s.KubeClient) bool {
 	return cfg.HostMetricsAvailable() || k8sClient != nil
+}
+
+// databaseDownWatch calls a database with no copy up "down" and tells staff (EXC-1202). A single host has no
+// cluster to ask whether a database sleeps.
+func databaseDownWatch(k8sClient k8s.KubeClient, alerts *service.AlertingService, notifier service.AlertNotifier) *service.DatabaseDownWatch {
+	watch := service.NewDatabaseDownWatch(alerts, service.ClusterState(k8sClient), time.Now)
+	if notifier != nil {
+		watch.SetNotifier(notifier)
+	}
+	return watch
+}
+
+// wireProjectMarks gives the project reads what the stored row does not say, and hands back the two handlers
+// it was given.
+func wireProjectMarks(projects *handler.ProvisioningHandler, staff *handler.AdminHandler, console *handler.AdminConsoleHandler,
+	replicas *handler.ReplicaHandler, containers *handler.ContainerProjectHandler, suspended handler.SuspendedOrgsLookup, alerts *service.AlertingService) (*handler.ReplicaHandler, *handler.ContainerProjectHandler) {
+	projects.SetSuspendedOrgs(suspended)
+	projects.SetDatabaseStates(alerts.DatabaseStates)
+	staff.SetDatabaseStates(alerts.DatabaseStates)
+	console.SetDatabaseStates(alerts.DatabaseStates)
+	replicas.SetDatabaseStates(alerts.DatabaseStates)
+	if containers != nil {
+		containers.SetDatabaseStates(alerts.DatabaseStates)
+	}
+	return replicas, containers
 }
 
 // newRequestMetricsService reads the request_metrics table and scrapes the

@@ -425,3 +425,16 @@ func TestMySQLForgetEndUserSessions_ReportsARefusal(t *testing.T) {
 		t.Fatal("a refused statement was reported done")
 	}
 }
+
+// EXC-1202: a plan change may change only mysqld's settings, which restarts every instance without changing
+// the cluster's spec. It is noted all the same, so a long restart is not read as the database being down.
+func TestMySQLSetPlan_NotesThatTheClusterWasChanged(t *testing.T) {
+	mock, prov := newMySQLTest(t)
+	applyTestCluster(t, mock, mysqlFree)
+	if err := prov.SetPlan(context.Background(), mysqlTestNS, mysqlTestProject, mysqlFree, "5Gi"); err != nil {
+		t.Fatal(err)
+	}
+	if k8s.ClusterChangedAt(mock.CRDs[mysqlClusterKey]).IsZero() {
+		t.Fatal("no note of the change")
+	}
+}

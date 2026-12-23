@@ -19,12 +19,13 @@ const (
 )
 
 type databaseView struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	DatabaseName string   `json:"databaseName"`
-	DatabaseType string   `json:"databaseType,omitempty"`
-	Status       string   `json:"status"`
-	Apps         []string `json:"apps"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	DatabaseName  string   `json:"databaseName"`
+	DatabaseType  string   `json:"databaseType,omitempty"`
+	Status        string   `json:"status"`
+	DatabaseState string   `json:"databaseState,omitempty"`
+	Apps          []string `json:"apps"`
 }
 
 type appDatabaseBinding struct {
@@ -40,7 +41,7 @@ type bindAppDatabaseArgs struct {
 
 func projectDatabaseTools() []entry {
 	return []entry{
-		tool("list_project_databases", "List the databases of a project container, each with the name apps bind to (databaseName), its type, status and the apps that read it. "+
+		tool("list_project_databases", "List the databases of a project container, each with the name apps bind to (databaseName), its type, status and the apps that read it. databaseState, when present, is DOWN or UNKNOWN: the database is not seen running whatever status says. "+
 			"project_id is the container's id (prj-...), from list_project_containers. Never returns a password. Read-only.", readTool, listProjectDatabases),
 		tool("get_app_databases", "Show which databases an app reads, by name: one binding per variable that points at a database. "+
 			"Values and secrets are never shown. Read-only.", readTool, getAppDatabases),
@@ -79,7 +80,7 @@ func databaseViews(services []domain.ProjectService, rows []projectDatabase) []d
 		if service.Kind != domain.ServiceDatabase {
 			continue
 		}
-		view := databaseView{ID: service.ID, Name: service.Name, Status: service.Status, Apps: []string{}}
+		view := databaseView{ID: service.ID, Name: service.Name, Status: service.Status, DatabaseState: service.DatabaseState, Apps: []string{}}
 		for _, row := range rows {
 			if row.ProjectID == service.ID {
 				view.DatabaseName, view.DatabaseType = row.DatabaseName, row.DatabaseType

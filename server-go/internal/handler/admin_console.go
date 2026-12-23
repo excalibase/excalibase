@@ -36,6 +36,8 @@ type AdminConsoleHandler struct {
 	reads   ConsoleReads
 	actions ConsoleActions
 	notices *NoticeHandler
+	// databaseStates names the databases that are down or unknown (EXC-1202).
+	databaseStates DatabaseStatesLookup
 }
 
 func NewAdminConsoleHandler(reads ConsoleReads, actions ConsoleActions) *AdminConsoleHandler {
@@ -166,6 +168,7 @@ func (h *AdminConsoleHandler) Project(w http.ResponseWriter, r *http.Request) {
 		consoleFailure(w, "project", err)
 		return
 	}
+	markDatabaseState(detail, readDatabaseStates(r.Context(), h.databaseStates))
 	writeJSON(w, detail)
 }
 

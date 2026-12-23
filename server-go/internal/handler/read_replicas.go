@@ -36,9 +36,11 @@ type ReplicaAPI interface {
 // under /api/provision/{projectId}: the source's project gate decides who may call, and the replica is made in
 // the source's org, never one a body names.
 type ReplicaHandler struct {
-	api   ReplicaAPI
-	audit auditWriter // nil records nothing
-	lags  lagReader
+	// databaseStates names the replicas that are down or unknown (EXC-1202).
+	databaseStates DatabaseStatesLookup
+	api            ReplicaAPI
+	audit          auditWriter // nil records nothing
+	lags           lagReader
 }
 
 func NewReplicaHandler(api ReplicaAPI, audit auditWriter) *ReplicaHandler {
@@ -58,6 +60,8 @@ func (h *ReplicaHandler) Routes(r chi.Router, createGates ...func(http.Handler) 
 
 // ReplicaView is what a caller sees of a replica.
 type ReplicaView struct {
+	// DatabaseState is set on a running replica that is down or cannot be read (EXC-1202).
+	DatabaseState   string     `json:"databaseState,omitempty"`
 	ProjectID       string     `json:"projectId"`
 	ProjectName     string     `json:"projectName"`
 	SourceProjectID string     `json:"sourceProjectId"`
@@ -68,6 +72,13 @@ type ReplicaView struct {
 	// Promoting is set while a promotion of the replica was asked for and has not ended; its status is at
 	// .../replicas/{id}/promotion.
 	Promoting bool `json:"promoting,omitempty"`
+}
+
+// replicaViewIn is the replica with its state, when it is down or cannot be read.
+func replicaViewIn(inst *domain.DatabaseInstance, stateOf databaseStateOf) ReplicaView {
+	view := replicaView(inst)
+	view.DatabaseState = shownState(stateOf, inst)
+	return view
 }
 
 func replicaView(inst *domain.DatabaseInstance) ReplicaView {
@@ -96,8 +107,9 @@ func (h *ReplicaHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	lags := h.lags.readAll(r.Context(), replicas)
 	views := make([]ReplicaView, 0, len(replicas))
+	states := readDatabaseStates(r.Context(), h.databaseStates)
 	for index, replica := range replicas {
-		view := replicaView(replica)
+		view := replicaViewIn(replica, states)
 		view.Lag = lags[index]
 		views = append(views, view)
 	}

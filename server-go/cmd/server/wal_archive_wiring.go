@@ -124,7 +124,7 @@ func adminAlertNotifier(cfg config.AppConfig, sqlStore storage.PlatformStore, ma
 		Admins: service.PlatformAdminEmails{Users: users}, Sender: mail,
 		From: cfg.EmailFromAddress, FromName: cfg.EmailFromName, DashboardURL: cfg.StudioURL, Batch: alertMailBatch}
 	if alerts != nil {
-		config.OpenAlerts = alerts.OpenPlatformMetrics
+		config.OpenAlerts = alerts.OpenAlertKeys
 	}
 	return service.NewAdminAlertMail(config)
 }

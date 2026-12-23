@@ -13,6 +13,7 @@ import {
 import { refusalMessage } from '../api/clusterSettings';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { ConfirmModal } from './ui/ConfirmModal';
+import { StatusBadge } from './shared/StatusBadge';
 import { Button } from './Button';
 import { plainProvisionFailure } from '../utils/provisionFailure';
 
@@ -71,6 +72,7 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
   return (
     <li className="flex flex-wrap items-center gap-3 text-sm" data-testid={`replica-${replica.projectId}`}>
       <span className="text-text-primary">{name}</span>
+      {replica.databaseState && <StatusBadge status={replica.databaseState} />}
       <span className="text-xs text-text-secondary" data-testid={`replica-lag-${replica.projectId}`}>
         {lagText(replica.lag, replica.status)}
       </span>

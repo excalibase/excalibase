@@ -23,6 +23,7 @@ const (
 	stopFailedAuditEvery  = time.Hour
 	breakerMetric         = "codeLoadReconcileBreaker"
 	alertSeverityCritical = "CRITICAL"
+	alertSeverityWarning  = "WARNING"
 )
 
 // ErrCodeLoadBreakerTripped: a run found more apps than it may stop on its own.

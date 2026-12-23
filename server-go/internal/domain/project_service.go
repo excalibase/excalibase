@@ -15,7 +15,15 @@ type ProjectService struct {
 	Status string `json:"status"`
 	// NoDatabase marks the database entry of a project that has none.
 	NoDatabase bool `json:"noDatabase,omitempty"`
+	// DatabaseState is set on a running database whose copies are all gone or cannot be read (EXC-1202).
+	DatabaseState string `json:"databaseState,omitempty"`
 }
+
+// What a database meant to run is, when the cluster does not show it running (EXC-1202).
+const (
+	DatabaseDown    = "DOWN"
+	DatabaseUnknown = "UNKNOWN"
+)
 
 // StuckService is an app or a site that still hangs on a container marked DELETED, with
 // the project id its row is keyed by.

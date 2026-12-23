@@ -311,6 +311,22 @@ func (s *AlertingService) OpenPlatformMetrics(ctx context.Context) (map[string]b
 	return open, nil
 }
 
+// OpenAlertKeys is the alertKey of every raised alert, a project's ones too. A failed read of the table is
+// an error, not an empty set.
+func (s *AlertingService) OpenAlertKeys(ctx context.Context) (map[string]bool, error) {
+	alerts, err := s.readOpenAlerts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	open := map[string]bool{}
+	for _, alert := range alerts {
+		if !alert.Resolved {
+			open[alertKey(alert)] = true
+		}
+	}
+	return open, nil
+}
+
 func findAlert(alerts []domain.Alert, metric string) *domain.Alert {
 	for i := range alerts {
 		if alerts[i].Metric == metric {

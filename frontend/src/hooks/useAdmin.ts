@@ -23,6 +23,7 @@ export interface AdminProject {
   ownerEmail?: string;
   ownerStatus?: string;
   ownerSuspended?: boolean;
+  databaseState?: 'DOWN' | 'UNKNOWN';
   // Present while a delete has stopped: the step it stopped at and why.
   deletionStep?: string;
   deletionError?: string;
