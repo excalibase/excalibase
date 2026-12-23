@@ -197,6 +197,17 @@ export function validateBoolExpText(text: string): { value: BoolExp | null; erro
   return error ? { value: null, error } : { value: parsed as BoolExp, error: null };
 }
 
+/** A rule that matches every row without saying so with {}: a stored one may, and is named when it is opened. */
+export function matchesEveryRowText(text: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return validateBoolExp(parsed) === null && everyRowProblem(parsed as Record<string, unknown>) !== null;
+}
+
 export function ownerOnlyExpression(column: string): BoolExp {
   return { [column]: { _eq: USER_ID_VARIABLE } };
 }

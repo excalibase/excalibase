@@ -1,5 +1,6 @@
 import type { AnyPermission, ColumnList, Operation, Presets } from '../../api/permissions';
 import { isColumnName, isSessionVariable, validateBoolExpText } from '../../utils/permissionRules';
+import { roundedNumber } from '../../utils/matchesEveryRow';
 
 // The editor's form for one (table, role, operation) permission: plain text
 // and lists while editing, the wire object on save.
@@ -61,7 +62,8 @@ export function initialForm(op: Operation, existing: AnyPermission | undefined):
 
 // An expression still as the server gave it is not judged again: a column or limit change must save beside it.
 function expressionError(text: string, label: string, loaded: string | undefined): string | undefined {
-  if (loaded?.trim() && text === loaded) return undefined;
+  // A number past 2^53 was already rounded when the rule was loaded: saving it unchanged would write another value.
+  if (loaded?.trim() && text === loaded && roundedNumber(text) === null) return undefined;
   if (!text.trim()) return `Choose a ${label}: without any checks, owner only, or write an expression.`;
   return validateBoolExpText(text).error ?? undefined;
 }
