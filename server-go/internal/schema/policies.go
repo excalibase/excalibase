@@ -69,6 +69,9 @@ func buildCreatePolicySQL(req CreatePolicyRequest) (string, error) {
 	b.WriteString(" FOR ")
 	b.WriteString(strings.ToUpper(req.Command))
 
+	if len(req.Roles) == 0 {
+		return "", invalidInput("choose at least one role the policy applies to")
+	}
 	b.WriteString(" TO ")
 	b.WriteString(QuoteRoles(req.Roles))
 
