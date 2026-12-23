@@ -61,9 +61,9 @@ export function MinorUpgradeCard({ project }: MinorUpgradeCardProps) {
 
       {upgrade.isSuccess && upgrade.data && (
         <p className="text-xs text-text-secondary mt-3" data-testid="minor-upgrade-result">
-          Upgrade requested. The project reports status {upgrade.data.status} on {engine} {upgrade.data.mysqlVersion ?? upgrade.data.postgresVersion}
-          {upgrade.data.currentStage ? ` (${upgrade.data.currentStage})` : ''}. The restart is rolling; the project page
-          shows it as it settles.
+          {mysql
+            ? `Upgrade requested. If a newer patch exists, it is being rolled out now. The version shown (MySQL ${upgrade.data.mysqlVersion}) changes when the servers run it.`
+            : `Upgrade requested. The project reports status ${upgrade.data.status} on PostgreSQL ${upgrade.data.postgresVersion}${upgrade.data.currentStage ? ` (${upgrade.data.currentStage})` : ''}. The restart is rolling; the project page shows it as it settles.`}
         </p>
       )}
 

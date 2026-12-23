@@ -68,6 +68,21 @@ describe('MinorUpgradeCard', () => {
     expect(await screen.findByTestId('minor-upgrade-result')).toHaveTextContent('UPGRADING');
   });
 
+  // MySQL answers with the old version while the rollout runs, so the card says when the number moves.
+  test('says a MySQL upgrade is running and when the version shown changes', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({
+      data: { projectId: 'p-1', status: 'ACTIVE', mysqlVersion: '8.4.9' },
+    } as never);
+
+    renderCard(project({ databaseType: 'MYSQL', mysqlVersion: '8.4.9' }));
+    await confirmUpgrade(user);
+
+    expect(await screen.findByTestId('minor-upgrade-result')).toHaveTextContent(
+      'If a newer patch exists, it is being rolled out now. The version shown (MySQL 8.4.9) changes when the servers run it.',
+    );
+  });
+
   test('never claims success when the control plane refused', async () => {
     const user = userEvent.setup();
     vi.mocked(api.post).mockRejectedValueOnce(new Error('project is PAUSED'));

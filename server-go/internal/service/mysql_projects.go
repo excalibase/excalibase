@@ -174,8 +174,8 @@ func requirePostgres(inst *domain.DatabaseInstance) error {
 }
 
 // upgradeMySQL moves a MySQL project onto a later catalogue version of its
-// series. The new image is pinned and recorded now; the rolling restart is
-// followed in the background, like a Postgres minor upgrade is not waited on.
+// series. The new image is pinned now; the rolling restart is followed in the
+// background, and the version is recorded once every server runs it.
 func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, version string) error {
 	inst, release, err := s.holdProject(ctx, projectID, OperationUpgrade, requireActive)
 	if err != nil {
@@ -198,16 +198,31 @@ func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, versi
 	if err := mysql.PinImage(ctx, inst.Namespace, projectID, image); err != nil {
 		return err
 	}
-	if err := s.recordMySQLVersion(inst, version); err != nil {
-		return err
-	}
-	namespace := inst.Namespace
+	namespace, from := inst.Namespace, inst.MySQLVersion
 	s.startInBackground(func() {
 		if err := mysql.AwaitImage(context.WithoutCancel(ctx), namespace, projectID, image); err != nil {
+			// The row keeps the old version, so asking again follows the same rollout.
 			log.Printf("WARN: mysql upgrade of %s to %s not observed complete: %v", projectID, version, err)
+			return
+		}
+		if err := s.recordMySQLRollout(projectID, from, version); err != nil {
+			log.Printf("ERROR: mysql upgrade of %s: %v", projectID, err)
 		}
 	})
 	return nil
+}
+
+// recordMySQLRollout records a rollout seen complete. The row is read again, and one that another upgrade
+// has moved off from meanwhile is left as it is.
+func (s *ProvisioningService) recordMySQLRollout(projectID, from, version string) error {
+	current, err := s.store.FindByProjectID(projectID)
+	if err != nil {
+		return fmt.Errorf("record mysql %s: %w", version, err)
+	}
+	if current == nil || current.MySQLVersion != from {
+		return nil
+	}
+	return s.recordMySQLVersion(current, version)
 }
 
 // mysqlUpgradeImage is the catalogue image of version, refused unless it is

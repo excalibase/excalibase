@@ -205,7 +205,8 @@ func TestMinorUpgrade_MySQLMovesToTheNewestCatalogueVersion(t *testing.T) {
 		}
 		var body map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
-		if body["mysqlVersion"] != config.DefaultMySQLVersion() {
+		// The rollout is never run here, so the servers are still on the old version and the answer says so.
+		if body["mysqlVersion"] != "8.4.9" {
 			t.Errorf("answered %v", body)
 		}
 	}

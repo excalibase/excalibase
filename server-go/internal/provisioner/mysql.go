@@ -638,3 +638,16 @@ func (p *MySQLProvisioner) deleteClusterAndWait(ctx context.Context, namespace, 
 		return []string{name}, nil
 	})
 }
+
+// RunsImage is true when every instance runs image now and the database answers. It reads once and does not wait.
+func (p *MySQLProvisioner) RunsImage(ctx context.Context, namespace, projectID, image string) (bool, error) {
+	instances, err := p.clusterInstances(ctx, namespace, projectID)
+	if err != nil {
+		return false, err
+	}
+	onImage, err := p.allOnImage(ctx, namespace, projectID, image, instances)
+	if err != nil || !onImage {
+		return false, err
+	}
+	return p.serving(ctx, namespace, projectID, instances)
+}
