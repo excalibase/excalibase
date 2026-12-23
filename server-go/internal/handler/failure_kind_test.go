@@ -202,6 +202,8 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		fmt.Sprintf(service.RestoreFirewallDownFormat, "b-1"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "backup_2024.11:25-x"),
 		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1"),
+		service.RestoreStoppedReason + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
+		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
 	}
 	for _, text := range safe {
 		customer := visibleTo(userContext("user"), &domain.DatabaseInstance{ProjectID: "p1", FailureReason: text})
@@ -216,6 +218,7 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1 pod p1-postgres-1"),
 		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1") + " org1-p1",
 		"the restore did not complete",
+		crashText + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
 		"prefix: " + service.RestoreStoppedReason,
 	}
 	for _, text := range unsafe {

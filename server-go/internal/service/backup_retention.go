@@ -36,6 +36,11 @@ func (s *BackupService) PurgeExpiredBackups(ctx context.Context) BackupRetention
 		return report
 	}
 	for _, inst := range instances {
+		// A project being restored, or stopped by a restore, may name a
+		// backup as its way back: nothing of it ages out (EXC-1213).
+		if inst.Status == string(domain.StatusRestoring) {
+			continue
+		}
 		if !backupsOn(inst) || inst.NoDatabase || domain.IsDeletionStatus(inst.Status) || inst.Status == string(domain.StageFailed) {
 			continue
 		}

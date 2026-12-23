@@ -53,7 +53,12 @@ func (s *ProvisioningService) stopInterruptedRestore(ctx context.Context, projec
 	if err != nil || inst == nil || !replacingDatabase(inst) {
 		return false
 	}
-	err = s.store.RecordRestoreInterrupted(projectID, domain.RestoreStepRestoreStopped, InPlaceInterruptedReason)
+	// A row that already names a way back keeps naming it.
+	reason := inst.FailureReason
+	if reason == "" {
+		reason = InPlaceInterruptedReason
+	}
+	err = s.store.RecordRestoreInterrupted(projectID, domain.RestoreStepRestoreStopped, reason)
 	if err != nil && !errors.Is(err, storage.ErrProjectNotRestoring) {
 		log.Printf("recover interrupted restore of %s: mark it stopped: %v", projectID, err)
 	}
