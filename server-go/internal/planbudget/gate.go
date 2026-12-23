@@ -204,8 +204,8 @@ func decideAtZero(used, change, ceiling Size) error {
 }
 
 // markNeedsTerms turns a credit-used-up refusal into a "accept the credit terms" one when the org's owner
-// never accepted any terms: such an org can hold an empty account (a campaign or admin entry waiting
-// on the owner) without ever having been given credit to use up.
+// never accepted any terms: such an org can hold an empty account (an admin's entry, taken back) although
+// its owner was never asked to accept them.
 func markNeedsTerms(ctx context.Context, tx Querier, orgID string, err error) error {
 	var refusal *Refusal
 	if !errors.As(err, &refusal) {

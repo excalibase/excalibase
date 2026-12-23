@@ -237,7 +237,7 @@ func (s *ProvisioningService) admitDatabaseAdd(ctx context.Context, projectID st
 		release()
 		return nil, nil, err
 	}
-	return add, release, nil
+	return add, add.holdUntilRegistered(release), nil
 }
 
 // startDatabaseAdd admits the database onto a held project and records it
