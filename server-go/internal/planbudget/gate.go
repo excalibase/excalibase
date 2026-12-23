@@ -127,7 +127,11 @@ func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta)
 	if !limited {
 		return nil
 	}
-	used, err := OrgUsage(ctx, tx, orgID)
+	services, err := OrgServices(ctx, tx, orgID)
+	if err != nil {
+		return err
+	}
+	used, err := usageOf(services)
 	if err != nil {
 		return err
 	}
@@ -142,7 +146,7 @@ func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta)
 		}
 		return g.report(ctx, orgID, refusal)
 	}
-	return g.report(ctx, orgID, Decide(used, change, ceiling))
+	return g.report(ctx, orgID, nameWaiting(Decide(used, change, ceiling), services))
 }
 
 // report passes a refusal to the hook and returns err unchanged.
@@ -245,6 +249,10 @@ type ServiceUse struct {
 	Size      Size   `json:"size"`
 	// Unrecorded marks a database whose size was never written down.
 	Unrecorded bool `json:"unrecorded,omitempty"`
+	// Waiting marks a database waiting for its deletion: it keeps its disk until it is gone.
+	Waiting bool `json:"-"`
+	// Databaseless marks the placeholder row of a project without a database.
+	Databaseless bool `json:"-"`
 	// Full is the size a serverless database's open slot left out (it bills the disk only until the slot closes);
 	// the credit meter settles it from the sleep log and clears it (EXC-996).
 	Full *Size `json:"full,omitempty"`
@@ -264,6 +272,13 @@ var ErrUnrecordedSize = errors.New("the plan budget could not read the size of o
 // OrgUsage sums what the org's databases, apps and functions runtimes reserve.
 func OrgUsage(ctx context.Context, q Querier, orgID string) (Size, error) {
 	services, err := OrgServices(ctx, q, orgID)
+	if err != nil {
+		return Size{}, err
+	}
+	return usageOf(services)
+}
+
+func usageOf(services []ServiceUse) (Size, error) {
 	var total Size
 	for _, service := range services {
 		if service.Unrecorded {
@@ -271,7 +286,7 @@ func OrgUsage(ctx context.Context, q Querier, orgID string) (Size, error) {
 		}
 		total = total.Add(service.Size)
 	}
-	return total, err
+	return total, nil
 }
 
 // OrgServices lists what the org's databases, apps and functions runtimes each reserve.
@@ -304,7 +319,8 @@ func databaseServices(ctx context.Context, q Querier, orgID string) ([]ServiceUs
 			db.PerCopy.DiskBytes = disk
 		}
 		unrecorded := db.Copies == 0 && !noDatabase && db.Status != string(domain.StatusDeleting)
-		services = append(services, ServiceUse{Kind: KindDatabase, Name: name, ProjectID: projectID, Size: ReservedDatabase(db), Unrecorded: unrecorded})
+		services = append(services, ServiceUse{Kind: KindDatabase, Name: name, ProjectID: projectID, Size: ReservedDatabase(db), Unrecorded: unrecorded,
+			Waiting: db.Status == string(domain.StatusPendingDeletion), Databaseless: noDatabase})
 		// A project waiting for its deletion is stopped, runtime included: it keeps its disk, not its CPU (EXC-1059).
 		if hasRuntime && db.Status != string(domain.StatusPendingDeletion) {
 			services = append(services, ServiceUse{Kind: KindFunctions, Name: name, ProjectID: projectID, Size: ReservedFunctions(tier)})

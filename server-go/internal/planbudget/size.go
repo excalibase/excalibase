@@ -3,6 +3,7 @@
 package planbudget
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -50,9 +51,63 @@ type Refusal struct {
 	// NeedsTerms says the ceiling is the free allowance because the org's owner never accepted the credit
 	// terms, so no credit was ever given: the credit is not used up, the terms come first.
 	NeedsTerms bool
+	// Waiting is what projects waiting for their deletion still hold of a refused disk step.
+	Waiting []Holding
 }
 
+// Holding is all the disk one project waiting for its deletion still holds: its database and its apps.
+type Holding struct {
+	ProjectID string
+	Name      string
+	// Databaseless marks a project of apps only: deleting it takes the right to delete the project, not a database.
+	Databaseless bool
+	DiskBytes    int64
+}
+
+// Rights says what one reader may do with a waiting project: see it named, and delete it.
+type Rights = func(projectID string, databaseless bool) (see, remove bool)
+
+// maxNamedWaiting is how many waiting projects a refusal names before it sums up the rest.
+const maxNamedWaiting = 10
+
+// Error names no project: it is stored as a failure reason and read by people who may not see that project.
 func (r *Refusal) Error() string {
+	return r.Message(nil)
+}
+
+// Message is Error for one reader: a project waiting for deletion is named only if they may see it, and a
+// reader who may not delete it is told who can.
+func (r *Refusal) Message(rights Rights) string {
+	text := r.numbers()
+	for _, held := range r.Waiting[:min(len(r.Waiting), maxNamedWaiting)] {
+		text += "; " + held.sentence(rights)
+	}
+	if len(r.Waiting) > maxNamedWaiting {
+		var rest int64
+		for _, held := range r.Waiting[maxNamedWaiting:] {
+			rest += held.DiskBytes
+		}
+		text += fmt.Sprintf("; and %d more waiting for deletion, holding %s of disk", len(r.Waiting)-maxNamedWaiting, formatBytes(rest))
+	}
+	return text
+}
+
+func (h Holding) sentence(rights Rights) string {
+	var see, remove bool
+	if rights != nil {
+		see, remove = rights(h.ProjectID, h.Databaseless)
+	}
+	name, way := "a deleted project", "; an admin of the organisation can delete it now"
+	if see {
+		name = h.Name
+	}
+	if remove {
+		way = ", which delete now frees"
+	}
+	return fmt.Sprintf("%s is waiting for deletion and still holds %s of disk%s", name, formatBytes(h.DiskBytes), way)
+}
+
+func (r *Refusal) numbers() string {
 	if r.NeedsTerms {
 		return fmt.Sprintf("accept the credit terms first, then your credit applies: this needs %s more %s but only %s is left of your free allowance",
 			r.amount(r.Need), r.Dimension, r.amount(r.Left))
@@ -63,6 +118,24 @@ func (r *Refusal) Error() string {
 	}
 	return fmt.Sprintf("plan budget exceeded: this needs %s more %s but only %s is left (your plan allows %s)",
 		r.amount(r.Need), r.Dimension, r.amount(r.Left), r.amount(r.Budget))
+}
+
+// nameWaiting adds to a disk refusal the projects waiting for deletion that still hold some of it.
+func nameWaiting(err error, services []ServiceUse) error {
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || refusal.Dimension != diskDim.name {
+		return err
+	}
+	disk := map[string]int64{}
+	for _, service := range services {
+		disk[service.ProjectID] += service.Size.DiskBytes
+	}
+	for _, service := range services {
+		if service.Waiting && disk[service.ProjectID] > 0 {
+			refusal.Waiting = append(refusal.Waiting, Holding{ProjectID: service.ProjectID, Name: service.Name, Databaseless: service.Databaseless, DiskBytes: disk[service.ProjectID]})
+		}
+	}
+	return err
 }
 
 func (r *Refusal) amount(s Size) string {

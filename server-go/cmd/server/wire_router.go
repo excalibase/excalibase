@@ -192,6 +192,8 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	if d.iamEnforce != nil {
 		r.Use(d.iamEnforce.Middleware)
 	}
+	// a refusal names another project only to a caller who may see it (EXC-1059).
+	r.Use(custommw.ProjectSight(store, sqlStore))
 
 	// Scrapes come from inside the cluster; the edge never reaches /metrics.
 	r.Group(func(r chi.Router) {
