@@ -20,6 +20,8 @@ const (
 	readOnlyUploadsMetric = "database.readOnly.uploads"
 	// readOnlyRescuedMetric is the hold of a database that was given its one extra gigabyte.
 	readOnlyRescuedMetric = "database.readOnly.rescued"
+	// readOnlyPaidMetric is the hold of a database on a paid plan, whose owner can grow the disk.
+	readOnlyPaidMetric    = "database.readOnly.paid"
 	readOnlyMessage       = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
 	readOnlyUploadsReason = "The database is read-only because backup files could not be uploaded and filled its disk. " +
 		"This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything"
@@ -69,7 +71,7 @@ func noticeKindOf(metric string) noticeKind {
 }
 
 func isReadOnlyMetric(metric string) bool {
-	return metric == readOnlyMetric || metric == readOnlyUploadsMetric || metric == readOnlyRescuedMetric
+	return metric == readOnlyMetric || metric == readOnlyUploadsMetric || metric == readOnlyRescuedMetric || metric == readOnlyPaidMetric
 }
 
 // ReadOnly keeps the project's read-only warning in step with the hold: one alert, so one mail, for as
@@ -83,7 +85,7 @@ func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.Databas
 		return
 	}
 	metric, message := readOnlyKind(inst, uploads)
-	for _, other := range []string{readOnlyMetric, readOnlyRescuedMetric, readOnlyUploadsMetric} {
+	for _, other := range []string{readOnlyMetric, readOnlyRescuedMetric, readOnlyUploadsMetric, readOnlyPaidMetric} {
 		// The kind a hold started as stays its kind, so that one hold is one mail.
 		if other != metric && held && findAlert(open, other) != nil {
 			return
@@ -108,6 +110,8 @@ func readOnlyKind(inst *domain.DatabaseInstance, uploads bool) (metric, message 
 		return readOnlyUploadsMetric, readOnlyUploadsReason
 	case rescued(inst):
 		return readOnlyRescuedMetric, readOnlyMessage + ". " + rescueSentence
+	case inst.Tier != domain.Free:
+		return readOnlyPaidMetric, readOnlyMessage
 	}
 	return readOnlyMetric, readOnlyMessage
 }
@@ -131,7 +135,7 @@ func (n *CustomerDiskNotices) claimID(alert domain.Alert) string {
 func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool) string {
 	name := cleanName(inst.ProjectName)
 	switch alert.Metric {
-	case readOnlyMetric, readOnlyUploadsMetric, readOnlyRescuedMetric:
+	case readOnlyMetric, readOnlyUploadsMetric, readOnlyRescuedMetric, readOnlyPaidMetric:
 		return fmt.Sprintf("Your database %q is now read-only", name)
 	case connectionsMetric:
 		return fmt.Sprintf("Your database %q is using over 90%% of its connections", name)
@@ -153,8 +157,9 @@ const (
 	oneADay            = "We send at most one of these a day for each database, not on every check."
 	readOnlyStillWorks = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Writing is refused until there is room again.\n\n"
-	readOnlyAdvice = readOnlyStillWorks + "What to do\nFree space, or move the database to a plan with a bigger disk. " +
-		"To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
+	readOnlyAdvice      = readOnlyStillWorks + "What to do\nFree space, or move the database to a plan with a bigger disk. " + readOnlyHowToDelete
+	readOnlyPaidAdvice  = readOnlyStillWorks + "What to do\nGrow the disk of this database in the Studio, or free space. " + readOnlyHowToDelete
+	readOnlyHowToDelete = "To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
 		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
 		"DROP and TRUNCATE give the space back at once. After DELETE, run VACUUM FULL on the table from your own client. " +
 		"The database takes writes again by itself once there is room.\n"
@@ -175,6 +180,8 @@ func noticeText(alert domain.Alert) noticeWords {
 	switch alert.Metric {
 	case readOnlyMetric:
 		return noticeWords{advice: readOnlyAdvice, footer: onceForThisHold}
+	case readOnlyPaidMetric:
+		return noticeWords{advice: readOnlyPaidAdvice, footer: onceForThisHold}
 	case readOnlyRescuedMetric:
 		return noticeWords{advice: rescueSentence + ".\n\n" + readOnlyAdvice, footer: onceForThisHold}
 	case readOnlyUploadsMetric:

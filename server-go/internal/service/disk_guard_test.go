@@ -297,7 +297,7 @@ func TestAnExistingFreeDatabaseGetsTheTemporaryFileCap(t *testing.T) {
 	}
 }
 
-func TestOnlyRunningFreePostgresDatabasesAreWatched(t *testing.T) {
+func TestOnlyRunningPostgresDatabasesAreWatched(t *testing.T) {
 	guard := NewDiskGuard(nil, nil, nil)
 	free := func() domain.DatabaseInstance {
 		return domain.DatabaseInstance{ProjectID: "p", Namespace: "n", DBType: domain.PostgreSQL, Tier: domain.Free, Status: string(domain.StatusActive)}
@@ -306,12 +306,16 @@ func TestOnlyRunningFreePostgresDatabasesAreWatched(t *testing.T) {
 	if !guard.Guards(&watched) {
 		t.Fatal("a running Free database is not watched")
 	}
+	paid := free()
+	paid.Tier = domain.Standard
+	if !guard.Guards(&paid) {
+		t.Fatal("a running paid database is not watched")
+	}
 	for name, change := range map[string]func(*domain.DatabaseInstance){
 		"paused":      func(i *domain.DatabaseInstance) { i.Status = string(domain.StatusPaused) },
 		"mysql":       func(i *domain.DatabaseInstance) { i.DBType = domain.MySQL },
 		"single host": func(i *domain.DatabaseInstance) { i.DeploymentMode = domain.ModeDocker },
 		"replica":     func(i *domain.DatabaseInstance) { i.Kind = domain.KindReadReplica },
-		"paid":        func(i *domain.DatabaseInstance) { i.Tier = domain.Standard },
 		"no database": func(i *domain.DatabaseInstance) { i.NoDatabase = true },
 	} {
 		inst := free()

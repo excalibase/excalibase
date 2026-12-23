@@ -15,6 +15,7 @@ func (l *diskLab) readOnly(held, uploads bool) {
 
 func TestReadOnlyNotice_OneMailForAsLongAsTheHoldLasts(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.Tier = domain.Free
 	lab.readOnly(true, false)
 	lab.readOnly(true, false)
 	subjects := lab.subjects()
@@ -104,5 +105,24 @@ func TestReadOnlyNotice_SaysTheExtraGigabyteDoesNotMakeThePlanBigger(t *testing.
 		if !strings.Contains(body, want) {
 			t.Errorf("the mail does not say %q:\n%s", want, body)
 		}
+	}
+}
+
+func TestReadOnlyNotice_TellsAPaidPlanToGrowItsDisk(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.Tier = domain.Standard
+	lab.readOnly(true, false)
+	lab.readOnly(true, false)
+	if len(lab.sender.sent) != 1 {
+		t.Fatalf("sent %d", len(lab.sender.sent))
+	}
+	body := lab.sender.sent[0].TextBody
+	for _, want := range []string{"Grow the disk", "SET TRANSACTION READ WRITE"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the mail does not say %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "1 GB") {
+		t.Errorf("a paid plan is told about the Free gigabyte:\n%s", body)
 	}
 }

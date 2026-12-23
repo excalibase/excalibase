@@ -109,7 +109,7 @@ func (g *DiskGuard) SetNotifier(notifier AlertNotifier) { g.notifier = notifier 
 // sleeping database takes no writes, a replica is read-only already.
 func (g *DiskGuard) Guards(inst *domain.DatabaseInstance) bool {
 	return hasCluster(inst) && inst.Status == string(domain.StatusActive) && inst.DeploymentMode != domain.ModeDocker &&
-		!inst.IsReadReplica() && inst.Tier == domain.Free
+		!inst.IsReadReplica()
 }
 
 // Sample looks at every database that is due.
