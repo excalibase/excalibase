@@ -347,7 +347,8 @@ func (s *LogDrainService) drainSelector(inst *domain.DatabaseInstance) (string, 
 	case s.logs == nil:
 		return "", false
 	case s.singleHost && inst.DeploymentMode == domain.ModeDocker:
-		return hostLogSelector(inst.ProjectID)
+		selector, ok := hostLogSelector(inst.ProjectID)
+		return withoutPlatformJobs(selector, inst), ok
 	case s.singleHost || inst.DeploymentMode == domain.ModeDocker || inst.Namespace == "":
 		return "", false
 	}

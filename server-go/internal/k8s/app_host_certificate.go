@@ -261,6 +261,7 @@ func (c *Client) serveIssuedHostCertificate(ctx context.Context, cert *unstructu
 }
 
 // AppHostCertificate reports whether the app's own hostname has its certificate, or why issuing failed.
+// Ready means served: an issued certificate the Ingress does not name yet (still pending) is not.
 func (c *Client) AppHostCertificate(ctx context.Context, namespace, appName string) (CertificateState, error) {
 	cert, err := c.dynamicClient.Resource(CertificateGVR).Namespace(namespace).Get(ctx, AppObjectName(appName), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -269,5 +270,9 @@ func (c *Client) AppHostCertificate(ctx context.Context, namespace, appName stri
 	if err != nil {
 		return CertificateState{}, fmt.Errorf("read app certificate: %w", err)
 	}
-	return certificateState(cert), nil
+	state := certificateState(cert)
+	if cert.GetLabels()[hostTLSLabel] == hostTLSPending {
+		state.Ready = false
+	}
+	return state, nil
 }

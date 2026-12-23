@@ -14,6 +14,8 @@
 #                      list bootstrap.sh asks for, i.e. no drift)
 #   LISTING_CODE       status the token listing answers (default 200)
 #   REVOKE_FAIL        non-empty: DELETE /api/auth/tokens/{hash} fails
+#   DOWN_FOR           number of health checks provisioning fails before it
+#                      listens; until then every call is refused
 set -u
 
 METHOD=GET URL= DATA= BEARER= WANT_CODE=0 OUT= FAIL_ON_ERROR=0 prev=
@@ -30,6 +32,8 @@ for arg in "$@"; do
   prev=$arg
 done
 printf '%s %s %s\n' "$METHOD" "$URL" "$DATA" >> "$CALL_LOG"
+# A call with no time limit hangs the install when provisioning accepts and says nothing.
+case " $* " in *" --max-time "*) ;; *) printf 'NOLIMIT %s\n' "$URL" >> "$CALL_LOG" ;; esac
 
 CODE=200
 OPEN_VAULT='{"initialized":true,"sealed":false}'
@@ -46,6 +50,15 @@ principal_exists() {
   case " ${PRINCIPALS_EXIST-svc-auth svc-graphql} " in *" $1 "*) return 0 ;; esac
   [ -f "/tmp/stub-principal-$1" ]
 }
+
+if [ -n "${DOWN_FOR:-}" ]; then
+  seen=$(cat /tmp/stub-health 2>/dev/null || echo 0)
+  case "$URL" in */healthz) seen=$((seen + 1)); echo "$seen" > /tmp/stub-health ;; esac
+  if [ "$seen" -le "$DOWN_FOR" ]; then
+    echo "curl: (7) Failed to connect to provisioning.test port 24005" >&2
+    exit 7
+  fi
+fi
 
 case "$URL" in
   */healthz) emit '{"status":"ok"}' ;;

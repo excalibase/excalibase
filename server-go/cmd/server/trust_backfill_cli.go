@@ -26,7 +26,7 @@ func trustBackfillCLI() {
 	if *dbURL == "" {
 		*dbURL = cfg.PlatformDBURL
 	}
-	sqlStore := openPlatformStoreCLI(*dbURL)
+	sqlStore := openPlatformStoreCLI(cfg, *dbURL)
 	defer sqlStore.Close()
 	if err := runTrustBackfill(context.Background(), sqlStore, cfg.Trust.GrandfatherBefore, time.Now().UTC(), os.Stdout); err != nil {
 		log.Fatalf("trust backfill: %v", err)

@@ -119,6 +119,14 @@ describe('Advisors in the database panel', () => {
     await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([u]) => u === '/provision/p1/advisors').length).toBeGreaterThan(1));
   });
 
+  test('the number on a tab counts what needs attention, not information', async () => {
+    const finding = (level: string, object: string) => ({ check: 'permission_every_row', category: 'security', level, object, message: `${level} ${object}`, fixHint: 'Limit it.' });
+    serve({ '/provision/p1/advisors': { ...PROJECT_REPORT, findings: [finding('info', 'a'), finding('warning', 'b'), finding('info', 'c')] } });
+    renderAt(<AdvisorsView project={{ projectId: 'p1' } as DatabaseInstance} />);
+    expect(await screen.findByText('info a')).toBeInTheDocument();
+    expect(screen.getByTestId('tab-security')).toHaveTextContent(/^Security1$/);
+  });
+
   test('says what the page is for once', async () => {
     serve({ '/provision/p1/advisors': PROJECT_REPORT });
     renderAt(<AdvisorsView project={{ projectId: 'p1' } as DatabaseInstance} />);

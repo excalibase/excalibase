@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/endusers"
@@ -67,6 +68,7 @@ func newStudioAuthHandlers(cfg config.AppConfig, store storage.InstanceStore, sq
 	authHandler.SetOrgStore(sqlStore)
 	authHandler.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	authHandler.SetAuditLog(sqlStore)
+	authHandler.SetDeletionQueue(accountdelete.NewPostgresStore(sqlStore.DB()))
 	studioMFAHandler := handler.NewStudioMFAHandler(sqlStore, vc, authHandler)
 	authHandler.SetStudioMFA(studioMFAHandler)
 	authHandler.SetRateCounter(rateCounter)

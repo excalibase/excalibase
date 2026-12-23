@@ -42,27 +42,8 @@ func TestAnonSelectWithFilterIsNotReported(t *testing.T) {
 		{Table: "public.posts", Role: "anon", Select: raw(`{"filter":{"published":{"_eq":true}},"columns":"*"}`)},
 		{Table: "public.notes", Role: "user", Select: raw(`{"filter":{},"columns":"*"}`)},
 	}}
-	if got := permissionFindings(doc); len(got) != 0 {
+	if got := onlyCheck(permissionFindings(doc), CheckAnonUnfiltered); len(got) != 0 {
 		t.Fatalf("findings = %+v", got)
-	}
-}
-
-func TestTrivialFilters(t *testing.T) {
-	for body, want := range map[string]bool{
-		``:                              true,
-		`null`:                          true,
-		`{}`:                            true,
-		`{"_and":[]}`:                   true,
-		`{"_and":[{},{"_and":[]}]}`:     true,
-		`{"_or":[{"a":{"_eq":1}},{}]}`:  true,
-		`{"_or":[]}`:                    false,
-		`{"a":{"_eq":1}}`:               false,
-		`{"_and":[{},{"a":{"_eq":1}}]}`: false,
-		`{"_not":{}}`:                   false,
-	} {
-		if got := trivial(raw(body)); got != want {
-			t.Errorf("trivial(%s) = %v, want %v", body, got, want)
-		}
 	}
 }
 

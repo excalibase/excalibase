@@ -88,6 +88,11 @@ describe('AdminDeleteOutcomeNotice', () => {
     expect(notice).not.toHaveTextContent(/your shared/);
   });
 
+  test('one other member is said in the singular', () => {
+    const notice = renderNotice({ kind: 'shared', email: TARGET.email, orgs: [{ id: 'o1', name: 'Acme', otherMembers: 1 }] });
+    expect(notice).toHaveTextContent('Acme (1 other member)');
+  });
+
   test('a refusal shows the reason and the projects', () => {
     const notice = renderNotice({ kind: 'refused', email: TARGET.email, message: 'this is the last platform admin', projects: ['billing-db'] });
     expect(notice).toHaveTextContent('this is the last platform admin');

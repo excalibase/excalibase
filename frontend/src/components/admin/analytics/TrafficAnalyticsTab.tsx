@@ -3,6 +3,7 @@ import { formatBytes } from '../../../utils/formatBytes';
 import { BarChart } from './BarChart';
 import { KpiRow, Lede, Loaded, Notice, Panel, shortDay } from './AnalyticsKit';
 import type { TrafficAnalytics } from '../../../api/adminAnalytics';
+import { countOf } from '../../../utils/plural';
 
 const ACCENT = 'fill-accent-primary';
 
@@ -43,7 +44,7 @@ export function TrafficAnalyticsTab() {
                   label="API requests" labels={data.requestsPerDay.map((day) => shortDay(day.day))}
                   series={[data.requestsPerDay.map((day) => day.total - (day.flagged ?? 0)), data.requestsPerDay.map((day) => day.flagged ?? 0)]}
                   seriesClasses={[ACCENT, 'fill-color-error']}
-                  tip={(i) => `${data.requestsPerDay[i].total.toLocaleString('en-US')} requests, ${data.requestsPerDay[i].flagged ?? 0} server errors`}
+                  tip={(i) => `${data.requestsPerDay[i].total.toLocaleString('en-US')} ${data.requestsPerDay[i].total === 1 ? 'request' : 'requests'}, ${countOf(data.requestsPerDay[i].flagged ?? 0, 'server error')}`}
                 />
               </Panel>
             )}
@@ -60,7 +61,7 @@ export function TrafficAnalyticsTab() {
               <BarChart
                 label="Peak database connections" labels={data.peakConnectionsPerDay.map((day) => shortDay(day.day))}
                 series={[data.peakConnectionsPerDay.map((day) => day.total)]} seriesClasses={[ACCENT]}
-                tip={(i) => `${data.peakConnectionsPerDay[i].total} connections`}
+                tip={(i) => countOf(data.peakConnectionsPerDay[i].total, 'connection')}
               />
             </Panel>
           </>

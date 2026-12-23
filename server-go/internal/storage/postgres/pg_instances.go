@@ -670,7 +670,7 @@ func (s *Store) Delete(projectID string) error {
 			return fmt.Errorf("delete %s rows: %w", table.name, err)
 		}
 	}
-	if err := deleteMembersOfLastDatabase(tx, projectID); err != nil {
+	if err := deleteUnlistedRows(tx, projectID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM database_instances WHERE project_id = $1`, projectID); err != nil {

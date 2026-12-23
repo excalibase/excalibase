@@ -168,6 +168,21 @@ func (r *HeldBackupRestorer) Restore(ctx context.Context, req HeldRestoreRequest
 	return &HeldRestoreStarted{DatabaseID: accepted.ProjectID, DatabaseName: accepted.ProjectName, ProjectID: backup.ContainerID, Status: accepted.Status}, nil
 }
 
+// heldRestoreRefusals are checkRestorable's answers of "no", apart from a check it could not make.
+var heldRestoreRefusals = []error{ErrHeldRestoreNotRestorable, ErrHeldBackupNotCompleted, ErrHeldBackupExpiring,
+	ErrHeldRestoreNotConfigured, ErrHeldRestoreProjectGone, ErrBackupStorageNotConfigured, ErrBackupLocationUnsafe}
+
+// CanRestore says whether Restore would take this backup now, so that nothing offers a restore it refuses.
+func (r *HeldBackupRestorer) CanRestore(ctx context.Context, orgID string, backup storage.RetainedServiceBackup) (bool, error) {
+	_, err := r.checkRestorable(ctx, HeldRestoreRequest{OrgID: orgID}, &backup)
+	for _, refusal := range heldRestoreRefusals {
+		if errors.Is(err, refusal) {
+			return false, nil
+		}
+	}
+	return err == nil, err
+}
+
 // checkRestorable refuses everything that makes a restore pointless before the new database is created.
 func (r *HeldBackupRestorer) checkRestorable(ctx context.Context, req HeldRestoreRequest, backup *storage.RetainedServiceBackup) (heldFormat, error) {
 	format, ok := heldRestoreFormatOf(*backup)

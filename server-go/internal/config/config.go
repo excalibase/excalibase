@@ -96,7 +96,9 @@ type AppConfig struct {
 	RegistrationMode    string // "open" (default) or "invite" — invite closes open studio signup
 	// PublicPort serves the edge only; Port serves in-cluster callers and
 	// never believes X-Forwarded-For.
-	PublicPort string
+	PublicPort        string
+	StudioPort        string // Studio pod listener, no X-Forwarded-For; see listeners.go
+	StudioLocalOrigin string // loopback page trusted for the session cookie
 	// TrustedProxyCIDRs are the peers whose X-Forwarded-For the public
 	// listener believes (the edge).
 	TrustedProxyCIDRs []*net.IPNet
@@ -133,6 +135,7 @@ type AppConfig struct {
 	// SupportEmail is where a suspended account holder appeals; AcceptableUseURL
 	// is the policy page their mail links to, one anchor per rule (EXC-841).
 	SupportEmail     string
+	HelpBot          HelpBot
 	AcceptableUseURL string
 	EmailProductName string
 	EmailReplyTo     string
@@ -687,6 +690,8 @@ func load() AppConfig {
 		NatsCDCStream:            envOr("NATS_CDC_STREAM", "CDC"),
 		RegistrationMode:         envOr("REGISTRATION_MODE", "open"),
 		PublicPort:               os.Getenv("PUBLIC_PORT"),
+		StudioPort:               os.Getenv("STUDIO_PORT"),
+		StudioLocalOrigin:        os.Getenv("STUDIO_LOCAL_ORIGIN"),
 		TrustedProxyCIDRs:        envTrustedProxyCIDRs("TRUSTED_PROXY_CIDRS"),
 		DBEndpointDomain:         envDBEndpointDomain("EXCALIBASE_DB_ENDPOINT_DOMAIN"),
 		DBEndpointPorts:          envDBEndpointPortRange("EXCALIBASE_DB_ENDPOINT_PORT_RANGE"),
@@ -734,6 +739,7 @@ func load() AppConfig {
 		ProvisioningServiceAccount:     os.Getenv("PROVISIONING_SERVICE_ACCOUNT"),
 		PodNamespace:                   os.Getenv("POD_NAMESPACE"),
 		SupportEmail:                   envOr("SUPPORT_EMAIL", "support@excalibase.io"),
+		HelpBot:                        loadHelpBot(),
 		AcceptableUseURL:               envOr("ACCEPTABLE_USE_URL", "https://excalibase.io/acceptable-use"),
 		EmailProductName:               envOr("EMAIL_PRODUCT_NAME", "Excalibase"),
 		EmailReplyTo:                   envOr("EMAIL_REPLY_TO", ""),
@@ -969,24 +975,6 @@ func (c AppConfig) CheckStudioURL() error {
 	return nil
 }
 
-// CheckPublicListener refuses to start without the edge's own listener and
-// the edge addresses it believes.
-func (c AppConfig) CheckPublicListener() error {
-	if c.PublicPort == "" {
-		return errors.New("PUBLIC_PORT must be set: the port only the edge reaches")
-	}
-	if n, err := strconv.Atoi(c.PublicPort); err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("PUBLIC_PORT %q is not a port", c.PublicPort)
-	}
-	if c.PublicPort == c.Port {
-		return errors.New("PUBLIC_PORT must differ from PORT: in-cluster callers must not reach the edge's listener")
-	}
-	if len(c.TrustedProxyCIDRs) == 0 {
-		return errors.New("TRUSTED_PROXY_CIDRS must name the edge: the public listener believes X-Forwarded-For only from it")
-	}
-	return nil
-}
-
 func parseCORSOrigins(raw string) []string {
 	if raw == "" {
 		log.Fatal("CORS_ORIGINS must be set; refusing to start with no origin allowlist")
@@ -1120,17 +1108,6 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 		log.Fatalf("%s: %v", key, err)
 	}
 	return d
-}
-
-// mcpDataPlaneURL is an address an operator set: MCP_DATA_PLANE_URL, else an
-// explicit PUBLIC_BASE_URL, never PublicBaseURL's built-in default.
-func mcpDataPlaneURL() string {
-	for _, key := range []string{"MCP_DATA_PLANE_URL", "PUBLIC_BASE_URL"} {
-		if value := strings.TrimRight(strings.TrimSpace(os.Getenv(key)), "/"); value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func envOr(key, fallback string) string {

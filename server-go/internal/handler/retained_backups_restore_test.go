@@ -23,6 +23,8 @@ import (
 // fakeHeldActions is the restorer: it records what it was asked and answers as set.
 type fakeHeldActions struct {
 	restoreErr, linkErr error
+	refused             bool
+	checkErr            error
 	restored            []service.HeldRestoreRequest
 	linked              []service.HeldDownloadRequest
 
@@ -50,6 +52,10 @@ func (f *fakeHeldActions) recorded() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.starts...)
+}
+
+func (f *fakeHeldActions) CanRestore(context.Context, string, storage.RetainedServiceBackup) (bool, error) {
+	return !f.refused, f.checkErr
 }
 
 func (f *fakeHeldActions) Restore(_ context.Context, req service.HeldRestoreRequest) (*service.HeldRestoreStarted, error) {
@@ -229,6 +235,29 @@ func TestWithoutARestorerThereAreNoWriteRoutes(t *testing.T) {
 	for _, path := range []string{restorePath, linkPath} {
 		if w := postHeld(h, path, "u1", `{}`); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s: %d", path, w.Code)
+		}
+	}
+}
+
+// The list and the single read offer Restore only where the restore would be taken (EXC-944).
+func TestAHeldBackupOffersRestoreOnlyWhereItWouldBeTaken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		actions *fakeHeldActions
+		code    int
+		offered string
+	}{
+		"taken":        {&fakeHeldActions{}, http.StatusOK, `"restorable":true`},
+		"refused":      {&fakeHeldActions{refused: true}, http.StatusOK, `"restorable":false`},
+		"not readable": {&fakeHeldActions{checkErr: errors.New("down")}, http.StatusInternalServerError, "could not read"},
+	} {
+		h, source := restoreRouter("admin", tc.actions)
+		dump := heldRecord("bk-a", "o1")
+		dump.Kind, dump.Type = service.HeldBackupKindDatabase, service.HeldBackupTypePgDump
+		source.byOrg["o1"] = []storage.RetainedServiceBackup{dump}
+		for _, path := range []string{"/orgs/o1/retained-backups", "/orgs/o1/retained-backups/bk-a"} {
+			if w := getHeld(h, path, "u1"); w.Code != tc.code || !strings.Contains(w.Body.String(), tc.offered) {
+				t.Errorf("%s %s: %d %s", name, path, w.Code, w.Body)
+			}
 		}
 	}
 }

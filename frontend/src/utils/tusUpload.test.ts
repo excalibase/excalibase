@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { api } from '../api/client';
 import { TUS_CHUNK_BYTES, TUS_THRESHOLD_BYTES, tusUpload } from './tusUpload';
 
@@ -55,11 +55,47 @@ describe('tusUpload', () => {
     expect(vi.mocked(api.patch).mock.calls.map(([, , c]) => headerOf(c, 'Upload-Offset'))).toEqual(['0', '0', String(TUS_CHUNK_BYTES)]);
   });
 
-  test('gives up after three failures in a row and says why', async () => {
-    vi.mocked(api.patch).mockRejectedValue(new Error('network'));
-    vi.mocked(api.head).mockResolvedValue({ headers: { 'upload-offset': '0' } } as never);
-    await expect(tusUpload({ projectId: 'p1', bucket: 'media', key: 'a', file: bytes(10) })).rejects.toThrow('network');
-    expect(api.patch).toHaveBeenCalledTimes(3);
+  const answered = (status: number) => Object.assign(new Error(`status ${status}`), { response: { status } });
+  // runs the upload on a fake clock and reports when it settled.
+  const settle = async (run: Promise<void>) => {
+    const outcome = run.then(() => 'sent', (err: Error) => err.message);
+    await vi.runAllTimersAsync();
+    return outcome;
+  };
+
+  describe('while another server copy may still hold the upload', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    test('keeps asking for over a minute and then recovers, also when asking fails', async () => {
+      const start = Date.now();
+      const held = () => Date.now() - start < 60_000;
+      vi.mocked(api.patch).mockImplementation(async (_url, part) => {
+        if (held()) throw answered(423);
+        return { headers: { 'upload-offset': String((part as Blob).size) } } as never;
+      });
+      vi.mocked(api.head).mockImplementation(async () => {
+        if (held()) throw answered(423);
+        return { headers: { 'upload-offset': '0' } } as never;
+      });
+      expect(await settle(tusUpload({ projectId: 'p1', bucket: 'media', key: 'a', file: bytes(10) }))).toBe('sent');
+    });
+
+    test('gives up in the end and says why', async () => {
+      vi.mocked(api.patch).mockRejectedValue(new Error('network'));
+      vi.mocked(api.head).mockResolvedValue({ headers: { 'upload-offset': '0' } } as never);
+      expect(await settle(tusUpload({ projectId: 'p1', bucket: 'media', key: 'a', file: bytes(10) }))).toBe('network');
+      expect(vi.mocked(api.patch).mock.calls.length).toBeLessThan(10);
+    });
+
+    test('a refusal that waiting cannot change is given up after three tries, at once', async () => {
+      vi.mocked(api.patch).mockRejectedValue(answered(413));
+      vi.mocked(api.head).mockResolvedValue({ headers: { 'upload-offset': '0' } } as never);
+      const start = Date.now();
+      expect(await settle(tusUpload({ projectId: 'p1', bucket: 'media', key: 'a', file: bytes(10) }))).toBe('status 413');
+      expect(api.patch).toHaveBeenCalledTimes(3);
+      expect(Date.now() - start).toBe(0);
+    });
   });
 
   test('an answer with no Location is a failure, not a hang', async () => {

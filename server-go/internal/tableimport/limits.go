@@ -75,6 +75,8 @@ var (
 type FileError struct {
 	Line int
 	Msg  string
+	// told is the database's own words, for the caller's answer alone (see DatabaseWords).
+	told string
 }
 
 func (e *FileError) Error() string {
@@ -90,6 +92,8 @@ type RowError struct {
 	Column  string `json:"column,omitempty"`
 	Value   string `json:"value,omitempty"`
 	Message string `json:"message"`
+	// told is the row in the database's own words, for the caller's answer alone (see DatabaseWords).
+	told *RowError
 }
 
 // RowErrors is a refused load: nothing was written.

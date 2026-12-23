@@ -65,7 +65,8 @@ func cutLogLines(logs string, n int, newestFirst bool) string {
 	return strings.TrimSuffix(strings.Join(kept, ""), "\n") + "\n"
 }
 
-// newestFirstText is the lines of Loki's [time, line] pairs, newest first.
+// newestFirstText is the lines of Loki's [time, line] pairs, newest first. The same line at the same time is one line:
+// the store can hold it in two streams whose labels differ.
 func newestFirstText(values [][]string) string {
 	pairs := slices.DeleteFunc(values, func(v []string) bool { return len(v) < 2 })
 	at := func(pair []string) int64 {
@@ -74,7 +75,13 @@ func newestFirstText(values [][]string) string {
 	}
 	slices.SortStableFunc(pairs, func(a, b []string) int { return cmp.Compare(at(b), at(a)) })
 	var sb strings.Builder
+	seen := make(map[[2]string]bool, len(pairs))
 	for _, pair := range pairs {
+		key := [2]string{pair[0], pair[1]}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		sb.WriteString(pair[1])
 		sb.WriteByte('\n')
 	}

@@ -265,6 +265,7 @@ const (
 	SelfAcceptInvite     Action = "self:AcceptInvite"
 	SelfAcceptTerms      Action = "self:AcceptTerms"
 	SelfAddSSHKey        Action = "self:AddSSHKey"
+	SelfAskHelp          Action = "self:AskHelp"
 	SelfChangeEmail      Action = "self:ChangeEmail"
 	SelfChangePassword   Action = "self:ChangePassword"
 	SelfChallengeSSHKey  Action = "self:ChallengeSSHKey"

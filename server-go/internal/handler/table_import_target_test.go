@@ -54,7 +54,7 @@ var oneColumn = tableimport.Options{Schema: "public", Table: "t", Mode: tableimp
 func TestImportTarget_RefusesAnImportTheDiskCannotHold(t *testing.T) {
 	target, mock := targetOver(t, "1Gi", nil)
 	mock.ExpectQuery("pg_database_size").WillReturnRows(sqlmock.NewRows([]string{"size"}).AddRow(int64(900 << 20)))
-	_, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 100<<20)
+	_, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 100<<20, tableimport.Hooks{})
 	if !errors.Is(err, tableimport.ErrDiskFull) {
 		t.Fatalf("err = %v", err)
 	}
@@ -70,7 +70,7 @@ func TestImportTarget_LoadsWhenThereIsRoom(t *testing.T) {
 	mock.ExpectExec("set_config").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`CREATE TABLE "public"."t"`).WillReturnError(errors.New("stop here"))
 	mock.ExpectRollback()
-	_, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 1<<20)
+	_, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 1<<20, tableimport.Hooks{})
 	if err == nil || !strings.Contains(err.Error(), "stop here") {
 		t.Fatalf("err = %v", err)
 	}
@@ -79,17 +79,67 @@ func TestImportTarget_LoadsWhenThereIsRoom(t *testing.T) {
 func TestImportTarget_AnUnknownDiskSizeLeavesItToPostgres(t *testing.T) {
 	target, mock := targetOver(t, "", nil)
 	mock.ExpectBegin().WillReturnError(errors.New("no begin"))
-	if _, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 1<<20); err == nil {
+	if _, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 1<<20, tableimport.Hooks{}); err == nil {
 		t.Fatal("expected the begin error")
 	}
 }
 
 func TestImportTarget_RefusesBadProjectsAndClosedPools(t *testing.T) {
 	target, _ := targetOver(t, "5Gi", errors.New("sealed"))
-	if _, err := target.Load(context.Background(), "../x", oneColumn, oneRow(t), 1); err == nil {
+	if _, err := target.Load(context.Background(), "../x", oneColumn, oneRow(t), 1, tableimport.Hooks{}); err == nil {
 		t.Fatal("an invalid project id was accepted")
 	}
-	if _, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 1); err == nil {
+	if _, err := target.Load(context.Background(), importProject, oneColumn, oneRow(t), 1, tableimport.Hooks{}); err == nil {
 		t.Fatal("a pool error was swallowed")
+	}
+}
+
+// The probe reads through the same pools: a project that is gone says so, and a database that cannot be opened is
+// an error, never an answer about the transaction.
+func TestImportProbe(t *testing.T) {
+	instances := fakestore.NewInstances()
+	_ = instances.Create(&domain.DatabaseInstance{ProjectID: importProject})
+	probe := (&SchemaHandler{pools: mockPools{err: errors.New("sealed")}, instances: instances}).NewImportProbe()
+	for projectID, want := range map[string]bool{importProject: true, "proj_gone": false} {
+		if got, err := probe.Exists(projectID); err != nil || got != want {
+			t.Errorf("exists %s = %v %v", projectID, got, err)
+		}
+	}
+	if status, err := probe.TxStatus(context.Background(), importProject, "1"); err == nil || status != "" {
+		t.Errorf("status %q %v", status, err)
+	}
+	if err := probe.EndSessions(context.Background(), importProject, "tag"); err == nil {
+		t.Error("a pool error was swallowed")
+	}
+}
+
+func TestImportProbe_ReadsTheProjectsDatabase(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("pg_xact_status").WithArgs("7").WillReturnRows(sqlmock.NewRows([]string{"s"}).AddRow("committed"))
+	mock.ExpectExec("pg_terminate_backend").WithArgs("tag").WillReturnResult(sqlmock.NewResult(0, 1))
+	probe := (&SchemaHandler{pools: mockPools{db: db}}).NewImportProbe()
+	if status, err := probe.TxStatus(context.Background(), importProject, "7"); err != nil || status != "committed" {
+		t.Fatalf("status %q %v", status, err)
+	}
+	if err := probe.EndSessions(context.Background(), importProject, "tag"); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := probe.Exists(importProject); err != nil || !exists {
+		t.Fatalf("with no instance store nothing is called gone: %v %v", exists, err)
+	}
+}
+
+func TestAnnounceImported(t *testing.T) {
+	(&SchemaHandler{}).AnnounceImported(context.Background(), importProject) // nothing listens
+	publisher := &recordingPublisher{}
+	h := &SchemaHandler{}
+	h.SetPublisher(publisher)
+	h.AnnounceImported(context.Background(), importProject)
+	if len(publisher.events) != 1 || publisher.events[0].ProjectID != importProject || publisher.events[0].Kind != domain.SchemaChangeKind {
+		t.Fatalf("events %+v", publisher.events)
 	}
 }

@@ -1,5 +1,6 @@
 import { isValidAppName } from './appName';
 import type { App, AppSubmission, EnvVar, SecretRef, VarKind } from '../../api/apps';
+import { countOf } from '../../utils/plural';
 
 export interface EnvRow {
   id: number;
@@ -253,7 +254,7 @@ export function validateAppForm(
   }
   Object.assign(errors, exposureErrors(values));
   if (!wholeNumberIn(values.replicas, 0, maxReplicas)) {
-    errors.replicas = `Choose between 0 and ${maxReplicas} copies.`;
+    errors.replicas = `Choose between 0 and ${countOf(maxReplicas, 'copy', 'copies')}.`;
   }
   if (values.healthCheckPath !== '' && !HEALTH_PATH.test(values.healthCheckPath)) {
     errors.healthCheckPath =

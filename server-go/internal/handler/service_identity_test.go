@@ -307,7 +307,7 @@ func TestAdminMayNotRotateAHumanToken(t *testing.T) {
 	f := newIdentityFixture(t)
 	hash := auth.HashToken(f.human)
 	w := f.do(http.MethodPost, routeAuthTokens+"/"+hash+rotateSuffix, f.admin, "")
-	if w.Code != http.StatusForbidden {
+	if w.Code != http.StatusNotFound {
 		t.Fatalf("admin rotated another human's PAT: "+bodyFmt, w.Code, w.Body.String())
 	}
 }

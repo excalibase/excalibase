@@ -319,10 +319,10 @@ func TestDeployLogTail_ReadsOnlyThePodsOfTheNewRevision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeployLogTail: %v", err)
 	}
-	if !strings.Contains(tail, "web-new") {
+	if !strings.Contains(tail, "copy-new") {
 		t.Errorf("tail = %q, want the new revision's pod", tail)
 	}
-	if strings.Contains(tail, "web-old") {
+	if strings.Contains(tail, "copy-old") {
 		t.Errorf("tail = %q: the serving pod's log is not why the deploy failed", tail)
 	}
 }

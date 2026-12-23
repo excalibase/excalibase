@@ -390,8 +390,8 @@ export function AppForm({
         <div>
           <Heading level={4} className="text-sm font-semibold text-text-primary">Variables</Heading>
           <p className="text-xs text-text-tertiary">
-            A value, a connection to this project's database, or a secret kept in the project's
-            vault.
+            A value, a connection to this project's database, or a secret stored encrypted for the
+            project.
           </p>
           <p className="text-xs text-text-tertiary">
             Names are letters, digits and underscores, not starting with a digit; up to 100

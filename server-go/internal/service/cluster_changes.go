@@ -66,6 +66,8 @@ type ClusterSettings struct {
 	// CopiesWaitingForRoom counts the copies whose pod is Pending because no server has the disk room for
 	// its volume: the copies change was taken but that copy has not joined (EXC-1056). 0 is none.
 	CopiesWaitingForRoom int64 `json:"copiesWaitingForRoom"`
+	// DiskGrowFailed is true while a bigger disk could not be added to a copy (EXC-1191).
+	DiskGrowFailed bool `json:"diskGrowFailed"`
 	// MaxCopies is the most copies one database may run on the organization's
 	// plan; 0 while per-database copies are off, when Studio offers no choice.
 	MaxCopies int `json:"maxCopies"`
@@ -139,6 +141,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		Instances:        instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, instancePodSelector(cluster.GetName())), MaxCopies: maxCopies, GrowRestartsPrimary: instances <= 1 && !k8s.SpreadsFromTheFirstCopy(cluster), ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
+		DiskGrowFailed:    s.diskGrowFailed(ctx, inst, "cnpg.io/cluster="+cluster.GetName()),
 	}, nil
 }
 
@@ -188,11 +191,15 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	if err := s.k8sClient.ClusterVolumesExpandable(ctx, inst.Namespace, cluster.GetName()); err != nil {
 		return err
 	}
-	if err := s.requireDiskGrowth(ctx, inst.Namespace, s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
+	if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
 		return err
 	}
 	grown := k8s.WithStorageSize(cluster, size)
 	return s.reserveClusterChange(ctx, cluster, grown, "growing the database's disk to "+size, func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, size, func() error {
 			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown)
 		})
@@ -338,6 +345,10 @@ func (s *ProvisioningService) commitTierChange(ctx context.Context, inst *domain
 	// The write that resizes the database also ends any change planned for later.
 	next := k8s.WithPlanChange(change.retiered, nil)
 	if err := s.reserveClusterChange(ctx, change.cluster, next, "moving the database onto the "+string(change.orgTier)+" plan", func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireRoomForPlan(ctx, inst, change.cluster, change.plan, change.disk); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, change.disk, func() error {
 			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, next)
 		})
@@ -464,6 +475,9 @@ func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *doma
 	if err != nil {
 		return err
 	}
+	if ask.Holds, err = s.k8sClient.ClaimNodes(ctx, inst.Namespace, cluster.GetName()); err != nil {
+		return withDetail(ErrNodePlacementUnknown, "%v", err)
+	}
 	return s.requireRoomOnNodes(ctx, hosts, plan, cpu, memory, ask)
 }
 
@@ -526,12 +540,20 @@ func (s *ProvisioningService) nodeRefusal(node k8s.NodeCapacity, host bool, need
 	if host {
 		needCPU, needMemory = max(0, need.wantCPU-need.hasCPU), max(0, need.wantMemory-need.hasMemory)
 	}
+	// A volume stays where it is, pod or not, and is asked about first: its growth is what cannot move.
+	holds := host || ask.Holds[node.Name]
+	disk := ""
+	if room != nil {
+		disk = noDiskBecause(room, node.Name, holds, ask)
+	}
+	if disk != "" && holds {
+		return disk, true
+	}
 	// A node already running an instance needs no new slot; any other needs one.
-	if why = noRoomBecause(node, host, needCPU, needMemory, s.capacityHeadroomPercent); why != "" || room == nil {
+	if why = noRoomBecause(node, host, needCPU, needMemory, s.capacityHeadroomPercent); why != "" {
 		return why, false
 	}
-	why = noDiskBecause(room, node.Name, host, ask)
-	return why, why != "" && host
+	return disk, false
 }
 
 // noRoomBecause says why a node cannot take an instance needing this much, or "" when it can.

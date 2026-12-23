@@ -241,7 +241,7 @@ func TestADocumentDBExportBundlesTheDatabaseDumpAndEveryCollection(t *testing.T)
 
 func TestADocumentDBExportIsRefusedWithoutADocumentDumper(t *testing.T) {
 	svc, _ := snapshotFixture(t, true, nil)
-	if _, err := svc.PrepareSnapshot(context.Background(), testSnapDB, domain.SnapshotExportRequest{}); err == nil {
+	if _, err := svc.PrepareSnapshot(context.Background(), testSnapDB, domain.SnapshotExportRequest{}); !errors.Is(err, ErrDocumentExportUnavailable) {
 		t.Fatal("an export that would leave the documents out must fail")
 	}
 }

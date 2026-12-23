@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { GuardedLink } from '../../services/v2/GuardedLink';
 import { mayLeave } from '../../../stores/held-secret';
-import { ChevronDown, CircleHelp, LifeBuoy, LogOut, Moon, Search, Sun, KeyRound, UserRound } from 'lucide-react';
+import { ChevronDown, CircleHelp, LifeBuoy, LogOut, MessageCircleQuestion, Moon, Search, Sun, KeyRound, UserRound } from 'lucide-react';
 import { DOCS_URL } from './navV2';
 import { useAuthStore } from '../../../stores/auth-store';
 import { useDarkMode } from '../../../hooks/useDarkMode';
-import { useSupportEmail } from '../../../hooks/useDeploymentMode';
+import { useHelpBotOffered, useSupportEmail } from '../../../hooks/useDeploymentMode';
+import { HELP_ASSISTANT_LABEL, HelpAssistant } from '../../help/HelpAssistant';
 
 const ICON_BUTTON = 'p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover min-w-10 min-h-10 inline-flex items-center justify-center';
 
@@ -27,6 +28,8 @@ export function usePopup() {
 // No notifications API exists yet, so the top bar has no bell; it returns with the API.
 // On the admin host there are no customer pages to search or open: no search box, and an account menu of sign-out and theme only.
 export function TopBar({ left, onSearch }: { readonly left?: ReactNode; readonly onSearch?: () => void }) {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpOffered = useHelpBotOffered() && onSearch !== undefined;
   return (
     <header className="flex flex-wrap items-center gap-3 px-4 py-2 bg-surface-card border-b border-border-primary flex-shrink-0 max-md:flex-nowrap max-md:gap-2 max-md:px-3">
       <GuardedLink to="/" className="flex items-center gap-2 font-bold text-text-primary" aria-label="Excalibase home">
@@ -41,16 +44,21 @@ export function TopBar({ left, onSearch }: { readonly left?: ReactNode; readonly
         <kbd className="rounded border border-border-primary px-1.5 text-[11px] max-md:hidden">⌘K</kbd>
       </button> : <span className="flex-1" />}
       <div className="ml-auto flex items-center gap-1 max-md:ml-0 max-md:flex-shrink-0">
+        {helpOffered && <button type="button" aria-label={HELP_ASSISTANT_LABEL} title={HELP_ASSISTANT_LABEL} onClick={() => setHelpOpen(true)}
+          className={`${ICON_BUTTON} max-md:!hidden`}>
+          <MessageCircleQuestion className="w-[18px] h-[18px]" aria-hidden="true" />
+        </button>}
         <a href={DOCS_URL} target="_blank" rel="noreferrer" aria-label="Help and docs" className={`${ICON_BUTTON} max-md:!hidden`}>
           <CircleHelp className="w-[18px] h-[18px]" aria-hidden="true" />
         </a>
-        <AccountMenu customerPages={onSearch !== undefined} />
+        <AccountMenu customerPages={onSearch !== undefined} onAskHelp={helpOffered ? () => setHelpOpen(true) : undefined} />
       </div>
+      {helpOffered && <HelpAssistant open={helpOpen} onClose={() => setHelpOpen(false)} />}
     </header>
   );
 }
 
-export function AccountMenu({ customerPages }: { readonly customerPages: boolean }) {
+export function AccountMenu({ customerPages, onAskHelp }: { readonly customerPages: boolean; readonly onAskHelp?: () => void }) {
   const { open, setOpen, ref } = usePopup();
   const { user, logout } = useAuthStore();
   const { dark, toggle } = useDarkMode();
@@ -70,6 +78,8 @@ export function AccountMenu({ customerPages }: { readonly customerPages: boolean
           {customerPages && <GuardedLink role="menuitem" to="/account/tokens" onClick={() => setOpen(false)} className={item}><KeyRound className="w-4 h-4" /> Access keys</GuardedLink>}
           {/* The bar has no room for the help icon on a phone, so it is here. */}
           <a role="menuitem" href={DOCS_URL} target="_blank" rel="noreferrer" className={`${item} md:hidden`}><CircleHelp className="w-4 h-4" /> Help and docs</a>
+          {onAskHelp && <button role="menuitem" type="button" onClick={() => { setOpen(false); onAskHelp(); }} className={`${item} md:hidden`}>
+            <MessageCircleQuestion className="w-4 h-4" /> {HELP_ASSISTANT_LABEL}</button>}
           {supportEmail && <a role="menuitem" href={`mailto:${supportEmail}`} className={item}><LifeBuoy className="w-4 h-4" /> Contact support</a>}
           <button role="menuitem" type="button" onClick={toggle} className={item}>
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />} {dark ? 'Light theme' : 'Dark theme'}

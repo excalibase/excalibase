@@ -14,6 +14,7 @@ import {
 } from '../components/auth/NewPasswordFields';
 import { serverErrorMessage } from '../utils/serverError';
 import { usernameError } from '../utils/names';
+import { countOf } from '../utils/plural';
 
 type Step = 'init' | 'shares' | 'unseal' | 'admin' | 'done';
 
@@ -210,7 +211,7 @@ export function SetupPage() {
 
         <div className="mb-4 px-3 py-2 rounded-lg bg-warn-surface border border-warn-border text-xs text-warn-text">
           Distribute shares across separate trusted people. Losing more than{' '}
-          {issuedKeys.shares.length - issuedKeys.threshold} share(s) makes the vault unrecoverable.
+          {countOf(issuedKeys.shares.length - issuedKeys.threshold, 'share')} makes the vault unrecoverable.
           Clipboard auto-clears after 30 seconds.
         </div>
 

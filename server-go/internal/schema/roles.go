@@ -30,6 +30,7 @@ func (i *Introspector) GetRoles(ctx context.Context, db *sql.DB) ([]RoleInfo, er
 		if pgroles.IsReserved(r.Name) && !slices.Contains(pgroles.CustomerHeldRoles(), r.Name) {
 			continue
 		}
+		r.Platform = pgroles.IsReserved(r.Name)
 		roles = append(roles, r)
 	}
 	return roles, rows.Err()

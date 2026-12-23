@@ -147,6 +147,8 @@ type RoleInfo struct {
 	CreateDB   bool   `json:"createDb"`
 	CreateRole bool   `json:"createRole"`
 	ConnLimit  int    `json:"connLimit"`
+	// Platform marks a login the customer holds and the platform keeps: a drop of it is always refused.
+	Platform bool `json:"platform,omitempty"`
 }
 
 type CreateRoleRequest struct {

@@ -42,6 +42,9 @@ type KubeClient interface {
 	// holds the volume, and a Terminating pod still holds its CPU request,
 	// which is what cluster capacity admission plans against.
 	ListPVCs(ctx context.Context, namespace string) ([]string, error)
+	// DiskGrowthFailed reports whether any claim the selector matches carries a
+	// failed volume expansion.
+	DiskGrowthFailed(ctx context.Context, namespace, selector string) (bool, error)
 	ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error
 	GetCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error)
 	// UpdateCRD replaces an existing resource. Use it for objects fetched
@@ -50,6 +53,9 @@ type KubeClient interface {
 	DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error
 	// DeleteJobWithPods deletes a Job and what it owns; one already gone is not an error.
 	DeleteJobWithPods(ctx context.Context, namespace, name string) error
+	// DeletePod deletes one pod and, with it, the ephemeral volumes it owns;
+	// one already gone is not an error.
+	DeletePod(ctx context.Context, namespace, name string) error
 	// CRDExists reports whether the named resource is still present. Used to
 	// confirm a database Cluster is really gone before its namespace is
 	// deleted — a namespace removed under a live Cluster wedges the
@@ -200,6 +206,8 @@ type KubeClient interface {
 	LVMVolumeGroupBytes(ctx context.Context, namespace, volumeGroup string) (int64, error)
 	// NodeVolumeRoom is the largest volume a storage class can still create on each server; nil when the class has no per-server report.
 	NodeVolumeRoom(ctx context.Context, storageClass string) (map[string]int64, error)
+	// ClaimNodes is the servers a database's volumes are placed on, whether or not a pod runs.
+	ClaimNodes(ctx context.Context, namespace, clusterName string) (map[string]bool, error)
 	// RequireSizedStorageClass refuses a class that does not hold volumes to their size.
 	RequireSizedStorageClass(ctx context.Context, name string, provisioners []string) error
 	// RequireNoexecStorageClass refuses a class that does not mount its volumes noexec, nosuid and nodev.

@@ -52,10 +52,21 @@ func backfillRead(pattern string) Row {
 	}
 }
 
+// importRead is a read of the table imports (EXC-1179): a run names the table and the rows it refused, so reading
+// one takes the rung that imports.
+func importRead(pattern string) Row {
+	return Row{
+		Methods: get, Pattern: "/api/schema/{projectId}/import/runs" + pattern,
+		Auth: AuthSession, Action: authz.SchemaImport, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret,
+	}
+}
+
 func schemaReadRows() []Row {
 	return []Row{
 		backfillRead(""),
 		backfillRead("/{jobId}"),
+		importRead(""),
+		importRead("/{runId}"),
 		refusedOnMySQL(schemaRead(authz.SchemaGetAdvisors, "/advisors/performance"), mysqlNoAdvisors),
 		refusedOnMySQL(schemaRead(authz.SchemaGetAdvisors, "/advisors/security"), mysqlNoAdvisors),
 		mysqlCapable(schemaRead(authz.SchemaTestConnection, "/connection-test")),

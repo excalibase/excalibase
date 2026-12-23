@@ -209,6 +209,7 @@ var catalogue = []Action{
 	SelfAcceptInvite,
 	SelfAcceptTerms,
 	SelfAddSSHKey,
+	SelfAskHelp,
 	SelfChangeEmail,
 	SelfChangePassword,
 	SelfChallengeSSHKey,

@@ -227,7 +227,7 @@ func (a *MySQLBackupAdapter) BackupStatusOf(ctx context.Context, inst *domain.Da
 		return "", fmt.Errorf("backup %s not found for project %s", backupID, inst.ProjectID)
 	}
 	job, err := a.kube.GetCRD(ctx, k8s.JobGVR, inst.Namespace, backupID)
-	if err != nil || !k8s.IsMySQLBackupJob(job, inst.ProjectID) {
+	if err != nil || !k8s.IsMySQLBackupJob(job, inst.Infra) {
 		return a.recordedStatusOf(ctx, inst, backupID)
 	}
 	switch k8s.MySQLBackupJobState(job).Phase {
@@ -395,7 +395,7 @@ func (a *MySQLBackupAdapter) backupJobs(ctx context.Context, inst *domain.Databa
 	}
 	jobs := make([]*unstructured.Unstructured, 0, len(all))
 	for _, job := range all {
-		if k8s.IsMySQLBackupJob(job, inst.ProjectID) {
+		if k8s.IsMySQLBackupJob(job, inst.Infra) {
 			jobs = append(jobs, job)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"strings"
@@ -21,26 +22,51 @@ import (
 	k8sunstructured "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// unsealVaultInteractive prompts for Shamir shares and unseals the vault.
-// This is the security gate — only someone with unseal keys can proceed.
-func unsealVaultInteractive(v *vault.Vault) error {
+// unlockCLIVault opens the vault for a command. An install whose server opens its own vault (single host,
+// automatic unseal) never gave its operator a share, so the command opens it with the server's key, which
+// whoever can run the command can read. Everywhere else the operator is asked for the shares (EXC-1188).
+func unlockCLIVault(v *vault.Vault, cfg config.AppConfig, readSecret func(prompt string) (string, error)) error {
 	if !v.Initialized() {
 		return fmt.Errorf("vault is not initialized — start the server first")
 	}
 	if !v.Sealed() {
 		return nil
 	}
+	if localVaultNeedsAutoReady(cfg) {
+		err := vault.EnsureReady(v, cfg.StoragePath+"/unseal.key", config.VaultUnsealKey())
+		if err == nil && !v.Sealed() {
+			return nil
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		// The server's key was one share of several, or a stale one: the operator's shares start afresh.
+		v.ResetUnseal()
+	}
+	return unsealVaultInteractive(v, readSecret)
+}
 
+// unlockCLIVaultAsConfigured reads the unseal settings the server reads, then opens the vault.
+func unlockCLIVaultAsConfigured(v *vault.Vault, cfg config.AppConfig, readSecret func(prompt string) (string, error)) error {
+	unseal, err := config.LoadVaultUnseal()
+	if err != nil {
+		return fmt.Errorf("unseal configuration: %w", err)
+	}
+	cfg.VaultUnseal = unseal
+	return unlockCLIVault(v, cfg, readSecret)
+}
+
+// unsealVaultInteractive prompts for Shamir shares, never echoed, and unseals the vault.
+func unsealVaultInteractive(v *vault.Vault, readSecret func(prompt string) (string, error)) error {
 	fmt.Println("\nVault is sealed. Enter unseal shares to proceed.")
 	fmt.Println("(Press Ctrl+C to cancel)")
-	scanner := bufio.NewScanner(os.Stdin)
 
 	for i := 1; ; i++ {
-		fmt.Printf("Share %d: ", i)
-		if !scanner.Scan() {
-			return fmt.Errorf("input cancelled")
+		share, err := readSecret(fmt.Sprintf("Share %d: ", i))
+		if err != nil {
+			return fmt.Errorf("input cancelled: %w", err)
 		}
-		share := strings.TrimSpace(scanner.Text())
+		share = strings.TrimSpace(share)
 		if share == "" {
 			return fmt.Errorf("empty share")
 		}
@@ -64,10 +90,10 @@ func unsealVaultInteractive(v *vault.Vault) error {
 	return nil
 }
 
-// openPlatformStoreCLI opens the platform store and requires an interactive
-// unseal of the vault that lives on it as proof of authority. Exits the
-// process on any failure; callers own closing the store.
-func openPlatformStoreCLI(dbURL string) *pgstore.Store {
+// openPlatformStoreCLI opens the platform store and the vault that lives on it;
+// opening the vault is the command's proof of authority. Exits the process on
+// any failure; callers own closing the store.
+func openPlatformStoreCLI(cfg config.AppConfig, dbURL string) *pgstore.Store {
 	sqlStore, err := pgstore.New(dbURL)
 	if err != nil {
 		log.Fatalf("Open database: %v", err)
@@ -77,7 +103,7 @@ func openPlatformStoreCLI(dbURL string) *pgstore.Store {
 		sqlStore.Close()
 		log.Fatalf("Open vault: %v", err)
 	}
-	if err := unsealVaultInteractive(v); err != nil {
+	if err := unlockCLIVaultAsConfigured(v, cfg, readSecretFromTerminal(os.Stdin)); err != nil {
 		sqlStore.Close()
 		log.Fatalf("Vault: %v", err)
 	}
@@ -96,37 +122,59 @@ func resetPasswordCLI() {
 		*dbURL = cfg.PlatformDBURL
 	}
 
-	sqlStore := openPlatformStoreCLI(*dbURL)
+	sqlStore := openPlatformStoreCLI(cfg, *dbURL)
 	defer sqlStore.Close()
 
-	// Find user
-	ctx := context.Background()
-	user, err := sqlStore.FindUserByUsername(ctx, *username)
-	if err != nil {
-		log.Fatalf("User '%s' not found: %v", *username, err)
+	if err := runPasswordReset(context.Background(), sqlStore, *username, os.Stdout); err != nil {
+		log.Fatalf("Reset password: %v", err)
 	}
+}
 
-	// 4. Generate new password
+// passwordResetStore is what reset-password reads and writes.
+type passwordResetStore interface {
+	auth.CredentialTokens
+	DropStudioMFAChallenges(ctx context.Context, userID string) error
+	FindUserByUsername(ctx context.Context, username string) (*domain.User, error)
+	UpdateUserPassword(ctx context.Context, username, passwordHash string) error
+}
+
+// runPasswordReset gives the account a new random password, prints it and ends what the old one opened, as the
+// mailed reset does: every session, every access key and any two-step sign-in half done. These are rows of the platform database, so every copy of the server refuses them from then on.
+func runPasswordReset(ctx context.Context, store passwordResetStore, username string, out io.Writer) error {
+	user, err := store.FindUserByUsername(ctx, username)
+	if err != nil {
+		return fmt.Errorf("user %q not found: %w", username, err)
+	}
 	passBytes := make([]byte, 16)
-	rand.Read(passBytes)
+	if _, err := rand.Read(passBytes); err != nil {
+		return fmt.Errorf("generate password: %w", err)
+	}
 	newPassword := hex.EncodeToString(passBytes)
-
 	hash, err := auth.HashPassword(newPassword)
 	if err != nil {
-		log.Fatalf("Hash password: %v", err)
+		return fmt.Errorf("hash password: %w", err)
 	}
-
-	// 5. Update
-	if err := sqlStore.UpdateUserPassword(ctx, user.Username, hash); err != nil {
-		log.Fatalf("Update password: %v", err)
+	if err := store.UpdateUserPassword(ctx, user.Username, hash); err != nil {
+		return fmt.Errorf("update password: %w", err)
 	}
+	_, _ = fmt.Fprintf(out, `=== PASSWORD RESET ===
+  Username: %s
+  Password: %s
+  Login at POST /api/auth/login (send X-Return-Session-Token: true to get the token in the body)
+======================
 
-	fmt.Println("=== PASSWORD RESET ===")
-	fmt.Printf("  Username: %s\n", user.Username)
-	fmt.Printf("  Password: %s\n", newPassword)
-	fmt.Println("  Login at POST /api/auth/login (send X-Return-Session-Token: true to get the token in the body)")
-	fmt.Println("======================")
-	fmt.Println("\nStore this password securely. It will not be shown again.")
+Store this password securely. It will not be shown again.
+`, user.Username, newPassword)
+	// After the update, so a sign-in with the old password in between is ended too.
+	revoked, err := auth.EndCredentials(ctx, store, user.ID, auth.CredentialSweep{AccessKeys: true})
+	if err != nil {
+		return fmt.Errorf("the password is changed but older sessions or access keys still work; run reset-password again: %w", err)
+	}
+	if err := store.DropStudioMFAChallenges(ctx, user.ID); err != nil {
+		return fmt.Errorf("the password is changed but a two-step sign-in half done with the old one is still open; run reset-password again: %w", err)
+	}
+	_, _ = fmt.Fprintf(out, "Every older session of this account has been signed out and %d access key(s) revoked.\n", revoked)
+	return nil
 }
 
 // discoveredInstance holds data about a CNPG cluster found during namespace scan.
@@ -153,7 +201,7 @@ func recoverInstancesCLI() {
 		*dbURL = cfg.PlatformDBURL
 	}
 
-	sqlStore := openPlatformStoreCLI(*dbURL)
+	sqlStore := openPlatformStoreCLI(cfg, *dbURL)
 	defer sqlStore.Close()
 
 	ctx := context.Background()
@@ -347,10 +395,10 @@ func helpText() string {
 
 Commands:
   (none)              Start the HTTP server
-  reset-password      Reset admin password (vault-gated)
+  reset-password      Reset admin password; signs out its sessions and revokes its access keys (vault-gated)
   tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
   app-registry        keys <key file> <public file> | check: the registry of built images (single host)
-  recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
+  recover-instances   Re-discover K8s clusters into the platform database (vault-gated)
   vault status        Show whether the running server's vault is sealed
   vault unseal        Unseal the running server's vault (prompts for the key)
   migrate             Run the platform migrations and exit (the pre-upgrade Job; exit 1 on failure)

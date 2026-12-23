@@ -197,6 +197,19 @@ describe('snapshots', () => {
   });
 });
 
+describe('snapshots of a DocumentDB project (EXC-1201)', () => {
+  test('are not offered on a single host, and the page says why', () => {
+    const { container } = renderTab(<SnapshotsView project={{ ...database(), documentDb: true, deploymentMode: 'docker' }} />, '/project/p1');
+    expect(screen.getByText(/not available for DocumentDB projects on this install/)).toBeInTheDocument();
+    expect(container.querySelector('form')).toBeNull();
+  });
+
+  test('are offered on a cluster, where the export carries the documents', () => {
+    const { container } = renderTab(<SnapshotsView project={{ ...database(), documentDb: true, deploymentMode: 'k8s' }} />, '/project/p1');
+    expect(container.querySelector('form')).not.toBeNull();
+  });
+});
+
 describe('advisors', () => {
   test('a Developer sees the checks', async () => {
     renderTab(<AdvisorsView project={database()} />, '/project/p1');

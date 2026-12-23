@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -80,5 +82,20 @@ func TestASingleHostProjectStillSaysItIsOne(t *testing.T) {
 	raw, _ := json.Marshal((&ProvisioningHandler{}).projectResponse(userContext("user"), inst))
 	if !strings.Contains(string(raw), `"deploymentMode":"docker"`) {
 		t.Fatalf("Studio reads docker to hide what a single host lacks: %s", raw)
+	}
+}
+
+// A container project's namespace is the platform's own name for it (EXC-1070).
+func TestACustomersContainerProjectNamesNoNamespace(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleOwner, 1)
+	created := f.do(http.MethodPost, "/api/projects", containerCreate)
+	listed := f.do(http.MethodGet, "/api/projects", "")
+	for _, answer := range []*httptest.ResponseRecorder{created, listed} {
+		if answer.Code >= http.StatusMultipleChoices || !strings.Contains(answer.Body.String(), `"name":"Shop"`) {
+			t.Fatalf("answer: %d %s", answer.Code, answer.Body)
+		}
+		if strings.Contains(answer.Body.String(), "namespace") {
+			t.Errorf("the namespace is shown to the customer: %s", answer.Body)
+		}
 	}
 }

@@ -121,8 +121,8 @@ func TestShortenAccessKey_RefusesWhatItShouldNot(t *testing.T) {
 	later := time.Now().Add(24 * time.Hour)
 	f.ts.tokens["EXCKOTHER"] = &domain.AccessToken{TokenHash: "EXCKOTHER", KeyID: "EXCKOTHER", UserID: "someone-else", SecretHash: "x",
 		Status: domain.TokenStatusActive, ExpiresAt: &later}
-	if code, _ := f.shorten(t, "EXCKOTHER", `{"expiresInSeconds":60}`); code != http.StatusForbidden && code != http.StatusNotFound {
-		t.Errorf("another person's key: %d, want 403 or 404", code)
+	if code, _ := f.shorten(t, "EXCKOTHER", `{"expiresInSeconds":60}`); code != http.StatusNotFound {
+		t.Errorf("another person's key: %d, want 404", code)
 	}
 	if got := f.expiryOfKey("EXCKOTHER"); got == nil || !got.Equal(later) {
 		t.Errorf("another person's key changed: %v", got)

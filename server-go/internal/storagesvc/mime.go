@@ -14,22 +14,28 @@ import (
 // not a well-formed media type is rejected rather than guessed at, so a
 // value crafted to confuse a string comparison ("image/png x=", a bare
 // "image") never reaches the allow-list.
+// mimeField names the value in a refusal: the upload API calls it mimeType, the function runtime contentType.
+const (
+	mimeField  = "mimeType (the content type)"
+	msgBadMIME = "%s %q is not a valid media type"
+)
+
 func normaliseMIME(value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
-		return "", invalidf("contentType is required")
+		return "", invalidf("%s is required", mimeField)
 	}
 	mediaType, _, err := mime.ParseMediaType(trimmed)
 	if err != nil {
-		return "", invalidf("contentType %q is not a valid media type", value)
+		return "", invalidf(msgBadMIME, mimeField, value)
 	}
 	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
 	if strings.Count(mediaType, "/") != 1 {
-		return "", invalidf("contentType %q is not a valid media type", value)
+		return "", invalidf(msgBadMIME, mimeField, value)
 	}
 	kind, subtype, _ := strings.Cut(mediaType, "/")
 	if kind == "" || subtype == "" {
-		return "", invalidf("contentType %q is not a valid media type", value)
+		return "", invalidf(msgBadMIME, mimeField, value)
 	}
 	return mediaType, nil
 }

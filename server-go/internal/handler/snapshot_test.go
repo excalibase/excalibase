@@ -265,3 +265,24 @@ func TestSnapshotExportRefusesABadFormPost(t *testing.T) {
 		t.Errorf("got %d, want 400", w.Code)
 	}
 }
+
+// EXC-1201: an install that cannot export documents says so; it is not a server error.
+func TestSnapshotExportOfADocumentDBProjectWithoutADocumentExportSaysWhy(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	if err := store.Create(&domain.DatabaseInstance{
+		ProjectID: "proj-a", OrgID: "org1", DBType: domain.PostgreSQL, DocumentDB: true, Tier: domain.Free,
+		Namespace: "org1-proj-a", Status: "ACTIVE", DatabaseName: "app",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	h := NewSnapshotHandler(service.NewSnapshotService(store, dumpingClient()))
+	router.Route("/api/provision/{projectId}/snapshot", func(r chi.Router) { h.Routes(r) })
+
+	for _, method := range []string{"GET", "POST"} {
+		w := doRequest(router, method, snapshotPath, "")
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "not available for DocumentDB") {
+			t.Errorf("%s: %d %s", method, w.Code, w.Body.String())
+		}
+	}
+}

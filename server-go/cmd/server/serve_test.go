@@ -323,7 +323,7 @@ func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseAll(releaseDeployClaims(") {
+	if !strings.Contains(string(body), "Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseTogether(releaseDeployClaims(") {
 		t.Error("main does not hand the deploy claims to the shutdown plan")
 	}
 	if !strings.Contains(string(body), "waitForMigrationRuns(deps.migrationSvc)") {

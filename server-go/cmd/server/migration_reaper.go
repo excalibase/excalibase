@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -40,6 +41,22 @@ func waitForMigrationRuns(svc *service.MigrationService) func() {
 		if !svc.WaitForRuns(ctx) {
 			log.Printf("WARN: shutdown: migrations still running after %s are left to the reaper", migrationShutdownWait)
 		}
+	}
+}
+
+// releaseTogether runs the releases side by side and returns when all have: a stopping pod's waits must not add up
+// past backgroundStopLimit.
+func releaseTogether(releases ...func()) func() {
+	return func() {
+		var running sync.WaitGroup
+		for _, release := range releases {
+			running.Add(1)
+			go func() {
+				defer running.Done()
+				release()
+			}()
+		}
+		running.Wait()
 	}
 }
 
