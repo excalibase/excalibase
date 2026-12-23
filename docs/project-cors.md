@@ -84,6 +84,16 @@ checks web origins at the upgrade itself. Studio's own `/api` is different: it
 authenticates with a session cookie, so it refuses a cookie-authenticated
 write from an untrusted origin on the server.
 
+## What a preflight tells a stranger
+
+The storage link addresses (`/storage/v1/object/...`) do not use the project's list: signed and upload links answer a
+preflight 204 with `*` whether the project exists or not, and public links answer 403 either way.
+
+The app-user storage routes (`/storage/v1/{projectId}/...`) and `/functions/v1/` do answer from the project's list,
+on the preflight and also on the 401, because only an existing project's answer carries
+`Access-Control-Allow-Origin`. A project that allows every origin, or one that is easy to guess, can therefore be
+recognised. This is not closed: it follows from the project's own setting, and browsers need the answer.
+
 ## How it reaches the data plane
 
 ```

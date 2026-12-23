@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -47,8 +48,14 @@ const (
 )
 
 // Routes mounts under /storage/v1/{projectId}.
-func (h *EndUserStorageHandler) Routes(r chi.Router) {
+func (h *EndUserStorageHandler) Routes(r chi.Router) { h.RoutesThen(r) }
+
+// RoutesThen is Routes with what runs after the caller is known, so whoever holds
+// no token of this project learns nothing that then would look up (EXC-1209).
+func (h *EndUserStorageHandler) RoutesThen(r chi.Router, then ...func(http.Handler) http.Handler) {
 	r.Use(h.corsMiddleware)
+	r.Use(h.authenticate)
+	r.Use(then...)
 	r.Post("/buckets/{bucket}/upload-url", h.signUpload)
 	r.Post("/buckets/{bucket}/confirm-upload", h.confirmUpload)
 	r.Get("/buckets/{bucket}/objects", h.listObjects)
@@ -69,7 +76,7 @@ func (h *EndUserStorageHandler) Routes(r chi.Router) {
 // project, bucket and user that created it.
 func (h *EndUserStorageHandler) resumable(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, projectParam)
-	user, ok := h.caller(w, r, projectID)
+	user, ok := h.caller(w, r)
 	if !ok {
 		return
 	}
@@ -140,9 +147,31 @@ func toEndUserObject(o storagesvc.Object) endUserObject {
 	return endUserObject{Key: o.Key, Size: o.Size, MimeType: o.MimeType, ETag: o.ETag, CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt}
 }
 
-// caller verifies the bearer token and picks the role it acts as: the
+type endUserKey struct{}
+
+// authenticate refuses a request that carries no good token of the project.
+func (h *EndUserStorageHandler) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, ok := h.verifyCaller(w, r, chi.URLParam(r, projectParam))
+		if !ok {
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), endUserKey{}, user)))
+	})
+}
+
+// caller is the app user authenticate verified.
+func (h *EndUserStorageHandler) caller(w http.ResponseWriter, r *http.Request) (storagesvc.EndUser, bool) {
+	user, ok := r.Context().Value(endUserKey{}).(storagesvc.EndUser)
+	if !ok {
+		httpError(w, errStorageUnauthorized, http.StatusUnauthorized)
+	}
+	return user, ok
+}
+
+// verifyCaller verifies the bearer token and picks the role it acts as: the
 // token's role, or one of its allowed_roles named in X-Excalibase-Role.
-func (h *EndUserStorageHandler) caller(w http.ResponseWriter, r *http.Request, projectID string) (storagesvc.EndUser, bool) {
+func (h *EndUserStorageHandler) verifyCaller(w http.ResponseWriter, r *http.Request, projectID string) (storagesvc.EndUser, bool) {
 	header := r.Header.Get("Authorization")
 	token, found := strings.CutPrefix(header, "Bearer ")
 	if !found || token == "" || h.verifier == nil {
@@ -160,7 +189,7 @@ func (h *EndUserStorageHandler) caller(w http.ResponseWriter, r *http.Request, p
 			httpError(w, "auth temporarily unavailable", http.StatusServiceUnavailable)
 			return storagesvc.EndUser{}, false
 		}
-		httpError(w, "invalid jwt: "+safeError(err), http.StatusUnauthorized)
+		refuseToken(w, projectID, err)
 		return storagesvc.EndUser{}, false
 	}
 	role, _ := claims["role"].(string)
@@ -206,7 +235,7 @@ func claimListsRole(claims jwt.MapClaims, role string) bool {
 // app users cannot probe which buckets exist.
 func (h *EndUserStorageHandler) authorize(w http.ResponseWriter, r *http.Request, op storagesvc.Operation, key string) (storagesvc.EndUser, bool) {
 	projectID := chi.URLParam(r, "projectId")
-	user, ok := h.caller(w, r, projectID)
+	user, ok := h.caller(w, r)
 	if !ok {
 		return user, false
 	}
@@ -292,7 +321,7 @@ func (h *EndUserStorageHandler) confirmUpload(w http.ResponseWriter, r *http.Req
 
 func (h *EndUserStorageHandler) listObjects(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
-	user, ok := h.caller(w, r, projectID)
+	user, ok := h.caller(w, r)
 	if !ok {
 		return
 	}

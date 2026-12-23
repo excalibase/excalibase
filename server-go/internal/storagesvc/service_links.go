@@ -98,7 +98,7 @@ func (s *Service) OpenSigned(ctx context.Context, projectID, bucketName, key str
 	if s.links == nil {
 		return nil, errLinksUnset
 	}
-	if validateObjectKey(key) != nil {
+	if !readableName(bucketName, key) {
 		return nil, ErrObjectNotFound
 	}
 	bucket, err := s.store.GetBucket(ctx, projectID, bucketName)
@@ -114,9 +114,15 @@ func (s *Service) OpenSigned(ctx context.Context, projectID, bucketName, key str
 	return s.openObject(ctx, projectID, bucket.ID, key, rr)
 }
 
+// readableName says whether the names in a link could name an object at all. One that could not is refused
+// before anything is looked up, so the database never fails on it for one project and not another (EXC-1209).
+func readableName(bucketName, key string) bool {
+	return validateBucketName(bucketName) == nil && validateObjectKey(key) == nil
+}
+
 // OpenPublic reads an object of a public bucket by the bucket's name.
 func (s *Service) OpenPublic(ctx context.Context, projectID, bucketName, key string, rr ReadRequest) (*StreamedObject, error) {
-	if validateObjectKey(key) != nil {
+	if !readableName(bucketName, key) {
 		return nil, ErrObjectNotFound
 	}
 	bucket, err := s.store.GetBucket(ctx, projectID, bucketName)
@@ -180,6 +186,9 @@ type UploadLinkBody struct {
 func (s *Service) ReceiveUpload(ctx context.Context, projectID, bucketName string, up UploadLinkBody) error {
 	if s.links == nil {
 		return errLinksUnset
+	}
+	if validateBucketName(bucketName) != nil {
+		return ErrObjectNotFound
 	}
 	bucket, err := s.uploadTarget(ctx, projectID, bucketName)
 	if err != nil {

@@ -76,9 +76,8 @@ func mountAppStorage(r *chi.Mux, sqlStore storage.OrgStore, store storage.Instan
 	endUsers := handler.NewEndUserStorageHandler(d.storageHandler, d.fnHandler, cors)
 	r.Route("/storage/v1/{projectId}", func(r chi.Router) {
 		r.Use(custommw.TenantContext)
-		r.Use(custommw.RequireServableProject(store, d.orgGuard))
-		r.Use(d.activity)
-		endUsers.Routes(r)
+		// The token is judged before the project is looked up (EXC-1209).
+		endUsers.RoutesThen(r, custommw.RequireServableProject(store, d.orgGuard), d.activity)
 	})
 }
 
