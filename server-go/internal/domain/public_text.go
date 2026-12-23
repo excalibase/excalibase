@@ -17,6 +17,8 @@ const (
 	// The two above for a database added to a project, which has no retry of its own.
 	MsgNoRoomForAddedDatabase         = "There is no room for this database right now. The rest of the project was not changed. Try again later, or contact support."
 	MsgSpaceUncheckedForAddedDatabase = "We could not check the free space for this database. The rest of the project was not changed. Try again in a minute."
+	// MsgNoRoomToGrow answers a bigger disk its server has no room for. Waiting does not make room.
+	MsgNoRoomToGrow = "There is no room to make this disk bigger. The disk was not changed. Contact support if you need more space."
 	// MsgNoRoomYet answers a start or a deploy the platform has no room to run now.
 	MsgNoRoomYet = "We can't start this right now. Please try again in a few minutes or contact support."
 	// MsgTryAgain answers a failure the customer cannot act on.

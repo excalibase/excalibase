@@ -3,11 +3,15 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 // EXC-1121: on an install with no public Studio address, Studio's own proxy reaches provisioning. Whatever
@@ -85,5 +89,30 @@ func TestOnlyALoopbackStudioOriginCanBeNamed(t *testing.T) {
 	}
 	if err := (config.AppConfig{Port: "24005", PublicPort: "24006", StudioLocalOrigin: "http://localhost:8080", TrustedProxyCIDRs: edge}).CheckPublicListener(); err == nil {
 		t.Error("an origin was accepted with no Studio listener")
+	}
+}
+
+// Both ends of the printed steps as the server wires them: the listener is opened, and the named page may
+// write with the session cookie.
+func TestTheServerWiresTheStudioListenerAndItsOrigin(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), "openListeners(withStudioListener(cfg, r, public, internal)...)") {
+		t.Error("main.go no longer opens the Studio listener")
+	}
+	instances := fakestore.NewInstances()
+	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
+	router := buildRouter(config.AppConfig{DeploymentMode: "selfhosted", StudioLocalOrigin: "http://localhost:8080"}, platform, instances, matrixDeps(t, instances))
+	for origin, refused := range map[string]bool{"http://localhost:8080": false, "http://localhost:9999": true} {
+		req := httptest.NewRequest(http.MethodPost, "/api/projects", nil)
+		req.Header.Set("Origin", origin)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName(auth.LegacySessionCookieName), Value: "x"})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if got := strings.Contains(w.Body.String(), "cross-origin request refused"); got != refused {
+			t.Errorf("%s: %d %s", origin, w.Code, w.Body)
+		}
 	}
 }
