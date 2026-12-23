@@ -344,7 +344,7 @@ func runServer(cfg config.AppConfig) {
 	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service(), deps.accountDelete.service)()
-	defer startMigrationReaper(sqlStore, deps.migrationSvc)()
+	defer releaseAll(startMigrationReaper(sqlStore, deps.migrationSvc), startImportReaper(sqlStore, deps.tableImportHandler))()
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
@@ -1104,7 +1104,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseAll(releaseDeployClaims(deps.appDeploySvc), waitForMigrationRuns(deps.migrationSvc)))}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseTogether(releaseDeployClaims(deps.appDeploySvc), waitForMigrationRuns(deps.migrationSvc), waitForImportRuns(deps.tableImportHandler)))}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

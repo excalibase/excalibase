@@ -8,6 +8,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/importrun"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/tableimport"
 )
@@ -26,7 +28,7 @@ func (h *SchemaHandler) NewImportTarget(loader tableimport.Loader) TableLoader {
 	return &projectImportTarget{pools: h.pools, instances: h.instances, loader: loader}
 }
 
-func (t *projectImportTarget) Load(ctx context.Context, projectID string, opts tableimport.Options, src tableimport.RecordReader, estimatedBytes int64) (tableimport.Result, error) {
+func (t *projectImportTarget) Load(ctx context.Context, projectID string, opts tableimport.Options, src tableimport.RecordReader, estimatedBytes int64, hooks tableimport.Hooks) (tableimport.Result, error) {
 	if !isValidID(projectID) {
 		return tableimport.Result{}, badRequest(invalidProjectIDMessage)
 	}
@@ -37,7 +39,50 @@ func (t *projectImportTarget) Load(ctx context.Context, projectID string, opts t
 	if err := t.checkDisk(ctx, projectID, db, estimatedBytes); err != nil {
 		return tableimport.Result{}, err
 	}
-	return t.loader.Load(ctx, db, opts, src)
+	return t.loader.Load(ctx, db, opts, src, hooks)
+}
+
+// NewImportProbe reads a project's database for an import whose own answer was lost (EXC-1179), through the same
+// pools and login the load used.
+func (h *SchemaHandler) NewImportProbe() importrun.Probe {
+	return &projectImportTarget{pools: h.pools, instances: h.instances}
+}
+
+func (t *projectImportTarget) Exists(projectID string) (bool, error) {
+	if t.instances == nil {
+		return true, nil
+	}
+	inst, err := t.instances.FindByProjectID(projectID)
+	if err != nil {
+		return false, fmt.Errorf("find project %s: %w", projectID, err)
+	}
+	return inst != nil, nil
+}
+
+func (t *projectImportTarget) TxStatus(ctx context.Context, projectID, txID string) (string, error) {
+	db, err := t.pools.Open(ctx, projectID)
+	if err != nil {
+		return "", fmt.Errorf("open project database: %w", err)
+	}
+	return importrun.TxStatus(ctx, db, txID)
+}
+
+func (t *projectImportTarget) EndSessions(ctx context.Context, projectID, tag string) error {
+	db, err := t.pools.Open(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("open project database: %w", err)
+	}
+	return importrun.EndSessions(ctx, db, tag)
+}
+
+// AnnounceImported tells the data API a finished import changed the schema.
+func (h *SchemaHandler) AnnounceImported(ctx context.Context, projectID string) {
+	if h.publisher == nil {
+		return
+	}
+	h.publisher.PublishPolicyChange(ctx, domain.PolicyChangeEvent{
+		ProjectID: projectID, Kind: domain.SchemaChangeKind, Op: domain.OpChangeUpdate,
+	})
 }
 
 // checkDisk refuses before writing when the import would fill the disk; a

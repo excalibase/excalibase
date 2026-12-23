@@ -455,6 +455,8 @@ DELETE	/api/schema/{projectId}/functions/{funcName}	schema:RunDDL	developer
 POST	/api/schema/{projectId}/import	schema:Import	developer
 GET	/api/schema/{projectId}/import/limits	schema:Read	viewer
 POST	/api/schema/{projectId}/import/preview	schema:Import	developer
+GET	/api/schema/{projectId}/import/runs	schema:Import	developer
+GET	/api/schema/{projectId}/import/runs/{runId}	schema:Import	developer
 POST	/api/schema/{projectId}/indexes	schema:RunDDL	developer
 DELETE	/api/schema/{projectId}/indexes/{indexName}	schema:RunDDL	developer
 GET	/api/schema/{projectId}/policies	schema:Read	viewer

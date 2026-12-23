@@ -96,6 +96,7 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
   const [target, setTarget] = useState<TargetChoice | null>(null);
   const [grants, setGrants] = useState<Record<Role, boolean>>({ anon: false, user: false });
   const [busy, setBusy] = useState(false);
+  const [background, setBackground] = useState(false);
   const [progress, setProgress] = useState(0);
   const [failure, setFailure] = useState<ImportFailure | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
@@ -160,6 +161,12 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
         source,
         toImportOptions(preview, target),
         setProgress,
+        {
+          onRunning: () => {
+            setBackground(true);
+            qc.invalidateQueries({ queryKey: ['import-runs', projectId] });
+          },
+        },
       );
       const roles =
         target.mode === 'create' ? (Object.keys(grants) as Role[]).filter((r) => grants[r]) : [];
@@ -172,6 +179,8 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
       setFailure(importErrorOf(err));
     } finally {
       setBusy(false);
+      setBackground(false);
+      qc.invalidateQueries({ queryKey: ['import-runs', projectId] });
     }
   };
 
@@ -244,6 +253,12 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
         </>
       )}
       {busy && step === 'map' && <ImportProgress percent={progress} />}
+      {background && (
+        <p className="mt-2 text-xs text-text-secondary" data-testid="import-background">
+          Still loading. It carries on if you close this or reload the page, and the Data tab shows how it ends.
+          {target?.mode === 'create' && (grants.anon || grants.user) && ' API access is only added if this page stays open.'}
+        </p>
+      )}
       {step === 'result' && result && <ResultStep result={result} granted={granted} />}
       {failure && <FailureView failure={failure} />}
     </SidePanel>
@@ -397,7 +412,7 @@ function ResultStep({
   return (
     <div className="space-y-2 text-sm text-text-primary" data-testid="import-result">
       <p>
-        Imported {result.rows} rows into {result.schema}.{result.table}. 0 rows failed.
+        Imported {result.rows ?? 'the'} rows into {result.schema}.{result.table}. 0 rows failed.
       </p>
       <p className="text-xs text-text-tertiary">
         {granted.length === 0
