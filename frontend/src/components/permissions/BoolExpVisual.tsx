@@ -39,7 +39,7 @@ function RuleFields({ number, rule, columns, onChange, onRemove }: Readonly<{
     onChange({ ...rule, field, op: keeps ? rule.op : '_eq', value: keeps ? rule.value : '' });
   };
   return (
-    <div role="group" aria-label={`Condition ${number}`} className="flex flex-wrap items-start gap-2">
+    <fieldset aria-label={`Condition ${number}`} className="flex min-w-0 flex-wrap items-start gap-2">
       <select aria-label="Column" className="inp" value={rule.field} onChange={(e) => changeField(e.target.value)}>
         {fields.map((field) => <option key={field} value={field}>{field}</option>)}
       </select>
@@ -48,7 +48,7 @@ function RuleFields({ number, rule, columns, onChange, onRemove }: Readonly<{
       </select>
       <RuleValue rule={rule} onChange={(value) => onChange({ ...rule, value })} />
       <button type="button" className={SMALL} aria-label={`Remove condition ${number}`} onClick={onRemove}>Remove</button>
-    </div>
+    </fieldset>
   );
 }
 
@@ -76,10 +76,10 @@ function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group
         onChange={(next) => replace(position, next)} onRemove={() => remove(position)} />;
     }
     return (
-      <div key={pathOf(path, keys[position] ?? position)} role="group" aria-label="Group" className="space-y-2 rounded-lg border border-border-primary p-2">
+      <fieldset key={pathOf(path, keys[position] ?? position)} aria-label="Group" className="min-w-0 space-y-2 rounded-lg border border-border-primary p-2">
         <GroupFields group={item} path={pathOf(path, keys[position] ?? position)} columns={columns} onChange={(next) => replaceGroup(position, next)} />
         <button type="button" className={SMALL} onClick={() => remove(position)}>Remove group</button>
-      </div>
+      </fieldset>
     );
   };
 
@@ -91,7 +91,7 @@ function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group
           <option value="_or">Any of these (OR)</option>
         </select>
       )}
-      {group.items.map(shown)}
+      {group.items.map((item, position) => shown(item, position))}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={SMALL} onClick={() => add(newRule)}>Add condition</button>
         <button type="button" className={SMALL} onClick={() => add({ ...EMPTY_GROUP, items: [newRule] })}>Add group</button>
