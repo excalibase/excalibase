@@ -34,7 +34,7 @@ type Notifier interface {
 	DeletionRequested(ctx context.Context, address string, dueAt time.Time, cancelToken string)
 	// CancelLinkRenewed sends the same mail with a new link and answers only once it was accepted.
 	CancelLinkRenewed(ctx context.Context, address string, dueAt time.Time, cancelToken string) error
-	DeletionConfirm(ctx context.Context, address, token string) error
+	DeletionConfirm(ctx context.Context, address, token string, deleteNow bool) error
 	// DeletionNowConfirm mails an account with no password the link that deletes it now during its grace.
 	DeletionNowConfirm(ctx context.Context, address, token string) error
 	AccountDeleted(ctx context.Context, address string)
@@ -126,7 +126,7 @@ func (s *Service) StartConfirm(ctx context.Context, user *domain.User, deleteNow
 	if err := s.deps.Store.SaveDeletionConfirm(ctx, user.ID, hash, s.now().UTC().Add(ConfirmWindow), deleteNow); err != nil {
 		return err
 	}
-	return s.deps.Notifier.DeletionConfirm(ctx, user.Email, token)
+	return s.deps.Notifier.DeletionConfirm(ctx, user.Email, token, deleteNow)
 }
 
 // Confirm records the deletion of an account with no password, with the mailed token.

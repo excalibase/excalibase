@@ -97,6 +97,17 @@ describe('ConfirmDeletionPage', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
+  test('a delete-now link says the backups go for good, and ends on the deleting page', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'deleting', dueAt: DUE } } as never);
+    renderAt({ pathname: '/account/delete/confirm', hash: '#now=1&token=tok-confirm' });
+    expect(screen.getByTestId('confirm-delete-now')).toHaveTextContent(/backups.*cannot be brought back/i);
+    expect(screen.queryByText(/grace period/i)).not.toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: CONFIRM }));
+    expect(await screen.findByTestId('deletion-now')).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete/confirm', { token: 'tok-confirm' });
+  });
+
   test('signed out, it asks to sign in first and sends nothing', () => {
     useAuthStore.setState({ user: null, isAuthenticated: false });
     renderAt({ pathname: '/account/delete/confirm', hash: '#token=tok-confirm' });

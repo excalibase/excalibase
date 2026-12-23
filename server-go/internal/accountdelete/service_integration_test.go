@@ -124,7 +124,7 @@ func (m *tokenMail) CancelLinkRenewed(context.Context, string, time.Time, string
 func (m *tokenMail) DeletionRequested(_ context.Context, _ string, _ time.Time, token string) {
 	m.cancelToken = token
 }
-func (m *tokenMail) DeletionConfirm(context.Context, string, string) error { return nil }
+func (m *tokenMail) DeletionConfirm(context.Context, string, string, bool) error { return nil }
 func (m *tokenMail) DeletionNowConfirm(_ context.Context, _, token string) error {
 	m.nowToken = token
 	return nil

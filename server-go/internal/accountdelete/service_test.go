@@ -287,7 +287,7 @@ func (n *fakeNotifier) CanMail() bool { return n.canMail }
 func (n *fakeNotifier) DeletionRequested(_ context.Context, _ string, _ time.Time, token string) {
 	n.cancelToken = token
 }
-func (n *fakeNotifier) DeletionConfirm(_ context.Context, _, token string) error {
+func (n *fakeNotifier) DeletionConfirm(_ context.Context, _, token string, _ bool) error {
 	n.confirmTok = token
 	return nil
 }
