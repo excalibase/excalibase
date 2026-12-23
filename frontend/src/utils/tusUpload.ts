@@ -10,6 +10,8 @@ export const TUS_THRESHOLD_BYTES = 32 * 1024 * 1024;
 export const TUS_CHUNK_BYTES = 8 * 1024 * 1024;
 const TUS_VERSION = '1.0.0';
 const MAX_ATTEMPTS = 3;
+// A server copy that stopped mid-part keeps the upload for up to a minute; these waits outlast it.
+const HELD_WAITS_MS = [2_000, 5_000, 10_000, 20_000, 30_000];
 
 const b64 = (text: string) => btoa(String.fromCodePoint(...new TextEncoder().encode(text)));
 
@@ -35,9 +37,21 @@ async function currentOffset(path: string): Promise<number> {
   return Number(head.headers['upload-offset'] ?? 0);
 }
 
+// waitFor is how long to wait before the next try after this many failures in a
+// row, or undefined to give up. A lost connection, a held upload or a server
+// failure can pass with time; any other refusal is not waited on.
+function waitFor(err: unknown, failures: number): number | undefined {
+  const status = (err as { response?: { status?: number } }).response?.status;
+  const passing = status === undefined || status === 409 || status === 423 || status >= 500;
+  if (passing) return HELD_WAITS_MS[failures - 1];
+  return failures < MAX_ATTEMPTS ? 0 : undefined;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // tusUpload sends the file and resolves when the server has recorded it. A part
-// that fails is asked about once (HEAD, for the offset the server holds) and
-// sent again, up to three times.
+// that fails is asked about (HEAD, for the offset the server holds) and sent
+// again, after a wait when waiting can help.
 export async function tusUpload({ projectId, bucket, key, file, onProgress }: TusUploadArgs): Promise<void> {
   const created = await api.post(`/projects/${projectId}/storage/tus`, null, {
     headers: {
@@ -52,9 +66,15 @@ export async function tusUpload({ projectId, bucket, key, file, onProgress }: Tu
 
   let offset = 0;
   let failures = 0;
+  let asking = false; // the offset is not known since the last failure
   while (offset < file.size) {
-    const part = file.slice(offset, Math.min(offset + TUS_CHUNK_BYTES, file.size));
     try {
+      if (asking) {
+        offset = await currentOffset(path);
+        asking = false;
+        continue;
+      }
+      const part = file.slice(offset, Math.min(offset + TUS_CHUNK_BYTES, file.size));
       const sent = await api.patch(path, part, {
         headers: { 'Tus-Resumable': TUS_VERSION, 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' },
         transformRequest: rawBody,
@@ -64,8 +84,10 @@ export async function tusUpload({ projectId, bucket, key, file, onProgress }: Tu
       onProgress?.(offset, file.size);
     } catch (err) {
       failures += 1;
-      if (failures >= MAX_ATTEMPTS) throw err;
-      offset = await currentOffset(path);
+      const wait = waitFor(err, failures);
+      if (wait === undefined) throw err;
+      await sleep(wait);
+      asking = true;
     }
   }
 }
