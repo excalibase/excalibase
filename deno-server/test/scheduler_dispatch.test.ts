@@ -27,7 +27,7 @@ interface MockProvisioning {
   stop: () => Promise<void>;
 }
 
-async function startMockProvisioning(status = 204): Promise<MockProvisioning> {
+async function startMockProvisioning(status = 204, refusal = "refused"): Promise<MockProvisioning> {
   const calls: SchedulerCall[] = [];
   const ac = new AbortController();
   let server!: Deno.HttpServer;
@@ -47,7 +47,7 @@ async function startMockProvisioning(status = 204): Promise<MockProvisioning> {
           token: req.headers.get("X-Excalibase-Runtime-Token"),
           ops: body.ops,
         });
-        return new Response(status === 204 ? null : "refused", { status });
+        return new Response(status === 204 ? null : refusal, { status });
       }
       return new Response("not found", { status: 404 });
     });
@@ -67,8 +67,9 @@ async function startMockProvisioning(status = 204): Promise<MockProvisioning> {
 async function withRuntime(
   body: (rt: Awaited<ReturnType<typeof startRuntime>>, prov: MockProvisioning) => Promise<void>,
   provisioningStatus = 204,
+  refusal?: string,
 ): Promise<void> {
-  const prov = await startMockProvisioning(provisioningStatus);
+  const prov = await startMockProvisioning(provisioningStatus, refusal);
   try {
     const rt = await startRuntime({ v2Enabled: true, provisioningUrl: prov.url });
     try {
@@ -408,6 +409,53 @@ Deno.test({
     } finally {
       await rt.stop();
     }
+  },
+  sanitizeOps: false,
+  sanitizeResources: false,
+});
+
+// The message a refused call throws is what the customer's code (and log) reads.
+async function refusedScheduleMessage(status: number, body: string): Promise<string> {
+  let message = "";
+  await withRuntime(async (rt) => {
+    await rt.deploy("proj_refused__caller", bundleDefault(`{
+      kind: "action",
+      args: { parse: (a) => a },
+      handler: async (ctx) => {
+        try {
+          await ctx.scheduler.runAfter(0, { moduleName: "jobs", exportName: "send" }, {});
+          return { message: "" };
+        } catch (err) {
+          return { message: err.message };
+        }
+      },
+    }`));
+    const res = await rt.invoke("proj_refused__caller", { args: {} });
+    message = (JSON.parse(res.body) as { data: { message: string } }).data.message;
+  }, status, body);
+  return message;
+}
+
+Deno.test({
+  name: "a refused ctx.scheduler call says why",
+  async fn() {
+    const reason = "a scheduled call's args are too large";
+    assertEquals(
+      await refusedScheduleMessage(400, JSON.stringify({ error: reason, status: 400 })),
+      `ctx.scheduler: the platform rejected the request (status 400): ${reason}`,
+    );
+  },
+  sanitizeOps: false,
+  sanitizeResources: false,
+});
+
+Deno.test({
+  name: "a platform failure during ctx.scheduler shows no detail",
+  async fn() {
+    assertEquals(
+      await refusedScheduleMessage(500, JSON.stringify({ error: "dial tcp 10.0.0.1", status: 500 })),
+      "ctx.scheduler: the platform rejected the request (status 500)",
+    );
   },
   sanitizeOps: false,
   sanitizeResources: false,
