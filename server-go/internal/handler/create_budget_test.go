@@ -267,3 +267,39 @@ func TestRestoringAHeldBackupSpendsTheBudget(t *testing.T) {
 		}
 	})
 }
+
+// The exemption is for an empty project: one that already has a database is counted, however new it is.
+func TestANewProjectThatHasADatabaseIsCounted(t *testing.T) {
+	f := newContainerAddFixture(t, domain.OrgRoleAdmin)
+	project := f.emptyProject(t)
+	// The first one is there before any create is counted, so the exemption is unused.
+	if w := f.post(project, addPostgresBody, ""); w.Code >= 300 {
+		t.Fatalf("first: %d %s", w.Code, w.Body)
+	}
+	budget := NewCreateBudget(ratelimit.NewMemory(), 1, 10)
+	f.adder.SetCreateBudget(budget)
+	spend(budget, person(containerUser), nil, containerOrg)
+	if w := f.post(project, strings.Replace(addPostgresBody, "{", `{"projectName":"second",`, 1), ""); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("add beside a database: %d %s", w.Code, w.Body)
+	}
+}
+
+// Only a create that starts uses the exemption, so a refused request can be corrected.
+func TestARefusedFirstDatabaseKeepsItsExemption(t *testing.T) {
+	refused := strings.Replace(addPostgresBody, `"17"`, `"9"`, 1)
+	for name, prefer := range map[string]string{"waiting": "", "in the background": "respond-async"} {
+		t.Run(name, func(t *testing.T) {
+			f := newContainerAddFixture(t, domain.OrgRoleAdmin)
+			budget := NewCreateBudget(ratelimit.NewMemory(), 1, 10)
+			f.adder.SetCreateBudget(budget)
+			spend(budget, person(containerUser), nil, containerOrg)
+			project := f.emptyProject(t)
+			if w := f.post(project, refused, prefer); w.Code < 400 || w.Code >= 500 || w.Code == http.StatusTooManyRequests {
+				t.Fatalf("version 9: %d %s", w.Code, w.Body)
+			}
+			if w := f.post(project, addPostgresBody, prefer); w.Code >= 300 {
+				t.Fatalf("corrected: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"strconv"
@@ -68,17 +69,22 @@ func (b *CreateBudget) Allow(w http.ResponseWriter, r *http.Request, orgID strin
 	return true
 }
 
-// AllowDatabase is Allow for a database added to a project. The first one asked for in a project made within the
-// last hour is part of the create that made the project, which was counted: a refusal between the two would leave an
-// empty project holding a plan slot. Every later attempt is counted.
-func (b *CreateBudget) AllowDatabase(w http.ResponseWriter, r *http.Request, project *domain.Project) bool {
-	if b != nil && b.now().Sub(project.CreatedAt) < createWindow {
+// AllowDatabase is Allow for a database added to a project. The first one of an empty project made within the last
+// hour is part of the create that made the project, which was counted: a refusal between the two would leave an empty
+// project holding a plan slot. Every later attempt is counted. notStarted gives the exemption back to a request that
+// was refused before anything was built.
+func (b *CreateBudget) AllowDatabase(w http.ResponseWriter, r *http.Request, project *domain.Project, empty bool) (notStarted func(), ok bool) {
+	if b != nil && empty && b.now().Sub(project.CreatedAt) < createWindow {
 		// A counter that cannot be read falls through to Allow, which refuses.
-		if first, err := b.firstDatabase.Allow(r.Context(), project.ID); err == nil && first {
-			return true
+		if taken, err := b.firstDatabase.Take(r.Context(), project.ID); err == nil && taken.Allowed {
+			return func() {
+				if err := b.firstDatabase.Refund(context.WithoutCancel(r.Context()), project.ID, taken); err != nil {
+					log.Printf("WARNING: give back a project's first database: %v", err)
+				}
+			}, true
 		}
 	}
-	return b.Allow(w, r, project.OrgID)
+	return func() {}, b.Allow(w, r, project.OrgID)
 }
 
 func takeCreate(w http.ResponseWriter, r *http.Request, limiter *ratelimit.Limiter, key string) (ratelimit.Result, bool) {

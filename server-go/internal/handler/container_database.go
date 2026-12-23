@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
 // ContainerDatabaseAdder builds the database a project asks for and answers the request.
@@ -48,13 +50,18 @@ func (h *ContainerProjectHandler) AddDatabase(w http.ResponseWriter, r *http.Req
 func (h *ProvisioningHandler) AddToContainer(w http.ResponseWriter, r *http.Request, container *domain.Project) {
 	var req domain.ProvisioningRequest
 	statedTier, ok := decodeProvisioningRequest(w, r, &req)
-	if !ok || !h.confirmStatedTier(w, r, container.OrgID, statedTier) || !h.settleOwnerPassword(w, &req) || !h.creates.AllowDatabase(w, r, container) {
+	if !ok || !h.confirmStatedTier(w, r, container.OrgID, statedTier) || !h.settleOwnerPassword(w, &req) {
+		return
+	}
+	notStarted, ok := h.creates.AllowDatabase(w, r, container, h.svc.ContainerIsEmpty(r.Context(), container.ID))
+	if !ok {
 		return
 	}
 	ownerID := auth.GetUser(r.Context()).ID
 	if prefersRespondAsync(r) {
 		resp, err := h.svc.AddContainerDatabaseInBackground(r.Context(), container.ID, ownerID, req)
 		if err != nil {
+			notStarted()
 			writeAddDatabaseError(w, container.ID, err)
 			return
 		}
@@ -63,6 +70,9 @@ func (h *ProvisioningHandler) AddToContainer(w http.ResponseWriter, r *http.Requ
 	}
 	resp, err := h.svc.AddContainerDatabase(r.Context(), container.ID, ownerID, req)
 	if err != nil {
+		if !errors.Is(err, service.ErrAddStarted) {
+			notStarted()
+		}
 		writeAddDatabaseError(w, container.ID, err)
 		return
 	}
