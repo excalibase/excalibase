@@ -504,8 +504,9 @@ func (o *RestoreOrchestrator) drive(ctx context.Context, j *domain.RestoreJob) {
 		cancelCause(nil)
 		j.Status = domain.RestoreStatusFailed
 		j.FailureReason = panicFailureReason
-		countFailedRestore(j, nil)
-		o.write(ctx, j, "record panic")
+		if o.write(ctx, j, "record panic") == writeLanded {
+			countFailedRestore(j, nil)
+		}
 	}()
 	o.run(ctx, cancel, j)
 }
@@ -555,7 +556,7 @@ func (o *RestoreOrchestrator) run(ctx context.Context, cancel context.CancelFunc
 			o.logger.Printf("restore %s: step %q failed: %v", j.ID, step.Name, err)
 			j.Status = domain.RestoreStatusFailed
 			j.FailureReason = publicRestoreFailure(err)
-			if o.write(ctx, j, "record failure") != writeLost {
+			if o.write(ctx, j, "record failure") == writeLanded {
 				countFailedRestore(j, err)
 			}
 			return

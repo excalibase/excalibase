@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -84,7 +85,11 @@ func (s *ProvisioningService) markAddInterrupted(ctx context.Context, projectID 
 	inst.FailureStage, inst.FailureStep = inst.CurrentStage, inst.CurrentStep
 	inst.Status = string(domain.StageFailed)
 	inst.CurrentStage = domain.StageFailed
-	return s.store.UpdateIfStatus(inst, domain.StatusProvisioning)
+	if err := s.store.UpdateIfStatus(inst, domain.StatusProvisioning); err != nil {
+		return err
+	}
+	countFailedOperation(metrics.OperationAddDatabase, projectID, nil)
+	return nil
 }
 
 // RunContainerAddRecovery looks for interrupted adds now and then every interval until ctx ends. A deploy

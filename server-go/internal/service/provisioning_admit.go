@@ -75,6 +75,8 @@ type admittedProject struct {
 	// leaseRelease gives back the lease held for the build. It is safe to call twice: the build gives it
 	// back as soon as nothing can fail, and whoever started the build does so again when it ends.
 	leaseRelease func()
+	// countAs overrides the operation a failure is counted as.
+	countAs string
 }
 
 // holdUntilRegistered keeps the lease for the build and answers the release its caller defers. The next
@@ -91,15 +93,27 @@ func (a *admittedProject) release() {
 	}
 }
 
-// failed counts a build that ends failed and records it on the row.
+// failed records a build that ends failed, and counts it once the row says so.
 func (a *admittedProject) failed(ctx context.Context, inst *domain.DatabaseInstance, req domain.ProvisioningRequest,
 	err error, pc *provisioner.ProvisionContext) *domain.ProvisioningResponse {
-	operation := metrics.OperationCreate
-	if a.opts.AddingDatabase {
-		operation = metrics.OperationAddDatabase
+	resp := a.fail(ctx, inst, req, err, pc)
+	// A write that did not land leaves the build to the recovery pass, which counts it.
+	stored, readErr := a.svc.store.FindByProjectID(inst.ProjectID)
+	if readErr == nil && stored != nil && stored.Status == resp.Status && stored.FailureReason == resp.FailureReason {
+		countFailedOperation(a.operation(), inst.ProjectID, err)
 	}
-	countFailedOperation(operation, inst.ProjectID, err)
-	return a.fail(ctx, inst, req, err, pc)
+	return resp
+}
+
+// operation is what a failure of this build is counted as.
+func (a *admittedProject) operation() string {
+	switch {
+	case a.countAs != "":
+		return a.countAs
+	case a.opts.AddingDatabase:
+		return metrics.OperationAddDatabase
+	}
+	return metrics.OperationCreate
 }
 
 func (a *admittedProject) build(ctx context.Context) (*domain.ProvisioningResponse, error) {

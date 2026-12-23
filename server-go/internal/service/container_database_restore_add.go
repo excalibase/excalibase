@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -33,6 +34,7 @@ func (s *ProvisioningService) AddRestoringDatabase(ctx context.Context, containe
 		return nil, err
 	}
 	add.admitted.opts.Unverified, add.admitted.opts.LoadingHeldBackup = true, true
+	add.admitted.countAs = metrics.OperationRestore
 	accepted := projectResponse(add.admitted.inst)
 	s.startInBackground(func() {
 		resp, release, err := add.runHeld(ctx)
@@ -129,5 +131,9 @@ func (s *ProvisioningService) recoverHeldRestore(ctx context.Context, databaseID
 	}
 	s.removeUnloadedDatabase(ctx, container.ID, databaseID, HeldRestoreInterruptedReason)
 	left, err := s.store.FindByProjectID(databaseID)
-	return err == nil && left == nil
+	gone := err == nil && left == nil
+	if gone {
+		countFailedOperation(metrics.OperationRestore, databaseID, nil)
+	}
+	return gone
 }

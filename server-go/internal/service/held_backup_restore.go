@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
@@ -259,6 +260,9 @@ func (r *HeldBackupRestorer) fail(ctx context.Context, req HeldRestoreRequest, b
 	if err := r.databases.RemoveFailedRestoredDatabase(ctx, backup.ContainerID, databaseID, reason); err != nil {
 		log.Printf("ERROR: remove the database %s of a failed held backup restore: %v", databaseID, err)
 		details["removeFailed"] = true
+	} else {
+		// A database that stayed is removed, and counted, by the recovery pass.
+		countFailedOperation(metrics.OperationRestore, databaseID, nil)
 	}
 	r.record(ctx, req.ActorID, req.ClientIP, auditHeldRestoreFail, backup.ID, details)
 }
