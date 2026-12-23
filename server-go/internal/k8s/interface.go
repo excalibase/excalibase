@@ -206,6 +206,8 @@ type KubeClient interface {
 	LVMVolumeGroupBytes(ctx context.Context, namespace, volumeGroup string) (int64, error)
 	// NodeVolumeRoom is the largest volume a storage class can still create on each server; nil when the class has no per-server report.
 	NodeVolumeRoom(ctx context.Context, storageClass string) (map[string]int64, error)
+	// ClaimNodes is the servers a database's volumes are placed on, whether or not a pod runs.
+	ClaimNodes(ctx context.Context, namespace, clusterName string) (map[string]bool, error)
 	// RequireSizedStorageClass refuses a class that does not hold volumes to their size.
 	RequireSizedStorageClass(ctx context.Context, name string, provisioners []string) error
 	// RequireNoexecStorageClass refuses a class that does not mount its volumes noexec, nosuid and nodev.

@@ -172,7 +172,17 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 	if err != nil {
 		return err
 	}
-	if err := s.writeCopies(ctx, inst, cluster, copies); err != nil {
+	write := func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if copies > current {
+			if err := s.requireRoomForPlan(ctx, inst, cluster, shape, disk); err != nil {
+				return err
+			}
+		}
+		return s.writeCopies(ctx, inst, cluster, copies)
+	}
+	what := fmt.Sprintf("changing the database to %d copies", copies)
+	if err := s.reserveClusterChange(ctx, cluster, k8s.WithCopies(cluster, copies), what, write); err != nil {
 		putBack()
 		return fmt.Errorf("change the database to %d copies: %w", copies, err)
 	}

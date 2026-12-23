@@ -55,7 +55,7 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 	if err != nil {
 		return err
 	}
-	if err := s.patchMySQLCopies(ctx, inst, next, current, copies, putBack); err != nil {
+	if err := s.patchMySQLCopiesInBudget(ctx, inst, cluster, next, mysqlCopiesChange{orgTier: orgTier, shape: shape, disk: disk.String(), current: current, copies: copies}, putBack); err != nil {
 		return err
 	}
 	namespace, projectID := inst.Namespace, inst.ProjectID
@@ -65,6 +65,46 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 		}
 	})
 	return s.followCopies(ctx, inst, copies)
+}
+
+// mysqlCopiesChange is a change of a MySQL database's copies that passed every check.
+type mysqlCopiesChange struct {
+	orgTier         domain.TierType
+	shape           config.TierConfig
+	disk            string
+	current, copies int
+}
+
+// patchMySQLCopiesInBudget patches the copies while the storage they add is held in the platform's budget,
+// reading the servers' room again first (EXC-1191).
+func (s *ProvisioningService) patchMySQLCopiesInBudget(ctx context.Context, inst *domain.DatabaseInstance,
+	cluster, next *unstructured.Unstructured, change mysqlCopiesChange, putBack func()) error {
+	before, err := k8s.MySQLClusterStorageBytes(cluster)
+	if err != nil {
+		putBack()
+		return err
+	}
+	after, err := k8s.MySQLClusterStorageBytes(next)
+	if err != nil {
+		putBack()
+		return err
+	}
+	patched := false
+	what := fmt.Sprintf("changing the MySQL database to %d copies", change.copies)
+	err = s.storageBudget.Reserve(ctx, after-before, what, func() error {
+		if change.copies > change.current {
+			cpu, memory := k8s.MySQLClusterResources(cluster)
+			if err := s.admitMoreMySQLCopies(ctx, inst, change.orgTier, change.shape, cpu, memory, change.disk); err != nil {
+				return err
+			}
+		}
+		patched = true
+		return s.patchMySQLCopies(ctx, inst, next, change.current, change.copies, putBack)
+	})
+	if err != nil && !patched {
+		putBack()
+	}
+	return err
 }
 
 // patchMySQLCopies records the count and then patches the cluster: MOCO cannot
@@ -103,6 +143,9 @@ func (s *ProvisioningService) admitMoreMySQLCopies(ctx context.Context, inst *do
 	ask, err := diskAskOf(s.databaseClass(inst, nil), disk, disk)
 	if err != nil {
 		return err
+	}
+	if ask.Holds, err = s.k8sClient.ClaimNodes(ctx, inst.Namespace, k8s.MySQLClusterName(inst.Infra)); err != nil {
+		return withDetail(ErrNodePlacementUnknown, "%v", err)
 	}
 	return s.requireRoomOnNodes(ctx, hosts, shape, cpu, memory, ask)
 }

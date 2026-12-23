@@ -191,11 +191,15 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	if err := s.k8sClient.ClusterVolumesExpandable(ctx, inst.Namespace, cluster.GetName()); err != nil {
 		return err
 	}
-	if err := s.requireDiskGrowth(ctx, inst.Namespace, s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
+	if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
 		return err
 	}
 	grown := k8s.WithStorageSize(cluster, size)
 	return s.reserveClusterChange(ctx, cluster, grown, "growing the database's disk to "+size, func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, size, func() error {
 			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown)
 		})
@@ -341,6 +345,10 @@ func (s *ProvisioningService) commitTierChange(ctx context.Context, inst *domain
 	// The write that resizes the database also ends any change planned for later.
 	next := k8s.WithPlanChange(change.retiered, nil)
 	if err := s.reserveClusterChange(ctx, change.cluster, next, "moving the database onto the "+string(change.orgTier)+" plan", func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireRoomForPlan(ctx, inst, change.cluster, change.plan, change.disk); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, change.disk, func() error {
 			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, next)
 		})
@@ -467,6 +475,9 @@ func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *doma
 	if err != nil {
 		return err
 	}
+	if ask.Holds, err = s.k8sClient.ClaimNodes(ctx, inst.Namespace, cluster.GetName()); err != nil {
+		return withDetail(ErrNodePlacementUnknown, "%v", err)
+	}
 	return s.requireRoomOnNodes(ctx, hosts, plan, cpu, memory, ask)
 }
 
@@ -529,12 +540,20 @@ func (s *ProvisioningService) nodeRefusal(node k8s.NodeCapacity, host bool, need
 	if host {
 		needCPU, needMemory = max(0, need.wantCPU-need.hasCPU), max(0, need.wantMemory-need.hasMemory)
 	}
+	// A volume stays where it is, pod or not, and is asked about first: its growth is what cannot move.
+	holds := host || ask.Holds[node.Name]
+	disk := ""
+	if room != nil {
+		disk = noDiskBecause(room, node.Name, holds, ask)
+	}
+	if disk != "" && holds {
+		return disk, true
+	}
 	// A node already running an instance needs no new slot; any other needs one.
-	if why = noRoomBecause(node, host, needCPU, needMemory, s.capacityHeadroomPercent); why != "" || room == nil {
+	if why = noRoomBecause(node, host, needCPU, needMemory, s.capacityHeadroomPercent); why != "" {
 		return why, false
 	}
-	why = noDiskBecause(room, node.Name, host, ask)
-	return why, why != "" && host
+	return disk, false
 }
 
 // noRoomBecause says why a node cannot take an instance needing this much, or "" when it can.
