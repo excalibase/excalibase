@@ -7,8 +7,11 @@ import (
 )
 
 // The relation kinds the engine serves: tables, views, materialized views,
-// partitioned and foreign tables.
-const postgresShapesQuery = `SELECT /* excalibase:platform */ c.relname, c.relkind IN ('v', 'm'), a.attname
+// partitioned and foreign tables. One an extension owns is flagged by the
+// engine's own test (its EXT_OWNED_CLASS_C): the engine does not serve it.
+const postgresShapesQuery = `SELECT /* excalibase:platform */ c.relname, c.relkind IN ('v', 'm'), a.attname,
+  EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass AND xd.objid = c.oid
+    AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
@@ -29,7 +32,7 @@ WHERE c.contype = 'f' AND (sn.nspname = $1 OR tn.nspname = $1)
 ORDER BY c.conname, k.position`
 
 const mysqlShapesQuery = `
-SELECT c.table_name, t.table_type = 'VIEW', c.column_name
+SELECT c.table_name, t.table_type = 'VIEW', c.column_name, FALSE
 FROM information_schema.columns c
 JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
 WHERE c.table_schema = ?
@@ -87,13 +90,13 @@ func readShapes(ctx context.Context, db *sql.DB, query string, args ...any) ([]T
 	var tables []TableShape
 	for rows.Next() {
 		var name string
-		var view bool
+		var view, extensionOwned bool
 		var column sql.NullString
-		if err := rows.Scan(&name, &view, &column); err != nil {
+		if err := rows.Scan(&name, &view, &column, &extensionOwned); err != nil {
 			return nil, fmt.Errorf("scan table: %w", err)
 		}
 		if len(tables) == 0 || tables[len(tables)-1].Name != name {
-			tables = append(tables, TableShape{Name: name, View: view})
+			tables = append(tables, TableShape{Name: name, View: view, ExtensionOwned: extensionOwned})
 		}
 		if column.Valid {
 			last := &tables[len(tables)-1]
