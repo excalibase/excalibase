@@ -132,7 +132,7 @@ func TestConfirmUpload_ASaturatedProjectLockRefusesBeforeCopying(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects.put(testProjX, bucket.ID, stagingObjectKey("upl_1"), 5, "text/plain")
-	if _, err := svc.S3ConfirmPut(context.Background(), testProjX, "photos", "FREE", "o", "a.txt", "upl_1"); !errors.Is(err, busy) {
+	if _, err := svc.S3ConfirmPut(context.Background(), testProjX, "photos", "FREE", "o", S3PutDone{Key: "a.txt", UploadID: "upl_1"}); !errors.Is(err, busy) {
 		t.Fatalf("err = %v", err)
 	}
 	if objects.has(testProjX, bucket.ID, "a.txt") {
@@ -163,13 +163,10 @@ func TestR2_InternalSignedPutURLPinsTheKeyAndRefusesAnUnboundedUpload(t *testing
 	}
 }
 
-// The gateway's own link takes an empty object; a customer's link (SignedPutURL) does not.
-func TestR2_InternalSignedPutURLTakesAnEmptyObjectButTheCustomerLinkDoesNot(t *testing.T) {
+// The gateway's own link takes an empty object.
+func TestR2_InternalSignedPutURLTakesAnEmptyObject(t *testing.T) {
 	c := newR2(t)
 	if _, err := c.InternalSignedPutURL(context.Background(), testProjABC, "files", "a.txt", "text/plain", 0, time.Minute); err != nil {
 		t.Errorf("an empty object was not signed for the gateway: %v", err)
-	}
-	if _, _, err := c.SignedPutURL(context.Background(), testProjABC, "files", "a.txt", "text/plain", 0, 0); err == nil {
-		t.Error("a customer link was signed for a length the signer cannot pin")
 	}
 }

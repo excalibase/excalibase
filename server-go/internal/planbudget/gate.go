@@ -204,8 +204,8 @@ func decideAtZero(used, change, ceiling Size) error {
 }
 
 // markNeedsTerms turns a credit-used-up refusal into a "accept the credit terms" one when the org's owner
-// never accepted any terms: such an org can hold an empty account (a campaign or admin entry waiting
-// on the owner) without ever having been given credit to use up.
+// never accepted any terms: such an org can hold an empty account (an admin's entry, taken back) although
+// its owner was never asked to accept them.
 func markNeedsTerms(ctx context.Context, tx Querier, orgID string, err error) error {
 	var refusal *Refusal
 	if !errors.As(err, &refusal) {
@@ -305,7 +305,8 @@ func databaseServices(ctx context.Context, q Querier, orgID string) ([]ServiceUs
 		}
 		unrecorded := db.Copies == 0 && !noDatabase && db.Status != string(domain.StatusDeleting)
 		services = append(services, ServiceUse{Kind: KindDatabase, Name: name, ProjectID: projectID, Size: ReservedDatabase(db), Unrecorded: unrecorded})
-		if hasRuntime {
+		// A project waiting for its deletion is stopped, runtime included: it keeps its disk, not its CPU (EXC-1059).
+		if hasRuntime && db.Status != string(domain.StatusPendingDeletion) {
 			services = append(services, ServiceUse{Kind: KindFunctions, Name: name, ProjectID: projectID, Size: ReservedFunctions(tier)})
 		}
 	}

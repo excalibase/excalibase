@@ -5,6 +5,8 @@ import { RealtimeV2 } from './RealtimeV2';
 import { api } from '../../../api/client';
 import { plane, renderTab, resetPlane } from '../../services/v2/dbTabTestKit';
 
+vi.mock('../../../hooks/useProjectRole', async (original) => (await import('../../../test/projectRole')).asOwner(original));
+
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 
 const TABLES = '/projects/p1/realtime/tables';

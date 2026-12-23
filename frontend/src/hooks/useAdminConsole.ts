@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSingleHostState } from './useDeploymentMode';
-import { dismissBehaviourReviews, getBehaviourReviews, getNetRawContainers, recreateNetRawContainer, getFailedProjects, getOverview, getStuckContainers, getSuspensions, getUserDetail, listAudit, listConsoleOrgs, listConsoleUsers, suspendUser, unsuspendUser, type AuditFilter, type AuditPage, type ListQuery } from '../api/adminConsole';
+import { dismissBehaviourReviews, getBehaviourReviews, getNetRawContainers, recreateNetRawContainer, getFailedProjects, getOverview, getStuckAccountDeletions, getStuckContainers, getSuspensions, getUserDetail, listAudit, listConsoleOrgs, listConsoleUsers, suspendUser, unsuspendUser, type AuditFilter, type AuditPage, type ListQuery } from '../api/adminConsole';
 
 export const useOverview = () => useQuery({ queryKey: ['admin', 'console', 'overview'], queryFn: getOverview, staleTime: 15_000 });
 
@@ -17,6 +17,7 @@ const attentionList = <T,>(key: string, read: (cursor?: string) => Promise<{ ite
 export const useSuspensions = () => useInfiniteQuery(attentionList('suspensions', getSuspensions));
 export const useFailedProjects = () => useInfiniteQuery(attentionList('failed-projects', getFailedProjects));
 export const useStuckContainers = () => useInfiniteQuery(attentionList('stuck-containers', getStuckContainers));
+export const useStuckAccountDeletions = () => useInfiniteQuery(attentionList('stuck-account-deletions', getStuckAccountDeletions));
 
 export const useConsoleUsers = (query: ListQuery) =>
   useQuery({

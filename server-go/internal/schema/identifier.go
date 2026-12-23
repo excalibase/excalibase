@@ -101,6 +101,9 @@ func userMessage(err error) string {
 	msg := err.Error()
 	var pgErr *pq.Error
 	if errors.As(err, &pgErr) {
+		if isStatementTimeout(pgErr) {
+			return strings.Replace(msg, pgErr.Error(), AsStatementTimeout(pgErr, 0).Error(), 1)
+		}
 		return strings.Replace(msg, pgErr.Error(), pgErr.Message, 1)
 	}
 	return msg

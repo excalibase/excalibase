@@ -95,7 +95,7 @@ func TestService_ReapUnconfirmedUploads_ReportsPerBucketFailure(t *testing.T) {
 }
 
 func TestService_ReapUnconfirmedUploads_RequiresObjectStore(t *testing.T) {
-	svc := NewService(newMemStore(), nil, nil)
+	svc := newLinkedService(newMemStore(), nil, nil)
 	if _, err := svc.ReapUnconfirmedUploads(context.Background(), time.Hour, time.Now()); err == nil {
 		t.Fatal("a sweep with no object store must report that, not report success")
 	}

@@ -2,6 +2,7 @@ import { describe, test, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { EnvVarEditor } from './EnvVarEditor';
 import { emptyEnvRow, type EnvRow } from './appFormModel';
+import { PORT_VARIABLE_NOTE } from './pipelineCopy';
 
 const row = (patch: Partial<EnvRow>): EnvRow => ({ ...emptyEnvRow(), ...patch });
 
@@ -120,4 +121,10 @@ describe('EnvVarEditor', () => {
     mount([row({ name: 'DB_PASSWORD', kind: 'secret' })]);
     expect(screen.getByTestId('env-kind-0').querySelector('option[value="literal"]')).toBeDisabled();
   });
+});
+
+test('only the row named PORT carries the port note', () => {
+  mount([row({ name: 'PORTAL' }), row({ name: 'PORT' })]);
+  expect(screen.getByTestId('env-row-0')).not.toHaveTextContent(PORT_VARIABLE_NOTE);
+  expect(screen.getByTestId('env-row-1')).toHaveTextContent(PORT_VARIABLE_NOTE);
 });

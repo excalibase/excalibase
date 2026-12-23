@@ -112,6 +112,8 @@ type LogSearch struct {
 	// Since is how far back Loki is searched; zero is an hour. The live pod log
 	// has only what the pod printed since it started.
 	Since time.Duration
+	// singleHost is the project's mode, set by SearchProjectLogs: the marker hides plain lines only there.
+	singleHost bool
 }
 
 // LogPage is one search's lines and, with retention per plan on, how long
@@ -145,7 +147,8 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 	if err != nil {
 		return LogPage{}, err
 	}
-	if s.k8sClient == nil || inst.DeploymentMode == domain.ModeDocker {
+	search.singleHost = inst.DeploymentMode == domain.ModeDocker
+	if s.k8sClient == nil || search.singleHost {
 		return s.searchSingleHostLogs(ctx, inst, search)
 	}
 	page := LogPage{KeptFor: s.logsKeptFor(ctx, inst)}
@@ -245,8 +248,8 @@ func validateLogSearchTerm(term string) error {
 	return nil
 }
 
-// databaseLogSelector selects the project's database pods in its own
-// namespace, by labels the collector sets from Kubernetes metadata.
+// databaseLogSelector selects the database container of the project's own
+// pods, by labels the collector sets from Kubernetes metadata.
 func databaseLogSelector(inst *domain.DatabaseInstance) string {
 	if inst.DBType == domain.MySQL {
 		return mysqlLogSelector(inst.Namespace, inst.ProjectID)
@@ -255,7 +258,9 @@ func databaseLogSelector(inst *domain.DatabaseInstance) string {
 }
 
 func postgresLogSelector(namespace string, names domain.InfraNames) string {
-	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s}", strconv.Quote(namespace), strconv.Quote(names.PostgresCluster()))
+	// The container keeps out the sidecars and the init container (EXC-1080).
+	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s,container=%s}",
+		strconv.Quote(namespace), strconv.Quote(names.PostgresCluster()), strconv.Quote(postgresContainer))
 }
 
 // mysqlLogSelector is MOCO's mysqld container, which writes the error log to
@@ -311,17 +316,12 @@ func (s *ProvisioningService) getLogsFromLoki(ctx context.Context, base, selecto
 		return "", ErrLogsUnavailable
 	}
 
-	var sb strings.Builder
+	var values [][]string
 	for _, stream := range body.Data.Result {
-		for _, v := range stream.Values {
-			if len(v) >= 2 {
-				sb.WriteString(v[1])
-				sb.WriteByte('\n')
-			}
-		}
+		values = append(values, stream.Values...)
 	}
-	// Loki answers newest first: the lines kept are the newest that match.
-	return publicLogLines(sb.String(), search, true), nil
+	// Newest first across the streams: the lines kept are the newest that match.
+	return publicLogLines(newestFirstText(values), search, true), nil
 }
 
 func urlEscape(s string) string {

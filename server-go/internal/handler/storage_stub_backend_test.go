@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,6 +30,7 @@ type stubStoredObject struct {
 	size     int64
 	mimeType string
 	written  time.Time
+	data     []byte
 }
 
 func newStorageBackendStub() *storageBackendStub {
@@ -100,6 +103,102 @@ func (b *storageBackendStub) writeListing(w http.ResponseWriter, prefix string) 
 	_, _ = w.Write([]byte(body.String()))
 }
 
+// putBytes makes the stub hold real bytes under a bucket-relative key.
+func (b *storageBackendStub) putBytes(key, mimeType string, data []byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.objects[key] = stubStoredObject{size: int64(len(data)), mimeType: mimeType, data: data, written: time.Now()}
+}
+
+// relativeKey is the bucket-relative key of a request path.
+func relativeKey(path string) string {
+	_, after, found := strings.Cut(path, "/buckets/")
+	if !found {
+		return ""
+	}
+	_, key, _ := strings.Cut(after, "/")
+	decoded, err := url.PathUnescape(key)
+	if err != nil {
+		return key
+	}
+	return decoded
+}
+
+func (b *storageBackendStub) serveGet(w http.ResponseWriter, r *http.Request) {
+	if _, listing := r.URL.Query()["uploads"]; listing {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<ListMultipartUploadsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></ListMultipartUploadsResult>`))
+		return
+	}
+	obj, ok := b.lookup(r.URL.Path)
+	if !ok {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`))
+		return
+	}
+	data := obj.data
+	w.Header().Set("Content-Type", obj.mimeType)
+	w.Header().Set("ETag", `"stub-etag"`)
+	w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+	if rng := r.Header.Get("Range"); rng != "" {
+		var from, to int
+		if _, err := fmt.Sscanf(rng, "bytes=%d-%d", &from, &to); err != nil || from >= len(data) {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			_, _ = w.Write([]byte(`<Error><Code>InvalidRange</Code><Message>bad range</Message></Error>`))
+			return
+		}
+		if to >= len(data) {
+			to = len(data) - 1
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to, len(data)))
+		w.Header().Set("Content-Length", strconv.Itoa(to-from+1))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data[from : to+1])
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+}
+
+func (b *storageBackendStub) servePut(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	// The SDK may send the body as aws-chunked when it adds a trailing checksum.
+	if strings.Contains(r.Header.Get("Content-Encoding"), "aws-chunked") || r.Header.Get("X-Amz-Content-Sha256") == "STREAMING-UNSIGNED-PAYLOAD-TRAILER" {
+		body = decodeAWSChunked(body)
+	}
+	if key := relativeKey(r.URL.Path); key != "" {
+		b.putBytes(key, r.Header.Get("Content-Type"), body)
+	}
+	w.Header().Set("ETag", `"stub-etag"`)
+	w.WriteHeader(http.StatusOK)
+}
+
+// decodeAWSChunked strips the chunk framing of an aws-chunked body.
+func decodeAWSChunked(in []byte) []byte {
+	var out []byte
+	for len(in) > 0 {
+		line, rest, found := bytes.Cut(in, []byte("\r\n"))
+		if !found {
+			break
+		}
+		sizeHex, _, _ := bytes.Cut(line, []byte(";"))
+		n, err := strconv.ParseInt(string(sizeHex), 16, 64)
+		if err != nil || n == 0 || int64(len(rest)) < n {
+			break
+		}
+		out = append(out, rest[:n]...)
+		in = rest[n:]
+		in = bytes.TrimPrefix(in, []byte("\r\n"))
+	}
+	return out
+}
+
 func (b *storageBackendStub) deletedKeys() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -118,7 +217,19 @@ func (b *storageBackendStub) handler() http.HandlerFunc {
 			b.writeListing(w, r.URL.Query().Get("prefix"))
 			return
 		}
+		if _, starting := r.URL.Query()["uploads"]; starting && r.Method == http.MethodPost {
+			// The stub keeps no multipart state: a resumable upload that reaches the store fails,
+			// the way a store fault does, with an error that names the store's own address.
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`<Error><Code>InternalError</Code><Message>https://acct123.r2.cloudflarestorage.com/` + testPlatformBucket + `/projects/p/buckets/bkt_x</Message></Error>`))
+			return
+		}
 		switch r.Method {
+		case http.MethodGet:
+			b.serveGet(w, r)
+		case http.MethodPut:
+			b.servePut(w, r)
 		case http.MethodHead:
 			obj, ok := b.lookup(r.URL.Path)
 			if !ok {
@@ -161,5 +272,14 @@ func newStubbedStorageService(t *testing.T, store storagesvc.BucketStore, backen
 	if err != nil {
 		t.Fatalf("r2 client: %v", err)
 	}
-	return storagesvc.NewService(store, r2, quota)
+	svc := storagesvc.NewService(store, r2, quota)
+	signer, err := storagesvc.NewLinkSigner(testLinkOrigin, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("link signer: %v", err)
+	}
+	svc.SetLinkSigner(signer)
+	return svc
 }
+
+// testLinkOrigin is the platform's own address in the handler tests.
+const testLinkOrigin = "https://api.example.test"

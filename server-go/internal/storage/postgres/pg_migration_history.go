@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -106,4 +108,82 @@ func insertRecords(ctx context.Context, tx *sql.Tx, records []domain.MigrationRe
 		added += int(n)
 	}
 	return added, nil
+}
+
+func decodeMigrationRecord(data []byte) (domain.MigrationRecord, error) {
+	var record domain.MigrationRecord
+	err := json.Unmarshal(data, &record)
+	return record, err
+}
+
+// Get is one record of the project, or nil.
+func (t *MigrationHistoryTable) Get(ctx context.Context, projectID, id string) (*domain.MigrationRecord, error) {
+	var data []byte
+	err := t.db.QueryRowContext(ctx, `SELECT record FROM migration_history_records WHERE project_id = $1 AND id = $2`, projectID, id).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	record, err := decodeMigrationRecord(data)
+	if err != nil {
+		return nil, fmt.Errorf("decode migration record %s of %s: %w", id, projectID, err)
+	}
+	return &record, nil
+}
+
+// Settle writes the final record over a RUNNING row, in one statement that checks the status, so two settlers
+// (the run's own replica and the reaper) cannot both win.
+func (t *MigrationHistoryTable) Settle(ctx context.Context, record domain.MigrationRecord) (bool, error) {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return false, fmt.Errorf("marshal migration record %s: %w", record.ID, err)
+	}
+	res, err := t.db.ExecContext(ctx,
+		`UPDATE migration_history_records SET record = $3 WHERE project_id = $1 AND id = $2 AND record->>'status' = 'RUNNING'`,
+		record.ProjectID, record.ID, data)
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows == 1, err
+}
+
+// Heartbeat sets only heartbeatAt of a RUNNING row, so it never undoes a settlement made in between.
+func (t *MigrationHistoryTable) Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error) {
+	stamp, err := json.Marshal(domain.UTCTime{Time: at})
+	if err != nil {
+		return false, err
+	}
+	res, err := t.db.ExecContext(ctx,
+		`UPDATE migration_history_records SET record = jsonb_set(record, '{heartbeatAt}', $3::jsonb) WHERE project_id = $1 AND id = $2 AND record->>'status' = 'RUNNING'`,
+		projectID, id, stamp)
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows == 1, err
+}
+
+// ListRunning is every RUNNING record on every project, for the reaper.
+func (t *MigrationHistoryTable) ListRunning(ctx context.Context) ([]domain.MigrationRecord, error) {
+	rows, err := t.db.QueryContext(ctx, `SELECT record FROM migration_history_records WHERE record->>'status' = 'RUNNING' ORDER BY project_id, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var running []domain.MigrationRecord
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		record, err := decodeMigrationRecord(data)
+		if err != nil {
+			return nil, fmt.Errorf("decode a running migration record: %w", err)
+		}
+		running = append(running, record)
+	}
+	return running, rows.Err()
 }

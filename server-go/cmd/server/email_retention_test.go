@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
@@ -94,7 +95,7 @@ func TestTheAlertResolvesOnceTheKeyIsSet(t *testing.T) {
 	}
 }
 
-func TestTheSweepCutsOffAt20DaysAndWorksBatchesUntilOneIsShort(t *testing.T) {
+func TestTheSweepCutsOffAtTheHashDayAndWorksBatchesUntilOneIsShort(t *testing.T) {
 	buf := captureRetentionLog(t)
 	work := &fakeRetentionWork{links: 3, reports: []pgstore.EmailRetentionReport{{Accounts: emailRetentionBatch}, {Accounts: 5, Waiting: 1}}}
 	pass, _, _ := newPass(work, true)
@@ -102,11 +103,30 @@ func TestTheSweepCutsOffAt20DaysAndWorksBatchesUntilOneIsShort(t *testing.T) {
 	if len(work.cutoffs) != 2 {
 		t.Fatalf("%d batches, want 2", len(work.cutoffs))
 	}
-	if want := retentionClock.AddDate(0, 0, -20); !work.cutoffs[0].Equal(want) {
+	if want := retentionClock.AddDate(0, 0, -9); !work.cutoffs[0].Equal(want) {
 		t.Fatalf("cutoff %v, want %v", work.cutoffs[0], want)
 	}
 	if !strings.Contains(buf.String(), "accounts=205 waiting=1 staleMailedLinks=3") {
 		t.Fatalf("log: %s", buf.String())
+	}
+}
+
+// A platform backup taken before the address is hashed still holds it. Backups are kept 10 days
+// (platformDb.backup.retention of the platform-aio chart, which is not in this repository), and the newest one
+// from before that window stays until the next daily backup is inside it.
+func TestTheHashedAddressLeavesTheBackupsInsideTheDeadline(t *testing.T) {
+	const day = 24 * time.Hour
+	const backupRetention, backupInterval = 10 * day, day
+	if got := accountdelete.HashAddressAfter + backupRetention + backupInterval; got > accountdelete.PersonalDataDeadline {
+		t.Fatalf("the address is in backups until %v after the request, past %v", got, accountdelete.PersonalDataDeadline)
+	}
+}
+
+// The address is still there for the whole cancel window and for the notice that a deletion is stuck.
+func TestTheAddressIsHashedAfterTheCancelWindowAndTheStuckNotice(t *testing.T) {
+	if accountdelete.HashAddressAfter <= accountdelete.GracePeriod+accountdelete.StuckAfter {
+		t.Fatalf("hashed %v after the request, before a deletion can be told it is stuck (%v)",
+			accountdelete.HashAddressAfter, accountdelete.GracePeriod+accountdelete.StuckAfter)
 	}
 }
 

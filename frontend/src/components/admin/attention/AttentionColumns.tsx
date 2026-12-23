@@ -1,7 +1,7 @@
 import { useState, type ComponentType } from 'react';
 import { Link } from 'react-router-dom';
 import type { UseInfiniteQueryResult, InfiniteData } from '@tanstack/react-query';
-import type { CursorPage, DomainCount, ProjectBrief, StuckContainerBrief, SuspendedBrief } from '../../../api/adminConsole';
+import type { CursorPage, DomainCount, ProjectBrief, StuckAccountBrief, StuckBlockerBrief, StuckContainerBrief, SuspendedBrief } from '../../../api/adminConsole';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { formatInstant } from '../../../utils/instant';
 import { relativeTime } from '../../../utils/relativeTime';
@@ -114,6 +114,46 @@ export function StuckColumn({ query }: { readonly query: PagedQuery<StuckContain
   return (
     <InfiniteColumn title="Stuck deletions" emptyText="None." {...columnProps(query, items)}>
       {items.map((item) => <StuckRow key={item.containerId} item={item} />)}
+    </InfiniteColumn>
+  );
+}
+
+const blockerName = (blocker: StuckBlockerBrief) => (blocker.kind === 'shared_org' ? `Org ${blocker.orgName}` : blocker.projectName || blocker.projectId || blocker.orgName);
+
+// What the row says about time: how late it is, and from 18 days after the request how close the 20-day personal-data deadline is.
+function deadlineText(item: StuckAccountBrief): string {
+  if (item.phase === 'deadline_passed') return 'Personal data deadline passed';
+  if (item.phase === 'deadline_near') return `Personal data deadline in ${plural(item.daysLeft, 'day')}`;
+  return `Was due ${relativeTime(item.dueAt)}`;
+}
+
+function StuckAccountRow({ item }: { readonly item: StuckAccountBrief }) {
+  const late = item.phase !== 'stuck';
+  const times = `Asked ${formatInstant(item.requestedAt)}; due ${formatInstant(item.dueAt)}; personal data deadline ${formatInstant(item.deadlineAt)}`;
+  return (
+    <li className="px-1 py-0.5 text-sm" data-phase={item.phase}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="truncate font-medium" title={item.email}>{item.email}</span>
+        <span className="shrink-0 text-xs text-text-tertiary">{item.deleteNow ? 'Delete now' : 'Scheduled'}</span>
+      </div>
+      <p className={`text-xs ${late ? 'font-medium text-bad-text' : 'text-text-tertiary'}`} title={times}>
+        {deadlineText(item)}{item.holderNotified && ' · holder told'}
+      </p>
+      {item.blockers.length === 0 && <p className="text-xs text-bad-text">Nothing the platform can name blocks it.</p>}
+      {item.blockers.map((blocker) => (
+        <p key={`${blocker.kind}-${blocker.projectId ?? blocker.orgId}`} className="break-words text-xs text-bad-text" title={`${blockerName(blocker)}: ${blocker.reason}`}>
+          Blocked by {blockerName(blocker)}: {blocker.reason}
+        </p>
+      ))}
+    </li>
+  );
+}
+
+export function StuckAccountsColumn({ query }: { readonly query: PagedQuery<StuckAccountBrief> }) {
+  const items = flatten(query);
+  return (
+    <InfiniteColumn title="Stuck account deletions" emptyText="None." {...columnProps(query, items)}>
+      {items.map((item) => <StuckAccountRow key={item.userId} item={item} />)}
     </InfiniteColumn>
   );
 }

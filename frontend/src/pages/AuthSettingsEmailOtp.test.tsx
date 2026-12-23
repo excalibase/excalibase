@@ -6,6 +6,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthSettingsPage } from './AuthSettingsPage';
 import { api } from '../api/client';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
 
 const SETTINGS_PATH = '/projects/proj-1/auth-settings';
@@ -75,6 +77,6 @@ describe('sign-in by emailed link or code', () => {
     renderPage();
     const card = await screen.findByTestId('email-sign-in-card');
     await u.click(within(card).getByLabelText(/email links and codes/i));
-    expect(await within(card).findByRole('alert')).toHaveTextContent('insufficient project role');
+    expect(await within(card).findByRole('alert')).toHaveTextContent('Your role does not allow this.');
   });
 });

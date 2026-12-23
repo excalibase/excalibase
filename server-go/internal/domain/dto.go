@@ -224,13 +224,20 @@ type DatabaseMetrics struct {
 	DiskSizeBytes *int64 `json:"diskSizeBytes"`
 
 	// Database metrics (from CNPG port 9187)
-	ActiveConnections *int     `json:"activeConnections"`
-	IdleConnections   *int     `json:"idleConnections"`
-	MaxConnections    *int     `json:"maxConnections"`
-	QueriesPerSecond  *float64 `json:"queriesPerSecond"`
-	AvgQueryLatencyMs *float64 `json:"averageQueryLatencyMs"`
-	SlowQueryCount    *int     `json:"slowQueryCount"`
-	DatabaseSizeGB    *int64   `json:"databaseSizeGB"`
+	ActiveConnections *int `json:"activeConnections"`
+	IdleConnections   *int `json:"idleConnections"`
+	MaxConnections    *int `json:"maxConnections"`
+	// ConnectionsUnavailableReason says why the connection figures are null: the database could not
+	// be asked, which on a database that is out of free connections is when they matter most (EXC-1144).
+	// It is only on a live read; stored samples keep the null.
+	ConnectionsUnavailableReason *string `json:"connectionsUnavailableReason"`
+	// ConnectionsUsedPercent is the busiest instance's sessions as a share of max_connections. The
+	// sampler checks it against the alert rule; it is neither stored nor sent.
+	ConnectionsUsedPercent *float64 `json:"-"`
+	QueriesPerSecond       *float64 `json:"queriesPerSecond"`
+	AvgQueryLatencyMs      *float64 `json:"averageQueryLatencyMs"`
+	SlowQueryCount         *int     `json:"slowQueryCount"`
+	DatabaseSizeGB         *int64   `json:"databaseSizeGB"`
 	// DatabaseSizeBytes is exact; a DocumentDB project counts the postgres
 	// database its documents live in as well as app (EXC-531).
 	DatabaseSizeBytes *int64 `json:"databaseSizeBytes"`
@@ -537,6 +544,10 @@ type Alert struct {
 	Threshold *float64  `json:"threshold,omitempty"`
 	Timestamp *FlexTime `json:"timestamp"`
 	Resolved  bool      `json:"resolved"`
+	// ResolvedAt is when the alert closed; nil while it is open, and for alerts that closed before it was kept.
+	ResolvedAt *FlexTime `json:"resolvedAt,omitempty"`
+	// ProjectName is the database's display name, filled in when a project's alerts are read, never stored.
+	ProjectName string `json:"projectName,omitempty"`
 }
 
 // --- Audit ---
@@ -582,6 +593,21 @@ type MigrationRecord struct {
 	// safer version of each. Nothing is refused; the migration ran as written.
 	Advice  []migrationcheck.Finding `json:"advice,omitempty"`
 	SafeSQL string                   `json:"safeSql,omitempty"`
+	// StartedAt is when a migration began; it is shown while the migration is RUNNING and after.
+	StartedAt *UTCTime `json:"startedAt,omitempty"`
+	// IdempotencyKey is the caller's own key for an unversioned run, so a retry attaches to it.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	// HeartbeatAt, Replica and Atomic are the service's own bookkeeping for a RUNNING migration: who owns it,
+	// when it last proved it is alive, and whether a database kill rolls it back. Public leaves them out.
+	HeartbeatAt *UTCTime `json:"heartbeatAt,omitempty"`
+	Replica     string   `json:"replica,omitempty"`
+	Atomic      bool     `json:"atomic,omitempty"`
+}
+
+// Public is the record as a customer sees it: without the service's own bookkeeping.
+func (r MigrationRecord) Public() MigrationRecord {
+	r.HeartbeatAt, r.Replica, r.Atomic = nil, "", false
+	return r
 }
 
 type MigrationRequest struct {
@@ -591,6 +617,10 @@ type MigrationRequest struct {
 	SQL         string `json:"sql"`
 	// AppliedBy is the caller, set by the handler from the session, never read from the body.
 	AppliedBy string `json:"-"`
+	// Async asks for the RUNNING answer at once instead of waiting for a short migration to finish.
+	// IdempotencyKey is the caller's key for an unversioned migration. Both come from request headers.
+	Async          bool   `json:"-"`
+	IdempotencyKey string `json:"-"`
 }
 
 // Migration plan states: where a versioned migration stands against the project's history.

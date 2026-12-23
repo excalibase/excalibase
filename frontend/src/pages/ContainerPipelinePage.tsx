@@ -14,6 +14,7 @@ import { ContainersHeader, HostingGate, Spinner } from '../components/containers
 import { ReadFailed } from '../components/containers/ReadFailed';
 import { Alert } from '../components/ui/v2/PageParts';
 import { PipelineDeploys } from '../components/containers/PipelineDeploys';
+import { RoleGate } from '../components/shared/RoleGate';
 
 const DEFAULT_POLL_MS = 2000;
 
@@ -45,7 +46,9 @@ function Pipeline({
       <section className="space-y-2 mb-6">
         <h2 className="text-sm font-semibold text-text-primary">Deploys</h2>
         <div className="rounded-lg border border-border-primary bg-bg-secondary">
-          <PipelineDeploys deploys={deploys} busy={busy} onRedeploy={(id) => redeploy.mutate(id)} />
+          <RoleGate projectId={projectId} need="developer" what="redeploying" className="block">
+            <PipelineDeploys deploys={deploys} busy={busy} onRedeploy={(id) => redeploy.mutate(id)} />
+          </RoleGate>
         </div>
       </section>
       <section className="space-y-2 mb-6">

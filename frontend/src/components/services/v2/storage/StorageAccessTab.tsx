@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { permissionsText, useRevokeS3Key, useS3Keys, type CreatedS3Key, type S3Key } from '../../../../api/s3Keys';
 import type { Bucket } from '../../../../hooks/useStorage';
+import { useFeatureEnabled } from '../../../../hooks/useDeploymentMode';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import { BucketAccessPanel } from '../../../storage/BucketAccessPanel';
 import { CreateKeyForm, NewKeyNotice } from '../../../storage/S3AccessPanel';
@@ -8,6 +9,7 @@ import { CopyRow } from '../connect/CopyRow';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { Spinner } from '../../../containers/ContainerBits';
 import { Section, headRow, tableClass, tableWrap, td, th } from '../sections';
+import { RoleGate } from '../../../shared/RoleGate';
 
 interface Props {
   readonly projectId: string;
@@ -63,7 +65,8 @@ function KeysTable({ keys, bucket, canWrite, onRevoke }: { readonly keys: readon
   );
 }
 
-export function StorageAccessTab({ projectId, bucket, canWrite, created, onCreated }: Props) {
+// The S3 keys of one bucket: their endpoint, the keys that reach it and the form for a new one.
+function S3KeysSection({ projectId, bucket, canWrite, created, onCreated }: Props) {
   const keys = useS3Keys(projectId);
   const revoke = useRevokeS3Key(projectId);
   const [revoking, setRevoking] = useState<S3Key | null>(null);
@@ -81,27 +84,42 @@ export function StorageAccessTab({ projectId, bucket, canWrite, created, onCreat
   };
   const mine = (keys.data?.keys ?? []).filter((key) => reaches(key, bucket.name));
   return (
-    <div className="space-y-4" data-testid="storage-access">
+    <>
       <Section id="storage-s3" title="Access">
         <CopyRow label="S3 endpoint" value={keys.data ? `${keys.data.endpoint}/${bucket.name}` : ''} />
         <p className="text-xs text-text-tertiary">These access keys can reach this bucket. Path-style addressing, region {keys.data?.region ?? 'auto'}.</p>
         {keys.isLoading && <Spinner />}
         {keys.error != null && <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(keys.error, 'The keys could not be loaded')}</p>}
         {error && <p role="alert" className="text-xs text-bad-text">{error}</p>}
-        {keys.data && <KeysTable keys={mine} bucket={bucket.name} canWrite={canWrite} onRevoke={setRevoking} />}
+        {keys.data && <RoleGate projectId={projectId} need="admin" what="managing S3 keys" quiet className="block">
+          <KeysTable keys={mine} bucket={bucket.name} canWrite={canWrite} onRevoke={setRevoking} />
+        </RoleGate>}
         {created && <NewKeyNotice created={created} onDone={() => onCreated(null)} />}
-        {canWrite && !created && <CreateKeyForm projectId={projectId} buckets={[bucket]} lockedBucket={bucket.name} onCreated={onCreated} onError={setError} />}
+        {canWrite && !created && <RoleGate projectId={projectId} need="admin" what="managing S3 keys" className="block">
+          <CreateKeyForm projectId={projectId} buckets={[bucket]} lockedBucket={bucket.name} onCreated={onCreated} onError={setError} />
+        </RoleGate>}
         <p className="text-xs text-text-tertiary">A new key is limited to this bucket. Its secret is shown once, when you create it.</p>
       </Section>
+      <ConfirmModal
+        open={revoking !== null} onClose={() => setRevoking(null)} onConfirm={confirmRevoke} title="Revoke key" confirmLabel="Revoke key" destructive
+        message={revoking ? revokeMessage(revoking) : ''}
+      />
+    </>
+  );
+}
+
+// The keys section is there only where the server offers S3 (EXC-1075); who the app's users are is not an S3 matter.
+export function StorageAccessTab(props: Props) {
+  const s3 = useFeatureEnabled('s3').enabled;
+  const { projectId, bucket, canWrite } = props;
+  return (
+    <div className="space-y-4" data-testid="storage-access">
+      {s3 && <S3KeysSection {...props} />}
       {canWrite && (
         <Section id="storage-app-access" title="App user access">
           <BucketAccessPanel key={bucket.name} projectId={projectId} bucket={bucket.name} access={bucket.access ?? {}} />
         </Section>
       )}
-      <ConfirmModal
-        open={revoking !== null} onClose={() => setRevoking(null)} onConfirm={confirmRevoke} title="Revoke key" confirmLabel="Revoke key" destructive
-        message={revoking ? revokeMessage(revoking) : ''}
-      />
     </div>
   );
 }

@@ -62,6 +62,9 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	}
 	customers := customerDiskNotices(cfg, sqlStore, alerts, mail)
 	metrics.SetDiskNotices(customers)
+	if source, ok := k8sClient.(service.DatabaseRestartSource); ok {
+		metrics.SetRestartSource(source)
+	}
 	if archive := walArchiveSampler(cfg, k8sClient, sqlStore, alerts, notifier); archive != nil {
 		tellCustomers(archive, customers, sqlStore)
 		checks = append(checks, archive)

@@ -101,6 +101,21 @@ func startLocalstack(ctx context.Context, t *testing.T, bucket string) string {
 	return endpoint
 }
 
+// serveUploadLinks gives the service the platform's own link routes, which
+// every upload link names (EXC-1076).
+func serveUploadLinks(t *testing.T, svc *storagesvc.Service) {
+	t.Helper()
+	router := chi.NewRouter()
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	signer, err := storagesvc.NewLinkSigner(server.URL, []byte("s3gateway-test-link-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetLinkSigner(signer)
+	handler.NewStorageHandler(svc, nil).LinkRoutes(router)
+}
+
 // upload stores an object the way every writer does: staged, confirmed, then
 // recorded in the catalogue.
 func upload(ctx context.Context, t *testing.T, svc *storagesvc.Service, project, bucket, key string, body []byte) {
@@ -133,6 +148,7 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := storagesvc.NewService(platform, r2, nil)
+	serveUploadLinks(t, svc)
 	if err := platform.CreateUser(ctx, &domain.User{ID: "dev", Username: "dev", Email: "dev@example.test", PasswordHash: "x", Role: "user", Active: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -175,10 +191,13 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 	t.Run("another project's bucket is unreachable", env.otherProject)
 	t.Run("flags are enforced", env.flags)
 	t.Run("a put lands through staging and reads back byte for byte", env.putRoundTrip)
+	t.Run("user metadata is kept, returned and replaced by the next put", env.putMetadata)
 	t.Run("an empty file is stored, listed, read and deleted", env.putEmpty)
 	t.Run("puts obey the bucket's cap, the key's flags and the project", env.putLimits)
 	t.Run("deletes remove bytes and rows", env.deletes)
 	t.Run("a multipart upload of three parts reads back byte for byte", env.multipart)
+	t.Run("a multipart upload's metadata is stored, returned and replaced", env.multipartMetadata)
+	t.Run("an aborted upload with metadata leaves nothing; over-limit metadata is refused at create", env.multipartMetadataAbortAndLimit)
 	t.Run("an upload id opens for its own key; abort ends it; parts obey the cap", env.multipartAbortAndIds)
 	t.Run("a revoked key stops at once", env.revoked)
 }

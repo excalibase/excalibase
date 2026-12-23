@@ -233,6 +233,8 @@ BEGIN
   LEFT JOIN pg_extension e ON d.classid = 'pg_catalog.pg_extension'::regclass AND e.oid = d.objid
   JOIN pg_namespace n ON n.nspname = d.schema_name OR n.oid = e.extnamespace
   WHERE n.nspname IN ('auth', 'excalibase') OR starts_with(n.nspname, 'excalibase_')
+    -- The platform's extension schema (EXC-1083), while a superuser owns it.
+    OR (n.nspname = 'extensions' AND (SELECT r.rolsuper FROM pg_roles r WHERE r.oid = n.nspowner))
   LIMIT 1;
   IF placed IS NOT NULL THEN
     RAISE EXCEPTION 'permission denied for schema %', placed USING ERRCODE = 'insufficient_privilege';

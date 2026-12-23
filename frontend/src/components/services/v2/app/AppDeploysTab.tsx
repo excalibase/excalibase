@@ -8,6 +8,7 @@ import { AppGitBuilds } from '../../../containers/AppGitBuilds';
 import { EnvCodeNotice } from '../../../containers/EnvCodeNotice';
 import { LifecycleActions } from '../../../containers/LifecycleActions';
 import { diskStopReason } from '../../../containers/appCopy';
+import { RERUN_NOTE, rerunText } from '../../../containers/pipelineCopy';
 import { appCardStatus } from '../cardStatus';
 import { DiskStopBanner, RestartsBanner } from '../../../../pages/ContainerDetailPage';
 import { VerifyAccountCard } from '../../../trust/VerifyAccountCard';
@@ -25,12 +26,6 @@ interface Props {
   readonly app: App;
   readonly deploys: readonly Deploy[];
 }
-
-const ASK: Record<DeployAction['label'], string> = {
-  Redeploy: 'Redeploy this version? It runs the same image again.',
-  Retry: 'Retry this deploy? It runs the same image again.',
-  'Roll back': 'Roll back to this version? It redeploys an older image with the variables as they are now. Variables are not rolled back.',
-};
 
 // Why the platform stopped the app, by kind. Only a crash loop is an alert; code loaded from outside the image has its own notice.
 function StopNote({ app }: { readonly app: App }) {
@@ -101,14 +96,14 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
       {deploys.length === 0
         ? <p className="text-sm text-text-secondary">No deploys yet. Press Deploy to start the app.</p>
         : <DeployTable rows={deployRows(deploys, nameOf)} canAct={canDevelop} onAct={(row, action) => setAsking({ row, action })} />}
-      <p className="text-xs text-text-tertiary">Rollback redeploys an older image with the variables as they are now. Variables are not rolled back. A failed deploy never replaces the version that is live.</p>
+      <p className="text-xs text-text-tertiary">{RERUN_NOTE} A failed deploy never replaces the version that is live.</p>
       <AppGitBuilds projectId={projectId} appId={app.id} canDevelop={canDevelop} canAdmin={canAdmin} />
       <ConfirmModal
         open={asking !== null}
         onClose={() => setAsking(null)}
         onConfirm={confirm}
         title={asking ? `${asking.action.label} revision ${asking.row.revision}` : ''}
-        message={asking ? `${ASK[asking.action.label]} (${asking.row.image})` : ''}
+        message={asking ? `${rerunText(asking.row.revision)} (${asking.row.image})` : ''}
         confirmLabel={asking?.action.label ?? 'Confirm'}
       />
     </div>

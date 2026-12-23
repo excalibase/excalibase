@@ -180,19 +180,23 @@ func ownerOnly(t *testing.T, plain *policyHarness, principals []principal, c mat
 	return isAnswer(owner) && !isAnswer(admin)
 }
 
-// A route that has no row is refused, and so is a path the router and the table would read differently.
-func TestIAMEnforcement_NoRowAndUnsafePathsAreRefused(t *testing.T) {
+// A path with no row is refused as one that does not exist, whatever it is written like: a path the router and
+// the table would read differently matches no row either. The sink shows the gate refused it, so no handler ran.
+func TestIAMEnforcement_NoRowPathsAreNotFound(t *testing.T) {
 	silenceRecovererStacks(t)
 	harness, principals, sink := enforcedMatrix(t, newEnforceSource())
 	dev := principalNamed(t, principals, "orgDeveloper").token
 	for name, path := range map[string]string{
-		"no row":          "/api/no-such-route",
-		"escaped slash":   "/api/provision/proj-a%2Fx/status",
-		"dot segments":    "/api/provision/proj-a/../proj-b/status",
-		"escaped dot-dot": "/api/provision/proj-a/%2e%2e/status",
+		"no row":                        "/api/no-such-route",
+		"no containers list":            "/api/projects/" + matrixContainerA + "/containers",
+		"no per-app metrics":            "/api/projects/" + matrixContainerA + "/apps/x/metrics",
+		"no row, a project of nobody's": "/api/projects/proj-nobody/containers",
+		"escaped slash":                 "/api/provision/proj-a%2Fx/status",
+		"dot segments":                  "/api/provision/proj-a/../proj-b/status",
+		"escaped dot-dot":               "/api/provision/proj-a/%2e%2e/status",
 	} {
-		if code, body := harness.request(http.MethodGet, path, dev); code != http.StatusForbidden {
-			t.Errorf("%s: %d %q, want 403", name, code, body)
+		if code, body := harness.request(http.MethodGet, path, dev); code != http.StatusNotFound {
+			t.Errorf("%s: %d %q, want 404", name, code, body)
 		}
 		if outcomes := sink.take(); len(outcomes) != 1 || outcomes[0].Verdict != enforce.Refused {
 			t.Errorf("%s: outcomes %+v", name, outcomes)
@@ -206,7 +210,7 @@ func TestIAMEnforcement_RefusalBodiesNameNothing(t *testing.T) {
 	harness, principals, _ := enforcedMatrix(t, newEnforceSource())
 	code, body := harness.request(http.MethodGet, "/api/no-such-route", principalNamed(t, principals, "orgDeveloper").token)
 	var parsed map[string]string
-	if err := json.Unmarshal([]byte(body), &parsed); err != nil || code != http.StatusForbidden || parsed["error"] != "forbidden" || len(parsed) != 1 {
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil || code != http.StatusNotFound || parsed["error"] != "not found" || len(parsed) != 1 {
 		t.Errorf("%d %q", code, body)
 	}
 }

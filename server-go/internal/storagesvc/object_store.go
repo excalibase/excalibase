@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// ObjectStore is the blob plane the Service delegates to: presigned URLs,
-// deletes, and the listing used to prove a bucket's prefix really is empty
+// ObjectStore is the blob plane the Service delegates to: head, copy, deletes,
+// and the listing used to prove a bucket's prefix really is empty
 // before its metadata is dropped. *R2Client is the production implementation;
 // depending on the interface instead of the concrete client lets tests drive
 // failure modes (a store that rejects deletes) that a live endpoint cannot.
@@ -16,12 +16,6 @@ import (
 // outstanding presigned URL from addressing a later bucket's objects. Names
 // are resolved to ids at the API boundary.
 type ObjectStore interface {
-	SignedPutURL(ctx context.Context, projectID, bucketID, key, mimeType string, size int64, ttl time.Duration) (string, time.Time, error)
-	// SignedGetURL mints a read URL. When download is set, the signature also
-	// pins the response's Content-Disposition and Content-Type, so the object
-	// is handed to the browser as a file instead of being rendered.
-	SignedGetURL(ctx context.Context, projectID, bucketID, key string, download bool, ttl time.Duration) (string, time.Time, error)
-	PublicURL(projectID, bucketID, key string) (string, error)
 	// DeleteObject is idempotent: an object that is already gone is success.
 	DeleteObject(ctx context.Context, projectID, bucketID, key string) error
 	// HeadObject reports what the store actually holds for a key. Returns

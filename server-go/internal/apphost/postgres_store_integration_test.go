@@ -496,3 +496,42 @@ func TestPGAppStore_CreateInAContainerTakesThatContainer(t *testing.T) {
 		t.Fatalf("container_id = %q, %v", got, err)
 	}
 }
+
+// A name that stops a container from starting is refused inside the create and the update; an app that
+// already holds one keeps running: it can be saved as it is or without it.
+func TestPGAppStore_ReservedEnvNames(t *testing.T) {
+	const projectID = "proj_itest_reserved"
+	ensureProjects(t, projectID)
+	s := newPGAppStore(t)
+	value := "x"
+	loader := apphost.EnvVar{Name: "LD_PRELOAD", Kind: apphost.KindLiteral, Value: &value}
+
+	refused := sampleApp(projectID, "app_new", "fresh")
+	refused.Env = []apphost.EnvVar{loader}
+	if err := s.Create(refused, 5); !errors.Is(err, apphost.ErrReservedEnvName) {
+		t.Fatalf("create: err = %v, want ErrReservedEnvName", err)
+	}
+
+	app := sampleApp(projectID, "app_old", "older")
+	if err := s.Create(app, 5); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	plain := app.Env
+	app.Env = append(slices.Clone(plain), loader)
+	if err := s.Update(app, 1); !errors.Is(err, apphost.ErrReservedEnvName) {
+		t.Fatalf("update: err = %v, want ErrReservedEnvName", err)
+	}
+
+	// An app stored before the rule.
+	if _, err := sharedDB.Exec(`UPDATE apps SET doc = jsonb_set(doc, '{env}', '[{"name":"LD_PRELOAD","kind":"literal","value":"x"}]') WHERE project_id = $1 AND id = 'app_old'`, projectID); err != nil {
+		t.Fatalf("seed the old app: %v", err)
+	}
+	app.Env = []apphost.EnvVar{loader}
+	if err := s.Update(app, 1); err != nil {
+		t.Fatalf("keeping it: %v", err)
+	}
+	app.Env = plain
+	if err := s.Update(app, app.Version); err != nil {
+		t.Fatalf("removing it: %v", err)
+	}
+}

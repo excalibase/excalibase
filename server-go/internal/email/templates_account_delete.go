@@ -21,6 +21,9 @@ type AccountDeletionData struct {
 	OrgName     string
 	MemberEmail string
 	Keys        []string
+	// StuckProjects and StuckOrgs name, in the holder's own words, what keeps a delete-now from finishing.
+	StuckProjects []string
+	StuckOrgs     []string
 	// Filled by the builder.
 	Due string
 }

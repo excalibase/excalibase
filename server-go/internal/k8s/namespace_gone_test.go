@@ -72,6 +72,7 @@ func TestDeletedProjectNamespaceGone_OnlyForAProjectBeingRemoved(t *testing.T) {
 	for status, want := range map[string]bool{
 		string(domain.StatusDeleting):             true,
 		string(domain.StatusBackupsPendingDelete): true,
+		string(domain.StageFailed):                true,
 		string(domain.StatusActive):               false,
 		string(domain.StatusPaused):               false,
 		string(domain.StatusPendingDeletion):      false,

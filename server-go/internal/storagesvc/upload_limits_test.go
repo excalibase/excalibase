@@ -2,8 +2,6 @@ package storagesvc
 
 import (
 	"context"
-	"net/url"
-	"strings"
 	"testing"
 )
 
@@ -24,7 +22,7 @@ func quotaLimitedImageBucket(t *testing.T) (*Service, *memStore) {
 	if err != nil {
 		t.Fatalf("NewR2Client: %v", err)
 	}
-	svc := NewService(store, r2, map[string]int64{"free": 1024})
+	svc := newLinkedService(store, r2, map[string]int64{"free": 1024})
 	if _, err := svc.CreateBucket(context.Background(), testProjX, CreateBucketRequest{
 		Name:             "images",
 		AllowedMimeTypes: []string{"image/png"},
@@ -82,16 +80,12 @@ func TestService_SignUploadURL_BindsContentLengthAndType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignUploadURL: %v", err)
 	}
-	parsed, err := url.Parse(out.URL)
-	if err != nil {
-		t.Fatalf("parse signed url: %v", err)
+	query := parseLink(t, out.URL).query
+	if query.Get("size") != "512" {
+		t.Errorf("the link does not bind the content length: %q", query.Get("size"))
 	}
-	signedHeaders := parsed.Query().Get("X-Amz-SignedHeaders")
-	if !strings.Contains(signedHeaders, "content-length") {
-		t.Errorf("signed PUT does not bind content length: %q", signedHeaders)
-	}
-	if !strings.Contains(signedHeaders, "content-type") {
-		t.Errorf("signed PUT does not bind content type: %q", signedHeaders)
+	if query.Get("type") != "image/png" {
+		t.Errorf("the link does not bind the content type: %q", query.Get("type"))
 	}
 	if out.Headers["Content-Length"] != "512" {
 		t.Errorf("response must tell the client the bound length, got %q", out.Headers["Content-Length"])

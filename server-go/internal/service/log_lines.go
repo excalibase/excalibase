@@ -1,9 +1,10 @@
 package service
 
 import (
+	"cmp"
+	"slices"
+	"strconv"
 	"strings"
-
-	"github.com/excalibase/provisioning-poc/internal/logsafe"
 )
 
 // maxLogLines is the most lines one search returns, from Loki or the pod log.
@@ -27,11 +28,11 @@ func logFetchLines(search LogSearch) int {
 	return clampLogLines(search.Lines)
 }
 
-// publicLogLines is what a customer may read of a source's raw lines: the platform's object store is redacted
-// first, then the term filters what is left, so a search cannot tell a hidden word from an absent one (EXC-1072).
+// publicLogLines is what a customer may read of a source's raw lines: the database's own text (EXC-1080), with what
+// customerText hides taken out, and then the term filters what is left, so a search cannot tell a hidden word from an absent one (EXC-1072).
 // newestFirst says which end of the lines is the newest, the end the cut keeps.
 func publicLogLines(raw string, search LogSearch, newestFirst bool) string {
-	shown := filterLogLines(logsafe.RedactObjectStore(raw), search.Term)
+	shown := filterLogLines(customerText(customerLogLines(raw, search.singleHost, customerLogLine)), search.Term)
 	return cutLogLines(shown, clampLogLines(search.Lines), newestFirst)
 }
 
@@ -62,4 +63,20 @@ func cutLogLines(logs string, n int, newestFirst bool) string {
 		kept = lines[len(lines)-n:]
 	}
 	return strings.TrimSuffix(strings.Join(kept, ""), "\n") + "\n"
+}
+
+// newestFirstText is the lines of Loki's [time, line] pairs, newest first.
+func newestFirstText(values [][]string) string {
+	pairs := slices.DeleteFunc(values, func(v []string) bool { return len(v) < 2 })
+	at := func(pair []string) int64 {
+		ns, _ := strconv.ParseInt(pair[0], 10, 64)
+		return ns
+	}
+	slices.SortStableFunc(pairs, func(a, b []string) int { return cmp.Compare(at(b), at(a)) })
+	var sb strings.Builder
+	for _, pair := range pairs {
+		sb.WriteString(pair[1])
+		sb.WriteByte('\n')
+	}
+	return sb.String()
 }

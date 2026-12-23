@@ -31,7 +31,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/mcpserver"
-	"github.com/excalibase/provisioning-poc/internal/metrics"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/permissions"
@@ -239,7 +238,7 @@ func runServer(cfg config.AppConfig) {
 	// survives, the namespace will not terminate, and the teardown times out
 	// waiting for it (EXC-431).
 	provSvc.AddDeletionObserver(deps.schemaHandler)
-	provSvc.AddCredentialObserver(deps.schemaHandler)
+	wireSchemaHandler(provSvc, deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
 	deps.wakerHandler, deps.projectWakeHandler = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc)
@@ -354,6 +353,7 @@ func runServer(cfg config.AppConfig) {
 	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service(), deps.accountDelete.service)()
+	defer startMigrationReaper(sqlStore, deps.migrationSvc)()
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
@@ -398,8 +398,8 @@ func runServer(cfg config.AppConfig) {
 	defer stopCredentialRenewal()
 	stopRoleReconcile := startPlatformRoleReconcile(cfg, sqlStore, provSvc)
 	defer stopRoleReconcile()
-	stopRoleCertRenewal := startRoleCertificateRenewer(cfg, sqlStore, store, k8sClient, vc, provSvc, alertRoute{alerts: deps.alerts, mail: deps.emailSender})
-	defer stopRoleCertRenewal()
+	defer startRoleCertificateRenewer(cfg, sqlStore, store, k8sClient, vc, provSvc, alertRoute{alerts: deps.alerts, mail: deps.emailSender})()
+	defer startWatcherImageReconcile(cfg, sqlStore, store, k8sClient, dockerClientRef, provSvc)()
 	stopCopiesReconcile := startCopiesReconciler(cfg, sqlStore, store, k8sClient, provSvc)
 	defer stopCopiesReconcile()
 	stopMySQLTLS := startMySQLTLSMaintenance(cfg, sqlStore, vc, provSvc)
@@ -490,6 +490,7 @@ type handlerDeps struct {
 	// trustedOrigins may use the session cookie on a GET that dumps a database.
 	trustedOrigins     []string
 	migrationHandler   *handler.MigrationHandler
+	migrationSvc       *service.MigrationService
 	alertHandler       *handler.AlertHandler
 	setupHandler       *handler.SetupHandler
 	pgHandler          *handler.ParameterGroupHandler
@@ -782,7 +783,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg))
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg)).WithBackgroundTimeout(cfg.MigrationBackgroundTimeout)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)
@@ -986,6 +987,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),
 		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin()),
 		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
+		migrationSvc:          migrationSvc,
 		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
 		setupHandler:          handler.NewSetupHandler(setupSvc),
 		pgHandler:             handler.NewParameterGroupHandler(pgStore),
@@ -994,7 +996,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		s3KeysHandler:         wireS3Keys(cfg, s3KeyService, sqlStore, provSvc),
 		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc, storageHandler),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
-		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler}),
+		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler, alertSvc}),
 		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildSDKKeyManager(cfg, vc)),
 		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter, enforceGate).withAccess(vc, store),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
@@ -1122,33 +1124,11 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseAll(releaseDeployClaims(deps.appDeploySvc), waitForMigrationRuns(deps.migrationSvc)))}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server stopped")
-}
-
-// buildPlatformStore opens the PostgreSQL platform store. The platform is
-// Postgres-only (self-hosted runs the same CNPG platform-db as cloud), so
-// PLATFORM_DB_URL is always required.
-func buildPlatformStore(cfg config.AppConfig) storage.PlatformStore {
-	if cfg.PlatformDBURL == "" {
-		log.Fatal("PLATFORM_DB_URL (PostgreSQL connection string) is required")
-	}
-	pgStore, err := pgstore.Open(cfg.PlatformDBURL, cfg.PlatformDBMaxConns, cfg.MigrationsAtBoot)
-	if err != nil {
-		log.Fatalf("Failed to init Postgres platform store: %v", err)
-	}
-	if err := checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas, listenerConnections(cfg)); err != nil {
-		_ = pgStore.Close()
-		log.Fatalf("Platform database connections: %v", err)
-	}
-	if err := metrics.RegisterPoolStats(pgStore.DB(), "platform"); err != nil {
-		log.Printf("platform pool metrics: %v", err)
-	}
-	log.Println("Using PostgreSQL platform store")
-	return pgStore
 }
 
 // buildVault selects the vault backend (remote HTTP, or in-process Shamir on

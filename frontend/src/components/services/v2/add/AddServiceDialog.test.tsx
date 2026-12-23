@@ -15,7 +15,7 @@ vi.mock('../../../ProjectPasswordPanel', () => ({ ProjectPasswordPanel: ({ passw
 const services = (over: Partial<ProjectServices> = {}): ProjectServices => ({
   project: { projectId: 'p1', noDatabase: true, canAddDatabase: true } as never,
   database: undefined, apps: [], sites: [], buckets: [], functions: [],
-  appHosting: true, sitesOn: true, storageOffered: true, functionsOffered: true, loading: false, error: null, ...over,
+  appHosting: true, sitesOn: true, storageOffered: true, functionsOffered: true, canDevelop: true, canAdmin: true, loading: false, error: null, ...over,
 });
 
 const FREE_TIER = { tier: 'FREE', cpu: '0.5', memory: '512Mi', storageSize: '5Gi', instances: 1 };

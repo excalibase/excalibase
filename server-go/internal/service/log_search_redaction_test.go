@@ -44,7 +44,7 @@ func (f *filteringLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var values [][]string
 	for i, line := range f.lines {
 		if filter.MatchString(line) {
-			values = append(values, []string{strconv.Itoa(1000 + i), line})
+			values = append(values, []string{strconv.Itoa(1000 - i), line}) // newest first, as Loki answers backward
 		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"result": []map[string]any{{"values": values}}}})

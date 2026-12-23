@@ -157,9 +157,10 @@ func TestTus_RecordUpload_WritesMetadata(t *testing.T) {
 	}
 }
 
-func TestTus_LocationRewrite_IncludesMountPath(t *testing.T) {
-	got := injectMountPath("https://api.example.com/abc123+mpid", "/api/projects/proj-s/storage/tus")
-	want := "https://api.example.com/api/projects/proj-s/storage/tus/abc123+mpid"
+func TestTus_LocationRewrite_IncludesMountPathAndSealsTheID(t *testing.T) {
+	seal := func(id string) string { return "SEALED(" + id + ")" }
+	got := injectMountPath("https://api.example.com/projects/p/buckets/bkt_1/x+mpid", "/api/projects/proj-s/storage/tus", "", seal)
+	want := "https://api.example.com/api/projects/proj-s/storage/tus/SEALED%28projects/p/buckets/bkt_1/x+mpid%29"
 	if got != want {
 		t.Errorf("injectMountPath = %q, want %q", got, want)
 	}

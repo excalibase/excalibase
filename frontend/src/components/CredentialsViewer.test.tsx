@@ -7,7 +7,7 @@ import { api } from '../api/client';
 import { CredentialsViewer } from './CredentialsViewer';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
-vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false }) }));
+vi.mock('../hooks/useProjectRole', async (original) => ({ ...(await original() as object), useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false, failed: false }) }));
 
 const CREDENTIALS = {
   projectId: 'p-1', host: 'internal', port: 5432, databaseName: 'appdb', username: 'app', sslMode: 'require', connectionUrl: 'x',

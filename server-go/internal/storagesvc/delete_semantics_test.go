@@ -304,7 +304,7 @@ func TestService_CreateBucket_ReportsLookupFailure(t *testing.T) {
 // is not configured.
 func TestService_ReportsUnconfiguredObjectStore(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, nil)
+	svc := newLinkedService(store, nil, nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "assets"})
 
@@ -395,20 +395,21 @@ func TestService_ListObjects_ReportsStoreFailure(t *testing.T) {
 	}
 }
 
-// A presign that fails is not a URL: SignUploadURL must not answer with one.
-func TestService_SignUploadURL_ReportsPresignFailure(t *testing.T) {
+// A service with no link signer has no link to give: SignUploadURL and
+// SignDownloadURL refuse, they never fall back to the object store's address.
+func TestService_SignUploadURL_RefusesWithoutALinkSigner(t *testing.T) {
 	store := newMemStore()
 	blobs := newFakeObjectStore()
-	blobs.signErr = errors.New("presign unavailable")
 	svc := NewServiceWithObjectStore(store, blobs, nil)
+	svc.SetLinkSigner(nil)
 	ctx := context.Background()
 	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "assets"})
 
 	if _, err := svc.SignUploadURL(ctx, testProjX, "assets", "FREE", UploadURLRequest{Key: "k", Size: 1}); err == nil {
-		t.Fatal("a failed presign must surface")
+		t.Fatal("an upload link was made without a signer")
 	}
 	if _, err := svc.SignDownloadURL(ctx, testProjX, "assets", "k"); err == nil {
-		t.Fatal("a failed presign must surface on download too")
+		t.Fatal("a download link was made without a signer")
 	}
 }
 

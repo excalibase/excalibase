@@ -26,6 +26,14 @@ type S3PutRequest struct {
 	Size     int64
 }
 
+// S3PutDone names the staged upload to accept: the key it lands on, and the user-defined metadata (x-amz-meta-*) the
+// client sent with the put, which replaces whatever the key held.
+type S3PutDone struct {
+	Key      string
+	UploadID string
+	Metadata map[string]string
+}
+
 // S3PutTicket is where a put's bytes go: a link on the platform's network onto
 // a staging key, with the headers its signature pins.
 type S3PutTicket struct {
@@ -76,8 +84,8 @@ func (s *Service) S3BeginPut(ctx context.Context, projectID, bucketName, tier st
 // S3ConfirmPut accepts staged bytes through the one path every writer uses:
 // read back, checked against the bucket's limits and the quota, copied onto
 // the key and recorded in a single charging write.
-func (s *Service) S3ConfirmPut(ctx context.Context, projectID, bucketName, tier, ownerID, key, uploadID string) (*S3Object, error) {
-	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: key, UploadID: uploadID})
+func (s *Service) S3ConfirmPut(ctx context.Context, projectID, bucketName, tier, ownerID string, done S3PutDone) (*S3Object, error) {
+	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: done.Key, UploadID: done.UploadID, userMetadata: done.Metadata})
 }
 
 func (s *Service) s3Confirm(ctx context.Context, projectID, bucketName, tier, ownerID string, req ConfirmUploadRequest) (*S3Object, error) {

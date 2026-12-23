@@ -6,6 +6,7 @@ GET	/api/admin/analytics/traffic	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/analytics/users	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/exec-disks	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/failed-projects	platform:ReadConsole	platform:manage_orgs
+GET	/api/admin/attention/stuck-account-deletions	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/stuck-containers	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/suspensions	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/audit/	platform:ReadConsole	platform:manage_orgs
@@ -400,6 +401,7 @@ GET	/api/provision/{projectId}/metrics/history	monitoring:GetMetrics	viewer
 GET	/api/provision/{projectId}/migrations/	schema:ListMigrations	developer
 POST	/api/provision/{projectId}/migrations/	schema:ApplyMigration	developer
 POST	/api/provision/{projectId}/migrations/pending	schema:ListMigrations	developer
+GET	/api/provision/{projectId}/migrations/{migrationId}	schema:ListMigrations	developer
 PUT	/api/provision/{projectId}/parameters	database:SetParameters	admin
 POST	/api/provision/{projectId}/pause	database:Pause	admin
 GET	/api/provision/{projectId}/performance/summary	monitoring:GetMetrics	viewer

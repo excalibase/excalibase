@@ -25,7 +25,7 @@ func TestLokiReader_ReadLinesForwardAndMerged(t *testing.T) {
 	}))
 	defer server.Close()
 	selector := postgresLogSelector("org-proj-a", domain.NewInfraNames("proj-a"))
-	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), selector, 50, 400, 3)
+	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), selector, false, 50, 400, 3)
 	if err != nil {
 		t.Fatalf("ReadLines: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestLokiReader_ErrorsDoNotPanic(t *testing.T) {
 	}))
 	defer server.Close()
 	reader := NewLokiReader(server.URL, server.Client())
-	if _, err := reader.ReadLines(context.Background(), "{a=\"b\"}", 1, 2, 1); err == nil {
+	if _, err := reader.ReadLines(context.Background(), "{a=\"b\"}", false, 1, 2, 1); err == nil {
 		t.Error("want an error")
 	}
 	if _, err := reader.CountLines(context.Background(), "{a=\"b\"}", 1, 2); err == nil {
@@ -87,7 +87,7 @@ func TestLokiReader_CutsLongLines(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"streams","result":[{"stream":{"a":"b"},"values":[["1","` + long + `"],["2","short"]]}],"stats":{"x":1}}}`))
 	}))
 	defer server.Close()
-	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), `{a="b"}`, 0, 10, 10)
+	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), `{a="b"}`, false, 0, 10, 10)
 	if err != nil || len(lines) != 2 {
 		t.Fatalf("lines %d, %v", len(lines), err)
 	}
@@ -99,7 +99,7 @@ func TestLokiReader_CutsLongLines(t *testing.T) {
 func TestLokiReader_MalformedAnswerIsAnError(t *testing.T) {
 	for _, body := range []string{`[]`, `{"data":{"result":{}}}`, `{"data":`} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
-		if _, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), `{a="b"}`, 0, 10, 10); err == nil {
+		if _, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), `{a="b"}`, false, 0, 10, 10); err == nil {
 			t.Errorf("%s: no error", body)
 		}
 		server.Close()
@@ -150,7 +150,7 @@ func TestLokiReader_InstantVectorSurfacesLokiFailure(t *testing.T) {
 }
 
 func TestDatabaseClusterNameMatchesTheLogSelectors(t *testing.T) {
-	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `"}`; got != postgresLogSelector("n", domain.NewInfraNames("p1")) {
+	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `",container="postgres"}`; got != postgresLogSelector("n", domain.NewInfraNames("p1")) {
 		t.Errorf("postgres cluster %s does not match the log selector %s", got, postgresLogSelector("n", domain.NewInfraNames("p1")))
 	}
 	if got := `{namespace="n",app_kubernetes_io_instance="` + DatabaseClusterName(true, "p1") + `",container="mysqld"}`; got != mysqlLogSelector("n", "p1") {
@@ -165,7 +165,7 @@ func TestLokiReader_ReadLinesRedactsTheObjectStore(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":{"result":[{"values":[["100","archive to s3://excalibase-staging-backups/proj-1/wals via https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"],["200","checkpoint complete"]]}]}}`))
 	}))
 	defer server.Close()
-	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), `{a="b"}`, 1, 300, 10)
+	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), `{a="b"}`, false, 1, 300, 10)
 	if err != nil || len(lines) != 2 {
 		t.Fatalf("lines %+v err %v", lines, err)
 	}

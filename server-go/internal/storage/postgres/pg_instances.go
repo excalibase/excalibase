@@ -1058,10 +1058,9 @@ func (s *Store) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, maxRe
 	if err := requireReplicaSource(tx, replica); err != nil {
 		return err
 	}
-	var held int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM database_instances WHERE kind = 'READ_REPLICA' AND source_project_id = $1`,
-		replica.SourceProjectID).Scan(&held); err != nil {
-		return fmt.Errorf("count the source's replicas: %w", err)
+	held, err := countReplicaSlots(tx, replica.SourceProjectID)
+	if err != nil {
+		return err
 	}
 	if held >= maxReplicas {
 		return storage.ErrReplicaLimitReached

@@ -5,6 +5,7 @@ import { serverErrorMessage } from '../../../utils/serverError';
 import { Alert } from '../../ui/v2/PageParts';
 import { canDeploy, deployProblem, draftOf, blankDraft, type Draft } from './functionDraft';
 import { FilesEditor } from './FilesEditor';
+import { RoleGate } from '../../shared/RoleGate';
 
 interface Props {
   readonly projectId: string;
@@ -47,28 +48,30 @@ export function DeployForm({ projectId, editing, onNew, onDone }: Props) {
   };
 
   return (
-    <section aria-labelledby="deploy-title" className="space-y-3 rounded-lg border border-border-primary bg-bg-secondary p-4 text-[13px]">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="deploy-title" className="text-sm font-semibold text-text-primary">{redeploy ? `Redeploy ${editing.name}` : 'New function'}</h2>
-        {redeploy && <button type="button" className="ghost" onClick={onNew}>Start a new function</button>}
-      </div>
-      {error && <Alert>{error}</Alert>}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="fn-id-field">ID (slug)</label>
-          <input id="fn-id-field" className="inp font-mono" readOnly={redeploy} value={draft.id} placeholder="hello-world"
-            onChange={(e) => setDraft({ ...draft, id: e.target.value })} data-testid="fn-id-input" />
+    <RoleGate projectId={projectId} need="developer" what="deploying a function" className="block">
+      <section aria-labelledby="deploy-title" className="space-y-3 rounded-lg border border-border-primary bg-bg-secondary p-4 text-[13px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="deploy-title" className="text-sm font-semibold text-text-primary">{redeploy ? `Redeploy ${editing.name}` : 'New function'}</h2>
+          {redeploy && <button type="button" className="ghost" onClick={onNew}>Start a new function</button>}
         </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="fn-name-field">Display name</label>
-          <input id="fn-name-field" className="inp" value={draft.name} placeholder="Hello World" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        {error && <Alert>{error}</Alert>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="fn-id-field">ID (slug)</label>
+            <input id="fn-id-field" className="inp font-mono" readOnly={redeploy} value={draft.id} placeholder="hello-world"
+              onChange={(e) => setDraft({ ...draft, id: e.target.value })} data-testid="fn-id-input" />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="fn-name-field">Display name</label>
+            <input id="fn-name-field" className="inp" value={draft.name} placeholder="Hello World" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          </div>
         </div>
-      </div>
-      <FilesEditor draft={draft} active={active} onActive={setActive} onChange={setDraft} />
-      {problem && <p id="deploy-problem" data-testid="files-problem" className="text-xs text-bad-text">{problem}</p>}
-      <button type="button" className="pri" aria-describedby={problem ? 'deploy-problem' : undefined} disabled={create.isPending || problem !== null} onClick={() => { void deploy(); }} data-testid="submit-fn-btn">
-        {create.isPending ? 'Deploying…' : verb}
-      </button>
-    </section>
+        <FilesEditor draft={draft} active={active} onActive={setActive} onChange={setDraft} />
+        {problem && <p id="deploy-problem" data-testid="files-problem" className="text-xs text-bad-text">{problem}</p>}
+        <button type="button" className="pri" aria-describedby={problem ? 'deploy-problem' : undefined} disabled={create.isPending || problem !== null} onClick={() => { void deploy(); }} data-testid="submit-fn-btn">
+          {create.isPending ? 'Deploying…' : verb}
+        </button>
+      </section>
+    </RoleGate>
   );
 }

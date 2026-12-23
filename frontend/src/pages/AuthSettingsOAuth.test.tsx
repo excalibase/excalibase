@@ -6,6 +6,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthSettingsPage } from './AuthSettingsPage';
 import { api } from '../api/client';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
 
 const SETTINGS_PATH = '/projects/proj-1/auth-settings';
@@ -109,7 +111,7 @@ describe('end-user sign-in settings', () => {
     renderPage();
     const github = await screen.findByTestId('auth-provider-github');
     await u.click(within(github).getByRole('button', { name: 'Save GitHub' }));
-    expect(await within(github).findByRole('alert')).toHaveTextContent('insufficient project role');
+    expect(await within(github).findByRole('alert')).toHaveTextContent('Your role does not allow this.');
   });
 
   test('add and remove redirect URLs with the whole settings body', async () => {

@@ -4,6 +4,7 @@ import { InlineConfirm } from './InlineConfirm';
 import { apiErrorMessage } from '../../api/documents';
 import { useCreateCollection, useDocumentCollections, useDropCollection } from '../../hooks/useDocuments';
 import { cn } from '../../utils/cn';
+import { RoleGate } from '../shared/RoleGate';
 
 interface CollectionSidebarProps {
   readonly projectId: string;
@@ -113,28 +114,32 @@ export function CollectionSidebar({ projectId, databases, database, collection, 
               >
                 {item.name}
               </button>
-              <InlineConfirm
-                label={`Drop collection ${item.name}`}
-                question="Drop?"
-                busy={drop.isPending}
-                onConfirm={() => dropCollection(item.name)}
-              />
+              <RoleGate projectId={projectId} need="developer" what="changing collections" quiet>
+                <InlineConfirm
+                  label={`Drop collection ${item.name}`}
+                  question="Drop?"
+                  busy={drop.isPending}
+                  onConfirm={() => dropCollection(item.name)}
+                />
+              </RoleGate>
             </li>
           ))}
         </ul>
         {database && (
-          <form onSubmit={createCollection} className="flex gap-1 mt-2">
-            <input
-              aria-label="New collection name"
-              placeholder="New collection"
-              value={newCollection}
-              onChange={(e) => setNewCollection(e.target.value)}
-              className={inputClass}
-            />
-            <button type="submit" aria-label="Create collection" disabled={create.isPending} className="px-2 disabled:opacity-50 rounded-md border border-border-primary hover:bg-surface-hover">
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </form>
+          <RoleGate projectId={projectId} need="developer" what="changing collections" className="block">
+            <form onSubmit={createCollection} className="flex gap-1 mt-2">
+              <input
+                aria-label="New collection name"
+                placeholder="New collection"
+                value={newCollection}
+                onChange={(e) => setNewCollection(e.target.value)}
+                className={inputClass}
+              />
+              <button type="submit" aria-label="Create collection" disabled={create.isPending} className="px-2 disabled:opacity-50 rounded-md border border-border-primary hover:bg-surface-hover">
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </RoleGate>
         )}
         {error && (
           <p role="alert" className="text-sm text-red-400 mt-2">

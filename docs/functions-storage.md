@@ -54,10 +54,30 @@ from the project's allowlist (`project-cors.md`):
 | `GET` | `/download-url/{key}` | read |
 | `DELETE` | `/objects/{key}` | delete |
 
-The bytes go between the browser and the object store on signed URLs; the
-file bucket's CORS rule is in the production runbook §2.1. Use the function
+The bytes go between the browser and the platform's own address on short-lived
+links (`/upload-url` and `/download-url` return them): the platform reads and
+writes the object store for you, and no link names it. An upload link takes one
+body of up to 64 MiB; a bigger file goes up in parts through the resumable
+route (below). Use the function
 flow below when the upload rule needs code (checking a row, a quota of your
 own, attaching the file to a record in the same call).
+
+### Resumable upload (files over 64 MiB)
+
+`POST /storage/v1/{project}/buckets/{bucket}/tus` starts an upload in parts
+(the [tus](https://tus.io) protocol, version 1.0.0). It takes the same sign-in
+as `/upload-url` (the project's API key or a signed-in user's token, as a
+`Bearer` header) and the bucket's rule for your role: the key you name in the
+`key` metadata must be one the rule lets you write, checked when the upload
+starts and again when its last part arrives. Send `Upload-Length` and
+`Upload-Metadata` (`key`, `filetype`), then `PATCH` the `Location` it returns,
+in parts of 8 MiB with `Content-Type: application/offset+octet-stream` and
+`Upload-Offset`; `HEAD` the `Location` to learn the offset after a failure and
+carry on from there. The bucket's size and type limits and the project's quota
+apply at the start and at the end. The `Location` is on this address and
+names no object store; only the user who started an upload can continue it.
+A busy server answers `503` with `Retry-After`: wait and send the part again.
+
 
 ## Surface
 
@@ -98,8 +118,8 @@ runtime error from a hand-rolled bundle that bypasses the typed lib
 ## Direct upload flow (recommended for browser clients)
 
 The Convex direct-upload pattern keeps user blob bytes off the function
-runtime. Bandwidth and CPU stay on the client → R2 path; provisioning
-only mints signed URLs and records metadata.
+runtime. The client sends the bytes to a link on the platform's own address;
+provisioning mints that link and records metadata.
 
 The bytes do not land on the object's own key. They land on a staging key of
 the upload's own, and are copied across only once the platform has read them

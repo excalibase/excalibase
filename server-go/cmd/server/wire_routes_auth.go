@@ -139,7 +139,7 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			r.Use(auth.RequireUnrestrictedCredentialForWrites)
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })
 			r.Group(func(r chi.Router) { d.adminConsoleHandler.Routes(r) })
-			r.Route("/attention", func(r chi.Router) { d.adminAttentionHandler.Routes(r) })
+			r.Route("/attention", func(r chi.Router) { mountAttention(r, d) })
 			if d.adminSigningKeys != nil {
 				r.Route("/signing-key", func(r chi.Router) { d.adminSigningKeys.Routes(r) })
 			}

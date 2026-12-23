@@ -27,8 +27,10 @@ const (
 
 // Introspector provides PostgreSQL schema introspection.
 type Introspector struct {
-	statementTimeout time.Duration
-	lockPolicy       LockPolicy
+	// offersPlatformExtensions: see OfferPlatformExtensions.
+	offersPlatformExtensions bool
+	statementTimeout         time.Duration
+	lockPolicy               LockPolicy
 }
 
 func NewIntrospector() *Introspector {
@@ -250,9 +252,9 @@ func (i *Introspector) executeReadQuery(ctx context.Context, tx interface {
 }, query string) QueryResult {
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
-		return postgresFailure(ctx, err)
+		return postgresFailure(ctx, AsStatementTimeout(err, i.statementTimeout))
 	}
-	result := readResult(rows)
+	result := readResult(rows, i.statementTimeout)
 	if result.Error != "" {
 		return result
 	}
@@ -262,12 +264,13 @@ func (i *Introspector) executeReadQuery(ctx context.Context, tx interface {
 	return result
 }
 
-// readResult reads a row set up to the runner's caps and closes it.
-func readResult(rows *sql.Rows) QueryResult {
+// readResult reads a row set up to the runner's caps and closes it. limit is the
+// statement timeout the query ran under (zero: none of ours), named when it stops the read.
+func readResult(rows *sql.Rows, limit time.Duration) QueryResult {
 	defer rows.Close()
 	colTypes, err := rows.ColumnTypes()
 	if err != nil {
-		return QueryResult{Error: userMessage(fmt.Errorf("column types: %w", err))}
+		return QueryResult{Error: userMessage(fmt.Errorf("column types: %w", AsStatementTimeout(err, limit)))}
 	}
 	columns := make([]ColumnMeta, len(colTypes))
 	for idx, ct := range colTypes {
@@ -275,11 +278,11 @@ func readResult(rows *sql.Rows) QueryResult {
 	}
 	resultRows, truncated, err := collectRows(rows, len(colTypes))
 	if err != nil {
-		return QueryResult{Error: userMessage(err)}
+		return QueryResult{Error: userMessage(AsStatementTimeout(err, limit))}
 	}
 	// Closing drains what was not kept, so a data-modifying WITH still commits.
 	if err := rows.Close(); err != nil {
-		return QueryResult{Error: userMessage(err)}
+		return QueryResult{Error: userMessage(AsStatementTimeout(err, limit))}
 	}
 	return QueryResult{Columns: columns, Rows: resultRows, Truncated: truncated}
 }
@@ -335,7 +338,7 @@ func (i *Introspector) executeDMLQuery(ctx context.Context, tx interface {
 }, query string) QueryResult {
 	result, err := tx.ExecContext(ctx, query)
 	if err != nil {
-		return postgresFailure(ctx, err)
+		return postgresFailure(ctx, AsStatementTimeout(err, i.statementTimeout))
 	}
 	affected, _ := result.RowsAffected()
 	if err := tx.Commit(); err != nil {
@@ -362,6 +365,11 @@ AND NOT (table_type = 'VIEW' AND EXISTS (
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'e'
       AND n.nspname = table_schema AND c.relname = table_name
+))
+-- The platform's extension schema holds no table of the customer's.
+AND NOT (table_schema = 'extensions' AND EXISTS (
+    SELECT 1 FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner
+    WHERE n.nspname = table_schema AND r.rolsuper
 ))
 ORDER BY table_name`
 

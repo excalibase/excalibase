@@ -69,7 +69,7 @@ func TestS3Put_StagesThenRecordsOnlyOnConfirmAndChargesTheQuota(t *testing.T) {
 		t.Fatalf("recorded before confirm: %v", err)
 	}
 	f.store.put(testProjX, f.bucket.ID, stagingObjectKey(ticket.UploadID), 60, "text/plain")
-	accepted, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "s3key:k1", "dir/a.txt", ticket.UploadID)
+	accepted, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "s3key:k1", S3PutDone{Key: "dir/a.txt", UploadID: ticket.UploadID})
 	if err != nil || accepted.Size != 60 || accepted.Key != "dir/a.txt" {
 		t.Fatalf("confirm = %+v, %v", accepted, err)
 	}
@@ -84,11 +84,11 @@ func TestS3Put_StagesThenRecordsOnlyOnConfirmAndChargesTheQuota(t *testing.T) {
 func TestS3ConfirmPut_RefusesAnUploadNobodyStagedAndAnOversizedOne(t *testing.T) {
 	f := newS3WriteFixture(t, CreateBucketRequest{FileSizeLimit: 10}, nil)
 	ctx := context.Background()
-	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "a.txt", "upl_never"); !errors.Is(err, ErrObjectNotFound) {
+	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", S3PutDone{Key: "a.txt", UploadID: "upl_never"}); !errors.Is(err, ErrObjectNotFound) {
 		t.Fatalf("an unstaged upload: %v", err)
 	}
 	f.store.put(testProjX, f.bucket.ID, stagingObjectKey("upl_big"), 50, "text/plain")
-	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "a.txt", "upl_big"); err == nil {
+	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", S3PutDone{Key: "a.txt", UploadID: "upl_big"}); err == nil {
 		t.Fatal("staged bytes past the bucket's cap were accepted")
 	}
 	if f.store.has(testProjX, f.bucket.ID, stagingObjectKey("upl_big")) {
@@ -122,7 +122,7 @@ func TestS3ConfirmPut_ParallelPutsNeverStoreBytesTheQuotaRefused(t *testing.T) {
 	ctx := context.Background()
 	// k2 already exists, so its put is an overwrite.
 	f.store.put(testProjX, f.bucket.ID, stagingObjectKey("upl_old"), 1, "text/plain")
-	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "k2", "upl_old"); err != nil {
+	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", S3PutDone{Key: "k2", UploadID: "upl_old"}); err != nil {
 		t.Fatal(err)
 	}
 	// Both confirms wait at the copy for the other; a service that lets them
@@ -147,7 +147,7 @@ func TestS3ConfirmPut_ParallelPutsNeverStoreBytesTheQuotaRefused(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", c[0], c[1])
+			_, errs[i] = f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", S3PutDone{Key: c[0], UploadID: c[1]})
 		}()
 	}
 	wg.Wait()
@@ -195,11 +195,11 @@ func TestS3ConfirmPut_RecordsAnEmptyObjectAndChargesZero(t *testing.T) {
 	ctx := context.Background()
 	// A quota that is exactly used up still takes an object that costs nothing.
 	f.store.put(testProjX, f.bucket.ID, stagingObjectKey("upl_full"), 10, "text/plain")
-	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "full.txt", "upl_full"); err != nil {
+	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", S3PutDone{Key: "full.txt", UploadID: "upl_full"}); err != nil {
 		t.Fatal(err)
 	}
 	f.store.put(testProjX, f.bucket.ID, stagingObjectKey("upl_e"), 0, "text/plain")
-	accepted, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "empty.txt", "upl_e")
+	accepted, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", S3PutDone{Key: "empty.txt", UploadID: "upl_e"})
 	if err != nil {
 		t.Fatalf("an empty staged object was refused: %v", err)
 	}
@@ -245,5 +245,39 @@ func TestStartResumableUpload_StillRefusesAnEmptyObject(t *testing.T) {
 	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
 	if _, _, err := f.svc.StartResumableUpload(context.Background(), testProjX, "photos", "FREE", UploadURLRequest{Key: "e.txt", MimeType: "text/plain", Size: 0}); err == nil {
 		t.Fatal("an empty resumable upload was accepted")
+	}
+}
+
+// An S3 put's user metadata is recorded with the object it accepts, and a later put replaces it, whether it carries
+// metadata or not, as a put replaces the bytes (EXC-1106).
+func TestS3ConfirmPut_RecordsUserMetadataAndALaterPutReplacesIt(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	put := func(upload string, metadata map[string]string) {
+		t.Helper()
+		f.store.put(testProjX, f.bucket.ID, stagingObjectKey(upload), 3, "text/plain")
+		if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", S3PutDone{Key: "m.txt", UploadID: upload, Metadata: metadata}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() map[string]string {
+		t.Helper()
+		stat, err := f.svc.S3Stat(ctx, testProjX, "photos", "m.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stat.UserMetadata
+	}
+	put("upl_1", map[string]string{"color": "blue"})
+	if got := read(); got["color"] != "blue" || len(got) != 1 {
+		t.Fatalf("metadata after the first put: %v", got)
+	}
+	put("upl_2", map[string]string{"size": "xl"})
+	if got := read(); got["size"] != "xl" || len(got) != 1 {
+		t.Fatalf("a put must replace the metadata, got %v", got)
+	}
+	put("upl_3", nil)
+	if got := read(); len(got) != 0 {
+		t.Fatalf("a put with no metadata must clear it, got %v", got)
 	}
 }

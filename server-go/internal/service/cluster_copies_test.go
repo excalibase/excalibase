@@ -490,3 +490,30 @@ func TestClusterSettings_SaysWhetherGrowingRestartsThePrimary(t *testing.T) {
 		t.Error("a cluster that already runs three copies was reported as restarting when it grows")
 	}
 }
+
+// EXC-1153: the operator or another loop touching the cluster between our read
+// and our write answers a conflict; the change reads again and goes through.
+func TestSetCopies_RetriesAConflictOnTheClusterWrite(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	mock.UpdateCRDConflicts = 2
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatalf("a conflicting write must be retried, got: %v", err)
+	}
+	if got := opsInstances(t, mock); got != 3 {
+		t.Errorf("instances = %d, want 3", got)
+	}
+	if got := recordedCopies(t, store); got != 3 {
+		t.Errorf("recorded copies = %d, want 3", got)
+	}
+}
+
+func TestSetCopies_AClusterThatKeepsConflictingFailsAndLeavesTheRecordAlone(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	mock.UpdateCRDConflicts = clusterUpdateAttempts + 1
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err == nil {
+		t.Fatal("a cluster that always conflicts must fail the change")
+	}
+	if got := recordedCopies(t, store); got != 1 {
+		t.Errorf("recorded copies = %d, want 1", got)
+	}
+}

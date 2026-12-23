@@ -20,7 +20,7 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 # The /api resolver is injected at container start from /etc/resolv.conf so the
 # proxy works under both Docker's embedded DNS and Kubernetes cluster DNS.
 COPY docker-entrypoint.d/10-resolver.sh /docker-entrypoint.d/10-resolver.sh
-# connect-src names the storage origin Studio uploads files to (STORAGE_PUBLIC_ORIGIN, EXC-809).
+# connect-src names the storage origin Studio uploads files to: the platform's own origin (STORAGE_PUBLIC_ORIGIN, EXC-809, EXC-1076).
 COPY docker-entrypoint.d/20-storage-origin.sh /docker-entrypoint.d/20-storage-origin.sh
 RUN chmod +x /docker-entrypoint.d/10-resolver.sh /docker-entrypoint.d/20-storage-origin.sh
 COPY --from=build /app/dist /usr/share/nginx/html

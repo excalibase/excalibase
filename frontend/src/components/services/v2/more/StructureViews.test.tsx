@@ -21,7 +21,7 @@ const confirmDialog = () => within(screen.getByRole('dialog'));
 
 describe('extensions', () => {
   const EXT = [
-    { name: 'pgcrypto', installedVersion: '1.3', defaultVersion: '1.3', schema: 'public', comment: 'crypto functions' },
+    { name: 'pgcrypto', installedVersion: '1.3', defaultVersion: '1.3', schema: 'public', comment: 'crypto functions', canDisable: true },
     { name: 'postgis', installedVersion: null, defaultVersion: '3.4', schema: null, comment: null },
   ];
 
@@ -36,6 +36,14 @@ describe('extensions', () => {
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Search extensions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Enable postgis' }));
     expect(api.post).toHaveBeenCalledWith('/schema/p1/extensions', { name: 'postgis' });
+  });
+
+  test('an installed extension this project cannot remove has no Disable button', async () => {
+    plane.routes['/schema/p1/extensions'] = [...EXT, { name: 'plpgsql', installedVersion: '1.0', defaultVersion: '1.0', schema: 'pg_catalog', comment: null, canDisable: false }];
+    renderTab(<ExtensionsView project={database()} />);
+    expect(await screen.findByText('Installed (2)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Disable pgcrypto' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Disable plpgsql' })).not.toBeInTheDocument();
   });
 
   test('disabling needs the extension name typed, because it cascades', async () => {
@@ -241,8 +249,8 @@ describe('a failed drop does not leave its error under the next dialog', () => {
 
   test('extensions', async () => {
     plane.routes['/schema/p1/extensions'] = [
-      { name: 'ext_a', installedVersion: '1', defaultVersion: '1', schema: 'public', comment: null },
-      { name: 'ext_b', installedVersion: '1', defaultVersion: '1', schema: 'public', comment: null },
+      { name: 'ext_a', installedVersion: '1', defaultVersion: '1', schema: 'public', comment: null, canDisable: true },
+      { name: 'ext_b', installedVersion: '1', defaultVersion: '1', schema: 'public', comment: null, canDisable: true },
     ];
     vi.mocked(api.delete).mockRejectedValueOnce(refusal('ext_a is required'));
     renderTab(<ExtensionsView project={database()} />);

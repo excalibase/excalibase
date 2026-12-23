@@ -14,7 +14,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/attackview"
 	"github.com/excalibase/provisioning-poc/internal/logdrain"
-	"github.com/excalibase/provisioning-poc/internal/logsafe"
 )
 
 const lokiReadTimeout = 15 * time.Second
@@ -37,7 +36,7 @@ var drainLineCut = fmt.Sprintf(` | line_format "{{ __line__ | trunc %d }}"`, log
 // maxDrainLokiAnswer bounds one read: limit cut lines, escaped, with labels.
 const maxDrainLokiAnswer = 64 << 20
 
-func (r *LokiReader) ReadLines(ctx context.Context, selector string, fromNS, toNS int64, limit int) ([]logdrain.Line, error) {
+func (r *LokiReader) ReadLines(ctx context.Context, selector string, singleHost bool, fromNS, toNS int64, limit int) ([]logdrain.Line, error) {
 	params := url.Values{
 		"query":     {selector + drainLineCut},
 		"start":     {strconv.FormatInt(fromNS, 10)},
@@ -48,7 +47,7 @@ func (r *LokiReader) ReadLines(ctx context.Context, selector string, fromNS, toN
 	var lines []logdrain.Line
 	err := r.stream(ctx, "/loki/api/v1/query_range", params, func(body io.Reader) error {
 		var err error
-		lines, err = decodeStreamLines(json.NewDecoder(io.LimitReader(body, maxDrainLokiAnswer)))
+		lines, err = decodeStreamLines(json.NewDecoder(io.LimitReader(body, maxDrainLokiAnswer)), singleHost)
 		return err
 	})
 	if err != nil {
@@ -63,15 +62,16 @@ func (r *LokiReader) ReadLines(ctx context.Context, selector string, fromNS, toN
 
 // decodeStreamLines walks {"data":{"result":[{"values":[[ts,line]...]}]}}
 // one value at a time, cutting each line before keeping it.
-func decodeStreamLines(dec *json.Decoder) ([]logdrain.Line, error) {
-	walker := &lineWalker{dec: dec, lines: []logdrain.Line{}}
+func decodeStreamLines(dec *json.Decoder, singleHost bool) ([]logdrain.Line, error) {
+	walker := &lineWalker{dec: dec, singleHost: singleHost, lines: []logdrain.Line{}}
 	err := forEachKey(dec, walker.top)
 	return walker.lines, err
 }
 
 type lineWalker struct {
-	dec   *json.Decoder
-	lines []logdrain.Line
+	singleHost bool
+	dec        *json.Decoder
+	lines      []logdrain.Line
 }
 
 func (w *lineWalker) top(key string) error {
@@ -100,14 +100,14 @@ func (w *lineWalker) streamField(key string) error {
 }
 
 func (w *lineWalker) value() error {
-	line, ok, err := decodeValue(w.dec)
+	line, ok, err := decodeValue(w.dec, w.singleHost)
 	if ok {
 		w.lines = append(w.lines, line)
 	}
 	return err
 }
 
-func decodeValue(dec *json.Decoder) (logdrain.Line, bool, error) {
+func decodeValue(dec *json.Decoder, singleHost bool) (logdrain.Line, bool, error) {
 	var pair []string
 	if err := dec.Decode(&pair); err != nil {
 		return logdrain.Line{}, false, err
@@ -119,7 +119,12 @@ func decodeValue(dec *json.Decoder) (logdrain.Line, bool, error) {
 	if err != nil {
 		return logdrain.Line{}, false, nil
 	}
-	return logdrain.Line{TS: ts, Line: logdrain.TruncateLine(logsafe.RedactObjectStore(pair[1]))}, true, nil
+	// A line that is not the customer's stays, empty, so the caller still knows how far it read.
+	text, keep := customerLogLine(pair[1], singleHost)
+	if !keep {
+		text = ""
+	}
+	return logdrain.Line{TS: ts, Line: logdrain.TruncateLine(customerText(text))}, true, nil
 }
 
 func expectDelim(dec *json.Decoder, want json.Delim) error {

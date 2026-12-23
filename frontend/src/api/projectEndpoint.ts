@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { useProjectRead } from '../hooks/useProjectGate';
 
 // A project's database endpoint, as GET /api/projects/{projectId}/db-endpoint
 // serves it (EXC-410).
@@ -89,14 +90,16 @@ export const getProjectEndpoint = async (projectId: string): Promise<ProjectEndp
 // and not surfaced as an error: the pages that use it fall back to the
 // details they already hold, which is the honest answer when the public
 // endpoint cannot be read.
-export const useProjectEndpoint = (projectId: string | undefined) =>
-  useQuery({
+export const useProjectEndpoint = (projectId: string | undefined) => {
+  const { ask } = useProjectRead(projectId ?? '', 'developer');
+  return useQuery({
     queryKey: ['project-endpoint', projectId],
     queryFn: () => getProjectEndpoint(projectId as string),
-    enabled: !!projectId,
+    enabled: !!projectId && ask,
     retry: false,
     staleTime: 30_000,
   });
+};
 
 // Opening the port is an Admin decision; the server refuses anyone else.
 export const setProjectEndpointPublic = async (

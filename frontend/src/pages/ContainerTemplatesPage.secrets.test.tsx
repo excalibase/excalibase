@@ -8,6 +8,8 @@ import { api } from '../api/client';
 import { useHeldSecret } from '../stores/held-secret';
 import type { AppTemplate } from '../api/appTemplates';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() } }));
 
 const fit = { plan: 'FREE', appsNeeded: 1, appsHeld: 0, appsAllowed: 2, diskBytes: 0, diskCapBytes: 0, appCpu: '250m', appMemory: '256Mi', privateNetworkOn: true, canTurnOnPrivateNetwork: true, databaseReady: true, refusals: [] };

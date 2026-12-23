@@ -24,7 +24,7 @@ async function mockWorld(page: Page, multidatabase: boolean, patches: unknown[])
     { projectId: 'proj-1', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', databaseName: 'shop_db' },
     { projectId: 'proj-2', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', databaseName: 'ledger_db' },
   ]);
-  await at('**/api/provision/proj-1', { projectId: 'proj-1', databaseType: 'POSTGRESQL', tier: 'STANDARD', status: 'ACTIVE', databaseName: 'shop_db' });
+  await at('**/api/provision/proj-1', { projectId: 'proj-1', orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'STANDARD', status: 'ACTIVE', databaseName: 'shop_db' });
   await at('**/api/projects/proj-1/apps/', [web, { ...web, id: 'app-2', name: 'api', env: [reference('shop_db'), reference('ledger_db', 'LEDGER_URL')] }]);
   await page.route('**/api/projects/proj-1/apps/app-1', (route) => {
     if (route.request().method() === 'PATCH') {

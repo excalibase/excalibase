@@ -129,6 +129,9 @@ type RegistrationOptions struct {
 	// one: once the row is ACTIVE again the project is recorded as having its
 	// database, and a failure to record that fails the registration (EXC-426).
 	AddingDatabase bool
+	// Registered is called once nothing more can fail, before the project is announced; a build gives the
+	// project's lease back in it. It is not called for an Unverified project, which is not ACTIVE yet.
+	Registered func()
 }
 
 // SetActivityRecorder wires the last-seen writer. Optional: without it a newly
@@ -144,8 +147,9 @@ func (s *ProvisioningService) SetProjectEventPublisher(p ProjectEventPublisher) 
 }
 
 // RegisterProject is the single path that makes a project usable, shared by
-// provisioning and by restore. In order: engine roles + vault credentials,
-// the ACTIVE instance row, the project-created event and the activity marker.
+// provisioning and by restore. In order: engine roles + vault credentials, the
+// backup schedule and the instance row (writeRegisteredRow), then the
+// project-created event and the activity marker.
 //
 // Nothing is persisted until credentials are in place, so a failure leaves no
 // half-project: the caller sees an error, the row is absent, and the database
@@ -177,16 +181,18 @@ func (s *ProvisioningService) RegisterProject(ctx context.Context, inst *domain.
 	} else {
 		markProjectActive(inst)
 	}
-	if err := s.persistProjectRow(ctx, inst, opts); err != nil {
-		return rollbackIfOwned(ctx, pc, owned, fmt.Errorf("persist project row: %w", err))
-	}
-	if err := s.scheduleBackups(ctx, inst, pc); err != nil {
+	if err := s.writeRegisteredRow(ctx, inst, opts, pc); err != nil {
 		return rollbackIfOwned(ctx, pc, owned, err)
 	}
 	// Last of anything that can fail: nothing sets the flag back, so a failure
 	// after it would leave a project that says it has a database it does not.
 	if err := s.markDatabaseAdded(inst, opts); err != nil {
 		return rollbackIfOwned(ctx, pc, owned, err)
+	}
+	// Nothing below can fail, so the project is given to the next operation here: what follows takes a while,
+	// and a change sent as the project reads ACTIVE must not be told it is busy (EXC-1165).
+	if opts.Registered != nil && !opts.Unverified {
+		opts.Registered()
 	}
 	s.announceRegisteredProject(ctx, inst)
 	return nil
@@ -201,44 +207,6 @@ func (s *ProvisioningService) announceRegisteredProject(ctx context.Context, ins
 		}
 	}()
 	s.announceProject(ctx, inst)
-}
-
-// persistProjectRow writes the registered project. Creating is the default so
-// an id that is already registered is a conflict; only an operation that
-// created the row itself earlier may update it.
-//
-// A create here is a new project taking one of its organisation's slots — a
-// restore is a creation as much as a provision is — so it goes through the
-// same limited insert, at the organisation's current plan. An update does
-// not: the slot was taken when the provision pipeline inserted the row.
-func (s *ProvisioningService) persistProjectRow(ctx context.Context, inst *domain.DatabaseInstance, opts RegistrationOptions) error {
-	if opts.RowAlreadyCreated {
-		return s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)) // not one another pod settled
-	}
-	tier, err := s.orgTier(ctx, inst.OrgID)
-	if err != nil {
-		return err
-	}
-	inst.Tier = tier
-	return s.createProjectRow(ctx, inst, tier)
-}
-
-// markDatabaseAdded records that a project created without a database now
-// has one. It runs after everything else registration does, so the database
-// routes open only once there is a registered database behind them.
-func (s *ProvisioningService) markDatabaseAdded(inst *domain.DatabaseInstance, opts RegistrationOptions) error {
-	if !opts.AddingDatabase {
-		return nil
-	}
-	databases, ok := s.store.(storage.ProjectDatabaseStore)
-	if !ok {
-		return errStoreCannotAddDatabase
-	}
-	if err := databases.MarkDatabaseAdded(inst.ProjectID); err != nil {
-		return fmt.Errorf("record the added database: %w", err)
-	}
-	inst.NoDatabase = false
-	return nil
 }
 
 // rollbackIfOwned runs the compensations RegisterProject registered itself.

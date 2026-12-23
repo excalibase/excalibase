@@ -51,7 +51,7 @@ type LogDrainStore interface {
 // ProjectLogReader reads lines in [fromNS, toNS) of one selector, oldest
 // first, each cut to logdrain.MaxLineBytes.
 type ProjectLogReader interface {
-	ReadLines(ctx context.Context, selector string, fromNS, toNS int64, limit int) ([]logdrain.Line, error)
+	ReadLines(ctx context.Context, selector string, singleHost bool, fromNS, toNS int64, limit int) ([]logdrain.Line, error)
 	CountLines(ctx context.Context, selector string, fromNS, toNS int64) (int64, error)
 }
 

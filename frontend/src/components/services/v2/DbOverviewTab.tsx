@@ -6,11 +6,12 @@ import { Loader2, PauseCircle, PlayCircle } from 'lucide-react';
 import { useCurrentMetrics } from '../../../hooks/useMetrics';
 import { useSupportEmail } from '../../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../../hooks/useProjectRole';
+import { useProjectRead } from '../../../hooks/useProjectGate';
 import { useDeprovisionDatabase, useListBackups, usePauseProject, useResumeProject } from '../../../hooks/useProvisioning';
 import { projectOperationMessage } from '../../../hooks/projectFollow';
 import { useTiers } from '../../../api/tiers';
 import { budgetRefusal } from '../../../api/planBudget';
-import type { BackupInfo, DatabaseInstance } from '../../../types';
+import type { BackupInfo, DatabaseInstance, DatabaseMetrics } from '../../../types';
 import { DangerZone } from '../../../pages/SettingsPage';
 import { DeleteDatabaseModal } from '../../containers/DeleteDatabaseModal';
 import { isDeletionProtected } from '../../../utils/deletionProtection';
@@ -24,13 +25,19 @@ import { card, Fact } from './sections';
 import { formatInstant } from '../../../utils/instant';
 import { addCreditText } from '../../../utils/support';
 import { RetryFailedCard } from './RetryFailedCard';
-import { connectionsLabel } from './connectionsLabel';
+import { connectionsOf } from './connectionsLabel';
 
 const NOT_AVAILABLE = 'Not available';
+
+function ConnectionsFact({ metrics }: { readonly metrics: DatabaseMetrics | undefined }) {
+  const { value, reason } = connectionsOf(metrics, NOT_AVAILABLE);
+  return reason ? <span title={reason}>{value}</span> : <>{value}</>;
+}
 
 function LiveState({ project }: { readonly project: DatabaseInstance }) {
   const { data: metrics, dataUpdatedAt } = useCurrentMetrics(project.projectId);
   const { data: backupList } = useListBackups(project.projectId);
+  const backupRead = useProjectRead(project.projectId, 'admin');
   const { data: tiers } = useTiers();
   const tier = tiers?.find((t) => t.tier === project.tier);
   const status = databaseServiceStatus(project);
@@ -48,8 +55,8 @@ function LiveState({ project }: { readonly project: DatabaseInstance }) {
         <Fact label="Status"><ToneBadge {...status} /></Fact>
         <Fact label="Version">{project.postgresVersion ?? project.mysqlVersion ?? NOT_AVAILABLE}</Fact>
         <Fact label="Size">{size ?? disk ?? NOT_AVAILABLE}</Fact>
-        <Fact label="Connections">{connectionsLabel(metrics?.activeConnections, metrics?.maxConnections) ?? NOT_AVAILABLE}</Fact>
-        <Fact label="Last backup">{newest ? formatWhen(newest.timestamp) : 'None yet'}</Fact>
+        <Fact label="Connections"><ConnectionsFact metrics={metrics} /></Fact>
+        <Fact label="Last backup">{lastBackupFact(backupRead.blocked, backupList !== undefined, newest)}</Fact>
         <Fact label="Compute">{compute}</Fact>
       </dl>
       {project.currentStage === 'FAILED' && (
@@ -67,12 +74,21 @@ function latestBackup(backups: readonly BackupInfo[] | undefined): BackupInfo | 
   return [...backups].sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
 }
 
+// "None yet" is a statement about the list, so it is made only once the list was read.
+function lastBackupFact(blocked: boolean, listed: boolean, newest: BackupInfo | undefined): string {
+  if (blocked) return 'Admins only';
+  if (newest) return formatWhen(newest.timestamp);
+  return listed ? 'None yet' : NOT_AVAILABLE;
+}
+
 const BACKUP_LABEL: Record<string, string> = { COMPLETED: 'Succeeded', FAILED: 'Failed', IN_PROGRESS: 'In progress', RUNNING: 'In progress' };
 
 function LastBackup({ projectId }: { readonly projectId: string }) {
   const [params] = useSearchParams();
   const { data } = useListBackups(projectId);
   const newest = latestBackup(data?.backups);
+  const read = useProjectRead(projectId, 'admin');
+  if (read.blocked) return null;
   const all = { pathname: '.', search: panelSearch(params, { kind: 'database' }, 'backups').toString() };
   return (
     <section aria-labelledby="db-last-backup" className={card}>

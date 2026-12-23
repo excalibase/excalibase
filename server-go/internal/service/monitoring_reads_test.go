@@ -63,8 +63,8 @@ func TestAuditLogsAreThePgauditLinesOfThePodLog(t *testing.T) {
 	svc, _, mock := setupAuditTest(t)
 	mock.PodLogs[testOpsDBNS+"/"+testOpsDBPostgres+"-1"] = strings.Join([]string{
 		`{"level":"info","logger":"postgres","msg":"record","record":{"message":"checkpoint complete"}}`,
-		`{"level":"info","logger":"pgaudit","msg":"record","record":{"audit":{"audit_type":"SESSION","command":"SELECT"}}}`,
-		`{"level":"info","logger":"postgres","msg":"record","record":{"message":"AUDIT: SESSION,1,1,READ,SELECT,,,SELECT 1,<not logged>"}}`,
+		`{"level":"info","logger":"pgaudit","msg":"record","record":{"log_time":"T UTC","process_id":"1","error_severity":"LOG","audit":{"audit_type":"SESSION","command":"SELECT"}}}`,
+		`{"level":"info","logger":"postgres","msg":"record","record":{"log_time":"T UTC","process_id":"2","error_severity":"LOG","message":"AUDIT: SESSION,1,1,READ,SELECT,,,SELECT 1,<not logged>"}}`,
 		`{"level":"info","logger":"postgres","msg":"record","record":{"message":"connection received"}}`,
 	}, "\n")
 
@@ -72,9 +72,10 @@ func TestAuditLogsAreThePgauditLinesOfThePodLog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAuditLogs: %v", err)
 	}
-	lines := strings.Split(strings.TrimSpace(logs), "\n")
-	if len(lines) != 2 || !strings.Contains(lines[0], `"logger":"pgaudit"`) || !strings.Contains(lines[1], "AUDIT:") {
-		t.Fatalf("audit lines = %q", lines)
+	want := "T UTC [1] LOG: AUDIT: SESSION,,,,SELECT,,,,\n" +
+		"T UTC [2] LOG: AUDIT: SESSION,1,1,READ,SELECT,,,SELECT 1,<not logged>\n"
+	if logs != want {
+		t.Fatalf("audit lines = %q, want %q", logs, want)
 	}
 	assertNoExecIntoThePod(t, mock)
 }

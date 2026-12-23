@@ -4,6 +4,7 @@ import { Activity, Loader2 } from 'lucide-react';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { aiActivityKey, callResult, useAiActivity, useRevokeActivityToken, type AiActivityCall } from '../api/aiActivity';
 import { formatInstant } from '../utils/instant';
+import { RoleGate } from './shared/RoleGate';
 
 function errorText(err: unknown, fallback: string): string {
   const axiosErr = err as { response?: { data?: { error?: string } } };
@@ -57,21 +58,23 @@ export function AiActivityFeed({ projectId }: { readonly projectId: string }) {
       {activity.isError && <p className="text-sm text-red-400">{errorText(activity.error, 'Could not load the activity')}</p>}
       {activity.data?.length === 0 && <p className="text-sm text-text-secondary">No AI tool has called this project yet.</p>}
       {!!activity.data?.length && (
-        <table className="w-full text-sm">
-          <thead className="text-left text-text-secondary">
-            <tr><th className="py-2">When</th><th>Tool</th><th>Token</th><th>Result</th></tr>
-          </thead>
-          <tbody>
-            {activity.data.map((call) => (
-              <tr key={call.id} data-testid={`ai-activity-${call.id}`} className="border-t border-border-primary text-text-primary">
-                <td className="py-2">{formatInstant(call.at)}</td>
-                <td><code className="text-xs">{call.tool}</code></td>
-                <TokenCell call={call} onRevoke={setRevoking} />
-                <td className={call.status === 'ok' ? 'text-green-400' : 'text-red-400'}>{callResult(call)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <RoleGate projectId={projectId} need="developer" what="revoking a token" className="block">
+          <table className="w-full text-sm">
+            <thead className="text-left text-text-secondary">
+              <tr><th className="py-2">When</th><th>Tool</th><th>Token</th><th>Result</th></tr>
+            </thead>
+            <tbody>
+              {activity.data.map((call) => (
+                <tr key={call.id} data-testid={`ai-activity-${call.id}`} className="border-t border-border-primary text-text-primary">
+                  <td className="py-2">{formatInstant(call.at)}</td>
+                  <td><code className="text-xs">{call.tool}</code></td>
+                  <TokenCell call={call} onRevoke={setRevoking} />
+                  <td className={call.status === 'ok' ? 'text-green-400' : 'text-red-400'}>{callResult(call)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </RoleGate>
       )}
       <ConfirmModal
         open={revoking !== null}

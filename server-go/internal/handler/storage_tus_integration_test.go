@@ -52,6 +52,11 @@ func TestTus_ResumableMultipartUpload_LandsObjectAndMetadata(t *testing.T) {
 		t.Fatalf("r2 client: %v", err)
 	}
 	svc := storagesvc.NewService(store, r2, nil)
+	signer, err := storagesvc.NewLinkSigner(testLinkOrigin, []byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("link signer: %v", err)
+	}
+	svc.SetLinkSigner(signer)
 	h := NewStorageHandler(svc, nil)
 
 	// Force real multipart: 5 MiB parts so a 6 MiB upload lands as 2 S3 parts.

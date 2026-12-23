@@ -14,7 +14,7 @@ const BUCKETS = [
   { id: 'b1', projectId: 'p1', name: 'avatars', public: true, createdAt: '', updatedAt: '' },
   { id: 'b2', projectId: 'p1', name: 'private-docs', public: false, createdAt: '', updatedAt: '' },
 ];
-const OBJECTS = { objects: [{ id: 'o1', bucketId: 'b1', key: 'cat.png', size: 2048, mimeType: 'image/png', createdAt: '2026-11-01T00:00:00Z', updatedAt: '' }] };
+const OBJECTS = { objects: [{ id: 'o1', key: 'cat.png', size: 2048, mimeType: 'image/png', createdAt: '2026-11-01T00:00:00Z', updatedAt: '' }] };
 
 interface World { role?: string; buckets?: unknown; objects?: unknown; features?: Record<string, boolean> }
 
@@ -137,6 +137,13 @@ describe('StorageV2', () => {
     expect(screen.queryByTestId('storage-readonly')).not.toBeInTheDocument();
   });
 
+  test('S3 access is not offered while the install does not report it (EXC-1075)', async () => {
+    renderPage({ features: { s3: false } });
+    // The files only list once the config has answered, so the absence below is checked after it.
+    expect(await screen.findByRole('button', { name: 'Download cat.png' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'S3 access' })).not.toBeInTheDocument();
+  });
+
   test('S3 access appears only when the install offers it', async () => {
     renderPage({ features: { s3: true } });
     await userEvent.click(await screen.findByRole('button', { name: 'S3 access' }));
@@ -148,7 +155,7 @@ describe('StorageV2', () => {
     const hostile = '<img src=x onerror=alert(1)>';
     const { container } = renderPage({
       buckets: [{ id: 'b1', projectId: 'p1', name: `${hostile}bucket`, public: false, createdAt: '', updatedAt: '' }],
-      objects: { objects: [{ id: 'o1', bucketId: 'b1', key: `${hostile}.png`, size: 1, createdAt: '2026-11-01T00:00:00Z', updatedAt: '' }] },
+      objects: { objects: [{ id: 'o1', key: `${hostile}.png`, size: 1, createdAt: '2026-11-01T00:00:00Z', updatedAt: '' }] },
     });
     expect(await screen.findByText(`${hostile}.png`)).toBeInTheDocument();
     expect(screen.getAllByText(`${hostile}bucket`).length).toBeGreaterThan(0);

@@ -10,12 +10,13 @@ vi.mock('../../api/client', () => ({ api: { get: vi.fn() } }));
 const brief = (over: object) => ({ projectId: 'p1', projectName: 'shop', orgId: 'o1', ownerEmail: 'o@x.test', ownerStatus: 'active', status: 'ACTIVE', ...over });
 
 // The overview carries the day's numbers; the two lists are read a page at a time from their own routes.
-function renderCard(data: object, lists: { suspended?: object[]; failed?: object[]; stuck?: object[]; behaviour?: object[]; detection?: object } = {}) {
+function renderCard(data: object, lists: { suspended?: object[]; failed?: object[]; stuck?: object[]; stuckAccounts?: object[]; behaviour?: object[]; detection?: object } = {}) {
   const page = (items: object[] = []) => ({ data: { items, total: items.length } });
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/admin/attention/suspensions') return Promise.resolve(page(lists.suspended) as never);
     if (url === '/admin/attention/failed-projects') return Promise.resolve(page(lists.failed) as never);
     if (url === '/admin/attention/stuck-containers') return Promise.resolve(page(lists.stuck) as never);
+    if (url === '/admin/attention/stuck-account-deletions') return Promise.resolve(page(lists.stuckAccounts) as never);
     if (url === '/admin/behaviour/reviews') return Promise.resolve({ data: { items: lists.behaviour ?? [], detection: lists.detection ?? { state: 'ok', unmeasured: 0, unmeasuredApps: [] } } } as never);
     return Promise.resolve({ data } as never);
   });
@@ -28,6 +29,13 @@ function renderCard(data: object, lists: { suspended?: object[]; failed?: object
     </QueryClientProvider>,
   );
 }
+
+const stuckAccount = (over: object) => ({
+  userId: 'u-gone', email: 'gone@x.test', deleteNow: true, requestedAt: '2026-12-01T10:00:00Z', dueAt: '2026-12-01T10:00:00Z', deadlineAt: '2026-12-21T10:00:00Z',
+  phase: 'stuck', daysLeft: 19, holderNotified: false,
+  blockers: [{ kind: 'project', projectId: 'prj-1', projectName: 'Shop', orgId: 'o1', orgName: 'Mine', status: 'FAILED', reason: 'removal failed: namespace stuck terminating' }],
+  ...over,
+});
 
 const empty = { newlySuspended: [], signups24h: 0, signupDomains: [], failedProjects: [], topCpu: [], topMemory: [], topEgress: [] };
 
@@ -75,20 +83,20 @@ describe('NeedsAttention', () => {
       render(<QueryClientProvider client={client}><MemoryRouter><NeedsAttention /></MemoryRouter></QueryClientProvider>);
     }
 
-    test.each(['/admin/attention/suspensions', '/admin/attention/failed-projects', '/admin/attention/stuck-containers', '/admin/behaviour/reviews'])('%s still loading: no count', async (url) => {
+    test.each(['/admin/attention/suspensions', '/admin/attention/failed-projects', '/admin/attention/stuck-containers', '/admin/attention/stuck-account-deletions', '/admin/behaviour/reviews'])('%s still loading: no count', async (url) => {
       renderWith(url, 'hang');
       await screen.findByText('Sign-ups · 0');
       expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument();
       expect(screen.getByText('— open')).toBeInTheDocument();
     });
 
-    test.each(['/admin/attention/suspensions', '/admin/attention/stuck-containers', '/admin/behaviour/reviews'])('%s failed: no count', async (url) => {
+    test.each(['/admin/attention/suspensions', '/admin/attention/stuck-containers', '/admin/attention/stuck-account-deletions', '/admin/behaviour/reviews'])('%s failed: no count', async (url) => {
       renderWith(url, 'fail');
       await screen.findByText('— open');
       expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument();
     });
 
-    test('all four read: the count shows, zero included', async () => {
+    test('every list read: the count shows, zero included', async () => {
       renderWith('none', 'hang');
       expect(await screen.findByText('0 open')).toBeInTheDocument();
     });
@@ -101,6 +109,32 @@ describe('NeedsAttention', () => {
     expect(within(row).getByText('Blocks Acme')).toBeInTheDocument();
     expect(within(row).getByText('2 apps, 1 site')).toBeInTheDocument();
     expect(screen.queryByText('Nothing needs attention.')).not.toBeInTheDocument();
+  });
+
+  test('lists account deletions that cannot finish, with the blocker and how close the 20-day deadline is', async () => {
+    renderCard(empty, { stuckAccounts: [stuckAccount({ phase: 'deadline_near', daysLeft: 2, holderNotified: true })] });
+    expect(await screen.findByRole('heading', { name: 'Stuck account deletions · 1' })).toBeInTheDocument();
+    const row = (await screen.findByText('gone@x.test')).closest('li') as HTMLElement;
+    expect(within(row).getByText('Delete now')).toBeInTheDocument();
+    expect(within(row).getByText(/Personal data deadline in 2 days/)).toHaveClass('text-bad-text');
+    expect(within(row).getByText(/holder told/)).toBeInTheDocument();
+    expect(within(row).getByText('Blocked by Shop: removal failed: namespace stuck terminating')).toBeInTheDocument();
+    expect(await screen.findByText('1 open')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing needs attention.')).not.toBeInTheDocument();
+  });
+
+  test('a shared org and a passed deadline read in plain words, and a deletion with nothing named says so', async () => {
+    renderCard(empty, { stuckAccounts: [
+      stuckAccount({ userId: 'u1', email: 'one@x.test', phase: 'deadline_passed', daysLeft: 0, blockers: [{ kind: 'shared_org', orgId: 'o9', orgName: 'Team Orange', reason: 'the org has other members now' }] }),
+      stuckAccount({ userId: 'u2', email: 'two@x.test', phase: 'stuck', deleteNow: false, blockers: [] }),
+    ] });
+    const passed = (await screen.findByText('one@x.test')).closest('li') as HTMLElement;
+    expect(within(passed).getByText('Personal data deadline passed')).toBeInTheDocument();
+    expect(within(passed).getByText(/Blocked by Org Team Orange/)).toBeInTheDocument();
+    const quiet = screen.getByText('two@x.test').closest('li') as HTMLElement;
+    expect(within(quiet).getByText('Scheduled')).toBeInTheDocument();
+    expect(within(quiet).getByText(/Was due/)).not.toHaveClass('text-bad-text');
+    expect(within(quiet).getByText('Nothing the platform can name blocks it.')).toBeInTheDocument();
   });
 
   test('top projects name their owner and show a suspended owner as suspended', async () => {

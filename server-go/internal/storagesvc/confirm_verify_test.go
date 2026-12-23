@@ -180,7 +180,7 @@ func serviceOverStub(t *testing.T, store BucketStore, backend *stubbedObjectBack
 	if err != nil {
 		t.Fatalf("NewR2Client: %v", err)
 	}
-	return NewService(store, r2, quota)
+	return newLinkedService(store, r2, quota)
 }
 
 func newStubbedService(t *testing.T, backend *stubbedObjectBackend, quota map[string]int64) (*Service, *memStore) {

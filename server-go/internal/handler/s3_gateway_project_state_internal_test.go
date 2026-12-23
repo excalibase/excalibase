@@ -25,7 +25,7 @@ func (r *recordingStore) S3BeginPut(context.Context, string, string, string, sto
 	r.writes = append(r.writes, "begin")
 	return nil, nil
 }
-func (r *recordingStore) S3ConfirmPut(context.Context, string, string, string, string, string, string) (*storagesvc.S3Object, error) {
+func (r *recordingStore) S3ConfirmPut(context.Context, string, string, string, string, storagesvc.S3PutDone) (*storagesvc.S3Object, error) {
 	r.writes = append(r.writes, "confirm")
 	return &storagesvc.S3Object{}, nil
 }

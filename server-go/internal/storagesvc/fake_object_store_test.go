@@ -1,9 +1,11 @@
 package storagesvc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -22,7 +24,8 @@ type fakeObjectStore struct {
 	deleteErr error
 	listErr   error
 	headErr   error
-	signErr   error
+	putErr    error
+	getErr    error
 	copyErr   error
 	// copyHook runs before each copy lands, so a test can hold two confirms
 	// at the same point and see whether the service lets them overlap.
@@ -38,6 +41,7 @@ type fakeStoredObject struct {
 	size         int64
 	mimeType     string
 	lastModified time.Time
+	data         []byte
 }
 
 func newFakeObjectStore() *fakeObjectStore {
@@ -66,18 +70,20 @@ func (f *fakeObjectStore) putAt(projectID, bucketID, key string, size int64, mim
 	}
 }
 
+// putBytes makes the plane hold real bytes under a key.
+func (f *fakeObjectStore) putBytes(projectID, bucketID, key, mimeType string, data []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.objects[fakeStoreKey(projectID, bucketID, key)] = fakeStoredObject{
+		size: int64(len(data)), mimeType: mimeType, lastModified: time.Now().UTC(), data: data,
+	}
+}
+
 func (f *fakeObjectStore) has(projectID, bucketID, key string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_, ok := f.objects[fakeStoreKey(projectID, bucketID, key)]
 	return ok
-}
-
-func (f *fakeObjectStore) SignedPutURL(_ context.Context, projectID, bucketID, key, _ string, _ int64, ttl time.Duration) (string, time.Time, error) {
-	if f.signErr != nil {
-		return "", time.Time{}, f.signErr
-	}
-	return "https://fake/" + fakeStoreKey(projectID, bucketID, key), time.Now().Add(ttl), nil
 }
 
 func (f *fakeObjectStore) HeadObject(_ context.Context, projectID, bucketID, key string) (ObjectStat, error) {
@@ -96,22 +102,50 @@ func (f *fakeObjectStore) HeadObject(_ context.Context, projectID, bucketID, key
 	}, nil
 }
 
-func (f *fakeObjectStore) SignedGetURL(_ context.Context, projectID, bucketID, key string, download bool, ttl time.Duration) (string, time.Time, error) {
-	if f.signErr != nil {
-		return "", time.Time{}, f.signErr
+// PutStream keeps the bytes it is handed, so a read can return them.
+func (f *fakeObjectStore) PutStream(_ context.Context, projectID, bucketID, key, mimeType string, body io.Reader) error {
+	if f.putErr != nil {
+		return f.putErr
 	}
-	url := "https://fake/" + fakeStoreKey(projectID, bucketID, key)
-	if download {
-		url += "?response-content-disposition=attachment"
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
 	}
-	return url, time.Now().Add(ttl), nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.objects[fakeStoreKey(projectID, bucketID, key)] = fakeStoredObject{
+		size: int64(len(data)), mimeType: mimeType, lastModified: time.Now().UTC(), data: data,
+	}
+	return nil
 }
 
-func (f *fakeObjectStore) PublicURL(projectID, bucketID, key string) (string, error) {
-	if key == "" {
-		return "", errors.New("invalid key")
+// GetStream returns the stored bytes, honouring a "bytes=a-b" range.
+func (f *fakeObjectStore) GetStream(_ context.Context, projectID, bucketID, key, rangeHeader string) (*StreamedObject, error) {
+	if f.getErr != nil {
+		return nil, f.getErr
 	}
-	return "https://fake/" + fakeStoreKey(projectID, bucketID, key), nil
+	f.mu.Lock()
+	obj, ok := f.objects[fakeStoreKey(projectID, bucketID, key)]
+	f.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("get %q: %w", key, ErrObjectNotFound)
+	}
+	out := &StreamedObject{ContentType: obj.mimeType, ETag: "fake-etag", LastModified: obj.lastModified, ContentLength: obj.size}
+	data := obj.data
+	if rangeHeader != "" {
+		var from, to int64
+		if _, err := fmt.Sscanf(rangeHeader, "bytes=%d-%d", &from, &to); err != nil || from >= int64(len(data)) {
+			return nil, ErrRangeNotSatisfiable
+		}
+		if to >= int64(len(data)) {
+			to = int64(len(data)) - 1
+		}
+		data = data[from : to+1]
+		out.Partial, out.ContentLength = true, int64(len(data))
+		out.ContentRange = fmt.Sprintf("bytes %d-%d/%d", from, to, obj.size)
+	}
+	out.Body = io.NopCloser(bytes.NewReader(data))
+	return out, nil
 }
 
 // ListKeysWithPrefix is the one listing the fake implements; the bucket- and

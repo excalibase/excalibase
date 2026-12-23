@@ -6,6 +6,8 @@ vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put:
 
 import { database, plane, renderTab, resetPlane, settle } from './dbTabTestKit';
 
+vi.mock('../../../hooks/useProjectRole', async (original) => (await import('../../../test/projectRole')).asOwner(original));
+
 const endpoint = (extra: Record<string, unknown> = {}) => ({
   projectId: 'p1', publicOffered: true, publicEnabled: false, available: true, host: 'db.example.test', port: 5432, requireTls: true,
   database: 'shop', username: 'app_user', connectionStrings: { requireTls: '', allowPlaintext: '' }, caCertificate: '', canChange: true, ...extra,

@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -136,5 +137,70 @@ func TestMigrationHistoryTable_ReplaceAllLeavesTheCallersRecordsAlone(t *testing
 	}
 	if records[0].ProjectID != "src" {
 		t.Fatalf("the caller's record now belongs to %q", records[0].ProjectID)
+	}
+}
+
+func runningRow(project, id string) domain.MigrationRecord {
+	beat := &domain.UTCTime{Time: time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)}
+	return domain.MigrationRecord{ProjectID: project, ID: id, SQL: "select 1", Status: "RUNNING", StartedAt: beat, HeartbeatAt: beat, Replica: "pod-a", Atomic: true}
+}
+
+func TestMigrationHistoryTable_SettleReplacesOnlyARunningRecordOnce(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	if _, err := table.Insert(ctx, runningRow("p", "m1")); err != nil {
+		t.Fatal(err)
+	}
+	done := runningRow("p", "m1")
+	done.Status, done.Output = "APPLIED", "ok"
+	if ok, err := table.Settle(ctx, done); err != nil || !ok {
+		t.Fatalf("settle = %v, %v", ok, err)
+	}
+	late := done
+	late.Status = "FAILED"
+	if ok, err := table.Settle(ctx, late); err != nil || ok {
+		t.Fatalf("a second settlement = %v, %v; want false", ok, err)
+	}
+	got, err := table.Get(ctx, "p", "m1")
+	if err != nil || got == nil || got.Status != "APPLIED" || got.Output != "ok" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if ok, _ := table.Settle(ctx, runningRow("p", "absent")); ok {
+		t.Fatal("settled a row that is not there")
+	}
+	if none, err := table.Get(ctx, "p", "absent"); err != nil || none != nil {
+		t.Fatalf("get of an absent id = %+v, %v", none, err)
+	}
+}
+
+func TestMigrationHistoryTable_HeartbeatMovesOnlyARunningRecordAndKeepsTheRest(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	_, _ = table.Insert(ctx, runningRow("p", "m1"))
+	later := time.Date(2026, 12, 23, 1, 5, 0, 0, time.UTC)
+	if ok, err := table.Heartbeat(ctx, "p", "m1", later); err != nil || !ok {
+		t.Fatalf("heartbeat = %v, %v", ok, err)
+	}
+	got, _ := table.Get(ctx, "p", "m1")
+	if !got.HeartbeatAt.Time.Equal(later) || got.Replica != "pod-a" || got.SQL != "select 1" {
+		t.Fatalf("got %+v", got)
+	}
+	done := *got
+	done.Status = "FAILED"
+	_, _ = table.Settle(ctx, done)
+	if ok, _ := table.Heartbeat(ctx, "p", "m1", later.Add(time.Hour)); ok {
+		t.Fatal("a settled record took a heartbeat")
+	}
+}
+
+func TestMigrationHistoryTable_ListRunningIsEveryProjectsRunningRecordsOnly(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	for _, r := range []domain.MigrationRecord{runningRow("a", "m1"), runningRow("b", "m1"), migrationRow("b", "m2", "x")} {
+		_, _ = table.Insert(ctx, r)
+	}
+	got, err := table.ListRunning(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %d running, %v", len(got), err)
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // LockBusyError is a schema change a lock timeout stopped. Message says the
@@ -49,6 +51,14 @@ func retryablePostgresScript(script string) bool {
 // MCP's apply_migration all come through here. The lock timeout is taken off
 // again before the connection returns to the pool.
 func (p LockPolicy) ExecPostgres(ctx context.Context, db *sql.DB, script string) (int64, error) {
+	return p.ExecPostgresWithin(ctx, db, script, 0)
+}
+
+// ExecPostgresWithin is ExecPostgres under a statement timeout of its own for
+// the run, taken off again with the lock timeout; zero keeps the setting the
+// server gives the connection. A statement the timeout stops comes back as a
+// StatementTimeoutError naming the limit.
+func (p LockPolicy) ExecPostgresWithin(ctx context.Context, db *sql.DB, script string, limit time.Duration) (int64, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return 0, fmt.Errorf(openConnectionFormat, err)
@@ -60,6 +70,12 @@ func (p LockPolicy) ExecPostgres(ctx context.Context, db *sql.DB, script string)
 		}
 		defer resetLockTimeout(conn)
 	}
+	if limit > 0 {
+		if _, err := conn.ExecContext(ctx, setStatementTimeoutSQL, timeoutMillis(limit), false); err != nil {
+			return 0, fmt.Errorf(setStatementTimeoutFormat, err)
+		}
+		defer resetStatementTimeout(conn)
+	}
 	var affected int64
 	err = p.runExec(ctx, retryablePostgresScript(script), PostgresSchemaChangeGuide, isPostgresLockTimeout, func() error {
 		result, err := conn.ExecContext(ctx, script)
@@ -69,7 +85,29 @@ func (p LockPolicy) ExecPostgres(ctx context.Context, db *sql.DB, script string)
 		affected, _ = result.RowsAffected()
 		return nil
 	})
-	return affected, err
+	return affected, stoppedByTimeout(conn, err, limit)
+}
+
+// stoppedByTimeout is err as a StatementTimeoutError when a statement timeout
+// stopped the run, naming limit or, when the run set none, the server's own.
+func stoppedByTimeout(conn *sql.Conn, err error, limit time.Duration) error {
+	if !isStatementTimeout(err) {
+		return err
+	}
+	if limit <= 0 {
+		limit = serverStatementTimeout(conn)
+	}
+	return AsStatementTimeout(err, limit)
+}
+
+// setStatementTimeoutSQL sets statement_timeout: for the transaction when the
+// second argument is true, for the session otherwise.
+const setStatementTimeoutSQL = "SELECT /* excalibase:platform */ set_config('statement_timeout', $1, $2)"
+
+// timeoutMillis is limit as statement_timeout takes it, in milliseconds. At
+// least one, since Postgres reads 0 as no limit.
+func timeoutMillis(limit time.Duration) string {
+	return strconv.FormatInt(max(1, limit.Milliseconds()), 10)
 }
 
 // postgresLockSetting is the lock_timeout a script runs under, unless it sets

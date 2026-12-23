@@ -158,7 +158,7 @@ func TestGate_RefusalsNeverReachTheHandler(t *testing.T) {
 		"not a member":        {&world{notAMember: true}, http.MethodGet, projectRead, person(), http.StatusNotFound, "not-a-member"},
 		"no attachment holds": {&world{attachments: viewer()}, http.MethodDelete, "/api/projects/" + testContainer, person(), http.StatusForbidden, "no-allow"},
 		"anonymous":           {&world{attachments: viewer()}, http.MethodGet, projectRead, nil, http.StatusUnauthorized, "not-authenticated"},
-		"no row":              {&world{attachments: viewer()}, http.MethodGet, "/api/no-such-route", person(), http.StatusForbidden, "no-route-row"},
+		"no row":              {&world{attachments: viewer()}, http.MethodGet, "/api/no-such-route", person(), http.StatusNotFound, "no-route-row"},
 		"escaped path":        {&world{attachments: viewer()}, http.MethodGet, "/api/projects/" + testContainer + "/%73ervices", person(), http.StatusForbidden, "unsafe-path"},
 		"unreadable grants":   {&world{failGrants: errors.New("down")}, http.MethodGet, projectRead, person(), http.StatusServiceUnavailable, "grants-unavailable"},
 		"a read that panics":  {&world{panicOnRead: true}, http.MethodGet, projectRead, person(), http.StatusServiceUnavailable, "internal-error"},
@@ -317,5 +317,26 @@ func TestGate_AServiceAccountPassesOnlyWithItsPermitForThisAction(t *testing.T) 
 				t.Fatalf("%d reached %v reads %d, want %d", recorder.Code, c.reached, w.reads.Load(), tc.want)
 			}
 		})
+	}
+}
+
+// EXC-1110: a registry with a port, sent the way encodeURIComponent writes it, is not an unsafe path; any other
+// escape in the registry segment still is.
+func TestGate_ARegistryWithAnEscapedColonIsNotAnUnsafePath(t *testing.T) {
+	base := "/api/projects/" + testContainer + "/registry-credentials/"
+	for path, unsafe := range map[string]bool{
+		base + "registry.example.org%3A5000": false,
+		base + "registry.example.org:5000":   false,
+		base + "registry.%65xample.org":      true,
+		base + "registry.example.org%2e":     true,
+	} {
+		c := newCall(&world{attachments: viewer()})
+		c.serve(http.MethodPut, path, person())
+		if len(c.outcomes) != 1 {
+			t.Fatalf("%s: outcomes %+v", path, c.outcomes)
+		}
+		if got := string(c.outcomes[0].Reason) == "unsafe-path"; got != unsafe {
+			t.Errorf("%s: unsafe-path %v, want %v (outcome %+v)", path, got, unsafe, c.outcomes[0])
+		}
 	}
 }

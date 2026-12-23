@@ -5,7 +5,7 @@ import type { ProjectServices } from '../useProjectServices';
 const services = (over: Partial<ProjectServices> = {}): ProjectServices => ({
   project: { projectId: 'p1', noDatabase: true, canAddDatabase: true } as never,
   database: undefined, apps: [], sites: [], buckets: [], functions: [],
-  appHosting: true, sitesOn: true, storageOffered: true, functionsOffered: true, loading: false, error: null, ...over,
+  appHosting: true, sitesOn: true, storageOffered: true, functionsOffered: true, canDevelop: true, canAdmin: true, loading: false, error: null, ...over,
 });
 const kinds = (s: ProjectServices) => addChoices(s).map((choice) => choice.kind);
 
@@ -21,6 +21,14 @@ describe('addChoices', () => {
   });
   test('no app, site, function or storage when the install does not offer them', () => {
     expect(kinds(services({ appHosting: false, sitesOn: false, functionsOffered: false, storageOffered: false }))).toEqual(['database']);
+  });
+  test('a Viewer may add nothing, and an old create link says which role is needed', () => {
+    const viewer = services({ canDevelop: false, canAdmin: false });
+    expect(kinds(viewer)).toEqual([]);
+    expect(unavailableReason('app', viewer)).toEqual({ testId: 'add-service-not-allowed', text: 'Adding a service needs the Developer role or above on this project.' });
+  });
+  test('a Developer adds services but not the database', () => {
+    expect(kinds(services({ canAdmin: false }))).toEqual(['app', 'site', 'functions', 'storage']);
   });
   test('each choice says how it continues', () => {
     const by = Object.fromEntries(addChoices(services()).map((c) => [c.kind, c.cta]));

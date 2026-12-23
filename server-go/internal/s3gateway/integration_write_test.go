@@ -22,6 +22,33 @@ func (e *itEnv) writer() *s3.Client {
 	return client
 }
 
+// User metadata goes through the real gateway, control plane and catalogue: kept, returned on HEAD and GET, replaced
+// by the next put (EXC-1106).
+func (e *itEnv) putMetadata(t *testing.T) {
+	client := e.writer()
+	_, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt"), Body: bytes.NewReader([]byte("hello\n")),
+		Metadata: map[string]string{"color": "blue", "Owner": "ops"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := client.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt")})
+	if err != nil || head.Metadata["color"] != "blue" || head.Metadata["owner"] != "ops" || len(head.Metadata) != 2 {
+		t.Fatalf("head metadata = %v, %v", head, err)
+	}
+	object, err := client.GetObject(e.ctx, &s3.GetObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt")})
+	if err != nil || object.Metadata["color"] != "blue" {
+		t.Fatalf("get metadata = %v, %v", object, err)
+	}
+	_ = object.Body.Close()
+	if _, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt"), Body: bytes.NewReader([]byte("again\n"))}); err != nil {
+		t.Fatal(err)
+	}
+	head, err = client.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/meta.txt")})
+	if err != nil || len(head.Metadata) != 0 {
+		t.Fatalf("a put with no metadata must clear it: %v, %v", head, err)
+	}
+}
+
 func (e *itEnv) putRoundTrip(t *testing.T) {
 	client := e.writer()
 	payload := make([]byte, 9<<20+3)
@@ -166,6 +193,85 @@ func (e *itEnv) multipart(t *testing.T) {
 	got, _ := io.ReadAll(object.Body)
 	if sha256.Sum256(got) != sha256.Sum256(want) {
 		t.Fatalf("read back %d bytes that differ from the %d uploaded", len(got), len(want))
+	}
+}
+
+// A multipart upload's metadata, given at CreateMultipartUpload, is stored by the real catalogue when the upload is
+// completed and comes back on HEAD and GET; an upload of over 10 MiB in three parts is the usual
+// client's shape (EXC-1154).
+func (e *itEnv) multipartMetadata(t *testing.T) {
+	client := e.writer()
+	bucket, key := aws.String("backups"), aws.String("multi/meta.bin")
+	metadata := map[string]string{"color": "blue", "Owner": "ops"}
+	created, err := client.CreateMultipartUpload(e.ctx, &s3.CreateMultipartUploadInput{Bucket: bucket, Key: key, ContentType: aws.String("application/octet-stream"), Metadata: metadata})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := [][]byte{make([]byte, 5<<20+1), make([]byte, 5<<20), make([]byte, 77)}
+	var done []types.CompletedPart
+	for i, p := range parts {
+		_, _ = rand.Read(p)
+		out, err := client.UploadPart(e.ctx, &s3.UploadPartInput{Bucket: bucket, Key: key, UploadId: created.UploadId, PartNumber: aws.Int32(int32(i + 1)), Body: bytes.NewReader(p)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done = append(done, types.CompletedPart{PartNumber: aws.Int32(int32(i + 1)), ETag: out.ETag})
+	}
+	if _, err := client.CompleteMultipartUpload(e.ctx, &s3.CompleteMultipartUploadInput{Bucket: bucket, Key: key, UploadId: created.UploadId, MultipartUpload: &types.CompletedMultipartUpload{Parts: done}}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := client.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: bucket, Key: key})
+	if err != nil || head.Metadata["color"] != "blue" || head.Metadata["owner"] != "ops" || len(head.Metadata) != 2 {
+		t.Fatalf("head metadata = %v, %v", head, err)
+	}
+	object, err := client.GetObject(e.ctx, &s3.GetObjectInput{Bucket: bucket, Key: key})
+	if err != nil || object.Metadata["color"] != "blue" || object.Metadata["owner"] != "ops" {
+		t.Fatalf("get metadata = %v, %v", object, err)
+	}
+	_ = object.Body.Close()
+	// An upload with no metadata ends with none, and a later one over the same key replaces what was there.
+	id, parts2 := startUpload(t, client, "backups", "multi/meta.bin", []byte("second"))
+	if _, err := client.CompleteMultipartUpload(e.ctx, &s3.CompleteMultipartUploadInput{Bucket: bucket, Key: key, UploadId: aws.String(id), MultipartUpload: &types.CompletedMultipartUpload{Parts: parts2}}); err != nil {
+		t.Fatal(err)
+	}
+	if head, err = client.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: bucket, Key: key}); err != nil || len(head.Metadata) != 0 {
+		t.Fatalf("an upload with no metadata must leave none: %v, %v", head, err)
+	}
+}
+
+// An aborted upload that carried metadata leaves nothing: no object, no open upload, and its id is gone.
+func (e *itEnv) multipartMetadataAbortAndLimit(t *testing.T) {
+	client := e.writer()
+	bucket, key := aws.String("backups"), aws.String("multi/meta-aborted.bin")
+	created, err := client.CreateMultipartUpload(e.ctx, &s3.CreateMultipartUploadInput{Bucket: bucket, Key: key, Metadata: map[string]string{"color": "red"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := client.UploadPart(e.ctx, &s3.UploadPartInput{Bucket: bucket, Key: key, UploadId: created.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader([]byte("part"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.AbortMultipartUpload(e.ctx, &s3.AbortMultipartUploadInput{Bucket: bucket, Key: key, UploadId: created.UploadId}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CompleteMultipartUpload(e.ctx, &s3.CompleteMultipartUploadInput{Bucket: bucket, Key: key, UploadId: created.UploadId,
+		MultipartUpload: &types.CompletedMultipartUpload{Parts: []types.CompletedPart{{PartNumber: aws.Int32(1), ETag: out.ETag}}}})
+	if errorCode(t, err) != "NoSuchUpload" {
+		t.Fatalf("completing an aborted upload: %v", err)
+	}
+	if _, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", "multi/meta-aborted.bin"); err == nil {
+		t.Fatal("an aborted upload was recorded")
+	}
+	if open, err := e.r2.ListOpenMultipartUploads(e.ctx, "proj-it", storagesvc.UploadWindow{}, 10); err != nil || len(open) != 0 {
+		t.Fatalf("open uploads after the abort = %+v, %v", open, err)
+	}
+	// Over the limit is refused at Create, with the error a put gets, and starts no upload.
+	_, err = client.CreateMultipartUpload(e.ctx, &s3.CreateMultipartUploadInput{Bucket: bucket, Key: aws.String("multi/meta-over.bin"), Metadata: map[string]string{"k": strings.Repeat("v", 2048)}})
+	if errorCode(t, err) != "MetadataTooLarge" {
+		t.Fatalf("over-limit metadata at create: %v", err)
+	}
+	if open, err := e.r2.ListOpenMultipartUploads(e.ctx, "proj-it", storagesvc.UploadWindow{}, 10); err != nil || len(open) != 0 {
+		t.Fatalf("open uploads after a refused create = %+v, %v", open, err)
 	}
 }
 

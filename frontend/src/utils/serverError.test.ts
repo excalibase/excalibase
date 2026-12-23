@@ -26,6 +26,18 @@ describe('serverErrorMessage', () => {
       .toBe('project name must be 100 characters or fewer');
   });
 
+  test('says a role refusal in plain words, never the bare word', () => {
+    for (const reason of ['forbidden', 'insufficient project role', 'insufficient permissions', 'insufficient org role']) {
+      expect(serverErrorMessage(axiosFailure(403, { error: reason }), 'The list could not be read'))
+        .toBe('Your role does not allow this. An organization Admin can change your role.');
+    }
+  });
+
+  test('keeps any other 403 reason, and the same word on another status', () => {
+    expect(serverErrorMessage(axiosFailure(403, { error: 'cross-origin request refused' }), 'x')).toBe('cross-origin request refused');
+    expect(serverErrorMessage(axiosFailure(409, { error: 'forbidden' }), 'x')).toBe('forbidden');
+  });
+
   test('never shows axios\'s "Request failed with status code" text', () => {
     for (const status of [400, 404, 409, 500, 502]) {
       expect(serverErrorMessage(axiosFailure(status, ''), 'Could not save')).not.toMatch(/Request failed with status code/);

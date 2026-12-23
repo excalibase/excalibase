@@ -9,7 +9,15 @@ import {
   plainFailureReason,
 } from './appCopy';
 import { ToneBadge, primaryButton, secondaryButton } from './ContainerBits';
-import { deployDuration, deployImageLabel, deploySourceLabel, shortDigest } from './pipelineCopy';
+import {
+  RERUN_NOTE,
+  deployDuration,
+  deployImageLabel,
+  deploySourceLabel,
+  redeployLabel,
+  rerunText,
+  shortDigest,
+} from './pipelineCopy';
 
 interface PipelineDeploysProps {
   readonly deploys: Deploy[];
@@ -32,8 +40,8 @@ function RollbackConfirm({
   return (
     <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-purple-500/30 bg-purple-500/5 px-3 py-2">
       <p className="text-sm text-text-primary" data-testid="rollback-confirm-text">
-        Roll back to revision {deploy.revision}? It runs {what} again with the settings it had then.
-        Database migrations are not touched: a schema change made since stays.
+        Roll back to revision {deploy.revision} ({what})? {rerunText(deploy.revision)} Database
+        migrations are not touched: a schema change made since stays.
       </p>
       <div className="flex items-center gap-2 flex-shrink-0">
         <button type="button" onClick={onCancel} className={secondaryButton}>
@@ -55,6 +63,7 @@ function RollbackConfirm({
 
 function DeployRow({
   deploy,
+  redeploy,
   isNewest,
   isServing,
   rollbackable,
@@ -65,6 +74,7 @@ function DeployRow({
   onRedeploy,
 }: {
   readonly deploy: Deploy;
+  readonly redeploy: string;
   readonly isNewest: boolean;
   readonly isServing: boolean;
   readonly rollbackable: boolean;
@@ -116,6 +126,7 @@ function DeployRow({
           )
         )}
       </div>
+      {redeploy && <p className="mt-1 text-xs text-text-tertiary">{redeploy}</p>}
       {deploy.status === 'failed' && (
         <div className="mt-2 space-y-1">
           <p className="text-sm text-bad-text">{plainFailureReason(deploy.failureReason)}</p>
@@ -143,24 +154,28 @@ export function PipelineDeploys({ deploys, busy, onRedeploy }: PipelineDeploysPr
     );
   }
   return (
-    <ul className="divide-y divide-border-primary" data-testid="pipeline-deploys">
-      {deploys.map((deploy, index) => (
-        <DeployRow
-          key={deploy.id}
-          deploy={deploy}
-          isNewest={index === 0}
-          isServing={deploy.id === servingId}
-          rollbackable={canRollBack(index, deploy.id === servingId, windowed(deploy))}
-          busy={busy}
-          confirming={confirmingId === deploy.id}
-          onAsk={() => setConfirmingId(deploy.id)}
-          onCancel={() => setConfirmingId(null)}
-          onRedeploy={() => {
-            setConfirmingId(null);
-            onRedeploy(deploy.id);
-          }}
-        />
-      ))}
-    </ul>
+    <>
+      <ul className="divide-y divide-border-primary" data-testid="pipeline-deploys">
+        {deploys.map((deploy, index) => (
+          <DeployRow
+            key={deploy.id}
+            deploy={deploy}
+            redeploy={redeployLabel(deploy, deploys)}
+            isNewest={index === 0}
+            isServing={deploy.id === servingId}
+            rollbackable={canRollBack(index, deploy.id === servingId, windowed(deploy))}
+            busy={busy}
+            confirming={confirmingId === deploy.id}
+            onAsk={() => setConfirmingId(deploy.id)}
+            onCancel={() => setConfirmingId(null)}
+            onRedeploy={() => {
+              setConfirmingId(null);
+              onRedeploy(deploy.id);
+            }}
+          />
+        ))}
+      </ul>
+      <p className="px-4 py-3 text-xs text-text-tertiary border-t border-border-primary">{RERUN_NOTE}</p>
+    </>
   );
 }

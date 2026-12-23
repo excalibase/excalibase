@@ -3,6 +3,7 @@ package sitebuilds
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -239,5 +240,19 @@ func TestSetAppPreviewVariables_RefusesAValueThatNamesASharedVariable(t *testing
 	}
 	if len(vault.values) != 0 {
 		t.Errorf("a refused set left values in the vault: %v", vault.values)
+	}
+}
+
+func TestSetAppPreviewVariables_RefusesAReservedNameAndKeepsNothing(t *testing.T) {
+	bed, vault := variablesBed(t)
+	var input *InputError
+	_, err := bed.service.SetAppPreviewVariables(context.Background(), testProject, testApp, []PreviewVariableInput{
+		{Name: "LD_PRELOAD", From: apphost.PreviewFromOwn, Kind: apphost.KindSecret, Value: text("/tmp/x.so")},
+	})
+	if !errors.As(err, &input) || !strings.Contains(input.Reason, "LD_PRELOAD") {
+		t.Fatalf("err = %v, want an input refusal naming the variable", err)
+	}
+	if len(vault.values) != 0 {
+		t.Fatalf("vault = %v, want nothing written", vault.values)
 	}
 }

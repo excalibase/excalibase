@@ -46,8 +46,15 @@ func (s *Server) createMultipart(w http.ResponseWriter, r *http.Request, c calle
 		writeError(w, r, err)
 		return
 	}
+	// The same reading and limits as a put's; the control plane seals the metadata into the upload id, so it reaches
+	// CompleteMultipartUpload and is stored with the joined object.
+	metadata, err := userMetadata(c.auth, r.Header)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	reply, err := s.cfg.Control.CreateMultipart(r.Context(), wire.MultipartCreateRequest{
-		AccessKeyID: c.keyID, Grant: c.grant, Bucket: request.Bucket, Key: request.Key, ContentType: r.Header.Get(headerContentType),
+		AccessKeyID: c.keyID, Grant: c.grant, Bucket: request.Bucket, Key: request.Key, ContentType: r.Header.Get(headerContentType), Metadata: metadata,
 	})
 	if err != nil {
 		writeError(w, r, err)

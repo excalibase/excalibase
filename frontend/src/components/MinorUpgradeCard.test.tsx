@@ -6,6 +6,8 @@ import { MinorUpgradeCard } from './MinorUpgradeCard';
 import { api } from '../api/client';
 import type { DatabaseInstance } from '../types';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({ api: { post: vi.fn() } }));
 
 function project(overrides: Partial<DatabaseInstance> = {}): DatabaseInstance {

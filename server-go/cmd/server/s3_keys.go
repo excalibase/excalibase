@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
@@ -30,11 +31,15 @@ func (s s3KeyStanding) CanUse(ctx context.Context, userID, projectID string) (bo
 
 // s3KeyServing tells the keys which projects may be served: the same read the
 // function runtime uses (orgguard CheckRunning), cached a few seconds per
-// project, so a deletion reaches every gateway call within that time.
+// project, so a deletion reaches every gateway call within that time. A
+// project that exists but is not live (pausing, paused, failed)
+// answers read-only: a deleted project passes through PAUSING
+// before PENDING_DELETION, and its key must not write meanwhile (EXC-1106).
+// A project container carries no status on the guard and serves as before.
 type s3KeyServing struct{ guard *orgguard.Guard }
 
 func (s s3KeyServing) CheckServing(ctx context.Context, projectID string) error {
-	running, err := s.guard.CheckRunning(ctx, projectID)
+	running, status, err := s.guard.CheckRunningStatus(ctx, projectID)
 	switch {
 	case errors.Is(err, orgguard.ErrOrgSuspended):
 		return s3keys.ErrOwnerSuspended
@@ -42,8 +47,17 @@ func (s s3KeyServing) CheckServing(ctx context.Context, projectID string) error 
 		return err
 	case !running:
 		return s3keys.ErrProjectNotServing
+	case status != "" && !takesWrites(status):
+		return s3keys.ErrProjectReadOnly
 	}
 	return nil
+}
+
+// takesWrites is the statuses in which the customer's project is live and a key may change files: ACTIVE, and
+// UPGRADING and RESUMING, where a plan change must not break uploads. Everything else that is not under teardown
+// (pausing, paused, failed) is read-only.
+func takesWrites(status string) bool {
+	return domain.IsActive(status) || status == string(domain.StatusUpgrading) || status == string(domain.StatusResuming)
 }
 
 type s3KeyBuckets struct{ storage *storagesvc.Service }
@@ -74,17 +88,20 @@ func serveS3KeysByProject(cfg config.AppConfig, keys *s3keys.Service, sqlStore s
 	keys.SetServing(s3KeyServing{guard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore)})
 }
 
-// wireS3Keys revokes a deleted project's keys and serves them to Studio and MCP.
+// wireS3Keys revokes a deleted project's keys and serves them to Studio and MCP. Keys that exist are always revoked
+// with their project and the gateway always asks the project's standing; the key routes (Studio and MCP) exist only
+// where S3 is offered, so no key is issued with an empty endpoint (EXC-1075).
 func wireS3Keys(cfg config.AppConfig, keys *s3keys.Service, sqlStore storage.PlatformStore, provSvc *service.ProvisioningService) *handler.S3KeysHandler {
 	if keys == nil {
 		return nil
 	}
 	provSvc.SetS3KeyPurger(keys)
 	serveS3KeysByProject(cfg, keys, sqlStore)
+	if !cfg.S3Offered() {
+		log.Println("INFO: S3 access keys are not offered: the key routes are not mounted (set S3_PUBLIC_URL, which the chart does with s3Gateway.enabled)")
+		return nil
+	}
 	h := handler.NewS3KeysHandler(keys, cfg.S3PublicURL)
 	h.SetAuditLog(sqlStore)
-	if cfg.S3PublicURL == "" {
-		log.Println("WARN: S3_PUBLIC_URL is not set; Studio cannot tell S3 clients where the gateway is")
-	}
 	return h
 }

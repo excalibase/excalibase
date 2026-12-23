@@ -66,6 +66,8 @@ const listRealtimeTablesSQL = `SELECT /* excalibase:platform */
 		  AND n.nspname NOT IN ('auth', 'excalibase', 'information_schema')
     AND NOT starts_with(n.nspname, 'pg_')
     AND NOT starts_with(n.nspname, 'excalibase_')
+    AND NOT (n.nspname = 'extensions'
+    AND (SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.oid = n.nspowner))
 		ORDER BY n.nspname, c.relname
 	`
 

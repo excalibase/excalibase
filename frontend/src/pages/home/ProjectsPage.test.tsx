@@ -5,6 +5,8 @@ import { ProjectsPage } from './ProjectsPage';
 import { api } from '../../api/client';
 import { mountWith, project } from '../../test/homeFixtures';
 
+vi.mock('../../hooks/useProjectRole', async (original) => (await import('../../test/projectRole')).asOwner(original));
+
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const rowsOf = () => screen.getAllByRole('row').slice(1);
@@ -89,7 +91,7 @@ describe('Projects page', () => {
   test('no projects shows the empty state and the pause and delete note', async () => {
     mountWith({ projects: [] }, <ProjectsPage />);
     expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: /new project/i })[0]).toHaveAttribute('href', '/provision');
+    expect((await screen.findAllByRole('link', { name: /new project/i }))[0]).toHaveAttribute('href', '/provision');
     expect(screen.getByText(/A paused project keeps its data/)).toBeInTheDocument();
   });
 

@@ -13,7 +13,7 @@ import { Spinner, ToneBadge } from '../../containers/ContainerBits';
 import { StatusBadge } from '../../shared/StatusBadge';
 import { MetricChart, type ChartPoint } from './MetricChart';
 import { Fact, Notice, Section } from './sections';
-import { connectionsLabel } from './connectionsLabel';
+import { connectionsOf } from './connectionsLabel';
 
 const NOT_AVAILABLE = 'Not available';
 const HISTORY_POINTS = 30;
@@ -40,14 +40,14 @@ function Cards({ metrics, history }: { readonly metrics: DatabaseMetrics; readon
   const measured = (history?.metrics ?? []).filter((m) => m.metricsAvailable);
   const drawn = hasUsage(measured.map((m) => ({ cpu: m.cpuUsagePercent, memory: m.memoryUsagePercent })));
   const series = (pick: (m: DatabaseMetrics) => number | null): ChartPoint[] => (drawn ? measured.map((m) => ({ value: pick(m) })) : []);
-  const connections = connectionsLabel(metrics.activeConnections, metrics.maxConnections) ?? NOT_AVAILABLE;
+  const connections = connectionsOf(metrics, NOT_AVAILABLE);
   return (
     <>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5">
         <MetricChart title="CPU" now={cpu.value} limit={cpu.limit ?? ''} points={series((m) => m.cpuUsagePercent)} max={100} />
         <MetricChart title="Memory" now={memory.value} limit={memory.limit ?? ''} points={series((m) => m.memoryUsagePercent)} max={100} />
         <MetricChart title="Storage" now={metrics.storageLimit ?? NOT_AVAILABLE} limit={size ? `${size} used` : ''} points={series((m) => m.diskUsagePercent)} max={100} />
-        <MetricChart title="Connections" now={connections} limit="Active connections against the limit" points={series((m) => m.activeConnections)} max={metrics.maxConnections ?? 1} />
+        <MetricChart title="Connections" now={connections.value} limit={connections.reason ?? 'Active connections against the limit'} points={series((m) => m.activeConnections)} max={metrics.maxConnections ?? 1} />
       </div>
       <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <Fact label="Health">{metrics.healthStatus ? <StatusBadge status={metrics.healthStatus} /> : NOT_AVAILABLE}</Fact>

@@ -148,9 +148,10 @@ files, Studio Storage). `objectstore-setup` creates the buckets, one user per
 bucket whose policy covers that bucket alone, and the file bucket's CORS; its
 log ends with `OBJECT STORE READY`. The root key is used by that one-shot only.
 
-- It is never published. The edge reaches only `excalibase-storage`, at
-  `https://files.<domain>`, and every object there needs a link provisioning
-  signed. Tenant containers cannot reach the store.
+- It is never published to customers. File links are on `api.<domain>` and
+  provisioning reads the store itself; the edge still serves `excalibase-storage`
+  at `https://files.<domain>` for links made before this change. Tenant
+  containers cannot reach the store.
 - Its data is in the `excalibase-platform-objectstore` volume, on the same
   disk as the databases. A lost disk loses the backups too: copy the volume
   off the host, or send backups to an outside bucket.
@@ -175,7 +176,8 @@ BACKUP_DEFAULT_REGION=auto
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `FILES_PUBLIC_URL` | `https://files.<domain>` (init.sh) | Where browsers open file links; the edge serves it |
+| `FILES_PUBLIC_URL` | `https://files.<domain>` (init.sh) | The bundled store's address for provisioning's own calls; no link a customer gets names it |
+| `API_PUBLIC_ORIGIN` | `https://api.<domain>` (init.sh, with the edge port when moved) | The origin of every file link; Studio's page policy allows uploads to it |
 | `FILES_CORS_ORIGINS` | `*` | Origins allowed to use file links from a browser |
 
 ## Manual vault unseal
