@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
@@ -238,5 +238,44 @@ describe('data tab: the other views', () => {
     open('?service=database&tab=data&view=schema');
     expect(await screen.findByText('Schema')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Schema' })).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe('data tab on a phone: what was picked is brought on screen', () => {
+  const scrolled: Element[] = [];
+  const phone = (matches: boolean) => vi.spyOn(globalThis, 'matchMedia').mockImplementation(((query: string) => ({ matches, media: query, addEventListener: () => {}, removeEventListener: () => {} })) as never);
+  beforeEach(() => {
+    scrolled.length = 0;
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this); };
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  test('picking a table scrolls to it, and picking it again scrolls back to it', async () => {
+    phone(true);
+    open('?service=database&tab=data');
+    await screen.findByText('Select a table from the list');
+    await settle();
+    expect(scrolled).toHaveLength(0);
+    await userEvent.click(screen.getByRole('link', { name: 'orders' }));
+    await waitFor(() => expect(scrolled).toEqual([screen.getByTestId('data-view')]));
+    await userEvent.click(screen.getByRole('link', { name: 'orders' }));
+    await waitFor(() => expect(scrolled).toHaveLength(2));
+  });
+
+  test('picking the SQL editor scrolls to it', async () => {
+    phone(true);
+    open('?service=database&tab=data');
+    await screen.findByText('Select a table from the list');
+    await userEvent.click(screen.getByRole('link', { name: 'SQL editor' }));
+    await waitFor(() => expect(scrolled).toContain(screen.getByTestId('data-view')));
+  });
+
+  test('a wide window does not scroll', async () => {
+    phone(false);
+    open();
+    await screen.findByTestId('row-count');
+    await userEvent.click(screen.getByRole('link', { name: 'customers' }));
+    await settle();
+    expect(scrolled).toHaveLength(0);
   });
 });

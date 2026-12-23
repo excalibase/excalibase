@@ -104,8 +104,8 @@ function LockItem({ node }: { readonly node: LockNode }) {
 function SessionTable({ projectId, report }: { readonly projectId: string; readonly report: ActivityReport }) {
   return (
     <div className="overflow-x-auto bg-bg-secondary border border-border-primary rounded-lg">
-      <table className="w-full text-sm">
-        <thead>
+      <table className="w-full text-sm max-md:block">
+        <thead className="max-md:hidden">
           <tr className="text-text-tertiary border-b border-border-primary text-left">
             <th className="py-2 px-4 font-medium">Statement</th>
             <th className="py-2 px-4 font-medium">Role</th>
@@ -114,7 +114,7 @@ function SessionTable({ projectId, report }: { readonly projectId: string; reado
             <th className="py-2 px-4 font-medium" />
           </tr>
         </thead>
-        <tbody>
+        <tbody className="max-md:block">
           {report.sessions.map((session) => (
             <SessionRow key={`${session.pid}-${session.backendStart}`} projectId={projectId} session={session} canCancel={report.canCancel} canExplain={report.canExplain} />
           ))}
@@ -141,18 +141,18 @@ function SessionRow({ projectId, session, canCancel, canExplain }: SessionRowPro
   const explain = useExplain(projectId);
   const text = session.statementAvailable ? session.statement : undefined;
   return (
-    <tr className="border-b border-border-primary last:border-0 align-top">
-      <td className="py-3 px-4 font-mono text-xs max-w-xl whitespace-pre-wrap break-words">
+    <tr className="border-b border-border-primary last:border-0 align-top max-md:flex max-md:flex-wrap">
+      <td className="py-3 px-4 font-mono text-xs max-w-xl whitespace-pre-wrap break-words max-md:w-full max-md:min-w-0">
         {session.lastStatement && <span className="block mb-1 text-text-tertiary">last statement</span>}
         {text ?? <span className="text-text-tertiary">{session.note ?? 'statement text not available'}</span>}
         {session.statementTruncated && <span className="block mt-1 text-text-tertiary">Text cut here, so it cannot be planned.</span>}
         {explain.data && <pre className="mt-2 p-2 rounded bg-surface-secondary text-text-secondary overflow-x-auto">{explain.data.join('\n')}</pre>}
         {explain.error && <p role="alert" className="mt-2 text-bad-text">{serverErrorMessage(explain.error, 'No plan')}</p>}
       </td>
-      <td className="py-3 px-4 text-text-secondary">{session.role}</td>
-      <td className="py-3 px-4 text-text-secondary">{stateText(session)}</td>
-      <td className="py-3 px-4 text-right text-warn-text">{formatActivityDuration(session.durationMs)}</td>
-      <td className="py-3 px-4 space-x-2 whitespace-nowrap">
+      <td className="py-3 px-4 text-text-secondary max-md:py-0">{session.role}</td>
+      <td className="py-3 px-4 text-text-secondary max-md:py-0">{stateText(session)}</td>
+      <td className="py-3 px-4 text-right text-warn-text max-md:py-0 max-md:before:content-['for_']">{formatActivityDuration(session.durationMs)}</td>
+      <td className="py-3 px-4 space-x-2 whitespace-nowrap max-md:w-full max-md:whitespace-normal">
         {text && canExplain && !session.statementTruncated && (
           <button type="button" disabled={explain.isPending} onClick={() => explain.mutate(text)} className="btn">
             Show plan

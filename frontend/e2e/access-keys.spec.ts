@@ -156,7 +156,8 @@ test.describe('Access keys', () => {
     const main = await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth);
     expect(main).toBeLessThanOrEqual(0);
     const scroller = page.getByTestId('access-keys-scroll');
-    expect(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await expect(page.getByRole('button', { name: `Delete ci deploy (${KEY_ID})` })).toBeInViewport({ ratio: 1 });
 
     await page.route('**/api/auth/tokens', (route) => {
       if (route.request().method() !== 'POST') return route.fallback();

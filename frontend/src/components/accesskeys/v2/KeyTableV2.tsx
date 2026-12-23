@@ -27,36 +27,36 @@ interface Props {
 export function KeyTableV2({ tokens, projectName, policyName, onRotate, onExpire, onDelete }: Props) {
   return (
     <div className="overflow-x-auto rounded-[10px] border border-border-primary" data-testid="access-keys-scroll">
-      <table className="w-full min-w-[60rem] border-collapse text-[13px]">
-        <thead>
+      <table className="w-full min-w-[60rem] border-collapse text-[13px] max-md:block max-md:min-w-0">
+        <thead className="max-md:hidden">
           <tr className="bg-surface-card text-left font-medium text-text-secondary">
             {['Access key ID', 'Owner', 'Status', 'Created', 'Last used', 'Expires', 'Actions'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="max-md:block">
           {tokens.map((token) => {
             const state = keyStatus(token.expiresAt);
             const status = STATUS[state];
             const isKey = Boolean(token.accessKeyId);
             const id = token.accessKeyId ?? token.tokenPrefix;
             return (
-              <tr key={token.id} data-testid={`access-key-${token.id}`} className="border-t border-border-primary align-top text-text-primary">
-                <td className="px-3 py-2.5">
+              <tr key={token.id} data-testid={`access-key-${token.id}`} className="border-t border-border-primary align-top text-text-primary max-md:flex max-md:flex-col max-md:py-1.5">
+                <td className="px-3 py-2.5 max-md:py-1">
                   {isKey ? <code className="break-all text-xs">{token.accessKeyId}</code> : <span className="text-text-secondary">Legacy token <code className="text-xs">{token.tokenPrefix}…</code></span>}
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="px-3 py-2.5 max-md:py-1">
                   <div>{token.name}</div>
                   <div className="text-xs text-text-secondary">{scopeLabel(token.scopes)} · {token.projectId ? projectName(token.projectId) : 'All your projects'}</div>
                   {token.policyId && (
                     <div className="text-xs text-text-secondary" data-testid="key-policy">Policy: {policyName(token.policyId) ?? <code className="break-all">{token.policyId}</code>}</div>
                   )}
                 </td>
-                <td className={`px-3 py-2.5 ${status.tone}`} data-testid="key-status">{status.label}</td>
-                <td className="px-3 py-2.5 text-text-secondary" data-testid="key-created">{when(token.createdAt, 'Never')}</td>
-                <td className="px-3 py-2.5 text-text-secondary" data-testid="key-last-used">{when(token.lastUsed, 'Never used')}</td>
-                <td className={`px-3 py-2.5 ${state === 'expired' ? 'text-bad-text' : ''}`} data-testid="key-expires">{when(token.expiresAt, 'Never')}{state === 'expired' && ' (expired)'}</td>
-                <td className="whitespace-nowrap px-3 py-2.5">
-                  <div className="flex gap-1.5">
+                <td className={`px-3 py-2.5 max-md:py-1 ${status.tone}`} data-testid="key-status">{status.label}</td>
+                <td className="px-3 py-2.5 text-text-secondary max-md:py-0.5 max-md:before:content-['Created:_']" data-testid="key-created">{when(token.createdAt, 'Never')}</td>
+                <td className="px-3 py-2.5 text-text-secondary max-md:py-0.5 max-md:before:content-['Last_used:_']" data-testid="key-last-used">{when(token.lastUsed, 'Never used')}</td>
+                <td className={`px-3 py-2.5 max-md:py-0.5 max-md:before:content-['Expires:_'] ${state === 'expired' ? 'text-bad-text' : ''}`} data-testid="key-expires">{when(token.expiresAt, 'Never')}{state === 'expired' && ' (expired)'}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 max-md:whitespace-normal">
+                  <div className="flex gap-1.5 max-md:flex-wrap">
                     {state === 'expired' && <span className="self-center px-1 text-xs text-text-secondary">Expired: create a new key</span>}
                     {isKey && state === 'active' && <button type="button" className={SMALL} onClick={() => onRotate(token)} aria-label={`Rotate ${token.name} (${id})`}>Rotate</button>}
                     {isKey && state !== 'expired' && <button type="button" className={SMALL} onClick={() => onExpire(token)} aria-label={`Expire ${token.name} (${id})`}>Expire</button>}

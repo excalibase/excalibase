@@ -175,3 +175,14 @@ describe('backups tab', () => {
     expect(await screen.findByRole('button', { name: 'Back up now' })).toBeEnabled();
   });
 });
+
+describe('backups tab on a phone', () => {
+  test('a backup is a wrapped block, so Restore needs no sideways swipe', async () => {
+    open();
+    const restore = await screen.findByRole('button', { name: 'Restore b-old' });
+    expect(restore.closest('tr')).toHaveClass('max-md:flex', 'max-md:flex-wrap');
+    const table = restore.closest('table')!;
+    expect(table).toHaveClass('max-md:block', 'max-md:min-w-0');
+    expect(table.querySelector('thead')).toHaveClass('max-md:hidden');
+  });
+});

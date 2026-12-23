@@ -281,3 +281,19 @@ describe('rotating a key', () => {
     expect(screen.getByRole('dialog', { name: 'Access key created' })).toBeInTheDocument();
   });
 });
+
+describe('the access keys table on a phone', () => {
+  test('a key is a stacked block with its actions on screen, each date named', async () => {
+    setup();
+    await loaded();
+    const row = screen.getByTestId('access-key-EXCKAAAA1111BBBB');
+    expect(row).toHaveClass('max-md:flex', 'max-md:flex-col');
+    const table = row.closest('table')!;
+    expect(table).toHaveClass('max-md:block', 'max-md:min-w-0');
+    expect(table.querySelector('thead')).toHaveClass('max-md:hidden');
+    expect(within(row).getByRole('button', { name: /Rotate ci deploy/ }).parentElement).toHaveClass('max-md:flex-wrap');
+    expect(within(row).getByTestId('key-created').className).toContain("max-md:before:content-['Created:_']");
+    expect(within(row).getByTestId('key-last-used').className).toContain("max-md:before:content-['Last_used:_']");
+    expect(within(row).getByTestId('key-expires').className).toContain("max-md:before:content-['Expires:_']");
+  });
+});
