@@ -12,10 +12,11 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-// usageLab is a disk lab whose clock follows the real one, because the alert rules stamp alerts with it.
+// usageLab is a disk lab whose alerts are stamped with its own clock. It starts at noon, so that no test
+// crosses midnight by the hour it is run at.
 func newUsageLab(t *testing.T, recipients ...string) *diskLab {
 	lab := newDiskLab(t, recipients...)
-	lab.clock = time.Now()
+	lab.alerts.now = func() time.Time { return lab.clock }
 	return lab
 }
 
