@@ -12,7 +12,7 @@ const awaitingDeletionSQL = `SELECT EXISTS (SELECT 1 FROM account_deletions WHER
 func (s *PostgresStore) AwaitingDeletion(ctx context.Context, userID string) (bool, error) {
 	var waiting bool
 	if err := s.db.QueryRowContext(ctx, awaitingDeletionSQL, userID).Scan(&waiting); err != nil {
-		return false, fmt.Errorf("read pending deletion: %w", err)
+		return false, fmt.Errorf("read whether the account awaits deletion: %w", err)
 	}
 	return waiting, nil
 }

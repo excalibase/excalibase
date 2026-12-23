@@ -57,8 +57,7 @@ type AuthHandler struct {
 	// (EXC-553); nil in self-hosted mode, which keeps its one default org.
 	personalOrgs auth.PersonalOrgStore
 	// studioMFA is the second sign-in step (EXC-14); nil until wired.
-	studioMFA studioSecondStep
-	// deletionQueue words the refusal of an account waiting to be deleted; nil until wired.
+	studioMFA     studioSecondStep
 	deletionQueue DeletionQueue
 	// accountDeleter is the account-deletion service an admin delete goes through (EXC-989).
 	accountDeleter adminAccountDeleter
@@ -566,7 +565,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	user, err := h.findLoginUser(r.Context(), req.Username)
 	if err != nil {
 		log.Printf("ERROR: sign-in lookup: %v", err)
-		httpError(w, "sign-in failed", http.StatusInternalServerError)
+		httpError(w, msgSignInFailed, http.StatusInternalServerError)
 		return
 	}
 	// One budget per account whichever identifier names it; unknown names
@@ -640,7 +639,7 @@ func (h *AuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user
 	token, required, err := h.studioMFA.Challenge(auth.Stamp(r.Context(), user), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: sign-in second step for %s: %v", user.ID, err)
-		httpError(w, "sign-in failed", http.StatusInternalServerError)
+		httpError(w, msgSignInFailed, http.StatusInternalServerError)
 		return true
 	}
 	if required {

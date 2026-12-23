@@ -17,6 +17,8 @@ type DeletionQueue interface {
 // SetDeletionQueue lets a sign-in refusal tell a pending deletion from a suspension.
 func (h *AuthHandler) SetDeletionQueue(queue DeletionQueue) { h.deletionQueue = queue }
 
+const msgSignInFailed = "sign-in failed"
+
 type inactiveAccount struct {
 	message string // the password form's sentence
 	oauth   signInRefusal
@@ -47,7 +49,7 @@ func (h *AuthHandler) refuseInactive(w http.ResponseWriter, r *http.Request, use
 	reason, err := h.inactiveReason(r.Context(), user)
 	if err != nil {
 		log.Printf("ERROR: sign-in of switched-off account %s: %v", user.ID, err)
-		httpError(w, "sign-in failed", http.StatusInternalServerError)
+		httpError(w, msgSignInFailed, http.StatusInternalServerError)
 		return
 	}
 	httpError(w, reason.message, http.StatusForbidden)
