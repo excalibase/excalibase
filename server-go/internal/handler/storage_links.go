@@ -27,6 +27,7 @@ import (
 
 const (
 	linkSignRoute     = "/storage/v1/object/sign/{projectId}/{bucket}/*"
+	linkUploadRoute   = "/storage/v1/object/upload/{projectId}/{bucket}/{uploadId}"
 	linkBucketParam   = "bucket"
 	hdrAllowOrigin    = "Access-Control-Allow-Origin"
 	hdrAllowMethods   = "Access-Control-Allow-Methods"
@@ -49,13 +50,46 @@ const (
 var singleRange = regexp.MustCompile(`^bytes=\d*-\d*$`)
 
 // LinkRoutes mounts the token routes. Mount with the public routes: they sit
-// outside the project-access gate and carry their own credential.
-func (h *StorageHandler) LinkRoutes(r chi.Router) {
+// outside the project-access gate and carry their own credential. servable is
+// the check that the project may be served, answering with RefuseLink.
+//
+// Whatever is wrong with the request's own shape is said first, and a preflight
+// looks nothing up, so neither tells whether the project exists (EXC-1209).
+func (h *StorageHandler) LinkRoutes(r chi.Router, servable ...func(http.Handler) http.Handler) {
 	r.Options(linkSignRoute, h.linkPreflight)
-	r.Get(linkSignRoute, h.SignedGetObject)
-	r.Head(linkSignRoute, h.SignedGetObject)
-	r.Options("/storage/v1/object/upload/{projectId}/{bucket}/{uploadId}", h.linkPreflight)
-	r.Put("/storage/v1/object/upload/{projectId}/{bucket}/{uploadId}", h.ReceiveUpload)
+	read := r.With(servable...)
+	read.Get(linkSignRoute, h.SignedGetObject)
+	read.Head(linkSignRoute, h.SignedGetObject)
+	r.Options(linkUploadRoute, h.linkPreflight)
+	r.With(append([]func(http.Handler) http.Handler{checkUploadShape}, servable...)...).Put(linkUploadRoute, h.ReceiveUpload)
+}
+
+// RefuseLink is the one answer of a link that gives nothing: no project, bucket
+// or file, a private bucket, a bad or expired signature.
+func RefuseLink(w http.ResponseWriter, _ *http.Request) {
+	linkCORS(w)
+	httpError(w, errLinkNotFound, http.StatusNotFound)
+}
+
+// checkUploadShape refuses an upload whose request does not match what its link
+// names, before anything about the project is read.
+func checkUploadShape(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		size, err := strconv.ParseInt(q.Get("size"), 10, 64)
+		switch {
+		case err != nil || size <= 0:
+			RefuseLink(w, r)
+		case !strings.EqualFold(strings.TrimSpace(r.Header.Get(hdrContentType)), q.Get("type")):
+			linkCORS(w)
+			httpError(w, "Content-Type must be exactly what the upload link was made for", http.StatusBadRequest)
+		case r.ContentLength != size:
+			linkCORS(w)
+			httpError(w, "Content-Length must be exactly what the upload link was made for", http.StatusBadRequest)
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
 }
 
 func linkCORS(w http.ResponseWriter) {
@@ -215,20 +249,13 @@ func writeObject(w http.ResponseWriter, r *http.Request, obj *storagesvc.Streame
 func (h *StorageHandler) ReceiveUpload(w http.ResponseWriter, r *http.Request) {
 	linkCORS(w)
 	q := r.URL.Query()
+	// checkUploadShape has already refused a size that does not parse.
 	size, err := strconv.ParseInt(q.Get("size"), 10, 64)
-	if err != nil || size <= 0 {
-		httpError(w, errLinkNotFound, http.StatusNotFound)
+	if err != nil {
+		RefuseLink(w, r)
 		return
 	}
 	mimeType := q.Get("type")
-	if !strings.EqualFold(strings.TrimSpace(r.Header.Get(hdrContentType)), mimeType) {
-		httpError(w, "Content-Type must be exactly what the upload link was made for", http.StatusBadRequest)
-		return
-	}
-	if r.ContentLength != size {
-		httpError(w, "Content-Length must be exactly what the upload link was made for", http.StatusBadRequest)
-		return
-	}
 	body := &stallReader{r: r.Body, control: http.NewResponseController(w), stall: linkReadStall}
 	err = h.svc.ReceiveUpload(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, linkBucketParam), storagesvc.UploadLinkBody{
 		UploadID: chi.URLParam(r, "uploadId"), MimeType: mimeType, Size: size, Exp: q.Get("exp"), Sig: q.Get("sig"), Body: body,

@@ -3,6 +3,7 @@ package storagesvc
 import (
 	"path"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -34,6 +35,9 @@ func validateObjectKey(key string) error {
 	}
 	if len(key) > maxObjectKeyLen {
 		return invalidf("object key must be at most %d bytes", maxObjectKeyLen)
+	}
+	if !utf8.ValidString(key) {
+		return invalidf("object key must be valid UTF-8")
 	}
 	if strings.ContainsRune(key, '\\') {
 		return invalidf("object key must not contain a backslash")

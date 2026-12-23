@@ -1168,7 +1168,7 @@ func (h *FunctionHandler) enforceJWT(w http.ResponseWriter, r *http.Request, pro
 			httpError(w, coded.Code(), http.StatusUnauthorized)
 			return false
 		}
-		httpError(w, "invalid jwt: "+safeError(err), http.StatusUnauthorized)
+		refuseToken(w, projectID, err)
 		return false
 	}
 	if scope != "" {
