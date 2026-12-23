@@ -532,6 +532,11 @@ func (s *Service) ConfirmUpload(ctx context.Context, projectID, bucketName, tier
 		return nil, s.rejectStagedUpload(ctx, projectID, bucket.ID, req.UploadID,
 			invalidf("project storage quota exceeded"))
 	}
+	if req.noteRecorded != nil {
+		if err := req.noteRecorded(ctx); err != nil {
+			return nil, fmt.Errorf("note the upload as recorded: %w", err)
+		}
+	}
 	if err := s.objects.DeleteStagingObject(ctx, projectID, bucket.ID, req.UploadID); err != nil {
 		return nil, fmt.Errorf("clear staged upload: %w", err)
 	}
