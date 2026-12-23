@@ -77,7 +77,7 @@ func (h *ProvisioningHandler) finishGuestCaptcha(w http.ResponseWriter, r *http.
 	h.writeAuthAudit(r, projectID, action, auditResourceAuthSettings, projectID, `{"guestCaptchaSecretSet":`+strconv.FormatBool(set)+`}`)
 	signIn, err := h.storedAuthSignIn(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, h.authSignInResponseFor(r.Context(), signIn))

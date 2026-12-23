@@ -143,7 +143,7 @@ func (h *StorageHandler) serveTusScoped(w http.ResponseWriter, r *http.Request, 
 		release, err := h.svc.TryAcquireUploadSlot()
 		if err != nil {
 			w.Header().Set(headerRetryAfter, "5")
-			httpError(w, err.Error(), http.StatusServiceUnavailable)
+			httpError(w, storagesvc.ErrUploadBusy.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		defer release()

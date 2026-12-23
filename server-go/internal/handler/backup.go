@@ -79,7 +79,7 @@ func (h *BackupHandler) TriggerBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, result)
@@ -89,7 +89,7 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	backups, err := h.svc.ListBackups(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	// Frontend expects { backups: [], backupEnabled, schedule, retentionDays }
@@ -115,7 +115,7 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 	if inst != nil {
 		window, err := h.svc.RestoreWindow(r.Context(), projectID)
 		if err != nil {
-			httpError(w, safeError(err), http.StatusInternalServerError)
+			writePublicError(w, err, http.StatusInternalServerError)
 			return
 		}
 		if window != nil {
@@ -141,7 +141,7 @@ func writeRestoreTargetError(w http.ResponseWriter, err error) {
 		return
 	}
 	log.Printf("restore: check the target: %v", err)
-	httpError(w, safeError(err), http.StatusInternalServerError)
+	writePublicError(w, err, http.StatusInternalServerError)
 }
 
 func (h *BackupHandler) Restore(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +202,7 @@ func (h *BackupHandler) pinLatest(w http.ResponseWriter, r *http.Request, inst *
 		httpError(w, err.Error(), http.StatusConflict)
 	default:
 		log.Printf("restore: find the latest backup: %v", err)
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 	return req, false
 }
@@ -240,7 +240,7 @@ func (h *BackupHandler) restoreIntoNewProject(w http.ResponseWriter, r *http.Req
 	resp, err := h.svc.RestoreFromBackup(r.Context(), projectID, req)
 	if err != nil {
 		if !writeProjectCreationError(w, err) {
-			httpError(w, safeError(err), http.StatusInternalServerError)
+			writePublicError(w, err, http.StatusInternalServerError)
 		}
 		return
 	}
@@ -264,7 +264,7 @@ func (h *BackupHandler) writeRestoreCapacityError(w http.ResponseWriter, inst *d
 	case errors.Is(err, service.ErrRestoreDiskAbovePlan), errors.Is(err, storagebudget.ErrExceeded):
 		httpError(w, safeError(err), http.StatusConflict)
 	case !writeProjectCreationError(w, err):
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }
 
@@ -283,7 +283,7 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 	if inst.Status == string(domain.StatusActive) {
 		if err := h.svc.RequireRestoreBackupRoom(r.Context(), inst); err != nil {
 			if !writeIfNoBackupRoom(w, err) {
-				httpError(w, safeError(err), http.StatusInternalServerError)
+				writePublicError(w, err, http.StatusInternalServerError)
 			}
 			return
 		}
@@ -384,7 +384,7 @@ func (h *BackupHandler) GetRestoreJob(w http.ResponseWriter, r *http.Request) {
 	jobID := chi.URLParam(r, "jobId")
 	job, err := h.orchestrator.Get(r.Context(), projectID, jobID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if job == nil {
@@ -418,7 +418,7 @@ func (h *BackupHandler) GetWalLag(w http.ResponseWriter, r *http.Request) {
 			httpError(w, "wal-lag not implemented for this deployment mode", http.StatusNotImplemented)
 			return
 		}
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, info)
@@ -485,7 +485,7 @@ func (h *BackupHandler) DeleteSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.scheduler.Unregister(r.Context(), projectID); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

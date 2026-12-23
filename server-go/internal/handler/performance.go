@@ -70,7 +70,7 @@ func performanceError(w http.ResponseWriter, err error) {
 		httpError(w, safeError(err), http.StatusNotImplemented)
 		return
 	}
-	httpError(w, safeError(err), http.StatusInternalServerError)
+	writePublicError(w, err, http.StatusInternalServerError)
 }
 
 // errProjectNotRunning is what a database route answers while the project's database is not running.

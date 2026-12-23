@@ -621,7 +621,7 @@ func (h *FunctionHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.store.List(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, list)
@@ -689,7 +689,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// Bundle + deploy to runtime with merged secrets.
 	code, err := fn.BundleWith(h.sharedFilesFor(fn.ProjectID))
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if unreachable := h.unreachableImports(projectID, code); len(unreachable) > 0 {
@@ -778,11 +778,11 @@ func (h *FunctionHandler) applyExtractedSchema(w http.ResponseWriter, r *http.Re
 			httpError(w, "declared schemas are not available for MySQL projects yet", http.StatusConflict)
 			return false
 		}
-		httpError(w, "failed to open project db for migration: "+safeError(dbErr), http.StatusBadGateway)
+		writePublicError(w, dbErr, http.StatusBadGateway)
 		return false
 	}
 	if err := edgefn.ApplySchema(r.Context(), db, projectID, schema); err != nil {
-		httpError(w, "schema migration failed: "+safeError(err), http.StatusBadGateway)
+		httpSQLFailure(w, "schema migration failed", err, http.StatusBadGateway)
 		return false
 	}
 	return true
@@ -804,12 +804,12 @@ func (h *FunctionHandler) ApplySchemaFromStore(w http.ResponseWriter, r *http.Re
 	}
 	fns, err := h.store.List(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	db, err := h.projectDBFn(r.Context(), projectID)
 	if err != nil {
-		httpError(w, "open project db: "+safeError(err), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 		return
 	}
 	applied := 0
@@ -823,7 +823,7 @@ func (h *FunctionHandler) ApplySchemaFromStore(w http.ResponseWriter, r *http.Re
 			continue
 		}
 		if err := edgefn.ApplySchema(r.Context(), db, projectID, schema); err != nil {
-			httpError(w, "apply schema for "+fn.ID+": "+safeError(err), http.StatusBadGateway)
+			httpSQLFailure(w, "apply schema for "+fn.ID, err, http.StatusBadGateway)
 			return
 		}
 		applied++
@@ -874,7 +874,7 @@ func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := h.store.Delete(projectID, fnID); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	h.loads.forget(projectID + "/" + fnID)
@@ -1438,7 +1438,7 @@ func (h *FunctionHandler) ListExportMetadata(w http.ResponseWriter, r *http.Requ
 	}
 	list, err := h.store.List(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	out := make([]exportMetadataEntry, 0, len(list))
@@ -1534,7 +1534,7 @@ func (h *FunctionHandler) ReceiveExportMetadata(w http.ResponseWriter, r *http.R
 		fn.IsInternal = true
 	}
 	if err := h.store.Save(fn); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]string{"status": "updated", "id": fnID})
@@ -1632,7 +1632,7 @@ func (h *FunctionHandler) PublicHttpInvoke(w http.ResponseWriter, r *http.Reques
 
 	fns, err := h.store.List(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 

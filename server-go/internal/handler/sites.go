@@ -265,8 +265,8 @@ func writeSiteError(w http.ResponseWriter, err error) {
 	case errors.As(err, &archiveErr), errors.As(err, &inputErr):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.As(err, &publishErr):
-		// The service logged the cause; the caller gets the fixed message for the step.
-		httpError(w, publishErr.Error(), http.StatusBadGateway)
+		// The service logged the cause; the caller is told which step, never the CDN's answer or its code.
+		httpError(w, "could not "+publishErr.Step+" right now; try again in a few minutes", http.StatusBadGateway)
 	default:
 		log.Printf("sites: %v", err)
 		httpError(w, "internal error", http.StatusInternalServerError)

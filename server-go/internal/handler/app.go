@@ -227,7 +227,7 @@ func (h *AppHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	apps, err := h.store.ListOwn(projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	mayReadValues := callerMayReadAppValues(r)
@@ -245,7 +245,7 @@ func (h *AppHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	app, err := h.store.Get(projectID, appID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if app == nil {
@@ -367,7 +367,7 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	existing, err := h.store.Get(projectID, appID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if existing == nil {
@@ -722,7 +722,7 @@ func (h *AppHandler) writeStoreError(w http.ResponseWriter, err error) {
 		errors.Is(err, apphost.ErrAppBusy), errors.Is(err, apphost.ErrProjectLeaving):
 		httpError(w, err.Error(), http.StatusConflict)
 	default:
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }
 

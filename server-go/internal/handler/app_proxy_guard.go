@@ -32,7 +32,7 @@ func refuseProxy(w http.ResponseWriter, r *http.Request, guard *abuse.AppGuard, 
 		return true
 	}
 	if !errors.Is(err, abuse.ErrProxyApp) && !errors.Is(err, abuse.ErrBlockedRegistry) {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return true
 	}
 	httpError(w, err.Error(), http.StatusForbidden)

@@ -94,7 +94,7 @@ func decodeParameterGroup(w http.ResponseWriter, r *http.Request) (domain.Parame
 func (h *ParameterGroupHandler) List(w http.ResponseWriter, r *http.Request) {
 	all, err := h.store.FindAll()
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, all)
@@ -107,7 +107,7 @@ func (h *ParameterGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	pg, err := h.store.FindByName(name)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if pg == nil {
@@ -127,7 +127,7 @@ func (h *ParameterGroupHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.Save(&pg); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
@@ -145,7 +145,7 @@ func (h *ParameterGroupHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	pg.Name = name
 	if err := h.store.Save(&pg); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, pg)
@@ -157,7 +157,7 @@ func (h *ParameterGroupHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.Delete(name); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]string{"status": "deleted"})

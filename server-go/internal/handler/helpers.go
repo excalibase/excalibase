@@ -284,7 +284,11 @@ func schemaError(w http.ResponseWriter, err error, code int) {
 		if code == http.StatusInternalServerError {
 			code = mysqlRefusalStatus(mysqlErr.Number)
 		}
-		httpError(w, truncate(mysqlErr.Message, 200), code)
+		httpError(w, truncate(schema.ScrubMySQLClientHost(mysqlErr.Number, mysqlErr.Message), 200), code)
+		return
+	}
+	if code >= http.StatusInternalServerError {
+		writePublicError(w, err, code)
 		return
 	}
 	httpError(w, safeError(err), code)

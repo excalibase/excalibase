@@ -47,7 +47,7 @@ func (h *SnapshotHandler) Export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	out := &downloadWriter{w: w, filename: export.Filename}

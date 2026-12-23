@@ -12,6 +12,7 @@ func writeReservedEnvRefusal(w http.ResponseWriter, err error) bool {
 	if !errors.Is(err, apphost.ErrReservedEnvName) {
 		return false
 	}
-	httpError(w, err.Error(), http.StatusBadRequest)
+	// Built from the name the caller sent: they need it to know which variable to rename.
+	writeCustomerWords(w, err, http.StatusBadRequest)
 	return true
 }

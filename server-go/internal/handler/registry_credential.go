@@ -122,5 +122,5 @@ func (h *RegistryCredentialHandler) writeError(w http.ResponseWriter, err error)
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	httpError(w, safeError(err), http.StatusInternalServerError)
+	writePublicError(w, err, http.StatusInternalServerError)
 }

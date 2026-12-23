@@ -59,7 +59,7 @@ func (h *ProvisioningHandler) GetAuthSettings(w http.ResponseWriter, r *http.Req
 	}
 	response, err := h.authSettingsView(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, response)
@@ -122,18 +122,18 @@ func (h *ProvisioningHandler) PutAuthSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := h.authSettingsStore.SetAuthSettings(r.Context(), projectID, settings); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	response := authSettingsResponseFor(settings)
 	signIn, err := h.signInForInfo(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	response.AllowNewUsers = signIn.AllowNewUsers
 	if response.MFAEnabled, err = h.mfaView(r.Context(), projectID); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, response)
@@ -153,7 +153,7 @@ func (h *ProvisioningHandler) mayWriteAllowNewUsers(w http.ResponseWriter, r *ht
 	}
 	stored, err := h.signInForInfo(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return false
 	}
 	if stored.AllowNewUsers == *requested {
@@ -205,7 +205,7 @@ func (h *ProvisioningHandler) putAuthSettingsWithSignIn(w http.ResponseWriter, r
 	}
 	signIn, err := h.storedAuthSignIn(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if body.RedirectURLs != nil && policyOn {
@@ -221,7 +221,7 @@ func (h *ProvisioningHandler) putAuthSettingsWithSignIn(w http.ResponseWriter, r
 		signIn.GuestSignInEnabled = *body.GuestSignInEnabled
 	}
 	if err := h.authOAuth.SignIn.SetAuthSettingsWithSignIn(r.Context(), projectID, settings, signIn); err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	h.svc.AnnounceAuthInfoChanged(r.Context(), projectID)

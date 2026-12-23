@@ -148,7 +148,7 @@ func writeCanaryError(w http.ResponseWriter, action string, err error) {
 	case errors.Is(err, service.ErrAppCapacity):
 		httpError(w, service.ErrAppCapacity.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, k8s.ErrAppRollout):
-		httpError(w, err.Error(), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 	case isStartRefusal(err):
 		writeStartRefusal(w, err)
 	default:

@@ -536,7 +536,7 @@ func (h *VaultHandler) GetPublicKey(w http.ResponseWriter, r *http.Request) {
 			httpError(w, "PKI not initialized", http.StatusNotFound)
 			return
 		}
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]string{"key": pem, "algorithm": "EC-P256"})
@@ -553,7 +553,7 @@ func (h *VaultHandler) ListSecrets(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errVaultSealed, http.StatusServiceUnavailable)
 			return
 		}
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if paths == nil {
@@ -580,7 +580,7 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errSecretNotFound, http.StatusNotFound)
 			return
 		}
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	document, substituted, err := h.documentRecordInstead(r.Context(), path)
@@ -657,7 +657,7 @@ func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errVaultSealed, http.StatusServiceUnavailable)
 			return
 		}
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	if !written {
@@ -686,7 +686,7 @@ func (h *VaultHandler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errVaultSealed, http.StatusServiceUnavailable)
 			return
 		}
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]string{"status": "ok"})
@@ -712,7 +712,7 @@ func (h *VaultHandler) DeletePrefix(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errVaultSealed, http.StatusServiceUnavailable)
 			return
 		}
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]any{"deleted": deleted})

@@ -147,8 +147,11 @@ func migrationFailure(w http.ResponseWriter, err error) {
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrMigrationTooManyRuns):
 		w.Header().Set(headerRetryAfter, retryAfterSeconds)
-		httpError(w, err.Error(), http.StatusServiceUnavailable)
+		httpError(w, service.ErrMigrationTooManyRuns.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, service.ErrMigrationNotRecorded):
+		// Built by the service from the caller's own version and checksum: they need both to repair the history.
+		writeCustomerWords(w, err, http.StatusInternalServerError)
 	default:
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }

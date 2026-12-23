@@ -177,7 +177,7 @@ func writeDBReadAddressError(w http.ResponseWriter, projectID string, err error)
 		log.Printf("WARN: database read address of %s: %v", safeLog(projectID), err)
 		httpError(w, refusalHead(err), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDBEndpointNotObserved):
-		httpError(w, safeError(err), http.StatusBadGateway)
+		writePublicError(w, err, http.StatusBadGateway)
 	default:
 		log.Printf("ERROR: database read address of %s: %v", safeLog(projectID), err)
 		httpError(w, "the read address could not be read or changed", http.StatusInternalServerError)

@@ -238,7 +238,7 @@ func (h *StorageHandler) ReceiveUpload(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	case errors.Is(err, storagesvc.ErrUploadBusy):
 		w.Header().Set(headerRetryAfter, "5")
-		httpError(w, err.Error(), http.StatusServiceUnavailable)
+		httpError(w, storagesvc.ErrUploadBusy.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, storagesvc.ErrObjectNotFound):
 		httpError(w, errLinkNotFound, http.StatusNotFound)
 	default:
