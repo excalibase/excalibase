@@ -397,6 +397,10 @@ for name, (prefix, alias, port) in counters.items():
 if penv.get("REQUEST_METRICS_TARGETS", "").split(",") != targets:
     failures.append(f"REQUEST_METRICS_TARGETS={penv.get('REQUEST_METRICS_TARGETS')!r}, want {','.join(targets)}")
 
+# EXC-1197: a stopping engine closes its live sockets over a few seconds; Docker's default of 10 s cuts them.
+if services["graphql"].get("stop_grace_period") != "45s":
+    failures.append(f"graphql stop_grace_period {services['graphql'].get('stop_grace_period')!r}, want '45s'")
+
 if failures:
     sys.exit("\n".join(failures))
 print("single-host hardening ok")

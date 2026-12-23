@@ -873,6 +873,7 @@ services:
   graphql:
     image: docker.io/excalibase/excalibase-graphql:${TAG:-1.10.0}
     container_name: excalibase-graphql
+    stop_grace_period: 45s
     environment:
       SERVER_PORT: "10000"
       APP_DATABASE_TYPE: postgres
