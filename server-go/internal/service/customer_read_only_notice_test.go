@@ -9,7 +9,7 @@ import (
 )
 
 func (l *diskLab) readOnly(held, uploads bool) {
-	l.notices.ReadOnly(context.Background(), l.inst, held, uploads)
+	l.notices.ReadOnly(context.Background(), l.inst, held, uploads, l.inst.StorageSize == "6Gi")
 	l.notices.Flush(context.Background())
 }
 
@@ -63,7 +63,7 @@ func TestReadOnlyNotice_ClosesWithTheHold(t *testing.T) {
 
 func TestReadOnlyNotice_SpeaksForTheDiskWarnings(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
-	lab.notices.ReadOnly(context.Background(), lab.inst, true, false)
+	lab.notices.ReadOnly(context.Background(), lab.inst, true, false, false)
 	lab.pass(92)
 	if subjects := lab.subjects(); len(subjects) != 1 || !strings.Contains(subjects[0], "read-only") {
 		t.Fatalf("subjects %q", subjects)
@@ -72,7 +72,7 @@ func TestReadOnlyNotice_SpeaksForTheDiskWarnings(t *testing.T) {
 
 func TestReadOnlyNotice_OutlivesAPauseAndClosesWithTheProject(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
-	lab.notices.ReadOnly(context.Background(), lab.inst, true, false)
+	lab.notices.ReadOnly(context.Background(), lab.inst, true, false, false)
 	lab.inst.Status = string(domain.StatusPaused)
 	if err := lab.instances.Update(lab.inst); err != nil {
 		t.Fatal(err)
@@ -104,5 +104,19 @@ func TestReadOnlyNotice_SaysTheExtraGigabyteDoesNotMakeThePlanBigger(t *testing.
 		if !strings.Contains(body, want) {
 			t.Errorf("the mail does not say %q:\n%s", want, body)
 		}
+	}
+}
+
+// A database that goes read-only, takes writes and goes read-only again is one piece of news that day.
+func TestReadOnlyNotice_AtMostOneMailADayForEachDatabase(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.Tier = domain.Free
+	lab.readOnly(true, false)
+	lab.readOnly(false, false)
+	lab.readOnly(true, false)
+	lab.readOnly(false, false)
+	lab.readOnly(true, false)
+	if len(lab.sender.sent) != 1 {
+		t.Fatalf("sent %d", len(lab.sender.sent))
 	}
 }

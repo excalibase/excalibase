@@ -14,7 +14,7 @@ func (c *Client) ClaimNodes(ctx context.Context, namespace, clusterName string) 
 	claims, err := c.clientset.CoreV1().PersistentVolumeClaims(namespace).List(ctx,
 		metav1.ListOptions{LabelSelector: clusterVolumeSelector(clusterName)})
 	if err != nil {
-		return nil, fmt.Errorf("list the database's volumes: %w", err)
+		return nil, fmt.Errorf(listVolumesFormat, err)
 	}
 	nodes := map[string]bool{}
 	for i := range claims.Items {

@@ -54,19 +54,28 @@ func diskWithinPlan(disk resource.Quantity, plan config.TierConfig) (bool, error
 	return disk.Cmp(rescued) == 0, nil
 }
 
-// rescueState is where a database stands with its one extra gigabyte. The project's recorded disk is
-// the record of it: it survives a restore, a copy and a plan change, and a disk never shrinks.
-type rescueState struct{ due, given bool }
+// rescueState is where a database stands with its one extra gigabyte. The cluster's note is the record of
+// it. target is the disk asked for, and grown says the volume itself reads as that large: a disk that was
+// only recorded, or asked for and refused by the storage, has not grown.
+type rescueState struct {
+	due, given, grown bool
+	target            resource.Quantity
+}
 
-func (g *DiskGuard) rescueOf(ctx context.Context, inst *domain.DatabaseInstance) (rescueState, error) {
+// rescueOf reads it. size is what df reads of the volume, zero when it was not read.
+func (g *DiskGuard) rescueOf(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured, size int64) (rescueState, error) {
 	if inst.Tier != domain.Free {
 		return rescueState{}, nil
 	}
-	plan, err := g.projects.tierConfig(ctx, inst.Tier)
-	if err != nil {
-		return rescueState{}, err
+	if asked, given := k8s.DiskRescue(cluster); given {
+		target, err := resource.ParseQuantity(asked)
+		if err != nil {
+			return rescueState{}, fmt.Errorf("rescued disk %q of %s: %w", asked, inst.ProjectID, err)
+		}
+		// A volume never reads as larger than asked for, so one that reads larger than the old size grew.
+		return rescueState{given: true, grown: size > target.Value()-rescueBytes, target: target}, nil
 	}
-	rescued, err := rescueDisk(plan)
+	plan, err := g.projects.tierConfig(ctx, inst.Tier)
 	if err != nil {
 		return rescueState{}, err
 	}
@@ -74,14 +83,12 @@ func (g *DiskGuard) rescueOf(ctx context.Context, inst *domain.DatabaseInstance)
 	if err != nil {
 		return rescueState{}, fmt.Errorf(planDiskFormat, plan.StorageSize, err)
 	}
-	// A Free disk never grew, so a project from before the disk was recorded has the plan's.
-	recorded := start
-	if inst.StorageSize != "" {
-		if recorded, err = resource.ParseQuantity(inst.StorageSize); err != nil {
-			return rescueState{}, fmt.Errorf("recorded disk %q of %s: %w", inst.StorageSize, inst.ProjectID, err)
-		}
+	have, err := k8s.ClusterStorageSize(cluster)
+	if err != nil {
+		return rescueState{}, err
 	}
-	return rescueState{due: recorded.Cmp(start) <= 0, given: recorded.Cmp(rescued) == 0}, nil
+	// A disk already above the plan's was grown before, by a copy or restore of a rescued one.
+	return rescueState{due: have.Cmp(start) <= 0}, nil
 }
 
 // withoutRescue is the reading as if the extra gigabyte were not there.
@@ -89,6 +96,15 @@ func (space diskSpace) withoutRescue() diskSpace {
 	space.size -= rescueBytes
 	space.available = max(0, space.available-rescueBytes)
 	return space
+}
+
+// regrow asks again for a volume that was noted as grown and does not read so: a claim that already asks
+// for the size is left alone.
+func (g *DiskGuard) regrow(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured, state rescueState) error {
+	if !state.given || state.grown {
+		return nil
+	}
+	return g.projects.k8sClient.GrowClusterVolumes(ctx, inst.Namespace, cluster.GetName(), state.target.String())
 }
 
 // grant gives the database its gigabyte: recorded, asked of the cluster and, when the operator has
@@ -103,12 +119,12 @@ func (g *DiskGuard) grant(ctx context.Context, inst *domain.DatabaseInstance) er
 		return err
 	}
 	defer release()
-	state, err := g.rescueOf(ctx, current)
-	if err != nil || !state.due {
-		return err
-	}
 	cluster, err := g.projects.projectCluster(ctx, current)
 	if err != nil {
+		return err
+	}
+	state, err := g.rescueOf(ctx, current, cluster, 0)
+	if err != nil || !state.due {
 		return err
 	}
 	err = g.grow(ctx, current, cluster)
@@ -121,18 +137,12 @@ func (g *DiskGuard) grant(ctx context.Context, inst *domain.DatabaseInstance) er
 }
 
 func (g *DiskGuard) grow(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
-	plan, err := g.projects.tierConfig(ctx, inst.Tier)
-	if err != nil {
-		return err
-	}
-	size, err := rescueDisk(plan)
-	if err != nil {
-		return err
-	}
 	have, err := k8s.ClusterStorageSize(cluster)
 	if err != nil {
 		return err
 	}
+	size := have.DeepCopy()
+	size.Add(*resource.NewQuantity(rescueBytes, resource.BinarySI))
 	name := cluster.GetName()
 	if err := g.projects.k8sClient.ClusterVolumesExpandable(ctx, inst.Namespace, name); err != nil {
 		return err
@@ -140,7 +150,7 @@ func (g *DiskGuard) grow(ctx context.Context, inst *domain.DatabaseInstance, clu
 	if err := g.projects.requireDiskGrowth(ctx, inst.Namespace, name, g.projects.databaseClass(inst, cluster), instancePodSelector(name), have, size); err != nil {
 		return err
 	}
-	grown := k8s.WithStorageSize(cluster, size.String())
+	grown := k8s.WithDiskRescue(cluster, size.String())
 	return g.projects.reserveClusterChange(ctx, cluster, grown, "the rescue gigabyte of a full database", func() error {
 		return g.projects.growDisk(ctx, inst, size.String(), func() error {
 			return g.writeGrown(ctx, inst, grown, size.String(), k8s.ClusterDiskFull(cluster))
@@ -162,7 +172,7 @@ func (g *DiskGuard) writeGrown(ctx context.Context, inst *domain.DatabaseInstanc
 // its gigabyte, if it still has it coming, and its volumes are grown; a person is told either way.
 func (g *DiskGuard) down(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
 	g.staffAlert(ctx, staffDownMetric, inst, true, "Project %s: its database is down on a full disk")
-	state, err := g.rescueOf(ctx, inst)
+	state, err := g.rescueOf(ctx, inst, cluster, 0)
 	if err != nil {
 		return err
 	}
@@ -173,23 +183,5 @@ func (g *DiskGuard) down(ctx context.Context, inst *domain.DatabaseInstance, clu
 		return nil
 	}
 	// Given already: the volumes may not have been asked yet.
-	size, err := k8s.ClusterStorageSize(cluster)
-	if err != nil {
-		return err
-	}
-	return g.projects.k8sClient.GrowClusterVolumes(ctx, inst.Namespace, cluster.GetName(), size.String())
-}
-
-// rescued says the project's recorded disk is the Free disk with the extra gigabyte.
-func rescued(inst *domain.DatabaseInstance) bool {
-	if inst.Tier != domain.Free {
-		return false
-	}
-	plan, err := config.GetTierConfig(inst.Tier)
-	if err != nil {
-		return false
-	}
-	want, wantErr := rescueDisk(plan)
-	recorded, recordedErr := resource.ParseQuantity(inst.StorageSize)
-	return wantErr == nil && recordedErr == nil && recorded.Cmp(want) == 0
+	return g.regrow(ctx, inst, cluster, state)
 }
