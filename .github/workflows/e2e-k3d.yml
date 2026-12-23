@@ -202,6 +202,9 @@ jobs:
       - name: Chart requires the Studio URL
         run: sh charts/provisioning/tests/studio-url.sh
 
+      - name: Chart reads the help assistant's key from an optional Secret
+        run: sh charts/provisioning/tests/help-bot.sh
+
       - name: Chart serves the edge on its own listener
         run: sh charts/provisioning/tests/public-listener.sh
 
