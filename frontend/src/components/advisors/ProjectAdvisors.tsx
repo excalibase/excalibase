@@ -89,7 +89,8 @@ export function ProjectAdvisors({ Header }: { readonly Header?: React.ComponentT
   const { data, isLoading, isFetching, error } = useProjectAdvisors(projectId, true);
   const findings = (data?.findings ?? []).filter((finding) => finding.category === tab);
   const checks = (data?.checks ?? []).filter((check) => check.category === tab);
-  const count = (category: AdvisorCategory) => (data?.findings ?? []).filter((finding) => finding.category === category).length;
+  // Information is listed but does not raise the number: it asks for nothing to be done.
+  const count = (category: AdvisorCategory) => (data?.findings ?? []).filter((finding) => finding.category === category && finding.level !== 'info').length;
 
   const rescan = (
     <button

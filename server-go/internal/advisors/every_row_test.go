@@ -24,6 +24,7 @@ func TestMatchesEveryRow(t *testing.T) {
 		`{"_not":{"a":{"_in":[]}}}`:         true,
 		`{"_not":{"_or":[]}}`:               true,
 		`{"a":{"_like":"%"}}`:               true,
+		`{"_or":[{"a":{"_like":"%"}},{}]}`:  true,
 		`{"_not":{"a":{"_nlike":"%%"}}}`:    true,
 		`{"a":{"_nin":[]},"_and":[]}`:       true,
 
@@ -40,8 +41,8 @@ func TestMatchesEveryRow(t *testing.T) {
 		`{"_exists":{"_table":"public.t","_where":{}}}`: false,
 		`[]`: false,
 	} {
-		if got := matchesEveryRow(raw(body)); got != want {
-			t.Errorf("matchesEveryRow(%s) = %v, want %v", body, got, want)
+		if got := everyRowFor("user", raw(body)) >= reachValued; got != want {
+			t.Errorf("everyRowFor(%s) = %v, want %v", body, got, want)
 		}
 	}
 }
@@ -87,6 +88,63 @@ func TestEveryRowAnonIsReportedOnceByItsOwnCheck(t *testing.T) {
 	}}
 	got := permissionFindings(doc)
 	if len(got) != 1 || got[0].Check != CheckAnonUnfiltered {
+		t.Fatalf("findings = %+v", got)
+	}
+}
+
+// The engine always sets the role and the project id, and the user id of a signed-in caller; anon never has one
+// (Principal.sessionVariables). A session check that is always true for the rule's role matches every row.
+func TestSessionChecksThatAreAlwaysTrueForTheRole(t *testing.T) {
+	cases := []struct {
+		role, body string
+		want       reach
+	}{
+		{"user", `{"X-Excalibase-User-Id":{"_is_null":false}}`, reachAll},
+		{"anon", `{"X-Excalibase-User-Id":{"_is_null":false}}`, reachNone},
+		{"anon", `{"x-excalibase-user-id":{"_is_null":true}}`, reachAll},
+		{"user", `{"X-Excalibase-User-Id":{"_is_null":true}}`, reachNone},
+		{"user", `{"X-Excalibase-Role":{"_eq":"user"}}`, reachAll},
+		{"user", `{"X-Excalibase-Role":{"_in":["editor","user"]}}`, reachAll},
+		{"user", `{"X-Excalibase-Role":{"_neq":"admin"}}`, reachAll},
+		{"user", `{"X-Excalibase-Role":{"_nin":["admin"]}}`, reachAll},
+		{"user", `{"X-Excalibase-Role":{"_is_null":false}}`, reachAll},
+		{"user", `{"X-Excalibase-Role":{"_eq":"editor"}}`, reachNone},
+		{"editor", `{"X-Excalibase-Role":{"_eq":"user"}}`, reachNone},
+		{"anon", `{"X-Excalibase-Project-Id":{"_is_null":false}}`, reachAll},
+		{"user", `{"X-Excalibase-Org":{"_is_null":false}}`, reachSome},
+		{"user", `{"X-Excalibase-User-Id":{"_eq":"u-1"}}`, reachSome},
+		{"user", `{"owner_id":{"_eq":"X-Excalibase-User-Id"}}`, reachSome},
+	}
+	for _, c := range cases {
+		if got := everyRowFor(c.role, raw(c.body)); got != c.want {
+			t.Errorf("%s %s = %v, want %v", c.role, c.body, got, c.want)
+		}
+	}
+}
+
+// A preset from the session ties each new row to its caller, so an empty check is no finding.
+func TestInsertWithASessionPresetIsNotListed(t *testing.T) {
+	for _, role := range []string{"user", "anon"} {
+		doc := &domain.PermissionDocument{Tables: []domain.TablePermissions{
+			{Table: "public.notes", Role: role, Insert: raw(`{"check":{},"columns":"*","set":{"owner_id":"x-excalibase-user-id"}}`)},
+		}}
+		for _, f := range permissionFindings(doc) {
+			if f.Check == CheckEveryRow || f.Check == CheckAnonUnfiltered {
+				t.Fatalf("%s: %+v", role, f)
+			}
+		}
+	}
+	// A fixed value or the role says nothing about whose row it is.
+	got := everyRow(domain.TablePermissions{Table: "public.notes", Role: "user",
+		Insert: raw(`{"check":{},"columns":["title"],"set":{"kind":"note","made_as":"X-Excalibase-Role"}}`)})
+	if len(got) != 1 || !strings.Contains(got[0].Message, "title") || strings.Contains(got[0].FixHint, "filter") || !strings.Contains(got[0].FixHint, "check") {
+		t.Fatalf("findings = %+v", got)
+	}
+}
+
+func TestAPatternOfOnlyPercentSaysItSkipsNull(t *testing.T) {
+	got := everyRow(domain.TablePermissions{Table: "public.notes", Role: "user", Select: raw(`{"filter":{"title":{"_like":"%"}},"columns":"*"}`)})
+	if len(got) != 1 || !strings.Contains(got[0].Message, "NULL") {
 		t.Fatalf("findings = %+v", got)
 	}
 }

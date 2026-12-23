@@ -42,14 +42,15 @@ func permissionFindings(doc *domain.PermissionDocument) []Finding {
 
 func anonFindings(entry domain.TablePermissions) []Finding {
 	var findings []Finding
-	selectOpen := entry.Select != nil && matchesEveryRow(field(entry.Select, filterKey))
+	selected := openRows(anonRole, entry.Select, filterKey)
+	selectOpen := selected >= reachValued
 	if selectOpen {
 		findings = append(findings, anonFinding(entry.Table, domain.PermissionSelect, LevelWarning,
-			"Anyone, without signing in, can read every row of "+entry.Table+": anon's select permission has no row filter.",
+			"Anyone, without signing in, can read "+rowsOf(selected)+" of "+entry.Table+": anon's select permission filters nothing out.",
 			"Expected for public data such as a product catalogue. Otherwise give anon's select permission a filter, "+
 				"or remove it and grant select to the user role with a filter such as "+ownerFilterExample+"."))
 	}
-	if entry.Insert != nil && matchesEveryRow(field(entry.Insert, checkKey)) {
+	if openInsert(anonRole, entry.Insert) >= reachValued {
 		findings = append(findings, anonFinding(entry.Table, domain.PermissionInsert, LevelInfo,
 			"Anyone, without signing in, can add rows to "+entry.Table+": anon's insert permission has no check.",
 			"Expected for a public form. Otherwise add a check that new rows must pass, or a column preset, to anon's insert permission."))
@@ -63,10 +64,11 @@ func anonFindings(entry domain.TablePermissions) []Finding {
 		{domain.PermissionUpdate, entry.Update, "change"},
 		{domain.PermissionDelete, entry.Delete, "delete"},
 	} {
-		if write.definition != nil && selectOpen && matchesEveryRow(field(write.definition, filterKey)) {
+		written := min(selected, openRows(anonRole, write.definition, filterKey))
+		if write.definition != nil && written >= reachValued {
 			findings = append(findings, anonFinding(entry.Table, write.op, LevelError,
-				fmt.Sprintf("Anyone, without signing in, can %s every row of %s: anon's %s and select permissions have no row filter.",
-					write.verb, entry.Table, write.op),
+				fmt.Sprintf("Anyone, without signing in, can %s %s of %s: anon's %s and select permissions filter nothing out.",
+					write.verb, rowsOf(written), entry.Table, write.op),
 				fmt.Sprintf("Remove anon's %s permission, or grant it to the user role with a filter such as %s.", write.op, ownerFilterExample)))
 		}
 	}
@@ -114,31 +116,76 @@ func writeWithoutSelect(entry domain.TablePermissions) (Finding, bool) {
 	return Finding{}, false
 }
 
+// openRows is what a rule's row expression matches; no rule reaches nothing.
+func openRows(role string, definition json.RawMessage, key string) reach {
+	if definition == nil {
+		return reachNone
+	}
+	return everyRowFor(role, field(definition, key))
+}
+
+// openInsert is openRows for an insert's check. A preset from the caller's session ties each new row to the
+// caller, whatever the check says.
+func openInsert(role string, definition json.RawMessage) reach {
+	var presets map[string]any
+	// A definition with no presets, or unreadable ones, ties the row to nobody.
+	_ = json.Unmarshal(field(definition, "set"), &presets)
+	for _, value := range presets {
+		text, _ := value.(string)
+		if name := strings.ToLower(text); strings.HasPrefix(name, sessionPrefix) && name != sessionRole && name != sessionProjectID {
+			return reachSome
+		}
+	}
+	return openRows(role, definition, checkKey)
+}
+
+func rowsOf(matched reach) string {
+	if matched == reachValued {
+		return "every row that has a value in the matched column (a pattern of only % skips NULL)"
+	}
+	return "every row"
+}
+
+// writableColumns names what an insert may set.
+func writableColumns(definition json.RawMessage) string {
+	var columns []string
+	if json.Unmarshal(field(definition, "columns"), &columns) != nil {
+		return "any column"
+	}
+	if len(columns) == 0 {
+		return "no column of its own"
+	}
+	return "the columns " + strings.Join(columns, ", ")
+}
+
 // everyRowFindings lists a signed-in role's rules that match every row. That is often meant, so it is said, not
 // refused. An update or delete reaches only the rows the select filter reaches.
 func everyRowFindings(entry domain.TablePermissions) []Finding {
-	selectOpen := entry.Select != nil && matchesEveryRow(field(entry.Select, filterKey))
+	selected := openRows(entry.Role, entry.Select, filterKey)
+	hint := "Expected for data every " + entry.Role + " may reach. Otherwise limit the rows with a filter such as " + ownerFilterExample + "."
 	var findings []Finding
-	for _, rule := range []struct {
-		op, level, message string
-		open               bool
-	}{
-		{domain.PermissionSelect, LevelInfo, "%s can read every row of %s: the select filter matches every row.", selectOpen},
-		{domain.PermissionInsert, LevelInfo, "%s can add any row to %s: the insert check matches every row.",
-			entry.Insert != nil && matchesEveryRow(field(entry.Insert, checkKey))},
-		{domain.PermissionUpdate, LevelWarning, "%s can change every row of %s: the update and select filters match every row.",
-			selectOpen && entry.Update != nil && matchesEveryRow(field(entry.Update, filterKey))},
-		{domain.PermissionDelete, LevelWarning, "%s can delete every row of %s: the delete and select filters match every row.",
-			selectOpen && entry.Delete != nil && matchesEveryRow(field(entry.Delete, filterKey))},
-	} {
-		if !rule.open {
-			continue
+	add := func(op, level, message, fix string, matched reach) {
+		if matched < reachValued {
+			return
 		}
 		findings = append(findings, Finding{
-			Check: CheckEveryRow, Category: CategorySecurity, Level: rule.level, Object: entry.Table,
-			Role: entry.Role, Operation: rule.op, Message: fmt.Sprintf(rule.message, entry.Role, entry.Table),
-			FixHint: "Expected for data every " + entry.Role + " may reach. Otherwise limit the rows with a filter such as " + ownerFilterExample + ".",
+			Check: CheckEveryRow, Category: CategorySecurity, Level: level, Object: entry.Table,
+			Role: entry.Role, Operation: op, Message: message, FixHint: fix,
 		})
+	}
+	add(domain.PermissionSelect, LevelInfo,
+		fmt.Sprintf("%s can read %s of %s: the select filter filters nothing out.", entry.Role, rowsOf(selected), entry.Table), hint, selected)
+	inserted := openInsert(entry.Role, entry.Insert)
+	add(domain.PermissionInsert, LevelInfo,
+		fmt.Sprintf("%s can add rows to %s with any values in %s: the insert check accepts %s.", entry.Role, entry.Table, writableColumns(entry.Insert), rowsOf(inserted)),
+		`Expected when every `+entry.Role+` may add rows. Otherwise add a check new rows must pass, or preset the owner column from the session, such as "set":{"owner_id":"X-Excalibase-User-Id"}.`, inserted)
+	for _, write := range []struct {
+		op, verb   string
+		definition json.RawMessage
+	}{{domain.PermissionUpdate, "change", entry.Update}, {domain.PermissionDelete, "delete", entry.Delete}} {
+		matched := min(selected, openRows(entry.Role, write.definition, filterKey))
+		add(write.op, LevelWarning,
+			fmt.Sprintf("%s can %s %s of %s: the %s and select filters filter nothing out.", entry.Role, write.verb, rowsOf(matched), entry.Table, write.op), hint, matched)
 	}
 	return findings
 }
