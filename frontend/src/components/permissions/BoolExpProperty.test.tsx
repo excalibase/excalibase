@@ -59,7 +59,7 @@ const BUTTONS = /^(Add condition|Add group|Remove group|Remove condition \d+|Wit
 // What the Visual tab says, read from its controls; null while a field there is not a value yet.
 function onScreen(group: Element): Exp {
   const match = group.querySelector<HTMLSelectElement>(':scope > select[aria-label="Match"]');
-  const items = [...group.querySelectorAll(':scope > [role="group"]')].map((item) => {
+  const items = [...group.querySelectorAll(':scope > fieldset')].map((item) => {
     if (item.getAttribute('aria-label') === 'Group') return onScreen(item.firstElementChild!);
     const field = (label: string) => item.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;
     const op = field('Comparison').value;

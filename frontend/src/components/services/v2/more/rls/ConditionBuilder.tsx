@@ -111,7 +111,7 @@ function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group
           <option value="OR">Any of these (OR)</option>
         </select>
       )}
-      {group.items.map(shown)}
+      {group.items.map((item, position) => shown(item, position))}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={SMALL} onClick={() => add(fresh)}>Add condition</button>
         <button type="button" className={SMALL} onClick={() => add({ ...EMPTY_GROUP, items: [fresh] })}>Add group</button>

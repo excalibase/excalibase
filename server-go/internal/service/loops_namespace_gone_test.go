@@ -32,8 +32,8 @@ func loopCases() map[string]loopCase {
 			arrange: func(m *k8s.MockClient) { m.NamespaceExistsError = context.DeadlineExceeded }},
 		// A build that failed or was interrupted removes what it made, the namespace included, and keeps its row so
 		// the failure can be read: nothing in that namespace will ever answer.
-		"failed build, namespace confirmed gone: left alone, quiet": {status: failed, arrange: func(*k8s.MockClient) {}, wantQuiet: true},
-		"failed build, namespace still there: errors stay":          {status: failed, arrange: present, wantCalled: true},
+		"failed build, namespace confirmed gone: left alone, quiet":       {status: failed, arrange: func(*k8s.MockClient) {}, wantQuiet: true},
+		"failed build, namespace still there: errors stay":                {status: failed, arrange: present, wantCalled: true},
 		"live project that lost its namespace: a real fault, errors stay": {status: active, arrange: func(*k8s.MockClient) {}, wantCalled: true},
 	}
 }
