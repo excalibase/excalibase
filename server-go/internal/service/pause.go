@@ -365,6 +365,9 @@ func (s *PauseService) admitPause(ctx context.Context, projectID, reason string,
 		// the caller is told rather than quietly ignored.
 		return nil, storage.ErrProjectDeleting
 	}
+	if err := deletionUnderWay(inst, reason); err != nil {
+		return nil, err
+	}
 	if !pausable(inst.Status) {
 		// PAUSED is already there; anything else is a state a pause has no
 		// business rewriting. A deletion is recorded on a PAUSED one before its apps stop.

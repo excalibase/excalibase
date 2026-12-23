@@ -40,7 +40,7 @@ func (h *ProvisioningHandler) delete(w http.ResponseWriter, r *http.Request, pro
 	scheduled, err := schedule(r.Context(), projectID, opts)
 	if err != nil {
 		log.Printf("tenant=%s action=deprovision status=failed err=%v", tenant, err)
-		h.writeDeletionFailure(w, projectID, shownID, err)
+		h.writeDeletionFailure(w, projectID, err)
 		return
 	}
 	if scheduled != nil {

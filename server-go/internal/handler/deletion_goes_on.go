@@ -10,14 +10,14 @@ import (
 const deleteBackupsKey = "deleteBackups"
 
 // writeDeletionFailure answers a DELETE that failed.
-func (h *ProvisioningHandler) writeDeletionFailure(w http.ResponseWriter, projectID, shownID string, err error) {
-	if !h.answeredDeletionContinues(w, projectID, shownID, err) {
+func (h *ProvisioningHandler) writeDeletionFailure(w http.ResponseWriter, projectID string, err error) {
+	if !h.answeredDeletionContinues(w, projectID, err) {
 		writeDeprovisionError(w, err)
 	}
 }
 
 // answeredDeletionContinues answers a DELETE that failed part way and that the platform finishes by itself.
-func (h *ProvisioningHandler) answeredDeletionContinues(w http.ResponseWriter, projectID, shownID string, err error) bool {
+func (h *ProvisioningHandler) answeredDeletionContinues(w http.ResponseWriter, projectID string, err error) bool {
 	if !errors.Is(err, service.ErrDeletionContinues) {
 		return false
 	}

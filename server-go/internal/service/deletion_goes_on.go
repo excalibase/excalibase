@@ -106,6 +106,22 @@ func (s *ProvisioningService) scheduleRecordedDeletion(ctx context.Context, proj
 	return err
 }
 
+// ErrDeletionUnderWay refuses a pause while a deletion's own stop is unfinished: it would take its place.
+var ErrDeletionUnderWay = errors.New("the project is being deleted and cannot be paused now; resume it to keep it")
+
+// deletionUnderWay is the refusal of a pause, for any reason but the deletion's, while its stop is unfinished.
+func deletionUnderWay(inst *domain.DatabaseInstance, reason string) error {
+	if reason != PauseReasonDeletion && inst.Status == string(domain.StatusPausing) && deletionRecorded(inst) {
+		return ErrDeletionUnderWay
+	}
+	return nil
+}
+
+// forgetDeletionRequest clears what a refused deletion had recorded.
+func forgetDeletionRequest(inst *domain.DatabaseInstance) {
+	inst.DeletionScheduledAt, inst.DeletionDeleteBackups = nil, false
+}
+
 // deletionDropReporter tells when a deletion it was stopping a project for is given up (PauseService).
 type deletionDropReporter interface {
 	OnDeletionDropped(func(context.Context, string))
