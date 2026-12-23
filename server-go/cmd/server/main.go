@@ -18,7 +18,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/auth"
-	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/credits"
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
@@ -603,6 +602,8 @@ type handlerDeps struct {
 	keyFailureGuard auth.FailureGuard
 	// rlOrgCreate bounds organization creation per user (EXC-553).
 	rlOrgCreate func(http.Handler) http.Handler
+	// createBudget bounds project and database creates per person and per org (EXC-1131).
+	createBudget *handler.CreateBudget
 	// rlMetricsScrape bounds scrapes of a project's metrics endpoint (EXC-657).
 	rlMetricsScrape func(http.Handler) http.Handler
 	// metricsKeysHandler and metricsEndpointHandler serve the Prometheus
@@ -1068,6 +1069,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		keyFailureGuard:        newKeyFailures(cfg, sqlStore, rateCounter),
 		rlTrustVerify:          custommw.RateLimit(custommw.PerUser, trustVerifyBudget, time.Minute),
 		rlOrgCreate:            newOrgCreateLimiter(rateCounter),
+		createBudget:           newCreateBudget(rateCounter),
 		rlMetricsScrape:        newMetricsScrapeLimiter(),
 		metricsKeysHandler:     newMetricsKeysHandler(sqlStore),
 		metricsEndpointHandler: newMetricsEndpointHandler(sqlStore, requestTotals),
@@ -1088,23 +1090,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		// authorization is the capability gate, wired at the mount below.
 		internalEmail: newInternalEmailHandler(emailSender, cfg.Features(), sqlStore),
 	}
-}
-
-// newListeners serves one router twice. The public listener is the edge's:
-// it believes X-Forwarded-For from TrustedProxyCIDRs. The internal one is for
-// in-cluster callers and keys on the TCP peer alone.
-func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *http.Server) {
-	public = &http.Server{
-		Addr:              ":" + cfg.PublicPort,
-		Handler:           clientaddr.Middleware(cfg.TrustedProxyCIDRs)(router),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
-	internal = &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           clientaddr.Middleware(nil)(custommw.MarkInternalListener(router)),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
-	return public, internal
 }
 
 // startServer serves both listeners until SIGTERM or interrupt, then drains:

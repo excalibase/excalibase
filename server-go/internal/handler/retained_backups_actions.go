@@ -49,7 +49,8 @@ func (h *RetainedBackupsHandler) Restore(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	body, ok := readRestoreBody(w, r)
-	if !ok {
+	// A restore makes a database, and one that fails holds no plan slot.
+	if !ok || !h.creates.Allow(w, r, orgID) {
 		return
 	}
 	backupID := chi.URLParam(r, heldBackupIDParam)

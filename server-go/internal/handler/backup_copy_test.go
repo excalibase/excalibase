@@ -28,11 +28,12 @@ func (roomyPlan) RequireRestoreDiskFits(context.Context, *domain.DatabaseInstanc
 }
 
 type copyHarness struct {
-	router *chi.Mux
-	jobs   *fakeRestoreJobStoreForHandler
-	audit  *recordedAudit
-	ran    chan domain.RestoreJob
-	hold   chan struct{}
+	router  *chi.Mux
+	jobs    *fakeRestoreJobStoreForHandler
+	audit   *recordedAudit
+	ran     chan domain.RestoreJob
+	hold    chan struct{}
+	handler *BackupHandler
 }
 
 func newCopyHarness(t *testing.T, project *domain.DatabaseInstance, plan service.OrgProjectCapacity, withOrchestrator bool) *copyHarness {
@@ -47,6 +48,7 @@ func newCopyHarness(t *testing.T, project *domain.DatabaseInstance, plan service
 	h := &copyHarness{jobs: &fakeRestoreJobStoreForHandler{}, audit: &recordedAudit{}, ran: make(chan domain.RestoreJob, 4), hold: make(chan struct{})}
 	t.Cleanup(func() { close(h.hold) })
 	bh := NewBackupHandler(backupSvc)
+	h.handler = bh
 	bh.SetAudit(h.audit)
 	if withOrchestrator {
 		orch := service.NewRestoreOrchestrator(service.RestoreOrchestratorConfig{Jobs: h.jobs, Slots: unmeteredSlots{}})
