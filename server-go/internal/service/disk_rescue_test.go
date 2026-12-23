@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"slices"
 	"strings"
 	"testing"
@@ -294,5 +296,74 @@ func TestStorageThatDoesNotGrowTellsStaffAndPromisesNothing(t *testing.T) {
 	lab.looks(1)
 	if lab.platformAlerts(staffNotGrownMetric) != 0 {
 		t.Fatal("the alert stayed")
+	}
+}
+
+// Two copies, on two servers: the gigabyte is asked for only when both have room for it.
+func twoServerRescueLab(t *testing.T, rooms map[string]int64) *guardLab {
+	t.Helper()
+	lab := newRescueLab(t)
+	withVolumeRoom(lab.svc, lab.mock, rooms)
+	lab.mock.Pods[testOpsDBNS] = append(lab.mock.Pods[testOpsDBNS], corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "ops-db-postgres-2", Labels: map[string]string{"cnpg.io/cluster": testOpsDBPostgres, "cnpg.io/podRole": "instance"}},
+		Spec:       corev1.PodSpec{NodeName: "node-1"},
+	})
+	return lab
+}
+
+func TestTheGigabyteIsGivenWhenEveryServerHasRoom(t *testing.T) {
+	lab := twoServerRescueLab(t, map[string]int64{"node-0": 2 * gibibyte, "node-1": 2 * gibibyte})
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	lab.wantDisks("6Gi")
+}
+
+func TestNoRoomOnOneServerKeepsTheGigabyteForLater(t *testing.T) {
+	lab := twoServerRescueLab(t, map[string]int64{"node-0": 2 * gibibyte, "node-1": gibibyte / 2})
+	lab.disk.availableKiB = kib(0.3)
+	if err := lab.look(); !errors.Is(err, ErrDiskRoomShort) {
+		t.Fatalf("err = %v", err)
+	}
+	lab.wantHeld(true)
+	lab.wantDisks("5Gi")
+	if got := lab.notices.last(); got != (heldNotice{held: true}) {
+		t.Fatalf("told %+v", got)
+	}
+	_ = lab.look()
+	if lab.platformAlerts(staffNoRescueMetric) != 1 {
+		t.Fatal("staff are told once")
+	}
+
+	lab.mock.VolumeRoom["node-1"] = 2 * gibibyte
+	lab.clock = lab.clock.Add(time.Hour)
+	lab.looks(1)
+	lab.wantDisks("6Gi")
+	// The volume has not had time to grow: that is not yet a refusal.
+	lab.looks(1)
+	if lab.platformAlerts(staffNoRescueMetric) != 0 || lab.platformAlerts(staffNotGrownMetric) != 0 {
+		t.Fatalf("alerts left: %v", lab.alerts.GetActiveAlertsForProject(""))
+	}
+}
+
+// A database that is down: no claim is asked for more on a server without room.
+func TestADownDatabaseIsNotGrownWithoutRoom(t *testing.T) {
+	lab := twoServerRescueLab(t, map[string]int64{"node-0": 2 * gibibyte, "node-1": gibibyte / 2})
+	cluster := opsCluster(t, lab.mock)
+	cluster.Object["status"] = map[string]interface{}{"phase": k8s.ClusterNotEnoughDisk}
+	if err := lab.mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, cluster); err != nil {
+		t.Fatal(err)
+	}
+	_ = lab.look()
+	lab.wantDisks("5Gi")
+	// Noted already, the claims not yet asked: still no room, still not asked.
+	noted := k8s.WithDiskRescue(opsCluster(t, lab.mock), "6Gi")
+	if err := lab.mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, noted); err != nil {
+		t.Fatal(err)
+	}
+	_ = lab.look()
+	for _, call := range lab.mock.Calls {
+		if strings.HasPrefix(call, "GrowClusterVolumes:") {
+			t.Fatalf("asked without room: %s", call)
+		}
 	}
 }

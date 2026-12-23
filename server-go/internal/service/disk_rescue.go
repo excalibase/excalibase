@@ -108,6 +108,12 @@ func (g *DiskGuard) regrow(ctx context.Context, inst *domain.DatabaseInstance, c
 	if !state.given || state.grown {
 		return nil
 	}
+	before := state.target.DeepCopy()
+	before.Sub(*resource.NewQuantity(rescueBytes, resource.BinarySI))
+	name := cluster.GetName()
+	if err := g.projects.requireDiskGrowth(ctx, inst.Namespace, name, g.projects.databaseClass(inst, cluster), instancePodSelector(name), before, state.target); err != nil {
+		return err
+	}
 	return g.projects.k8sClient.GrowClusterVolumes(ctx, inst.Namespace, cluster.GetName(), state.target.String())
 }
 

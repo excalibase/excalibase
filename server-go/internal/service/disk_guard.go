@@ -94,8 +94,10 @@ type DiskGuard struct {
 	seen     map[string]*guardSeen
 	// looking names the databases being looked at, slots bounds how many at once.
 	looking map[string]bool
-	slots   chan struct{}
-	passes  sync.WaitGroup
+	// missingSince is when a gigabyte asked for was first seen not to be on the volume.
+	missingSince map[string]time.Time
+	slots        chan struct{}
+	passes       sync.WaitGroup
 }
 
 // guardSeen is what the earlier readings of one database said.
@@ -109,7 +111,7 @@ type guardSeen struct {
 // NewDiskGuard builds the guard. notices, alerts and the notifier may be nil.
 func NewDiskGuard(projects *ProvisioningService, alerts *AlertingService, notices DiskReadOnlyNotices) *DiskGuard {
 	return &DiskGuard{projects: projects, alerts: alerts, notices: notices, now: time.Now, seen: map[string]*guardSeen{},
-		looking: map[string]bool{}, slots: make(chan struct{}, guardParallel)}
+		looking: map[string]bool{}, missingSince: map[string]time.Time{}, slots: make(chan struct{}, guardParallel)}
 }
 
 // SetNotifier mails the platform's admins when a disk filled with backups that could not be uploaded.
@@ -231,6 +233,23 @@ func (g *DiskGuard) lookLater(projectID string) {
 	g.seen[projectID] = &guardSeen{next: g.now().Add(guardIdle)}
 }
 
+// missingFor is how long a gigabyte asked for has been seen not to have arrived. It outlives the
+// readings, which are dropped when they grow old.
+func (g *DiskGuard) missingFor(projectID string, missing bool) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !missing {
+		delete(g.missingSince, projectID)
+		return 0
+	}
+	since, seen := g.missingSince[projectID]
+	if !seen {
+		since = g.now()
+		g.missingSince[projectID] = since
+	}
+	return g.now().Sub(since)
+}
+
 // missed notes a reading that could not be taken.
 func (g *DiskGuard) missed(projectID string) {
 	g.mu.Lock()
@@ -293,25 +312,7 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	default:
 		err = g.capTempFiles(ctx, inst, cluster)
 	}
-	given := rescue.given
-	// A disk our own failed uploads filled does not cost the customer their one gigabyte.
-	if held && rescue.due && !state.Uploads {
-		granted := g.grant(ctx, inst)
-		err, given = errors.Join(err, granted), granted == nil
-	}
-	if held {
-		err = errors.Join(err, g.keepLoginsWritable(ctx, inst, cluster), g.regrow(ctx, inst, cluster, rescue))
-	}
-	// The owners are told of the gigabyte once the volume has it. While it is on its way they hear nothing
-	// yet; a volume that does not grow is the platform's to fix, and the warning then promises nothing.
-	missing := held && given && !rescue.grown
-	if missing && g.now().Sub(state.Since) < guardGrowGrace {
-		return err
-	}
-	g.staffAlert(ctx, staffNotGrownMetric, inst, missing,
-		"Project %s: its database is read-only and the storage has not given it the extra gigabyte it was asked for")
-	g.tell(ctx, inst, held, state.Uploads, held && rescue.grown)
-	return err
+	return errors.Join(err, g.afterLook(ctx, inst, cluster, rescue, state, held))
 }
 
 // observe counts the readings in a row on either side of the marks and sets when to look next.
@@ -383,6 +384,32 @@ func parseDiskSpace(output string) (diskSpace, error) {
 
 // change rewrites the database's cluster under the project's claim, so no other operation or platform
 // replica writes it meanwhile. done is false when another operation holds the project; the next look retries.
+// afterLook does what a hold, or the lack of one, calls for once the disk was read: the extra gigabyte,
+// the platform's logins and the owners' warning.
+func (g *DiskGuard) afterLook(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured,
+	rescue rescueState, state k8s.DiskReadOnly, held bool) error {
+	var err error
+	given := rescue.given
+	// A disk our own failed uploads filled does not cost the customer their one gigabyte.
+	if held && rescue.due && !state.Uploads {
+		granted := g.grant(ctx, inst)
+		err, given = granted, granted == nil
+	}
+	if held {
+		err = errors.Join(err, g.keepLoginsWritable(ctx, inst, cluster), g.regrow(ctx, inst, cluster, rescue))
+	}
+	// The owners are told of the gigabyte once the volume has it. While it is on its way they hear nothing
+	// yet; a volume that does not grow is the platform's to fix, and the warning then promises nothing.
+	missing := held && given && !rescue.grown
+	if g.missingFor(inst.ProjectID, missing) < guardGrowGrace && missing {
+		return err
+	}
+	g.staffAlert(ctx, staffNotGrownMetric, inst, missing,
+		"Project %s: its database is read-only and the storage has not given it the extra gigabyte it was asked for")
+	g.tell(ctx, inst, held, state.Uploads, held && rescue.grown)
+	return err
+}
+
 func (g *DiskGuard) change(ctx context.Context, inst *domain.DatabaseInstance,
 	rewrite func(*domain.DatabaseInstance, *unstructured.Unstructured) (*unstructured.Unstructured, error)) (done bool, err error) {
 	current, release, err := g.projects.holdProject(ctx, inst.ProjectID, OperationDiskGuard, requireActive)
