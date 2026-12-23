@@ -118,3 +118,16 @@ test.describe('Studio on a MySQL project', () => {
     await expect(page.getByTestId('conn-mysql-section')).not.toContainText('svc.cluster.local');
   });
 });
+
+// EXC-1215: end users and API keys of a MySQL project live in its auth database, so its keys are made as usual.
+test('a MySQL project opens API Keys and shows the API card on Connect', async ({ page }) => {
+  await mockMySQLProject(page);
+  await json(page, '**/api/config', { deploymentMode: 'cloud', features: {}, apiUrl: 'https://api.example.test' });
+  await json(page, `**/api/projects/${PROJECT_ID}/sdk-keys/`, { keys: [] });
+  await page.goto(`/project/${PROJECT_ID}/api-keys`);
+  await expect(page.getByTestId('sdk-keys-page')).toBeVisible({ timeout: FIRST_RENDER });
+  await page.goto(`/project/${PROJECT_ID}?service=database&tab=connect`);
+  const card = page.getByRole('region', { name: 'API: GraphQL and REST' });
+  await expect(card.getByRole('link', { name: 'Create a publishable key' })).toBeVisible({ timeout: FIRST_RENDER });
+  await expect(card.getByTestId('graphql-name-hint')).toContainText('shopOrders');
+});

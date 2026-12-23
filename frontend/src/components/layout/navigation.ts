@@ -136,7 +136,7 @@ export const PROJECT_NAV: NavSection[] = [
   // { key: 'api', label: 'API', icon: Globe, to: 'api' },
   // { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime' },
   { key: 'storage', label: 'Storage', icon: FolderOpen, to: 'storage', unlessOff: 'storage' },
-  { key: 'api-keys', label: 'API Keys', icon: KeyRound, to: 'api-keys', postgresOnly: true },
+  { key: 'api-keys', label: 'API Keys', icon: KeyRound, to: 'api-keys' },
   { key: 'ai-tools', label: 'AI Tools', icon: Bot, to: 'ai-tools' },
   {
     key: 'monitoring',

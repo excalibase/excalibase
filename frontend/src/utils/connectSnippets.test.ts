@@ -99,3 +99,19 @@ describe('the GraphQL example uses the table the person made (EXC-1035 U11)', ()
     expect(curlSnippet(api, 'p1', 'notes', 'k', ['it\'s', 'id'])).toContain('{ publicNotes { id } }');
   });
 });
+
+// EXC-1215: a MySQL project's tables live in a database that is not called public.
+describe('the GraphQL name carries the schema the table is in', () => {
+  test('a table of database app', () => {
+    expect(graphqlName('order_items', 'app')).toBe('appOrderItems');
+    expect(graphqlName('notes', 'shop_data')).toBe('shopDataNotes');
+    expect(graphqlName('order_items')).toBe('publicOrderItems');
+  });
+
+  test('every snippet queries that name', () => {
+    const args = ['https://api.example.test', 'p1'] as const;
+    expect(sdkSnippet(...args, 'notes', undefined, ['id'], 'app')).toContain('{ appNotes { id } }');
+    expect(curlSnippet(...args, 'notes', undefined, ['id'], 'app')).toContain('{ appNotes { id } }');
+    expect(graphqlSnippet(...args, undefined, 'notes', ['id'], 'app')).toContain('{ appNotes { id } }');
+  });
+});

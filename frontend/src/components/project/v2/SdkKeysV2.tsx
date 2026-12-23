@@ -85,10 +85,17 @@ export function SdkKeysV2() {
         <div data-testid="sdk-keys-usage"><ConnectSnippets projectId={projectId} /></div>
       </PageSection>
       <ConfirmModal open={revoking !== null} onClose={() => setRevoking(null)} onConfirm={confirmRevoke} destructive
-        title="Revoke key" message={`Revoke "${revoking?.name || (revoking ? displayPrefix(revoking) : '')}"? Apps using it stop working immediately.`}
+        title="Revoke key" message={revoking ? revokeMessage(revoking) : ''}
         confirmLabel="Revoke key" loading={revokeKey.isPending} />
     </ProjectPage>
   );
+}
+
+// A secret key may itself create keys (the SDK offers it), so revoking a leaked one can leave others behind.
+function revokeMessage(key: SdkKey): string {
+  const message = `Revoke "${key.name || displayPrefix(key)}"? No new sign-ins with this key from now on. Apps that already hold a token keep working until it expires, up to an hour.`;
+  if (key.keyType !== 'secret') return message;
+  return `${message} If this key leaked, also check the list for keys you do not know: a secret key can create other keys.`;
 }
 
 function KeyList({ keys, onRevoke }: { readonly keys: ReturnType<typeof useSdkKeys>; readonly onRevoke: (key: SdkKey) => void }) {

@@ -71,10 +71,9 @@ describe('MySQL projects in Studio', () => {
   test('the navigation lists only what works on MySQL', () => {
     const sections = visibleProjectNav({ appHosting: true, postgres: false, platformStaff: true });
     const keys = sections.map((section) => section.key);
-    for (const hidden of ['auth', 'api-keys']) {
-      expect(keys).not.toContain(hidden);
-    }
-    for (const shown of ['home', 'sql', 'schema', 'database', 'containers', 'storage', 'vault', 'settings', 'monitoring', 'operations']) {
+    expect(keys).not.toContain('auth');
+    // EXC-1215: a MySQL project's API keys are made as a Postgres project's are.
+    for (const shown of ['api-keys', 'home', 'sql', 'schema', 'database', 'containers', 'storage', 'vault', 'settings', 'monitoring', 'operations']) {
       expect(keys).toContain(shown);
     }
     const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');
