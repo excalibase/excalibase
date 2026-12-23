@@ -114,7 +114,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-      start_period: 10s
+      # The first start creates the cluster, minutes on a slow disk; a failed check does not count until then.
+      start_period: 5m
     depends_on:
       preflight:
         condition: service_completed_successfully

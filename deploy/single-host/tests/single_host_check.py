@@ -39,6 +39,11 @@ if nets("engine-proxy") != {"engine"}:
 if {n for n, s in services.items() if "engine" in (s.get("networks") or {})} != {"engine-proxy", "provisioning"}:
     failures.append("only provisioning may share the engine network with the proxy")
 
+# The first start creates the database cluster: minutes on a slow disk, during which a failed check must not
+# count, or compose gives up on the whole install.
+if services["postgres"]["healthcheck"].get("start_period") != "5m0s":
+    failures.append(f"postgres start_period={services['postgres']['healthcheck'].get('start_period')!r}, want 5m")
+
 prov = services["provisioning"]["environment"]
 if prov.get("DOCKER_HOST") != "tcp://engine-proxy:2375":
     failures.append(f"provisioning DOCKER_HOST={prov.get('DOCKER_HOST')!r}, want the proxy")

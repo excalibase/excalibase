@@ -11,7 +11,9 @@ STUB=/stub
 mkdir -p "$STUB"
 cp /suite/curl "$STUB/curl"
 printf '#!/bin/sh\nexit 0\n' > "$STUB/apk"
-chmod +x "$STUB/curl" "$STUB/apk"
+# Waits are not slept through: the cases below count the health checks instead.
+printf '#!/bin/sh\nexit 0\n' > "$STUB/sleep"
+chmod +x "$STUB/curl" "$STUB/apk" "$STUB/sleep"
 PATH="$STUB:$PATH"
 export PATH
 
@@ -47,7 +49,8 @@ CASE=
 start() {
   CASE=$1
   unset S3_PUBLIC_URL ME_FAIL VAULT_STATUS REGISTERED LOGIN_FAIL PRINCIPALS_EXIST STORED_AUTH_PERMISSIONS \
-    STORED_GRAPHQL_PERMISSIONS LISTING_CODE REVOKE_FAIL ADMIN_PASSWORD
+    STORED_GRAPHQL_PERMISSIONS LISTING_CODE REVOKE_FAIL ADMIN_PASSWORD DOWN_FOR
+  rm -f /tmp/stub-health
   SIGNING_PRIVATE='{"key":"stored-private-key"}'
   export SIGNING_PRIVATE
   rm -rf "$SECRETS_DIR" /tmp/stub-principal-*
@@ -118,6 +121,25 @@ expect_not_called "DELETE"
 if grep -F '/api/auth/tokens {"name":"svc-auth"' "$CALL_LOG" | grep -qF "$PROVIDERS_GRANT"; then
   ok "svc-auth minted with the provider grant"
 else bad "svc-auth minted without $PROVIDERS_GRANT"; fi
+
+# A slow machine: provisioning listens only after five minutes (150 checks, 2s apart).
+start "provisioning slow to start"
+PRINCIPALS_EXIST= REGISTERED=1 DOWN_FOR=150
+export PRINCIPALS_EXIST REGISTERED DOWN_FOR
+run
+expect_rc 0
+expect_file "$SECRETS_DIR/auth-token" excb_svc-auth-new
+if grep -q "still waiting for provisioning" "$OUTPUT"; then ok "says it is still waiting"; else bad "silent while waiting"; fi
+
+start "provisioning never starts"
+DOWN_FOR=100000
+export DOWN_FOR
+run
+expect_rc 1
+expect_not_called "/api/auth/register"
+if grep -q "did not answer .* after 15 minutes" "$OUTPUT" && grep -q "logs provisioning" "$OUTPUT"; then
+  ok "says what to look at"
+else bad "no clear message"; fi
 
 start "restart with current tokens"
 installed recorded

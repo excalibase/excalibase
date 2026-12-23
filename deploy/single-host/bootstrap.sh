@@ -55,13 +55,22 @@ S3GATEWAY_TOKEN_UID="${S3GATEWAY_TOKEN_UID:-65531}"
 mkdir -p "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
 chmod 0755 "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
 
+# A first start on a slow machine takes minutes: provisioning creates its
+# database schema before it listens. Waited for 15 minutes, checked every 2s.
 echo "[1/5] waiting for provisioning at $PROV_URL ..."
-for _ in $(seq 1 60); do
-  if curl -sf "$PROV_URL/healthz" >/dev/null 2>&1; then
-    echo "  provisioning up"; break
+checks=0
+until curl -sf "$PROV_URL/healthz" >/dev/null 2>&1; do
+  checks=$((checks + 1))
+  if [ "$checks" -ge 450 ]; then
+    echo "ERROR: provisioning did not answer at $PROV_URL/healthz after 15 minutes." >&2
+    echo "       See why with 'docker compose logs provisioning' (or 'podman compose ...')," >&2
+    echo "       then run 'docker compose up -d' again." >&2
+    exit 1
   fi
+  [ $((checks % 15)) -ne 0 ] || echo "  still waiting for provisioning, $((checks * 2))s so far; a first start can take several minutes"
   sleep 2
 done
+echo "  provisioning up"
 
 # token_valid <file> — a capability token may always call /api/auth/me, so this
 # check works for every token shape without widening any permission list.
