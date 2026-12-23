@@ -142,6 +142,9 @@ if (prov.get("depends_on") or {}).get("app-registry-key", {}).get("condition") !
 for needed in one_shots:
     if (zot.get("depends_on") or {}).get(needed, {}).get("condition") != "service_completed_successfully":
         failures.append(f"zot starts before {needed} has finished")
+# A failed disk check must not fail `compose up`: a required dependency would stop every service still waiting to start.
+if (zot.get("depends_on") or {}).get("app-registry-disk", {}).get("required") is not False:
+    failures.append("a missing registry disk stops the whole stack: app-registry-disk must be an optional dependency")
 
 # A publish takes a built image in on a volume of its own, which no other service mounts.
 spool = prov["environment"].get("APP_BUILD_SPOOL_PATH", "")
