@@ -24,6 +24,9 @@ func wireCreateBudget(d *handlerDeps) {
 	if d.backupHandler != nil {
 		d.backupHandler.SetCreateBudget(d.createBudget)
 	}
+	if d.retainedBackups != nil {
+		d.retainedBackups.SetCreateBudget(d.createBudget)
+	}
 	if d.containerProjects != nil {
 		d.containerProjects.SetCreateBudget(d.createBudget)
 	}

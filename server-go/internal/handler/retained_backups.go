@@ -29,6 +29,9 @@ type RetainedBackupsHandler struct {
 	downloads heldDownloadSlots
 	// downloadStall is how long a silent client or store is waited for; zero is linkReadStall.
 	downloadStall time.Duration
+
+	// creates limits restores, each of which makes a database; nil allows.
+	creates *CreateBudget
 }
 
 // heldBackupActions is what restoring and downloading a held backup is done by.

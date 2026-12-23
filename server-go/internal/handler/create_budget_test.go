@@ -127,17 +127,26 @@ func wantSpent(t *testing.T, first, second *httptest.ResponseRecorder) {
 	}
 }
 
-func oneCreate() *CreateBudget { return NewCreateBudget(ratelimit.NewMemory(), 1, 1) }
+// eachLimit runs a route twice: once with the person's limit the one that bites, once with the org's.
+func eachLimit(t *testing.T, run func(*testing.T, *CreateBudget)) {
+	for name, limits := range map[string][2]int{"per person": {1, 10}, "per org": {10, 1}} {
+		t.Run(name, func(t *testing.T) {
+			run(t, NewCreateBudget(ratelimit.NewMemory(), limits[0], limits[1]))
+		})
+	}
+}
 
 func TestCreateProjectSpendsTheBudget(t *testing.T) {
-	f := newContainerFixture(t, domain.OrgRoleAdmin, 5)
-	f.handler.SetCreateBudget(oneCreate())
-	wantSpent(t, f.do(http.MethodPost, "/api/projects", containerCreate), f.do(http.MethodPost, "/api/projects", containerCreate))
+	eachLimit(t, func(t *testing.T, budget *CreateBudget) {
+		f := newContainerFixture(t, domain.OrgRoleAdmin, 5)
+		f.handler.SetCreateBudget(budget)
+		wantSpent(t, f.do(http.MethodPost, "/api/projects", containerCreate), f.do(http.MethodPost, "/api/projects", containerCreate))
+	})
 }
 
 func TestARefusedCallerSpendsNothingOfTheOrgsBudget(t *testing.T) {
 	f := newContainerFixture(t, domain.OrgRoleDeveloper, 5)
-	budget := oneCreate()
+	budget := NewCreateBudget(ratelimit.NewMemory(), 10, 1)
 	f.handler.SetCreateBudget(budget)
 	f.do(http.MethodPost, "/api/projects", containerCreate)
 	if w := spend(budget, person("an-owner"), nil, containerOrg); w.Code != http.StatusOK {
@@ -145,50 +154,79 @@ func TestARefusedCallerSpendsNothingOfTheOrgsBudget(t *testing.T) {
 	}
 }
 
+// later is the budget as it stands once a project just made is age old.
+func later(budget *CreateBudget, age time.Duration) *CreateBudget {
+	budget.now = func() time.Time { return time.Now().Add(age) }
+	return budget
+}
+
 func TestAddDatabaseSpendsTheBudget(t *testing.T) {
-	f := newContainerAddFixture(t, domain.OrgRoleAdmin)
-	f.adder.SetCreateBudget(oneCreate())
-	project := f.emptyProject(t)
-	wantSpent(t, f.post(project, addPostgresBody, ""), f.post(project, addPostgresBody, ""))
+	eachLimit(t, func(t *testing.T, budget *CreateBudget) {
+		f := newContainerAddFixture(t, domain.OrgRoleAdmin)
+		f.adder.SetCreateBudget(later(budget, 2*time.Hour))
+		project := f.emptyProject(t)
+		wantSpent(t, f.post(project, addPostgresBody, ""), f.post(project, addPostgresBody, ""))
+	})
+}
+
+// The database that directly follows its own new project is the same create, so a refusal never
+// leaves an empty project holding a plan slot. Only the first one: what follows is counted.
+func TestTheFirstDatabaseOfANewProjectIsNotCountedAgain(t *testing.T) {
+	eachLimit(t, func(t *testing.T, budget *CreateBudget) {
+		f := newContainerAddFixture(t, domain.OrgRoleAdmin)
+		f.adder.SetCreateBudget(budget)
+		spend(budget, person(containerUser), nil, containerOrg) // the project's own create
+		project := f.emptyProject(t)
+		if w := f.post(project, addPostgresBody, ""); w.Code == http.StatusTooManyRequests {
+			t.Fatalf("first database: %d %s", w.Code, w.Body)
+		}
+		if w := f.post(project, addPostgresBody, ""); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("second attempt: %d %s", w.Code, w.Body)
+		}
+	})
 }
 
 func TestLegacyProvisionAndAddSpendTheBudget(t *testing.T) {
-	f := newContainerAddFixture(t, domain.OrgRoleAdmin)
-	f.adder.SetCreateBudget(oneCreate())
-	f.adder.orgStore = nil
-	f.router.Post("/api/provision", func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(auth.SetToken(r.Context(), &domain.AccessToken{}))
-		f.adder.Provision(w, r)
+	eachLimit(t, func(t *testing.T, budget *CreateBudget) {
+		f := newContainerAddFixture(t, domain.OrgRoleAdmin)
+		f.adder.SetCreateBudget(budget)
+		f.adder.orgStore = nil
+		f.router.Post("/api/provision", func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(auth.SetToken(r.Context(), &domain.AccessToken{}))
+			f.adder.Provision(w, r)
+		})
+		f.router.Post("/api/provision/{projectId}/database", f.adder.AddDatabase)
+		owner := &domain.User{ID: containerUser, Role: "user"}
+		const bare = "proj-nodb000001"
+		if err := f.store.Create(&domain.DatabaseInstance{ProjectID: bare, OrgID: containerOrg, OwnerID: containerUser, NoDatabase: true}); err != nil {
+			t.Fatal(err)
+		}
+		add := func() *httptest.ResponseRecorder {
+			return f.as(owner, http.MethodPost, "/api/provision/"+bare+"/database", addPostgresBody, "")
+		}
+		wantSpent(t, add(), add())
 	})
-	f.router.Post("/api/provision/{projectId}/database", f.adder.AddDatabase)
-	owner := &domain.User{ID: containerUser, Role: "user"}
-	const bare = "proj-nodb000001"
-	if err := f.store.Create(&domain.DatabaseInstance{ProjectID: bare, OrgID: containerOrg, OwnerID: containerUser, NoDatabase: true}); err != nil {
-		t.Fatal(err)
-	}
-	add := func() *httptest.ResponseRecorder {
-		return f.as(owner, http.MethodPost, "/api/provision/"+bare+"/database", addPostgresBody, "")
-	}
-	wantSpent(t, add(), add())
 }
 
 func TestProvisionSpendsTheBudget(t *testing.T) {
-	f := newContainerAddFixture(t, domain.OrgRoleAdmin)
-	f.adder.SetCreateBudget(oneCreate())
-	f.adder.orgStore = f.orgs
-	f.router.Post("/api/provision", f.adder.Provision)
-	create := func() *httptest.ResponseRecorder {
-		return f.as(&domain.User{ID: containerUser, Role: "user"}, http.MethodPost, "/api/provision",
-			`{"projectName":"shop","orgId":"`+containerOrg+`","databaseType":"POSTGRESQL","postgresVersion":"17"}`, "")
-	}
-	wantSpent(t, create(), create())
+	eachLimit(t, func(t *testing.T, budget *CreateBudget) {
+		f := newContainerAddFixture(t, domain.OrgRoleAdmin)
+		f.adder.SetCreateBudget(budget)
+		f.adder.orgStore = f.orgs
+		f.router.Post("/api/provision", f.adder.Provision)
+		create := func() *httptest.ResponseRecorder {
+			return f.as(&domain.User{ID: containerUser, Role: "user"}, http.MethodPost, "/api/provision",
+				`{"projectName":"shop","orgId":"`+containerOrg+`","databaseType":"POSTGRESQL","postgresVersion":"17"}`, "")
+		}
+		wantSpent(t, create(), create())
+	})
 }
 
 func TestRetryFailedSpendsTheBudget(t *testing.T) {
 	f := newRetryRouteFixture(t)
-	budget := oneCreate()
+	budget := NewCreateBudget(ratelimit.NewMemory(), 10, 1)
 	f.handler.SetCreateBudget(budget)
-	spend(budget, person("user-1"), nil, "org1")
+	spend(budget, person("someone-else"), nil, "org1")
 	if w := f.post("", ""); w.Code != http.StatusTooManyRequests {
 		t.Fatalf("retry: %d %s", w.Code, w.Body)
 	}
@@ -197,18 +235,35 @@ func TestRetryFailedSpendsTheBudget(t *testing.T) {
 func TestCopyAndRestoreIntoANewProjectSpendTheBudget(t *testing.T) {
 	for name, path := range map[string]string{"copy": "/copy", "restore": "/restore"} {
 		t.Run(name, func(t *testing.T) {
-			h := newCopyHarness(t, backedUpProject(), roomyPlan{}, true)
-			h.handler.SetCreateBudget(oneCreate())
-			h.router = chi.NewRouter()
-			h.router.Post("/api/provision/{projectId}/backup/copy", h.handler.Copy)
-			h.router.Post("/api/provision/{projectId}/backup/restore", h.handler.Restore)
-			send := func() *httptest.ResponseRecorder {
-				req := httptest.NewRequest(http.MethodPost, "/api/provision/p1/backup"+path, strings.NewReader(`{"name":"x","newProjectName":"x","backupId":"b1"}`))
-				w := httptest.NewRecorder()
-				h.router.ServeHTTP(w, req.WithContext(auth.SetUser(req.Context(), person("a"))))
-				return w
-			}
-			wantSpent(t, send(), send())
+			eachLimit(t, func(t *testing.T, budget *CreateBudget) {
+				h := newCopyHarness(t, backedUpProject(), roomyPlan{}, true)
+				h.handler.SetCreateBudget(budget)
+				h.router = chi.NewRouter()
+				h.router.Post("/api/provision/{projectId}/backup/copy", h.handler.Copy)
+				h.router.Post("/api/provision/{projectId}/backup/restore", h.handler.Restore)
+				send := func() *httptest.ResponseRecorder {
+					req := httptest.NewRequest(http.MethodPost, "/api/provision/p1/backup"+path, strings.NewReader(`{"name":"x","newProjectName":"x","backupId":"b1"}`))
+					w := httptest.NewRecorder()
+					h.router.ServeHTTP(w, req.WithContext(auth.SetUser(req.Context(), person("a"))))
+					return w
+				}
+				wantSpent(t, send(), send())
+			})
 		})
 	}
+}
+
+func TestRestoringAHeldBackupSpendsTheBudget(t *testing.T) {
+	eachLimit(t, func(t *testing.T, budget *CreateBudget) {
+		actions := &fakeHeldActions{}
+		source := &fakeHeldBackups{}
+		held := NewRetainedBackupsHandler(source, roleMember{"o1", "u1", "admin"})
+		held.SetActions(actions)
+		held.SetCreateBudget(budget)
+		router := heldRouter(held)
+		wantSpent(t, postHeld(router, restorePath, "u1", ""), postHeld(router, restorePath, "u1", ""))
+		if len(actions.restored) != 1 {
+			t.Fatalf("restored %d times", len(actions.restored))
+		}
+	})
 }
