@@ -272,7 +272,7 @@ func TestPostgreSQL_ProvisionWithRollback_Success(t *testing.T) {
 	}
 }
 
-func TestPostgreSQL_ProvisionWithRollback_NamespaceFailsNoCleanups(t *testing.T) {
+func TestPostgreSQL_ProvisionWithRollback_NamespaceFailsRegistersItsRemoval(t *testing.T) {
 	mock := k8s.NewMockClient()
 	mock.NamespaceError = errors.New("quota exceeded")
 	prov := NewPostgreSQLProvisioner(mock, "")
@@ -296,9 +296,9 @@ func TestPostgreSQL_ProvisionWithRollback_NamespaceFailsNoCleanups(t *testing.T)
 	if se.Stage != domain.StageNamespaceCreation {
 		t.Errorf("stage: got %s, want NAMESPACE_CREATION", se.Stage)
 	}
-	// Nothing created before the failure → no cleanups to run
-	if pc.CleanupCount() != 0 {
-		t.Errorf("expected 0 cleanups, got %d", pc.CleanupCount())
+	// A create that failed may still have made the namespace, so its removal is registered (EXC-1203).
+	if pc.CleanupCount() != 1 {
+		t.Errorf("expected the namespace removal, got %d cleanups", pc.CleanupCount())
 	}
 }
 
