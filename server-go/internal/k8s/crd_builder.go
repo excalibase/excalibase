@@ -494,7 +494,7 @@ func addServerAltDNSNames(spec map[string]interface{}, names []string) {
 	for i, name := range names {
 		altNames[i] = name
 	}
-	spec["certificates"] = map[string]interface{}{"serverAltDNSNames": altNames}
+	spec[certificatesField] = map[string]interface{}{serverAltDNSNamesField: altNames}
 }
 
 // buildPostgresql builds the postgresql config section. Only tenant-tunable
