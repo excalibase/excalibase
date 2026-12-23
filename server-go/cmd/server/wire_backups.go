@@ -25,12 +25,13 @@ import (
 // backups (EXC-568). It holds the same lifecycle lease as pause and deletion,
 // and the pools holding connections to the replaced database are told.
 func wireInPlaceRestore(backupSvc *service.BackupService, provSvc *service.ProvisioningService,
-	store storage.InstanceStore, vc vaultclient.VaultClient, observers ...service.StatusObserver) {
+	store storage.InstanceStore, vc vaultclient.VaultClient, alerter service.RestoreAlerter, observers ...service.StatusObserver) {
 	backupSvc.SetInPlaceRestore(service.NewInPlaceRestore(service.InPlaceRestoreConfig{
 		Projects:  provSvc,
 		Instances: store,
 		Probe:     service.NewVaultDatabaseProbe(vc).WithInstances(store),
 		Observers: observers,
+		Alerter:   alerter,
 	}))
 }
 

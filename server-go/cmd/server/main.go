@@ -355,7 +355,7 @@ func runServer(cfg config.AppConfig) {
 	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)
 	defer stopStorageReap()
 
-	wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, projectDB, deps.schemaHandler)
+	wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, retryEscalator, projectDB, deps.schemaHandler)
 	stopMajorUpgradeRecovery := wireMajorUpgrades(cfg, sqlStore, majorUpgradeDeps{
 		store: store, provSvc: provSvc, backupSvc: deps.backupHandler.Service(), kube: k8sClient, vault: vc,
 		observers: []service.StatusObserver{projectDB, deps.schemaHandler},

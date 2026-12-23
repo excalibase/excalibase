@@ -20,32 +20,40 @@ var errClusterCut = errors.New("connection reset by peer")
 
 const originalUID = "original"
 
-// cutOnCall fails the at-th cluster call, or every one from there on.
-type cutOnCall struct {
-	*k8s.MockClient
+// faults fails the at-th outside call of a restore, or every one from there on.
+type faults struct {
 	at, seen int
 	lasting  bool
-	// carried: a delete that fails is carried out all the same.
+	// carried: a removal that fails is carried out all the same.
 	carried bool
 	hit     string
-	key     string
-	// untouched: the original database was still there when the fault hit,
-	// and the fault did not carry a delete out.
+	// untouched: the original data was still there when the fault hit, and
+	// the fault did not carry its removal out.
 	untouched bool
+	// intact reports whether the original data is there now.
+	intact func() bool
 }
 
-func (c *cutOnCall) fail(call string) error {
-	c.seen++
-	if c.at != 0 && (c.seen == c.at || (c.lasting && c.seen > c.at)) {
-		if c.seen == c.at {
-			c.hit = call
-			original := c.CRDs[c.key]
-			c.untouched = original != nil && original.GetUID() == originalUID &&
-				!(c.carried && strings.HasPrefix(call, "DeleteCRD"))
+func (f *faults) fail(call string) error {
+	f.seen++
+	if f.at != 0 && (f.seen == f.at || (f.lasting && f.seen > f.at)) {
+		if f.seen == f.at {
+			f.hit = call
+			f.untouched = f.intact() && !(f.carried && isRemoval(call))
 		}
 		return fmt.Errorf("%s: %w", call, errClusterCut)
 	}
 	return nil
+}
+
+func isRemoval(call string) bool {
+	return strings.HasPrefix(call, "Delete") || strings.HasPrefix(call, "Remove")
+}
+
+// cutOnCall is a cluster whose calls fail.
+type cutOnCall struct {
+	*k8s.MockClient
+	*faults
 }
 
 func (c *cutOnCall) GetCRD(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
@@ -114,14 +122,24 @@ func (c *cutOnCall) ListPVCs(ctx context.Context, ns string) ([]string, error) {
 	return c.MockClient.ListPVCs(ctx, ns)
 }
 
-// cutRestore is one project with its real adapter over a cluster that fails.
+// cutRestore is one project with its real adapter over a world that fails.
 type cutRestore struct {
-	kube     *cutOnCall
+	*faults
+	// present reports whether the project has a database at all.
+	present  func() bool
 	cluster  InPlaceCluster
 	restorer *InPlaceRestore
 	world    *inPlaceWorld
 	request  domain.RestoreRequest
-	key      string // the database cluster's object in the mock
+	// the cluster kinds' own objects; nil on a single host.
+	mock *k8s.MockClient
+	key  string
+}
+
+func clusterCutRestore(kube *cutOnCall, mock *k8s.MockClient, key string) *cutRestore {
+	mock.CRDs[key].SetUID(originalUID)
+	kube.intact = func() bool { return mock.CRDs[key] != nil && mock.CRDs[key].GetUID() == originalUID }
+	return &cutRestore{faults: kube.faults, mock: mock, key: key, present: func() bool { return mock.CRDs[key] != nil }}
 }
 
 func postgresCutRestore(documentDB bool) func(*testing.T) *cutRestore {
@@ -130,13 +148,13 @@ func postgresCutRestore(documentDB bool) func(*testing.T) *cutRestore {
 		adapter, mock := inPlaceAdapter(t, "completed")
 		source := backedUpSource()
 		source.Status, source.DocumentDB = string(domain.StatusActive), documentDB
-		kube := &cutOnCall{MockClient: mock, key: srcCluster}
+		kube := &cutOnCall{MockClient: mock, faults: &faults{}}
 		adapter.k8sClient = kube
-		mock.CRDs[srcCluster].SetUID(originalUID)
-		world, restorer := newInPlaceWorld(t, source)
-		request := restoreAt()
-		request.TargetProjectID = source.ProjectID
-		return &cutRestore{kube: kube, cluster: adapter, restorer: restorer, world: world, request: request, key: srcCluster}
+		r := clusterCutRestore(kube, mock, srcCluster)
+		r.world, r.restorer = newInPlaceWorld(t, source)
+		r.cluster, r.request = adapter, restoreAt()
+		r.request.TargetProjectID = source.ProjectID
+		return r
 	}
 }
 
@@ -148,13 +166,20 @@ func mysqlCutRestore(t *testing.T) *cutRestore {
 	lab.adapter.SetReadyPoller(lab.mocoPoller(k8s.MySQLJobSucceeded))
 	source := *lab.source
 	source.Status, source.BackupEnabled = string(domain.StatusActive), boolPtr(true)
-	kube := &cutOnCall{MockClient: lab.mock, key: sourceClusterKey}
+	kube := &cutOnCall{MockClient: lab.mock, faults: &faults{}}
 	lab.adapter.kube = kube
-	lab.mock.CRDs[sourceClusterKey].SetUID(originalUID)
-	world, restorer := newInPlaceWorld(t, &source)
-	request := restoreAt()
-	request.TargetProjectID, request.TargetTime = source.ProjectID, zoned(at(7, 30))
-	return &cutRestore{kube: kube, cluster: lab.adapter, restorer: restorer, world: world, request: request, key: sourceClusterKey}
+	open := lab.adapter.openStore
+	lab.adapter.openStore = func(ctx context.Context, store *domain.S3Credentials) (ObjectDeleter, error) {
+		if err := kube.fail("OpenStore"); err != nil {
+			return nil, err
+		}
+		return open(ctx, store)
+	}
+	r := clusterCutRestore(kube, lab.mock, sourceClusterKey)
+	r.world, r.restorer = newInPlaceWorld(t, &source)
+	r.cluster, r.request = lab.adapter, restoreAt()
+	r.request.TargetProjectID, r.request.TargetTime = source.ProjectID, zoned(at(7, 30))
+	return r
 }
 
 func (r *cutRestore) run() error {
@@ -170,59 +195,90 @@ func (r *cutRestore) row(t *testing.T) *domain.DatabaseInstance {
 	return row
 }
 
-func (r *cutRestore) originalStands() bool {
-	cluster := r.kube.CRDs[r.key]
-	return cluster != nil && cluster.GetUID() == originalUID
-}
-
-// check holds the two promises: an untouched database stays in service, and a
-// deleted one can always be rebuilt by restoring again.
+// check holds the two promises: data a fault did not remove stays and stays
+// in service, and a removed database can always be rebuilt by restoring again.
 func (r *cutRestore) check(t *testing.T, err error) {
 	t.Helper()
-	at := r.kube.hit
-	r.kube.at = 0
+	hit, lasting := r.hit, r.lasting
+	r.at = 0
 	row := r.row(t)
-	if err != nil && r.kube.untouched && !r.originalStands() {
-		t.Errorf("cut at %s (%v): deleted a database that had not been replaced", at, err)
+	if err != nil && r.untouched && !r.intact() {
+		t.Errorf("cut at %s (%v): removed a healthy database", hit, err)
 		return
 	}
-	if r.originalStands() {
-		if row.Status != string(domain.StatusActive) {
-			t.Errorf("cut at %s: database untouched, project %s (%q)", at, row.Status, row.FailureReason)
+	if r.intact() {
+		// With the cluster unreachable for good the project may stop, saying so.
+		stopped := lasting && row.FailureReason == RestoreUnverified
+		if row.Status != string(domain.StatusActive) && !stopped {
+			t.Errorf("cut at %s: data untouched, project %s (%q)", hit, row.Status, row.FailureReason)
 		}
 		return
 	}
-	if row.Status == string(domain.StatusActive) && r.kube.CRDs[r.key] != nil {
+	if row.Status == string(domain.StatusActive) && r.present() {
 		return
 	}
 	if again := r.run(); again != nil {
-		t.Errorf("cut at %s (%v): restoring again fails: %v", at, err, again)
+		t.Errorf("cut at %s (%v): restoring again fails: %v", hit, err, again)
 		return
 	}
-	if row := r.row(t); row.Status != string(domain.StatusActive) || r.kube.CRDs[r.key] == nil {
-		t.Errorf("cut at %s: after restoring again the project is %s, database %v", at, row.Status, r.kube.CRDs[r.key] != nil)
+	if row := r.row(t); row.Status != string(domain.StatusActive) || !r.present() {
+		t.Errorf("cut at %s: after restoring again the project is %s, database %v", hit, row.Status, r.present())
 	}
 }
 
-func TestInPlaceRestore_CutAnywhereNeverDeletesAnUnreplacedDatabase(t *testing.T) {
-	kinds := map[string]func(*testing.T) *cutRestore{
+func cutKinds() map[string]func(*testing.T) *cutRestore {
+	return map[string]func(*testing.T) *cutRestore{
 		"postgres": postgresCutRestore(false), "documentdb": postgresCutRestore(true), "mysql": mysqlCutRestore,
+		"single-host postgres": hostPostgresCutRestore(false), "single-host documentdb": hostPostgresCutRestore(true),
+		"single-host mysql": hostMySQLCutRestore,
 	}
-	faults := map[string]cutOnCall{"once": {}, "unreachable": {lasting: true}, "delete-carried-out": {carried: true}}
-	for kind, build := range kinds {
-		for name, fault := range faults {
+}
+
+func TestInPlaceRestore_CutAnywhereNeverRemovesAHealthyDatabase(t *testing.T) {
+	variants := map[string]faults{"once": {}, "unreachable": {lasting: true}, "removal-carried-out": {carried: true}}
+	for kind, build := range cutKinds() {
+		for name, variant := range variants {
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				control := build(t)
-				if err := control.run(); err != nil || control.originalStands() {
+				if err := control.run(); err != nil || control.intact() {
 					t.Fatalf("control: %v", err)
 				}
-				for n := 1; n <= control.kube.seen; n++ {
+				for n := 1; n <= control.seen; n++ {
 					r := build(t)
-					r.kube.at, r.kube.lasting, r.kube.carried = n, fault.lasting, fault.carried
+					r.at, r.lasting, r.carried = n, variant.lasting, variant.carried
 					r.check(t, r.run())
 				}
 			})
 		}
+	}
+}
+
+// Each adapter alone says so when it fails before it removed anything, so
+// that no rollback has to find that out.
+func TestInPlaceRestore_AFailureBeforeTheRemovalIsMarked(t *testing.T) {
+	for kind, build := range cutKinds() {
+		t.Run(kind, func(t *testing.T) {
+			replace := func(n int) (*cutRestore, error) {
+				r := build(t)
+				inst := r.row(t)
+				target, err := r.cluster.InPlaceRecoveryTarget(context.Background(), inst, r.request)
+				if err != nil {
+					t.Fatalf("target: %v", err)
+				}
+				r.seen, r.at = 0, n
+				return r, r.cluster.ReplaceDatabase(context.Background(), inst, target)
+			}
+			control, err := replace(0)
+			if err != nil {
+				t.Fatalf("control: %v", err)
+			}
+			for n := 1; n <= control.seen; n++ {
+				r, err := replace(n)
+				if err != nil && r.untouched && !errors.Is(err, ErrDatabaseNotReplaced) && !errors.Is(err, ErrDatabaseUnverified) {
+					t.Errorf("cut at %s: not marked: %v", r.hit, err)
+				}
+			}
+		})
 	}
 }
 
@@ -232,12 +288,12 @@ func TestInPlaceRestore_AFailedDeleteSaysNothingWasChanged(t *testing.T) {
 	for kind, build := range map[string]func(*testing.T) *cutRestore{"postgres": postgresCutRestore(false), "mysql": mysqlCutRestore} {
 		t.Run(kind, func(t *testing.T) {
 			r := build(t)
-			r.kube.DeleteCRDError = errClusterCut
+			r.mock.DeleteCRDError = errClusterCut
 			var outcome *InPlaceRestoreError
 			if err := r.run(); !errors.As(err, &outcome) || outcome.Public != RestoreNotStarted {
 				t.Fatalf("got %v", err)
 			}
-			if !r.originalStands() {
+			if !r.intact() {
 				t.Fatal("the database was deleted")
 			}
 		})
@@ -264,8 +320,8 @@ func TestInPlaceRestore_TheRollbackItselfRefusesToDeleteAnUnreplacedDatabase(t *
 	if calls != 1 {
 		t.Errorf("replace ran %d times; the rollback must not replace an unreplaced database", calls)
 	}
-	if row := r.row(t); row.Status != string(domain.StatusActive) || !r.originalStands() {
-		t.Errorf("project %s, original stands %v", row.Status, r.originalStands())
+	if row := r.row(t); row.Status != string(domain.StatusActive) || !r.intact() {
+		t.Errorf("project %s, original stands %v", row.Status, r.intact())
 	}
 }
 
@@ -283,14 +339,14 @@ func (c *countingReplace) ReplaceDatabase(ctx context.Context, inst *domain.Data
 // next restore reads the running cluster again.
 func TestInPlaceRestore_ADefinitionSavedBeforeANoopIsNotReused(t *testing.T) {
 	r := postgresCutRestore(false)(t)
-	r.kube.DeleteCRDError = errClusterCut
+	r.mock.DeleteCRDError = errClusterCut
 	_ = r.run()
-	r.kube.DeleteCRDError = nil
-	_ = unstructured.SetNestedField(r.kube.CRDs[r.key].Object, "900Gi", "spec", "storage", "size")
+	r.mock.DeleteCRDError = nil
+	_ = unstructured.SetNestedField(r.mock.CRDs[r.key].Object, "900Gi", "spec", "storage", "size")
 	if err := r.run(); err != nil {
 		t.Fatal(err)
 	}
-	if size, _, _ := unstructured.NestedString(r.kube.CRDs[r.key].Object, "spec", "storage", "size"); size != "900Gi" {
+	if size, _, _ := unstructured.NestedString(r.mock.CRDs[r.key].Object, "spec", "storage", "size"); size != "900Gi" {
 		t.Errorf("rebuilt with the stale size %s", size)
 	}
 }
