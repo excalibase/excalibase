@@ -4,8 +4,9 @@ import { useHostsApps } from '../hooks/useHostsApps';
 import { AppsConnectionNote } from './AppsConnectionNote';
 import { useProjectEndpoint } from '../api/projectEndpoint';
 import { Button } from './Button';
+import { CertificateAuthority } from './CertificateAuthority';
 import { Copy, Loader2 } from 'lucide-react';
-import { NOT_REACHABLE, connectAddress, userinfo } from './ConnectionParts';
+import { NOT_REACHABLE, connectAddress, postgresUri } from './ConnectionParts';
 import { ResetPasswordButton } from './ResetPasswordButton';
 
 interface CredentialsViewerProps {
@@ -45,7 +46,7 @@ export function CredentialsViewer({ projectId }: CredentialsViewerProps) {
   const address = connectAddress(endpoint);
   const connectionString = address.kind === 'none'
     ? null
-    : `postgresql://${userinfo(credentials.username)}@${address.host}:${address.port}/${credentials.databaseName}?sslmode=${credentials.sslMode ?? 'require'}`;
+    : postgresUri(credentials.username, address, credentials.databaseName, endpoint);
   const rows: [string, string][] = [
     ...(address.kind === 'none' ? [] : [['Host', address.host], ['Port', String(address.port)]] as [string, string][]),
     ['Database', credentials.databaseName],
@@ -89,6 +90,7 @@ export function CredentialsViewer({ projectId }: CredentialsViewerProps) {
             </Button>
           </div>
           <code className="block text-xs text-text-primary bg-bg-primary px-3 py-2 rounded mt-2 break-all">{connectionString}</code>
+          {!endpoint?.singleHost && <div className="mt-2"><CertificateAuthority projectId={projectId} pem={endpoint?.caCertificate ?? ''} /></div>}
         </div>
       )}
     </div>

@@ -25,6 +25,17 @@ export function publicLabel(endpoint?: ProjectEndpoint): string {
   return endpoint?.singleHost ? 'On the host — 127.0.0.1' : 'Public — from outside the platform';
 }
 
+// The one place a Postgres string's sslmode is decided. A single host's Postgres serves no TLS;
+// its strings say so rather than prefer it.
+export function postgresUri(username: string, target: Target, database: string, endpoint?: ProjectEndpoint): string {
+  return `postgresql://${userinfo(username)}@${target.host}:${target.port}/${database}?sslmode=${postgresSslMode(endpoint)}`;
+}
+
+function postgresSslMode(endpoint?: ProjectEndpoint): string {
+  if (endpoint?.singleHost) return 'disable';
+  return endpoint?.requireTls ? 'verify-full' : 'prefer';
+}
+
 export const PASSWORD_PLACEHOLDER = '<password>';
 
 // The address a customer's own machine should be told about: the public one
