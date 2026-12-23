@@ -19,8 +19,8 @@ const VISUAL = 'Visual';
 const TYPED = 'project/prj-q';
 const actions = [DEPLOY, 'app:Get', READ_DB];
 const projects = [
-  { id: 'prj-a', orgId: 'o1', name: 'Shop', status: 'ACTIVE', namespace: 'n', createdAt: '', services: [] },
-  { id: 'prj-z', orgId: 'other-org', name: 'Elsewhere', status: 'ACTIVE', namespace: 'n', createdAt: '', services: [] },
+  { id: 'prj-a', orgId: 'o1', name: 'Shop', status: 'ACTIVE', createdAt: '', services: [] },
+  { id: 'prj-z', orgId: 'other-org', name: 'Elsewhere', status: 'ACTIVE', createdAt: '', services: [] },
 ];
 
 function renderEditor() {
