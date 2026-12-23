@@ -125,7 +125,7 @@ describe('API keys page', () => {
     vi.mocked(api.get).mockImplementation(async (url: string) => (url === KEYS
       ? { data: { keys: [{ id: 9, keyType: 'secret', keyPrefix: 'wxyz', name: 'server', createdAt: '2026-12-01T00:00:00Z' }] } }
       : { data: {} }) as never);
-    await open();
+    renderTab(<SdkKeysV2 />, '/project/p1');
     await userEvent.click(within(await screen.findByTestId('sdk-key-9')).getByRole('button', { name: 'Revoke' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('If this key leaked, also check the list for keys you do not know: a secret key can create other keys.');
   });
