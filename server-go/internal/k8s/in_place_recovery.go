@@ -50,12 +50,13 @@ func BuildInPlaceRecovery(live *unstructured.Unstructured, target map[string]int
 	annotations[SkipEmptyWalArchiveCheckAnnotation] = "enabled"
 	metadata["annotations"] = stringMap(annotations)
 
-	return &unstructured.Unstructured{Object: map[string]interface{}{
+	// The hold on a full disk does not come along: the data brought back is not what filled it.
+	return WithoutDiskReadOnly(&unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": live.GetAPIVersion(),
 		"kind":       live.GetKind(),
 		"metadata":   metadata,
 		"spec":       spec,
-	}}, nil
+	}}), nil
 }
 
 // walArchiveParameters are the archiving plugin's store and server name.

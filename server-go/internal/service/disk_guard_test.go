@@ -297,7 +297,7 @@ func TestAnExistingFreeDatabaseGetsTheTemporaryFileCap(t *testing.T) {
 	}
 }
 
-func TestOnlyRunningFreePostgresDatabasesAreWatched(t *testing.T) {
+func TestOnlyRunningPostgresDatabasesAreWatched(t *testing.T) {
 	guard := NewDiskGuard(nil, nil, nil)
 	free := func() domain.DatabaseInstance {
 		return domain.DatabaseInstance{ProjectID: "p", Namespace: "n", DBType: domain.PostgreSQL, Tier: domain.Free, Status: string(domain.StatusActive)}
@@ -311,7 +311,6 @@ func TestOnlyRunningFreePostgresDatabasesAreWatched(t *testing.T) {
 		"mysql":       func(i *domain.DatabaseInstance) { i.DBType = domain.MySQL },
 		"single host": func(i *domain.DatabaseInstance) { i.DeploymentMode = domain.ModeDocker },
 		"replica":     func(i *domain.DatabaseInstance) { i.Kind = domain.KindReadReplica },
-		"paid":        func(i *domain.DatabaseInstance) { i.Tier = domain.Standard },
 		"no database": func(i *domain.DatabaseInstance) { i.NoDatabase = true },
 	} {
 		inst := free()
@@ -353,4 +352,114 @@ func TestThePlatformsOpenSessionsAreReconnectedBeforeTheHold(t *testing.T) {
 			t.Errorf("missing %q:\n%s", want, script)
 		}
 	}
+}
+
+func (l *guardLab) moveTo(tier domain.TierType) {
+	l.t.Helper()
+	inst, err := l.svc.store.FindByProjectID(testOpsDB)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	inst.Tier = tier
+	if err := l.svc.store.Update(inst); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+// The mail tells a customer to move to a bigger plan. That has to end the hold.
+func TestAReadOnlyDatabaseMovedToAPaidPlanTakesWritesOnceThereIsRoom(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	lab.wantHeld(true)
+	// The server was down during the plan change, or the change was made elsewhere: the next look ends it.
+	lab.moveTo(domain.Standard)
+	lab.disk.readErr = errors.New("not read for a paid database")
+	lab.looks(1)
+	lab.wantHeld(false)
+	if got := lab.notices.last(); got.held {
+		t.Fatal("the owners' warning stayed open")
+	}
+}
+
+func TestAPaidDatabaseIsNeverHeld(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.moveTo(domain.Standard)
+	lab.disk.availableKiB = kib(0.1)
+	lab.looks(5)
+	lab.wantHeld(false)
+	if len(lab.mock.ExecStdin) != 0 || lab.guard.due(testOpsDB) {
+		t.Fatalf("a paid database was touched or is looked at every time: %v", lab.mock.ExecStdin)
+	}
+}
+
+func TestADocumentDatabaseMovedToAPaidPlanIsLiftedToo(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	inst, err := lab.svc.store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.DocumentDB, inst.Tier = true, domain.Standard
+	if err := lab.svc.store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+	lab.looks(1)
+	lab.wantHeld(false)
+}
+
+// MySQL has no hold, on any plan.
+func TestAMySQLDatabaseIsNotWatchedOnAnyPlan(t *testing.T) {
+	guard := NewDiskGuard(nil, nil, nil)
+	for _, tier := range []domain.TierType{domain.Free, domain.Standard} {
+		if guard.Guards(&domain.DatabaseInstance{ProjectID: "p", Namespace: "n", DBType: domain.MySQL, Tier: tier, Status: string(domain.StatusActive)}) {
+			t.Errorf("MySQL on %s is watched", tier)
+		}
+	}
+}
+
+func TestMovingToAPaidPlanEndsTheHoldAtOnce(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	lab.wantHeld(true)
+	setOrgTier(lab.svc, "org1", domain.Standard)
+	if err := lab.svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard, AcceptRestart); err != nil {
+		t.Fatal(err)
+	}
+	lab.wantHeld(false)
+}
+
+func TestAPlanChangeThatCannotBeRecordedKeepsTheHold(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	held := opsCluster(t, lab.mock)
+	if err := lab.mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, k8s.WithoutDiskReadOnly(held)); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := lab.svc.store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lab.svc.restoreSizing(context.Background(), inst, held); err != nil {
+		t.Fatal(err)
+	}
+	lab.wantHeld(true)
+}
+
+// The extra gigabyte is once in the database's life, also across a plan and back.
+func TestBackOnFreeOverTheLimitItIsHeldAgainAndGivenNothingMore(t *testing.T) {
+	lab := newRescueLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	lab.moveTo(domain.Standard)
+	lab.looks(1)
+	lab.wantHeld(false)
+	lab.moveTo(domain.Free)
+	lab.clock = lab.clock.Add(guardIdle)
+	lab.looks(2)
+	lab.wantHeld(true)
+	lab.wantDisks("6Gi")
 }

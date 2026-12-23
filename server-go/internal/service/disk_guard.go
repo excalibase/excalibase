@@ -105,11 +105,11 @@ func NewDiskGuard(projects *ProvisioningService, alerts *AlertingService, notice
 // SetNotifier mails the platform's admins when a disk filled with backups that could not be uploaded.
 func (g *DiskGuard) SetNotifier(notifier AlertNotifier) { g.notifier = notifier }
 
-// Guards says which databases are watched: running Free Postgres databases on Kubernetes. A paused or
+// Guards says which databases are watched: running Postgres databases on Kubernetes. A paused or
 // sleeping database takes no writes, a replica is read-only already.
 func (g *DiskGuard) Guards(inst *domain.DatabaseInstance) bool {
 	return hasCluster(inst) && inst.Status == string(domain.StatusActive) && inst.DeploymentMode != domain.ModeDocker &&
-		!inst.IsReadReplica() && inst.Tier == domain.Free
+		!inst.IsReadReplica()
 }
 
 // Sample looks at every database that is due.
@@ -156,6 +156,29 @@ func (g *DiskGuard) due(projectID string) bool {
 	return seen == nil || !g.now().Before(seen.next)
 }
 
+// release ends a hold found on a database that is not on the Free plan, at once and without reading its
+// disk, and closes its warning when there is none.
+func (g *DiskGuard) release(ctx context.Context, inst *domain.DatabaseInstance, held bool) error {
+	var err error
+	if held {
+		var lifted bool
+		lifted, err = g.lift(ctx, inst)
+		held = !lifted
+	}
+	if !held {
+		g.lookLater(inst.ProjectID)
+	}
+	g.tell(ctx, inst, held, false)
+	return err
+}
+
+// lookLater leaves a database alone for the idle interval.
+func (g *DiskGuard) lookLater(projectID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.seen[projectID] = &guardSeen{next: g.now().Add(guardIdle)}
+}
+
 func (g *DiskGuard) forget(projectID string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -168,6 +191,12 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	if err != nil {
 		g.forget(inst.ProjectID)
 		return err
+	}
+	state, held := k8s.ReadDiskReadOnly(cluster)
+	// Only a Free database is held (owner, 24 Dec 2026). A paid one is looked at for a hold it got as
+	// a Free one, which has to end: the customer is told that a bigger plan is a way out.
+	if inst.Tier != domain.Free {
+		return g.release(ctx, inst, held)
 	}
 	if k8s.ClusterDiskFull(cluster) {
 		g.forget(inst.ProjectID)
@@ -186,7 +215,6 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	if rescue.given {
 		space = space.withoutRescue()
 	}
-	state, held := k8s.ReadDiskReadOnly(cluster)
 	low, high := g.observe(inst.ProjectID, space, held)
 	mark := readOnlyMark(space.size)
 	switch {
