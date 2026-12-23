@@ -42,7 +42,7 @@ func (h *OrgHandler) CancelPendingInvite(w http.ResponseWriter, r *http.Request)
 		httpError(w, "failed to cancel the invite", http.StatusInternalServerError)
 	default:
 		h.recordInviteCancel(r, user.ID, orgID, id)
-		writeJSON(w, map[string]string{"status": cancelledKey})
+		writeJSON(w, map[string]string{statusKey: cancelledKey})
 	}
 }
 
