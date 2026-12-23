@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/types"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -20,10 +22,14 @@ import (
 type failingReplace struct {
 	InPlaceCluster
 	fails int
+	built func()
 }
 
 func (c *failingReplace) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
 	err := c.InPlaceCluster.ReplaceDatabase(ctx, inst, target)
+	if c.built != nil {
+		c.built()
+	}
 	if err == nil && c.fails > 0 {
 		c.fails--
 		return errors.New("recovered database never became ready")
@@ -333,5 +339,185 @@ func stoppedPostgres(documentDB bool) func(*testing.T) (*cutRestore, func() int)
 		host.running[provisioner.DatabaseContainerName("dk-1")] = false
 		host.cannotStart = true
 		return r, func() int { return host.removals }
+	}
+}
+
+// uncopyable is a database that can be neither copied nor started, as one a
+// failed restore built and that never became ready.
+type uncopyable struct {
+	InPlaceCluster
+}
+
+func (u *uncopyable) TakeSafetyBackup(context.Context, *domain.DatabaseInstance) (string, error) {
+	return "", errRestoreCut
+}
+
+func (u *uncopyable) DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (string, bool, error) {
+	return u.InPlaceCluster.(DatabaseIdentifier).DatabaseIdentity(ctx, inst)
+}
+
+// The double failure leaves a broken database of ours and names the copy from
+// before it. The customer does as the row says and it works.
+func TestInPlaceRestore_ABrokenDatabaseARestoreBuiltDoesNotBlockTheWayBack(t *testing.T) {
+	for kind, build := range cutKinds() {
+		t.Run(kind, func(t *testing.T) {
+			r := build(t)
+			standing := r.cluster
+			r.cluster = &failingReplace{InPlaceCluster: standing, fails: 2, built: asAPIServer(r)}
+			kept := failedFirstTime(t, r)
+
+			r.cluster = &uncopyable{InPlaceCluster: standing}
+			if err := r.run(); err != nil {
+				t.Fatalf("restoring %s: %v", kept, err)
+			}
+			if row := r.row(t); row.Status != string(domain.StatusActive) || row.FailureReason != "" {
+				t.Errorf("after success: %s %q", row.Status, row.FailureReason)
+			}
+		})
+	}
+}
+
+// Without the fact that the database there is ours, a copy is mandatory: the
+// original that never went, and a record that was lost.
+func TestInPlaceRestore_ADatabaseNotKnownToBeOursIsNeverReplacedUncopied(t *testing.T) {
+	lose := map[string]func(*domain.DatabaseInstance){
+		"record lost":       func(row *domain.DatabaseInstance) { row.RollbackLog = "" },
+		"record unreadable": func(row *domain.DatabaseInstance) { row.RollbackLog = "{" },
+		"another database": func(row *domain.DatabaseInstance) {
+			row.RollbackLog = `[{"name":"restore-built-database","ok":true,"forFailure":"other"}]`
+		},
+		"no copy named before": func(row *domain.DatabaseInstance) { row.FailureReason = RestoreStoppedReason },
+	}
+	for kind, build := range cutKinds() {
+		for name, forget := range lose {
+			t.Run(kind+"/"+name, func(t *testing.T) { requireMandatoryAfterForgetting(t, build(t), forget) })
+		}
+		t.Run(kind+"/original still there", func(t *testing.T) {
+			r := build(t)
+			row := r.row(t)
+			row.Status, row.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
+			row.FailureReason = fmt.Sprintf(RestoreNotPutBackFormat, "b-1")
+			if err := r.world.instances.Update(row); err != nil {
+				t.Fatal(err)
+			}
+			requireRefusedUncopied(t, r, &uncopyable{InPlaceCluster: r.cluster})
+		})
+	}
+}
+
+func requireMandatoryAfterForgetting(t *testing.T, r *cutRestore, forget func(*domain.DatabaseInstance)) {
+	t.Helper()
+	standing := r.cluster
+	r.cluster = &failingReplace{InPlaceCluster: standing, fails: 2, built: asAPIServer(r)}
+	failedFirstTime(t, r)
+	row := r.row(t)
+	forget(row)
+	if err := r.world.instances.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusedUncopied(t, r, &uncopyable{InPlaceCluster: standing})
+}
+
+func requireRefusedUncopied(t *testing.T, r *cutRestore, cluster InPlaceCluster) {
+	t.Helper()
+	told := &alerts{}
+	r.restorer.alerter, r.cluster = told, cluster
+	err := r.run()
+	var outcome *InPlaceRestoreError
+	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) || len(told.raised) != 1 {
+		t.Errorf("answer %v, staff told %d times", err, len(told.raised))
+	}
+}
+
+// asAPIServer gives every object a new database is made of an identity of its
+// own, which the API server does and the mock does not.
+func asAPIServer(r *cutRestore) func() {
+	built := 0
+	return func() {
+		if r.mock == nil {
+			return
+		}
+		for _, object := range r.mock.CRDs {
+			if object.GetUID() == "" {
+				built++
+				object.SetUID(types.UID(fmt.Sprintf("built-%d", built)))
+			}
+		}
+	}
+}
+
+// The same on a single host, where the database a restore built is a container
+// that exits and cannot be started again.
+func TestInPlaceRestore_AContainerARestoreBuiltThatCannotStartIsReplaced(t *testing.T) {
+	broken := map[string]struct {
+		build func(*testing.T) *cutRestore
+		exit  func(*cutRestore)
+	}{
+		"postgres":   {hostPostgresCutRestore(false), exitPostgres},
+		"documentdb": {hostPostgresCutRestore(true), exitPostgres},
+		"mysql": {hostMySQLCutRestore, func(r *cutRestore) {
+			host := mysqlHostOf(r)
+			host.hostEngine.containers["excalibase-p1-mysql"] = false
+			host.hostEngine.refuseStarts = true
+			host.hostEngine.afterRemoveVolume = func() { host.hostEngine.refuseStarts = false }
+		}},
+	}
+	for kind, engine := range broken {
+		t.Run(kind, func(t *testing.T) {
+			r := engine.build(t)
+			standing := r.cluster
+			r.cluster = &failingReplace{InPlaceCluster: standing, fails: 2}
+			kept := failedFirstTime(t, r)
+			r.cluster = standing
+			engine.exit(r)
+			if err := r.run(); err != nil {
+				t.Fatalf("restoring %s: %v", kept, err)
+			}
+			if row := r.row(t); row.Status != string(domain.StatusActive) {
+				t.Errorf("after success: %s %q", row.Status, row.FailureReason)
+			}
+		})
+	}
+}
+
+func exitPostgres(r *cutRestore) {
+	host := r.cluster.(*DockerBackupAdapter).docker.(*faultyPostgresHost)
+	host.running[provisioner.DatabaseContainerName("dk-1")] = false
+	for name, id := range host.containers.ids {
+		host.running[name], host.running[id] = false, false
+	}
+	host.cannotStart = true
+}
+
+// neverRemoves fails a replace before it touches anything and does not say so.
+type neverRemoves struct {
+	*uncopyable
+}
+
+func (n *neverRemoves) TakeSafetyBackup(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
+	return n.InPlaceCluster.TakeSafetyBackup(ctx, inst)
+}
+
+func (n *neverRemoves) ReplaceDatabase(context.Context, *domain.DatabaseInstance, map[string]interface{}) error {
+	return errRestoreCut
+}
+
+// A failure that left the original there records nothing: it stays a database
+// that is only replaced copied.
+func TestInPlaceRestore_TheOriginalIsNeverRecordedAsOurs(t *testing.T) {
+	for kind, build := range cutKinds() {
+		t.Run(kind, func(t *testing.T) {
+			r := build(t)
+			standing := r.cluster
+			row := r.row(t)
+			row.Status, row.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
+			row.FailureReason = fmt.Sprintf(RestoreNotPutBackFormat, "b-1")
+			if err := r.world.instances.Update(row); err != nil {
+				t.Fatal(err)
+			}
+			r.cluster = &neverRemoves{&uncopyable{InPlaceCluster: standing}}
+			_ = r.run()
+			requireRefusedUncopied(t, r, &uncopyable{InPlaceCluster: standing})
+		})
 	}
 }

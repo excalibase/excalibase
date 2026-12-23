@@ -24,6 +24,7 @@ var customerSafeFailures = []string{
 	service.CreateInterruptedReason,
 	service.InPlaceInterruptedReason,
 	service.RestoreUnverified,
+	service.RestoreUncopied,
 	service.RestoreInterruptedReason,
 	service.HeldRestoreInterruptedReason,
 	service.ReplicaInterruptedReason,
