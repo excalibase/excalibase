@@ -191,7 +191,7 @@ func TestWritesComeBackOnlyWithRoomTwiceAndAfterTheHold(t *testing.T) {
 	lab.looks(3)
 	lab.wantHeld(true)
 
-	lab.disk.availableKiB = kib(2)
+	lab.disk.availableKiB = kib(3)
 	lab.looks(1)
 	lab.wantHeld(true)
 	lab.looks(1)
@@ -205,7 +205,7 @@ func TestTheHoldLastsTenMinutes(t *testing.T) {
 	lab := newGuardLab(t)
 	lab.disk.availableKiB = kib(0.3)
 	lab.looks(1)
-	lab.disk.availableKiB = kib(2)
+	lab.disk.availableKiB = kib(3)
 	lab.looks(5)
 	lab.wantHeld(true)
 }
@@ -215,7 +215,7 @@ func TestAMissedReadingNeverLiftsTheHold(t *testing.T) {
 	lab.disk.availableKiB = kib(0.3)
 	lab.looks(1)
 	lab.clock = lab.clock.Add(time.Hour)
-	lab.disk.availableKiB = kib(2)
+	lab.disk.availableKiB = kib(3)
 	lab.looks(1)
 	lab.disk.readErr = errors.New("api down")
 	if err := lab.look(); err == nil {

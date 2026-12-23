@@ -1,8 +1,15 @@
 package k8s
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -85,4 +92,43 @@ func withParameter(cluster *unstructured.Unstructured, name, value string) *unst
 	setPostgresParameters(spec, params)
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
 	return changed
+}
+
+// ClusterNotEnoughDisk is CloudNativePG's phase for a cluster it will not start because the disk is full.
+const ClusterNotEnoughDisk = "Not enough disk space"
+
+const phaseField = "phase"
+
+// ClusterDiskFull says the operator holds the cluster down for want of disk room. It does not grow the
+// claims of such a cluster (cloudnative-pg#11341), so the platform has to.
+func ClusterDiskFull(cluster *unstructured.Unstructured) bool {
+	phase, _, _ := unstructured.NestedString(cluster.Object, statusField, phaseField)
+	return phase == ClusterNotEnoughDisk
+}
+
+// GrowClusterVolumes asks for size on every claim of the cluster that asks for less.
+func (c *Client) GrowClusterVolumes(ctx context.Context, namespace, clusterName, size string) error {
+	want, err := resource.ParseQuantity(size)
+	if err != nil {
+		return fmt.Errorf("disk %q: %w", size, err)
+	}
+	api := c.clientset.CoreV1().PersistentVolumeClaims(namespace)
+	claims, err := api.List(ctx, metav1.ListOptions{LabelSelector: clusterVolumeSelector(clusterName)})
+	if err != nil {
+		return fmt.Errorf("list the database's volumes: %w", err)
+	}
+	if len(claims.Items) == 0 {
+		return fmt.Errorf("no volumes found for %s", clusterName)
+	}
+	patch := []byte(fmt.Sprintf(`{"spec":{"resources":{"requests":{"storage":%q}}}}`, want.String()))
+	for _, claim := range claims.Items {
+		have := claim.Spec.Resources.Requests[corev1.ResourceStorage]
+		if have.Cmp(want) >= 0 {
+			continue
+		}
+		if _, err := api.Patch(ctx, claim.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+			return fmt.Errorf("grow volume %s: %w", claim.Name, err)
+		}
+	}
+	return nil
 }

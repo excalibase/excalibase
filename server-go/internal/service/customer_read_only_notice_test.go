@@ -90,3 +90,19 @@ func TestReadOnlyNotice_OutlivesAPauseAndClosesWithTheProject(t *testing.T) {
 		t.Fatalf("open after deletion: %v", lab.open())
 	}
 }
+
+func TestReadOnlyNotice_SaysTheExtraGigabyteDoesNotMakeThePlanBigger(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.Tier, lab.inst.StorageSize = domain.Free, "6Gi"
+	lab.readOnly(true, false)
+	lab.readOnly(true, false)
+	if len(lab.sender.sent) != 1 {
+		t.Fatalf("sent %d", len(lab.sender.sent))
+	}
+	body := lab.sender.sent[0].TextBody
+	for _, want := range []string{"1 GB", "once", "not bigger", "SET TRANSACTION READ WRITE"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the mail does not say %q:\n%s", want, body)
+		}
+	}
+}

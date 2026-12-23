@@ -61,18 +61,18 @@ func restoreDisk(source *domain.DatabaseInstance, tier config.TierConfig) (strin
 	}
 	start, err := resource.ParseQuantity(tier.StorageSize)
 	if err != nil {
-		return "", fmt.Errorf("plan disk %q: %w", tier.StorageSize, err)
+		return "", fmt.Errorf(planDiskFormat, tier.StorageSize, err)
 	}
-	limit, err := resource.ParseQuantity(tier.MaxStorageSize)
+	within, err := diskWithinPlan(recorded, tier)
 	if err != nil {
-		return "", fmt.Errorf("plan maximum disk %q: %w", tier.MaxStorageSize, err)
+		return "", err
 	}
-	if recorded.Cmp(limit) > 0 && source.DBType == domain.MySQL {
+	if !within && source.DBType == domain.MySQL {
 		// A logical dump needs room for the data, not the source's disk;
 		// the restore proves the data fits or is rolled back.
 		return tier.MaxStorageSize, nil
 	}
-	if recorded.Cmp(limit) > 0 {
+	if !within {
 		return "", fmt.Errorf("%w: the plan allows up to %s and the source's disk is %s", ErrRestoreDiskAbovePlan, tier.MaxStorageSize, source.StorageSize)
 	}
 	if recorded.Cmp(start) < 0 {
