@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { api } from './client';
 
 // Git builds of sites (EXC-354): a push to the tracked branch builds the site in a sandbox and deploys it.
@@ -176,13 +177,27 @@ export const useGitRepositories = (projectId: string, siteId: string, enabled: b
   });
 
 // Polls while a build is queued or running, so its status and log follow along.
-export const useSiteBuilds = (projectId: string, siteId: string, enabled = true) =>
-  useQuery({
+// A build that ends changed what the site serves, so what is read about the site is read again.
+export const useSiteBuilds = (projectId: string, siteId: string, enabled = true) => {
+  const qc = useQueryClient();
+  const query = useQuery({
     queryKey: buildsKey(projectId, siteId),
     queryFn: () => listSiteBuilds(projectId, siteId),
     enabled: enabled && !!projectId && !!siteId,
-    refetchInterval: (query) => (query.state.data?.some(isActive) ? 5000 : false),
+    refetchInterval: (state) => (state.state.data?.some(isActive) ? 5000 : false),
   });
+  const running = query.data?.filter(isActive).map((build) => build.id).join(',') ?? '';
+  const wasRunning = useRef('');
+  useEffect(() => {
+    const still = new Set(running.split(','));
+    const ended = wasRunning.current.split(',').some((id) => id !== '' && !still.has(id));
+    wasRunning.current = running;
+    if (!ended) return;
+    void qc.invalidateQueries({ queryKey: ['sites', projectId] });
+    void qc.invalidateQueries({ queryKey: ['site-previews', projectId, siteId] });
+  }, [running, projectId, siteId, qc]);
+  return query;
+};
 
 export const useSiteBuild = (projectId: string, siteId: string, buildId: string | null) =>
   useQuery({
