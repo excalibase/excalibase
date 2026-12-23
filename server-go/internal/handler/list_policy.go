@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -118,4 +119,19 @@ func visibleServices(list policyctx.ProjectList, orgID, containerID string, serv
 		kept = append(kept, service)
 	}
 	return kept
+}
+
+// statusNoDatabase is what the database entry of a project without one says in place of its row's status.
+const statusNoDatabase = "NO_DATABASE"
+
+// shownServices is services as a customer reads them: a project without a database says so, never a running one.
+// Only a settled placeholder says it: one building, failed or leaving is the database the reader is waiting on.
+func shownServices(services []domain.ProjectService) []domain.ProjectService {
+	shown := slices.Clone(services)
+	for i := range shown {
+		if shown[i].NoDatabase && shown[i].Status == string(domain.StatusActive) {
+			shown[i].Status = statusNoDatabase
+		}
+	}
+	return shown
 }

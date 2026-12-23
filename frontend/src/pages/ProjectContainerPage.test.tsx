@@ -92,6 +92,36 @@ describe('ProjectContainerPage', () => {
     expect(row).not.toHaveTextContent('_');
   });
 
+  test('a project without a database says so and shows no running database', async () => {
+    world.container = { ...base, services: [app, { ...db('NO_DATABASE'), noDatabase: true }] };
+    renderPage();
+    const rows = await screen.findAllByTestId('service-row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('web');
+    expect(screen.getByText('This project has no database.')).toBeInTheDocument();
+  });
+
+  test.each([
+    ['PROVISIONING', 'Provisioning'],
+    ['FAILED', 'Failed'],
+    ['PENDING_DELETION', 'Scheduled for deletion'],
+  ])('shows the database of a project made without one while it is %s', async (status, words) => {
+    world.container = { ...base, services: [{ ...db(status), noDatabase: true }] };
+    renderPage();
+    expect(await screen.findByTestId('service-row')).toHaveTextContent(words);
+    expect(screen.queryByText('This project has no database.')).not.toBeInTheDocument();
+  });
+
+  test('goes on polling a project made without a database until its database is there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    world.container = { ...base, services: [{ ...db('PROVISIONING'), noDatabase: true }] };
+    renderPage();
+    expect(await screen.findByTestId('service-row')).toHaveTextContent('Provisioning');
+    world.container = { ...base, services: [db('ACTIVE')] };
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    await waitFor(() => expect(screen.getByTestId('service-row')).toHaveTextContent('Active'));
+  });
+
   test('links a database to the existing database page', async () => {
     renderPage();
     const link = await screen.findByRole('link', { name: 'main' });
