@@ -28,7 +28,7 @@ function documentProblem(document: unknown): string | null {
   if (extra) return `The document has a field the Visual tab cannot show: "${extra}"`;
   if (typeof document.version !== 'number') return 'The document needs a "version" number';
   if (!Array.isArray(document.statements)) return '"statements" must be a list';
-  return document.statements.map(statementProblem).find((problem) => problem !== null) ?? null;
+  return document.statements.map((statement, index) => statementProblem(statement, index)).find((problem) => problem !== null) ?? null;
 }
 
 // Only the shape is judged here, so that switching tabs loses nothing. What a document may say is the server's rule.
