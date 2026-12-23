@@ -38,6 +38,8 @@ func backupDisposition(opts service.DeprovisionOptions) string {
 }
 
 type ProvisioningHandler struct {
+	// creates limits attempts per hour (EXC-1131); nil allows all.
+	creates   *CreateBudget
 	svc       *service.ProvisioningService
 	orgStore  storage.OrgStore
 	pauseSvc  *service.PauseService // optional; nil → /pause + /resume return 503
@@ -335,6 +337,10 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if !h.creates.Allow(w, r, req.OrgID) {
+		return
+	}
+
 	// A caller that prefers not to wait (RFC 7240) is answered 202 once the
 	// project exists and follows the build through GET /{projectId}.
 	async := prefersRespondAsync(r)
@@ -354,17 +360,6 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, shownOnce(r.Context(), resp, req.OwnerPassword))
-}
-
-func prefersRespondAsync(r *http.Request) bool {
-	for _, value := range r.Header.Values("Prefer") {
-		for _, pref := range strings.Split(value, ",") {
-			if strings.EqualFold(strings.TrimSpace(pref), "respond-async") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) {

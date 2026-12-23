@@ -207,6 +207,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Get("/api/capacity", auth.RequireAuth(auth.RequirePermission(auth.PermViewAny)(
 		http.HandlerFunc(d.capDeps.serveCapacity))).ServeHTTP)
 
+	wireCreateBudget(d)
 	mountProvisioningRoutes(r, sqlStore, store, d)
 	mountSimpleAuthRoutes(r, sqlStore, store, d, cfg.MySQLCreationOn())
 	mountAuthRoutes(r, d, studioSessionsHandler(sqlStore, d))

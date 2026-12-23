@@ -67,6 +67,9 @@ func (h *BackupHandler) Copy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.TargetProjectID = targetID
+	if !h.creates.Allow(w, r, inst.OrgID) {
+		return
+	}
 	job, err := h.orchestrator.Start(r.Context(), inst, req)
 	if err != nil {
 		h.writeCopyStartError(w, err)

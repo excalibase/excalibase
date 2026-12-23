@@ -48,7 +48,7 @@ func (h *ContainerProjectHandler) AddDatabase(w http.ResponseWriter, r *http.Req
 func (h *ProvisioningHandler) AddToContainer(w http.ResponseWriter, r *http.Request, container *domain.Project) {
 	var req domain.ProvisioningRequest
 	statedTier, ok := decodeProvisioningRequest(w, r, &req)
-	if !ok || !h.confirmStatedTier(w, r, container.OrgID, statedTier) || !h.settleOwnerPassword(w, &req) {
+	if !ok || !h.confirmStatedTier(w, r, container.OrgID, statedTier) || !h.settleOwnerPassword(w, &req) || !h.creates.Allow(w, r, container.OrgID) {
 		return
 	}
 	ownerID := auth.GetUser(r.Context()).ID

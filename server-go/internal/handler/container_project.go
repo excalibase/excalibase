@@ -48,6 +48,8 @@ type ContainerProjectView struct {
 // ContainerProjectHandler is the API of project containers (EXC-764 P4): create
 // one empty, list them, list what one holds, delete an empty one.
 type ContainerProjectHandler struct {
+	// creates limits attempts per hour (EXC-1131); nil allows all.
+	creates  *CreateBudget
 	projects storage.ProjectWriteStore
 	orgs     ContainerOrgs
 	limit    ProjectLimit
@@ -100,6 +102,9 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 	}
 	if err := h.guard.CheckOrg(r.Context(), req.OrgID); err != nil {
 		writeOrgGuardError(w, err)
+		return
+	}
+	if !h.creates.Allow(w, r, req.OrgID) {
 		return
 	}
 	project, err := h.createProject(r.Context(), req.OrgID, user.ID, name)
@@ -336,3 +341,6 @@ type deletedResponse struct {
 }
 
 const statusDeleted = "deleted"
+
+// SetCreateBudget limits how often projects and databases are created.
+func (h *ContainerProjectHandler) SetCreateBudget(budget *CreateBudget) { h.creates = budget }
