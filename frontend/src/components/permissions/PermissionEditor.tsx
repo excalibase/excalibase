@@ -117,7 +117,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
   );
 
   return (
-    <SidePanel open onClose={onClose} title={`${role} · ${operation} on ${table}`} width="w-[520px]" footer={footer}>
+    <SidePanel open onClose={onClose} title={`${role} · ${operation} on ${table}`} width="w-[520px] max-w-full" footer={footer}>
       <div className="space-y-5">
         {usesFilter(operation) && (
           <BoolExpEditor

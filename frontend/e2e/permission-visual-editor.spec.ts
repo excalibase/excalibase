@@ -51,6 +51,8 @@ test('the builder fits a 390 px screen', async ({ page }) => {
   const panel = page.getByTestId('sidepanel');
   await panel.getByRole('button', { name: 'Add condition' }).click();
   await panel.getByRole('button', { name: 'Add group' }).click();
+  // The whole panel is on screen, not only the builder inside it.
+  await expect.poll(async () => (await panel.boundingBox())!.x).toBeGreaterThanOrEqual(0);
   await expect(panel.getByRole('group', { name: 'Group' })).toBeVisible();
   const overflow = await panel.getByRole('group', { name: 'Condition 1' }).evaluate((node) => node.scrollWidth - node.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
