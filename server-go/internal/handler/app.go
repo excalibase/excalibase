@@ -110,6 +110,7 @@ type appResponse struct {
 	// Restarts is live: an app the runtime restarted (OOMKilled, crash) still
 	// reads ACTIVE in its status, so this says it was not running smoothly.
 	Restarts *k8s.AppRestarts `json:"restarts,omitempty"`
+	copiesBeside
 }
 
 // withRestarts adds the app's restarts; a runtime that cannot answer leaves them out.
@@ -253,8 +254,7 @@ func (h *AppHandler) Get(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errNotFound, http.StatusNotFound)
 		return
 	}
-	w.Header().Set("ETag", strconv.Itoa(app.Version))
-	writeJSON(w, h.withRestarts(r.Context(), h.present(withoutValuesUnless(callerMayReadAppValues(r), app))))
+	h.writeReadApp(r, w, app)
 }
 
 // Create stores a new app. The id is assigned here rather than taken from the
@@ -437,7 +437,7 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 		h.writeStoreError(w, err)
 		return
 	}
-	h.writeAppJSON(w, existing)
+	h.writeChangedApp(r.Context(), w, existing)
 }
 
 // -------------------- helpers --------------------

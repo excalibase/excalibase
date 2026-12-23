@@ -401,3 +401,13 @@ func TestAppReadyReplicas_AnotherAppsRouteIsNotCounted(t *testing.T) {
 		t.Errorf("ready %d, %v: one copy of this app, the other app's is not its", got, err)
 	}
 }
+
+func TestAppReadyReplicas_TheSecondSlotsNameCountsTheSameRoutedCopies(t *testing.T) {
+	h := newHarness(t, nil)
+	app := freeApp()
+	h.rollout(app, "dep-1")
+	name := k8s.AppSlotDeploymentName(app.Name, k8s.SlotGreen)
+	if got, err := h.rt.AppReadyReplicas(context.Background(), testDB, name); err != nil || got != 1 {
+		t.Fatalf("ready %d, %v: the routed copy is up", got, err)
+	}
+}

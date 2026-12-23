@@ -18,6 +18,13 @@ type AppRestarts struct {
 	LastAt       *time.Time `json:"lastAt,omitempty"`
 }
 
+// AppCopies is how many copies of an app serve now and how many its last
+// successful deploy asked for; nil is not known.
+type AppCopies struct {
+	Running  *int
+	Deployed *int
+}
+
 // AppRestarts reads the app's live pods (EXC-651).
 func (c *Client) AppRestarts(ctx context.Context, namespace, appID string) (AppRestarts, error) {
 	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
