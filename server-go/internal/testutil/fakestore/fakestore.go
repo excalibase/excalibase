@@ -412,7 +412,7 @@ func (s *Orgs) FindPendingInviteByToken(context.Context, string, time.Time) (*do
 func (s *Orgs) AcceptPendingInvite(context.Context, string, string, time.Time) (*domain.PendingInvite, error) {
 	return nil, storage.ErrInviteInvalid
 }
-func (s *Orgs) DeletePendingInvite(context.Context, int64) error { return nil }
+func (s *Orgs) DeletePendingInvite(context.Context, string, int64) error { return nil }
 func (s *Orgs) ListPendingInvites(context.Context, string) ([]*domain.PendingInvite, error) {
 	return nil, nil
 }

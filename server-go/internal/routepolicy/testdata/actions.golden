@@ -130,6 +130,7 @@ GET	/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/	iam:ListService
 POST	/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/	iam:UpdateMember	admin
 DELETE	/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/{policyId}	iam:UpdateMember	admin
 GET	/api/orgs/{orgId}/invites	iam:ListMembers	member
+DELETE	/api/orgs/{orgId}/invites/{inviteId}	iam:InviteMember	admin
 GET	/api/orgs/{orgId}/members/	iam:ListMembers	member
 POST	/api/orgs/{orgId}/members/	iam:InviteMember	admin
 DELETE	/api/orgs/{orgId}/members/{userId}	iam:RemoveMember	admin

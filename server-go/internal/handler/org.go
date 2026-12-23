@@ -123,6 +123,7 @@ func (h *OrgHandler) Routes(r chi.Router, isCloud bool, createLimits ...func(htt
 		})
 
 		r.Get("/invites", h.ListPendingInvites)
+		r.Delete("/invites/{inviteId}", h.CancelPendingInvite)
 		h.mountOrgSubroutes(r)
 
 		r.Route("/projects/{projectId}/members", func(r chi.Router) {

@@ -19,6 +19,7 @@ DELETE /api/orgs/{orgId}/iam/policies/{policyId}
 DELETE /api/orgs/{orgId}/iam/service-accounts/{accountId}
 DELETE /api/orgs/{orgId}/iam/service-accounts/{accountId}/keys/{keyId}
 DELETE /api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/{policyId}
+DELETE /api/orgs/{orgId}/invites/{inviteId}
 DELETE /api/orgs/{orgId}/members/{userId}
 DELETE /api/orgs/{orgId}/projects/{projectId}/members/{userId}
 DELETE /api/parameter-groups/{name}
