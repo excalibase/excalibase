@@ -16,6 +16,8 @@ import { panelSearch, parsePanelState, serviceKey, type ServiceRef } from '../co
 import { hasService, isEmptyProject, useProjectServices } from '../components/services/v2/useProjectServices';
 import { ErrorState } from '../components/ui/v2/ErrorState';
 import { PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
+import { isRestoreInterrupted } from '../utils/restoreState';
+import { serverErrorStatus } from '../utils/serverError';
 
 // The project's Services tab: a card per service on the left, the
 // selected service's panel beside it, stacked under the cards on a phone. The
@@ -56,7 +58,9 @@ export function ProjectServicesPage() {
   }
   if (services.loading && !services.project) return <ServicesLoading />;
 
-  const failed = services.error != null;
+  // While a restore is interrupted the database reads answer 409 "being restored"; the notice above says what is true.
+  const refusedByRestore = services.project !== undefined && isRestoreInterrupted(services.project) && serverErrorStatus(services.error) === 409;
+  const failed = services.error != null && !refusedByRestore;
   const choices = addChoices(services);
   const dialog = add.kind && choices.some((choice) => choice.kind === add.kind) && (
     <AddServiceDialog projectId={projectId} services={services} kind={add.kind} step={add.step} onChange={changeAdd} onClose={closeAdd} onCreated={created} />

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { PUBLISH_TIMEOUT_MS } from './requestLimits';
 import { parseInstant } from '../utils/instant';
 
 // Sites (EXC-353): a project's built frontend, uploaded and served from the CDN.
@@ -86,7 +87,6 @@ export interface SiteInput {
 }
 
 // The server may hold a deploy for up to 15 minutes while the CDN publishes it.
-const PUBLISH_TIMEOUT_MS = 16 * 60 * 1000;
 
 const sitesBase = (projectId: string) => `/projects/${projectId}/sites`;
 const siteBase = (projectId: string, siteId: string) => `${sitesBase(projectId)}/${siteId}`;

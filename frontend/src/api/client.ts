@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { API_BASE } from './base';
+import { DEFAULT_TIMEOUT_MS, timeoutFor } from './requestLimits';
 import { clearVisits } from '../utils/visitStorage';
 import { clearSqlEditorState } from '../utils/sqlEditorStorage';
 import { SECOND_STEP_ENROLMENT_REQUIRED, useSecondStepGate } from '../stores/second-step-gate';
@@ -9,11 +10,17 @@ import { SECOND_STEP_ENROLMENT_REQUIRED, useSecondStepGate } from '../stores/sec
 // when the API is on another origin in development.
 export const api = axios.create({
   baseURL: API_BASE,
-  timeout: 30000,
+  timeout: DEFAULT_TIMEOUT_MS,
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+// A route the server works on for longer gets longer; a limit the caller named stays.
+api.interceptors.request.use((config) => {
+  if (config.timeout !== DEFAULT_TIMEOUT_MS) return config;
+  return { ...config, timeout: timeoutFor(config.method ?? 'get', config.url ?? '') };
 });
 
 const ACCOUNT_DELETION_PAGES = ['/account/delete/scheduled', '/account/delete/cancel', '/account/delete/confirm', '/account/delete/now'];

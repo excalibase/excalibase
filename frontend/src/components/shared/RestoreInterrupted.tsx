@@ -1,0 +1,36 @@
+import { Link } from 'react-router-dom';
+import { AlertTriangle } from 'lucide-react';
+import { useInstance } from '../../hooks/useProvisioning';
+import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../../utils/restoreState';
+import type { DatabaseInstance } from '../../types';
+
+const LINK = 'text-purple-400 hover:underline focus-visible:underline';
+
+// The server's sentence about an interrupted restore, with the two places it can send someone: Backups, and the
+// settings page where a project that cannot be restored again is deleted.
+export function RestoreInterruptedNotice({ project, name }: { readonly project: DatabaseInstance; readonly name?: string }) {
+  return (
+    <div role="alert" className="flex items-start gap-3 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm">
+      <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-red-400" aria-hidden="true" />
+      <div className="min-w-0 space-y-1">
+        <p className="font-semibold text-red-400">{name ? `${name}: the restore was interrupted` : 'The restore was interrupted'}</p>
+        <p className="break-words text-text-primary">{restoreInterruptedSentence(project)}</p>
+        <p className="flex flex-wrap gap-x-4 gap-y-1">
+          <Link to={backupsPath(project.projectId)} className={LINK}>Open Backups</Link>
+          <Link to={`/project/${project.projectId}/settings`} className={LINK}>Project settings</Link>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// Above every page of the project, so no page is left showing only "being restored".
+export function RestoreInterruptedBanner({ projectId }: { readonly projectId: string }) {
+  const { data: project } = useInstance(projectId);
+  if (!project || !isRestoreInterrupted(project)) return null;
+  return (
+    <div className="max-h-[40vh] flex-shrink-0 overflow-y-auto px-4 pt-3">
+      <RestoreInterruptedNotice project={project} />
+    </div>
+  );
+}

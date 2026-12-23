@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MIGRATION_POST_TIMEOUT_MS, nextMigrationVersion, useApplyMigration, useMigrations, type MigrationRecord } from './useMigrations';
+import { nextMigrationVersion, useApplyMigration, useMigrations, type MigrationRecord } from './useMigrations';
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -68,7 +68,6 @@ describe('useApplyMigration', () => {
     const { result } = renderHook(() => useApplyMigration('p1'), { wrapper: wrapper() });
     result.current.mutate({ version: 'V1', name: 'n', sql: 'select 1' });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.post).toHaveBeenCalledWith('/provision/p1/migrations', expect.any(Object), { timeout: MIGRATION_POST_TIMEOUT_MS });
-    expect(MIGRATION_POST_TIMEOUT_MS).toBeGreaterThan(30000);
+    expect(api.post).toHaveBeenCalledWith('/provision/p1/migrations', expect.any(Object));
   });
 });

@@ -1,5 +1,6 @@
 import type { DatabaseInstance } from '../../types';
 import type { Tone } from '../containers/appCopy';
+import { isRestoreInterrupted } from '../../utils/restoreState';
 
 export interface ServiceStatus {
   label: string;
@@ -22,12 +23,13 @@ const DATABASE_STATUS: Record<string, ServiceStatus> = {
 };
 
 export function databaseServiceStatus(
-  project: Pick<DatabaseInstance, 'status' | 'currentStage' | 'noDatabase'>,
+  project: Pick<DatabaseInstance, 'status' | 'currentStage' | 'noDatabase'> & { readonly currentStep?: string },
 ): ServiceStatus {
   // A project created without a database (EXC-426) is running; it just has
   // no database service to report on.
   if (project.noDatabase && project.status === 'ACTIVE') return { label: 'No database', tone: 'neutral' };
   if (project.currentStage === 'FAILED') return DATABASE_STATUS.FAILED;
+  if (isRestoreInterrupted(project)) return { label: 'Restore interrupted', tone: 'error' };
   return DATABASE_STATUS[project.status] ?? { label: project.status, tone: 'neutral' };
 }
 

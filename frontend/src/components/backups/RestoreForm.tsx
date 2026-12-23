@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Clock, RotateCcw } from 'lucide-react';
 import {
   useRestoreFromBackup,
@@ -132,6 +132,8 @@ interface RestoreFormProps {
   readonly backupId?: string;
   // The newest completed backup; null when there is none, undefined while that is not known yet.
   readonly latestBackup?: LatestBackup | null;
+  // The project's restore was interrupted: one started from this form is over, whatever its job still says.
+  readonly interrupted?: boolean;
 }
 
 // Says, before the click, which backup the restore goes back to.
@@ -188,7 +190,7 @@ function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
 
 // Restores this project's backups into a new project, or into this project
 // itself, which a plan with no free project slot can still do.
-export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId, latestBackup }: RestoreFormProps) {
+export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId, latestBackup, interrupted = false }: RestoreFormProps) {
   const mysql = engine === 'mysql';
   const restore = useRestoreFromBackup(projectId);
   const [mode, setMode] = useState<RestoreMode>(initialMode);
@@ -197,6 +199,11 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
   const [targetTime, setTargetTime] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
+
+  const forget = restore.reset;
+  useEffect(() => {
+    if (interrupted) forget();
+  }, [interrupted, forget]);
 
   const startedJobId = restore.data?.status === RESTORE_RUNNING ? restore.data.id : undefined;
   const restoreJob = useRestoreJob(projectId, startedJobId);

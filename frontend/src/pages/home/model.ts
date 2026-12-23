@@ -1,5 +1,6 @@
 import type { DatabaseInstance } from '../../types';
 import { parseInstant } from '../../utils/instant';
+import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../../utils/restoreState';
 
 // What Home and the Projects list work out from the data the Studio already loads.
 // Nothing here is estimated: a number that cannot be known is left out by the caller.
@@ -95,7 +96,9 @@ export function attentionItems(input: { projects: readonly DatabaseInstance[]; t
   const { projects, tokens, apps, now, mayDelete = true } = input;
   const items: AttentionItem[] = [];
   for (const project of projects) {
-    if (isFailed(project)) {
+    if (isRestoreInterrupted(project)) {
+      items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: `: ${restoreInterruptedSentence(project)}`, actions: [{ label: 'Open Backups', to: backupsPath(project.projectId) }] });
+    } else if (isFailed(project)) {
       items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: ' did not finish building.', actions: [{ label: 'See why', to: `/project/${project.projectId}` }] });
     } else if (project.status === 'PAUSED') {
       items.push(pausedItem(project, mayDelete));
@@ -121,7 +124,7 @@ export function healthCounts(projects: readonly DatabaseInstance[]): HealthCount
   const counts: HealthCounts = { running: 0, paused: 0, failing: 0, inProgress: 0 };
   for (const project of projects) {
     if (DELETION_STATES.has(project.status)) continue;
-    if (isFailed(project)) counts.failing++;
+    if (isFailed(project) || isRestoreInterrupted(project)) counts.failing++;
     else if (project.status === 'ACTIVE') counts.running++;
     else if (project.status === 'PAUSED') counts.paused++;
     else counts.inProgress++;
@@ -188,6 +191,7 @@ export function projectStatus(project: DatabaseInstance, services: ProjectServic
     return { key: 'deleting', label: project.status === 'PENDING_DELETION' ? 'Scheduled for deletion' : 'Deleting', tone: 'red' };
   }
   if (isFailed(project)) return { key: 'failed', label: 'Failed', tone: 'red' };
+  if (isRestoreInterrupted(project)) return { key: 'failed', label: 'Restore interrupted', tone: 'red' };
   if (project.status === 'PAUSED') {
     const reason = PAUSE_REASON[project.pauseReason ?? ''];
     return { key: 'paused', label: reason ? `Paused · ${reason}` : 'Paused', tone: 'amber' };
@@ -201,6 +205,7 @@ export function projectStatus(project: DatabaseInstance, services: ProjectServic
 
 export function rowAction(project: DatabaseInstance, status: ProjectStatus): AttentionAction {
   const to = `/project/${project.projectId}`;
+  if (isRestoreInterrupted(project)) return { label: 'Backups', to: backupsPath(project.projectId) };
   if (status.key === 'paused') return { label: 'Resume', resumeProjectId: project.projectId };
   if (status.key === 'empty') return { label: 'Add service', to };
   return { label: 'Open', to };

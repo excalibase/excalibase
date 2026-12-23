@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import type { DatabaseInstance } from '../types';
 
 // A database's read replicas, as GET /api/provision/{projectId}/replicas/ lists them (EXC-956).
 // lag is how far a running replica is behind its source; it is absent while the replica is being
@@ -34,6 +35,15 @@ export const useReadReplicas = (projectId: string, enabled: boolean) =>
     enabled,
     retry: false,
     refetchInterval: 30_000,
+  });
+
+// Why a replica's build failed is on the replica's own record, not in the list.
+export const useFailedReplica = (replicaId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['replica-failure', replicaId],
+    queryFn: async () => (await api.get<DatabaseInstance>(`/provision/${replicaId}`)).data,
+    enabled,
+    retry: false,
   });
 
 // A promotion runs in the background: the POST answers 202 with where it stands, and the status is read until it

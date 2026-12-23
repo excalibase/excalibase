@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { timedOut, tookTooLong } from '../utils/requestTimeout';
 import { listDeploys, type Deploy } from './apps';
 import type { TierType } from '../types';
 import { parseInstant } from '../utils/instant';
@@ -165,6 +166,7 @@ export function templateRefusal(err: unknown): string[] {
     ?.response?.data;
   if (Array.isArray(data?.reasons) && data.reasons.length > 0) return data.reasons.map(String);
   if (typeof data?.error === 'string' && data.error.trim() !== '') return [data.error];
+  if (timedOut(err)) return [tookTooLong('The template was not confirmed')];
   if (!(err as { response?: unknown } | null)?.response)
     return ['The deploy could not be sent: the server could not be reached.'];
   return ['The template was not deployed.'];

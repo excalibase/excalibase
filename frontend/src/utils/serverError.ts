@@ -1,4 +1,5 @@
 import { isAxiosError } from 'axios';
+import { timedOut, tookTooLong } from './requestTimeout';
 
 interface FailedResponse {
   status?: number;
@@ -21,9 +22,15 @@ export function serverErrorMessage(err: unknown, fallback: string): string {
     if ((response.status ?? 0) >= 500) return `${fallback}: the server hit an error. Try again in a moment.`;
     return fallback;
   }
+  if (timedOut(err)) return tookTooLong(fallback);
   if (isAxiosError(err)) return `${fallback}: the server could not be reached.`;
   if (err instanceof Error && err.message) return err.message;
   return fallback;
+}
+
+// The HTTP status a failed call was answered with, if it was answered.
+export function serverErrorStatus(err: unknown): number | undefined {
+  return (err as { response?: FailedResponse } | null | undefined)?.response?.status;
 }
 
 // The machine-readable code a refusal carries ({"code": "..."}), if any, so a

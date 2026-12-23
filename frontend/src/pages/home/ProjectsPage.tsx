@@ -8,6 +8,8 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { cn } from '../../utils/cn';
 import { containsLabel, lastUsedAt, projectStatus, relativeTime, rowAction, servicesOf, type ProjectServices, type ProjectStatus, type Tone } from './model';
 import { ResumeButton } from './ResumeButton';
+import { RestoreInterruptedNotice } from '../../components/shared/RestoreInterrupted';
+import { isRestoreInterrupted } from '../../utils/restoreState';
 import { useProjectServices, type LoadedServices } from './useHomeData';
 import type { DatabaseInstance } from '../../types';
 import { ContainerLinks, containerPath } from '../../components/containers/ContainerNav';
@@ -151,6 +153,9 @@ export function ProjectsPage() {
         )}
       </div>
       <ContainerLinks />
+      {projects.filter(isRestoreInterrupted).map((p) => (
+        <RestoreInterruptedNotice key={p.projectId} project={p} name={p.projectName?.trim() || p.projectId} />
+      ))}
       <DataTable
         label="Projects"
         columns={tableColumns}

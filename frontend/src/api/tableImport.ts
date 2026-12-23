@@ -1,4 +1,5 @@
 import { api } from './client';
+import { IMPORT_TIMEOUT_MS, PREVIEW_TIMEOUT_MS } from './requestLimits';
 import { serverErrorMessage } from '../utils/serverError';
 import { formatBytes } from '../utils/formatBytes';
 
@@ -110,8 +111,6 @@ export interface ImportResult {
 }
 
 // An import can stream a large file into COPY; the server's own deadline is 15 minutes.
-const IMPORT_TIMEOUT_MS = 16 * 60 * 1000;
-const PREVIEW_TIMEOUT_MS = 2 * 60 * 1000;
 
 export function buildPreviewForm(file: File, settings: ReadSettings): FormData {
   const form = new FormData();
