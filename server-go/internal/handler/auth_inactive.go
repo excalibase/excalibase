@@ -5,13 +5,14 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-// DeletionQueue tells whether a switched-off account is only waiting to be
-// deleted; a suspension wins when both hold.
+// DeletionQueue tells whether a switched-off account is off for a deletion,
+// and whether it can still be kept; a suspension wins when both hold.
 type DeletionQueue interface {
-	AwaitingDeletion(ctx context.Context, userID string) (bool, error)
+	AwaitingDeletion(ctx context.Context, userID string) (accountdelete.PendingKind, error)
 }
 
 // SetDeletionQueue lets a sign-in refusal tell a pending deletion from a suspension.
@@ -30,6 +31,7 @@ var (
 		message: "this account is waiting to be deleted. To keep it, use the cancel link in the email we sent you",
 		oauth:   "deletion_pending",
 	}
+	goingAccount = inactiveAccount{message: "this account is being deleted", oauth: "deletion_running"}
 )
 
 // inactiveReason is why a switched-off account cannot sign in. Every sign-in
@@ -38,11 +40,14 @@ func (h *AuthHandler) inactiveReason(ctx context.Context, user *domain.User) (in
 	if h.deletionQueue == nil {
 		return suspendedAccount, nil
 	}
-	leaving, err := h.deletionQueue.AwaitingDeletion(ctx, user.ID)
-	if err != nil || !leaving {
+	pending, err := h.deletionQueue.AwaitingDeletion(ctx, user.ID)
+	switch {
+	case err != nil || pending == accountdelete.NotPending:
 		return suspendedAccount, err
+	case pending == accountdelete.PendingCancellable:
+		return leavingAccount, nil
 	}
-	return leavingAccount, nil
+	return goingAccount, nil
 }
 
 func (h *AuthHandler) refuseInactive(w http.ResponseWriter, r *http.Request, user *domain.User) {

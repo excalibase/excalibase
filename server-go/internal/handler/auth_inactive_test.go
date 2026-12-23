@@ -9,18 +9,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/go-chi/chi/v5"
 )
 
 type deletionQueue struct {
-	waiting bool
+	pending accountdelete.PendingKind
 	err     error
 }
 
-func (q deletionQueue) AwaitingDeletion(context.Context, string) (bool, error) {
-	return q.waiting, q.err
+func (q deletionQueue) AwaitingDeletion(context.Context, string) (accountdelete.PendingKind, error) {
+	return q.pending, q.err
 }
 
 // A switched-off account is told why it is: waiting to be deleted is not a suspension.
@@ -31,7 +32,8 @@ func TestAuthLogin_SaysWhyTheAccountIsOff(t *testing.T) {
 		say   string
 	}{
 		"suspended":           {deletionQueue{}, http.StatusForbidden, "this account is suspended"},
-		"waiting for removal": {deletionQueue{waiting: true}, http.StatusForbidden, "this account is waiting to be deleted"},
+		"waiting for removal": {deletionQueue{pending: accountdelete.PendingCancellable}, http.StatusForbidden, "cancel link"},
+		"no way back":         {deletionQueue{pending: accountdelete.PendingFinal}, http.StatusForbidden, "this account is being deleted"},
 		"no deletion lookup":  {nil, http.StatusForbidden, "this account is suspended"},
 		"lookup failed":       {deletionQueue{err: errors.New("db down")}, http.StatusInternalServerError, "sign-in failed"},
 	}
@@ -55,4 +57,3 @@ func TestAuthLogin_SaysWhyTheAccountIsOff(t *testing.T) {
 		})
 	}
 }
-
