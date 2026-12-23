@@ -37,7 +37,7 @@ const (
 	ActivitySourceRealtime       ActivitySource = "realtime"
 	ActivitySourceStorage        ActivitySource = "storage"
 	// ActivitySourceDatabase is client work read from the database itself,
-	// for engines whose apps connect directly (MySQL, EXC-588).
+	// which clients connect to directly (EXC-588, EXC-1170).
 	ActivitySourceDatabase ActivitySource = "database"
 )
 

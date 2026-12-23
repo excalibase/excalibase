@@ -157,9 +157,7 @@ func startIdlePauseScheduler(
 			DashboardURL: studioURL(cfg),
 		}),
 	})
-	if reader := mysqlIdleActivity(provSvc.MySQLWorkReader()); reader != nil {
-		scheduler.SetEngineActivity(domain.MySQL, reader, sqlStore)
-	}
+	provSvc.WireIdleActivity(scheduler, sqlStore)
 	scheduler.Start(context.Background())
 	log.Printf("Idle auto-pause sweep started (every %s; warning at N-1 days, pause at N per tier)", cfg.AutoPauseInterval)
 	return scheduler.Stop
@@ -419,15 +417,6 @@ func buildK8sFactory(cfg config.AppConfig, k8sClient k8s.KubeClient) *provisione
 // without the MOCO operator their build could only fail after the project exists.
 func mysqlCreationClosed(cfg config.AppConfig) bool {
 	return !cfg.MySQLCreationOn()
-}
-
-// mysqlIdleActivity is what the idle sweep judges MySQL projects by: their
-// clients' work read from mysqld (EXC-588, EXC-592).
-func mysqlIdleActivity(mysql service.MySQLWorkReader) service.EngineActivityReader {
-	if mysql == nil {
-		return nil
-	}
-	return service.NewMySQLEngineActivity(mysql)
 }
 
 // Teardown wait budget. CNPG finalizers plus PVC release routinely take a

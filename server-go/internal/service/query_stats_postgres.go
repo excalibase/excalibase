@@ -40,18 +40,8 @@ func buildProjectStatementRoleFilter() string {
 		" WHERE starts_with(lower(r.rolname), p.prefix))))"
 }
 
-// notPlatformStatement is true for a row whose statement text does not carry the
-// marker the platform puts in its own statements (EXC-1082). The platform's
-// catalog reads run as excalibase_app, the same role as the customer's Studio SQL
-// and the API, so the role cannot tell them apart; the marker comment can. The
-// marker sits just after the statement's first keyword, because Postgres 18
-// cuts a comment in front of a statement out of pg_stat_statements' text; the
-// same window is used by platformsql.IsMarked. pg_stat_activity keeps leading
-// white space, so it is skipped.
-func notPlatformStatement(column string) string {
-	return "NOT coalesce(strpos(left(ltrim(" + column + ", E' \\t\\r\\n'), " + strconv.Itoa(platformsql.SearchWindow) + "), " +
-		sqlQuote(platformsql.Marker) + ") > 0, false)"
-}
+// notPlatformStatement is platformsql.UnmarkedSQL, for the query views.
+func notPlatformStatement(column string) string { return platformsql.UnmarkedSQL(column) }
 
 func sqlQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
