@@ -163,7 +163,7 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `get_metrics` | `GET .../metrics/current` and, with `history`, `.../metrics/history?limit=N`; on a single host also `GET /api/projects/{id}/containers/metrics` (the project's own containers on a single host: state, health, CPU, memory, network; samples over `container_range`). A platform that does not report them leaves a `containersNote` and the database answer whole. A project with no database (409 or 404 from the database route) still gets its containers, with a `databaseNote` |
 | `list_alerts` | `GET /api/alerts/project/{id}/` |
 | `get_database_info` | `GET /api/provision/{id}/cluster`: disk, size, plan, settings (Postgres on Kubernetes only; MySQL and single host are refused) |
-| `get_db_endpoint` | `GET /api/projects/{id}/db-endpoint/`: host, port, CA and connection strings without the password; opening the port stays in Studio |
+| `get_db_endpoint` | `GET /api/projects/{id}/db-endpoint/`: host, port, CA and one connection string (`connectionString`, `<password>` in place of the password), none while the public port is closed; a verifying string names `<projectId>-ca.crt`, where `caCertificate` is to be saved; opening the port stays in Studio |
 | `get_db_read_address` | `GET /api/projects/{id}/db-read-address/`; offered only while `FEATURE_DBREADADDRESS` is on |
 | `get_db_bans` | `GET /api/projects/{id}/db-endpoint/bans/`; the addresses blocked at the public database port; offered only while `FEATURE_DBGUARD` is on; blocking and lifting stay in Studio |
 | `get_auth_settings` | `GET .../auth-settings/`, plus `.../auth-providers/` while `FEATURE_AUTHOAUTH` is on: how end users may sign in; secrets never; every write stays in Studio |

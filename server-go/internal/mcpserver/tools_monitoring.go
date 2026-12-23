@@ -39,13 +39,13 @@ func monitoringTools() []entry {
 			"Backups are not covered: no alert here does not mean backups are fine. Read-only.", readTool, listAlerts),
 		tool("get_database_info", "The project database's disk (size, limit, used), plan, CPU, memory and tunable settings; use it when a disk fills up. No secrets. "+
 			"Postgres on Kubernetes only: a MySQL project, or a database on a single host, is refused.", readTool, getDatabaseInfo),
-		tool("get_db_endpoint", "Where to connect to the project's database from outside: host, port, TLS and CA certificate, and connection strings that carry no password. "+
+		tool("get_db_endpoint", "Where to connect to the project's database from outside: host, port, TLS and CA certificate, and the connection string with <password> in place of the password, the same one Studio shows. A string with sslrootcert or ssl-ca needs caCertificate saved as <projectId>-ca.crt in the folder you connect from. "+
 			"There is no internal address: an app hosted on Excalibase gets DATABASE_URL injected (declare it with database_env in create_app or update_app). "+
 			"Needs Developer. Opening or closing the public port is an Admin's choice in Studio.", readTool, getDBEndpoint),
 		tool("get_auth_settings", "How the project's end users may sign in: email verification and site URL always; redirect URLs and who may sign up only while a sign-in flag "+
 			"(OAuth, email code or guest) is on; email codes and guest sign-in while their features are on; and the OAuth providers with their callback URLs while OAuth is on. "+
 			"mfaEnabled says whether end-user MFA is on (its key is never shown). Client secrets are never shown. Read-only; needs Developer.", readTool, getAuthSettings),
-		tool("get_db_read_address", "The database's read-only public address to its replicas, and whether it is on. Needs Developer. Read-only.",
+		tool("get_db_read_address", "The database's read-only public address to its replicas, and whether it is on. Its connection string verifies the server: save the caCertificate from get_db_endpoint as <projectId>-ca.crt. Needs Developer. Read-only.",
 			readTool, getDBReadAddress),
 	}
 }
@@ -80,23 +80,28 @@ type endpointStringsView struct {
 }
 
 type endpointView struct {
-	PublicOffered     bool                `json:"publicOffered"`
-	PublicEnabled     bool                `json:"publicEnabled"`
-	Available         bool                `json:"available"`
-	Host              string              `json:"host"`
-	Port              int                 `json:"port"`
-	RequireTLS        bool                `json:"requireTls"`
-	Database          string              `json:"database"`
-	Username          string              `json:"username"`
-	ConnectionStrings endpointStringsView `json:"connectionStrings"`
-	CACertificate     string              `json:"caCertificate"`
-	MongoPort         int                 `json:"mongoPort,omitempty"`
-	MongoAvailable    *bool               `json:"mongoAvailable,omitempty"`
-	SingleHost        bool                `json:"singleHost,omitempty"`
-	Engine            string              `json:"engine,omitempty"`
+	ProjectID         string              `json:"projectId"`
+	PublicOffered bool   `json:"publicOffered"`
+	PublicEnabled bool   `json:"publicEnabled"`
+	Available     bool   `json:"available"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	RequireTLS    bool   `json:"requireTls"`
+	Database      string `json:"database"`
+	Username      string `json:"username"`
+	// ConnectionStrings is what the API sends; a tool answers with ConnectionString alone, the one Studio shows.
+	ConnectionStrings *endpointStringsView `json:"connectionStrings,omitempty"`
+	ConnectionString  string               `json:"connectionString,omitempty"`
+	MongoString       string               `json:"mongoConnectionString,omitempty"`
+	CACertificate     string               `json:"caCertificate"`
+	MongoPort         int                  `json:"mongoPort,omitempty"`
+	MongoAvailable    *bool                `json:"mongoAvailable,omitempty"`
+	SingleHost        bool                 `json:"singleHost,omitempty"`
+	Engine            string               `json:"engine,omitempty"`
 }
 
 type readAddressView struct {
+	ProjectID        string `json:"projectId"`
 	Engine           string `json:"engine,omitempty"`
 	Replicas         int    `json:"replicas"`
 	Reason           string `json:"reason,omitempty"`
@@ -265,11 +270,76 @@ func getDatabaseInfo(ctx context.Context, c *call, in projectArg) (any, error) {
 }
 
 func getDBEndpoint(ctx context.Context, c *call, in projectArg) (any, error) {
-	return readView[endpointView](ctx, c, in.ProjectID, func(id string) string { return projectsAPI + id + "/db-endpoint/" })
+	read, err := readView[endpointView](ctx, c, in.ProjectID, func(id string) string { return projectsAPI + id + "/db-endpoint/" })
+	if view, ok := read.(endpointView); ok {
+		return view.oneString(), err
+	}
+	return read, err
 }
 
 func getDBReadAddress(ctx context.Context, c *call, in projectArg) (any, error) {
-	return readView[readAddressView](ctx, c, in.ProjectID, func(id string) string { return projectsAPI + id + "/db-read-address/" })
+	read, err := readView[readAddressView](ctx, c, in.ProjectID, func(id string) string { return projectsAPI + id + "/db-read-address/" })
+	if view, ok := read.(readAddressView); ok {
+		return view.asShown(), err
+	}
+	return read, err
+}
+
+// oneString keeps of the API's strings the one Studio shows: none unless the public port is open and
+// answering, the checked one where TLS is required, with the placeholder where the password goes.
+func (v endpointView) oneString() endpointView {
+	both := v.ConnectionStrings
+	v.ConnectionStrings = nil
+	if both == nil || !v.PublicEnabled || !v.Available || v.Port <= 0 {
+		return v
+	}
+	chosen := both.AllowPlaintext
+	// MySQL has the one TLS string only.
+	if chosen == "" || (v.RequireTLS && !v.SingleHost) {
+		chosen = both.RequireTLS
+	}
+	v.ConnectionString = withCAFile(readAddressString(chosen), v.ProjectID)
+	if v.MongoAvailable != nil && *v.MongoAvailable && v.MongoPort > 0 {
+		v.MongoString = withPasswordPlaceholder(both.MongoRequireTLS)
+	}
+	return v
+}
+
+func (v readAddressView) asShown() readAddressView {
+	v.ConnectionString = withCAFile(readAddressString(v.ConnectionString), v.ProjectID)
+	return v
+}
+
+// caFileName is the file the customer saves the certificate as, the name Studio's download has. It is not an
+// infrastructure name.
+func caFileName(projectID string) string {
+	return fmt.Sprintf("%s-ca.crt", projectID)
+}
+
+// A string that verifies the server does not connect alone: it names the certificate, which the tool
+// description says to save under that name.
+func withCAFile(uri, projectID string) string {
+	switch {
+	case strings.HasSuffix(uri, "sslmode="+domain.SSLModeVerifyFull):
+		return uri + "&sslrootcert=" + caFileName(projectID)
+	case strings.HasSuffix(uri, "ssl-mode="+domain.MySQLSSLMode):
+		return uri + "&ssl-ca=" + caFileName(projectID)
+	}
+	return uri
+}
+
+// readAddressString asks for TLS where the API's string only prefers it (a hosted database always serves
+// it) and marks where the password goes.
+func readAddressString(uri string) string {
+	if rest, prefers := strings.CutSuffix(uri, "sslmode="+domain.SSLModePrefer); prefers {
+		uri = rest + "sslmode=" + domain.SSLModeRequire
+	}
+	return withPasswordPlaceholder(uri)
+}
+
+// The API's strings carry a user and no password; an @ in a user name is escaped, so the first one ends it.
+func withPasswordPlaceholder(uri string) string {
+	return strings.Replace(uri, "@", ":<password>@", 1)
 }
 
 // readView resolves the project and reads one route into the view V.

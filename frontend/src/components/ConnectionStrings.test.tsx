@@ -179,7 +179,7 @@ describe('ConnectionStrings — DocumentDB', () => {
     const uri = await screen.findByTestId('conn-mongo-public');
     expect(uri).toHaveTextContent('tls=true');
     expect(uri).not.toHaveTextContent('tls=false');
-    expect(screen.getByTestId('conn-postgres-public')).toHaveTextContent('sslmode=prefer');
+    expect(screen.getByTestId('conn-postgres-public')).toHaveTextContent('sslmode=require');
   });
 
   test('authenticates the way the gateway was proven to accept', async () => {

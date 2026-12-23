@@ -4,8 +4,9 @@ import { useHostsApps } from '../hooks/useHostsApps';
 import { AppsConnectionNote } from './AppsConnectionNote';
 import { useProjectEndpoint } from '../api/projectEndpoint';
 import { Button } from './Button';
+import { CertificateAuthority, CertificateHowTo } from './CertificateAuthority';
 import { Copy, Loader2 } from 'lucide-react';
-import { NOT_REACHABLE, connectAddress, userinfo } from './ConnectionParts';
+import { NOT_REACHABLE, connectAddress, postgresUri } from './ConnectionParts';
 import { ResetPasswordButton } from './ResetPasswordButton';
 
 interface CredentialsViewerProps {
@@ -14,7 +15,7 @@ interface CredentialsViewerProps {
 
 export function CredentialsViewer({ projectId }: CredentialsViewerProps) {
   const { data: credentials, isLoading, error } = useCredentials(projectId);
-  const { data: endpoint } = useProjectEndpoint(projectId);
+  const { data: endpoint, isLoading: addressLoading, isError: addressFailed } = useProjectEndpoint(projectId);
   const hostsApps = useHostsApps(projectId);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -45,7 +46,7 @@ export function CredentialsViewer({ projectId }: CredentialsViewerProps) {
   const address = connectAddress(endpoint);
   const connectionString = address.kind === 'none'
     ? null
-    : `postgresql://${userinfo(credentials.username)}@${address.host}:${address.port}/${credentials.databaseName}?sslmode=${credentials.sslMode ?? 'require'}`;
+    : postgresUri(credentials.username, address, credentials.databaseName, endpoint);
   const rows: [string, string][] = [
     ...(address.kind === 'none' ? [] : [['Host', address.host], ['Port', String(address.port)]] as [string, string][]),
     ['Database', credentials.databaseName],
@@ -59,7 +60,9 @@ export function CredentialsViewer({ projectId }: CredentialsViewerProps) {
         <ResetPasswordButton projectId={projectId} />
       </div>
 
-      {address.kind === 'none' && !hostsApps && <p className="text-sm text-text-secondary">{NOT_REACHABLE}</p>}
+      {addressLoading && <p className="text-sm text-text-secondary">Reading the connection address…</p>}
+      {addressFailed && <p className="text-sm text-color-error">We could not read the connection address. Reload the page to try again.</p>}
+      {endpoint && address.kind === 'none' && !hostsApps && <p className="text-sm text-text-secondary">{NOT_REACHABLE}</p>}
       {hostsApps && <AppsConnectionNote />}
 
       <div className="space-y-2">
@@ -89,6 +92,12 @@ export function CredentialsViewer({ projectId }: CredentialsViewerProps) {
             </Button>
           </div>
           <code className="block text-xs text-text-primary bg-bg-primary px-3 py-2 rounded mt-2 break-all">{connectionString}</code>
+          {!endpoint?.singleHost && (
+            <div className="mt-2 space-y-2">
+              {endpoint?.requireTls && endpoint.caCertificate && <CertificateHowTo projectId={projectId} />}
+              <CertificateAuthority projectId={projectId} pem={endpoint?.caCertificate ?? ''} />
+            </div>
+          )}
         </div>
       )}
     </div>
