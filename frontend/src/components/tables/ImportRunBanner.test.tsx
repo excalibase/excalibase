@@ -10,7 +10,7 @@ const gate = vi.hoisted(() => ({ ask: true }));
 vi.mock('../../hooks/useProjectGate', () => ({ useProjectRead: () => ({ ask: gate.ask, blocked: !gate.ask }) }));
 
 const run = (over: Partial<ImportRun> = {}): ImportRun =>
-  ({ id: 'imp-1', status: 'RUNNING', schema: 'public', table: 'people', mode: 'create', ...over });
+  ({ id: 'imp-1', status: 'RUNNING', accepted: true, schema: 'public', table: 'people', mode: 'create', ...over });
 const answer = (...runs: ImportRun[]) => ({ data: runs }) as never;
 const now = () => new Date().toISOString();
 
@@ -65,5 +65,17 @@ describe('ImportRunBanner', () => {
     show();
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(api.get).not.toHaveBeenCalled();
+  });
+
+  test('an import answered on the spot is not announced, and one is once it is left running', async () => {
+    vi.mocked(api.get)
+      .mockResolvedValueOnce(answer(run({ accepted: undefined })))
+      .mockResolvedValue(answer(run()));
+    show();
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(screen.queryByTestId('import-run-banner')).not.toBeInTheDocument();
+    expect(await screen.findByText(/Importing into public.people/)).toBeInTheDocument();
+    vi.mocked(api.get).mockResolvedValue(answer(run({ status: 'FAILED', accepted: undefined, finishedAt: now() })));
+    await waitFor(() => expect(screen.queryByTestId('import-run-banner')).not.toBeInTheDocument());
   });
 });

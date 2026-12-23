@@ -115,6 +115,8 @@ export interface ImportResult {
 export interface ImportRun extends ImportResult {
   id: string;
   status: 'RUNNING' | 'COMPLETED' | 'FAILED' | 'UNKNOWN';
+  // Set on a run whose request was answered 202 and left it running.
+  accepted?: boolean;
   error?: string;
   rowErrors?: RowError[];
   finishedAt?: string;

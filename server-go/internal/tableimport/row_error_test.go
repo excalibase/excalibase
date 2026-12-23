@@ -8,8 +8,8 @@ import (
 	"github.com/lib/pq"
 )
 
-// A row error is kept with the import's record, so it says the line, the column and the kind of fault, never
-// what the cell held (EXC-1179).
+// The caller reads the database's own message about their own row. What is kept with the import's record says the
+// line, the column and the kind of fault, never what the cell held (EXC-1179).
 func TestARefusedRowNeverQuotesTheCell(t *testing.T) {
 	const cell = "4111-1111-secret"
 	cases := []struct {
@@ -32,12 +32,39 @@ func TestARefusedRowNeverQuotesTheCell(t *testing.T) {
 		if !errors.As(classify(&tc.pqErr, []int{10, 11}), &rowErrs) {
 			t.Fatalf("%s: not a row error", tc.pqErr.Code)
 		}
-		got := rowErrs.Errors[0]
+		if now := rowErrs.Errors[0]; now.Line != 11 || now.Message != tc.pqErr.Message {
+			t.Errorf("%s: the caller reads %+v", tc.pqErr.Code, now)
+		}
+		var kept *RowErrors
+		if !errors.As(Storable(rowErrs), &kept) {
+			t.Fatalf("%s: nothing to keep", tc.pqErr.Code)
+		}
+		got := kept.Errors[0]
 		if got.Line != 11 || got.Column != tc.column || !strings.Contains(got.Message, tc.want) || got.Value != "" {
 			t.Errorf("%s: %+v, want column %q and %q", tc.pqErr.Code, got, tc.column, tc.want)
 		}
-		if strings.Contains(rowErrs.Error(), cell) {
-			t.Errorf("%s: the sentence quotes the cell: %s", tc.pqErr.Code, rowErrs.Error())
+		if strings.Contains(kept.Error(), cell) {
+			t.Errorf("%s: the sentence quotes the cell: %s", tc.pqErr.Code, kept.Error())
+		}
+	}
+}
+
+// A customer's trigger writes the message, and can write the rule and column names too.
+func TestWhatATriggerSaysIsNotKept(t *testing.T) {
+	const cell = "4111-secret"
+	where := "PL/pgSQL function check_row() line 3 at RAISE\nCOPY imp, line 2"
+	for _, pqErr := range []pq.Error{
+		{Code: "42501", Message: "not allowed: " + cell, Where: where},
+		{Code: "23514", Message: cell, Constraint: cell, Column: cell, Where: where},
+	} {
+		refusal := classify(&pqErr, []int{10, 11})
+		if !strings.Contains(refusal.Error(), cell) {
+			t.Errorf("%s: the caller reads %s", pqErr.Code, refusal)
+		}
+		kept := Storable(refusal)
+		var rowErrs *RowErrors
+		if strings.Contains(kept.Error(), cell) || (errors.As(kept, &rowErrs) && rowErrs.Errors[0].Column != "") {
+			t.Errorf("%s: kept %s", pqErr.Code, kept)
 		}
 	}
 }

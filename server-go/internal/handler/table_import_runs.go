@@ -37,9 +37,11 @@ func (h *TableImportHandler) SetAnnouncer(announce func(ctx context.Context, pro
 
 func importFailure(err error) importrun.Failure {
 	status, known := importStatus(err)
-	failure := importrun.Failure{Status: status, Message: importErrorMessage(err), Known: known}
+	// A failure is what the run's record keeps; the request's own answer is written from err itself.
+	kept := tableimport.Storable(err)
+	failure := importrun.Failure{Status: status, Message: importErrorMessage(kept), Known: known}
 	var rowErrs *tableimport.RowErrors
-	if errors.As(err, &rowErrs) {
+	if errors.As(kept, &rowErrs) {
 		failure.RowErrors = rowErrs.Errors
 	}
 	return failure
@@ -53,7 +55,7 @@ type importJob struct {
 }
 
 // Import validates the chosen options and loads the whole file. A load that outlasts the wait is answered 202 with
-// its run, which goes on and is read back by id.
+// its run, which goes on and is read back by id. A request dropped before that answer stops the load.
 func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 	lim, ok := h.projectLimits(w, r)
 	if !ok {
@@ -166,7 +168,7 @@ func (h *TableImportHandler) record(ctx context.Context, job importJob, result t
 	}
 	if loadErr != nil {
 		details[auditKeyOutcome] = sigKeyRefused
-		details["reason"] = importErrorMessage(loadErr)
+		details["reason"] = importErrorMessage(tableimport.Storable(loadErr))
 	}
 	encoded, _ := json.Marshal(details)
 	now := time.Now()

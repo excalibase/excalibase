@@ -88,6 +88,11 @@ func (t *ImportRunTable) SetTx(ctx context.Context, projectID, id, txID string) 
 		importRunKey(projectID), id, txID)
 }
 
+func (t *ImportRunTable) MarkAccepted(ctx context.Context, projectID, id string) (bool, error) {
+	return t.changed(ctx, `UPDATE migration_history_records SET record = jsonb_set(record, '{accepted}', 'true'::jsonb) WHERE project_id = $1 AND id = $2 AND record->>'status' = 'RUNNING'`,
+		importRunKey(projectID), id)
+}
+
 func (t *ImportRunTable) Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error) {
 	stamp, err := json.Marshal(domain.UTCTime{Time: at})
 	if err != nil {

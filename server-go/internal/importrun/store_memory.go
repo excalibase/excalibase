@@ -68,6 +68,10 @@ func (s *MemoryStore) SetTx(_ context.Context, projectID, id, txID string) (bool
 	return s.update(projectID, id, func(r *Run) bool { r.TxID = txID; return true })
 }
 
+func (s *MemoryStore) MarkAccepted(_ context.Context, projectID, id string) (bool, error) {
+	return s.update(projectID, id, func(r *Run) bool { r.Accepted = true; return true })
+}
+
 func (s *MemoryStore) Heartbeat(_ context.Context, projectID, id string, at time.Time) (bool, error) {
 	return s.update(projectID, id, func(r *Run) bool { r.HeartbeatAt = stamp(at); return true })
 }

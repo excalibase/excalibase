@@ -19,7 +19,7 @@ function sentence(run: ImportRun): string {
   return [`Import into ${table}:`, run.error, ...rows].join(' ');
 }
 
-// ImportRunBanner says how the project's latest background import stands, also after a reload (EXC-1179).
+// ImportRunBanner says how the project's latest import that answered 202 stands, also after a reload (EXC-1179).
 export function ImportRunBanner({ projectId, pollMs = IMPORT_POLL_MS }: { readonly projectId: string; readonly pollMs?: number }) {
   const queryClient = useQueryClient();
   const { ask } = useProjectRead(projectId, 'developer');
@@ -36,7 +36,8 @@ export function ImportRunBanner({ projectId, pollMs = IMPORT_POLL_MS }: { readon
     if (latest?.status === 'COMPLETED') queryClient.invalidateQueries({ queryKey: ['schema-tables', projectId] });
   }, [latest?.id, latest?.status, projectId, queryClient]);
 
-  if (!latest || latest.id === dismissed || !isNews(latest)) return null;
+  // An import answered on the spot has already told its caller how it ended.
+  if (!latest?.accepted || latest.id === dismissed || !isNews(latest)) return null;
 
   const dismiss = () => {
     localStorage.setItem(dismissedKey(projectId), latest.id);

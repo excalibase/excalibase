@@ -101,3 +101,21 @@ func TestImportRunsGoWithTheirProject(t *testing.T) {
 		}
 	}
 }
+
+func TestAnImportIsMarkedAcceptedWhileItRuns(t *testing.T) {
+	runs := NewImportRunTable(testStore(t))
+	ctx := context.Background()
+	for id, status := range map[string]importrun.Status{"imp-running": importrun.Running, "imp-done": importrun.Completed} {
+		if err := runs.Insert(ctx, importrun.Run{ID: id, ProjectID: "marked", Status: status, Table: id}); err != nil {
+			t.Fatal(err)
+		}
+		marked, err := runs.MarkAccepted(ctx, "marked", id)
+		if err != nil || marked != (status == importrun.Running) {
+			t.Fatalf("%s: marked %v %v", id, marked, err)
+		}
+		got, err := runs.Get(ctx, "marked", id)
+		if err != nil || got.Accepted != marked || got.Table != id {
+			t.Fatalf("%s: %+v %v", id, got, err)
+		}
+	}
+}

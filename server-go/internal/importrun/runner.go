@@ -31,7 +31,10 @@ const (
 // Work loads the rows. It calls hooks.Begun before it writes anything.
 type Work func(ctx context.Context, hooks tableimport.Hooks) (tableimport.Result, error)
 
-var errStopped = errors.New("the import was stopped by an internal error")
+var (
+	errStopped = errors.New("the import was stopped by an internal error")
+	errDropped = errors.New("the request was dropped before the import was accepted")
+)
 
 // Runner runs the imports of this replica and settles those a stopped one left.
 type Runner struct {
@@ -64,6 +67,11 @@ type Handle struct {
 	done  chan struct{}
 	run   Run
 	err   error
+	// abandon stops the work of a run no caller was told to come back for.
+	abandon context.CancelCauseFunc
+
+	mu                sync.Mutex
+	accepted, closing bool
 }
 
 func newID(now time.Time) (string, error) {
@@ -74,7 +82,7 @@ func newID(now time.Time) (string, error) {
 	return "imp-" + now.UTC().Format("20060102-150405.000000") + "-" + hex.EncodeToString(random), nil
 }
 
-// Start records run as RUNNING and runs work apart from ctx's cancellation. done is called once the work has ended.
+// Start records run as RUNNING and runs work apart from ctx's cancellation, which only Await applies. done is called once the work has ended.
 // A run that cannot be recorded is not started, and done is not called.
 func (r *Runner) Start(ctx context.Context, run Run, work Work, done func()) (*Handle, error) {
 	now := time.Now()
@@ -90,13 +98,14 @@ func (r *Runner) Start(ctx context.Context, run Run, work Work, done func()) (*H
 	r.held[id] = true
 	r.mu.Unlock()
 	r.running.Add(1)
-	handle := &Handle{r: r, first: run, done: make(chan struct{})}
-	go r.execute(context.WithoutCancel(ctx), handle, work, done)
+	workCtx, abandon := context.WithCancelCause(context.WithoutCancel(ctx))
+	handle := &Handle{r: r, first: run, done: make(chan struct{}), abandon: abandon}
+	go r.execute(context.WithoutCancel(ctx), workCtx, handle, work, done)
 	return handle, nil
 }
 
 // Await is the request's answer: the settled run and the work's own error when it ends within the wait, else the
-// RUNNING run and false.
+// RUNNING run, now accepted, and false. A request dropped before then stops the work and waits for it to end.
 func (h *Handle) Await(ctx context.Context, async bool) (Run, error, bool) {
 	wait := h.r.syncWait
 	if async {
@@ -113,7 +122,41 @@ func (h *Handle) Await(ctx context.Context, async bool) (Run, error, bool) {
 	case <-h.done:
 		return h.run, h.err, true
 	default:
-		return h.first, nil, false
+	}
+	if ctx.Err() != nil {
+		h.abandon(errDropped)
+	} else if h.accept() {
+		h.markAccepted(ctx)
+		run := h.first
+		run.Accepted = true
+		return run, nil, false
+	}
+	<-h.done
+	return h.run, h.err, true
+}
+
+// accept leaves the run to go on without its request; false when its work has ended, so the answer is the result.
+func (h *Handle) accept() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.accepted = !h.closing
+	return h.accepted
+}
+
+// close ends the time in which the run can be accepted, and says whether it was.
+func (h *Handle) close() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closing = true
+	return h.accepted
+}
+
+// markAccepted records it while the run is still RUNNING; the settled record carries it either way.
+func (h *Handle) markAccepted(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if _, err := h.r.store.MarkAccepted(ctx, h.first.ProjectID, h.first.ID); err != nil {
+		log.Printf("WARN: table import %s of %s: record that it was accepted: %v", h.first.ID, h.first.ProjectID, err)
 	}
 }
 
@@ -132,7 +175,8 @@ func (r *Runner) Wait(ctx context.Context) bool {
 	}
 }
 
-func (r *Runner) execute(ctx context.Context, h *Handle, work Work, done func()) {
+// execute runs work under workCtx; ctx, which nothing cancels, is what the outcome is checked and recorded under.
+func (r *Runner) execute(ctx, workCtx context.Context, h *Handle, work Work, done func()) {
 	defer func() {
 		r.mu.Lock()
 		delete(r.held, h.first.ID)
@@ -141,7 +185,8 @@ func (r *Runner) execute(ctx context.Context, h *Handle, work Work, done func())
 		close(h.done)
 		r.running.Done()
 	}()
-	runCtx, cancel := context.WithTimeout(ctx, r.limit)
+	defer h.abandon(nil)
+	runCtx, cancel := context.WithTimeout(workCtx, r.limit)
 	defer cancel()
 	stopBeat := r.startHeartbeat(h.first, cancel)
 	final := h.first
@@ -159,6 +204,10 @@ func (r *Runner) execute(ctx context.Context, h *Handle, work Work, done func())
 	result, err := guarded(runCtx, work, hooks)
 	stopBeat()
 	h.run, h.err = r.conclude(ctx, runCtx, final, result, err)
+	if h.run.Status == Failed && errors.Is(context.Cause(runCtx), errDropped) {
+		h.run.Error = droppedUnsaved
+	}
+	h.run.Accepted = h.close()
 	r.save(ctx, h.run)
 }
 

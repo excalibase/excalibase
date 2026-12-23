@@ -204,7 +204,7 @@ func TestIntegration_AnotherSchemaAndAChosenPrimaryKey(t *testing.T) {
 	opts.Mode = ModeAppend
 	_, err := testLoader().Load(context.Background(), appDB, opts, csvSource(t, "code,total\nA1,2\n"))
 	var rowErrs *RowErrors
-	if !errors.As(err, &rowErrs) || !strings.Contains(rowErrs.Errors[0].Message, "same unique value") {
+	if !errors.As(err, &rowErrs) || !strings.Contains(rowErrs.Errors[0].Message, "duplicate") {
 		t.Fatalf("duplicate key: %v", err)
 	}
 }

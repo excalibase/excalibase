@@ -35,9 +35,11 @@ type Run struct {
 	ErrorStatus int                    `json:"errorStatus,omitempty"`
 	RowErrors   []tableimport.RowError `json:"rowErrors,omitempty"`
 	TxID        string                 `json:"txId,omitempty"`
-	StartedAt   *domain.UTCTime        `json:"startedAt,omitempty"`
-	HeartbeatAt *domain.UTCTime        `json:"heartbeatAt,omitempty"`
-	FinishedAt  *domain.UTCTime        `json:"finishedAt,omitempty"`
+	// Accepted is set on a run whose caller was answered 202 and left it to go on.
+	Accepted    bool            `json:"accepted,omitempty"`
+	StartedAt   *domain.UTCTime `json:"startedAt,omitempty"`
+	HeartbeatAt *domain.UTCTime `json:"heartbeatAt,omitempty"`
+	FinishedAt  *domain.UTCTime `json:"finishedAt,omitempty"`
 }
 
 // Public is the run as a caller reads it.
@@ -59,6 +61,8 @@ type Store interface {
 	Running(ctx context.Context) ([]Run, error)
 	// SetTx records the loading transaction; false means the run is no longer RUNNING.
 	SetTx(ctx context.Context, projectID, id, txID string) (bool, error)
+	// MarkAccepted sets Accepted on a RUNNING run; false means it is no longer RUNNING.
+	MarkAccepted(ctx context.Context, projectID, id string) (bool, error)
 	// Heartbeat marks a RUNNING run alive; false means it is no longer RUNNING.
 	Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error)
 	// Settle writes the final run over a RUNNING one that still holds the same TxID; false writes nothing.
@@ -94,6 +98,7 @@ const (
 	nothingImported = "The import was interrupted when the service restarted. Nothing was imported. Run it again."
 	outcomeUnknown  = "The import was interrupted and we could not confirm whether the rows were saved. Check the table before running it again."
 	stoppedUnsaved  = "The import was stopped before it finished. Nothing was imported. Run it again."
+	droppedUnsaved  = "The connection was closed before the import was accepted, so it was stopped. Nothing was imported."
 	projectGone     = "The project no longer exists."
 )
 

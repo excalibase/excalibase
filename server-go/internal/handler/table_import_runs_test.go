@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/importrun"
 	"github.com/excalibase/provisioning-poc/internal/tableimport"
 )
@@ -128,6 +130,68 @@ func TestImport_ARunOfAnotherProjectIsNotFound(t *testing.T) {
 			body, _ := io.ReadAll(rec.Body)
 			t.Errorf("%s: %d %s", path, rec.Code, body)
 		}
+	}
+}
+
+type importAuditSeen struct {
+	err   error
+	actor any
+}
+
+type importContextAudit struct {
+	*sdkKeyAudit
+	seen chan importAuditSeen
+}
+
+type requestMark struct{}
+
+func (a importContextAudit) LogAudit(ctx context.Context, entry *domain.AuditEntry) error {
+	a.seen <- importAuditSeen{err: ctx.Err(), actor: ctx.Value(requestMark{})}
+	return a.sdkKeyAudit.LogAudit(ctx, entry)
+}
+
+// The entry is written after the request is gone, with the request's values and none of its cancellation.
+func TestImport_TheAuditEntryOfALongLoadOutlivesTheRequest(t *testing.T) {
+	f, slow, _ := slowFixture(t)
+	audit := importContextAudit{sdkKeyAudit: f.audit, seen: make(chan importAuditSeen, 1)}
+	f.handler.audit = audit
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), requestMark{}, "kept"))
+	if rec := f.do(asyncImport(t).WithContext(ctx)); rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	cancel()
+	close(slow.gate)
+	f.handler.Runs().Wait(context.Background())
+	if got := <-audit.seen; got.err != nil || got.actor != "kept" {
+		t.Fatalf("audit context: %+v", got)
+	}
+}
+
+// The caller reads the database's own words about their own rows; what is kept holds no cell value.
+func TestImport_OnlyWhatIsKeptIsRewordedWithoutTheCell(t *testing.T) {
+	const cell = "4111-secret"
+	refusals := map[string]error{
+		"a row": &tableimport.RowErrors{Errors: []tableimport.RowError{{Line: 2, Message: "bad " + cell,
+			Stored: &tableimport.RowError{Line: 2, Message: "not a valid value"}}}},
+		"a trigger's refusal": &tableimport.FileError{Msg: "the database refused: " + cell, Stored: "the database refused the import"},
+	}
+	for name, refusal := range refusals {
+		t.Run(name, func(t *testing.T) {
+			f := newImportFixture(t)
+			f.target.loadErr = refusal
+			rec := f.do(importRequest(t, validImportOptions, "a,b\n1,2\n"))
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), cell) {
+				t.Fatalf("answer %d %s", rec.Code, rec.Body)
+			}
+			runs, err := f.handler.Runs().Recent(context.Background(), importProject, 1)
+			if err != nil || len(runs) != 1 {
+				t.Fatalf("runs %v %v", runs, err)
+			}
+			kept, _ := json.Marshal(runs[0])
+			if strings.Contains(string(kept), cell) || strings.Contains(f.audit.entries[0].Details, cell) {
+				t.Fatalf("kept the cell: %s / %s", kept, f.audit.entries[0].Details)
+			}
+		})
 	}
 }
 
