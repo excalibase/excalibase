@@ -9,6 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
 
 // customerSafeFailures are stored reasons that are our own sentences and name
@@ -26,6 +27,8 @@ var customerSafeFailures = []string{
 	service.RestoreInterruptedReason,
 	service.HeldRestoreInterruptedReason,
 	service.ReplicaInterruptedReason,
+	domain.MsgNoRoomForDatabase,
+	storagebudget.ErrCountFailed.Error(),
 }
 
 // backupIDPattern is what a backup id looks like inside an in-place restore

@@ -177,7 +177,6 @@ func runServer(cfg config.AppConfig) {
 	}
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
-	startStorageMetrics(context.Background(), storageBudget)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
 	warnTenantsHoldingNetRaw(dockerClientRef)
@@ -799,6 +798,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	stopMetricsHistory := wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
+	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
 	setupSvc := service.NewOperatorSetupService(k8sClient)

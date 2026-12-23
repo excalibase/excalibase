@@ -54,6 +54,8 @@ type Budget struct {
 	mu       sync.Mutex
 	lock     func(key int64) storage.LeaderLock
 	lockWait time.Duration
+	// onCount hears how each count went: nil, or why it failed.
+	onCount func(error)
 }
 
 // budgetLockKey is the one lock every replica takes around check-then-allocate:
@@ -95,7 +97,7 @@ func (b *Budget) hold(ctx context.Context) (func(), error) {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return nil, ErrBudgetBusy
 		}
-		return nil, fmt.Errorf("lock the storage budget: %w", err)
+		return nil, countFailed(fmt.Errorf("lock the storage budget: %w", err))
 	}
 	return func() {
 		release()
@@ -132,10 +134,22 @@ func (b *Budget) CheckCapacity(ctx context.Context) error {
 	return nil
 }
 
+// Report counts the budget. A count that fails answers ErrCountFailed; why is logged and told to OnCount.
 func (b *Budget) Report(ctx context.Context) (Report, error) {
 	if b == nil {
 		return Report{}, nil
 	}
+	report, err := b.count(ctx)
+	if b.onCount != nil && ctx.Err() == nil {
+		b.onCount(err)
+	}
+	if err != nil {
+		return Report{}, countFailed(err)
+	}
+	return report, nil
+}
+
+func (b *Budget) count(ctx context.Context) (Report, error) {
 	capacity, err := b.source.Capacity(ctx)
 	if err != nil {
 		return Report{}, fmt.Errorf("read the platform's storage capacity: %w", err)

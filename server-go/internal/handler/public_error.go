@@ -100,6 +100,9 @@ func errorRef() string {
 // writePublicError answers err at status with what a customer may read. An error that is not
 // written for customers is answered with one generic sentence, and its cause is logged under a reference.
 func writePublicError(w http.ResponseWriter, err error, status int) {
+	if writeIfCountFailed(w, err) {
+		return
+	}
 	if text, ok := publicText(err); ok {
 		httpError(w, text, status)
 		return

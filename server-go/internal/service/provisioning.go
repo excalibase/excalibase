@@ -892,20 +892,7 @@ func (s *ProvisioningService) recordProvisionFailure(
 	err error,
 	pc *provisioner.ProvisionContext,
 ) {
-	var se *provisioner.StageError
-	if errors.As(err, &se) {
-		inst.FailureStage = se.Stage
-		inst.FailureStep = se.Step
-		if unwrapped := errors.Unwrap(err); unwrapped != nil {
-			inst.FailureReason = unwrapped.Error()
-		} else {
-			inst.FailureReason = err.Error()
-		}
-	} else {
-		inst.FailureStage = pc.Stage()
-		inst.FailureStep = pc.Step()
-		inst.FailureReason = err.Error()
-	}
+	inst.FailureStage, inst.FailureStep, inst.FailureReason = provisionFailureOf(err, pc)
 
 	log.Printf("Provisioning failed for %s at stage %s (%s): %v — running %d cleanup(s)",
 		req.ProjectName, inst.FailureStage, inst.FailureStep, inst.FailureReason, pc.CleanupCount())

@@ -16,7 +16,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [/ImagePullBackOff|ErrImagePull|InvalidImageName/i, `The image could not be downloaded. ${WHAT_TO_DO}`],
   [/CrashLoopBackOff/i, `It kept crashing while starting. ${WHAT_TO_DO}`],
-  [/Unschedulable|Insufficient (?:cpu|memory)|nodes? are available/i, `There is no room to run it right now. ${WHAT_TO_DO}`],
+  [/Unschedulable|Insufficient (?:cpu|memory)|nodes? are available|no room for this database/i, `There is no room to run it right now. ${WHAT_TO_DO}`],
   // Anchored to start-up wording, so a database's own "lock timeout" or an etcd timeout stays generic.
   [
     /did not become ready|timed out waiting for|(?:provision\w*|readiness)\W.*?(?:timed out|timeout|deadline exceeded)/i,
