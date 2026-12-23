@@ -25,7 +25,7 @@ earlier stops there too. Its bridges are on the host and it has no
   (`docker-compose`), which is what `podman compose` runs first when it is
   installed: Fedora/RHEL `dnf install podman docker-compose`, Debian/Ubuntu
   `apt install podman docker-compose-v2`. Check with `podman compose version`
-  (it names the provider). Use the distribution's Podman, not a static build:
+  (it names the provider). The app registry needs Compose 2.20 or newer. Use the distribution's Podman, not a static build:
   healthchecks run through systemd user timers, and without them `up -d` waits
   forever with no error. `./init.sh` starts a small test container and refuses
   a Podman that does not run its healthcheck.

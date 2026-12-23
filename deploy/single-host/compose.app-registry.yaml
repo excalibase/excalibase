@@ -23,7 +23,7 @@ services:
     restart: "no"
 
   # One-shot, for zot alone: refuses a registry disk that is not mounted, where zot would write to the
-  # host's own disk. Provisioning does not wait for it: a missing disk takes down the registry, nothing else.
+  # host's own disk. Provisioning does not wait for it and zot's wait is optional: a missing disk takes down the registry, nothing else.
   app-registry-disk:
     image: docker.io/excalibase/provisioning:${TAG:-1.10.0}
     container_name: excalibase-app-registry-disk
@@ -73,6 +73,9 @@ services:
         condition: service_completed_successfully
       app-registry-disk:
         condition: service_completed_successfully
+        # Optional, so that a missing disk fails the registry alone: a required one makes `up` stop with every
+        # service still waiting to start (EXC-1189). Without the disk zot cannot write the root-owned mount point.
+        required: false
     networks:
       - registry
     restart: unless-stopped
