@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { LoginPage } from './LoginPage';
 import { RegisterPage } from './RegisterPage';
 import { OAuthCompletePage } from './OAuthCompletePage';
+import { OrgsPage } from './OrgsPage';
 import { api } from '../api/client';
 import { API_BASE } from '../api/base';
 import { useAuthStore } from '../stores/auth-store';
@@ -15,7 +16,7 @@ vi.mock('../api/client', () => ({
 
 const user = { id: 'u1', username: 'dev', email: 'dev@x.test', role: 'user' };
 
-function renderAt(path: string) {
+function renderAt(path: string, orgs = <div data-testid="orgs">ORGS</div>) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={[path]}>
@@ -23,7 +24,7 @@ function renderAt(path: string) {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/oauth/complete" element={<OAuthCompletePage />} />
-        <Route path="/orgs" element={<div data-testid="orgs">ORGS</div>} />
+        <Route path="/orgs" element={orgs} />
         <Route path="/" element={<div data-testid="home">HOME</div>} />
       </Routes>
     </MemoryRouter>
@@ -72,6 +73,19 @@ describe('Studio sign-in with Google and GitHub', () => {
     vi.mocked(api.get).mockResolvedValue({ data: user } as never);
     renderAt('/oauth/complete?joined=1');
     expect(await screen.findByTestId('orgs')).toBeInTheDocument();
+  });
+
+  test.each([
+    ['invite_invalid', /invite was not accepted.*different email address/i],
+    ['already_member', /already a member/i],
+    ['<b>made up</b>', /invite was not accepted/i],
+  ])('a refused invite (%s) is explained on the org list', async (reason, shown) => {
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      Promise.resolve({ data: url === '/auth/me' ? user : [] }) as never);
+    renderAt(`/oauth/complete?invite_error=${encodeURIComponent(reason)}`, <OrgsPage />);
+    expect(await screen.findByTestId('invite-refused')).toHaveTextContent(shown);
+    expect(screen.queryByTestId('joined-org')).not.toBeInTheDocument();
+    expect(screen.queryByText(/made up/)).not.toBeInTheDocument();
   });
 
   test('a sign-in whose invite was refused lands on the org list', async () => {

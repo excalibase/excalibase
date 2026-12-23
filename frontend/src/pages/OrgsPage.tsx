@@ -44,11 +44,24 @@ function JoinedNotice({ orgId }: { readonly orgId: string }) {
   );
 }
 
+// The sign-in worked and the invite it carried did not. The reason is a code from the address bar, so only
+// sentences written here are shown.
+function InviteRefusedNotice({ reason }: { readonly reason: string }) {
+  return (
+    <p role="alert" data-testid="invite-refused" className="rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-primary">
+      {reason === 'already_member'
+        ? 'You are already a member of the organization that invite was for.'
+        : 'You are signed in, but the invite was not accepted: it is invalid, expired, or was issued to a different email address. Sign in with the invited address, or ask for a new invite.'}
+    </p>
+  );
+}
+
 export function OrgsPage() {
   useDocumentTitle('Organizations');
   // ?new=1 (linked from the create-project form) opens the create form.
   const [searchParams] = useSearchParams();
-  const joinedOrgId = (useLocation().state as { joinedOrgId?: string } | null)?.joinedOrgId;
+  const arrival = useLocation().state as { joinedOrgId?: string; inviteError?: string } | null;
+  const joinedOrgId = arrival?.joinedOrgId;
   const wantsCreate = searchParams.get('new') === '1';
   const [showCreate, setShowCreate] = useState(wantsCreate);
   const [linked, setLinked] = useState(wantsCreate);
@@ -68,6 +81,7 @@ export function OrgsPage() {
         actions={canCreate ? <button type="button" className="pri" onClick={() => setShowCreate(true)}>New Organization</button> : undefined}
       />
       {joinedOrgId !== undefined && <JoinedNotice orgId={joinedOrgId} />}
+      {arrival?.inviteError !== undefined && <InviteRefusedNotice reason={arrival.inviteError} />}
       {!canCreate && (
         <p data-testid="orgs-single-org" className="text-sm text-text-secondary">
           This install has one organization. To join it, ask its admin for an invite.
