@@ -249,14 +249,14 @@ var ErrInPlaceTargetMismatch = errors.New("restore: an in-place restore replaces
 // the job FAILED lets the user re-trigger, which is a clean start.
 const abandonedRestoreReason = "the process running this restore stopped responding; start it again"
 
-// restoreInterruptedStep and restoreInterruptedReason are what the target
+// restoreInterruptedStep and RestoreInterruptedReason are what the target
 // project carries after its restore was abandoned. The project is left in
 // RESTORING on purpose: that is what stops it being served, and it is also
 // what lets it be deleted. Deleting it here instead would destroy resources
 // on the strength of a missed heartbeat.
 const (
 	restoreInterruptedStep   = domain.RestoreStepRestoreStopped
-	restoreInterruptedReason = "the restore that was building this project was interrupted and cannot be resumed; delete this project and start the restore again"
+	RestoreInterruptedReason = "the restore that was building this project was interrupted and cannot be resumed; delete this project and start the restore again"
 	// InPlaceInterruptedReason is the in-place form: the project is the one
 	// that was being replaced, and its data from before is in the backup the
 	// restore took first.
@@ -396,7 +396,7 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 	if o.instances == nil || job.NewProjectID == "" {
 		return
 	}
-	reason := restoreInterruptedReason
+	reason := RestoreInterruptedReason
 	if job.Mode == domain.RestoreModeInPlace {
 		reason = InPlaceInterruptedReason
 	}
