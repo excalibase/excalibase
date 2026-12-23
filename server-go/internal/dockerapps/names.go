@@ -92,6 +92,14 @@ func (r *Runtime) diskVolume(appID string, generation int) string {
 // appObjectAppName reverses k8s.AppObjectName, which the services pass as "name".
 func appObjectAppName(name string) string { return strings.TrimPrefix(name, k8s.AppObjectName("")) }
 
+// servingAppName is the app a workload's name stands for, on either slot.
+func servingAppName(name string) string {
+	if appName, green := strings.CutPrefix(name, k8s.AppSlotDeploymentName("", k8s.SlotGreen)); green {
+		return appName
+	}
+	return appObjectAppName(name)
+}
+
 func labelFilter(pairs ...string) filters.Args {
 	args := filters.NewArgs(filters.Arg("label", labelManaged+"=true"))
 	for i := 0; i+1 < len(pairs); i += 2 {

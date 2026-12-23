@@ -115,7 +115,7 @@ export function internalAddresses(app: App): string {
 function describeCopies({ replicas, runningReplicas, replicasApplyAtNextDeploy }: App) {
   const running = runningReplicas === undefined ? '' : `${runningReplicas} running now`;
   if (replicasApplyAtNextDeploy) {
-    return `${replicas} (${running ? `${running}; ` : ''}the change applies at the next deploy)`;
+    return `${replicas} (${running ? `${running}; ` : ''}the change applies at the next new deploy, not when you go back to an old one)`;
   }
   if (replicas === 0) return '0 (stopped)';
   return running && runningReplicas !== replicas ? `${replicas} (${running})` : String(replicas);

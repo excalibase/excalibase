@@ -17,7 +17,7 @@ The three settings are frozen into each deploy, so redeploying an earlier deploy
 
 ## Changing the number of copies
 
-A change of `replicas` is saved at once and runs from the next deploy. The answer to the change, and every read of the app, carry `runningReplicas` (the copies serving now) beside `replicas` (the wanted number), and `replicasApplyAtNextDeploy` while the last deploy ran another number.
+A change of `replicas` is saved at once and runs from the next new deploy. Going back to an earlier deploy (redeploy, rollback, switch back) runs the number that deploy was made with, and resume brings back the number the app was paused with. The answer to the change, and every read of the app, carry `runningReplicas` (the copies traffic reaches now, warm standby copies not counted) beside `replicas` (the wanted number), and `replicasApplyAtNextDeploy` while the last deploy ran another number.
 
 ## What happens
 

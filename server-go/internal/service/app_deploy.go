@@ -765,19 +765,28 @@ func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
 // servingWorkloadName is the Deployment a resumed watch waits on: the one that serves, which for an app on its
 // second slot is not the name the deploy recorded. A slot read that fails leaves the deploy for the next sweep.
 func (s *AppDeployService) servingWorkloadName(ctx context.Context, deploy *apphost.Deploy, app *apphost.App, namespace string) (string, bool) {
-	slots, ok := s.runtime.(SlotRuntime)
-	if !ok {
-		return k8s.AppObjectName(deploy.Spec.AppName), true
-	}
-	state, err := slots.AppSlotState(ctx, namespace, app)
+	name, err := s.liveWorkloadName(ctx, app, deploy.Spec.AppName, namespace)
 	if err != nil {
 		log.Printf("resume deploy %s: read which copy serves: %v", deploy.ID, err)
 		return "", false
 	}
-	if state.Live != k8s.SlotGreen {
-		return k8s.AppObjectName(deploy.Spec.AppName), true
+	return name, true
+}
+
+// liveWorkloadName names the workload that serves: the one of deployedName, or the second slot's.
+func (s *AppDeployService) liveWorkloadName(ctx context.Context, app *apphost.App, deployedName, namespace string) (string, error) {
+	slots, ok := s.runtime.(SlotRuntime)
+	if !ok {
+		return k8s.AppObjectName(deployedName), nil
 	}
-	return k8s.AppSlotDeploymentName(app.Name, state.Live), true
+	state, err := slots.AppSlotState(ctx, namespace, app)
+	if err != nil {
+		return "", err
+	}
+	if state.Live != k8s.SlotGreen {
+		return k8s.AppObjectName(deployedName), nil
+	}
+	return k8s.AppSlotDeploymentName(app.Name, state.Live), nil
 }
 
 // StartRolloutSweeper resumes orphaned rollouts at once and then on a timer,

@@ -27,11 +27,20 @@ func (s *AppDeployService) AppCopies(ctx context.Context, projectID, appID strin
 	if err != nil {
 		return copies, err
 	}
-	available, err := s.runtime.AppAvailableReplicas(ctx, namespace, k8s.AppObjectName(app.Name))
+	deployedName := latest.Spec.AppName
+	if deployedName == "" {
+		deployedName = app.Name
+	}
+	name, err := s.liveWorkloadName(ctx, app, deployedName, namespace)
+	if err != nil {
+		return copies, fmt.Errorf("read which copies serve: %w", err)
+	}
+	// Ready, not available: it counts the copies traffic reaches, so a warm standby is not among them.
+	ready, err := s.runtime.AppReadyReplicas(ctx, namespace, name)
 	if err != nil {
 		return copies, fmt.Errorf("read the running copies: %w", err)
 	}
-	running := int(available)
+	running := int(ready)
 	copies.Running = &running
 	return copies, nil
 }
