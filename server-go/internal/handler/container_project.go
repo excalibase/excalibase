@@ -102,6 +102,9 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		writeOrgGuardError(w, err)
 		return
 	}
+	if h.createAsStudioDoes(w, r, req.OrgID, user.ID, name) {
+		return
+	}
 	project, err := h.createProject(r.Context(), req.OrgID, user.ID, name)
 	switch {
 	case errors.Is(err, storage.ErrOrgProjectLimitReached):

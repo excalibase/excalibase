@@ -15,6 +15,8 @@ import (
 // ContainerDatabaseAdder builds the database a project asks for and answers the request.
 type ContainerDatabaseAdder interface {
 	AddToContainer(w http.ResponseWriter, r *http.Request, container *domain.Project)
+	// CreateBareProject is Studio's database-less create: the project's row and its namespace.
+	CreateBareProject(ctx context.Context, orgID, ownerID, name string) (*domain.ProvisioningResponse, error)
 }
 
 const errDatabaseIDOnAdd = "this is a database id; add a database with its project's id"

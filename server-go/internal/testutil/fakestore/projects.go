@@ -363,3 +363,11 @@ func (p *Projects) ForgetDatabase(databaseID string) {
 	delete(p.stubs, databaseID)
 	delete(p.namespace, databaseID)
 }
+
+// Hold records that a container holds a database row made with it; stub is a row with no database yet.
+func (p *Projects) Hold(databaseID, containerID string, stub bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.databases[databaseID] = containerID
+	p.stubs[databaseID] = stub
+}
