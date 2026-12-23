@@ -177,7 +177,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
-	startStorageMetrics(context.Background(), storageBudget)
+	startPlatformMetrics(context.Background(), storageBudget, sqlStore)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
 	warnTenantsHoldingNetRaw(dockerClientRef)
