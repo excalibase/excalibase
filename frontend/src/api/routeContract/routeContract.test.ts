@@ -31,6 +31,8 @@ function served({ method, path }: Pick<Call, 'method' | 'path'>): boolean {
 const KNOWN_MISSING = [
   // useConfigureBackup: no page uses it; the server's route is .../backup/schedule.
   `POST /provision/${PARAM}/backup/configure`,
+  // tusUpload: the server names the whole address of a resumable upload in its Location header.
+  `PATCH ${PARAM}`,
 ];
 
 const sources = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
