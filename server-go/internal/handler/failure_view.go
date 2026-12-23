@@ -48,10 +48,10 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestorePutBackFormat),
 }
 
-// exactSentence anchors format, with its %s as a backup id.
+// exactSentence anchors format, with each %s as a backup id or a time.
 func exactSentence(format string) *regexp.Regexp {
 	quoted := regexp.QuoteMeta(format)
-	return regexp.MustCompile(`^` + strings.Replace(quoted, "%s", backupIDPattern, 1) + `$`)
+	return regexp.MustCompile(`^` + strings.ReplaceAll(quoted, "%s", backupIDPattern) + `$`)
 }
 
 // publicFailureMessage is text when it is one of our own sentences, else "".

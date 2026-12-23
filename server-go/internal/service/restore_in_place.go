@@ -36,7 +36,7 @@ const (
 	RestoreStoppedReason      = "the restore did not complete; restore again from Backups"
 	RestoreFirewallDownFormat = "the restore did not complete and the host firewall is still not healthy, so the database could not be put back; once it is healthy, restore backup %s into this project"
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
-	RestorePutBackFormat      = "the restore did not complete, so the project was put back as it was just before it (backup %s)"
+	RestorePutBackFormat      = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted         = "The restore did not start. Nothing was changed."
 )
 
@@ -234,6 +234,7 @@ func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster
 		return nil, nil
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepSafetyBackup)
+	takenAt := time.Now().UTC()
 	id, err := cluster.TakeSafetyBackup(ctx, inst)
 	if err != nil {
 		public, refused := backupRoomWords(err)
@@ -249,12 +250,14 @@ func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster
 			Cause:  err,
 		}
 	}
-	return &safetyBackup{id: id, target: target}, nil
+	return &safetyBackup{id: id, target: target, takenAt: takenAt}, nil
 }
 
 type safetyBackup struct {
 	id     string
 	target map[string]interface{}
+	// takenAt is when the copy was started: everything written before it is in it.
+	takenAt time.Time
 }
 
 // replace swaps the database and proves the result: credentials back as
@@ -319,7 +322,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		return err
 	}
 	return &InPlaceRestoreError{
-		Public: fmt.Sprintf(RestorePutBackFormat, safety.id),
+		Public: fmt.Sprintf(RestorePutBackFormat, safety.takenAt.Format(time.RFC3339), safety.id),
 		Cause:  cause,
 	}
 }
