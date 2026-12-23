@@ -217,3 +217,40 @@ func TestImport_ARunDoesNotAnswerWhoStartedIt(t *testing.T) {
 		t.Fatalf("public %s", public)
 	}
 }
+
+func importAudits(t *testing.T, f *importFixture) []map[string]any {
+	t.Helper()
+	details := make([]map[string]any, len(f.audit.entries))
+	for i, entry := range f.audit.entries {
+		if err := json.Unmarshal([]byte(entry.Details), &details[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return details
+}
+
+// Nothing is known when the request's entry is written, so it says so, and both entries name the run.
+func TestImport_AnUnconfirmedImportIsAuditedAsUnconfirmedUnderItsRun(t *testing.T) {
+	u := lostImport(t)
+	u.probe.status, u.probe.err = "committed", nil
+	u.reap(t, 2*time.Minute)
+	got := importAudits(t, u.importFixture)
+	if len(got) != 2 || got[0]["outcome"] != "unconfirmed" || got[1]["outcome"] != "imported" {
+		t.Fatalf("audit %v", got)
+	}
+	if got[0]["run"] != u.run.ID || got[1]["run"] != u.run.ID {
+		t.Fatalf("run %s: %v", u.run.ID, got)
+	}
+}
+
+// A lost answer found rolled back at once is settled in the request, and its "unconfirmed" still gets an end.
+func TestImport_ALostAnswerFoundRolledBackCorrectsTheAudit(t *testing.T) {
+	f := newImportFixture(t)
+	f.handler.target = &lostTarget{lost: true}
+	f.handler.SetRuns(importrun.NewMemoryStore(), &statusProbe{status: "aborted"})
+	f.do(importRequest(t, validImportOptions, "name,age\nann,31\n"))
+	got := importAudits(t, f)
+	if len(got) != 2 || got[0]["outcome"] != "unconfirmed" || got[1]["outcome"] != "refused" || got[0]["run"] != got[1]["run"] || got[0]["run"] == "" {
+		t.Fatalf("audit %v", got)
+	}
+}

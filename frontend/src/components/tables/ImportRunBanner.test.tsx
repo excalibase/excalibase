@@ -101,4 +101,15 @@ describe('ImportRunBanner', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByTestId('import-run-banner')).not.toBeInTheDocument();
   });
+
+  test('a second dismissal does not bring the first banner back', async () => {
+    const failed = (id: string, table: string) =>
+      run({ id, table, status: 'FAILED', checking: true, error: 'Nothing was imported.', finishedAt: now() });
+    vi.mocked(api.get).mockResolvedValue(answer(failed('imp-2', 'orders'), failed('imp-1', 'people')));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('import-run-banner')).not.toBeInTheDocument();
+    expect(localStorage.getItem('import-run-dismissed:p1')).toBe('imp-1,imp-2');
+  });
 });

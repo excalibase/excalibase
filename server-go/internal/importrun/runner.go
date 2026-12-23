@@ -63,7 +63,8 @@ func (r *Runner) WithLimit(limit time.Duration) *Runner {
 	return r
 }
 
-// OnLateOutcome sets what is told of a run found completed after its work failed, or settled by the reaper.
+// OnLateOutcome sets what is told of a run whose outcome its work could not know: its answer was lost, or it
+// was settled by the reaper.
 func (r *Runner) OnLateOutcome(tell func(context.Context, Run)) *Runner {
 	r.settledLate = tell
 	return r
@@ -222,7 +223,7 @@ func (r *Runner) execute(ctx, workCtx context.Context, h *Handle, work Work, don
 	defer cancel()
 	stopBeat := r.startHeartbeat(h.first, cancel)
 	final := h.first
-	hooks := tableimport.Hooks{Tag: tagPrefix + final.ID, Begun: func(ctx context.Context, txID string) error {
+	hooks := tableimport.Hooks{Tag: tagPrefix + final.ID, RunID: final.ID, Begun: func(ctx context.Context, txID string) error {
 		recorded, err := r.store.SetTx(ctx, final.ProjectID, final.ID, txID)
 		if err != nil {
 			return fmt.Errorf("record the import's transaction: %w", err)
@@ -247,7 +248,8 @@ func (r *Runner) execute(ctx, workCtx context.Context, h *Handle, work Work, don
 		return
 	}
 	r.save(ctx, h.run)
-	if err != nil && h.run.Status == Completed {
+	// After a lost answer the work could not know how it ended; after a refusal it could.
+	if err != nil && (h.run.Status == Completed || final.TxID != "" && !r.describe(err).Known) {
 		r.tellLate(ctx, h.run)
 	}
 }

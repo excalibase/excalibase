@@ -297,6 +297,8 @@ func fileLine(where string, chunkLines []int) int {
 type Hooks struct {
 	Begun func(ctx context.Context, txID string) error
 	Tag   string
+	// RunID is the run this load is, for what is written about it.
+	RunID string
 }
 
 func announce(ctx context.Context, tx *sql.Tx, hooks Hooks) error {

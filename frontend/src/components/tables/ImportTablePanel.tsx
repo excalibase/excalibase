@@ -20,6 +20,8 @@ import {
   type ImportSource,
   type ReadSettings,
   type TargetChoice,
+  checkingSentence,
+  type ImportRun,
 } from '../../api/tableImport';
 import { countOf } from '../../utils/plural';
 
@@ -97,7 +99,8 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
   const [target, setTarget] = useState<TargetChoice | null>(null);
   const [grants, setGrants] = useState<Record<Role, boolean>>({ anon: false, user: false });
   const [busy, setBusy] = useState(false);
-  const [background, setBackground] = useState(false);
+  // The run a long import is followed by, once the server answered 202.
+  const [background, setBackground] = useState<ImportRun | null>(null);
   const [progress, setProgress] = useState(0);
   const [failure, setFailure] = useState<ImportFailure | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
@@ -163,8 +166,8 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
         toImportOptions(preview, target),
         setProgress,
         {
-          onRunning: () => {
-            setBackground(true);
+          onRunning: (run) => {
+            setBackground(run);
             qc.invalidateQueries({ queryKey: ['import-runs', projectId] });
           },
         },
@@ -180,7 +183,7 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
       setFailure(importErrorOf(err));
     } finally {
       setBusy(false);
-      setBackground(false);
+      setBackground(null);
       qc.invalidateQueries({ queryKey: ['import-runs', projectId] });
     }
   };
@@ -253,8 +256,13 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
           {target.mode === 'create' && <GrantChoice grants={grants} setGrants={setGrants} />}
         </>
       )}
-      {busy && step === 'map' && <ImportProgress percent={progress} />}
-      {background && (
+      {busy && step === 'map' && !background?.checking && <ImportProgress percent={progress} />}
+      {background?.checking && (
+        <p className="mt-2 text-xs text-text-secondary" data-testid="import-background">
+          {checkingSentence(background)}
+        </p>
+      )}
+      {background && !background.checking && (
         <p className="mt-2 text-xs text-text-secondary" data-testid="import-background">
           Still loading. It carries on if you close this or reload the page, and the Data tab shows how it ends.
           {target?.mode === 'create' && (grants.anon || grants.user) && ' API access is only added if this page stays open.'}

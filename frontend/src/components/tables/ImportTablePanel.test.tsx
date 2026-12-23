@@ -299,7 +299,7 @@ describe('ImportTablePanel', () => {
   test('says an import that went to the background carries on', async () => {
     let finish: (value: { schema: string; table: string; mode: string }) => void = () => {};
     vi.mocked(importApi.importTable).mockImplementation((_project, _source, _options, _progress, background) => {
-      background?.onRunning?.();
+      background?.onRunning?.({ id: 'imp-1', status: 'RUNNING', schema: 'public', table: 'my_people', mode: 'create' });
       return new Promise((resolve) => {
         finish = resolve;
       });
@@ -312,6 +312,23 @@ describe('ImportTablePanel', () => {
     expect(await screen.findByTestId('import-background')).toHaveTextContent(/carries on.*only added if this page stays open/);
     finish({ schema: 'public', table: 'my_people', mode: 'create' });
     expect(await screen.findByTestId('import-result')).toHaveTextContent('Imported the rows into public.my_people');
+  });
+
+  test('says the same as the banner while the outcome is checked', async () => {
+    vi.mocked(importApi.importTable).mockImplementation((_project, _source, _options, _progress, background) => {
+      const run = { id: 'imp-1', status: 'RUNNING' as const, schema: 'public', table: 'my_people', mode: 'create' };
+      background?.onRunning?.({ ...run, checking: true });
+      return new Promise(() => {});
+    });
+    renderPanel();
+    await uploadAndPreview();
+    await userEvent.click(screen.getByTestId('import-submit'));
+
+    expect(await screen.findByTestId('import-background')).toHaveTextContent(
+      'Checking whether the import into public.my_people was saved. Do not run it again yet.',
+    );
+    expect(screen.queryByTestId('import-progress')).not.toBeInTheDocument();
+    expect(screen.queryByText(/carries on/)).not.toBeInTheDocument();
   });
 
   test('states the limits before a file is chosen', async () => {
