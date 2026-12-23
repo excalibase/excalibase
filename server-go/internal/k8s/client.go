@@ -46,6 +46,7 @@ type Client struct {
 	mysql               bool
 	sshBastion          bool
 	volumeRoomNamespace string // where the LVM driver reports each server's volume room; empty checks nothing per server
+	askedDisks          AskedDisks
 	// nodeFailureSeconds is how long tenant pods tolerate a node that is not ready or unreachable; 0 is the cluster default.
 	nodeFailureSeconds int
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).

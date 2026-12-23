@@ -207,6 +207,7 @@ func runServer(cfg config.AppConfig) {
 	// Function invocation keeps a runtime client per project; a teardown drops it at once.
 	provSvc.AddDeletionObserver(fnHandler)
 	provSvc.SetStorageBudget(storageBudget)
+	holdRoomToRecords(k8sClient, provSvc.AskedDisks)
 	wireReplicaBuilder(cfg, provSvc, k8sClient)
 	// A project claimed for teardown must not keep an open pool on a database
 	// that is going away.

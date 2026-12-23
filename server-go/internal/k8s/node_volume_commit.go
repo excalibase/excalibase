@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +27,32 @@ type nodeGroups struct {
 	size  int64
 }
 
+// AskedDisk is what the platform's own record says one database asks for: the disk of each of its copies,
+// written before the cluster is, and the copies it should have when volumes may still be missing for them.
+type AskedDisk struct {
+	// Namespace and Cluster name the database's claims, Cluster as AskedCluster gives it.
+	Namespace, Cluster string
+	// Class is the storage class its volumes are cut on.
+	Class  string
+	Bytes  int64
+	Copies int
+}
+
+// AskedDisks reads the platform's record of every database in one call, so the cost of a room read does not
+// grow with the number of projects and no unreadable cluster can refuse a change elsewhere.
+type AskedDisks func(context.Context) ([]AskedDisk, error)
+
+// SetAskedDisks gives the client the platform's record; without it only the claims are counted.
+func (c *Client) SetAskedDisks(source AskedDisks) { c.askedDisks = source }
+
+// AskedCluster keys a database's cluster the way its claims are keyed.
+func AskedCluster(postgresCluster, mysqlCluster string, mysql bool) string {
+	if mysql {
+		return "mysql/" + mysqlCluster
+	}
+	return postgresCluster
+}
+
 // boundByCommitted lowers each server's room to what its volume groups hold less what is asked for there.
 func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, nodes []unstructured.Unstructured,
 	pattern *regexp.Regexp, claims []corev1.PersistentVolumeClaim) error {
@@ -38,7 +65,7 @@ func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, no
 	for _, claim := range placed {
 		committed[claim.Annotations[selectedNodeAnnotation]] += claimBytes(claim)
 	}
-	if err := c.addUnclaimedGrowth(ctx, committed, placed); err != nil {
+	if err := c.addAskedDisks(ctx, committed, groups, placed); err != nil {
 		return err
 	}
 	for node, held := range groups {
@@ -47,6 +74,78 @@ func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, no
 		}
 	}
 	return nil
+}
+
+// addAskedDisks adds what the record asks for beyond the claims: the growth of a claim not yet patched, and
+// the copies that have no volume yet.
+func (c *Client) addAskedDisks(ctx context.Context, committed map[string]int64, groups map[string]nodeGroups,
+	placed []*corev1.PersistentVolumeClaim) error {
+	if c.askedDisks == nil {
+		return nil
+	}
+	asked, err := c.askedDisks(ctx)
+	if err != nil {
+		return fmt.Errorf("read the recorded database disks: %w", err)
+	}
+	held := map[string][]*corev1.PersistentVolumeClaim{}
+	for _, claim := range placed {
+		if cluster := claimCluster(claim); cluster != "" {
+			key := claim.Namespace + "/" + cluster
+			held[key] = append(held[key], claim)
+		}
+	}
+	var missing []AskedDisk
+	for _, disk := range asked {
+		claims := held[disk.Namespace+"/"+disk.Cluster]
+		for _, claim := range claims {
+			committed[claim.Annotations[selectedNodeAnnotation]] += max(0, disk.Bytes-claimBytes(claim))
+		}
+		if disk.Copies > len(claims) {
+			missing = append(missing, disk)
+		}
+	}
+	for _, disk := range missing {
+		if err := c.placeMissingCopies(ctx, committed, groups, held[disk.Namespace+"/"+disk.Cluster], disk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// placeMissingCopies takes each copy with no volume yet off a server that holds none of this database's: the
+// one with the most room, which is where the scheduler can put it. Which server it will be is not yet known.
+func (c *Client) placeMissingCopies(ctx context.Context, committed map[string]int64, groups map[string]nodeGroups,
+	claims []*corev1.PersistentVolumeClaim, disk AskedDisk) error {
+	pattern, err := c.lvmClassGroups(ctx, disk.Class)
+	if err != nil || pattern == nil {
+		return err
+	}
+	taken := map[string]bool{}
+	for _, claim := range claims {
+		taken[claim.Annotations[selectedNodeAnnotation]] = true
+	}
+	for copies := disk.Copies - len(claims); copies > 0; copies-- {
+		node := roomiestServer(committed, groups, pattern, taken)
+		if node == "" {
+			return nil
+		}
+		taken[node] = true
+		committed[node] += disk.Bytes
+	}
+	return nil
+}
+
+func roomiestServer(committed map[string]int64, groups map[string]nodeGroups, pattern *regexp.Regexp, taken map[string]bool) string {
+	best, most := "", int64(0)
+	for node, held := range groups {
+		if taken[node] || !slices.ContainsFunc(held.names, pattern.MatchString) {
+			continue
+		}
+		if left := held.size - committed[node]; best == "" || left > most || (left == most && node < best) {
+			best, most = node, left
+		}
+	}
+	return best
 }
 
 // sizedGroups reads the matching groups of every server that reports their size.
@@ -58,10 +157,16 @@ func sizedGroups(nodes []unstructured.Unstructured, pattern *regexp.Regexp) map[
 		for _, raw := range reported {
 			group, _ := raw.(map[string]interface{})
 			name, _ := group["name"].(string)
-			if size, err := quantityBytes(group["size"]); err == nil && pattern.MatchString(name) {
-				held.names = append(held.names, name)
-				held.size += size
+			if !pattern.MatchString(name) {
+				continue
 			}
+			size, err := quantityBytes(group["size"])
+			if err != nil {
+				log.Printf("WARN: server %s reports no size for volume group %s: its room is not checked against what is asked for", nodes[i].GetName(), name)
+				continue
+			}
+			held.names = append(held.names, name)
+			held.size += size
 		}
 		if len(held.names) > 0 {
 			sized[nodes[i].GetName()] = held
@@ -111,33 +216,6 @@ func (c *Client) lvmClassGroups(ctx context.Context, name string) (*regexp.Regex
 	return classVolumeGroups(class.Parameters)
 }
 
-// addUnclaimedGrowth adds, on the server of each database claim, what its cluster asks for beyond the claim.
-func (c *Client) addUnclaimedGrowth(ctx context.Context, committed map[string]int64, placed []*corev1.PersistentVolumeClaim) error {
-	projects, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: projectNamespaceSelector})
-	if err != nil {
-		return errListingProjectNamespaces(err)
-	}
-	for _, ns := range projects.Items {
-		// A terminating namespace takes no new disk, and its clusters may be unreadable.
-		if ns.DeletionTimestamp != nil {
-			continue
-		}
-		asked, err := c.clusterDisks(ctx, ns.Name)
-		if err != nil {
-			return err
-		}
-		for _, claim := range placed {
-			if claim.Namespace != ns.Name {
-				continue
-			}
-			if want := asked[claimCluster(claim)]; want > claimBytes(claim) {
-				committed[claim.Annotations[selectedNodeAnnotation]] += want - claimBytes(claim)
-			}
-		}
-	}
-	return nil
-}
-
 // claimCluster keys the database cluster a claim is a data disk of, "" for any other claim.
 func claimCluster(claim *corev1.PersistentVolumeClaim) string {
 	if name := claim.Labels[cnpgClusterLabel]; name != "" {
@@ -147,35 +225,4 @@ func claimCluster(claim *corev1.PersistentVolumeClaim) string {
 		return "mysql/" + claim.Labels[mocoInstanceLabel]
 	}
 	return ""
-}
-
-// clusterDisks is the disk one copy of each database cluster in the namespace asks for, keyed as claimCluster.
-func (c *Client) clusterDisks(ctx context.Context, namespace string) (map[string]int64, error) {
-	disks := map[string]int64{}
-	clusters, err := c.dynamicClient.Resource(CNPGClusterGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list database clusters in %s: %w", namespace, err)
-	}
-	for i := range clusters.Items {
-		disk, err := ClusterStorageSize(&clusters.Items[i])
-		if err != nil {
-			return nil, err
-		}
-		disks[clusters.Items[i].GetName()] = disk.Value()
-	}
-	if !c.mysql {
-		return disks, nil
-	}
-	mysqlClusters, err := c.dynamicClient.Resource(MOCOClusterGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list MySQL clusters in %s: %w", namespace, err)
-	}
-	for i := range mysqlClusters.Items {
-		disk, err := MySQLClusterDisk(&mysqlClusters.Items[i])
-		if err != nil {
-			return nil, err
-		}
-		disks["mysql/"+mysqlClusters.Items[i].GetName()] = disk.Value()
-	}
-	return disks, nil
 }

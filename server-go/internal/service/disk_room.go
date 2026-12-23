@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -24,6 +25,8 @@ var ErrDiskRoomShort = errors.New(domain.MsgNoRoom)
 type diskAsk struct {
 	Class      string
 	Want, Have int64
+	// Holds names the servers already holding a volume of the database, pod or not.
+	Holds map[string]bool
 }
 
 // diskAskOf is the ask of a cluster whose disk goes from have to want, both quantities.
@@ -128,8 +131,23 @@ func (s *ProvisioningService) RequireDiskSpread(ctx context.Context, class strin
 	return nil
 }
 
-// requireDiskGrowth refuses a bigger disk unless every server running a copy has room to grow its volume.
-func (s *ProvisioningService) requireDiskGrowth(ctx context.Context, namespace, class, podSelector string,
+// diskHosts is the servers holding a copy of the database: where its pods run and where its volumes are. A
+// sleeping database has volumes and no pod.
+func (s *ProvisioningService) diskHosts(ctx context.Context, namespace, clusterName, podSelector string) (map[string]bool, error) {
+	hosts, err := s.podNodes(ctx, namespace, podSelector)
+	if err != nil {
+		return nil, err
+	}
+	placed, err := s.k8sClient.ClaimNodes(ctx, namespace, clusterName)
+	if err != nil {
+		return nil, withDetail(ErrNodePlacementUnknown, "%v", err)
+	}
+	maps.Copy(hosts, placed)
+	return hosts, nil
+}
+
+// requireDiskGrowth refuses a bigger disk unless every server holding a copy has room to grow its volume.
+func (s *ProvisioningService) requireDiskGrowth(ctx context.Context, namespace, clusterName, class, podSelector string,
 	current, requested resource.Quantity) error {
 	if requested.Cmp(current) <= 0 {
 		return nil
@@ -138,7 +156,7 @@ func (s *ProvisioningService) requireDiskGrowth(ctx context.Context, namespace, 
 	if err != nil || room == nil {
 		return err
 	}
-	hosts, err := s.podNodes(ctx, namespace, podSelector)
+	hosts, err := s.diskHosts(ctx, namespace, clusterName, podSelector)
 	if err != nil {
 		return err
 	}
@@ -205,5 +223,5 @@ func (s *ProvisioningService) requireMySQLDiskGrowth(ctx context.Context, inst *
 	if err != nil {
 		return fmt.Errorf("MySQL plan disk %q: %w", disk, err)
 	}
-	return s.requireDiskGrowth(ctx, inst.Namespace, s.databaseClass(inst, nil), k8s.MySQLPodSelector(inst.Infra), current, requested)
+	return s.requireDiskGrowth(ctx, inst.Namespace, k8s.MySQLClusterName(inst.Infra), s.databaseClass(inst, nil), k8s.MySQLPodSelector(inst.Infra), current, requested)
 }

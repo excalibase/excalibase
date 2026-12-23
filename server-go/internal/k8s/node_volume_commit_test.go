@@ -8,10 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -82,18 +79,24 @@ func TestNodeVolumeRoom_OnlyVolumesOfTheSameGroupCount(t *testing.T) {
 	}
 }
 
-// The operator patches the claims a moment after the cluster is written: the cluster's disk already counts.
-func TestNodeVolumeRoom_ADiskTheClusterAsksForIsTakenBeforeItsClaimIs(t *testing.T) {
-	c, _, dyn := lvmRoomClient(tenantLVMClass(), projectNamespace("org-p1"),
+// recorded gives the client a platform record holding disks.
+func recorded(c *Client, disks ...AskedDisk) {
+	c.SetAskedDisks(func(context.Context) ([]AskedDisk, error) { return disks, nil })
+}
+
+func askedDisk(namespace, cluster string, copies int, gibibytes int64) AskedDisk {
+	return AskedDisk{Namespace: namespace, Cluster: cluster, Class: tenantClass, Bytes: gibibytes * gib, Copies: copies}
+}
+
+// The operator patches the claims a moment after the cluster is written: the recorded disk already counts.
+func TestNodeVolumeRoom_ADiskTheRecordAsksForIsTakenBeforeItsClaimIs(t *testing.T) {
+	c, _, _ := lvmRoomClient(tenantLVMClass(),
 		placedClaim("org-p1", "pg-1", tenantClass, "stg1", "5Gi", "5Gi", map[string]string{cnpgClusterLabel: "pg"}),
 		placedClaim("org-p1", "mysql-data-moco-my-0", tenantClass, "stg2", "5Gi", "5Gi",
 			map[string]string{mocoInstanceLabel: "my", mocoCreatedByLabel: "moco"}))
-	c = c.WithMySQL(true).WithNodeVolumeRoom("openebs")
-	ctx := context.Background()
-	mustCreate(t, dyn, CNPGClusterGVR, "org-p1", cnpgCluster("org-p1", "pg", 1, "50Gi"))
-	mustCreate(t, dyn, MOCOClusterGVR, "org-p1", mysqlClusterWithDisk("org-p1", "my", "20Gi"))
+	recorded(c, askedDisk("org-p1", AskedCluster("pg", "unused", false), 1, 50), askedDisk("org-p1", AskedCluster("unused", "my", true), 1, 20))
 	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "95Gi")), lvmNode("stg2", vgOf("100Gi", "95Gi")))
-	room, err := c.NodeVolumeRoom(ctx, tenantClass)
+	room, err := c.NodeVolumeRoom(context.Background(), tenantClass)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +105,49 @@ func TestNodeVolumeRoom_ADiskTheClusterAsksForIsTakenBeforeItsClaimIs(t *testing
 	}
 }
 
+// A copy that was asked for but has no volume yet takes room on a server that holds none of that database.
+func TestNodeVolumeRoom_ACopyWithNoVolumeYetIsTaken(t *testing.T) {
+	c, _, _ := lvmRoomClient(tenantLVMClass(),
+		placedClaim("org-p1", "pg-1", tenantClass, "stg1", "30Gi", "30Gi", map[string]string{cnpgClusterLabel: "pg"}))
+	recorded(c, askedDisk("org-p1", "pg", 2, 30), askedDisk("org-p2", "new", 1, 10))
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "100Gi")), lvmNode("stg2", vgOf("90Gi", "90Gi")), lvmNode("stg3", vgOf("100Gi", "100Gi")))
+	room, err := c.NodeVolumeRoom(context.Background(), tenantClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second copy of pg goes to stg3 (roomiest without one), then the new database to stg2.
+	if room["stg1"] != 70*gib || room["stg2"] != 80*gib || room["stg3"] != 70*gib {
+		t.Fatalf("room = %d, %d, %d GiB", room["stg1"]/gib, room["stg2"]/gib, room["stg3"]/gib)
+	}
+}
+
+// However many projects there are, one read of the record and one list of claims: nothing per project.
+func TestNodeVolumeRoom_ReadsNothingPerProject(t *testing.T) {
+	c, clientset, dyn := lvmRoomClient(tenantLVMClass(), projectNamespace("org-p1"), projectNamespace("org-p2"))
+	recorded(c, askedDisk("org-p1", "a", 1, 1), askedDisk("org-p2", "b", 1, 1))
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "95Gi")))
+	clientset.ClearActions()
+	dyn.ClearActions()
+	tenantRoom(t, c, "stg1")
+	for _, action := range append(clientset.Actions(), dyn.Actions()...) {
+		if action.GetResource().Resource == "namespaces" || action.GetNamespace() == "org-p1" || action.GetNamespace() == "org-p2" {
+			t.Errorf("a room read asked %s %s in %q", action.GetVerb(), action.GetResource().Resource, action.GetNamespace())
+		}
+	}
+}
+
+// A thin pool is overprovisioned by design: what is claimed and recorded bounds nothing.
+func TestNodeVolumeRoom_AThinClassIsNotBoundByWhatIsClaimed(t *testing.T) {
+	c, _, _ := lvmRoomClient(lvmClass(tenantClass, map[string]string{"volgroup": tenantGroup, "thinProvision": "yes"}),
+		placedClaim("org-p1", "data", tenantClass, "stg1", "90Gi", "90Gi", nil))
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "95Gi")))
+	if got := tenantRoom(t, c, "stg1"); got != 95*gib {
+		t.Fatalf("room = %dGi, want the pool's 95Gi", got/gib)
+	}
+}
+
 func TestNodeVolumeRoom_WhatCannotBeCountedIsUnknownNotRoom(t *testing.T) {
-	for name, resourceName := range map[string]string{"claims": "persistentvolumeclaims", "namespaces": "namespaces"} {
+	for name, resourceName := range map[string]string{"claims": "persistentvolumeclaims"} {
 		c, clientset, _ := lvmRoomClient(tenantLVMClass())
 		clientset.PrependReactor("list", resourceName, func(k8stesting.Action) (bool, runtime.Object, error) {
 			return true, nil, errors.New("api down")
@@ -113,23 +157,10 @@ func TestNodeVolumeRoom_WhatCannotBeCountedIsUnknownNotRoom(t *testing.T) {
 			t.Errorf("%s unreadable: err = %v, want ErrStorageCapacityUnknown", name, err)
 		}
 	}
-}
-
-func mustCreate(t *testing.T, dyn *dynamicfake.FakeDynamicClient, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) {
-	t.Helper()
-	if _, err := dyn.Resource(gvr).Namespace(namespace).Create(context.Background(), obj, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
+	c, _, _ := lvmRoomClient(tenantLVMClass())
+	c.SetAskedDisks(func(context.Context) ([]AskedDisk, error) { return nil, errors.New("database down") })
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "95Gi")))
+	if _, err := c.NodeVolumeRoom(context.Background(), tenantClass); !errors.Is(err, ErrStorageCapacityUnknown) {
+		t.Errorf("record unreadable: err = %v, want ErrStorageCapacityUnknown", err)
 	}
-}
-
-func mysqlClusterWithDisk(namespace, name, size string) *unstructured.Unstructured {
-	claim := map[string]interface{}{
-		"metadata": map[string]interface{}{"name": mysqlDataClaim},
-		"spec":     map[string]interface{}{"resources": map[string]interface{}{"requests": map[string]interface{}{"storage": size}}},
-	}
-	return &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "moco.cybozu.com/v1beta2", "kind": "MySQLCluster",
-		"metadata": map[string]interface{}{"name": name, "namespace": namespace},
-		"spec":     map[string]interface{}{"replicas": int64(1), "volumeClaimTemplates": []interface{}{claim}},
-	}}
 }

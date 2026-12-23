@@ -27,3 +27,11 @@ func nodeVolumeRoomNamespace(cfg config.AppConfig) string {
 	}
 	return cfg.StorageLVMNamespace
 }
+
+// holdRoomToRecords has the room check count what the platform's record asks of the servers' disks, which
+// is known before any claim is made or patched (EXC-1191).
+func holdRoomToRecords(client k8s.KubeClient, source k8s.AskedDisks) {
+	if recording, ok := client.(interface{ SetAskedDisks(k8s.AskedDisks) }); ok {
+		recording.SetAskedDisks(source)
+	}
+}
