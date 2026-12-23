@@ -103,7 +103,7 @@ func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]dom
 	services := []domain.ProjectService{}
 	for id, container := range p.databases {
 		if container == projectID {
-			services = append(services, domain.ProjectService{Kind: domain.ServiceDatabase, ID: id, Name: id, Status: "ACTIVE"})
+			services = append(services, domain.ProjectService{Kind: domain.ServiceDatabase, ID: id, Name: id, Status: "ACTIVE", NoDatabase: p.stubs[id]})
 		}
 	}
 	sort.Slice(services, func(i, j int) bool { return services[i].ID < services[j].ID })

@@ -112,12 +112,12 @@ func (s *Store) DatabasesInProject(ctx context.Context, projectID string) (int, 
 // ServicesOfProject lists the databases, apps and sites that point at a container.
 func (s *Store) ServicesOfProject(ctx context.Context, projectID string) ([]domain.ProjectService, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT kind, id, name, status FROM (
-			SELECT 'database' AS kind, project_id AS id, project_name AS name, status, created_at FROM database_instances WHERE container_id = $1
+		SELECT kind, id, name, status, no_database FROM (
+			SELECT 'database' AS kind, project_id AS id, project_name AS name, status, created_at, no_database FROM database_instances WHERE container_id = $1
 			UNION ALL
-			SELECT 'app', id, name, status, created_at FROM apps WHERE container_id = $1
+			SELECT 'app', id, name, status, created_at, FALSE FROM apps WHERE container_id = $1
 			UNION ALL
-			SELECT 'site', id, name, '' , created_at FROM sites WHERE container_id = $1
+			SELECT 'site', id, name, '' , created_at, FALSE FROM sites WHERE container_id = $1
 		) services ORDER BY created_at, id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list services of %s: %w", projectID, err)
@@ -126,7 +126,7 @@ func (s *Store) ServicesOfProject(ctx context.Context, projectID string) ([]doma
 	services := []domain.ProjectService{}
 	for rows.Next() {
 		var service domain.ProjectService
-		if err := rows.Scan(&service.Kind, &service.ID, &service.Name, &service.Status); err != nil {
+		if err := rows.Scan(&service.Kind, &service.ID, &service.Name, &service.Status, &service.NoDatabase); err != nil {
 			return nil, fmt.Errorf("read a service of %s: %w", projectID, err)
 		}
 		services = append(services, service)
