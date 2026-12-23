@@ -916,7 +916,7 @@ func TestPendingInvites(t *testing.T) {
 		t.Errorf("expected 1 listed invite, got %d", len(listed))
 	}
 
-	store.DeletePendingInvite(ctx, invite.ID)
+	deleteInvite(t, store, testOrgInv, invite.ID)
 	if _, err := store.FindPendingInviteByToken(ctx, "hash-1", time.Now()); !errors.Is(err, storage.ErrInviteInvalid) {
 		t.Errorf("a deleted invite must read as invalid, got %v", err)
 	}
