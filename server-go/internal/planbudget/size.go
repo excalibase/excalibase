@@ -3,6 +3,7 @@
 package planbudget
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -50,6 +51,8 @@ type Refusal struct {
 	// NeedsTerms says the ceiling is the free allowance because the org's owner never accepted the credit
 	// terms, so no credit was ever given: the credit is not used up, the terms come first.
 	NeedsTerms bool
+	// Waiting names what a project waiting for its deletion still holds of a refused disk step.
+	Waiting []string
 }
 
 func (r *Refusal) Error() string {
@@ -62,7 +65,22 @@ func (r *Refusal) Error() string {
 			r.amount(r.Need), r.Dimension, r.amount(r.Left))
 	}
 	return fmt.Sprintf("plan budget exceeded: this needs %s more %s but only %s is left (your plan allows %s)",
-		r.amount(r.Need), r.Dimension, r.amount(r.Left), r.amount(r.Budget))
+		r.amount(r.Need), r.Dimension, r.amount(r.Left), r.amount(r.Budget)) + strings.Join(r.Waiting, "")
+}
+
+// nameWaiting adds to a disk refusal the projects waiting for deletion that still hold some of it.
+func nameWaiting(err error, services []ServiceUse) error {
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || refusal.Dimension != diskDim.name {
+		return err
+	}
+	for _, service := range services {
+		if service.Waiting && service.Size.DiskBytes > 0 {
+			refusal.Waiting = append(refusal.Waiting, fmt.Sprintf("; %s is waiting for deletion and still holds %s of disk, which delete now frees",
+				service.Name, formatBytes(service.Size.DiskBytes)))
+		}
+	}
+	return err
 }
 
 func (r *Refusal) amount(s Size) string {

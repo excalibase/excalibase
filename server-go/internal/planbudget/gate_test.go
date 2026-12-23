@@ -382,3 +382,20 @@ func TestTheReportPassesOnEveryStoreError(t *testing.T) {
 		}
 	}
 }
+
+// Disk held by a project waiting for its deletion is named, so the person knows what to remove (EXC-1059).
+func TestADiskRefusalNamesTheProjectWaitingForItsDeletion(t *testing.T) {
+	waiting := []driver.Value{"p-old", "old-shop", "FREE", "PENDING_DELETION", false, "", int64(500), int64(512 << 20), int64(3 << 30), int64(1), false}
+	db, _ := openScript(t, okLock, tierIs("FREE"), databases(runningDatabase("p1"), waiting), apps())
+
+	err := gateOn().Admit(context.Background(), db, "org-1", grows(Size{DiskBytes: 1 << 30}))
+
+	want := "; old-shop is waiting for deletion and still holds 3 GiB of disk, which delete now frees"
+	if err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("got %v, want it to end %q", err, want)
+	}
+	err = gateOn().Admit(context.Background(), db, "org-1", grows(Size{CPUMilli: 2000}))
+	if err == nil || strings.Contains(err.Error(), "old-shop") {
+		t.Fatalf("a CPU refusal has nothing to do with it: %v", err)
+	}
+}
