@@ -22,7 +22,8 @@ func (i *Introspector) GetRoles(ctx context.Context, db *sql.DB) ([]RoleInfo, er
 	roles := make([]RoleInfo, 0)
 	for rows.Next() {
 		var r RoleInfo
-		if err := rows.Scan(&r.Name, &r.Login, &r.Superuser, &r.CreateDB, &r.CreateRole, &r.ConnLimit); err != nil {
+		var droppable bool
+		if err := rows.Scan(&r.Name, &r.Login, &r.Superuser, &r.CreateDB, &r.CreateRole, &r.ConnLimit, &droppable); err != nil {
 			return nil, fmt.Errorf("scan role: %w", err)
 		}
 		// A role the platform holds is not the customer's to list, and so not theirs to drop; the logins the customer
@@ -30,7 +31,7 @@ func (i *Introspector) GetRoles(ctx context.Context, db *sql.DB) ([]RoleInfo, er
 		if pgroles.IsReserved(r.Name) && !slices.Contains(pgroles.CustomerHeldRoles(), r.Name) {
 			continue
 		}
-		r.Platform = pgroles.IsReserved(r.Name)
+		r.Protected = !droppable || pgroles.IsReserved(r.Name)
 		roles = append(roles, r)
 	}
 	return roles, rows.Err()
@@ -77,7 +78,10 @@ func (i *Introspector) DropRole(ctx context.Context, db *sql.DB, name string) er
 	return nil
 }
 
-const rolesQuery = `SELECT /* excalibase:platform */ rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolconnlimit
+// droppable is what drop_role asks of a role the owner created: the owner, never a superuser, administers it.
+const rolesQuery = `SELECT /* excalibase:platform */ rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolconnlimit,
+  EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles o ON o.oid = m.member
+          WHERE m.roleid = pg_roles.oid AND m.admin_option AND NOT o.rolsuper) AS droppable
 FROM pg_roles
 WHERE rolname NOT LIKE 'pg_%'
 ORDER BY rolname`

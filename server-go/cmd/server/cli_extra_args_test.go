@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -22,5 +25,22 @@ func TestMigrateRefusesWhatItDoesNotTake(t *testing.T) {
 func TestHelpNamesThePlatformDatabaseNotSQLite(t *testing.T) {
 	if strings.Contains(helpText(), "SQLite") {
 		t.Fatal("the platform database is PostgreSQL")
+	}
+}
+
+// The command itself refuses, not only the helper: run in a child process, because a refusal exits.
+func TestTheMigrateCommandExits2OnAnArgumentWithoutMigrating(t *testing.T) {
+	const child = "EXCALIBASE_TEST_CLI_CHILD"
+	if os.Getenv(child) == "1" {
+		os.Args = []string{"excalibase-provisioning", "migrate", "--bogus"}
+		handleCLIArgs()
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTheMigrateCommandExits2OnAnArgumentWithoutMigrating$")
+	cmd.Env = append(os.Environ(), child+"=1")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(string(out), "migrate takes no arguments") {
+		t.Fatalf("%v: %s", err, out)
 	}
 }
