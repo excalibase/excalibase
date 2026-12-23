@@ -9,7 +9,7 @@
 1127 server-go/internal/service/app_deploy.go
 1156 server-go/internal/k8s/app_workload_test.go
 1143 server-go/internal/handler/app_test.go
-1043 server-go/internal/service/provisioning_test.go
+1036 server-go/internal/service/provisioning_test.go
 1095 server-go/internal/mcpserver/tools_test.go
 879 server-go/internal/provisioner/postgresql.go
 955 server-go/internal/handler/auth.go
