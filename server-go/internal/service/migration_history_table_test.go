@@ -322,6 +322,19 @@ func (f failingTable) ReplaceAll(context.Context, string, []domain.MigrationReco
 	return f.err
 }
 
+func (f failingTable) Get(context.Context, string, string) (*domain.MigrationRecord, error) {
+	return nil, f.err
+}
+func (f failingTable) Settle(context.Context, domain.MigrationRecord) (bool, error) {
+	return false, f.err
+}
+func (f failingTable) Heartbeat(context.Context, string, string, time.Time) (bool, error) {
+	return false, f.err
+}
+func (f failingTable) ListRunning(context.Context) ([]domain.MigrationRecord, error) {
+	return nil, f.err
+}
+
 func testHistory(root string) *MigrationHistory {
 	return NewMigrationHistory(NewMemoryMigrationHistoryStore(), root)
 }

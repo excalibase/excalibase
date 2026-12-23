@@ -246,8 +246,9 @@ func (s *ProvisioningService) admitNewContainerDatabase(ctx context.Context, con
 	if inst.DeploymentMode == domain.ModeK8s {
 		req.ContainerID = container.ID
 	}
-	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
-		fail: s.handleProvisionFailure}, release, nil
+	admitted := &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
+		fail: s.handleProvisionFailure}
+	return admitted, admitted.holdUntilRegistered(release), nil
 }
 
 func (s *ProvisioningService) prepareContainerDatabase(ctx context.Context, container *domain.Project, req *domain.ProvisioningRequest) (*domain.DatabaseInstance, provisioner.DatabaseProvisioner, config.TierConfig, error) {

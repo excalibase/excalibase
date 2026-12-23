@@ -73,7 +73,7 @@ function tokenItem(token: TokenInfo, kind: 'token-expired' | 'token-expiring', e
   };
 }
 
-function pausedItem(project: DatabaseInstance): AttentionItem {
+function pausedItem(project: DatabaseInstance, mayDelete: boolean): AttentionItem {
   const reason = PAUSE_REASON[project.pauseReason ?? ''];
   const since = project.lastActiveAt ?? project.updatedAt;
   const pausedSince = since ? ` since ${formatDate(since)}` : '';
@@ -84,18 +84,21 @@ function pausedItem(project: DatabaseInstance): AttentionItem {
     before: '',
     subject: nameOf(project),
     after: ` has been paused${pausedSince}${pausedReason}.`,
-    actions: [{ label: 'Resume', resumeProjectId: project.projectId }, { label: 'Delete', to: `/project/${project.projectId}/settings` }],
+    actions: [
+      { label: 'Resume', resumeProjectId: project.projectId },
+      ...(mayDelete ? [{ label: 'Delete', to: `/project/${project.projectId}/settings` }] : []),
+    ],
   };
 }
 
-export function attentionItems(input: { projects: readonly DatabaseInstance[]; tokens: readonly TokenInfo[]; apps: readonly AppInfo[]; now: Date }): AttentionItem[] {
-  const { projects, tokens, apps, now } = input;
+export function attentionItems(input: { projects: readonly DatabaseInstance[]; tokens: readonly TokenInfo[]; apps: readonly AppInfo[]; now: Date; mayDelete?: boolean }): AttentionItem[] {
+  const { projects, tokens, apps, now, mayDelete = true } = input;
   const items: AttentionItem[] = [];
   for (const project of projects) {
     if (isFailed(project)) {
       items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: ' did not finish building.', actions: [{ label: 'See why', to: `/project/${project.projectId}` }] });
     } else if (project.status === 'PAUSED') {
-      items.push(pausedItem(project));
+      items.push(pausedItem(project, mayDelete));
     }
   }
   for (const app of apps) {

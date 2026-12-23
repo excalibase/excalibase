@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -27,6 +28,19 @@ func (brokenHistoryTable) ImportAll(context.Context, []domain.MigrationRecord) (
 }
 func (brokenHistoryTable) ReplaceAll(context.Context, string, []domain.MigrationRecord) error {
 	return errHistoryDown
+}
+
+func (brokenHistoryTable) Get(context.Context, string, string) (*domain.MigrationRecord, error) {
+	return nil, errHistoryDown
+}
+func (brokenHistoryTable) Settle(context.Context, domain.MigrationRecord) (bool, error) {
+	return false, errHistoryDown
+}
+func (brokenHistoryTable) Heartbeat(context.Context, string, string, time.Time) (bool, error) {
+	return false, errHistoryDown
+}
+func (brokenHistoryTable) ListRunning(context.Context) ([]domain.MigrationRecord, error) {
+	return nil, errHistoryDown
 }
 
 // A history that cannot be read is an error, never an empty list: an empty one tells the caller nothing ran.

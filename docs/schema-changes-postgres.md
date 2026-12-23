@@ -134,6 +134,17 @@ ALTER TABLE orders DROP COLUMN old_status;
 
 `apply_migration` and `POST /api/provision/{id}/migrations/` read the SQL with the same checker as the SQL editor before they run it. The saved record in the answer carries `advice` (each finding: `code`, `severity`, `message`, `statement`, `safeSql`, `followUp`) and `safeSql`, the script with the safer version of each flagged statement. Nothing is refused: the migration runs as written, and the checker only reads the text.
 
+## Migrations that take longer than 20 seconds (EXC-1155)
+
+`POST /api/provision/{id}/migrations/` waits up to 20 seconds for the migration. A migration that ends in that time answers `200` with its final record, as it always did. One that is still going answers `202` with the same record, `status: "RUNNING"`, its `id`, `startedAt` and a `Location` header, and goes on in the background for up to 15 minutes (the operator can change this with `MIGRATION_BACKGROUND_TIMEOUT`; the limit is the same on every plan). Send `Prefer: respond-async` to get the `202` at once.
+
+- Read it with `GET /api/provision/{id}/migrations/{migrationId}` (the same record), or in the list from `GET .../migrations/`. It ends as `APPLIED` or `FAILED`, with `executionTimeMs` and, on a failure, the plain reason.
+- Ask again with the same version and the same SQL, and you get the run that is going, not a second one. The same version with other SQL is refused with `409`. An unversioned migration can do the same with an `Idempotency-Key` header. Another migration on the same database while one runs answers `409`: they run one at a time.
+- A replica runs at most 8 migrations at once; the next answers `503` with `Retry-After`.
+- A migration that runs past the limit is stopped, and its record says so. A versioned migration is one transaction, so a stopped one leaves nothing.
+- If the service restarts while a migration runs, it is ended in the database and its record becomes `FAILED` within about two minutes. A versioned migration says it was rolled back and nothing was applied; one without a version (or an index built `CONCURRENTLY`) says it may have been partly applied, so look at the schema before running it again.
+- Studio shows the migration as Running and updates the list until it ends; `apply_migration` in MCP waits until its call is 80 seconds old (a proxy cuts a silent call at about 100) and then answers the record with its id and a note.
+
 ## What the checker also flags (EXC-970)
 
 | Statement | Why | Safe version |

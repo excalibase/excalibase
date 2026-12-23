@@ -51,6 +51,8 @@ type Overrides struct {
 	Host    string
 	Port    string
 	SSLMode string
+	// ApplicationName names the sessions of the pool in pg_stat_activity, so one run's backends can be found.
+	ApplicationName string
 	// SingleHost is a process that provisions on a Docker or Podman host. Only
 	// such a process may take a project row's word that its database serves no TLS.
 	SingleHost bool
@@ -107,6 +109,9 @@ func DSNFor(creds map[string]string, o Overrides) (string, error) {
 		dsnField("password", creds["password"]),
 		dsnField("dbname", creds["database"]),
 		dsnField("connect_timeout", strconv.Itoa(int(ConnectTimeout.Seconds()))),
+	}
+	if o.ApplicationName != "" {
+		fields = append(fields, dsnField("application_name", o.ApplicationName))
 	}
 	if sslmode == "disable" || !tenantcert.IsPlatformRole(creds["username"]) {
 		return strings.Join(append(fields, dsnField("sslmode", sslmode)), " "), nil

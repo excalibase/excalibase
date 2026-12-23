@@ -19,6 +19,11 @@ export function project(projectId: string, extra: object = {}) {
 export interface Backend {
   projects: unknown;
   failProjects?: boolean;
+  // The caller's role in org-1 (owner when absent), and the answer of GET /orgs/{id}/my-access.
+  orgRole?: string;
+  access?: Record<string, boolean>;
+  // The answer of GET /orgs; ORGS with `orgRole` when absent.
+  orgs?: unknown[];
   tokens?: unknown[];
   apps?: Record<string, unknown[]>;
   sites?: Record<string, unknown[]>;
@@ -51,6 +56,19 @@ function provisionReply(backend: Backend) {
   return backend.failProjects ? fail(403, 'forbidden') : reply(backend.projects);
 }
 
+// What the server answers an owner; a test about another role passes its own.
+const OWNER_ACCESS = { 'project:Create': true, 'project:Delete': true };
+
+function orgsReply(backend: Backend) {
+  return reply(backend.orgs ?? ORGS.map((org) => (org.id === 'org-1' ? { ...org, role: backend.orgRole ?? org.role } : org)));
+}
+
+// GET /provision/{id}, the read the role gate makes.
+function instanceReply(backend: Backend, projectId: string) {
+  const list = Array.isArray(backend.projects) ? (backend.projects as { projectId: string }[]) : [];
+  return reply(list.find((p) => p.projectId === projectId) ?? {});
+}
+
 // A GET under /projects/{id}/...: the project's apps, sites or allowed sources.
 function scopedReply(backend: Backend, projectId: string, path: string) {
   if (path === 'apps') return backend.failApps?.includes(projectId) ? fail(500, 'boom') : reply(backend.apps?.[projectId] ?? []);
@@ -63,8 +81,11 @@ function scopedReply(backend: Backend, projectId: string, path: string) {
 
 function answer(backend: Backend, url: string) {
   if (url === '/config') return configReply(backend);
-  if (url === '/orgs') return reply(ORGS);
+  if (url === '/orgs') return orgsReply(backend);
   if (url === '/provision') return provisionReply(backend);
+  if (/^\/orgs\/[^/]+\/my-access$/.test(url)) return reply({ actions: backend.access ?? OWNER_ACCESS });
+  const instance = /^\/provision\/([^/]+)$/.exec(url);
+  if (instance) return instanceReply(backend, instance[1]);
   if (url === '/projects') return reply(backend.containers ?? []);
   if (/^\/orgs\/[^/]+\/credits\/$/.test(url)) return backend.credits ? reply(backend.credits) : fail(500, 'boom');
   if (/^\/orgs\/[^/]+\/plan-budget$/.test(url)) return backend.budget ? reply(backend.budget) : fail(500, 'boom');

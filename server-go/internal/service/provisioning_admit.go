@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -71,12 +72,19 @@ type admittedProject struct {
 	tier  config.TierConfig
 	fail  provisionFailureHandler
 	opts  RegistrationOptions
-	// leaseRelease gives back the lease a create holds for its whole build. Nil where the caller holds
-	// the lease itself (an add, a retry).
+	// leaseRelease gives back the lease held for the build. It is safe to call twice: the build gives it
+	// back as soon as nothing can fail, and whoever started the build does so again when it ends.
 	leaseRelease func()
 }
 
-// release gives the create's lease back. Safe on a project whose lease the caller holds.
+// holdUntilRegistered keeps the lease for the build and answers the release its caller defers. The next
+// operation may hold the project by then, so the lease is given back once only.
+func (a *admittedProject) holdUntilRegistered(release func()) func() {
+	a.leaseRelease = sync.OnceFunc(release)
+	return a.leaseRelease
+}
+
+// release gives the build's lease back.
 func (a *admittedProject) release() {
 	if a.leaseRelease != nil {
 		a.leaseRelease()
@@ -84,6 +92,7 @@ func (a *admittedProject) release() {
 }
 
 func (a *admittedProject) build(ctx context.Context) (*domain.ProvisioningResponse, error) {
+	a.opts.Registered = a.release
 	return a.svc.buildDatabase(ctx, a)
 }
 
@@ -116,6 +125,8 @@ func (s *ProvisioningService) admitProject(ctx context.Context, req domain.Provi
 		release()
 		return nil, err
 	}
-	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
-		fail: s.handleProvisionFailure, leaseRelease: release}, nil
+	admitted := &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
+		fail: s.handleProvisionFailure}
+	admitted.holdUntilRegistered(release)
+	return admitted, nil
 }

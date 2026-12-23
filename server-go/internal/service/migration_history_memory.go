@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -70,4 +71,52 @@ func (m *MemoryMigrationHistoryStore) ReplaceAll(_ context.Context, projectID st
 		m.insertLocked(record)
 	}
 	return nil
+}
+
+func (m *MemoryMigrationHistoryStore) Get(_ context.Context, projectID, id string) (*domain.MigrationRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	record, held := m.rows[projectID][id]
+	if !held {
+		return nil, nil
+	}
+	return &record, nil
+}
+
+func (m *MemoryMigrationHistoryStore) Settle(_ context.Context, record domain.MigrationRecord) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held, ok := m.rows[record.ProjectID][record.ID]
+	if !ok || held.Status != migrationStatusRunning {
+		return false, nil
+	}
+	m.rows[record.ProjectID][record.ID] = record
+	return true, nil
+}
+
+func (m *MemoryMigrationHistoryStore) Heartbeat(_ context.Context, projectID, id string, at time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held, ok := m.rows[projectID][id]
+	if !ok || held.Status != migrationStatusRunning {
+		return false, nil
+	}
+	held.HeartbeatAt = &domain.UTCTime{Time: at}
+	m.rows[projectID][id] = held
+	return true, nil
+}
+
+func (m *MemoryMigrationHistoryStore) ListRunning(context.Context) ([]domain.MigrationRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var running []domain.MigrationRecord
+	for _, project := range m.rows {
+		for _, record := range project {
+			if record.Status == migrationStatusRunning {
+				running = append(running, record)
+			}
+		}
+	}
+	sort.Slice(running, func(i, j int) bool { return running[i].ID < running[j].ID })
+	return running, nil
 }

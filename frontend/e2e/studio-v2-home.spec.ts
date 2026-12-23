@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
 // EXC-762 step 2: Home and the Projects list of the console layout.
 
@@ -31,6 +31,7 @@ async function mockConsole(page: Page, projects: object[]) {
     features: { dballowlist: true },
   })));
   await page.route('**/api/orgs', (route) => route.fulfill(json(ORGS)));
+  await mockOrgAccess(page);
   await page.route('**/api/provision', (route) => route.fulfill(json(current)));
   // One project's own read, which names its org: Resume is offered by the caller's role there.
   await page.route(/\/api\/provision\/[^/]+$/, (route) => route.fulfill(json(current.find((p) => route.request().url().endsWith(`/${(p as { projectId: string }).projectId}`)))));

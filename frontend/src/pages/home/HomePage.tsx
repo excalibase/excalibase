@@ -9,6 +9,10 @@ import { useOrgCredits } from '../../api/credits';
 import { useOrgPlanBudget } from '../../api/planBudget';
 import { useAppHostingEnabled, useFeatureEnabled, useSitesEnabled } from '../../hooks/useDeploymentMode';
 import { useCurrentOrg, useMyProjects } from '../../hooks/useMemberOrgs';
+import { useMayCreateProject } from '../../hooks/useMayCreateProject';
+import { useOrgAccess } from '../../hooks/useOrgAccess';
+import { useProjectGate } from '../../hooks/useProjectGate';
+import { useAuthStore } from '../../stores/auth-store';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { VerifyAccountCard } from '../../components/trust/VerifyAccountCard';
 import { AttentionBar } from './AttentionBar';
@@ -40,18 +44,19 @@ function recentVisits(projects: readonly DatabaseInstance[] | undefined): Visit[
 }
 
 // `ready` is false while the projects load or failed to load: with no answer there is no "no projects" to advise on.
-function useBuildLinks(projects: readonly DatabaseInstance[], ready: boolean): { links: BuildLink[]; hint?: string } {
+function useBuildLinks(projects: readonly DatabaseInstance[], ready: boolean, mayCreate: boolean): { links: BuildLink[]; hint?: string } {
   const apps = useAppHostingEnabled().enabled;
   const sites = useSitesEnabled().enabled;
   const target = projects.find((p) => p.status === 'ACTIVE');
-  const links: BuildLink[] = [{ to: '/provision', label: 'Create a Postgres database' }];
+  const gate = useProjectGate(target?.projectId ?? '', 'developer', 'adding apps and sites');
+  const links: BuildLink[] = mayCreate ? [{ to: '/provision', label: 'Create a Postgres database' }] : [];
   if (!ready) return { links };
-  if (!target) return { links, hint: 'Create a project first, then add apps, sites and AI tools to it.' };
+  if (!target) return { links, hint: mayCreate ? 'Create a project first, then add apps, sites and AI tools to it.' : undefined };
   const base = `/project/${target.projectId}`;
-  if (apps) links.push({ to: `${base}/containers/new`, label: 'Deploy an app from a container image' });
-  if (sites) links.push({ to: `${base}/sites/new`, label: 'Host a static site' });
+  if (apps && gate.allowed) links.push({ to: `${base}/containers/new`, label: 'Deploy an app from a container image' });
+  if (sites && gate.allowed) links.push({ to: `${base}/sites/new`, label: 'Host a static site' });
   links.push({ to: `${base}/ai-tools`, label: 'Connect an AI coding tool (MCP)' });
-  return { links };
+  return { links, hint: apps || sites ? (gate.reason ?? undefined) : undefined };
 }
 
 function CustomizePanel({ hidden, onToggle }: { readonly hidden: readonly string[]; readonly onToggle: (id: string) => void }) {
@@ -71,7 +76,11 @@ function CustomizePanel({ hidden, onToggle }: { readonly hidden: readonly string
 // a widget with nothing to read is left out or says so, never filled with a guess.
 export function HomePage() {
   useDocumentTitle('Home');
-  const { org } = useCurrentOrg();
+  const { org, isLoading: orgsLoading } = useCurrentOrg();
+  const mayCreate = useMayCreateProject(org?.id, orgsLoading);
+  const orgAccess = useOrgAccess(org?.id);
+  const platformAdmin = useAuthStore((s) => s.user?.role === 'platform_admin');
+  const mayDelete = platformAdmin || orgAccess.can('project:Delete');
   const { data, isLoading, error } = useMyProjects();
   const projects = org ? data.filter((p) => p.orgId === org.id) : data;
   const tiers = useTiers();
@@ -84,7 +93,7 @@ export function HomePage() {
   const { byProject } = useProjectServices(projects);
   const openDatabases = useOpenDatabases(projects);
   const projectsReady = !isLoading && !error;
-  const build = useBuildLinks(projects, projectsReady);
+  const build = useBuildLinks(projects, projectsReady, mayCreate);
   const { hidden, toggle } = useHiddenWidgets();
   const [customizing, setCustomizing] = useState(false);
   const now = new Date();
@@ -93,7 +102,7 @@ export function HomePage() {
     (loaded.apps ?? []).map((app) => ({ projectId, appId: app.id, name: app.name, status: app.status })));
   const appsKnown = projects.length > 0 && projects.every((p) => byProject.get(p.projectId)?.apps !== undefined);
   const tokenList = tokens.data ?? [];
-  const attention = attentionItems({ projects, tokens: tokenList, apps, now });
+  const attention = attentionItems({ projects, tokens: tokenList, apps, now, mayDelete });
   const shown = (id: string) => !hidden.includes(id);
 
   return (
@@ -106,9 +115,11 @@ export function HomePage() {
             className={`${BUTTON} border border-border-primary text-text-primary hover:bg-surface-hover`}>
             <SlidersHorizontal className="h-4 w-4" aria-hidden="true" /> Customize widgets
           </button>
-          <Link to="/provision" className={`${BUTTON} bg-purple-600 text-white hover:bg-purple-500`}>
-            <Plus className="h-4 w-4" aria-hidden="true" /> New project
-          </Link>
+          {mayCreate && (
+            <Link to="/provision" className={`${BUTTON} bg-purple-600 text-white hover:bg-purple-500`}>
+              <Plus className="h-4 w-4" aria-hidden="true" /> New project
+            </Link>
+          )}
         </div>
       </div>
 
@@ -136,7 +147,7 @@ export function HomePage() {
             keysKnown={!tokens.isError && !tokens.isLoading}
           />
         )}
-        {shown('build') && <BuildWidget links={build.links} hint={build.hint} />}
+        {shown('build') && (build.links.length > 0 || build.hint) && <BuildWidget links={build.links} hint={build.hint} />}
       </div>
     </div>
   );
