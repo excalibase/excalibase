@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -150,6 +148,10 @@ func (l *oneLease) Release(context.Context, Lease) error {
 	return nil
 }
 
+type noRecord struct{}
+
+func (noRecord) Step(context.Context, StepRecord) {}
+
 type holdWorld struct {
 	steps  *fakeSteps
 	pool   *Pool
@@ -163,6 +165,8 @@ func newHoldWorld(t *testing.T, steps *fakeSteps, serverless bool) *holdWorld {
 	w := newPoolWorld(t, steps)
 	holds := newMemHolds()
 	w.pool.cfg.Leases = &oneLease{}
+	// A sleep and a hold run side by side here: the clock and the recorder must be safe to share.
+	w.pool.cfg.Now, w.pool.cfg.Record = time.Now, noRecord{}
 	w.pool.cfg.Held = holds.ServerlessHeld
 	cluster := sourceCluster("abc", serverless, nil)
 	cluster.SetName(testCluster)
@@ -307,5 +311,3 @@ func TestAHoldThatCannotWakeGivesTheHoldBack(t *testing.T) {
 		t.Fatal("a failed hold stayed")
 	}
 }
-
-var _ = (*unstructured.Unstructured)(nil)
