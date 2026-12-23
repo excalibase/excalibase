@@ -1,5 +1,5 @@
 {{- if include "provisioning.wakerIngress" . }}
-# The serverless waker (EXC-995): on every server, it answers the public ports of
+# The serverless waker (EXC-995, serverless.enabled): on every server, it answers the public ports of
 # that server's sleeping databases, has provisioning wake one when a client
 # arrives, and hands the client over. Its account has no RBAC: its token is only
 # shown to provisioning, which checks it with a TokenReview.

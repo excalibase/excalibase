@@ -35,6 +35,17 @@ The platform store and the vault are **Postgres in both modes** —
 maintaining two backends). On a single host, run a Postgres container
 alongside the platform for its own state (see docker-local.md).
 
+## Serverless databases (experimental, off by default)
+
+On Kubernetes, `serverless.enabled=true` in `charts/provisioning` lets idle Free
+databases sleep. It needs a cluster that serves Cilium's policy API and applies
+to PostgreSQL with one copy only. With it `false`, the default, no waker or warm
+pool is installed and every database is always on.
+
+**Upgrading an install that already has sleeping databases:** before the
+upgrade, wake each one and switch it to always-on in its project settings, or
+set `serverless.enabled=true`. With it off, nothing can wake a sleeping database.
+
 ## Which matrix should I use?
 
 - **Running on Kubernetes and want to provision databases on the same

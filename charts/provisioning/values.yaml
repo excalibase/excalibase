@@ -204,9 +204,13 @@ operatorCheck:
 requestMetrics:
   targets: []
 
-# The serverless waker (EXC-995) has no value: it renders, and provisioning offers serverless, when the cluster serves
-# cilium.io/v2/CiliumNetworkPolicy (clients reach the waker from outside only, admitted by that policy). Without
-# Cilium nothing of the waker renders and provisioning keeps every database awake.
+# Serverless databases. Experimental, PostgreSQL with one copy only. When true on a cluster that serves
+# cilium.io/v2/CiliumNetworkPolicy, the chart runs the waker and idle Free databases sleep. False (the default): no
+# waker, no warm pool, and every database is always on.
+# Upgrading an install that already has sleeping databases: before the upgrade, wake them and switch each one to
+# always-on (project settings), or keep this true. With it false, nothing can wake a sleeping database.
+serverless:
+  enabled: false
 
 netmeter:
   enabled: false
