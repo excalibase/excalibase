@@ -31,6 +31,8 @@ type containerAddFixture struct {
 	builds   []func()
 	role     string
 	flags    *switchedFlags
+	adder    *ProvisioningHandler
+	orgs     *fakestore.Orgs
 }
 
 // switchedFlags is a feature set a test turns on part-way.
@@ -69,6 +71,8 @@ func newContainerAddFixture(t *testing.T, role string) *containerAddFixture {
 	databases := NewProvisioningHandler(svc, &adminOrgStore{})
 	h := NewContainerProjectHandler(linked, orgs, func(context.Context, string) (int, error) { return 0, nil })
 	h.SetDatabaseAdder(databases)
+	f.adder = databases
+	f.orgs = orgs
 	f.router = chi.NewRouter()
 	f.router.Post("/api/projects/{projectId}/databases", h.AddDatabase)
 	f.router.Get("/api/projects", h.List)

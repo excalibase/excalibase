@@ -151,6 +151,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // a line cut by the byte limit lacks one.
 func parseAppLogLines(pod string, body io.Reader, since *time.Time) ([]AppLogLine, error) {
 	var lines []AppLogLine
+	label := CopyLabel(pod)
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), maxAppLogBytes)
 	for scanner.Scan() {
@@ -162,7 +163,7 @@ func parseAppLogLines(pod string, body io.Reader, since *time.Time) ([]AppLogLin
 		if len(text) > maxAppLogLineBytes {
 			text = text[:maxAppLogLineBytes]
 		}
-		lines = append(lines, AppLogLine{Pod: pod, Time: at, Text: text})
+		lines = append(lines, AppLogLine{Pod: label, Time: at, Text: text})
 	}
 	return lines, scanner.Err()
 }

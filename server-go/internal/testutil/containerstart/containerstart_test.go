@@ -1,9 +1,13 @@
 package containerstart
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -56,4 +60,31 @@ func TestStartRetriesOnlyThePortBindFailureAndStopsAfterThreeTries(t *testing.T)
 			t.Errorf("err %v after %d tries, want one", err, tries)
 		}
 	})
+}
+
+// k3s now and then shuts itself down while starting (its cloud controller asks for a right not yet granted).
+const startupExitMessage = "run k3s: generic container: start container: started hook: wait until ready: container exited with code 0"
+
+func TestStartTriesAgainWhenTheContainerExitedBeforeItWasReady(t *testing.T) {
+	tries := 0
+	got, err := Start(context.Background(), func() (string, error) {
+		tries++
+		if tries == 1 {
+			return "half-made", errors.New(startupExitMessage)
+		}
+		return "ready", nil
+	}, func(context.Context, string) {})
+	if err != nil || got != "ready" || tries != 2 {
+		t.Errorf("got %q %v after %d tries", got, err, tries)
+	}
+}
+
+func TestEveryRetryIsLogged(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	_, _ = Start(context.Background(), func() (string, error) { return "", errors.New(startupExitMessage) }, func(context.Context, string) {})
+	if got := strings.Count(logged.String(), "trying again"); got != MaxTries-1 {
+		t.Errorf("%d retries logged, want %d: %s", got, MaxTries-1, logged.String())
+	}
 }

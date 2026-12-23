@@ -33,6 +33,7 @@ import { formatInstant } from '../utils/instant';
 import { useOrgAccess } from '../hooks/useOrgAccess';
 import { useAuthStore } from '../stores/auth-store';
 import { RoleGate } from '../components/shared/RoleGate';
+import { countOf } from '../utils/plural';
 
 interface RollbackResult {
   name: string;
@@ -182,7 +183,7 @@ export function SettingsPage() {
           </div>
           <div>
             <span className="text-text-tertiary block text-xs">Retention</span>
-            <span className="text-text-primary">{project.backupRetentionDays ? `${project.backupRetentionDays} days` : '-'}</span>
+            <span className="text-text-primary">{project.backupRetentionDays ? countOf(project.backupRetentionDays, 'day') : '-'}</span>
           </div>
         </div>
       </div>

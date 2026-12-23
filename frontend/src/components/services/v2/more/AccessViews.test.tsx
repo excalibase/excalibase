@@ -38,6 +38,14 @@ describe('roles', () => {
     expect(screen.getByRole('button', { name: 'Drop role reporting' })).toBeInTheDocument();
   });
 
+  test('offers no Drop for a platform role the server always refuses to drop', async () => {
+    plane.routes['/schema/p1/roles'] = [...ROLES, { name: 'excalibase_app', login: true, superuser: false, createDb: false, createRole: false, connLimit: -1, platform: true }];
+    renderTab(<RolesView project={database()} />);
+    await screen.findByTestId('role-row-excalibase_app');
+    expect(screen.queryByRole('button', { name: 'Drop role excalibase_app' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drop role reporting' })).toBeInTheDocument();
+  });
+
   test('creates a role with a name, a password and the login switch', async () => {
     plane.routes['/schema/p1/roles'] = ROLES;
     renderTab(<RolesView project={database()} />);

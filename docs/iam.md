@@ -301,7 +301,7 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| none | `AcceptInvite`, `AcceptTerms`, `AddSSHKey`, `ChallengeSSHKey`, `ChangeEmail`, `ChangePassword`, `ConfirmSSHKey`, `CreateKey`, `CreateOrg`, `DeleteAccount`, `Get`, `GetTrust`, `ListKeys`, `ListOrgs`, `ListSSHKeys`, `ListSessions`, `ManageMFA`, `RevokeKey`, `RevokeSSHKey`, `RevokeSession`, `RotateKey`, `StartTrustVerify`, `VerifyEmail` |
+| none | `AcceptInvite`, `AcceptTerms`, `AddSSHKey`, `AskHelp`, `ChallengeSSHKey`, `ChangeEmail`, `ChangePassword`, `ConfirmSSHKey`, `CreateKey`, `CreateOrg`, `DeleteAccount`, `Get`, `GetTrust`, `ListKeys`, `ListOrgs`, `ListSSHKeys`, `ListSessions`, `ManageMFA`, `RevokeKey`, `RevokeSSHKey`, `RevokeSession`, `RotateKey`, `StartTrustVerify`, `VerifyEmail` |
 
 ### catalog
 
@@ -587,6 +587,7 @@ org. Writes refuse a narrowed credential.
 
 | Method | Path | Action |
 |---|---|---|
+| GET | `/api/orgs/{orgId}/iam/actions` | `iam:ListPolicies` |
 | GET | `/api/orgs/{orgId}/iam/policies/` | `iam:ListPolicies` |
 | POST | `/api/orgs/{orgId}/iam/policies/` | `iam:WritePolicy` |
 | GET | `/api/orgs/{orgId}/iam/policies/{policyId}` | `iam:ListPolicies` |

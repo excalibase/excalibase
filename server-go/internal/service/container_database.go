@@ -39,7 +39,32 @@ func (s *ProvisioningService) AddContainerDatabase(ctx context.Context, containe
 	if err != nil {
 		return nil, err
 	}
-	return add.run(ctx)
+	resp, err := add.run(ctx)
+	if err != nil {
+		err = startedAdd{err}
+	}
+	return resp, err
+}
+
+// ErrAddStarted marks the failure of an add that had already started to build (EXC-1131).
+var ErrAddStarted = errors.New("the database add had started")
+
+type startedAdd struct{ error }
+
+func (e startedAdd) Unwrap() error        { return e.error }
+func (e startedAdd) Is(target error) bool { return target == ErrAddStarted }
+
+// ContainerIsEmpty says the container holds no database; an answer that cannot be read is no.
+func (s *ProvisioningService) ContainerIsEmpty(ctx context.Context, containerID string) bool {
+	if s.containers == nil {
+		return false
+	}
+	held, err := s.containers.DatabasesInProject(ctx, containerID)
+	if err != nil {
+		log.Printf("WARNING: count the databases of %s: %v", containerID, err)
+		return false
+	}
+	return held == 0
 }
 
 // AddContainerDatabaseInBackground admits the add as AddContainerDatabase does and answers as soon as the

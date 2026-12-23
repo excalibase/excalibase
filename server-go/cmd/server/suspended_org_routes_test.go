@@ -21,6 +21,7 @@ var orgScopedPrefix = "/api/orgs/{orgId}"
 
 // notOrgScoped are the writes that need no suspended-org gate, each with why.
 var notOrgScoped = map[string]string{
+	"POST /api/help/ask": "a question to the help assistant (EXC-1190); no org, sends public docs only, and a suspended account is refused on every request",
 	"PUT /storage/v1/object/upload/{projectId}/{bucket}/{uploadId}": "a file link carries its own token and sits behind RequireServableProject like the public reads, which refuses a suspended org (TestFileLinksAreRefusedForASuspendedOrg)",
 	"POST /api/credits/terms":                          "the caller's own acceptance of the credit terms; no org, and a suspended account is refused on every request",
 	"POST /api/auth/login":                             "no org in the request; a suspended account is refused at login",

@@ -36,7 +36,8 @@ export interface ReferenceTarget {
 }
 
 export interface SecretRef {
-  path: string;
+  // Sent by the server only on the way in: an app it answers with never names the path.
+  path?: string;
   key: string;
 }
 

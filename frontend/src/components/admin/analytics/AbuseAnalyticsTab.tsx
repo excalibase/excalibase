@@ -2,6 +2,7 @@ import type { AbuseAnalytics } from '../../../api/adminAnalytics';
 import { useAbuseAnalytics } from '../../../hooks/useAdminAnalytics';
 import { BarChart } from './BarChart';
 import { KpiRow, Lede, Loaded, Notice, Panel, Pill, shortDay } from './AnalyticsKit';
+import { countOf } from '../../../utils/plural';
 
 const HEADERS = ['When (UTC)', 'Account', 'Project', 'What it tried', 'Account now'];
 
@@ -36,13 +37,13 @@ function Body({ data }: { readonly data: AbuseAnalytics }) {
   return (
     <div className="space-y-4">
       {data.refusedStillActive > 0 && (
-        <Notice tone="bad" title={`${data.refusedStillActive} accounts with refused deploys are still active.`}>
+        <Notice tone="bad" title={`${countOf(data.refusedStillActive, 'account')} with refused deploys ${data.refusedStillActive === 1 ? 'is' : 'are'} still active.`}>
           <p>A refusal stops the app, not the account, so they can keep trying.</p>
           <p className="text-text-primary">Next step: review them under Users and suspend the ones that keep retrying.</p>
         </Notice>
       )}
       <KpiRow items={[
-        { label: 'Refused, still active', value: data.refusedStillActive, note: `of ${data.refusedUsers} refused users`, tone: 'bad' },
+        { label: 'Refused, still active', value: data.refusedStillActive, note: `of ${countOf(data.refusedUsers, 'refused user')}`, tone: 'bad' },
         { label: 'Proxy refusals', value: data.proxyRefusals, note: `last ${data.windowDays} days` },
         { label: 'Registry refusals', value: data.registryRefusals, note: `last ${data.windowDays} days` },
         { label: 'Suspended accounts', value: data.suspended, note: `last ${data.windowDays} days` },
@@ -52,7 +53,7 @@ function Body({ data }: { readonly data: AbuseAnalytics }) {
         <BarChart
           label="Refused deploys per day" labels={data.perDay.map((day) => shortDay(day.day))} series={[data.perDay.map((day) => day.total)]}
           seriesClasses={['fill-color-error']} every={3}
-          tip={(i) => `${data.perDay[i].total} refusals, ${users[i]} users`}
+          tip={(i) => `${countOf(data.perDay[i].total, 'refusal')}, ${countOf(users[i], 'user')}`}
         />
       </Panel>
       <Panel title="Latest refusals" hint="Nothing listed here ever ran."><Latest rows={data.latest} /></Panel>

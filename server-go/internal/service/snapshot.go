@@ -37,6 +37,10 @@ func NewSnapshotService(store storage.InstanceStore, client k8s.KubeClient) *Sna
 	return &SnapshotService{store: store, k8sClient: client, locker: &memoryExportLocker{}}
 }
 
+// ErrDocumentExportUnavailable is a DocumentDB project on an install that has no document export: a dump
+// without the documents would be a snapshot with the data left out.
+var ErrDocumentExportUnavailable = errors.New("snapshot export is not available for DocumentDB projects on this install")
+
 // ErrExportInProgress is a second export of a project that is already being
 // dumped. A dump reads the whole database, so one runs at a time per project.
 var ErrExportInProgress = errors.New("a snapshot of this project is already being exported; wait for it to finish")
@@ -143,7 +147,7 @@ func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string,
 		return nil, fmt.Errorf("project %s records no database name", projectID)
 	}
 	if inst.DocumentDB && s.documents == nil {
-		return nil, fmt.Errorf("project %s is a DocumentDB project and this platform cannot export its documents", projectID)
+		return nil, ErrDocumentExportUnavailable
 	}
 	name := fmt.Sprintf(snapshotNameFormat, projectID, time.Now().UTC().Format(snapshotTimeLayout))
 	dumpName := inst.DatabaseName + snapshotExtensions[format]

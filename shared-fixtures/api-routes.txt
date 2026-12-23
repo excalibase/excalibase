@@ -19,6 +19,7 @@ DELETE /api/orgs/{orgId}/iam/policies/{policyId}
 DELETE /api/orgs/{orgId}/iam/service-accounts/{accountId}
 DELETE /api/orgs/{orgId}/iam/service-accounts/{accountId}/keys/{keyId}
 DELETE /api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/{policyId}
+DELETE /api/orgs/{orgId}/invites/{inviteId}
 DELETE /api/orgs/{orgId}/members/{userId}
 DELETE /api/orgs/{orgId}/projects/{projectId}/members/{userId}
 DELETE /api/parameter-groups/{name}
@@ -142,6 +143,7 @@ GET /api/orgs/{orgId}/
 GET /api/orgs/{orgId}/credits/
 GET /api/orgs/{orgId}/credits/entries
 GET /api/orgs/{orgId}/credits/statement
+GET /api/orgs/{orgId}/iam/actions
 GET /api/orgs/{orgId}/iam/members/{userId}/policies/
 GET /api/orgs/{orgId}/iam/policies/
 GET /api/orgs/{orgId}/iam/policies/{policyId}
@@ -273,6 +275,8 @@ GET /api/schema/{projectId}/connection-test
 GET /api/schema/{projectId}/extensions
 GET /api/schema/{projectId}/functions
 GET /api/schema/{projectId}/import/limits
+GET /api/schema/{projectId}/import/runs
+GET /api/schema/{projectId}/import/runs/{runId}
 GET /api/schema/{projectId}/policies
 GET /api/schema/{projectId}/query
 GET /api/schema/{projectId}/relationships
@@ -406,6 +410,7 @@ POST /api/email/reset/send
 POST /api/email/verify/confirm
 POST /api/email/verify/resend
 POST /api/email/verify/send
+POST /api/help/ask
 POST /api/orgs/
 POST /api/orgs/invites/accept
 POST /api/orgs/{orgId}/iam/members/{userId}/policies/

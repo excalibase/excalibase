@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { TOKENS_KEY, type AccessToken, type CreatedAccessToken } from './accessTokens';
+import { countOf } from '../utils/plural';
 
 // The server lets one person hold two active access keys; the list does not say so.
 export const MAX_ACTIVE_KEYS = 2;
@@ -95,7 +96,7 @@ export function keyErrorText(err: unknown, fallback: string): string {
   const sent = response?.data?.error;
   if (response?.status === 429) {
     const wait = Number(response.headers?.['retry-after']);
-    const when = Number.isInteger(wait) && wait > 0 ? `${wait} seconds` : 'a minute';
+    const when = Number.isInteger(wait) && wait > 0 ? countOf(wait, 'second') : 'a minute';
     return `Too many requests. Wait ${when}, then try again.`;
   }
   if (response?.status === 503) return 'Access keys are unavailable on this server right now. Try again later.';

@@ -168,6 +168,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		replicaHandler:        handler.NewReplicaHandler(provSvc, nil),
 		bansOffered:           true,
 		noticeHandler:         notices,
+		helpBotHandler:        handler.NewHelpBotHandler(matrixHelpBot{}),
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})).WithExecDisks(func() handler.ExecDiskScan { return handler.ExecDiskScan{ScannedAt: time.Now()} }),
 		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
 		adminSigningKeys:      handler.NewAdminSigningKeysHandler(matrixSigningKeys{}, nil, nil),

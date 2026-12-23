@@ -181,8 +181,10 @@ func (s *LogDrainService) skipBacklog(ctx, readCtx context.Context, drain *domai
 // shownLines leaves out the lines the reader emptied as not the customer's.
 func shownLines(lines []logdrain.Line) []logdrain.Line {
 	shown := make([]logdrain.Line, 0, len(lines))
+	seen := make(map[logdrain.Line]bool, len(lines))
 	for _, line := range lines {
-		if line.Line != "" {
+		if line.Line != "" && !seen[line] {
+			seen[line] = true
 			shown = append(shown, line)
 		}
 	}

@@ -35,7 +35,7 @@ type fakeImportTarget struct {
 	loadErr error
 }
 
-func (f *fakeImportTarget) Load(_ context.Context, projectID string, opts tableimport.Options, src tableimport.RecordReader, estimated int64) (tableimport.Result, error) {
+func (f *fakeImportTarget) Load(_ context.Context, projectID string, opts tableimport.Options, src tableimport.RecordReader, estimated int64, _ tableimport.Hooks) (tableimport.Result, error) {
 	f.calls++
 	f.opts, f.bytes = opts, estimated
 	for {

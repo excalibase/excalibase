@@ -38,7 +38,6 @@ type ContainerProjectView struct {
 	OrgID     string                  `json:"orgId"`
 	Name      string                  `json:"name"`
 	Status    domain.ProjectStatus    `json:"status"`
-	Namespace string                  `json:"namespace"`
 	CreatedAt time.Time               `json:"createdAt"`
 	Services  []domain.ProjectService `json:"services"`
 	// AddFailure is set while the last add of a database failed and none has been added since.
@@ -48,6 +47,8 @@ type ContainerProjectView struct {
 // ContainerProjectHandler is the API of project containers (EXC-764 P4): create
 // one empty, list them, list what one holds, delete an empty one.
 type ContainerProjectHandler struct {
+	// creates limits attempts per hour (EXC-1131); nil allows all.
+	creates  *CreateBudget
 	projects storage.ProjectWriteStore
 	orgs     ContainerOrgs
 	limit    ProjectLimit
@@ -100,6 +101,9 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 	}
 	if err := h.guard.CheckOrg(r.Context(), req.OrgID); err != nil {
 		writeOrgGuardError(w, err)
+		return
+	}
+	if !h.creates.Allow(w, r, req.OrgID) {
 		return
 	}
 	project, err := h.createProject(r.Context(), req.OrgID, user.ID, name)
@@ -165,7 +169,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
 				return
 			}
-			views = append(views, containerView(r.Context(), &projects[i], visibleServices(list, org.ID, projects[i].ID, services)))
+			views = append(views, containerView(r.Context(), &projects[i], shownServices(visibleServices(list, org.ID, projects[i].ID, services))))
 		}
 	}
 	writeJSON(w, views)
@@ -186,7 +190,7 @@ func (h *ContainerProjectHandler) Services(w http.ResponseWriter, r *http.Reques
 		writeListError(w, err, http.StatusInternalServerError, errContainerFailed)
 		return
 	}
-	writeJSON(w, visibleServices(list, container.OrgID, container.ID, services))
+	writeJSON(w, shownServices(visibleServices(list, container.OrgID, container.ID, services)))
 }
 
 // servicesList is what the policies say about the services of one org's container for the caller; nil while they
@@ -325,7 +329,7 @@ func (h *ContainerProjectHandler) containerForAccount(w http.ResponseWriter, r *
 
 func containerView(ctx context.Context, project *domain.Project, services []domain.ProjectService) ContainerProjectView {
 	return ContainerProjectView{ID: project.ID, OrgID: project.OrgID, Name: project.Name, Status: project.Status,
-		Namespace: project.Namespace, CreatedAt: project.CreatedAt, Services: services, AddFailure: addFailureView(ctx, project)}
+		CreatedAt: project.CreatedAt, Services: services, AddFailure: addFailureView(ctx, project)}
 }
 
 type deletedResponse struct {
@@ -336,3 +340,6 @@ type deletedResponse struct {
 }
 
 const statusDeleted = "deleted"
+
+// SetCreateBudget limits how often projects and databases are created.
+func (h *ContainerProjectHandler) SetCreateBudget(budget *CreateBudget) { h.creates = budget }

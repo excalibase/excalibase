@@ -48,6 +48,9 @@ func (h *ProvisioningHandler) RetryFailed(w http.ResponseWriter, r *http.Request
 		return
 	}
 	projectID := chi.URLParam(r, routepolicy.ParamProject)
+	if !h.allowCreateFor(w, r, projectID) {
+		return
+	}
 	if prefersRespondAsync(r) {
 		resp, err := h.svc.RetryFailedProjectInBackground(r.Context(), projectID, user.ID, chosen.OwnerPassword)
 		if err != nil {

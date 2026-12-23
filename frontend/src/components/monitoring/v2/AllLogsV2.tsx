@@ -10,6 +10,7 @@ import { LogDrainsCard } from '../../LogDrainsCard';
 import { PageHeader } from '../../ui/v2/PageParts';
 import { Notice } from '../../services/v2/sections';
 import { LogList, SourceMessages, UntimedLines } from './AllLogsParts';
+import { countOf } from '../../../utils/plural';
 
 type Logs = ReturnType<typeof useAllLogs>;
 
@@ -64,7 +65,7 @@ function Controls({ logs }: { readonly logs: Logs }) {
 function Empty({ logs }: { readonly logs: Logs }) {
   if (logs.loading || logs.loaded > 0 && !logs.filteredOut) return null;
   if (logs.filteredOut) {
-    return <Notice testId="log-filtered-out">No loaded line matches. Functions and apps are searched only in the {logs.loaded} lines loaded, so this does not show that nothing happened.</Notice>;
+    return <Notice testId="log-filtered-out">No loaded line matches. Functions and apps are searched only in the {countOf(logs.loaded, 'line')} loaded, so this does not show that nothing happened.</Notice>;
   }
   return <Notice testId="log-empty">The sources that answered returned no lines for this range. That does not show that nothing happened: see the notes above for what each source keeps.</Notice>;
 }
@@ -77,8 +78,8 @@ function Body({ logs }: { readonly logs: Logs }) {
         The database keeps logs for the plan's retention. Functions keep only recent lines since their runtime last started. Apps keep what the container keeps. Database lines are searched on the server; functions and apps only in the lines loaded. Newest lines are at the bottom.
       </p>
       <SourceMessages statuses={logs.statuses} />
-      {logs.omitted > 0 && <Notice testId="log-omitted">{logs.omitted} more functions or apps were not read. Pick a source to read it.</Notice>}
-      {logs.leftOut > 0 && <Notice testId="log-left-out">{logs.leftOut} older lines were not kept: the page holds the newest 3000 timed lines and the newest 3000 lines with no time.</Notice>}
+      {logs.omitted > 0 && <Notice testId="log-omitted">{countOf(logs.omitted, 'more function or app was', 'more functions or apps were')} not read. Pick a source to read it.</Notice>}
+      {logs.leftOut > 0 && <Notice testId="log-left-out">{countOf(logs.leftOut, 'older line was', 'older lines were')} not kept: the page holds the newest 3000 timed lines and the newest 3000 lines with no time.</Notice>}
       {logs.loading && <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-accent-primary-hover" aria-label="Loading logs" /></div>}
       {logs.timed.length > 0 && <LogList lines={logs.timed} follow={logs.controls.follow} podSources={logs.multiPodSources} />}
       <UntimedLines lines={logs.untimed} podSources={logs.multiPodSources} />

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLogSearch } from './useProvisioning';
+import { countOf } from '../utils/plural';
 
 export const TIME_RANGES = [
   { label: '1h', hours: 1, lines: 50 },
@@ -9,8 +10,7 @@ export const TIME_RANGES = [
 ];
 
 export function keptFor(hours: number): string {
-  if (hours % 24 === 0) return hours === 24 ? '1 day' : `${hours / 24} days`;
-  return `${hours} hours`;
+  return hours % 24 === 0 ? countOf(hours / 24, 'day') : countOf(hours, 'hour');
 }
 
 // The server searches stored logs for terms up to this long; longer ones only

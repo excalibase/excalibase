@@ -33,7 +33,7 @@ func TestAppLogsReadTheContainersInTimeOrder(t *testing.T) {
 	for _, line := range page.Lines {
 		texts = append(texts, line.Text)
 	}
-	if strings.Join(texts, ",") != "first,second,third" || page.Lines[1].Pod != apps[1].name {
+	if strings.Join(texts, ",") != "first,second,third" || page.Lines[1].Pod != k8s.CopyLabel(apps[1].name) {
 		t.Fatalf("lines %+v", page.Lines)
 	}
 	since := time.Date(2026, 10, 10, 1, 0, 2, 0, time.UTC)

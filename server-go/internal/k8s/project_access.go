@@ -96,7 +96,7 @@ func (c *Client) NamespaceDeleting(ctx context.Context, name string) (bool, erro
 		return true, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("get namespace %s: %w", name, err)
+		return false, fmt.Errorf(errGetNamespaceFormat, name, err)
 	}
 	return ns.DeletionTimestamp != nil, nil
 }
@@ -358,7 +358,7 @@ func (c *Client) stillBindable(ctx context.Context, name string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("get namespace %s: %w", name, err)
+		return false, fmt.Errorf(errGetNamespaceFormat, name, err)
 	}
 	return ns.DeletionTimestamp == nil && ns.Labels["excalibase.io/type"] == "project", nil
 }

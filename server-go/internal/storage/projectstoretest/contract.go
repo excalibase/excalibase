@@ -302,8 +302,19 @@ func servicesOfAContainer(t *testing.T, store storage.ProjectWriteStore) {
 		return w.InsertDatabase(ctx, newDatabase("db-one", orgOne), project.ID)
 	})
 	got, err := store.ServicesOfProject(ctx, project.ID)
-	if err != nil || len(got) != 1 || got[0].Kind != domain.ServiceDatabase || got[0].ID != "db-one" {
+	if err != nil || len(got) != 1 || got[0].Kind != domain.ServiceDatabase || got[0].ID != "db-one" || got[0].NoDatabase {
 		t.Fatalf("services: %v %v", got, err)
+	}
+	stub := newDatabase("db-none", orgOne)
+	stub.NoDatabase = true
+	write(t, store, func(w storage.ProjectWriter) error { return w.InsertDatabase(ctx, stub, project.ID) })
+	got, err = store.ServicesOfProject(ctx, project.ID)
+	marked := map[string]bool{}
+	for _, service := range got {
+		marked[service.ID] = service.NoDatabase
+	}
+	if err != nil || len(got) != 2 || !marked["db-none"] || marked["db-one"] {
+		t.Fatalf("a row without a database says so: %v %v", got, err)
 	}
 }
 

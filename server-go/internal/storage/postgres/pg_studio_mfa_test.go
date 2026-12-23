@@ -225,3 +225,29 @@ func TestStudioMFADeletingTheUserDeletesTheFactor(t *testing.T) {
 		t.Fatalf("factor of a deleted user survived: %+v", m)
 	}
 }
+
+func TestStudioMFADropEndsOneAccountsHalfDoneSignIns(t *testing.T) {
+	store, id := mfaStore(t)
+	ctx := credgen.Unchecked(context.Background())
+	other := &domain.User{ID: "u-mfa-other", Username: "mfa-other", Email: "mfa-other@example.test", PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
+	if err := store.CreateUser(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for token, user := range map[string]string{"mine": id, "theirs": other.ID} {
+		if err := store.CreateStudioMFAChallenge(ctx, token, user, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := store.DropStudioMFAChallenges(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.StudioMFAChallengeUser(ctx, "mine", now); !errors.Is(err, storage.ErrStudioMFAChallengeInvalid) {
+		t.Fatalf("the dropped sign-in still works: %v", err)
+	}
+	if user, err := store.StudioMFAChallengeUser(ctx, "theirs", now); err != nil || user != other.ID {
+		t.Fatalf("another account's sign-in was ended: %q %v", user, err)
+	}
+}

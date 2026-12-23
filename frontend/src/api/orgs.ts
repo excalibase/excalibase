@@ -107,6 +107,10 @@ export async function removeOrgMember(orgId: string, userId: string): Promise<vo
   await api.delete(`/orgs/${orgId}/members/${userId}`);
 }
 
+export async function cancelOrgInvite(orgId: string, inviteId: number): Promise<void> {
+  await api.delete(`/orgs/${orgId}/invites/${inviteId}`);
+}
+
 export async function listProjectMembers(orgId: string, projectId: string): Promise<ProjectMember[]> {
   const { data } = await api.get<ProjectMember[]>(`/orgs/${orgId}/projects/${projectId}/members`);
   return data;

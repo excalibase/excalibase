@@ -104,8 +104,8 @@ func TestShortenToken_APersonalTokenOfAnotherUserIsRefused(t *testing.T) {
 	other := f.mint(nameCI, "someone-else", scopesReadWrite, nil)
 	caller := f.mint("caller", tokenUser, scopesReadWrite, nil)
 	w := doAuthRequest(f.r, "POST", routeAuthTokens+"/"+auth.HashToken(other)+shortenSuffix, caller, `{"expiresInSeconds":60}`)
-	if w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
-		t.Errorf("got %d, want 403 or 404", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("got %d, want 404", w.Code)
 	}
 	if f.ts.tokens[auth.HashToken(other)].ExpiresAt != nil {
 		t.Error("another user's token was shortened")

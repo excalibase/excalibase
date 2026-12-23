@@ -46,6 +46,10 @@ func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.In
 	// A preview writes nothing, so it announces no schema change.
 	r.Post("/import/preview", d.tableImportHandler.Preview)
 	r.Get("/import/limits", d.tableImportHandler.Limits)
+	// A run names the table and the rows it refused, so reading one takes the rung that imports.
+	developer := r.With(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
+	developer.Get("/import/runs", d.tableImportHandler.ListRuns)
+	developer.Get("/import/runs/{runId}", d.tableImportHandler.GetRun)
 	// Read-only SQL is a GET, so a read-only token reaches it, but only on
 	// the rung that may run SQL at all.
 	// It serves MCP's run_sql.

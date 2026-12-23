@@ -274,6 +274,10 @@ func (s *ProvisioningService) switchClusterOff(ctx context.Context, replica, sou
 		if err := k8s.PromoteReplicaCluster(promoted, opts, archive); err != nil {
 			return err
 		}
+		// A replica has no public name; the project it becomes does (EXC-1097).
+		if promoted, _, err = s.withPublicCertName(promoted, replica.ProjectID); err != nil {
+			return err
+		}
 		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, promoted)
 	})
 }

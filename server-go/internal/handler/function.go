@@ -93,6 +93,8 @@ type FunctionHandler struct {
 	clientMu     sync.Mutex
 	clients      map[string]*edgefn.RuntimeClient // keyed by projectId
 	runtimeWait  runtimeWait
+	// runtimeStarts is when a status read of this replica started a runtime that has not answered yet; under clientMu.
+	runtimeStarts map[string]time.Time
 
 	// Rate limiting for the public invoke route. Token bucket per project.
 	limiterMu     sync.Mutex
@@ -396,14 +398,6 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 	h.clients[projectID] = client
 	h.clientMu.Unlock()
 	return client, nil
-}
-
-// newProjectClient builds a client for the project's in-namespace runtime
-// service, authenticated with the project-derived secret (SEC-C5).
-func (h *FunctionHandler) newProjectClient(projectID, namespace string) *edgefn.RuntimeClient {
-	client := edgefn.NewRuntimeClient(h.runtimeURL(namespace), edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
-	client.SetRetryBudget(h.runtimeWait.retry)
-	return client
 }
 
 // tierFor looks up the project's tier from the instance store. Falls back to
