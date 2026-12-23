@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -236,6 +237,20 @@ func TestVaultCLI_UnreachableServerIsNamed(t *testing.T) {
 	err := runVaultCLI([]string{"status", "--url", "http://127.0.0.1:1"}, func(string) string { return "" }, &bytes.Buffer{}, secretsFrom(nil))
 	if err == nil || !strings.Contains(err.Error(), "reach the server at http://127.0.0.1:1") {
 		t.Fatalf("want the unreachable address named, got %v", err)
+	}
+}
+
+// EXC-1218: an uninitialized vault is initialized in Studio, which asks for the admin's sign-in there.
+func TestVaultCLI_UnsealOfAnUninitializedVaultSaysWhereToInitialize(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"initialized": false, "sealed": true})
+	}))
+	defer server.Close()
+
+	err := vaultCLIUnseal(&vaultCLIClient{baseURL: server.URL, http: server.Client()}, func(string) string { return "" }, io.Discard, nil)
+
+	if err == nil || !strings.Contains(err.Error(), "Studio (/setup), signing in there as the platform admin") {
+		t.Fatalf("error = %v", err)
 	}
 }
 
