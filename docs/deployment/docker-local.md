@@ -209,9 +209,14 @@ itself. With `./init.sh ... --manual-unseal` (or `VAULT_UNSEAL_PROVIDER=manual`
 in `.env` before the first start) the key is never stored on the host:
 
 1. After `docker compose up -d` the bootstrap log says the vault is
-   uninitialized. Initialize it once, from any machine that reaches Studio, with
-   the admin's password from that log (Studio's setup screen cannot do this first
-   step yet):
+   uninitialized. Open `https://studio.<domain>`: the setup screen asks you to
+   sign in as `admin` (the password is in that log), then initializes the vault.
+   Save the key it shows once (a password manager, or shares split among people)
+   before you confirm. Studio then asks you to set up two-step sign-in, whose
+   secret is kept in the vault.
+
+   With the 1.10.0 images the setup screen cannot do this; initialize from any
+   machine that reaches Studio instead:
 
    ```bash
    TOKEN=$(curl -s https://studio.<domain>/api/auth/login -H 'X-Return-Session-Token: true' \
@@ -220,9 +225,6 @@ in `.env` before the first start) the key is never stored on the host:
      -H 'Content-Type: application/json' -d '{"shares":1,"threshold":1}'
    ```
 
-   Keep the key it shows once (`shares`; a password manager, or raise `shares`
-   and `threshold` to split it among people). Then sign in to Studio, which asks
-   you to set up two-step sign-in, whose secret is kept in the vault.
 2. After every restart of provisioning (upgrade, reboot) the vault is sealed:
    Studio shows the unseal screen, `auth` waits and logs `the vault is sealed`,
    and project APIs answer errors until an admin unseals it, in Studio or with

@@ -10,11 +10,12 @@ const INPUT_CLASS =
   'mt-1 w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
 
 /**
- * Sign-in shown inside the unseal step (EXC-579). A sealed vault keeps every
+ * Sign-in shown inside the unseal step (EXC-579), and inside the init step, which needs an admin
+ * session too (EXC-1218). A sealed vault keeps every
  * Studio page behind /setup, and unsealing needs a platform admin session, so
  * an admin whose session ended signs in here rather than on /login.
  */
-export function SealedVaultSignIn() {
+export function SealedVaultSignIn({ purpose = 'unseal' }: { readonly purpose?: 'unseal' | 'initialize' }) {
   const setAuth = useAuthStore((s) => s.setAuth);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -56,7 +57,7 @@ export function SealedVaultSignIn() {
   return (
     <form onSubmit={(e) => void submit(e)} data-testid="vault-unseal-signin">
       <p className="mb-3 text-xs text-text-secondary">
-        Sign in as a platform admin to unseal the vault.
+        Sign in as a platform admin to {purpose} the vault.
       </p>
       <label className="block mb-3">
         <span className="text-xs font-medium text-text-secondary">Username or e-mail</span>

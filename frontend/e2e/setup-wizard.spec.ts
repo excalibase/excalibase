@@ -101,6 +101,20 @@ async function mockSetupAPIs(page: Page, initial: MockState) {
   return state;
 }
 
+// The init and unseal steps need a platform admin's session (EXC-1218, EXC-579).
+async function signInAsAdmin(page: Page) {
+  await page.route('**/api/auth/login', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ user: { id: 'u1', username: 'founder', email: 'f@example.com', role: 'platform_admin' } }),
+    }),
+  );
+  await page.getByTestId('vault-unseal-signin-username').fill('founder');
+  await page.getByTestId('vault-unseal-signin-password').fill('not-a-real-password');
+  await page.getByTestId('vault-unseal-signin-submit').click();
+}
+
 test.describe('Setup wizard', () => {
   // The admin registers first: vault init and unseal need an operator's
   // credential, so the vault steps come only once an admin exists.
@@ -132,6 +146,7 @@ test.describe('Setup wizard', () => {
 
     await page.goto('/setup');
     await expect(page.getByTestId('vault-setup-init')).toBeVisible();
+    await signInAsAdmin(page);
     await page.getByTestId('vault-init-submit').click();
 
     // Shares step visible after init
@@ -149,6 +164,7 @@ test.describe('Setup wizard', () => {
 
   // EXC-1222: the server's vault is open straight after its initialization, and the keys are shown once.
   test('the unseal keys stay until they are confirmed saved, though the vault is open', async ({ page }) => {
+    test.slow(); // it waits ten seconds on purpose
     const state = await mockSetupAPIs(page, {
       initialized: false,
       sealed: true,
@@ -168,6 +184,7 @@ test.describe('Setup wizard', () => {
     });
 
     await page.goto('/setup');
+    await signInAsAdmin(page);
     await page.getByTestId('vault-init-submit').click();
     await expect(page.getByText('the-only-key')).toBeVisible();
 

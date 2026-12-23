@@ -53,7 +53,10 @@ export function SetupPage() {
       // also escaping as an unhandled rejection.
       await initMutation
         .mutateAsync({ shares: sharesNum, threshold: thresholdNum })
-        .catch(() => null);
+        .catch((err: { response?: { status?: number } }) => {
+          // The session ended: sign in again, here.
+          if (err.response?.status === 401) clearAuth();
+        });
     },
   });
 
@@ -113,70 +116,74 @@ export function SetupPage() {
           encrypted with a master key split via Shamir&apos;s Secret Sharing.
         </p>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            void initForm.handleSubmit();
-          }}
-        >
-          <div className="grid grid-cols-2 gap-3 mb-4">
-            <initForm.Field
-              name="shares"
-              validators={{
-                onChange: ({ value }) => validateInteger(value, 1, 10, 'Total shares'),
-              }}
-            >
-              {(field) => (
-                <NumericField
-                  label="Total shares (1–10)"
-                  field={field}
-                  testId="vault-init-shares"
-                />
-              )}
-            </initForm.Field>
-
-            <initForm.Field
-              name="threshold"
-              validators={{
-                onChangeListenTo: ['shares'],
-                onChange: ({ value, fieldApi }) => {
-                  const shares = Number(fieldApi.form.getFieldValue('shares'));
-                  const max = Number.isFinite(shares) && shares > 0 ? shares : 10;
-                  return validateInteger(value, 1, max, 'Threshold');
-                },
-              }}
-            >
-              {(field) => (
-                <NumericField
-                  label="Threshold (≤ shares)"
-                  field={field}
-                  testId="vault-init-threshold"
-                />
-              )}
-            </initForm.Field>
-          </div>
-
-          {initMutation.isError && (
-            <ErrorBanner
-              message={serverErrorMessage(initMutation.error, 'The vault was not initialized')}
-            />
-          )}
-
-          <initForm.Subscribe selector={(s) => [s.canSubmit, s.isSubmitting] as const}>
-            {([canSubmit, isSubmitting]) => (
-              <button
-                type="submit"
-                disabled={!canSubmit || isSubmitting}
-                className="pri w-full justify-center"
-                data-testid="vault-init-submit"
+        {!signedIn ? (
+          <SealedVaultSignIn purpose="initialize" />
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              void initForm.handleSubmit();
+            }}
+          >
+            <div className="grid grid-cols-2 gap-3 mb-4">
+              <initForm.Field
+                name="shares"
+                validators={{
+                  onChange: ({ value }) => validateInteger(value, 1, 10, 'Total shares'),
+                }}
               >
-                {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                Initialize Vault
-              </button>
+                {(field) => (
+                  <NumericField
+                    label="Total shares (1–10)"
+                    field={field}
+                    testId="vault-init-shares"
+                  />
+                )}
+              </initForm.Field>
+
+              <initForm.Field
+                name="threshold"
+                validators={{
+                  onChangeListenTo: ['shares'],
+                  onChange: ({ value, fieldApi }) => {
+                    const shares = Number(fieldApi.form.getFieldValue('shares'));
+                    const max = Number.isFinite(shares) && shares > 0 ? shares : 10;
+                    return validateInteger(value, 1, max, 'Threshold');
+                  },
+                }}
+              >
+                {(field) => (
+                  <NumericField
+                    label="Threshold (≤ shares)"
+                    field={field}
+                    testId="vault-init-threshold"
+                  />
+                )}
+              </initForm.Field>
+            </div>
+
+            {initMutation.isError && (
+              <ErrorBanner
+                message={serverErrorMessage(initMutation.error, 'The vault was not initialized')}
+              />
             )}
-          </initForm.Subscribe>
-        </form>
+
+            <initForm.Subscribe selector={(s) => [s.canSubmit, s.isSubmitting] as const}>
+              {([canSubmit, isSubmitting]) => (
+                <button
+                  type="submit"
+                  disabled={!canSubmit || isSubmitting}
+                  className="pri w-full justify-center"
+                  data-testid="vault-init-submit"
+                >
+                  {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Initialize Vault
+                </button>
+              )}
+            </initForm.Subscribe>
+          </form>
+        )}
       </div>
     );
   }

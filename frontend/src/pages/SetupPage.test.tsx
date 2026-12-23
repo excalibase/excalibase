@@ -127,6 +127,10 @@ function renderPage(initial: State) {
 
 beforeEach(() => useUnsavedVaultKeys.getState().confirm());
 
+const signInAsAdmin = () => useAuthStore
+  .getState()
+  .setAuth({ id: 'u1', username: 'founder', email: 'f@example.com', role: 'platform_admin' });
+
 describe('SetupPage in the sign-in card', () => {
   beforeEach(() => { vi.clearAllMocks(); useAuthStore.getState().clearAuth(); });
 
@@ -189,7 +193,35 @@ describe('SetupPage', () => {
     expect(screen.getByTestId('admin-email')).toHaveAttribute('placeholder', 'you@company.com');
   });
 
+  // EXC-1218: a single host registers its admin before anyone opens Studio, so the first visitor is signed
+  // out, and the vault init needs an admin session.
+  test('the init step asks a signed-out admin to sign in first', async () => {
+    const user = userEvent.setup();
+    renderPage({ initialized: false, sealed: true, threshold: 0, shares: 0, progress: 0, hasAdmin: true });
+
+    await screen.findByTestId('vault-setup-init');
+    expect(screen.queryByTestId('vault-init-submit')).not.toBeInTheDocument();
+    expect(screen.getByText(/to initialize the vault/i)).toBeInTheDocument();
+    await user.type(screen.getByTestId('vault-unseal-signin-username'), 'founder');
+    await user.type(screen.getByTestId('vault-unseal-signin-password'), TEST_PASSWORD_PLACEHOLDER);
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+
+    expect(await screen.findByTestId('vault-init-submit')).toBeInTheDocument();
+  });
+
+  test('an init refused for an ended session asks for the sign-in again', async () => {
+    const user = userEvent.setup();
+    signInAsAdmin();
+    renderPage({ initialized: false, sealed: true, threshold: 0, shares: 0, progress: 0, hasAdmin: true });
+    await screen.findByTestId('vault-setup-init');
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 401, data: { error: 'unauthorized' } } });
+    await user.click(screen.getByTestId('vault-init-submit'));
+
+    expect(await screen.findByTestId('vault-unseal-signin')).toBeInTheDocument();
+  });
+
   test('renders init step once the admin exists', async () => {
+    signInAsAdmin();
     renderPage({
       initialized: false,
       sealed: true,
@@ -205,6 +237,7 @@ describe('SetupPage', () => {
 
   test('rejects non-numeric shares input via inline error', async () => {
     const user = userEvent.setup();
+    signInAsAdmin();
     renderPage({
       initialized: false,
       sealed: true,
@@ -228,6 +261,7 @@ describe('SetupPage', () => {
 
   test('init flow advances to shares-display when backend returns shares', async () => {
     const user = userEvent.setup();
+    signInAsAdmin();
     renderPage({
       initialized: false,
       sealed: true,
@@ -249,6 +283,7 @@ describe('SetupPage', () => {
 
   test('Continue button stays disabled until user confirms saving shares', async () => {
     const user = userEvent.setup();
+    signInAsAdmin();
     renderPage({
       initialized: false,
       sealed: true,
@@ -539,6 +574,7 @@ describe('SetupPage', () => {
       configurable: true,
     });
 
+    signInAsAdmin();
     renderPage({
       initialized: false,
       sealed: true,
@@ -557,6 +593,7 @@ describe('SetupPage', () => {
 
   test('shares step continue button advances to unseal once confirmed', async () => {
     const user = userEvent.setup();
+    signInAsAdmin();
     renderPage({
       initialized: false,
       sealed: true,
@@ -619,6 +656,7 @@ describe('SetupPage', () => {
   });
   test("a refused vault init shows the server's reason", async () => {
     const user = userEvent.setup();
+    signInAsAdmin();
     renderPage({
       initialized: false,
       sealed: true,

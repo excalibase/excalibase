@@ -95,7 +95,7 @@ func vaultCLIUnseal(client *vaultCLIClient, getenv func(string) string, out io.W
 		return err
 	}
 	if !status.Initialized {
-		return errors.New("the vault is not initialized: initialize it in Studio (/setup) first")
+		return errors.New("the vault is not initialized: initialize it first in Studio (/setup), signing in there as the platform admin")
 	}
 	if !status.Sealed {
 		fmt.Fprintln(out, "The vault is already unsealed.")
