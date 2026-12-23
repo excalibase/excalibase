@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 )
@@ -282,5 +283,31 @@ func TestClosureMail_SaysWhatWeDidWhyAndHowToSendASupportTicket(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("closure mail lacks %q:\n%s", want, body)
 		}
+	}
+}
+
+// Somebody who asked for the deletion is given the true date, not the 30 days (EXC-1134).
+func TestSuspensionMailGivesADeletingAccountItsTrueDate(t *testing.T) {
+	mail, sender, notice := suspensionMailFixture(adminconsole.ReasonOther)
+	day := time.Date(2027, 1, 13, 9, 0, 0, 0, time.UTC)
+	notice.DeletionOn = &day
+	if err := mail.Suspended(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	body := sender.messages[0].TextBody
+	if !strings.Contains(body, "no later than 13 January 2027") || strings.Contains(body, "30 days") {
+		t.Fatalf("body:\n%s", body)
+	}
+}
+
+func TestSuspensionMailPromisesNothingDuringADeleteNow(t *testing.T) {
+	mail, sender, notice := suspensionMailFixture(adminconsole.ReasonOther)
+	notice.DeletingNow = true
+	if err := mail.Suspended(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	body := sender.messages[0].TextBody
+	if !strings.Contains(body, "are being deleted") || strings.Contains(body, "30 days") || strings.Contains(body, "kept untouched") {
+		t.Fatalf("body:\n%s", body)
 	}
 }

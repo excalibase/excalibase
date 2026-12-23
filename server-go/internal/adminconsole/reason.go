@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 )
@@ -60,6 +61,9 @@ type SuspensionNotice struct {
 	Projects []NoticeProject
 	// OrgClosed: the organisation is being deleted, not only suspended.
 	OrgClosed bool
+	// DeletionOn and DeletingNow are the holder's own pending deletion (UserRef).
+	DeletionOn  *time.Time
+	DeletingNow bool
 }
 
 // ErrClosureNoticeInFlight: another revoke of the org is sending the closure
@@ -119,7 +123,8 @@ func (s *SuspensionService) notify(ctx context.Context, user *UserRef, why Reaso
 	if !claimed {
 		return
 	}
-	notice := SuspensionNotice{Email: user.Email, Code: code, Projects: noticeProjects(withoutFailed(recorded, failed))}
+	notice := SuspensionNotice{Email: user.Email, Code: code, Projects: noticeProjects(withoutFailed(recorded, failed)),
+		DeletionOn: user.DeletionOn, DeletingNow: user.DeletingNow}
 	if err := s.notifier.Suspended(ctx, notice); err != nil {
 		log.Printf("ERROR: suspension mail for user %s: %v", user.ID, err)
 		metrics.SuspensionMail("failed")

@@ -16,9 +16,11 @@ import (
 func (a *AdminConsole) FindUser(ctx context.Context, id string) (*adminconsole.UserRef, error) {
 	var user adminconsole.UserRef
 	err := a.db.QueryRowContext(ctx, `
-		SELECT u.id, u.email, u.role, u.active, s.user_id IS NOT NULL, s.mail_sent_at IS NOT NULL
+		SELECT u.id, u.email, u.role, u.active, s.user_id IS NOT NULL, s.mail_sent_at IS NOT NULL,
+			CASE WHEN NOT d.delete_now THEN d.requested_at + make_interval(secs => $2) END, COALESCE(d.delete_now, false)
 		FROM users u LEFT JOIN abuse_suspensions s ON s.user_id = u.id
-		WHERE u.id = $1 AND u.kind = 'human'`, id).Scan(&user.ID, &user.Email, &user.Role, &user.Active, &user.Suspended, &user.MailSent)
+		LEFT JOIN account_deletions d ON d.user_id = u.id AND d.status = 'pending' AND d.requested_by = 'self'
+		WHERE u.id = $1 AND u.kind = 'human'`, id, accountdelete.PersonalDataDeadline.Seconds()).Scan(&user.ID, &user.Email, &user.Role, &user.Active, &user.Suspended, &user.MailSent, &user.DeletionOn, &user.DeletingNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

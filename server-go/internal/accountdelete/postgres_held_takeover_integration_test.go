@@ -312,3 +312,17 @@ func TestHeld_APurgeRacingTheLiftDoesNotRemoveTheAccount(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// The suspension mail is written from what the lookup says about the account's own deletion.
+func TestSuspendingKnowsWhenADeletingAccountGoes(t *testing.T) {
+	w := askedThenSuspended(t)
+	console := postgres.NewAdminConsole(w.db)
+	user, err := console.FindUser(context.Background(), alice)
+	if err != nil || user.DeletingNow || user.DeletionOn == nil || w.count(`SELECT count(*) FROM account_deletions WHERE requested_at + interval '20 days' = $1`, *user.DeletionOn) != 1 {
+		t.Fatalf("waiting: %+v %v", user, err)
+	}
+	w.exec(`UPDATE account_deletions SET delete_now = true`)
+	if user, err = console.FindUser(context.Background(), alice); err != nil || !user.DeletingNow || user.DeletionOn != nil {
+		t.Fatalf("delete-now: %+v %v", user, err)
+	}
+}

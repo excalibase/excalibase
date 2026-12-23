@@ -126,7 +126,7 @@ function AccountDetail() {
       {confirming && (
         <ReasonDialog
           title={`${word} ${profile.email}`}
-          description={confirming === 'suspend' ? 'The account is blocked at once and its apps are scaled to zero.' : 'The account is reactivated and the apps the suspension stopped are resumed. If it asked to be deleted and is waiting: it gets 7 more days to cancel, never past day 20 after the request.'}
+          description={confirming === 'suspend' ? 'The account is blocked at once and its apps are scaled to zero.' : 'The account is reactivated and the apps the suspension stopped are resumed. If it asked to be deleted and is waiting: it gets 7 more days to cancel, never past day 20 after the request. Do not promise a mail: from day 9 the address can no longer be read, no new link is sent, and the first link stays the one that works.'}
           confirmLabel={word}
           danger={confirming === 'suspend'}
           busy={mutation.isPending}
