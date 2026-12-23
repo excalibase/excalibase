@@ -23,6 +23,11 @@ type Store interface {
 	Decide(ctx context.Context, projectID, executionID string, fn func(model.Snapshot) (model.Changes, error)) error
 	ExpiredLeases(ctx context.Context, now time.Time, limit int) ([]model.TaskRef, error)
 	OverdueExecutions(ctx context.Context, now time.Time, limit int) ([]model.ExecutionRef, error)
+	// RestartExecution reopens an ended run in one transaction, under its
+	// workflow's and its own lock; fn also sees the runs not yet ended. It
+	// answers ErrRestartLimit after model.MaxRestarts.
+	RestartExecution(ctx context.Context, projectID, executionID string,
+		fn func(model.Snapshot, []model.ActiveExecution) (model.Restart, error)) error
 	QueuedWorkflows(ctx context.Context, limit int) ([]model.ExecutionRef, error)
 }
 

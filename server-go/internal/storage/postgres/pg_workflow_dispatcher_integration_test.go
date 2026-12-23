@@ -168,6 +168,7 @@ func TestWorkflowDispatcher(t *testing.T) {
 		{"a kill reaches KILLED", checkKill},
 		{"retries and waits keep the attempt numbers", checkRetriesAndWaits},
 		{"two replicas fire a schedule once", checkSchedules},
+		{"a restart reopens what failed", checkRestart},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d.t = t
@@ -307,5 +308,26 @@ func checkSchedules(d dispatch) {
 	}
 	if pending, err := d.store.UnsyncedSchedules(ctx, 10); err != nil || len(pending) != 0 {
 		d.t.Errorf("still unsynced: %d %v", len(pending), err)
+	}
+}
+
+func checkRestart(d dispatch) {
+	d.save("id: run\ntasks:\n  - {id: ok, type: set, values: {v: 1}}\n  - {id: bad, type: fail, depends_on: ok, retry: {max_attempts: 2}}\n")
+	replica := d.replica()
+	id := d.start(replica, "").ID
+	d.tick(d.ends(model.ExecutionFailed, id), replica)
+	if err := replica.Restart(context.Background(), runProject, id, "u-1"); err != nil {
+		d.t.Fatal(err)
+	}
+	d.tick(d.ends(model.ExecutionFailed, id), replica)
+	if got := d.tasks(id); got != "ok=SUCCESS/1 bad=FAILED/4" {
+		d.t.Error(got)
+	}
+	mustExec(d.t, d.store, `UPDATE workflow_executions SET restart_count = $2 WHERE id = $1`, id, model.MaxRestarts)
+	if err := replica.Restart(context.Background(), runProject, id, "u-1"); !errors.Is(err, model.ErrRestartLimit) {
+		d.t.Errorf("past the limit: %v", err)
+	}
+	if err := replica.Restart(context.Background(), "another-project", id, "u-1"); !errors.Is(err, model.ErrNotFound) {
+		d.t.Errorf("another project: %v", err)
 	}
 }

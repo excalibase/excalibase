@@ -24,10 +24,11 @@ type fakeStore struct {
 	history   []string
 	logs      []string
 	nextToken int
+	restarts  map[string]int
 }
 
 func newFakeStore(now func() time.Time) *fakeStore {
-	return &fakeStore{now: now, workflows: map[string]model.Workflow{}, revisions: map[string]model.Revision{},
+	return &fakeStore{now: now, restarts: map[string]int{}, workflows: map[string]model.Workflow{}, revisions: map[string]model.Revision{},
 		execs: map[string]*model.Execution{}, tasks: map[string][]model.TaskRun{}, attempts: map[string][]model.Attempt{}}
 }
 
@@ -269,4 +270,36 @@ func (f *fakeStore) dump() string {
 		out += string(e.Inputs) + string(e.TriggerPayload)
 	}
 	return out
+}
+
+func (f *fakeStore) RestartExecution(_ context.Context, projectID, executionID string,
+	fn func(model.Snapshot, []model.ActiveExecution) (model.Restart, error),
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	exec, ok := f.execs[executionID]
+	if !ok || exec.ProjectID != projectID {
+		return model.ErrNotFound
+	}
+	if f.restarts[executionID] >= model.MaxRestarts {
+		return model.ErrRestartLimit
+	}
+	restart, err := fn(model.Snapshot{Execution: *exec, Revision: f.revisions[revKey(exec.WorkflowID, exec.Revision)],
+		Tasks: slices.Clone(f.tasks[executionID])}, f.active(exec.WorkflowID))
+	if err != nil {
+		return err
+	}
+	f.restarts[executionID]++
+	exec.State, exec.EndedAt, exec.ErrorSummary, exec.DeadlineAt = restart.State, nil, "", restart.DeadlineAt
+	for _, task := range restart.Tasks {
+		for i := range f.tasks[executionID] {
+			t := &f.tasks[executionID][i]
+			if t.ID == task.ID {
+				t.State, t.Reason, t.Error, t.Outputs, t.EndedAt = task.State, "", "", nil, nil
+				t.MaxAttempts, t.AvailableAt = t.Attempts+task.Tries, f.now()
+			}
+		}
+	}
+	f.history = append(f.history, "run restarted by "+restart.Actor)
+	return nil
 }
