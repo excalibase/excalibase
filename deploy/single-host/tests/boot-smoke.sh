@@ -221,9 +221,6 @@ echo "EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS=15" >> "$W/.env"
 # A second database in a project (EXC-946, multi-database-journey.sh), added through the project's container.
 # The allow-list reports a single host's loopback-only database (EXC-665).
 # Blocked addresses report host-only on a single host (EXC-923).
-# The smoke drives the admin API with the first sign-in's password alone: it turns the staff rule off, the
-# documented opt-out. The default (on) is pinned by single-host.sh.
-echo "STUDIO_STAFF_REQUIRE_TWO_STEP=false" >> "$W/.env"
 printf 'EDGE_BIND_ADDRESS=127.0.0.1\nEDGE_HTTP_PORT=%s\nEDGE_HTTPS_PORT=%s\n' $((PORT-363)) $PORT >> "$W/.env"
 if [ -n "${SITE_BUILDS:-}" ]; then
   # Builds run under the apps' sandbox runtime, set here when apps are not installed.
@@ -320,6 +317,26 @@ if [ -n "${MANUAL_UNSEAL:-}" ]; then
   UNSEAL_KEY=$(c -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' https://studio.localhost:$PORT/api/vault/init -d '{"shares":1,"threshold":1}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["shares"][0])' 2>/dev/null)
   [ -n "$UNSEAL_KEY" ] && [ "$(status)" = open ] && ok "vault initialized by the admin" || ko "vault init: $(status)"
 fi
+# The install runs with its default settings (EXC-1199), so the admin sets up two-step sign-in as a person
+# does at the first sign-in; every later call here uses the same session. After a manual vault's
+# initialization, as in Studio: the second step's secret is kept in the vault.
+admin_post() { c -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' "https://studio.localhost:$PORT$1" -d "$2"; }
+code=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" https://studio.localhost:$PORT/api/orgs)
+[ "$code" = 403 ] && ok "a password-only admin is held until the second step is set up" || ko "password-only admin got $code, want 403"
+SECRET=$(admin_post /api/auth/mfa/enroll "{\"password\":\"$PW\"}" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("secret",""))')
+TOTP=$(python3 -c 'import base64,hmac,struct,sys,time
+s=sys.argv[1]; k=base64.b32decode(s+"="*(-len(s)%8))
+h=hmac.new(k,struct.pack(">Q",int(time.time())//30),"sha1").digest(); o=h[-1]&15
+print("%06d" % ((struct.unpack(">I",h[o:o+4])[0]&0x7fffffff)%1000000))' "$SECRET")
+admin_post /api/auth/mfa/enroll/confirm "{\"password\":\"$PW\",\"code\":\"$TOTP\"}" | grep -q '"enabled":true' && ok "the admin sets up two-step sign-in" || ko "two-step set-up failed"
+# The installer's token: on its own volume, readable by nobody else, and in no environment or log.
+boot_token=$($DOCKER exec excalibase-provisioning cat /bootstrap-token/token 2>/dev/null)
+[ "${#boot_token}" = 64 ] && [ "$($DOCKER exec excalibase-provisioning stat -c '%a %u' /bootstrap-token/token)" = "600 1000" ] &&
+  ok "the installer's token is a 0600 file of provisioning's user" || ko "installer token file"
+if $DOCKER inspect excalibase-provisioning excalibase-bootstrap | grep -qF -- "$boot_token" ||
+  $DOCKER logs excalibase-bootstrap 2>&1 | grep -qF -- "$boot_token" || $DOCKER logs excalibase-provisioning 2>&1 | grep -qF -- "$boot_token"; then
+  ko "the installer's token shows in docker inspect or a log"
+else ok "the installer's token is in no inspect output and no log"; fi
 ORG=$(c -H "Authorization: Bearer $T" https://studio.localhost:$PORT/api/orgs | python3 -c 'import json,sys;d=json.load(sys.stdin);d=d if isinstance(d,list) else (d.get("orgs") or d.get("items"));print(d[0]["id"])')
 
 echo "== postgres project"

@@ -617,3 +617,5 @@ done
 chmod 600 "$env_file"
 port=${edge_ports:+:8443}
 echo "init.sh: wrote $env_file (Studio: https://studio.$domain$port, API: https://api.$domain$port)"
+echo "init.sh: after 'up -d', 'logs bootstrap' shows the admin's generated password, once."
+echo "init.sh: the admin's first sign-in asks to set up two-step sign-in (an authenticator app)."

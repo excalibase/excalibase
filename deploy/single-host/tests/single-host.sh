@@ -22,6 +22,22 @@ render() {
 }
 
 render | python3 "$DIR/single_host_check.py"
+# The most the installer's token may mint is exactly what bootstrap.sh asks for (EXC-1199): a list added in one
+# place only would be refused at install time, or allow more than the install uses.
+render | python3 -c '
+import json, re, sys, yaml
+script = open(sys.argv[1]).read()
+def asked(name):
+    lines = [l for l in script.splitlines() if l.startswith(name + "=")]
+    found = [p for l in lines for a in re.findall(r"\[\"[^\]]*\"\]", l) for p in json.loads(a)]
+    return sorted(set(found))
+want = {"svc-auth": asked("AUTH_PERMISSIONS"), "svc-graphql": asked("GRAPHQL_PERMISSIONS"),
+        "svc-s3gateway": asked("S3GATEWAY_PERMISSIONS")}
+raw = yaml.safe_load(sys.stdin)["services"]["provisioning"]["environment"].get("SERVICE_TOKEN_CEILINGS")
+got = {name: sorted(set(perms)) for name, perms in json.loads(raw or "{}").items()}
+if got != want or not all(want.values()):
+    sys.exit(f"SERVICE_TOKEN_CEILINGS {got} differs from what bootstrap.sh asks for {want}")
+' "$DIR/../bootstrap.sh"
 
 # EXC-910: every image the install names is pinned by digest; the checker's own cases (every way a
 # reference was once slipped past it) run first.
