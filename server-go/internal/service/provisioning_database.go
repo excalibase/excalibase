@@ -335,7 +335,9 @@ func (s *ProvisioningService) handleAddDatabaseFailure(ctx context.Context, inst
 	// No database, so nothing is backed up: the backup credential renewal
 	// reads this flag and must not look for a secret the rollback removed.
 	inst.BackupEnabled, inst.BackupSchedule, inst.BackupRetentionDays = nil, "", nil
-	return s.saveProvisionFailure(inst)
+	resp := s.saveProvisionFailure(inst)
+	resp.FailureReason = domain.ForAddedDatabase(resp.FailureReason)
+	return resp
 }
 
 // purgeFailedAddBackups clears what the failed database archived. The cluster

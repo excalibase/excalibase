@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, test, expect } from 'vitest';
-import { GENERIC_PROVISION_FAILURE, PROVISION_FAILURE_MESSAGES, plainProvisionFailure } from './provisionFailure';
+import { describe, test, expect, it } from 'vitest';
+import { GENERIC_PROVISION_FAILURE, PROVISION_FAILURE_MESSAGES, plainProvisionFailure, plainAddFailure } from './provisionFailure';
 
 describe('plainProvisionFailure', () => {
   // One row per alternative of each rule, each matching only that alternative.
@@ -112,4 +112,13 @@ describe('the shared failure-kind fixture', () => {
       expect(plainProvisionFailure(undefined, kind), kind).toBe(byKind[kind]);
     }
   });
+});
+
+// A database that failed to be added leaves the project: deleting "it" would take the apps with it.
+describe('plainAddFailure', () => {
+  it.each(['out_of_memory', 'storage', 'image', 'crashing', 'no_capacity', 'timeout', 'unknown', undefined])(
+    'never advises deleting after a failed add (%s)', (kind) => {
+      expect(plainAddFailure(undefined, kind)).not.toMatch(/delete/i);
+      expect(plainAddFailure(undefined, kind)).toContain('Try adding it again');
+    });
 });

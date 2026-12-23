@@ -105,6 +105,9 @@ func writeIfPoolBusy(w http.ResponseWriter, err error) bool {
 	if writePlanBudgetRefusal(w, err) {
 		return true
 	}
+	if writeIfCountFailed(w, err) {
+		return true
+	}
 	if !errors.Is(err, storage.ErrPoolBusy) {
 		return false
 	}
@@ -154,6 +157,13 @@ func writeStartRefusal(w http.ResponseWriter, err error) {
 }
 
 func httpError(w http.ResponseWriter, msg string, code int) {
+	// A failed storage count is ours and passes: 503 and our sentence, whichever writer carries it (EXC-1198).
+	for _, passing := range []error{storagebudget.ErrCountFailed, storagebudget.ErrBudgetBusy} {
+		if strings.Contains(msg, passing.Error()) {
+			msg, code = passing.Error(), http.StatusServiceUnavailable
+			w.Header().Set("Retry-After", "60")
+		}
+	}
 	w.Header().Set(hdrContentType, mimeJSON)
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -209,6 +219,9 @@ func writeNotEnoughCapacity(w http.ResponseWriter) {
 }
 
 func writeProjectCreationError(w http.ResponseWriter, err error) bool {
+	if writeIfCountFailed(w, err) {
+		return true
+	}
 	var limitErr *service.OrgProjectLimitError
 	switch {
 	case writePlanBudgetRefusal(w, err):

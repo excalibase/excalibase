@@ -331,7 +331,7 @@ func (s *MajorUpgradeService) conclude(ctx context.Context, engine MajorUpgrader
 // project UPGRADING, for recovery to check again once this actor is gone.
 func (s *MajorUpgradeService) leaveOpen(ctx context.Context, run *domain.MajorUpgrade, public string) {
 	if run.SafetyBackupID != "" {
-		public += fmt.Sprintf(". To leave it instead: restore backup %s, taken before the upgrade, into a new project, then delete this one", run.SafetyBackupID)
+		public += fmt.Sprintf(". To leave it instead: restore backup %s, taken before the upgrade, into a new project and move over to it; delete this one only once nothing in it is still needed", run.SafetyBackupID)
 	}
 	run.Step = domain.MajorUpgradeStepWaiting
 	run.Error = public

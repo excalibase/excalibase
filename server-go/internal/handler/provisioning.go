@@ -157,7 +157,7 @@ func (h *ProvisioningHandler) writeLifecycleError(ctx context.Context, w http.Re
 			body["projectId"] = inst.ProjectID
 			body["status"] = inst.Status
 			body["currentStep"] = visibleTo(ctx, inst).CurrentStep
-			failure := failureForCaller(ctx, inst.FailureReason, "")
+			failure := failureForCaller(ctx, shownFailureReason(inst), "")
 			setIfNotEmpty(body, "failureKind", string(failure.Kind))
 			setIfNotEmpty(body, "failureMessage", failure.Message)
 			setIfNotEmpty(body, "failureReason", domain.ScrubClusterText(failure.Reason, inst.Namespace))

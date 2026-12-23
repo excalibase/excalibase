@@ -174,6 +174,15 @@ describe('AddServiceDialog', () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
+  test('a failed add with no server sentence never advises deleting the project', async () => {
+    const { user, onCreated } = setup({ databaseResponse: { projectId: 'p1', noDatabase: true, status: 'FAILED', failureKind: 'timeout' } });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText('Engine and version'), 'pg:16');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try adding it again');
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   test("a full cluster's refusal shows the server's reason, not a generic line", async () => {
     const reason = 'not enough capacity right now — try again later or contact support';
     const { user, onCreated } = setup();
