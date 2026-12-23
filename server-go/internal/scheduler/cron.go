@@ -2,13 +2,13 @@ package scheduler
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/workqueue"
 	"github.com/robfig/cron/v3"
 )
 
@@ -70,7 +70,7 @@ func NewCronRunner(c CronRunnerConfig) *CronRunner {
 	}
 	idGen := c.IDGen
 	if idGen == nil {
-		idGen = base32RandID
+		idGen = workqueue.NewID
 	}
 	minInterval := c.MinInterval
 	if minInterval <= 0 {
@@ -100,7 +100,7 @@ func NewCronRunner(c CronRunnerConfig) *CronRunner {
 		now:          now,
 		// The deploy-time check parses with the same parser, so every
 		// schedule a deploy accepts is one the runner can run.
-		parser: cronExpressionParser,
+		parser: workqueue.CronParser(),
 	}
 }
 
@@ -389,24 +389,4 @@ func nextHourlyUTC(now time.Time, minuteUTC int) time.Time {
 		candidate = candidate.Add(1 * time.Hour)
 	}
 	return candidate
-}
-
-// base32RandID produces a 30-character base32 token (matches the runtime's
-// runtime/ids.ts shape exactly).
-const base32Alphabet = "abcdefghijklmnopqrstuvwxyz234567"
-
-// randRead is the entropy source, replaceable in tests.
-var randRead = rand.Read
-
-func base32RandID() (string, error) {
-	var buf [30]byte
-	if _, err := randRead(buf[:]); err != nil {
-		// A guessable task id is worse than no task: refuse rather than
-		// fall back to anything derived from the clock.
-		return "", fmt.Errorf("generate task id: %w", err)
-	}
-	for i, b := range buf {
-		buf[i] = base32Alphabet[int(b)&31]
-	}
-	return string(buf[:]), nil
 }
