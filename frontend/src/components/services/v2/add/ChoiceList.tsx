@@ -2,7 +2,7 @@ import { Box, Code2, Database, FolderOpen, Globe, type LucideIcon } from 'lucide
 import type { AddChoice, AddKind } from './addModel';
 import { cn } from '../../../../utils/cn';
 
-const ICONS: Record<AddKind, LucideIcon> = { database: Database, app: Box, site: Globe, functions: Code2, storage: FolderOpen };
+const ICONS: Record<AddKind, LucideIcon> = { database: Database, app: Box, site: Globe, functions: Code2, storage: FolderOpen, sibling: Database };
 
 interface Props {
   readonly choices: readonly AddChoice[];

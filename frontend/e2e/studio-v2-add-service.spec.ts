@@ -178,3 +178,20 @@ test.describe('Add service and the first API call', () => {
     expect(problems).toEqual([]);
   });
 });
+
+// EXC-1214: a project that has a database offers another one, on the page that adds it.
+test('another database is offered to an admin and opens its form', async ({ page }) => {
+  const world: World = { apps: [], buckets: [], keys: [], origins: [], reads: [], posts: [] };
+  const problems = await mockWorld(page, world);
+  const container = { id: 'prj-1', orgId: 'org-1', name: 'Shop', status: 'ACTIVE', createdAt: PROJECT.createdAt, services: [{ kind: 'database', id: 'p1', name: 'main', status: 'ACTIVE' }] };
+  await page.route('**/api/projects', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([container]) }));
+  await page.route('**/api/postgres/catalog', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ majors: [{ major: '17', available: true, documentDb: false }] }) }));
+  await page.goto('/project/p1');
+  await page.getByRole('link', { name: '+ Add service' }).click();
+  await page.getByRole('radio', { name: /Another database/ }).check();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page).toHaveURL(/\/projects\/prj-1\?add=database$/);
+  await expect(page.getByTestId('add-database-form')).toBeVisible();
+  await expect(page.getByTestId('add-database-name')).toBeVisible();
+  expect(problems).toEqual([]);
+});

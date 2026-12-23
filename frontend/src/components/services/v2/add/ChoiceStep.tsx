@@ -8,6 +8,7 @@ import { passwordProblem } from '../../../../utils/databasePassword';
 import { plainProvisionFailure } from '../../../../utils/provisionFailure';
 import { bucketNameProblem } from '../../../../pages/StoragePage';
 import { ProjectPasswordPanel } from '../../../ProjectPasswordPanel';
+import { PlanBudgetLeft } from '../../../PlanBudgetLeft';
 import { appSizeNote, databaseSizeNote, usePlanFit } from './appSize';
 import { useTiers } from '../../../../api/tiers';
 import { useServerlessOffered } from '../../../../hooks/useDeploymentMode';
@@ -84,7 +85,7 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
     if (!found) onCreated({ kind: 'storage', id: (await createBucket.mutateAsync({ name, public: isPublic })).name });
   };
   const next = async () => {
-    const route = continueRoute(kind, projectId);
+    const route = continueRoute(kind, projectId, services.containerId);
     if (route) return navigate(route);
     if (kind === 'app') {
       const found = isValidAppName(name) ? undefined : APP_NAME_PROBLEM;
@@ -111,6 +112,10 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
       <ChoiceList choices={choices} kind={kind} onKind={(picked) => { setProblem(undefined); setFailure(''); onKind(picked); }} />
+      {services.database && !services.canAdmin && (
+        <p data-testid="add-another-database-admin-only" className={`${HINT} px-5 pb-3`}>Only an org admin or owner can add another database.</p>
+      )}
+      {kind === 'sibling' && <div className="px-5 pb-3"><PlanBudgetLeft orgId={services.project?.orgId} /></div>}
       {(kind === 'app' || kind === 'storage') && (
         <div className="flex flex-wrap gap-3 px-5 pb-4">
           <Field id="add-name" className="flex-1 basis-56" label="Name" error={problem} hint={kind === 'storage' ? '3 to 63 lowercase letters, digits and hyphens.' : undefined}>

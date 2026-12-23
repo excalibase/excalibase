@@ -117,11 +117,11 @@ test.describe('project shell and services canvas', () => {
     expect(problems).toEqual([]);
   });
 
-  test('the project tabs are Services, Shared variables, Logs and Settings', async ({ page }) => {
+  test('the project tabs link every project page, Realtime and AI Tools included', async ({ page }) => {
     const problems = await mockWorld(page);
     await page.goto('/project/p1');
     const tabs = page.getByRole('navigation', { name: 'Project' });
-    await expect(tabs.getByRole('link')).toHaveText(['Services', 'Shared variables', 'Logs', 'Settings']);
+    await expect(tabs.getByRole('link')).toHaveText(['Services', 'Shared variables', 'Logs', 'Realtime', 'AI Tools', 'Settings']);
     expect(problems).toEqual([]);
   });
 });

@@ -6,6 +6,7 @@ import { ProjectTabs } from './ProjectBar';
 import { ProjectPages } from './ProjectPages';
 import { useHeldSecret } from '../../../stores/held-secret';
 
+vi.mock('../../../hooks/useProvisioning', () => ({ useInstance: () => ({ data: undefined }) }));
 vi.mock('./useProjectPages', () => ({ useProjectPages: () => [{ key: 'k', label: 'Vault', to: '/project/p1/vault' }] }));
 
 const Where = () => <p data-testid="where">{useLocation().pathname}</p>;

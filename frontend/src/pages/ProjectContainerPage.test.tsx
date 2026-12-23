@@ -42,11 +42,11 @@ function install() {
   });
 }
 
-function renderPage() {
+function renderPage(address = '/projects/prj-1') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/projects/prj-1']}>
+      <MemoryRouter initialEntries={[address]}>
         <Routes>
           <Route path="/projects/:projectId" element={<ProjectContainerPage />} />
         </Routes>
@@ -314,5 +314,26 @@ describe('ProjectContainerPage', () => {
       expect(api.get).not.toHaveBeenCalledWith('/projects/db-1/apps/');
     });
 
+  });
+});
+
+describe('arriving from Add a service (EXC-1214)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthStore.setState({ user: { id: 'u1', role: 'user' } } as never);
+    world = { features: {}, role: 'owner', container: { ...base, services: [db('ACTIVE')] } };
+    install();
+  });
+
+  test('the add form is open', async () => {
+    renderPage('/projects/prj-1?add=database');
+    expect(await screen.findByTestId('add-database-form')).toBeInTheDocument();
+  });
+
+  test('a member who may not add sees why, and no form', async () => {
+    world.role = 'developer';
+    renderPage('/projects/prj-1?add=database');
+    expect(await screen.findByText('Only an owner or admin can add a database.')).toBeInTheDocument();
+    expect(screen.queryByTestId('add-database-form')).not.toBeInTheDocument();
   });
 });

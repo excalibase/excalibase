@@ -64,3 +64,16 @@ describe('Connect your AI tool', () => {
     expect(useHeldSecret.getState().holders).toEqual([]);
   });
 });
+
+describe('the token is one of the access keys (EXC-1214)', () => {
+  const key = (id: string) => ({ id, name: id, accessKeyId: `EXCK${id}`, tokenPrefix: id, scopes: ['read'], createdAt: '2026-12-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z' });
+
+  test('says how many are held, and where to free one', async () => {
+    plane.routes['/auth/tokens'] = [key('a')];
+    renderTab(<AiToolsV2 />, '/project/p1');
+    const note = await screen.findByTestId('ai-token-key-note');
+    await waitFor(() => expect(note).toHaveTextContent('You hold 1 of 2.'));
+    expect(note).toHaveTextContent('Each press makes one of your access keys');
+    expect(within(note).getByRole('link', { name: 'Access keys' })).toHaveAttribute('href', '/account/tokens');
+  });
+});

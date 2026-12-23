@@ -5,6 +5,8 @@ import { cn } from '../../../utils/cn';
 import { GuardedLink } from '../../services/v2/GuardedLink';
 import { mayLeave } from '../../../stores/held-secret';
 import { useCurrentOrg, useMyProjects } from '../../../hooks/useMemberOrgs';
+import { useInstance } from '../../../hooks/useProvisioning';
+import { isMySQLProject } from '../../../utils/engine';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { projectPath } from '../ProjectSwitcher';
 import { usePopup } from './TopBar';
@@ -63,12 +65,23 @@ export function ProjectCrumb() {
   );
 }
 
+interface Tab {
+  readonly label: string;
+  readonly to: string;
+  // Served only by a project with a Postgres database.
+  readonly postgres?: boolean;
+  // Left out of a phone's row, which holds four; the phone's menu lists every page.
+  readonly wideOnly?: boolean;
+}
+
 // The project's own pages. What one service has (data, backups, metrics) is in its panel.
-const TABS = [
+const TABS: readonly Tab[] = [
   { label: 'Services', to: '' },
   { label: 'Shared variables', to: 'variables' },
   // Logs of every service of the project, not only the database's: the page the Logs tab of a panel cannot replace.
   { label: 'Logs', to: 'monitoring/logs' },
+  { label: 'Realtime', to: 'realtime', postgres: true, wideOnly: true },
+  { label: 'AI Tools', to: 'ai-tools', wideOnly: true },
   { label: 'Settings', to: 'settings' },
 ];
 
@@ -87,13 +100,16 @@ export function ProjectTabs({ leading }: { readonly leading?: ReactNode }) {
   const projectId = useRouteProjectId();
   const { pathname } = useLocation();
   const active = activeTab(pathname, projectId);
+  // Nothing is offered before the project says what it has.
+  const { data: project } = useInstance(projectId);
+  const postgres = project !== undefined && !project.noDatabase && !isMySQLProject(project);
   return (
     <div className="flex flex-shrink-0 items-center border-b border-border-primary bg-surface-card max-md:pl-1">
       {leading}
       <nav aria-label="Project" className="flex min-w-0 flex-1 flex-wrap gap-1 px-4 max-md:flex-nowrap max-md:gap-0 max-md:overflow-x-auto max-md:px-0">
-        {TABS.map((tab) => (
+        {TABS.filter((tab) => !tab.postgres || postgres).map((tab) => (
           <GuardedLink key={tab.label} to={tabPath(projectId, tab.to)} aria-current={active === tab.to ? 'page' : undefined}
-            className={cn('whitespace-nowrap border-b-2 px-3 py-3 text-sm max-md:px-2', active === tab.to ? 'border-purple-500 text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary')}>
+            className={cn('whitespace-nowrap border-b-2 px-3 py-3 text-sm max-md:px-2', active === tab.to ? 'border-purple-500 text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary', tab.wideOnly && 'max-md:hidden')}>
             {tab.label}
           </GuardedLink>
         ))}

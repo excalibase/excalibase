@@ -34,6 +34,7 @@ import {
   Timer,
   Gauge,
   type LucideIcon,
+  Radio,
 } from 'lucide-react';
 import type { Feature } from '../../hooks/useDeploymentMode';
 
@@ -134,7 +135,7 @@ export const PROJECT_NAV: NavSection[] = [
   { key: 'edge-functions', label: 'Edge Functions', icon: Code2, to: 'edge-functions', unlessOff: 'functions' },
   // Temporarily hidden — pending integration with excalibase-rest/watcher/serverless
   // { key: 'api', label: 'API', icon: Globe, to: 'api' },
-  // { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime' },
+  { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime', postgresOnly: true },
   { key: 'storage', label: 'Storage', icon: FolderOpen, to: 'storage', unlessOff: 'storage' },
   { key: 'api-keys', label: 'API Keys', icon: KeyRound, to: 'api-keys' },
   { key: 'ai-tools', label: 'AI Tools', icon: Bot, to: 'ai-tools' },
