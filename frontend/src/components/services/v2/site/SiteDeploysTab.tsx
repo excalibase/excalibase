@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { apiErrorMessage } from '../../../../api/apps';
-import { useDeploySite, useRollbackSite, type IssuedDeployToken, type Site, type SiteDeploy } from '../../../../api/sites';
+import { useDeploySite, useRereadSitesWhenShown, useRollbackSite, type IssuedDeployToken, type Site, type SiteDeploy } from '../../../../api/sites';
 import { useProjectRole } from '../../../../hooks/useProjectRole';
 import { SiteCiSnippet } from '../../../sites/SiteCiSnippet';
 import { SiteDeployTokens } from '../../../sites/SiteDeployTokens';
@@ -36,6 +36,7 @@ function LiveVersion({ site, deploys }: Pick<Props, 'site' | 'deploys'>) {
 }
 
 export function SiteDeploysTab({ projectId, site, deploys, issued, onIssued }: Props) {
+  useRereadSitesWhenShown(projectId);
   const deploy = useDeploySite(projectId, site.id);
   const rollback = useRollbackSite(projectId, site.id);
   const { canDevelop, canAdmin, isLoading: roleLoading } = useProjectRole(projectId);
