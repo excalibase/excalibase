@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/logsafe"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -24,9 +26,6 @@ const (
 // refuseHeld is asked under the disk's lease, before a sleep touches anything.
 // A hold that cannot be read refuses too.
 func (p *Pool) refuseHeld(ctx context.Context, db Database) error {
-	if p.cfg.Held == nil {
-		return nil
-	}
 	held, err := p.cfg.Held(ctx, db.ProjectID)
 	if err != nil {
 		return fmt.Errorf("read the holds of project %s: %w", db.ProjectID, err)
@@ -39,7 +38,9 @@ func (p *Pool) refuseHeld(ctx context.Context, db Database) error {
 
 // KeepAwake wakes the database when it sleeps and reports whether it did. It
 // looks under the disk's lease, so a sleep under way is never read as "awake".
-// The caller restarts the watchers, as a resume does.
+// A project that is not active (paused, being deleted) is not woken: an
+// operation that changes the status takes its hold first. The caller restarts
+// the watchers, as a resume does.
 func (p *Pool) KeepAwake(ctx context.Context, db Database) (bool, error) {
 	woke := false
 	err := p.run(ctx, ActionWake, db, func(ctx context.Context, db Database, lease Lease) error {
@@ -47,10 +48,25 @@ func (p *Pool) KeepAwake(ctx context.Context, db Database) (bool, error) {
 		if err != nil || !state.Fenced {
 			return err
 		}
+		if err := p.requireActive(ctx, db); err != nil {
+			return err
+		}
 		woke = true
 		return p.wake(ctx, db, lease, false)
 	})
 	return woke, err
+}
+
+// requireActive refuses a project whose stored status is not ACTIVE, or cannot be read.
+func (p *Pool) requireActive(ctx context.Context, db Database) error {
+	active, err := p.cfg.Active(ctx, db.ProjectID)
+	if err != nil {
+		return fmt.Errorf("read the status of project %s: %w", db.ProjectID, err)
+	}
+	if !active {
+		return fmt.Errorf("%w: project %s is not active, its owner paused or is deleting it", ErrNotPoolDatabase, db.ProjectID)
+	}
+	return nil
 }
 
 // AwakeKeeper is the pool's half of a hold (Pool).
@@ -65,7 +81,8 @@ type KeeperConfig struct {
 	Clusters ClusterReader
 	// TTL is how long a hold lasts unless renewed: a replica that dies frees it.
 	TTL time.Duration
-	// Wait bounds the wait for a sleep or wake under way, and for room.
+	// Wait bounds the wait for a sleep or wake under way, and for room; a wake
+	// that has started is finished (the pool's own timeouts bound it).
 	Wait time.Duration
 	Poll time.Duration
 	// Woken records a wake made here, so the database's route says awake.
@@ -96,6 +113,8 @@ func (k *Keeper) Hold(ctx context.Context, namespace, cluster, projectID, owner 
 	if !pooled {
 		return func() {}, false, nil
 	}
+	// Each holder has its own row: two of one operation do not end each other's.
+	owner += "/" + uuid.NewString()
 	// The hold first, the look after: a sleep that starts later reads it.
 	if err := k.cfg.Holds.PutServerlessHold(ctx, projectID, owner, k.cfg.TTL); err != nil {
 		return nil, false, fmt.Errorf("hold %s awake: %w", projectID, err)
@@ -136,7 +155,7 @@ func (k *Keeper) keepAwake(ctx context.Context, db Database) (woke, waited bool,
 	ctx, cancel := context.WithTimeout(ctx, k.cfg.Wait)
 	defer cancel()
 	for {
-		woke, err = k.cfg.Pool.KeepAwake(ctx, db)
+		woke, err = k.cfg.Pool.KeepAwake(context.WithoutCancel(ctx), db)
 		leased := errors.Is(err, storage.ErrWarmDiskLeased)
 		if !leased && !errors.Is(err, ErrNoRoom) {
 			return woke, waited, err
@@ -150,24 +169,14 @@ func (k *Keeper) keepAwake(ctx context.Context, db Database) (woke, waited bool,
 	}
 }
 
-// renewing keeps the hold until the returned release is called.
+// renewing keeps the hold until the returned release is called. A renewal that
+// fails is tried again every Poll: the hold must be back as soon as the store is.
 func (k *Keeper) renewing(ctx context.Context, projectID, owner string) func() {
 	ctx = context.WithoutCancel(ctx)
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(k.cfg.TTL / 3)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				if err := k.cfg.Holds.PutServerlessHold(ctx, projectID, owner, k.cfg.TTL); err != nil {
-					log.Printf("ERROR: serverless: renew the hold of %s: %v", logsafe.Value(projectID), err)
-				}
-			}
-		}
+		k.renew(ctx, projectID, owner, stop)
 	}()
 	var once sync.Once
 	return func() {
@@ -178,5 +187,21 @@ func (k *Keeper) renewing(ctx context.Context, projectID, owner string) func() {
 				log.Printf("WARN: serverless: release the hold of %s, it lapses on its own: %v", logsafe.Value(projectID), err)
 			}
 		})
+	}
+}
+
+func (k *Keeper) renew(ctx context.Context, projectID, owner string, stop <-chan struct{}) {
+	next := k.cfg.TTL / 3
+	for {
+		select {
+		case <-stop:
+			return
+		case <-time.After(next):
+		}
+		next = k.cfg.TTL / 3
+		if err := k.cfg.Holds.PutServerlessHold(ctx, projectID, owner, k.cfg.TTL); err != nil {
+			log.Printf("ERROR: serverless: renew the hold of %s: %v", logsafe.Value(projectID), err)
+			next = min(next, k.cfg.Poll)
+		}
 	}
 }

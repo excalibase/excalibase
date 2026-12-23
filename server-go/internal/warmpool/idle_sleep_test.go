@@ -123,7 +123,7 @@ func newSleepFixture(t *testing.T, dbs ...ServerlessDB) *sleepFixture {
 	f.pool = &sleepRecorder{clusters: clusters}
 	loop, err := NewSleepLoop(SleepLoopConfig{
 		Source: &fixedServerless{dbs: dbs}, Activity: f.activity, Tracker: NewIdleTracker(), Pool: f.pool,
-		Routes: f.routes, Public: f.public, Clusters: clusters, Disks: fixedDiskNode("node-1"), Leader: fixedLeader{leading: true},
+		Routes: f.routes, Public: f.public, Clusters: clusters, Disks: fixedDiskNode("node-1"), Leader: fixedLeader{leading: true}, Held: nothingHeld, PassGap: 24 * time.Hour,
 		IdleAfter: 30 * time.Minute, ListenWait: 50 * time.Millisecond, ListenPoll: time.Millisecond,
 		Now: func() time.Time { return f.clock },
 	})
@@ -426,4 +426,51 @@ func TestSleepLoop_AHoldTakenDuringThePassGivesThePortBack(t *testing.T) {
 	if len(report.Slept) != 0 || len(report.Failed) != 0 || len(f.routes.routes) != 0 {
 		t.Fatalf("report %+v, routes %v", report, f.routes.routes)
 	}
+}
+
+// The loop cannot tell "no hold" from "not asked": it needs the holds.
+func TestNewSleepLoopNeedsTheHolds(t *testing.T) {
+	f := newSleepFixture(t, awakeDB("a"))
+	cfg := f.loop.cfg
+	cfg.Held = nil
+	if _, err := NewSleepLoop(cfg); err == nil {
+		t.Fatal("a sleep loop was built that never reads a hold")
+	}
+}
+
+// A pass that could not look (the platform store was down, or it did not run)
+// saw nothing: idle time starts again, so nothing is slept right after it.
+func TestSleepLoopStartsIdleTimeAgainAfterItCouldNotLook(t *testing.T) {
+	for name, outage := range map[string]func(*sleepFixture){
+		"the list failed": func(f *sleepFixture) {
+			source := f.loop.cfg.Source
+			f.loop.cfg.Source = failingServerless{}
+			f.pass(time.Minute)
+			f.loop.cfg.Source = source
+		},
+		"no pass ran": func(f *sleepFixture) {
+			f.loop.cfg.PassGap = defaultPassGap
+			f.clock = f.clock.Add(defaultPassGap)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSleepFixture(t, awakeDB("a"))
+			start := f.clock
+			f.activity.samples["ns-a"] = []ActivitySample{still(start)}
+			f.pass(0)
+			for range 29 {
+				f.pass(time.Minute)
+			}
+			outage(f)
+			if report := f.pass(time.Minute); len(report.Slept) != 0 {
+				t.Fatalf("slept right after an outage: %+v", report)
+			}
+		})
+	}
+}
+
+type failingServerless struct{}
+
+func (failingServerless) Serverless(context.Context) (ServerlessList, error) {
+	return ServerlessList{}, errors.New("store down")
 }

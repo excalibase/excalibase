@@ -154,6 +154,7 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 	room, err := warmpool.NewRoom(r.pool, inspector, 15)
 	must(t, err)
 	r.poolSteps, err = warmpool.NewPool(warmpool.PoolConfig{
+		Held:   nothingHeld,
 		Leases: fence, Attacher: attacher, Steps: steps, Record: noRecord{}, Holder: "proof",
 		Warm: warmpool.Size{CPUMilli: 20, MemBytes: 128 << 20}, Room: room,
 		Timeouts:  warmpool.Timeouts{Poll: 100 * time.Millisecond, Stop: 2 * time.Minute, Start: 5 * time.Minute, Resize: 2 * time.Minute, Ready: 2 * time.Minute},
@@ -167,6 +168,7 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 	}, r.pool, r.pool)
 	must(t, err)
 	r.sleep, err = warmpool.NewSleepLoop(warmpool.SleepLoopConfig{
+		Held:   nothingHeld,
 		Source: source, Activity: warmpool.NewKubeActivity(r.pool), Tracker: warmpool.NewIdleTracker(), Pool: r.poolSteps,
 		Routes: r.routes, Public: r.pool, Clusters: r.pool, Disks: inspector, Leader: leading{},
 		IdleAfter: 15 * time.Second, ListenWait: 15 * time.Second, ListenPoll: 100 * time.Millisecond,
@@ -570,3 +572,5 @@ func afterWakeTakes(delay string) func(context.Context, warmpool.Database) error
 		}
 	}
 }
+
+func nothingHeld(context.Context, string) (bool, error) { return false, nil }

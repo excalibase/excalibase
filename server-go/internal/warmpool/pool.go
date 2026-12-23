@@ -88,7 +88,7 @@ type PoolConfig struct {
 	// that lease, so a database its owner paused is never warmed.
 	Active func(ctx context.Context, projectID string) (bool, error)
 	// Held reports whether an operation holds the database awake; a sleep asks it
-	// under the disk's lease. Optional: without it nothing is held.
+	// under the disk's lease, and KeepAwake relies on it.
 	Held func(ctx context.Context, projectID string) (bool, error)
 	// AfterWake runs whenever a database serves again after its watchers were
 	// stopped: once a wake is done, and when a sleep fails after stopping them.
@@ -126,6 +126,8 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 		return nil, errors.New("warmpool: a pool needs a lease holder name")
 	case cfg.Active == nil:
 		return nil, errors.New("warmpool: a pool needs the projects' status")
+	case cfg.Held == nil:
+		return nil, errors.New("warmpool: a pool needs the holds on its databases")
 	case cfg.Warm.CPUMilli <= 0 || cfg.Warm.MemBytes <= 0:
 		return nil, errors.New("warmpool: a pool needs a warm size")
 	case cfg.Timeouts.Poll <= 0 || cfg.Timeouts.Stop <= 0 || cfg.Timeouts.Start <= 0 || cfg.Timeouts.Resize <= 0 || cfg.Timeouts.Ready <= 0:
@@ -436,7 +438,9 @@ func (p *Pool) wake(ctx context.Context, db Database, lease Lease, watchers bool
 	if err := p.cfg.Steps.SetFence(ctx, lease, db, false, p.cfg.Now()); err != nil {
 		return err
 	}
-	return p.serve(ctx, db, lease, watchers)
+	// Unfenced, the database is finished whatever the caller does: stopped here
+	// it would serve with its backups suspended. Each wait keeps its timeout.
+	return p.serve(context.WithoutCancel(ctx), db, lease, watchers)
 }
 
 // growToSold holds the server's turn from the room check until the kubelet

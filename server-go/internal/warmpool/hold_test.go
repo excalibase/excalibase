@@ -311,3 +311,173 @@ func TestAHoldThatCannotWakeGivesTheHoldBack(t *testing.T) {
 		t.Fatal("a failed hold stayed")
 	}
 }
+
+// The wait bounds the wait for another holder of the disk, never a wake that
+// has started: one cut off after the fence lifted would leave the database with
+// its backups suspended.
+func TestAStartedWakeIsFinishedPastTheWait(t *testing.T) {
+	steps := warmSteps()
+	h := newHoldWorld(t, steps, true)
+	h.keeper.cfg.Wait = 20 * time.Millisecond
+	h.pool.cfg.Steps = &slowReady{fakeSteps: steps, until: time.Now().Add(150 * time.Millisecond)}
+	release, woke := h.hold(t)
+	defer release()
+	if !woke || steps.fenced || steps.suspended {
+		t.Fatalf("woke %v, fenced %v, backups suspended %v", woke, steps.fenced, steps.suspended)
+	}
+}
+
+// slowReady serves only after until.
+type slowReady struct {
+	*fakeSteps
+	until time.Time
+}
+
+func (s *slowReady) Pod(ctx context.Context, namespace, pod string) (PodState, error) {
+	state, err := s.fakeSteps.Pod(ctx, namespace, pod)
+	if !s.fenced && time.Now().Before(s.until) {
+		state.Ready = false
+	}
+	return state, err
+}
+
+// A holder that had to wait for the disk reports a change: what held it may
+// have stopped the watchers.
+func TestAHoldThatWaitedForTheDiskReportsAChange(t *testing.T) {
+	h := newHoldWorld(t, awakeSteps(), true)
+	leases := &oneLease{}
+	h.pool.cfg.Leases = leases
+	other, err := leases.Take(context.Background(), testDatabase().Disk(), "another")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		_ = leases.Release(context.Background(), other)
+	}()
+	release, changed := h.hold(t)
+	defer release()
+	if !changed {
+		t.Fatal("the holder waited for the disk and reported no change")
+	}
+}
+
+func TestTwoHoldsOfOneOperationAreSeparate(t *testing.T) {
+	h := newHoldWorld(t, awakeSteps(), true)
+	first, _ := h.hold(t)
+	second, _ := h.hold(t)
+	first()
+	if !h.held(t) {
+		t.Fatal("one holder's release ended the other's hold")
+	}
+	second()
+	if h.held(t) {
+		t.Fatal("still held")
+	}
+}
+
+func TestAHoldDoesNotWakeAProjectThatIsNotActive(t *testing.T) {
+	for name, fail := range map[string]func(*poolWorld){
+		"paused or deleting": func(w *poolWorld) { w.paused = true },
+		"status unreadable":  func(w *poolWorld) { w.activeErr = errors.New("store down") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPoolWorld(t, warmSteps())
+			fail(w)
+			woke, err := w.pool.KeepAwake(context.Background(), testDatabase())
+			if err == nil || woke || !w.steps.fenced {
+				t.Fatalf("woke %v, err %v, fenced %v", woke, err, w.steps.fenced)
+			}
+		})
+	}
+}
+
+// A renewal that failed is tried again at once, not a third of the TTL later.
+func TestAFailedRenewalIsRetriedAtOnce(t *testing.T) {
+	h := newHoldWorld(t, awakeSteps(), true)
+	h.keeper.cfg.TTL, h.keeper.cfg.Poll = 600*time.Millisecond, 5*time.Millisecond
+	release, _ := h.hold(t)
+	defer release()
+	h.holds.setPutErr(errors.New("store down"))
+	time.Sleep(250 * time.Millisecond) // the renewal at 200 ms fails
+	h.holds.setPutErr(nil)
+	before := h.holds.putCount()
+	time.Sleep(60 * time.Millisecond) // the next tick would be at 400 ms
+	if h.holds.putCount() == before {
+		t.Fatal("the hold was not renewed when the store came back")
+	}
+}
+
+func (m *memHolds) setPutErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.putErr = err
+}
+
+// The same wake asked for by a client: cancelled once the fence is lifted, it is
+// still finished, or the database would serve with its backups suspended.
+func TestAWakeCancelledAfterTheFenceLiftsIsFinished(t *testing.T) {
+	steps := warmSteps()
+	w := newPoolWorld(t, steps)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w.pool.cfg.Steps = &cancelOnUnfence{fakeSteps: steps, notReady: 3, cancel: cancel}
+	if err := w.pool.Wake(ctx, testDatabase()); err != nil {
+		t.Fatal(err)
+	}
+	w.pool.WaitWatchers()
+	if steps.fenced || steps.suspended {
+		t.Fatalf("fenced %v, backups suspended %v", steps.fenced, steps.suspended)
+	}
+}
+
+type cancelOnUnfence struct {
+	*fakeSteps
+	// notReady is how many reads after the fence lifted say Postgres is not serving yet.
+	notReady int
+	cancel   func()
+}
+
+func (c *cancelOnUnfence) Pod(ctx context.Context, namespace, pod string) (PodState, error) {
+	state, err := c.fakeSteps.Pod(ctx, namespace, pod)
+	if !c.fenced && c.notReady > 0 {
+		c.notReady--
+		state.Ready = false
+	}
+	return state, err
+}
+
+func (c *cancelOnUnfence) SetFence(ctx context.Context, lease Lease, db Database, on bool, at time.Time) error {
+	err := c.fakeSteps.SetFence(ctx, lease, db, on, at)
+	if !on {
+		c.cancel()
+	}
+	return err
+}
+
+// The wait runs out while the pod is still being grown: the wake goes on.
+func TestAWakeStillGrowingWhenTheWaitRunsOutIsFinished(t *testing.T) {
+	steps := warmSteps()
+	h := newHoldWorld(t, steps, true)
+	h.keeper.cfg.Wait = 20 * time.Millisecond
+	h.pool.cfg.Steps = &slowResize{fakeSteps: steps, until: time.Now().Add(150 * time.Millisecond)}
+	release, woke := h.hold(t)
+	defer release()
+	if !woke || steps.fenced {
+		t.Fatalf("woke %v, fenced %v", woke, steps.fenced)
+	}
+}
+
+// slowResize reports the size applied only after until.
+type slowResize struct {
+	*fakeSteps
+	until time.Time
+}
+
+func (s *slowResize) Pod(ctx context.Context, namespace, pod string) (PodState, error) {
+	state, err := s.fakeSteps.Pod(ctx, namespace, pod)
+	if time.Now().Before(s.until) {
+		state.Settled = false
+	}
+	return state, err
+}
