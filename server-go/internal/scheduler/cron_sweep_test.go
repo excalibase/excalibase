@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/workqueue"
 )
 
 const sweepProject = "proj_a"
@@ -51,7 +53,7 @@ func TestTwoCronRunnersThatReadTheSameJobEnqueueItOnce(t *testing.T) {
 		case <-gate:
 		case <-time.After(300 * time.Millisecond):
 		}
-		return base32RandID()
+		return workqueue.NewID()
 	}
 	for range 2 {
 		wg.Add(1)

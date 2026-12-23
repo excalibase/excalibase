@@ -7,9 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"sync"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/workqueue"
 )
 
 // WorkerConfig wires the worker's collaborators.
@@ -470,7 +471,7 @@ func (w *Worker) dispatch(ctx context.Context, r pendingRow) {
 		}
 		return
 	}
-	backoff := backoffDelay(nextAttempts)
+	backoff := workqueue.BackoffDelay(nextAttempts)
 	if _, dbErr := w.db.ExecContext(ctx, `
 		UPDATE excalibase.excalibase_scheduled_functions
 		   SET status = 'pending',
@@ -496,20 +497,6 @@ func (w *Worker) markSkipped(ctx context.Context, r pendingRow, cause error) {
 	`, r.ID, cause.Error()); dbErr != nil {
 		w.logger.Printf("scheduler: mark skipped %s: %v", r.ID, dbErr)
 	}
-}
-
-// backoffDelay returns the time to add before the next attempt. Capped at
-// 5 minutes so a permanently-broken task doesn't drift into the far
-// future. Formula: 2^(attempt-1) seconds + jitter-free.
-func backoffDelay(attempt int) time.Duration {
-	if attempt <= 0 {
-		return 0
-	}
-	seconds := math.Pow(2, float64(attempt-1))
-	if seconds > 300 {
-		seconds = 300
-	}
-	return time.Duration(seconds) * time.Second
 }
 
 // asTextArray converts a Go string slice into the postgres text[] literal

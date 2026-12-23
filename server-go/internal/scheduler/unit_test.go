@@ -11,29 +11,6 @@ import (
 // Pure-function tests that don't require Docker. These pad coverage for
 // the helpers and document expected boundary behaviour.
 
-func TestBackoffDelay_Curve(t *testing.T) {
-	cases := []struct {
-		attempt int
-		min     time.Duration
-		max     time.Duration
-	}{
-		{0, 0, 0},
-		{1, time.Second, time.Second},
-		{2, 2 * time.Second, 2 * time.Second},
-		{3, 4 * time.Second, 4 * time.Second},
-		{4, 8 * time.Second, 8 * time.Second},
-		{5, 16 * time.Second, 16 * time.Second},
-		// caps at 5 minutes
-		{20, 300 * time.Second, 300 * time.Second},
-	}
-	for _, c := range cases {
-		got := backoffDelay(c.attempt)
-		if got < c.min || got > c.max {
-			t.Errorf("backoffDelay(%d): got %v, want in [%v, %v]", c.attempt, got, c.min, c.max)
-		}
-	}
-}
-
 func TestAsTextArray_HandlesEmptyAndQuotes(t *testing.T) {
 	if got := asTextArray(nil).(string); got != "{}" {
 		t.Errorf("asTextArray(nil): got %q, want %q", got, "{}")
