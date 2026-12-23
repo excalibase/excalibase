@@ -41,6 +41,7 @@ const (
 	RestorePutBackFormat      = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted         = "The restore did not start. Nothing was changed."
 	RestoreHeldFormat         = "this restore has not succeeded; the data from just before it is in backup %s"
+	RestoreUncopied           = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
 	RestoreAlsoCopiedFormat   = restoreAlsoCopiedMark + " is in backup %s"
 	RestoreUnverified         = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
 )
@@ -216,15 +217,18 @@ func stillNaming(err error, way string) error {
 
 // run is the restore itself, under the lease, with a target the backups reach.
 func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, target map[string]interface{}) error {
-	before, err := databaseBefore(ctx, cluster, inst)
+	before, ours, err := r.databaseToReplace(ctx, cluster, inst)
 	if err != nil {
-		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+		return err
 	}
 	var rollback *safetyBackup
 	// With no database left there is nothing to back up or to roll back to.
 	if !before.gone {
 		if rollback, err = r.safetyPoint(ctx, cluster, inst); err != nil {
-			return err
+			if !ours {
+				return r.refuseUncopied(ctx, inst, err)
+			}
+			log.Printf("in-place restore %s: the database a restore built cannot be copied, replacing it: %v", inst.ProjectID, err)
 		}
 	}
 
@@ -255,7 +259,42 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	if rollback != nil && errors.Is(cause, ErrDatabaseNotReplaced) {
 		return r.resumeUnchanged(ctx, &row, cause)
 	}
-	return r.rollBack(ctx, cluster, &row, rollback, before, cause)
+	outcome := r.rollBack(ctx, cluster, &row, rollback, before, cause)
+	r.noteBuiltDatabase(ctx, cluster, inst, before, cause)
+	return outcome
+}
+
+// databaseToReplace is the database as it stands, started where it has to be,
+// and whether a failed restore of ours built it.
+func (r *InPlaceRestore) databaseToReplace(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, bool, error) {
+	found, ours, err := ourBuild(ctx, cluster, inst)
+	if err != nil {
+		return found, false, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+	}
+	before, err := databaseBefore(ctx, cluster, inst)
+	switch {
+	case err == nil:
+		return before, ours, nil
+	case ours:
+		log.Printf("in-place restore %s: the database a restore built does not start: %v", inst.ProjectID, err)
+		return found, true, nil
+	}
+	return before, false, r.refuseUncopied(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err})
+}
+
+// refuseUncopied is a restore that stops because the database that is there
+// cannot be copied. A stopped project has no other way on, so staff are told
+// and the customer reads that they were.
+func (r *InPlaceRestore) refuseUncopied(ctx context.Context, inst *domain.DatabaseInstance, err error) error {
+	var outcome *InPlaceRestoreError
+	if inst.Status == string(domain.StatusActive) || !errors.As(err, &outcome) {
+		return err
+	}
+	log.Printf("ERROR: in-place restore %s: the database cannot be copied, nothing was replaced: %v", inst.ProjectID, outcome.Cause)
+	if r.alerter != nil {
+		r.alerter.DatabaseUnverified(ctx, inst.ProjectID)
+	}
+	return &InPlaceRestoreError{Public: RestoreUncopied, Cause: outcome.Cause}
 }
 
 // finished closes a restore that replaced the database.

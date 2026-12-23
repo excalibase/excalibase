@@ -74,6 +74,8 @@ func (h *faultyPostgresHost) RemoveContainer(_ context.Context, id string) error
 	if err == nil || h.carried {
 		if h.containers.ids[id] != "" {
 			h.removals++
+			// What refused to start went with its container.
+			h.cannotStart = false
 		}
 		delete(h.containers.ids, id)
 		delete(h.running, id)
