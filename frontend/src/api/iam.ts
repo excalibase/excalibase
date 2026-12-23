@@ -77,6 +77,12 @@ const accountPath = (orgId: string, accountId: string) => `${base(orgId)}/servic
 const memberPath = (orgId: string, userId: string) => `${base(orgId)}/members/${encodeURIComponent(userId)}`;
 const heldPath = (root: string, change: AttachmentChange) => `${root}/policies/${encodeURIComponent(change.policy)}?scope=${encodeURIComponent(change.scope)}`;
 
+// The actions a policy may name, as the server's catalogue has them.
+export async function listActions(orgId: string): Promise<string[]> {
+  const { data } = await api.get<{ actions: string[] }>(`${base(orgId)}/actions`);
+  return data.actions;
+}
+
 export async function listPolicies(orgId: string): Promise<Policy[]> {
   const { data } = await api.get<{ policies: Policy[] }>(`${base(orgId)}/policies/`);
   return data.policies;

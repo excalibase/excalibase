@@ -108,6 +108,7 @@ PATCH	/api/orgs/{orgId}/	org:Update	admin
 GET	/api/orgs/{orgId}/credits/	billing:Get	member
 GET	/api/orgs/{orgId}/credits/entries	billing:Get	member
 GET	/api/orgs/{orgId}/credits/statement	billing:Get	member
+GET	/api/orgs/{orgId}/iam/actions	iam:ListPolicies	admin
 GET	/api/orgs/{orgId}/iam/members/{userId}/policies/	iam:ListPolicies	admin
 POST	/api/orgs/{orgId}/iam/members/{userId}/policies/	iam:UpdateMember	admin
 DELETE	/api/orgs/{orgId}/iam/members/{userId}/policies/{policyId}	iam:UpdateMember	admin

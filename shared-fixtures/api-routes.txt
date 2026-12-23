@@ -142,6 +142,7 @@ GET /api/orgs/{orgId}/
 GET /api/orgs/{orgId}/credits/
 GET /api/orgs/{orgId}/credits/entries
 GET /api/orgs/{orgId}/credits/statement
+GET /api/orgs/{orgId}/iam/actions
 GET /api/orgs/{orgId}/iam/members/{userId}/policies/
 GET /api/orgs/{orgId}/iam/policies/
 GET /api/orgs/{orgId}/iam/policies/{policyId}
