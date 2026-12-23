@@ -16,6 +16,12 @@ type copiesBeside struct {
 	ReplicasApplyAtNextDeploy bool `json:"replicasApplyAtNextDeploy,omitempty"`
 }
 
+// writeReadApp answers a read of one app, with what runs of it.
+func (h *AppHandler) writeReadApp(r *http.Request, w http.ResponseWriter, app *apphost.App) {
+	w.Header().Set("ETag", strconv.Itoa(app.Version))
+	writeJSON(w, h.withCopies(r.Context(), h.withRestarts(r.Context(), h.present(withoutValuesUnless(callerMayReadAppValues(r), app)))))
+}
+
 // writeChangedApp answers a change of an app.
 func (h *AppHandler) writeChangedApp(ctx context.Context, w http.ResponseWriter, app *apphost.App) {
 	w.Header().Set("ETag", strconv.Itoa(app.Version))

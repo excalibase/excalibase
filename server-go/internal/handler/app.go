@@ -253,8 +253,7 @@ func (h *AppHandler) Get(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errNotFound, http.StatusNotFound)
 		return
 	}
-	w.Header().Set("ETag", strconv.Itoa(app.Version))
-	writeJSON(w, h.withCopies(r.Context(), h.withRestarts(r.Context(), h.present(withoutValuesUnless(callerMayReadAppValues(r), app)))))
+	h.writeReadApp(r, w, app)
 }
 
 // Create stores a new app. The id is assigned here rather than taken from the

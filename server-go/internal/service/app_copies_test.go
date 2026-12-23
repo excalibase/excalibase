@@ -48,3 +48,35 @@ func TestAppCopies_AnAppNeverDeployedHasNeither(t *testing.T) {
 		t.Fatalf("copies = %+v (%v)", copies, err)
 	}
 }
+
+// readyRuntime answers different counts for ready and for available copies.
+type readyRuntime struct{ *k8s.MockClient }
+
+func (readyRuntime) AppReadyReplicas(context.Context, string, string) (int32, error) { return 1, nil }
+
+func (readyRuntime) AppAvailableReplicas(context.Context, string, string) (int32, error) { return 3, nil }
+
+// Available counts every running copy, a warm standby too; ready counts those traffic reaches.
+func TestAppCopies_CountsTheCopiesTrafficReaches(t *testing.T) {
+	svc, _, kube, app, _, _ := switchedApp(t, true)
+	svc.runtime = readyRuntime{kube}
+
+	copies, err := svc.AppCopies(context.Background(), app.ProjectID, app.ID)
+
+	requireCopies(t, copies, err, 1, app.Replicas)
+}
+
+func TestAppCopies_ARenameNotYetDeployedCountsTheRunningName(t *testing.T) {
+	svc, _, kube, app, _, _ := switchedApp(t, true)
+	kube.SetAppAvailable(testDeployNamespace+"/"+k8s.AppSlotDeploymentName(app.Name, k8s.SlotGreen), 1)
+	kube.SetAppAvailable(rolloutKey(app, testDeployNamespace), 0)
+	renamed := *app
+	renamed.Name = "renamed"
+	if err := svc.apps.Update(&renamed, renamed.Version); err != nil {
+		t.Fatal(err)
+	}
+
+	copies, err := svc.AppCopies(context.Background(), app.ProjectID, app.ID)
+
+	requireCopies(t, copies, err, 1, app.Replicas)
+}

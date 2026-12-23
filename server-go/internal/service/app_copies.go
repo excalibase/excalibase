@@ -48,6 +48,12 @@ func (s *AppDeployService) AppCopies(ctx context.Context, projectID, appID strin
 
 // liveWorkloadName names the workload that serves: the one of deployedName, or the second slot's.
 func (s *AppDeployService) liveWorkloadName(ctx context.Context, app *apphost.App, deployedName, namespace string) (string, error) {
+	// The running copies carry the deployed name; a rename reaches them with the next deploy.
+	if deployedName != "" && deployedName != app.Name {
+		running := *app
+		running.Name = deployedName
+		app = &running
+	}
 	slots, ok := s.runtime.(SlotRuntime)
 	if !ok {
 		return k8s.AppObjectName(deployedName), nil
