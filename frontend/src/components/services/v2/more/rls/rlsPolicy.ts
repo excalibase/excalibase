@@ -1,4 +1,5 @@
 import type { Parsed } from '../../../../policyEditor/VisualJsonEditor';
+import { duplicateKey, duplicateKeyProblem } from '../../../../policyEditor/duplicateKey';
 
 export const COMMANDS = ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 
@@ -23,6 +24,8 @@ export function parsePolicy(text: string): Parsed<PolicyFields> {
     return { ok: false, error: `The policy is not valid JSON: ${(err as Error).message}` };
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { ok: false, error: 'The policy must be an object' };
+  const twice = duplicateKey(text);
+  if (twice !== null) return { ok: false, error: duplicateKeyProblem(twice) };
   const policy = parsed as Record<string, unknown>;
   const extra = Object.keys(policy).find((key) => !FIELDS.includes(key));
   if (extra) return { ok: false, error: `The policy has a field this form does not send: "${extra}"` };

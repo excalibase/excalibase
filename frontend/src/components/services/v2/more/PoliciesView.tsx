@@ -44,8 +44,9 @@ function NewPolicyForm({ projectId, tableNames, onDone }: { readonly projectId: 
   const create = useCreatePolicy(projectId);
   const [text, setText] = useState(() => JSON.stringify(BLANK_POLICY, null, 2));
   const once = useSingleFlight();
+  const [pending, setPending] = useState(false);
   const parsed = parsePolicy(text);
-  const ready = parsed.ok && parsed.value.name.trim() !== '' && parsed.value.table !== '';
+  const ready = !pending && parsed.ok && parsed.value.name.trim() !== '' && parsed.value.table !== '';
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!ready) return;
@@ -54,8 +55,9 @@ function NewPolicyForm({ projectId, tableNames, onDone }: { readonly projectId: 
   };
   return (
     <form onSubmit={submit} className={`${formCard} mb-3`} aria-label="New policy">
-      <VisualJsonEditor label="Policy" text={text} onTextChange={setText} parse={parsePolicy}
+      <VisualJsonEditor label="Policy" text={text} onTextChange={setText} parse={parsePolicy} onPendingChange={setPending}
         renderVisual={(policy, onChange) => <PolicyVisual projectId={projectId} tableNames={tableNames} policy={policy} onChange={onChange} />} />
+      {!parsed.ok && <p className="mt-2 text-xs text-bad-text">{parsed.error}</p>}
       <ActionError error={create.error} fallback="The policy was not created" />
       <div className="mt-3 flex gap-2">
         <button type="submit" className="pri" disabled={!ready || create.isPending}>{create.isPending ? 'Creating…' : 'Create policy'}</button>

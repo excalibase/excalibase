@@ -9,6 +9,7 @@ vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), p
 
 const USING = 'USING expression';
 const ADD = 'Add condition';
+const CREATE = 'Create policy';
 const TYPE = 'Value type';
 const OWNED = '"owner" = current_user';
 const builder = () => within(screen.getByRole('group', { name: 'USING builder' }));
@@ -47,7 +48,7 @@ describe('a row-level security policy on the Visual and JSON tabs', () => {
     await u.paste(edited);
     await u.click(screen.getByRole('tab', { name: 'Visual' }));
     expect(screen.getByLabelText('Command')).toHaveValue('SELECT');
-    await u.click(screen.getByRole('button', { name: 'Create policy' }));
+    await u.click(screen.getByRole('button', { name: CREATE }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/schema/p1/policies',
       { schema: 'public', permissive: true, name: 'own_rows', table: 'orders', command: 'SELECT', roles: 'public', using: OWNED }));
   });
@@ -101,6 +102,39 @@ describe('a row-level security policy on the Visual and JSON tabs', () => {
     await u.paste('{"name":"x","table":"orders","command":"ALL","roles":"public","using":"","withCheck":"","permissive":false}');
     await u.click(screen.getByRole('tab', { name: 'Visual' }));
     expect(screen.getByRole('alert')).toHaveTextContent('"permissive"');
-    expect(screen.getByRole('button', { name: 'Create policy' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: CREATE })).toBeDisabled();
+  });
+
+  test('an unfinished number holds Create and the JSON tab', async () => {
+    const u = userEvent.setup();
+    await openForm();
+    await u.click(builder().getByRole('button', { name: ADD }));
+    await u.selectOptions(builder().getByLabelText(TYPE), 'number');
+    await u.type(builder().getByLabelText('Value'), 'x');
+    expect(screen.getByRole('button', { name: CREATE })).toBeDisabled();
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect(screen.getByRole('tab', { name: 'Visual' })).toHaveAttribute('aria-selected', 'true');
+    await u.type(builder().getByLabelText('Value'), '{Backspace}');
+    expect(screen.getByRole('button', { name: CREATE })).toBeEnabled();
+  });
+
+  test('a key written twice in the policy JSON is refused with the reason', async () => {
+    const u = userEvent.setup();
+    await openForm();
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
+    const json = screen.getByRole('textbox', { name: 'Policy' });
+    await u.clear(json);
+    await u.click(json);
+    await u.paste('{"name":"x","table":"orders","command":"ALL","roles":"public","using":"owner = current_user","using":"","withCheck":""}');
+    expect(screen.getByRole('button', { name: CREATE })).toBeDisabled();
+    expect(screen.getByText(/"using" is written twice/)).toBeInTheDocument();
+  });
+
+  test('says when a clause has no condition', async () => {
+    const u = userEvent.setup();
+    await openForm();
+    expect(builder().getByText(/No condition/)).toBeInTheDocument();
+    await u.click(builder().getByRole('button', { name: ADD }));
+    expect(builder().queryByText(/No condition/)).not.toBeInTheDocument();
   });
 });

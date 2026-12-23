@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { EMPTY_GROUP, NUMBER, OPERATORS, TAKES_NONE, formatSql, parseSql, type Condition, type Group, type Join, type Node, type Operator, type Value, type ValueKind } from './rlsSql';
+import { usePendingInput } from '../../../../policyEditor/pendingInput';
 
 const SMALL = 'btn !min-h-8 !px-2.5 !py-1';
 const KIND_LABELS: Record<ValueKind, string> = { text: 'Text', number: 'Number', boolean: 'True/false', user: 'Current database role', setting: 'Session setting' };
@@ -14,6 +15,7 @@ const pathOf = (path: string, position: number) => `${path}.${position}`;
 function NumberInput({ text, onChange }: Readonly<{ text: string; onChange: (text: string) => void }>) {
   const [draft, setDraft] = useState(text);
   const valid = NUMBER.test(draft);
+  usePendingInput(!valid);
   const change = (next: string) => {
     setDraft(next);
     if (NUMBER.test(next)) onChange(next);
@@ -113,6 +115,7 @@ export function ConditionBuilder({ label, sql, columns, onChange }: Readonly<{ l
   const group = parseSql(sql);
   return (
     <fieldset aria-label={`${label} builder`} className="space-y-2">
+      {group?.items.length === 0 && <p className="text-xs text-text-tertiary">No condition. The policy is created without this clause.</p>}
       {group
         ? <GroupFields group={group} path={label} columns={columns} onChange={(next) => onChange(formatSql(next))} />
         : <p className="text-xs text-text-tertiary">The builder cannot show this SQL. Edit it in the box below.</p>}
