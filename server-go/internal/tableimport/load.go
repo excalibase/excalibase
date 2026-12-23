@@ -33,7 +33,7 @@ type Result struct {
 
 // Load reads src to the end. Row errors are gathered (up to MaxRowErrors)
 // and refuse the whole load; nothing is committed unless every row fits.
-func (l Loader) Load(ctx context.Context, db *sql.DB, opts Options, src RecordReader) (Result, error) {
+func (l Loader) Load(ctx context.Context, db *sql.DB, opts Options, src RecordReader, hooks ...Hooks) (Result, error) {
 	header, width, err := l.readHeader(src, opts)
 	if err != nil {
 		return Result{}, err
@@ -43,6 +43,11 @@ func (l Loader) Load(ctx context.Context, db *sql.DB, opts Options, src RecordRe
 		return Result{}, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	for _, h := range hooks {
+		if err := announce(ctx, tx, h); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := l.prepareTable(ctx, tx, opts); err != nil {
 		return Result{}, err
 	}
@@ -285,4 +290,24 @@ func fileLine(where string, chunkLines []int) int {
 		return 0
 	}
 	return chunkLines[n-1]
+}
+
+// Hooks let a caller follow a load that outlives its request (EXC-1179). Begun is told the loading transaction
+// before anything is written, and an error from it stops the load. Tag names the session for that transaction.
+type Hooks struct {
+	Begun func(ctx context.Context, txID string) error
+	Tag   string
+}
+
+func announce(ctx context.Context, tx *sql.Tx, hooks Hooks) error {
+	if hooks.Begun == nil {
+		return nil
+	}
+	var txID string
+	// set_config(..., true) ends with the transaction, so a pooled session does not keep the name.
+	if err := tx.QueryRowContext(ctx, "SELECT /* excalibase:platform */ pg_current_xact_id()::text FROM (SELECT set_config('application_name', $1, true)) AS named",
+		hooks.Tag).Scan(&txID); err != nil {
+		return fmt.Errorf("read the transaction: %w", err)
+	}
+	return hooks.Begun(ctx, txID)
 }

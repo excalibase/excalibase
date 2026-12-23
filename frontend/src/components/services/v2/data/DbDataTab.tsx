@@ -9,6 +9,7 @@ import { cn } from '../../../../utils/cn';
 import type { DatabaseInstance } from '../../../../types';
 import { FirstApiCallGuide } from '../../../api/FirstApiCallGuide';
 import { CreateTablePanel } from '../../../tables/CreateTablePanel';
+import { ImportRunBanner } from '../../../tables/ImportRunBanner';
 import { ImportTablePanel } from '../../../tables/ImportTablePanel';
 import { Skeleton } from '../../../ui/Skeleton';
 import { DataSidebar } from './DataSidebar';
@@ -71,6 +72,7 @@ export function DbDataTab({ project }: { readonly project: DatabaseInstance }) {
         onPick={showAgain} canWrite={canDevelop} writeReason={roleReason(role, 'changing data')} onNew={() => setCreating(true)} onImport={mysql ? undefined : () => setImporting(true)} />
       {/* Tall enough on a phone for its top to reach the top of the screen while the view is still loading. */}
       <div ref={viewRef} data-testid="data-view" className={cn('flex min-w-0 flex-1 flex-col', picked && 'max-md:min-h-[calc(100dvh-10rem)]')}>
+        {!mysql && <ImportRunBanner projectId={projectId} />}
         <Suspense fallback={<div className="p-4"><Skeleton className="h-6 w-1/3" /></div>}>{body()}</Suspense>
       </div>
       <CreateTablePanel open={creating} onClose={() => setCreating(false)} projectId={projectId} canGrantRead={canDevelop} mysql={mysql}

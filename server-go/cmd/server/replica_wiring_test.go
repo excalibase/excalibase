@@ -94,7 +94,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"connections of stopped projects dropped": "startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)",
 		"live replicas are counted":               "startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)",
 		"function call limit shared out":          "fnHandler.SetRateLimit(callShare, float64(callShare))",
-		"stop ends inside the grace period":       "boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseAll(releaseDeployClaims(deps.appDeploySvc), waitForMigrationRuns(deps.migrationSvc)))",
+		"stop ends inside the grace period":       "boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseAll(releaseDeployClaims(deps.appDeploySvc), waitForMigrationRuns(deps.migrationSvc), waitForImportRuns(deps.tableImportHandler)))",
 		"MCP settings get the tokens":             "settings.Confirmations = d.mcpConfirms",
 		"S3 keys ask the project's standing":      "serveS3KeysByProject(cfg, keys, sqlStore)",
 		"S3 keys go with a deleted project":       "provSvc.SetS3KeyPurger(keys)",

@@ -18,8 +18,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/importrun"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/tableimport"
@@ -53,7 +53,7 @@ const (
 
 // TableLoader loads rows into a project's database.
 type TableLoader interface {
-	Load(ctx context.Context, projectID string, opts tableimport.Options, src tableimport.RecordReader, estimatedBytes int64) (tableimport.Result, error)
+	Load(ctx context.Context, projectID string, opts tableimport.Options, src tableimport.RecordReader, estimatedBytes int64, hooks tableimport.Hooks) (tableimport.Result, error)
 }
 
 // ImportLimits is a project's import allowance, from its plan.
@@ -76,6 +76,10 @@ type TableImportHandler struct {
 	busy map[string]bool
 	// lock is the same claim across replicas; nil with one replica, where the in-process claim is the whole claim.
 	lock func(key int64) storage.LeaderLock
+	// runs loads apart from the request, so a long import outlives the proxy's limit (EXC-1179).
+	runs *importrun.Runner
+	// announce tells the data API the schema changed once a load ends; nil when nothing listens.
+	announce func(ctx context.Context, projectID string)
 }
 
 // SetProjectLock makes the one-import-per-project claim hold on every replica.
@@ -87,8 +91,10 @@ func importLockKey(projectID string) int64 { return storage.LockKey("table-impor
 const importRunning = "an import into this project is already running; try again when it finishes"
 
 func NewTableImportHandler(target TableLoader, limits ImportLimits, sheets SheetFetcher, audit auditWriter) *TableImportHandler {
-	return &TableImportHandler{target: target, limits: limits, sheets: sheets, audit: audit,
+	h := &TableImportHandler{target: target, limits: limits, sheets: sheets, audit: audit,
 		slots: make(chan struct{}, importSlots), busy: map[string]bool{}}
+	h.SetRuns(importrun.NewMemoryStore(), nil)
+	return h
 }
 
 func (h *TableImportHandler) claimProject(projectID string) bool {
@@ -254,42 +260,6 @@ func (h *TableImportHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, previewResponse{
 		PreviewResult: result, Format: opened.format, Delimiter: delimiterName(opened),
 		Sheets: opened.sheets, Sheet: opened.sheet, HasHeader: settings.HasHeader, Limits: lim,
-	})
-}
-
-// Import validates the chosen options and loads the whole file.
-func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
-	lim, ok := h.projectLimits(w, r)
-	if !ok {
-		return
-	}
-	release := h.acquire(w, r)
-	if release == nil {
-		return
-	}
-	defer release()
-	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxBytes+multipartSlack)
-	opened, _, opts, err := h.openRequest(r, lim, true)
-	if err != nil {
-		writeImportError(w, err)
-		return
-	}
-	defer opened.close()
-	unlock := h.lockAcrossReplicas(w, r, chi.URLParam(r, "projectId"))
-	if unlock == nil {
-		return
-	}
-	defer unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), importDeadline)
-	defer cancel()
-	result, err := h.target.Load(ctx, chi.URLParam(r, "projectId"), *opts, opened.src, opened.size)
-	h.record(r, *opts, opened, result, err)
-	if err != nil {
-		writeImportError(w, err)
-		return
-	}
-	writeJSONStatus(w, http.StatusCreated, map[string]any{
-		"schema": opts.Schema, "table": opts.Table, "mode": opts.Mode, "rows": result.Rows,
 	})
 }
 
@@ -555,33 +525,6 @@ func delimiterName(opened *openedSource) string {
 		return "tab"
 	default:
 		return string(opened.delimiter)
-	}
-}
-
-func (h *TableImportHandler) record(r *http.Request, opts tableimport.Options, opened *openedSource, result tableimport.Result, loadErr error) {
-	if h.audit == nil {
-		return
-	}
-	details := map[string]any{
-		"schema": opts.Schema, "table": opts.Table, "mode": opts.Mode, "format": opened.format,
-		"source": opened.origin, "rows": result.Rows, "outcome": "imported",
-	}
-	if loadErr != nil {
-		details["outcome"] = "refused"
-		details["reason"] = importErrorMessage(loadErr)
-	}
-	encoded, _ := json.Marshal(details)
-	now := time.Now()
-	projectID := chi.URLParam(r, "projectId")
-	entry := &domain.AuditEntry{
-		Action: auditActionTableImport, Resource: auditResourceTable, ResourceID: projectID,
-		Details: string(encoded), IPAddress: clientIP(r), Timestamp: &now,
-	}
-	if user := auth.GetUser(r.Context()); user != nil {
-		entry.UserID = user.ID
-	}
-	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-		log.Printf("ERROR: audit %s on %s: %v", auditActionTableImport, safeLog(projectID), err)
 	}
 }
 
