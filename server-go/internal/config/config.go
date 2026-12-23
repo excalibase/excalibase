@@ -96,13 +96,9 @@ type AppConfig struct {
 	RegistrationMode    string // "open" (default) or "invite" — invite closes open studio signup
 	// PublicPort serves the edge only; Port serves in-cluster callers and
 	// never believes X-Forwarded-For.
-	PublicPort string
-	// StudioPort serves the Studio pod of an install with no public Studio address; empty serves none. It never
-	// believes X-Forwarded-For.
-	StudioPort string
-	// StudioLocalOrigin is the address the install's printed steps open Studio at, trusted for the session
-	// cookie beside StudioURL; only an install with a Studio listener may name one.
-	StudioLocalOrigin string
+	PublicPort        string
+	StudioPort        string // Studio pod listener, no X-Forwarded-For; see listeners.go
+	StudioLocalOrigin string // loopback page trusted for the session cookie
 	// TrustedProxyCIDRs are the peers whose X-Forwarded-For the public
 	// listener believes (the edge).
 	TrustedProxyCIDRs []*net.IPNet
