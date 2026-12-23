@@ -72,7 +72,7 @@ describe('an empty exclusion list', () => {
     const u = userEvent.setup();
     const onPending = vi.fn();
     render(<Harness start='{"id":{"_eq":""}}' onPending={onPending} />);
-    await u.selectOptions(screen.getByLabelText('Operator'), '_nin');
+    await u.selectOptions(screen.getByLabelText('Comparison'), '_nin');
     expect(validateBoolExpText(screen.getByTestId('stored').textContent ?? '').error).toContain('every row');
     fireEvent.change(value(), { target: { value: '1' } });
     fireEvent.change(value(), { target: { value: '' } });

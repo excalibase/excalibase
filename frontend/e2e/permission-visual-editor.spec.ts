@@ -36,7 +36,7 @@ test('build a row filter visually, edit its JSON, switch back and save', async (
   await expect(area).toHaveValue(/X-Excalibase-User-Id/);
   await area.fill((await area.inputValue()).replace('_eq', '_neq'));
   await panel.getByRole('tab', { name: 'Visual' }).click();
-  await expect(condition.getByLabel('Operator')).toHaveValue('_neq');
+  await expect(condition.getByLabel('Comparison')).toHaveValue('_neq');
   await panel.getByRole('button', { name: 'Save permission' }).click();
   await expect.poll(() => calls.map((call) => call.body)).toEqual([
     { filter: { id: { _neq: 'X-Excalibase-User-Id' } }, columns: '*', allowAggregations: false },

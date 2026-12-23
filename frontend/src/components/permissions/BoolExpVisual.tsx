@@ -43,7 +43,7 @@ function RuleFields({ number, rule, columns, onChange, onRemove }: Readonly<{
       <select aria-label="Column" className="inp" value={rule.field} onChange={(e) => changeField(e.target.value)}>
         {fields.map((field) => <option key={field} value={field}>{field}</option>)}
       </select>
-      <select aria-label="Operator" className="inp" value={rule.op} onChange={(e) => onChange({ ...rule, op: e.target.value, value: valueFor(e.target.value, rule.value) })}>
+      <select aria-label="Comparison" className="inp" value={rule.op} onChange={(e) => onChange({ ...rule, op: e.target.value, value: valueFor(e.target.value, rule.value) })}>
         {operators.map((op) => <option key={op} value={op}>{OPERATOR_LABELS[op]}</option>)}
       </select>
       <RuleValue rule={rule} onChange={(value) => onChange({ ...rule, value })} />

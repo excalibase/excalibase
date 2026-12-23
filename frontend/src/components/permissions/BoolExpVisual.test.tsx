@@ -28,7 +28,7 @@ describe('BoolExpEditor Visual tab', () => {
     expect(screen.getByText(/No rule chosen/)).toBeInTheDocument();
     await u.click(screen.getByRole('button', { name: 'Add condition' }));
     await u.selectOptions(within(condition(1)).getByLabelText('Column'), 'total');
-    await u.selectOptions(within(condition(1)).getByLabelText('Operator'), '_gt');
+    await u.selectOptions(within(condition(1)).getByLabelText('Comparison'), '_gt');
     await u.selectOptions(within(condition(1)).getByLabelText('Value type'), 'number');
     await u.clear(within(condition(1)).getByLabelText('Value'));
     await u.type(within(condition(1)).getByLabelText('Value'), '-1.5');
@@ -49,11 +49,11 @@ describe('BoolExpEditor Visual tab', () => {
   test('a list is typed with commas, and a session variable is offered as a value', async () => {
     const u = userEvent.setup();
     render(<Harness start='{"owner_id":{"_eq":"a"}}' />);
-    await u.selectOptions(within(condition(1)).getByLabelText('Operator'), '_in');
+    await u.selectOptions(within(condition(1)).getByLabelText('Comparison'), '_in');
     await u.clear(within(condition(1)).getByLabelText('Value'));
     await u.type(within(condition(1)).getByLabelText('Value'), 'x, y');
     expect(stored()).toEqual({ owner_id: { _in: ['x', 'y'] } });
-    await u.selectOptions(within(condition(1)).getByLabelText('Operator'), '_eq');
+    await u.selectOptions(within(condition(1)).getByLabelText('Comparison'), '_eq');
     await u.selectOptions(within(condition(1)).getByLabelText('Value type'), 'session');
     expect(stored()).toEqual({ owner_id: { _eq: 'X-Excalibase-User-Id' } });
   });
@@ -90,7 +90,7 @@ describe('BoolExpEditor Visual tab', () => {
 
   test('a session variable as the field takes only the operators the server allows', () => {
     render(<Harness start='{"X-Excalibase-Aal":{"_eq":"aal2"}}' />);
-    expect(within(condition(1)).getByLabelText('Operator')).not.toHaveTextContent('_gt');
+    expect(within(condition(1)).getByLabelText('Comparison')).not.toHaveTextContent('_gt');
   });
 
   test('what the form cannot show stays on the JSON tab', () => {

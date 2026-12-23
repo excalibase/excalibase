@@ -62,7 +62,7 @@ function onScreen(group: Element): Exp {
   const items = [...group.querySelectorAll(':scope > [role="group"]')].map((item) => {
     if (item.getAttribute('aria-label') === 'Group') return onScreen(item.firstElementChild!);
     const field = (label: string) => item.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;
-    const op = field('Operator').value;
+    const op = field('Comparison').value;
     const shown = field('Value').value;
     const type = field('Value type')?.value;
     const scalar = (text: string) => {
