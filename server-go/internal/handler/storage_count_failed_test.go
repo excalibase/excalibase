@@ -17,6 +17,23 @@ func (brokenCount) Capacity(context.Context) (int64, error) {
 	return 0, errors.New(`User "system:serviceaccount:ns:sa" cannot list clusters`)
 }
 
+// EXC-1198: a budget another replica keeps holding is a retry too, not a 500.
+func TestABusyStorageBudgetIsRetryable(t *testing.T) {
+	for name, write := range map[string]func(http.ResponseWriter){
+		"pool busy helper": func(w http.ResponseWriter) { writeIfPoolBusy(w, storagebudget.ErrBudgetBusy) },
+		"an app disk":      func(w http.ResponseWriter) { (&AppDeployHandler{}).writeDiskError(w, storagebudget.ErrBudgetBusy) },
+		"a resize": func(w http.ResponseWriter) {
+			writeClusterError(w, "p", "resize", errClusterChangeFailed, fmt.Errorf("grow: %w", storagebudget.ErrBudgetBusy))
+		},
+	} {
+		rec := httptest.NewRecorder()
+		write(rec)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
 // EXC-1198: whatever writes the refusal, a failed count is 503, Retry-After and our one sentence.
 func TestAFailedStorageCountIsRetryableFromEveryWriter(t *testing.T) {
 	budget := storagebudget.New(storagebudget.NewClusterSource(brokenCount{}, nil), 100)

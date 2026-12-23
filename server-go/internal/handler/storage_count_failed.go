@@ -9,13 +9,17 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
 
-// writeIfCountFailed answers a storage count that did not work out (EXC-1198); httpError makes it 503 with
+// writeIfCountFailed answers a storage count that did not work out, or a budget still held by another (EXC-1198); httpError makes it 503 with
 // Retry-After, also where a writer passes the error's text itself. It reports whether it wrote.
 func writeIfCountFailed(w http.ResponseWriter, err error) bool {
-	if !errors.Is(err, storagebudget.ErrCountFailed) {
+	switch {
+	case errors.Is(err, storagebudget.ErrCountFailed):
+		httpError(w, storagebudget.ErrCountFailed.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, storagebudget.ErrBudgetBusy):
+		httpError(w, storagebudget.ErrBudgetBusy.Error(), http.StatusServiceUnavailable)
+	default:
 		return false
 	}
-	httpError(w, storagebudget.ErrCountFailed.Error(), http.StatusServiceUnavailable)
 	return true
 }
 
