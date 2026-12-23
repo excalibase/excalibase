@@ -100,24 +100,12 @@ var gateRefusalBodies = map[string]bool{
 	`404 page not found`: true,
 	// The end-user function gate: no studio credential is an end-user JWT.
 	`{"error":"missing or invalid Authorization header","status":401}`: true,
+	`{"error":"the access token is not valid","status":401}`:           true,
 }
-
-// gateRefusalPrefixes are the refusals whose text names why the presented
-// credential was rejected. Only enforceJWT writes this prefix, and it writes
-// nothing else — the reason varies with the token, the refusal does not.
-var gateRefusalPrefixes = []string{`{"error":"invalid jwt: `}
 
 func isGateRefusal(body string) bool {
 	body = strings.TrimSpace(body)
-	if gateRefusalBodies[body] {
-		return true
-	}
-	for _, prefix := range gateRefusalPrefixes {
-		if strings.HasPrefix(body, prefix) {
-			return true
-		}
-	}
-	return false
+	return gateRefusalBodies[body]
 }
 
 // policyRouter builds the production router in cloud mode with every optional

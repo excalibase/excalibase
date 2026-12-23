@@ -127,12 +127,13 @@ func (h *StorageHandler) Routes(r chi.Router) {
 // PublicRoutes mounts the unauthenticated public-bucket fast-path. Mount
 // at the root router (NOT under /api); requests skip middleware that
 // would otherwise reject anonymous access.
-func (h *StorageHandler) PublicRoutes(r chi.Router) {
-	r.Get("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
-	r.Head("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
-	r.Get("/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
-	r.Head("/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
-	h.LinkRoutes(r)
+func (h *StorageHandler) PublicRoutes(r chi.Router, servable ...func(http.Handler) http.Handler) {
+	read := r.With(servable...)
+	read.Get("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
+	read.Head("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
+	read.Get("/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
+	read.Head("/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
+	h.LinkRoutes(r, servable...)
 }
 
 // publicOriginKey decodes the key exactly once. chi matches on RawPath when Go keeps one (a non-canonical escape),

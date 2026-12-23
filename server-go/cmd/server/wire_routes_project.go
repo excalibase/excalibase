@@ -427,8 +427,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		// project-access gate and carries the rule itself: no downloads are
 		// signed for a project the platform must not serve (EXC-401).
 		r.Group(func(r chi.Router) {
-			r.Use(custommw.RequireServableProject(store, d.orgGuard))
-			d.storageHandler.PublicRoutes(r)
+			d.storageHandler.PublicRoutes(r, custommw.RequireServableProjectRefusing(store, handler.RefuseLink, d.orgGuard))
 		})
 		// ctx.storage from a project's runtime: its runtime token, no user
 		// JWT, and the internal listener only.

@@ -21,6 +21,21 @@ import (
 // is indistinguishable from one that does not exist. A project that could not
 // be read answers a retryable 503.
 func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard.Guard) func(http.Handler) http.Handler {
+	return requireServable(instances, projectNotFound, owners)
+}
+
+// RequireServableProjectRefusing is RequireServableProject for a route with its own refusal. A caller who holds
+// no account must not tell a project that may not be served from a file that is not there, so the route answers
+// both in the same words (EXC-1209).
+func RequireServableProjectRefusing(instances storage.InstanceStore, refuse http.HandlerFunc, owners ...*orgguard.Guard) func(http.Handler) http.Handler {
+	return requireServable(instances, refuse, owners)
+}
+
+func projectNotFound(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
+}
+
+func requireServable(instances storage.InstanceStore, refuse http.HandlerFunc, owners []*orgguard.Guard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// No store wired means no opinion: a deployment that never
@@ -34,7 +49,8 @@ func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard
 				next.ServeHTTP(w, r)
 				return
 			}
-			if refuseUnservable(w, r, instances, projectID) || refuseSuspendedServing(w, r, projectID, owners) {
+			absent := func() { refuse(w, r) }
+			if refuseUnservable(w, r, instances, projectID, absent) || refuseSuspendedServing(w, r, projectID, owners, absent) {
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -44,14 +60,14 @@ func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard
 
 // refuseUnservable answers for a project that is absent or not servable (404),
 // or that could not be read (retryable 503).
-func refuseUnservable(w http.ResponseWriter, r *http.Request, instances storage.InstanceStore, projectID string) bool {
+func refuseUnservable(w http.ResponseWriter, r *http.Request, instances storage.InstanceStore, projectID string, absent func()) bool {
 	inst, err := findProject(r.Context(), instances, projectID)
 	if err != nil {
 		refuseUnread(w)
 		return true
 	}
 	if inst == nil || domain.IsNotServable(inst.Status) {
-		http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
+		absent()
 		return true
 	}
 	return false
@@ -60,13 +76,13 @@ func refuseUnservable(w http.ResponseWriter, r *http.Request, instances storage.
 // refuseSuspendedServing answers for a project whose owner is suspended, so its
 // public files and end-user storage stop being served (EXC-845): 404 like an
 // absent project, or a retryable 503 when the standing could not be read.
-func refuseSuspendedServing(w http.ResponseWriter, r *http.Request, projectID string, owners []*orgguard.Guard) bool {
+func refuseSuspendedServing(w http.ResponseWriter, r *http.Request, projectID string, owners []*orgguard.Guard, absent func()) bool {
 	for _, guard := range owners {
 		err := guard.CheckServing(r.Context(), projectID)
 		switch {
 		case err == nil:
 		case errors.Is(err, orgguard.ErrOrgSuspended):
-			http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
+			absent()
 			return true
 		default:
 			refuseUnread(w)
