@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -47,6 +48,10 @@ func (s *ProvisioningService) scheduleBackups(ctx context.Context, inst *domain.
 	}
 	schedule := &domain.BackupSchedule{ProjectID: inst.ProjectID, Cron: inst.BackupSchedule, RetentionDays: retention, Enabled: true}
 	if err := s.backupSchedules.Register(ctx, schedule); err != nil {
+		// A register that failed may still have saved the schedule. The id is this operation's: its row is written.
+		if stopErr := s.backupSchedules.Unregister(context.WithoutCancel(ctx), inst.ProjectID); stopErr != nil {
+			log.Printf("ERROR: stop the backup schedule of %s after it failed to register: %v", inst.ProjectID, stopErr)
+		}
 		return fmt.Errorf("schedule the project's backups: %w", err)
 	}
 	projectID := inst.ProjectID

@@ -94,6 +94,10 @@ func (s *ProvisioningService) RunContainerAddRecovery(ctx context.Context, inter
 	defer ticker.Stop()
 	for {
 		// A pass that began is finished: a settle cut in half would leave a row for the next pass anyway.
+		// A database added to a project created without one (EXC-1166).
+		if ids := s.RecoverInterruptedDatabaseAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
+			log.Printf("recovered interrupted database adds: %v", ids)
+		}
 		if ids := s.RecoverInterruptedContainerAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
 			log.Printf("recovered interrupted database adds in project containers: %v", ids)
 		}

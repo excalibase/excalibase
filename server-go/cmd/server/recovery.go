@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -21,17 +20,14 @@ const containerAddRecoveryEvery = 5 * time.Minute
 // and a look costs one read of the project list.
 const createRecoveryEvery = time.Minute
 
-// startRecovery finishes or rolls back at start what a dead process left, each under the project's lease so a live
-// run is left alone: a database add (EXC-426), then adds into project containers (EXC-943) and replica promotions
-// (EXC-956) and project creates (bug 65), which are looked for again until the server is told to stop, because a deploy can stop the pod that
-// held a run after the new one looked.
+// startRecovery finishes or rolls back what a dead process left, each under the project's lease so a live
+// run is left alone: database adds (EXC-426), adds into project containers (EXC-943), replica promotions
+// (EXC-956) and project creates (bug 65). They are looked for again until the server is told to stop, because a
+// deploy can stop the pod that held a run after the new one looked.
 func startRecovery(provSvc *service.ProvisioningService) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	go func() {
 		defer stop()
-		if ids := provSvc.RecoverInterruptedDatabaseAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
-			log.Printf("recovered interrupted database adds: %v", ids)
-		}
 		go provSvc.RunContainerAddRecovery(ctx, containerAddRecoveryEvery)
 		// Every pod looks, each under the project's lease: a create alive on another pod holds it (bug 65).
 		go provSvc.RunCreateRecovery(ctx, createRecoveryEvery)

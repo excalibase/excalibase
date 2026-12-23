@@ -354,7 +354,8 @@ func (s *ProvisioningService) purgeAddedDatabaseBackups(ctx context.Context, ins
 // left: a project without a database still marked PROVISIONING, whose lease
 // nobody holds. Its database resources are removed, its backup prefix and
 // database credentials cleared, and it returns to ACTIVE without a database
-// with the interruption recorded, so the add can be retried. Run at start.
+// with the interruption recorded, so the add can be retried. An add alive on
+// another replica holds its lease and is left alone.
 func (s *ProvisioningService) RecoverInterruptedDatabaseAdds(ctx context.Context) []string {
 	all, err := s.store.FindAll()
 	if err != nil {
@@ -367,7 +368,9 @@ func (s *ProvisioningService) RecoverInterruptedDatabaseAdds(ctx context.Context
 			continue
 		}
 		if err := s.recoverInterruptedAdd(ctx, inst.ProjectID); err != nil {
-			log.Printf("ERROR: recover interrupted database add of %s: %v", inst.ProjectID, err)
+			if !errors.Is(err, ErrProjectOperationRunning) {
+				log.Printf("ERROR: recover interrupted database add of %s: %v", inst.ProjectID, err)
+			}
 			continue
 		}
 		recovered = append(recovered, inst.ProjectID)

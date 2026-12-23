@@ -69,11 +69,19 @@ func TestInstances_RecordingTheDatabaseChoicesNeedsAProjectWithoutOne(t *testing
 		t.Fatalf("choices not recorded: %+v", got)
 	}
 
-	if err := store.MarkDatabaseAdded(inst.ProjectID); err != nil {
-		t.Fatalf("MarkDatabaseAdded: %v", err)
+	// Refused on the status, so neither half of the write lands.
+	inst.Host = "db-host"
+	if err := store.ActivateAddedDatabase(inst, "PROVISIONING"); !errors.Is(err, storage.ErrProjectStatusChanged) {
+		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
 	}
-	if got, _ := store.FindByProjectID(inst.ProjectID); got.NoDatabase {
-		t.Fatal("the project still has no database after one was added")
+	if got, _ := store.FindByProjectID(inst.ProjectID); !got.NoDatabase || got.Host != "" {
+		t.Fatalf("a refused activation wrote part of itself: %+v", got)
+	}
+	if err := store.ActivateAddedDatabase(inst, "ACTIVE"); err != nil {
+		t.Fatalf("ActivateAddedDatabase: %v", err)
+	}
+	if got, _ := store.FindByProjectID(inst.ProjectID); got.NoDatabase || got.Host != "db-host" {
+		t.Fatalf("the row and its database were not both written: %+v", got)
 	}
 
 	// Once the database exists its create-time choices are fixed again.
@@ -81,7 +89,7 @@ func TestInstances_RecordingTheDatabaseChoicesNeedsAProjectWithoutOne(t *testing
 	if err := store.RecordDatabaseChoices(inst, "ACTIVE"); !errors.Is(err, storage.ErrProjectHasDatabase) {
 		t.Fatalf("rewriting a live database's choices: got %v, want ErrProjectHasDatabase", err)
 	}
-	if err := store.MarkDatabaseAdded(inst.ProjectID); !errors.Is(err, storage.ErrProjectHasDatabase) {
+	if err := store.ActivateAddedDatabase(inst, "ACTIVE"); !errors.Is(err, storage.ErrProjectHasDatabase) {
 		t.Fatalf("adding a second database: got %v, want ErrProjectHasDatabase", err)
 	}
 }

@@ -160,9 +160,11 @@ type ProjectDatabaseStore interface {
 	// DocumentDB, storage class, parameters and disk — while the row holds
 	// expected and still has no database. ErrProjectHasDatabase otherwise.
 	RecordDatabaseChoices(inst *domain.DatabaseInstance, expected string) error
-	// MarkDatabaseAdded records that the project now has its database. It is
-	// one-way: ErrProjectHasDatabase when the project already has one.
-	MarkDatabaseAdded(projectID string) error
+	// ActivateAddedDatabase is UpdateIfStatus that records, in the same write,
+	// that the project now has its database, so no reader sees one without the
+	// other (EXC-1166). It is one-way: ErrProjectHasDatabase when the project
+	// already has one.
+	ActivateAddedDatabase(inst *domain.DatabaseInstance, expected string) error
 	// ReopenFailedForDatabase turns a FAILED project that has a database row
 	// into an ACTIVE one without a database, on the given plan, in one write:
 	// the state the add path builds from (EXC-762). The failure, its rollback

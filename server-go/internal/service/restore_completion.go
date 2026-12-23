@@ -49,9 +49,9 @@ const failedRestoreReason = "the restore did not complete and what it created is
 // registerVerifiedProject finishes a restore the honest way: the project is
 // registered as RESTORING, given the source's API settings (EXC-639), the
 // database is made to answer a query with the credentials that registration
-// filed, and only then does the row become ACTIVE. Removing the unverified row
-// (and with it the copied settings) is registered on pc, so a failed probe
-// rolls back through the same compensation chain as everything else the
+// filed, and only then does the row become ACTIVE. Registration puts the
+// removal of the unverified row (and with it the copied settings) on pc, so a
+// failed probe rolls back through the same compensation chain as everything else the
 // restore created.
 func registerVerifiedProject(
 	ctx context.Context,
@@ -71,11 +71,6 @@ func registerVerifiedProject(
 		return fmt.Errorf("register restored project: %w", err)
 	}
 	projectID := inst.ProjectID
-	// Last, because the row is the only record of the cluster: it goes only
-	// once everything it records has gone.
-	pc.RegisterLastCleanup(unverifiedRowCleanup, func(context.Context) error {
-		return store.Delete(projectID)
-	})
 
 	if inst.RestoredFromProjectID == "" {
 		return errors.New("restore: the copy does not name its source")

@@ -105,7 +105,7 @@ type ProjectWriter interface {
 	// A filled stub leaves the ACTIVE stub state in the same transaction: it is PROVISIONING, with the tier
 	// and kind of the add and the failure fields of an earlier add cleared, so it is never filled twice and
 	// its reservation is its own. Its namespace stays the stub's own, and inst.Namespace is set to it so the
-	// add builds there. It is still no_database until the build finishes (MarkDatabaseAdded).
+	// add builds there. It is still no_database until the build finishes (ActivateAddedDatabase).
 	//
 	// What the caller still does, none of it checked here:
 	//   - refuse a suspended org or project, and a project in a state that may not grow, before calling;
