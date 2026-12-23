@@ -1,8 +1,11 @@
 package sites_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -656,5 +659,20 @@ func TestAHostnameOfAnOwnerSuspendedOnAnotherReplicaIsNotRouted(t *testing.T) {
 	h.refresh(t, site, added.ID)
 	if h.routed("www.example.com") {
 		t.Fatal("routed a custom domain whose owner another replica suspended: the check trusted the cache")
+	}
+}
+
+// A check runs again and again: a provider message is logged when it changes, and a second message under
+// the same sentence is not lost.
+func TestProviderMessagesAreLoggedOncePerChange(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	service := &sites.Service{}
+	for _, raw := range []string{"first\nforged", "first\nforged", "second"} {
+		service.NoteProvider("www.example.com", raw)
+	}
+	if got := logged.String(); strings.Count(got, "forged") != 1 || !strings.Contains(got, `first\nforged`) || !strings.Contains(got, "second") {
+		t.Fatalf("log = %s", got)
 	}
 }

@@ -112,13 +112,3 @@ func TestNormalizeHostnameKeepsRoomForTheChallengeName(t *testing.T) {
 		t.Fatalf("challenge name is %d long", len(VerificationName(fits)))
 	}
 }
-
-func TestHostnameErrorsCollectBothValidations(t *testing.T) {
-	got := hostnameErrors(cfworkers.CustomHostname{
-		VerificationErrors: []string{"custom hostname does not CNAME to this zone."},
-		SSL:                cfworkers.HostnameSSL{ValidationErrors: []cfworkers.ValidationError{{Message: "CAA record prevents issuance"}, {Message: ""}}},
-	})
-	if strings.Join(got, "|") != "custom hostname does not CNAME to this zone.|CAA record prevents issuance" {
-		t.Fatalf("errors = %v", got)
-	}
-}

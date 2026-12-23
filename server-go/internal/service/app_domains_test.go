@@ -290,7 +290,7 @@ func TestSweep_FollowsTheCertificate(t *testing.T) {
 	d := verified(t, f, "shop.example.com")
 	f.kube.DomainCerts["shop.example.com"] = k8s.CertificateState{Failure: "acme: rate limited"}
 	f.svc.Sweep(context.Background())
-	if got := f.store.status(d.ID); got.Status != apphost.DomainIssueFailed || got.FailureReason != "acme: rate limited" {
+	if got := f.store.status(d.ID); got.Status != apphost.DomainIssueFailed || got.FailureReason != certificateNotIssued {
 		t.Fatalf("after failure = %+v", got)
 	}
 	f.kube.DomainCerts["shop.example.com"] = k8s.CertificateState{Ready: true}

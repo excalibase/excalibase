@@ -134,7 +134,7 @@ func TestARefusedRecreateTakesTheDomainOffLikeAWithdraw(t *testing.T) {
 		t.Fatal("want the refusal")
 	}
 	assertWithdrawn(t, h, site, active.ID)
-	if stored := h.stored(t, site, active.ID); !strings.Contains(strings.Join(stored.Errors, " "), "hostname not allowed") {
+	if stored := h.stored(t, site, active.ID); !strings.Contains(strings.Join(stored.Errors, " "), "cannot be used here") {
 		t.Fatalf("errors = %v", stored.Errors)
 	}
 }
