@@ -30,6 +30,12 @@ export function addChoices(services: ProjectServices): AddChoice[] {
   return ALL.filter((choice) => offered[choice.kind]);
 }
 
+// The open dialog's list: what is offered, and the chosen kind even once it no longer is.
+export function dialogChoices(services: ProjectServices, chosen: AddKind): AddChoice[] {
+  const offered = new Set(addChoices(services).map((choice) => choice.kind));
+  return ALL.filter((choice) => choice.kind === chosen || offered.has(choice.kind));
+}
+
 const KINDS: ReadonlySet<string> = new Set(ALL.map((choice) => choice.kind));
 
 export interface AddState {

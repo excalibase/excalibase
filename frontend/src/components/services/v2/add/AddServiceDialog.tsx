@@ -68,7 +68,7 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
           onBusy={setBusy}
         />
       ) : (
-        <ChoiceStep projectId={projectId} services={services} kind={kind} name={name} onName={setName} onKind={(next) => onChange(next, 1)} onCancel={onClose} onApp={() => onChange('app', 2)} onCreated={onCreated} onSecret={setLocked} />
+        <ChoiceStep projectId={projectId} services={services} kind={kind} name={name} onName={setName} onKind={(next) => onChange(next, 1)} onCancel={onClose} onApp={() => onChange('app', 2)} onCreated={onCreated} onSecret={setLocked} onBusy={setBusy} />
       )}
     </DialogFrame>
   );
