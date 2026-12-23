@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // A sent invite can be taken back: its link stops at once, and only an org
@@ -68,6 +69,11 @@ func TestCancelPendingInvite(t *testing.T) {
 	if left, _ := store.ListPendingInvites(t.Context(), orgID); len(left) != 0 {
 		t.Errorf("still listed: %v", left)
 	}
+	assertInviteCancelAudited(t, store, orgID)
+}
+
+func assertInviteCancelAudited(t *testing.T, store *pgstore.Store, orgID string) {
+	t.Helper()
 	entries, err := store.QueryAudit(t.Context(), 20)
 	if err != nil {
 		t.Fatal(err)

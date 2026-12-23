@@ -76,7 +76,6 @@ func setupOrgRouterWithInstances(t *testing.T, isCloud bool) (chi.Router, *pgsto
 	orgHandler.SetNodePlacement(&fakeNodes{nodes: 5})
 	orgHandler.SetInstanceStore(instances)
 	orgHandler.SetPlanChangeHook(func() { orgPlanChanges.Add(1) })
-	orgHandler.SetAudit(store)
 	guardAndIAM(orgHandler, store)
 	r := chi.NewRouter()
 	r.Route(testOrgsPath, func(r chi.Router) {

@@ -7,5 +7,6 @@ import (
 // guardAndIAM gives a test org handler its suspension guard and the IAM routes, with the feature on.
 func guardAndIAM(orgHandler *OrgHandler, store *pgstore.Store) {
 	orgHandler.SetOrgGuard(suspendedOrgGuard())
+	orgHandler.SetAudit(store)
 	orgHandler.SetIAM(NewIAMHandler(store, store, store).WithServiceAccounts(store))
 }

@@ -24,7 +24,7 @@ const (
 // not invite is refused, and an id the org does not hold is not found.
 func (h *OrgHandler) CancelPendingInvite(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
-	orgID := chi.URLParam(r, "orgId")
+	orgID := chi.URLParam(r, keyOrgID)
 	id, err := strconv.ParseInt(chi.URLParam(r, "inviteId"), 10, 64)
 	if !h.hasOrgPermission(r, orgID, user.ID, authz.IAMInviteMember) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
@@ -42,7 +42,7 @@ func (h *OrgHandler) CancelPendingInvite(w http.ResponseWriter, r *http.Request)
 		httpError(w, "failed to cancel the invite", http.StatusInternalServerError)
 	default:
 		h.recordInviteCancel(r, user.ID, orgID, id)
-		writeJSON(w, map[string]string{"status": "cancelled"})
+		writeJSON(w, map[string]string{"status": cancelledKey})
 	}
 }
 
