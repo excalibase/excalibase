@@ -227,6 +227,21 @@ describe('ContainerDetailPage', () => {
     );
   });
 
+  test('a changed number of copies shows what runs and that it applies at the next deploy', async () => {
+    renderPage({ app: { replicas: 3, runningReplicas: 1, replicasApplyAtNextDeploy: true }, deploys: [deploy({})] });
+    expect(await screen.findByText('3 (1 running now; the change applies at the next deploy)')).toBeInTheDocument();
+  });
+
+  test('a stop saved but not deployed does not read as stopped', async () => {
+    renderPage({ app: { replicas: 0, runningReplicas: 2, replicasApplyAtNextDeploy: true }, deploys: [deploy({})] });
+    expect(await screen.findByText('0 (2 running now; the change applies at the next deploy)')).toBeInTheDocument();
+  });
+
+  test('copies that match the last deploy show the number alone, or what runs when fewer do', async () => {
+    renderPage({ app: { replicas: 2, runningReplicas: 1 }, deploys: [deploy({})] });
+    expect(await screen.findByText('2 (1 running now)')).toBeInTheDocument();
+  });
+
   test('shows the arguments a container is started with, as written', async () => {
     renderPage({ app: { args: ['--requirepass', '$(REDIS_PASSWORD)'] }, deploys: [] });
     expect(await screen.findByText('--requirepass $(REDIS_PASSWORD)')).toBeInTheDocument();

@@ -96,6 +96,9 @@ export interface App {
   canaryPercent?: number;
   canaryHoldMinutes?: number;
   replicas: number;
+  // Copies serving now, on a single app's reads; a changed number runs from the next deploy.
+  runningReplicas?: number;
+  replicasApplyAtNextDeploy?: boolean;
   disk?: AppDisk;
   tier: TierType;
   status: string;
