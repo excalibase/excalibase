@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 // clusterOwnerSecretName is the Secret CloudNativePG keeps the owner login in.
@@ -42,9 +43,15 @@ func (s *ProvisioningService) syncClusterOwnerSecret(ctx context.Context, inst *
 		}
 	}
 	updated["password"] = []byte(password)
+	awaitReapply := func() {}
+	// An unchanged Secret is never applied again.
+	if old != password {
+		awaitReapply = s.expectOwnerReapply(ctx, inst, username, password)
+	}
 	if err := s.k8sClient.UpdateSecret(ctx, inst.Namespace, name, updated); err != nil {
 		return fmt.Errorf("file the owner password of %s in its cluster secret: %w", inst.ProjectID, err)
 	}
+	awaitReapply()
 	return nil
 }
 
@@ -74,3 +81,26 @@ func encodedUserinfoPassword(username, password string) string {
 var pgpassEscaper = strings.NewReplacer(`\`, `\\`, ":", `\:`)
 
 func pgpassEscape(value string) string { return pgpassEscaper.Replace(value) }
+
+// applyChosenOwnerPassword gives the owner the password the create request
+// carries (EXC-759): the one the customer chose, or the one generated so it
+// could be shown once. A MySQL owner is created with it by registration; a
+// Postgres owner is told it now, before registration files it in the vault.
+func (s *ProvisioningService) applyChosenOwnerPassword(ctx context.Context, inst *domain.DatabaseInstance,
+	req domain.ProvisioningRequest, pc *provisioner.ProvisionContext) error {
+	if req.OwnerPassword == "" {
+		return nil
+	}
+	if req.DBType != domain.MySQL {
+		pc.SetStage(domain.StageRoleCreation)
+		pc.SetStep("set the owner password")
+		if err := s.alterRolePassword(ctx, inst, inst.Username, req.OwnerPassword); err != nil {
+			return pc.Fail(fmt.Errorf("set the owner password: %w", err))
+		}
+	}
+	if err := s.syncClusterOwnerSecret(ctx, inst, inst.Username, req.OwnerPassword); err != nil {
+		return pc.Fail(err)
+	}
+	inst.Password = req.OwnerPassword
+	return nil
+}

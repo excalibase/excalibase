@@ -32,6 +32,8 @@ const warnPersistFmt = "WARN: failed to persist instance state: %v"
 
 type ProvisioningService struct {
 	serverlessParts
+	// ownerApply bounds the wait for CloudNativePG to re-apply a changed owner password; zero takes the defaults.
+	ownerApply ownerApplyWait
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
 	maintenanceSkips MaintenanceSkipReader
 	// maintenanceChoices records that an owner chose whether to take part; nil records nothing (EXC-751).
@@ -972,29 +974,6 @@ func (s *ProvisioningService) finalizeProvisioning(ctx context.Context, inst *do
 		DatabaseName: inst.DatabaseName,
 		CreatedAt:    inst.CreatedAt,
 	}, nil
-}
-
-// applyChosenOwnerPassword gives the owner the password the create request
-// carries (EXC-759): the one the customer chose, or the one generated so it
-// could be shown once. A MySQL owner is created with it by registration; a
-// Postgres owner is told it now, before registration files it in the vault.
-func (s *ProvisioningService) applyChosenOwnerPassword(ctx context.Context, inst *domain.DatabaseInstance,
-	req domain.ProvisioningRequest, pc *provisioner.ProvisionContext) error {
-	if req.OwnerPassword == "" {
-		return nil
-	}
-	if req.DBType != domain.MySQL {
-		pc.SetStage(domain.StageRoleCreation)
-		pc.SetStep("set the owner password")
-		if err := s.alterRolePassword(ctx, inst, inst.Username, req.OwnerPassword); err != nil {
-			return pc.Fail(fmt.Errorf("set the owner password: %w", err))
-		}
-	}
-	if err := s.syncClusterOwnerSecret(ctx, inst, inst.Username, req.OwnerPassword); err != nil {
-		return pc.Fail(err)
-	}
-	inst.Password = req.OwnerPassword
-	return nil
 }
 
 // applyProvisioningResult copies the provisioner's output onto the instance.
