@@ -1,9 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useIsPhone } from '../../../layout/v2/MobileNav';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTables } from '../../../../hooks/useSchema';
 import { roleReason, useProjectRole } from '../../../../hooks/useProjectRole';
 import { isMySQLProject } from '../../../../utils/engine';
 import { serverErrorMessage } from '../../../../utils/serverError';
+import { cn } from '../../../../utils/cn';
 import type { DatabaseInstance } from '../../../../types';
 import { FirstApiCallGuide } from '../../../api/FirstApiCallGuide';
 import { CreateTablePanel } from '../../../tables/CreateTablePanel';
@@ -18,6 +20,20 @@ const SchemaView = lazy(() => import('../../../schema/v2/SchemaV2').then((m) => 
 const ApiAccessView = lazy(() => import('./ApiAccessView').then((m) => ({ default: m.ApiAccessView })));
 
 const NO_TABLES: never[] = [];
+
+// On a phone the table list is above what it opens, so what was picked is scrolled to.
+function useShowPicked(picked: string) {
+  const viewRef = useRef<HTMLDivElement>(null);
+  const phone = useIsPhone();
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (!phone || !picked) return undefined;
+    // A frame later: the panel around this tab scrolls itself into view as it opens.
+    const frame = requestAnimationFrame(() => viewRef.current?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [phone, picked, again]);
+  return { viewRef, showAgain: () => setAgain((count) => count + 1) };
+}
 
 // The database panel's Data tab (TableEditor board): the tables beside the one that is open, and the SQL editor,
 // schema and API access a click away. Which one is open is in the URL.
@@ -36,6 +52,8 @@ export function DbDataTab({ project }: { readonly project: DatabaseInstance }) {
   const fallbackSchema = mysql ? (project.databaseName ?? '') : 'public';
   const open = view === 'table' && list.some((t) => t.name === table) ? table : '';
   const error = tables.error ? serverErrorMessage(tables.error, 'The tables could not be loaded') : null;
+  const picked = view === 'table' ? open : view;
+  const { viewRef, showAgain } = useShowPicked(picked);
 
   const body = () => {
     if (view === 'sql') return <SqlView embedded />;
@@ -50,8 +68,9 @@ export function DbDataTab({ project }: { readonly project: DatabaseInstance }) {
   return (
     <div className="-mx-5 -mb-5 -mt-5 flex min-h-[28rem] flex-col text-[13px] md:flex-row md:[min-height:calc(100vh-17rem)]" data-testid="tables-page">
       <DataSidebar tables={list} error={error} view={view} table={open} schemaName={mysql ? (project.databaseName ?? '') : 'public'}
-        canWrite={canDevelop} writeReason={roleReason(role, 'changing data')} onNew={() => setCreating(true)} onImport={mysql ? undefined : () => setImporting(true)} />
-      <div className="flex min-w-0 flex-1 flex-col">
+        onPick={showAgain} canWrite={canDevelop} writeReason={roleReason(role, 'changing data')} onNew={() => setCreating(true)} onImport={mysql ? undefined : () => setImporting(true)} />
+      {/* Tall enough on a phone for its top to reach the top of the screen while the view is still loading. */}
+      <div ref={viewRef} data-testid="data-view" className={cn('flex min-w-0 flex-1 flex-col', picked && 'max-md:min-h-[calc(100dvh-10rem)]')}>
         <Suspense fallback={<div className="p-4"><Skeleton className="h-6 w-1/3" /></div>}>{body()}</Suspense>
       </div>
       <CreateTablePanel open={creating} onClose={() => setCreating(false)} projectId={projectId} canGrantRead={canDevelop} mysql={mysql}

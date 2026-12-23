@@ -18,12 +18,12 @@ import { Notice, Section } from './sections';
 
 function BackupRow({ backup, onRestore }: { readonly backup: BackupInfo; readonly onRestore: (id: string) => void }) {
   return (
-    <tr data-testid={`backup-row-${backup.id}`} className="border-t border-border-primary">
-      <td className="px-3 py-[9px]">{formatWhen(backup.timestamp)}<span className="block break-all font-mono text-[11px] text-text-tertiary">{backup.id}</span></td>
+    <tr data-testid={`backup-row-${backup.id}`} className="border-t border-border-primary max-md:flex max-md:flex-wrap max-md:items-center">
+      <td className="px-3 py-[9px] max-md:w-full">{formatWhen(backup.timestamp)}<span className="block break-all font-mono text-[11px] text-text-tertiary">{backup.id}</span></td>
       <td className="px-3 py-[9px]">{backup.type ?? 'MANUAL'}</td>
       <td className="px-3 py-[9px]"><StatusBadge status={backup.status} /></td>
       <td className="px-3 py-[9px] text-text-tertiary">{formatBytes(backup.sizeBytes ?? 0)}</td>
-      <td className="px-3 py-[9px] text-right">
+      <td className="px-3 py-[9px] text-right max-md:ml-auto">
         {backup.status === 'COMPLETED' && <button type="button" className="text-purple-400 hover:underline" aria-label={`Restore ${backup.id}`} onClick={() => onRestore(backup.id)}>Restore</button>}
       </td>
     </tr>
@@ -81,11 +81,11 @@ function BackupHistory({ project, onRestore }: { readonly project: DatabaseInsta
       {!isLoading && newestFirst.length === 0 && <p className="text-sm text-text-secondary">No backups yet. Use Back up now to take the first one.</p>}
       {newestFirst.length > 0 && (
         <div className="overflow-x-auto rounded-[10px] border border-border-primary">
-          <table className="w-full min-w-[600px] border-collapse text-[13px]">
-            <thead><tr className="bg-surface-card text-left text-text-tertiary">
+          <table className="w-full min-w-[600px] border-collapse text-[13px] max-md:block max-md:min-w-0">
+            <thead className="max-md:hidden"><tr className="bg-surface-card text-left text-text-tertiary">
               <th className="px-3 py-[9px] font-medium">When</th><th className="px-3 py-[9px] font-medium">Type</th><th className="px-3 py-[9px] font-medium">Result</th><th className="px-3 py-[9px] font-medium">Size</th><th className="px-3 py-[9px]" />
             </tr></thead>
-            <tbody>{newestFirst.map((b) => <BackupRow key={b.id} backup={b} onRestore={onRestore} />)}</tbody>
+            <tbody className="max-md:block">{newestFirst.map((b) => <BackupRow key={b.id} backup={b} onRestore={onRestore} />)}</tbody>
           </table>
         </div>
       )}

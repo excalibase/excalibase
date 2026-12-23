@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -389,5 +389,34 @@ describe('StudioShell', () => {
       await settle();
       expect(screen.queryByTestId('credit-banner')).toBeNull();
     });
+  });
+});
+
+describe('StudioShell on a phone: the top menu scrolls to the current page', () => {
+  const rect = (left: number, width: number) => ({ left, width, right: left + width, top: 0, bottom: 40, height: 40, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+  const phone = (matches: boolean) => vi.spyOn(globalThis, 'matchMedia').mockImplementation(((query: string) => ({ matches, media: query, addEventListener: () => {}, removeEventListener: () => {} })) as never);
+  // The menu is 390 px wide and the Usage link starts past its right edge.
+  const layout = () => vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('nav')) return rect(0, 390);
+    // Where the link is follows how far the menu has been scrolled.
+    if (this.matches('a[href="/usage"]')) return rect(500 - this.closest('nav')!.scrollLeft, 110);
+    return rect(0, 80);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  test('the current page is brought to the middle of the menu', async () => {
+    phone(true);
+    layout();
+    renderShell('user', { path: '/usage' });
+    await settle();
+    expect(screen.getByRole('navigation', { name: 'Main' }).scrollLeft).toBe(360);
+  });
+
+  test('a wide window is left alone', async () => {
+    phone(false);
+    layout();
+    renderShell('user', { path: '/usage' });
+    await settle();
+    expect(screen.getByRole('navigation', { name: 'Main' }).scrollLeft).toBe(0);
   });
 });

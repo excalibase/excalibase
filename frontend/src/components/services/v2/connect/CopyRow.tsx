@@ -21,9 +21,9 @@ export function CopyButton({ value, label, disabledReason }: { readonly value: s
 
 export function CopyRow({ label, value }: { readonly label: string; readonly value: string }) {
   return (
-    <div className="flex items-center gap-2">
-      <span className="w-28 shrink-0 text-text-tertiary">{label}</span>
-      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-border-secondary bg-bg-input px-2 py-1.5">{value}</code>
+    <div className="flex items-center gap-2 max-md:flex-wrap">
+      <span className="w-28 shrink-0 text-text-tertiary max-md:w-full">{label}</span>
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap max-md:whitespace-normal max-md:break-all rounded-md border border-border-secondary bg-bg-input px-2 py-1.5">{value}</code>
       <CopyButton value={value} label={`Copy ${label}`} />
     </div>
   );

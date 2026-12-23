@@ -143,3 +143,16 @@ describe('QueryActivityPage', () => {
     expect(screen.queryByRole('button', { name: 'Show plan' })).not.toBeInTheDocument();
   });
 });
+
+describe('running queries on a phone', () => {
+  test('a session is a wrapped block with its actions on their own line', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: report() } as never);
+    renderPage();
+    const cancel = (await screen.findAllByRole('button', { name: 'Cancel query' }))[0];
+    expect(cancel.closest('td')).toHaveClass('max-md:w-full', 'max-md:whitespace-normal');
+    expect(cancel.closest('tr')).toHaveClass('max-md:flex', 'max-md:flex-wrap');
+    const table = cancel.closest('table')!;
+    expect(table).toHaveClass('max-md:block');
+    expect(table.querySelector('thead')).toHaveClass('max-md:hidden');
+  });
+});

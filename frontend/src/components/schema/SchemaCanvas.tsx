@@ -11,6 +11,7 @@ import {
   useNodesState,
   useEdgesState,
 } from '@xyflow/react';
+import { useIsPhone } from '../layout/v2/MobileNav';
 import '@xyflow/react/dist/style.css';
 import { TableNode, type TableNodeData } from './TableNode';
 import { RelationshipEdge } from './RelationshipEdge';
@@ -74,11 +75,18 @@ export function SchemaCanvas({ tables, columns, relationships, positions }: Sche
     }));
   }, [relationships]);
 
+  // Fitted to a phone the whole diagram is too small to read, so a phone opens at full size on its top-left table.
+  // The Fit button still shows everything.
+  const phone = useIsPhone();
+  const opening = phone && initialNodes.length > 0
+    ? { x: 16 - Math.min(...initialNodes.map((n) => n.position.x)), y: 16 - Math.min(...initialNodes.map((n) => n.position.y)), zoom: 1 }
+    : undefined;
+
   const [nodes, , onNodesChange] = useNodesState(initialNodes);
   const [edges, , onEdgesChange] = useEdgesState(initialEdges);
 
   return (
-    <div className="w-full h-[calc(100vh-220px)] border border-border-primary rounded-xl overflow-hidden relative">
+    <div className="w-full h-[calc(100vh-220px)] max-md:h-full border border-border-primary rounded-xl overflow-hidden relative">
       <MarkerDefinitions />
       <ReactFlow
         nodes={nodes}
@@ -87,7 +95,8 @@ export function SchemaCanvas({ tables, columns, relationships, positions }: Sche
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        fitView
+        fitView={!opening}
+        defaultViewport={opening}
         minZoom={0.1}
         maxZoom={5}
         snapToGrid
