@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -125,6 +126,7 @@ func (s *ProvisioningService) recoverInterruptedCreate(ctx context.Context, proj
 			log.Printf("recover interrupted create of %s: mark it failed: %v", projectID, err)
 			return false
 		}
+		countFailedOperation(metrics.OperationCreate, projectID, nil)
 	}
 	return s.finishCreateRemoval(ctx, inst)
 }

@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -109,8 +110,11 @@ func (s *ProvisioningService) recoverInterruptedReplica(ctx context.Context, rep
 	if !ok {
 		return false
 	}
-	if inst.Status == string(domain.StatusProvisioning) && !s.fenceReplicaBuild(inst) {
-		return false
+	if inst.Status == string(domain.StatusProvisioning) {
+		if !s.fenceReplicaBuild(inst) {
+			return false
+		}
+		countFailedOperation(metrics.OperationCopy, replicaID, nil)
 	}
 	return s.finishReplicaRemoval(ctx, inst, undoer)
 }

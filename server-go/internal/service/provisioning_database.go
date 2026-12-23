@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
@@ -125,7 +126,9 @@ func (s *ProvisioningService) failProjectWithoutDatabase(ctx context.Context, in
 	inst.FailureStage = domain.StageNamespaceCreation
 	inst.FailureStep = step
 	inst.FailureReason = cause.Error()
-	return s.saveProvisionFailure(inst)
+	resp := s.saveProvisionFailure(inst)
+	s.countWrittenFailure(metrics.OperationCreate, resp, cause)
+	return resp
 }
 
 // removeFailedProjectNamespace deletes the namespace and answers with the
@@ -422,7 +425,11 @@ func (s *ProvisioningService) recoverInterruptedAdd(ctx context.Context, project
 	inst.Host, inst.ReadOnlyHost, inst.DatabaseName, inst.Username, inst.SSLMode = "", "", "", "", ""
 	inst.Port = nil
 	inst.BackupEnabled, inst.BackupSchedule, inst.BackupRetentionDays = nil, "", nil
-	return s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning))
+	if err := s.store.UpdateIfStatus(inst, string(domain.StatusProvisioning)); err != nil {
+		return err
+	}
+	countFailedOperation(metrics.OperationAddDatabase, projectID, nil)
+	return nil
 }
 
 // databaseRemover tears down a database added into a project's namespace,

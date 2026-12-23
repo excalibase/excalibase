@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -231,7 +232,9 @@ func (s *ProvisioningService) buildReplica(ctx context.Context, builder ReplicaB
 	stored.Status, stored.FailureReason = replicaFailed, err.Error()
 	if updateErr := s.store.UpdateIfStatus(stored, expected); updateErr != nil {
 		log.Printf("read replica %s: record the failure: %v", replica.ProjectID, updateErr)
+		return
 	}
+	countFailedOperation(metrics.OperationCopy, replica.ProjectID, err)
 }
 
 // refuseSourceWithReplicas is the delete guard: a database that replicas stream from is not deleted, whatever
