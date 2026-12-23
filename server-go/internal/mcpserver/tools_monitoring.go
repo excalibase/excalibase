@@ -80,7 +80,7 @@ type endpointStringsView struct {
 }
 
 type endpointView struct {
-	ProjectID         string              `json:"projectId"`
+	ProjectID     string `json:"projectId"`
 	PublicOffered bool   `json:"publicOffered"`
 	PublicEnabled bool   `json:"publicEnabled"`
 	Available     bool   `json:"available"`
