@@ -136,3 +136,28 @@ func TestReadOnlyNotice_SaysWritesComeBackAfterSomeMinutes(t *testing.T) {
 		t.Fatalf("%s", body)
 	}
 }
+
+// A MongoDB client cannot switch the hold off, so a document database is not told to delete with SQL.
+func TestReadOnlyNotice_ADocumentDatabaseIsSentToUsNotToSQL(t *testing.T) {
+	for _, rescued := range []bool{false, true} {
+		lab := newDiskLab(t, "owner@example.test")
+		lab.inst.Tier, lab.inst.DocumentDB = domain.Free, true
+		if err := lab.instances.Update(lab.inst); err != nil {
+			t.Fatal(err)
+		}
+		lab.notices.ReadOnly(context.Background(), lab.inst, true, false, rescued)
+		lab.notices.Flush(context.Background())
+		body := lab.sender.sent[0].TextBody
+		for _, wrong := range []string{"SQL editor", "TRANSACTION", "VACUUM", "room to delete"} {
+			if strings.Contains(body, wrong) {
+				t.Errorf("rescued=%v: says %q: %s", rescued, wrong, body)
+			}
+		}
+		if !strings.Contains(body, "through your MongoDB client are refused") || !strings.Contains(body, "Contact us") {
+			t.Errorf("rescued=%v: no way out: %s", rescued, body)
+		}
+		if rescued != strings.Contains(body, "1 GB") {
+			t.Errorf("rescued=%v: %s", rescued, body)
+		}
+	}
+}

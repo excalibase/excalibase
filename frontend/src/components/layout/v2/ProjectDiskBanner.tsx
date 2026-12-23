@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { Alert } from '../../../api/alerts';
+import { useProjectIsDocumentDB } from '../../../hooks/useDocuments';
 import { cn } from '../../../utils/cn';
 
 const TONE = {
@@ -50,10 +51,21 @@ function WayOut({ projectId }: { readonly projectId: string }) {
   );
 }
 
+// A MongoDB client cannot switch the hold off, so SQL is not the way out of a document database.
+function DocumentWayOut() {
+  return (
+    <span className="basis-full pl-7 text-zinc-300">
+      Writes and deletes through your MongoDB client are refused while it is read-only. Contact us and we will help you free
+      space, or move the database to a plan with a bigger disk.
+    </span>
+  );
+}
+
 // The project-wide warning that its database disk is 80% or 90% full, that the database is read-only, or
 // that its backups are not being uploaded, which fills the disk too (EXC-1060). It reads the project's open alerts, the same ones the
 // Alerts page lists, and is absent while there are none.
 export function ProjectDiskBanner({ projectId }: { readonly projectId: string }) {
+  const { data: documentDb } = useProjectIsDocumentDB(projectId);
   const alerts = useQuery({
     queryKey: ['alerts', 'project', projectId],
     queryFn: async () => (await api.get<Alert[]>(`/alerts/project/${projectId}`)).data,
@@ -70,7 +82,7 @@ export function ProjectDiskBanner({ projectId }: { readonly projectId: string })
           <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{alert.message}</span>
           <Link to={`/project/${projectId}/monitoring/alerts`} className="font-medium underline">Alerts</Link>
-          {isReadOnly(alert) && alert.metric !== READ_ONLY_UPLOADS && <WayOut projectId={projectId} />}
+          {isReadOnly(alert) && alert.metric !== READ_ONLY_UPLOADS && (documentDb ? <DocumentWayOut /> : <WayOut projectId={projectId} />)}
         </div>
       ))}
     </div>

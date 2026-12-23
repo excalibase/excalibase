@@ -31,6 +31,20 @@ async function answered() {
 describe('ProjectDiskBanner', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  // A MongoDB client cannot switch the hold off, so a document database is not told to delete with SQL.
+  test('sends a read-only document database to us, not to the SQL Editor', async () => {
+    const readOnly = alert({ id: 'r1', severity: 'CRITICAL', message: 'The database is read-only', metric: 'database.readOnly' });
+    vi.mocked(api.get).mockImplementation((async (path: string) =>
+      ({ data: path.startsWith('/provision/') ? { projectId: 'p1', documentDb: true } : [readOnly] })) as never);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter><ProjectDiskBanner projectId="p1" /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/through your MongoDB client are refused/)).toHaveTextContent('Contact us');
+    expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
+  });
+
   test('shows the 80% warning with a link to the alerts', async () => {
     renderBanner([alert({})]);
     expect(await screen.findByText('The database disk is 82% full')).toBeInTheDocument();
