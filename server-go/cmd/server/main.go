@@ -980,7 +980,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		requestMetricsHandler: newRequestMetricsHandler(requestMetricsSvc),
 		auditHandler:          handler.NewAuditHandler(auditSvc),
 		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),
-		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin()),
+		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin(), cfg.StudioLocalOrigin),
 		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
 		migrationSvc:          migrationSvc,
 		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
@@ -1099,7 +1099,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	public, internal := newListeners(cfg, r)
-	servers, err := openListeners(public, internal)
+	servers, err := openListeners(withStudioListener(cfg, r, public, internal)...)
 	if err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

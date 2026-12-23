@@ -875,6 +875,8 @@ jobs:
       - run: npm ci
       - name: Storage origin in the page policy
         run: sh tests/storage-origin.test.sh
+      - name: Studio proxies to the provisioning the install names
+        run: sh tests/provisioning-upstream.test.sh
       - name: Studio is noindex
         run: sh tests/noindex.test.sh
       - name: Studio page is revalidated, assets are immutable, a missing asset is a 404
