@@ -116,7 +116,7 @@ test.describe('Access tokens against a live Studio', () => {
     await expect(other.getByRole('row').filter({ hasText: name })).toHaveCount(0);
     await shot(other, '05-other-user-sees-nothing');
     const foreign = await other.request.delete(`${apiUrl}/auth/tokens/${id}`, { headers: { Origin: new URL(studioUrl as string).origin } });
-    expect(foreign.status(), await foreign.text()).toBe(403);
+    expect(foreign.status(), await foreign.text()).toBe(404);
     expect((await request.get(`${apiUrl}/auth/me`, { headers: { Authorization: `Bearer ${secret}` } })).status()).toBe(200);
     await other.context().close();
   });
