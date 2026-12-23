@@ -629,18 +629,11 @@ func (s *Instances) RecordDatabaseChoices(inst *domain.DatabaseInstance, expecte
 	return nil
 }
 
-// MarkDatabaseAdded records that the project now has its database.
-func (s *Instances) MarkDatabaseAdded(projectID string) error {
-	existing, ok := s.Items[projectID]
-	if !ok {
-		return storage.ErrProjectNotFound
-	}
-	updated, err := storage.ApplyDatabaseAdded(existing)
-	if err != nil {
-		return err
-	}
-	s.Items[projectID] = updated
-	return nil
+// ActivateAddedDatabase writes the row and its database in one write.
+func (s *Instances) ActivateAddedDatabase(inst *domain.DatabaseInstance, expected string) error {
+	return s.applyToRow(inst.ProjectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
+		return storage.ApplyDatabaseActivated(stored, inst, expected)
+	})
 }
 
 // ReopenFailedForDatabase turns a failed project into one without a database.

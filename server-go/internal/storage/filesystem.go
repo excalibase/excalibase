@@ -559,20 +559,12 @@ func (s *FileSystemStore) RecordDatabaseChoices(inst *domain.DatabaseInstance, e
 	return s.write(updated)
 }
 
-// MarkDatabaseAdded records that the project now has its database. See
+// ActivateAddedDatabase writes the row and its database in one write. See
 // ProjectDatabaseStore.
-func (s *FileSystemStore) MarkDatabaseAdded(projectID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	stored, ok := s.cache[projectID]
-	if !ok {
-		return ErrProjectNotFound
-	}
-	updated, err := ApplyDatabaseAdded(stored)
-	if err != nil {
-		return err
-	}
-	return s.write(updated)
+func (s *FileSystemStore) ActivateAddedDatabase(inst *domain.DatabaseInstance, expected string) error {
+	return s.applyToRow(inst.ProjectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
+		return ApplyDatabaseActivated(stored, inst, expected)
+	})
 }
 
 // ReopenFailedForDatabase turns a failed project into one without a database.

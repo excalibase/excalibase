@@ -50,7 +50,19 @@ func (f *fakeRegistrar) RegisterProject(_ context.Context, inst *domain.Database
 		markProjectActive(inst)
 	}
 	if f.store != nil {
-		return f.store.Create(inst)
+		return fileRow(f.store, inst, opts)
+	}
+	return nil
+}
+
+// fileRow creates the row and, as the real registration does for a row it wrote, registers its removal.
+func fileRow(store storage.InstanceStore, inst *domain.DatabaseInstance, opts RegistrationOptions) error {
+	if err := store.Create(inst); err != nil {
+		return err
+	}
+	if opts.Context != nil {
+		projectID := inst.ProjectID
+		opts.Context.RegisterLastCleanup(unverifiedRowCleanup, func(context.Context) error { return store.Delete(projectID) })
 	}
 	return nil
 }

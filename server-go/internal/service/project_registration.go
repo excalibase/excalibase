@@ -126,8 +126,8 @@ type RegistrationOptions struct {
 	// that makes it RESTORING and under the build's lease, so a recovery pass can tell it from other restores.
 	LoadingHeldBackup bool
 	// AddingDatabase registers a database added to a project created without
-	// one: once the row is ACTIVE again the project is recorded as having its
-	// database, and a failure to record that fails the registration (EXC-426).
+	// one: the write that turns the row ACTIVE also records that the project
+	// has its database (EXC-426, EXC-1166).
 	AddingDatabase bool
 	// Registered is called once nothing more can fail, before the project is announced; a build gives the
 	// project's lease back in it. It is not called for an Unverified project, which is not ACTIVE yet.
@@ -182,11 +182,6 @@ func (s *ProvisioningService) RegisterProject(ctx context.Context, inst *domain.
 		markProjectActive(inst)
 	}
 	if err := s.writeRegisteredRow(ctx, inst, opts, pc); err != nil {
-		return rollbackIfOwned(ctx, pc, owned, err)
-	}
-	// Last of anything that can fail: nothing sets the flag back, so a failure
-	// after it would leave a project that says it has a database it does not.
-	if err := s.markDatabaseAdded(inst, opts); err != nil {
 		return rollbackIfOwned(ctx, pc, owned, err)
 	}
 	// Nothing below can fail, so the project is given to the next operation here: what follows takes a while,

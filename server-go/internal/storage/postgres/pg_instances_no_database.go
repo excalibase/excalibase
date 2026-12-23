@@ -60,17 +60,31 @@ func (s *Store) recordChoices(ctx context.Context, tx *sql.Tx, inst *domain.Data
 	return s.explainNoDatabaseWrite(res, inst.ProjectID, expected)
 }
 
-// MarkDatabaseAdded records that the project now has its database. See
-// storage.ProjectDatabaseStore.
-func (s *Store) MarkDatabaseAdded(projectID string) error {
-	res, err := s.db.Exec(`
-		UPDATE database_instances SET no_database = FALSE, updated_at = now()
-		WHERE project_id = $1 AND no_database AND status <> ALL($2)`,
-		projectID, pq.Array(deletionStatuses))
-	if err != nil {
-		return fmt.Errorf("mark database added: %w", err)
+// ActivateAddedDatabase writes the row and records its database in one
+// transaction. See storage.ProjectDatabaseStore. The row is written first, so
+// the locks are taken in the order every other update takes them.
+func (s *Store) ActivateAddedDatabase(inst *domain.DatabaseInstance, expected string) error {
+	if expected == "" {
+		return fmt.Errorf("%w: no expected status given for %s", storage.ErrProjectStatusChanged, inst.ProjectID)
 	}
-	return s.explainNoDatabaseWrite(res, projectID, "")
+	added := inst.Clone()
+	added.NoDatabase = false // the reservation admitted for this database stays
+	return s.update(added, expected, func(tx *sql.Tx) error { return recordDatabaseAdded(tx, inst.ProjectID) })
+}
+
+func recordDatabaseAdded(tx *sql.Tx, projectID string) error {
+	res, err := tx.Exec(`UPDATE database_instances SET no_database = FALSE WHERE project_id = $1 AND no_database`, projectID)
+	if err != nil {
+		return fmt.Errorf("record the added database: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf(refusedNameFormat, storage.ErrProjectHasDatabase, projectID)
+	}
+	return nil
 }
 
 type rowsAffecter interface{ RowsAffected() (int64, error) }

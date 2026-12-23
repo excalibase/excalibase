@@ -61,7 +61,7 @@ func (r *storeRegistrar) RegisterProject(_ context.Context, inst *domain.Databas
 	} else {
 		markProjectActive(inst)
 	}
-	return r.store.Create(inst)
+	return fileRow(r.store, inst, opts)
 }
 
 func (r *storeRegistrar) CarryRestoredSettings(context.Context, *provisioner.ProvisionContext, string, string) error {

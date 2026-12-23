@@ -31,15 +31,19 @@ func ApplyDatabaseChoices(stored, choices *domain.DatabaseInstance, expected str
 	return updated, nil
 }
 
-// ApplyDatabaseAdded is the in-memory stores' MarkDatabaseAdded.
-func ApplyDatabaseAdded(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
+// ApplyDatabaseActivated is the in-memory stores' ActivateAddedDatabase.
+func ApplyDatabaseActivated(stored, inst *domain.DatabaseInstance, expected string) (*domain.DatabaseInstance, error) {
 	if err := CheckUpdatable(stored); err != nil {
 		return nil, err
 	}
 	if !stored.NoDatabase {
 		return nil, fmt.Errorf("%w: %s", ErrProjectHasDatabase, stored.ProjectID)
 	}
-	updated := stored.Clone()
+	if stored.Status != expected {
+		return nil, fmt.Errorf("%w: %s is %s, expected %s", ErrProjectStatusChanged, stored.ProjectID, stored.Status, expected)
+	}
+	updated := inst.Clone()
+	updated.OrgID, updated.StorageSize = stored.OrgID, stored.StorageSize
 	updated.NoDatabase = false
 	return updated, nil
 }

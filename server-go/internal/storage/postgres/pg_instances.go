@@ -234,38 +234,6 @@ func (s *Store) UpdateStorageSizeIfStatus(projectID, size, expected string) erro
 	return tx.Commit()
 }
 
-// update writes the row. expectedStatus empty means "any status the door
-// allows"; a non-empty one additionally pins the write to that status.
-func (s *Store) update(inst *domain.DatabaseInstance, expectedStatus string) error {
-	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin project update: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
-	if err := guardDeletionWrite(ctx, tx, inst); err != nil {
-		return err
-	}
-	// With the plan budget on, the growth the change causes is admitted under the org lock first:
-	// a paused database that resumes takes its CPU and memory back.
-	if s.budget.Active(ctx) {
-		orgID, err := projectOrg(tx, inst.ProjectID)
-		if err != nil {
-			return err
-		}
-		if err := s.admitStatusChange(ctx, tx, orgID, inst); err != nil {
-			return err
-		}
-	}
-	if err := updateInstance(tx, inst, expectedStatus); err != nil {
-		return err
-	}
-	if err := mirrorContainer(tx, inst.ProjectID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // updateInstance is the general update on either the store's pool or an open
 // transaction, so a write admitted under the org lock lands inside it.
 func updateInstance(q execQuerier, inst *domain.DatabaseInstance, expectedStatus string) error {

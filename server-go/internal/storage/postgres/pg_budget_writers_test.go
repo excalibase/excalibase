@@ -18,7 +18,7 @@ import (
 var admittedWriters = map[string]string{
 	"storage/postgres/pg_instances.go:insertInstance":                     "admitted by admitInsert, in the create transaction",
 	"storage/postgres/pg_budget.go:admitInsert":                           "is the gate: admits the row's reservation, then writes it",
-	"storage/postgres/pg_instances.go:update":                             "admits through admitStatusChange under the org lock while the budget is on",
+	"storage/postgres/pg_instances_write.go:update":                       "admits through admitStatusChange under the org lock while the budget is on",
 	"storage/postgres/pg_instances_limit.go:UpdateIfStatusWithinOrgLimit": "admits through admitStatusChange under the org lock",
 	"storage/postgres/pg_projects.go:UpdateDatabase":                      "admitted by admitStatusChange under the org lock",
 	"storage/postgres/pg_instances.go:updateInstance":                     "admitted by update and UpdateIfStatusWithinOrgLimit",
@@ -45,7 +45,7 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_apps_namespace_guard.go:RecordDeletionHeldBy":      "names the sibling a scheduled row waits for",
 	"storage/postgres/pg_instances.go:RecordPauseAttempt":                   "counts a pause attempt",
 	"storage/postgres/pg_container_database.go:markStubFilled":              "moves a stub the fill just admitted from ACTIVE to PROVISIONING, which reserves the same size",
-	"storage/postgres/pg_instances_no_database.go:MarkDatabaseAdded":        "flips a flag; RecordDatabaseChoices already admitted and recorded the size",
+	"storage/postgres/pg_instances_no_database.go:recordDatabaseAdded":      "flips a flag; RecordDatabaseChoices already admitted and recorded the size",
 	"storage/postgres/pg_instances_no_database.go:reopenFailedRow":          "a failed project holds nothing and reopens holding nothing (no database, no reservation); the add that follows admits the database, and ReopenFailedForDatabase admits the project slot it takes under the org lock",
 	"storage/postgres/pg_instances_no_database.go:ReturnReopenedToFailed":   "puts a project that holds nothing back to FAILED, which holds nothing",
 	"storage/postgres/pg_major_upgrades.go:UpdateMajorUpgrade":              "records an upgrade run's status on a running database",
@@ -183,7 +183,7 @@ func hasWriterStatement(node ast.Node) bool {
 // grow a service without writing its row themselves.
 var mustAdmit = map[string]bool{
 	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus":          true,
-	"storage/postgres/pg_instances.go:update":                             true,
+	"storage/postgres/pg_instances_write.go:update":                       true,
 	"storage/postgres/pg_instances.go:Create":                             true,
 	"storage/postgres/pg_instances_limit.go:CreateWithinOrgLimit":         true,
 	"storage/postgres/pg_instances_limit.go:UpdateIfStatusWithinOrgLimit": true,
