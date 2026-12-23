@@ -32,7 +32,7 @@ func unlockCLIVault(v *vault.Vault, cfg config.AppConfig, readSecret func(prompt
 		return nil
 	}
 	if localVaultNeedsAutoReady(cfg) {
-		err := vault.EnsureReady(v, cfg.StoragePath+"/unseal.key", os.Getenv("VAULT_UNSEAL_KEY"))
+		err := vault.EnsureReady(v, cfg.StoragePath+"/unseal.key", config.VaultUnsealKey())
 		if err == nil && !v.Sealed() {
 			return nil
 		}

@@ -179,6 +179,10 @@ func TestEveryCommandOpensTheStoreThroughTheUnlock(t *testing.T) {
 		if got := strings.Count(string(source), "sqlStore := openPlatformStoreCLI("); got != commands {
 			t.Errorf("%s opens the store %d times, want %d", file, got, commands)
 		}
+		// openPlatformStoreCLI reads the unseal settings the server reads; unlockCLIVault alone has none.
+		if file == "cli.go" && !strings.Contains(string(source), "unlockCLIVaultAsConfigured(v, cfg, readSecretFromTerminal(os.Stdin))") {
+			t.Error("openPlatformStoreCLI opens the vault without the configured unseal settings")
+		}
 		if file != "cli.go" && strings.Contains(string(source), "pgstore.New(") {
 			t.Errorf("%s opens the database around the unlock", file)
 		}
