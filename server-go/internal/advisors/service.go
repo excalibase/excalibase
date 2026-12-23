@@ -62,7 +62,7 @@ func (s *Service) Run(ctx context.Context, projectID string) (*Report, error) {
 		return nil, err
 	}
 	findings = append(findings, permissionFindings(doc)...)
-	statuses = append(statuses, ran(CheckAnonUnfiltered), ran(CheckWriteWithoutSelect))
+	statuses = append(statuses, ran(CheckAnonUnfiltered), ran(CheckWriteWithoutSelect), ran(CheckEveryRow))
 	if findings == nil {
 		findings = []Finding{}
 	}

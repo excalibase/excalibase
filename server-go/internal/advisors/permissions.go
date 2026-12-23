@@ -1,7 +1,6 @@
 package advisors
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +9,12 @@ import (
 )
 
 const anonRole = "anon"
+
+// The keys of a permission definition that hold its row expressions.
+const (
+	filterKey = "filter"
+	checkKey  = "check"
+)
 
 // ownerFilterExample is the shape of a filter that limits rows to their owner.
 const ownerFilterExample = `{"owner_id":{"_eq":"X-Excalibase-User-Id"}}`
@@ -25,6 +30,8 @@ func permissionFindings(doc *domain.PermissionDocument) []Finding {
 	for _, entry := range doc.Tables {
 		if entry.Role == anonRole {
 			findings = append(findings, anonFindings(entry)...)
+		} else {
+			findings = append(findings, everyRowFindings(entry)...)
 		}
 		if f, ok := writeWithoutSelect(entry); ok {
 			findings = append(findings, f)
@@ -35,14 +42,14 @@ func permissionFindings(doc *domain.PermissionDocument) []Finding {
 
 func anonFindings(entry domain.TablePermissions) []Finding {
 	var findings []Finding
-	selectOpen := entry.Select != nil && trivial(field(entry.Select, "filter"))
+	selectOpen := entry.Select != nil && matchesEveryRow(field(entry.Select, filterKey))
 	if selectOpen {
 		findings = append(findings, anonFinding(entry.Table, domain.PermissionSelect, LevelWarning,
 			"Anyone, without signing in, can read every row of "+entry.Table+": anon's select permission has no row filter.",
 			"Expected for public data such as a product catalogue. Otherwise give anon's select permission a filter, "+
 				"or remove it and grant select to the user role with a filter such as "+ownerFilterExample+"."))
 	}
-	if entry.Insert != nil && trivial(field(entry.Insert, "check")) {
+	if entry.Insert != nil && matchesEveryRow(field(entry.Insert, checkKey)) {
 		findings = append(findings, anonFinding(entry.Table, domain.PermissionInsert, LevelInfo,
 			"Anyone, without signing in, can add rows to "+entry.Table+": anon's insert permission has no check.",
 			"Expected for a public form. Otherwise add a check that new rows must pass, or a column preset, to anon's insert permission."))
@@ -56,7 +63,7 @@ func anonFindings(entry domain.TablePermissions) []Finding {
 		{domain.PermissionUpdate, entry.Update, "change"},
 		{domain.PermissionDelete, entry.Delete, "delete"},
 	} {
-		if write.definition != nil && selectOpen && trivial(field(write.definition, "filter")) {
+		if write.definition != nil && selectOpen && matchesEveryRow(field(write.definition, filterKey)) {
 			findings = append(findings, anonFinding(entry.Table, write.op, LevelError,
 				fmt.Sprintf("Anyone, without signing in, can %s every row of %s: anon's %s and select permissions have no row filter.",
 					write.verb, entry.Table, write.op),
@@ -107,6 +114,35 @@ func writeWithoutSelect(entry domain.TablePermissions) (Finding, bool) {
 	return Finding{}, false
 }
 
+// everyRowFindings lists a signed-in role's rules that match every row. That is often meant, so it is said, not
+// refused. An update or delete reaches only the rows the select filter reaches.
+func everyRowFindings(entry domain.TablePermissions) []Finding {
+	selectOpen := entry.Select != nil && matchesEveryRow(field(entry.Select, filterKey))
+	var findings []Finding
+	for _, rule := range []struct {
+		op, level, message string
+		open               bool
+	}{
+		{domain.PermissionSelect, LevelInfo, "%s can read every row of %s: the select filter matches every row.", selectOpen},
+		{domain.PermissionInsert, LevelInfo, "%s can add any row to %s: the insert check matches every row.",
+			entry.Insert != nil && matchesEveryRow(field(entry.Insert, checkKey))},
+		{domain.PermissionUpdate, LevelWarning, "%s can change every row of %s: the update and select filters match every row.",
+			selectOpen && entry.Update != nil && matchesEveryRow(field(entry.Update, filterKey))},
+		{domain.PermissionDelete, LevelWarning, "%s can delete every row of %s: the delete and select filters match every row.",
+			selectOpen && entry.Delete != nil && matchesEveryRow(field(entry.Delete, filterKey))},
+	} {
+		if !rule.open {
+			continue
+		}
+		findings = append(findings, Finding{
+			Check: CheckEveryRow, Category: CategorySecurity, Level: rule.level, Object: entry.Table,
+			Role: entry.Role, Operation: rule.op, Message: fmt.Sprintf(rule.message, entry.Role, entry.Table),
+			FixHint: "Expected for data every " + entry.Role + " may reach. Otherwise limit the rows with a filter such as " + ownerFilterExample + ".",
+		})
+	}
+	return findings
+}
+
 // field is one key of a permission definition; nil when absent.
 func field(definition json.RawMessage, key string) json.RawMessage {
 	var object map[string]json.RawMessage
@@ -114,48 +150,4 @@ func field(definition json.RawMessage, key string) json.RawMessage {
 		return nil
 	}
 	return object[key]
-}
-
-// trivial reports a boolean expression that is true for every row: absent,
-// {}, an _and of trivial terms, or an _or with one.
-func trivial(expression json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(expression)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return true
-	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(trimmed, &object) != nil {
-		return false
-	}
-	if len(object) == 0 {
-		return true
-	}
-	if len(object) != 1 {
-		return false
-	}
-	for key, value := range object {
-		var terms []json.RawMessage
-		if (key != "_and" && key != "_or") || json.Unmarshal(value, &terms) != nil {
-			return false
-		}
-		return termsTrivial(key, terms)
-	}
-	return false
-}
-
-func termsTrivial(op string, terms []json.RawMessage) bool {
-	if op == "_and" {
-		for _, term := range terms {
-			if !trivial(term) {
-				return false
-			}
-		}
-		return true
-	}
-	for _, term := range terms {
-		if trivial(term) {
-			return true
-		}
-	}
-	return false
 }

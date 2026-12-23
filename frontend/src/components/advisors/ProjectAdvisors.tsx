@@ -15,6 +15,7 @@ const CHECK_TITLES: Record<string, string> = {
   large_table_without_index_use: 'Large table read by full scans',
   anon_unfiltered_access: 'Open to anyone without a row filter',
   write_without_select: 'Write permission without select',
+  permission_every_row: 'Rule matches every row',
 };
 
 const LEVEL_COLORS: Record<string, string> = {
