@@ -5,6 +5,7 @@ ALTER TABLE account_deletions ADD COLUMN IF NOT EXISTS customer_requested BOOLEA
 
 -- Day 20 of the customer's request, for the copies a teardown of that org keeps: NULL when no deletion the
 -- customer asked for is pending, and LEAST passes over a NULL. 20 days is accountdelete.PersonalDataDeadline.
+-- old-binary-safe: a new function; the old release never calls it and reads no table differently
 CREATE OR REPLACE FUNCTION account_deletion_deadline(org TEXT) RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $$
     SELECT min(d.requested_at) + interval '20 days' FROM account_deletions d JOIN orgs o ON o.owner_id = d.user_id
     WHERE o.id = org AND d.status = 'pending' AND (d.requested_by = 'self' OR d.customer_requested)
