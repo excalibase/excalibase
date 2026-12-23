@@ -131,9 +131,9 @@ func (s *ProvisioningService) recoverHeldRestore(ctx context.Context, databaseID
 	}
 	s.removeUnloadedDatabase(ctx, container.ID, databaseID, HeldRestoreInterruptedReason)
 	left, err := s.store.FindByProjectID(databaseID)
-	gone := err == nil && left == nil
-	if gone {
+	// Counted once it no longer reads as loading, so a removal that stopped part way is counted too.
+	if err == nil && !filedAsLoading(left) {
 		countFailedOperation(metrics.OperationRestore, databaseID, nil)
 	}
-	return gone
+	return err == nil && left == nil
 }

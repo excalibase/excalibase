@@ -123,6 +123,27 @@ func failurePlaces() []failurePlace {
 			mock.UpdateCRDError = refused
 			return func() { _ = svc.ApplyOrgTier(ctx, testOpsDB, domain.Standard, AcceptRestart) }
 		}},
+		{"a plan change that cannot be recorded", "plan_change", func(t *testing.T) func() {
+			svc, store, _ := setupClusterChangeTest(t)
+			setOrgTier(svc, "org1", domain.Standard)
+			svc.store = failingStatusStore{store}
+			return func() { _ = svc.ApplyOrgTier(ctx, testOpsDB, domain.Standard, AcceptRestart) }
+		}},
+		{"a project without a database whose namespace is refused", "create", func(t *testing.T) func() {
+			svc, _, mock := setupProvisioningTest(t)
+			mock.NamespaceError = refused
+			return func() {
+				_, _ = svc.Provision(ctx, domain.ProvisioningRequest{ProjectName: "bare", OrgID: "org1", OwnerID: testUser1, NoDatabase: true})
+			}
+		}},
+		{"a held backup restore whose removal stops part way", "restore", func(t *testing.T) func() {
+			f := newRestoreFixture(t, heldBackupRecord())
+			f.loader.err, f.databases.removeErr = refused, refused
+			if _, err := f.restore(t); err != nil {
+				t.Fatal(err)
+			}
+			return func() { f.databases.built(ctx, restoreNewDB, true, func() {}) }
+		}},
 		{"a MySQL plan change the cluster refuses", "plan_change", func(t *testing.T) func() {
 			svc, _, mock, inst := setupMySQLCopiesTest(t)
 			mock.UpdateCRDError = refused
@@ -193,6 +214,22 @@ func TestABuildWhoseFailureWasNotRecordedIsNotCountedYet(t *testing.T) {
 			ProjectName: "unsaved-db", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17",
 		})
 	})
+	if len(moved) != 0 {
+		t.Fatalf("counted %v", moved)
+	}
+}
+
+// The recovery pass removes, and counts, a database still filed as being loaded.
+func TestAHeldRestoreLeftForTheRecoveryPassIsNotCountedTwice(t *testing.T) {
+	f := newRestoreFixture(t, heldBackupRecord())
+	f.loader.err, f.databases.removeErr = errors.New("cluster rejected"), errors.New("cluster rejected")
+	if _, err := f.restore(t); err != nil {
+		t.Fatal(err)
+	}
+	loading := heldTestInstance(domain.ModeK8s)
+	loading.ProjectID, loading.Status, loading.CurrentStep = restoreNewDB, string(domain.StatusRestoring), domain.RestoreStepLoadingHeldBackup
+	f.restorer.instances = restoreInstances{loading}
+	moved := counted(func() { f.databases.built(context.Background(), restoreNewDB, true, func() {}) })
 	if len(moved) != 0 {
 		t.Fatalf("counted %v", moved)
 	}

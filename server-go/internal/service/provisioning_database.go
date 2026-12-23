@@ -126,7 +126,9 @@ func (s *ProvisioningService) failProjectWithoutDatabase(ctx context.Context, in
 	inst.FailureStage = domain.StageNamespaceCreation
 	inst.FailureStep = step
 	inst.FailureReason = cause.Error()
-	return s.saveProvisionFailure(inst)
+	resp := s.saveProvisionFailure(inst)
+	s.countWrittenFailure(metrics.OperationCreate, resp, cause)
+	return resp
 }
 
 // removeFailedProjectNamespace deletes the namespace and answers with the

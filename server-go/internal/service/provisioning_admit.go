@@ -97,12 +97,17 @@ func (a *admittedProject) release() {
 func (a *admittedProject) failed(ctx context.Context, inst *domain.DatabaseInstance, req domain.ProvisioningRequest,
 	err error, pc *provisioner.ProvisionContext) *domain.ProvisioningResponse {
 	resp := a.fail(ctx, inst, req, err, pc)
-	// A write that did not land leaves the build to the recovery pass, which counts it.
-	stored, readErr := a.svc.store.FindByProjectID(inst.ProjectID)
-	if readErr == nil && stored != nil && stored.Status == resp.Status && stored.FailureReason == resp.FailureReason {
-		countFailedOperation(a.operation(), inst.ProjectID, err)
-	}
+	a.svc.countWrittenFailure(a.operation(), resp, err)
 	return resp
+}
+
+// countWrittenFailure counts a failed build once the row says what the answer does. A write that did not land
+// leaves the build to the recovery pass, which counts it.
+func (s *ProvisioningService) countWrittenFailure(operation string, resp *domain.ProvisioningResponse, err error) {
+	stored, readErr := s.store.FindByProjectID(resp.ProjectID)
+	if readErr == nil && stored != nil && stored.Status == resp.Status && stored.FailureReason == resp.FailureReason {
+		countFailedOperation(operation, resp.ProjectID, err)
+	}
 }
 
 // operation is what a failure of this build is counted as.
