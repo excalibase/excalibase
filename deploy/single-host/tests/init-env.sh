@@ -41,6 +41,10 @@ if sh "$DIR/../init.sh" --add-email-hash-key --env-file "$WORK/missing.env" >/de
 # store alone answers 403 to an unsigned read.
 [ "$(value STORAGE_PUBLIC_URL)" = https://api.example.com/storage/v1/public-origin ] || fail "public file links are not served by the public origin: $(value STORAGE_PUBLIC_URL)"
 ! grep -q '^VAULT_UNSEAL_PROVIDER' "$WORK/.env" || fail "manual unseal chosen without --manual-unseal"
+# EXC-1199: init.sh's last lines say where the first password shows and that the admin sets up a second step.
+last=$(sh "$DIR/../init.sh" --env-file "$WORK/last.env" --domain example.com --admin-email me@mydomain.dev \
+  --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 | tail -3)
+case $last in *"logs bootstrap"*"two-step sign-in"*) ;; *) fail "init.sh's last lines: $last" ;; esac
 sh "$DIR/../init.sh" --env-file "$WORK/manual.env" --domain example.com --admin-email me@mydomain.dev \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --manual-unseal >/dev/null
 grep -q '^VAULT_UNSEAL_PROVIDER=manual$' "$WORK/manual.env" || fail "--manual-unseal not written"

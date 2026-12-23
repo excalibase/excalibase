@@ -1,4 +1,7 @@
 import re
+import os
+import subprocess
+import tempfile
 import sys
 
 import yaml
@@ -134,6 +137,51 @@ if [v for v in prov.get("volumes") or [] if v.get("target") == "/creds" and not 
 for name, svc in services.items():
     if "POSTGRES_PASSWORD" in (svc.get("environment") or {}) and name not in ("postgres", "platform-db-role", "preflight"):
         failures.append(f"{name} holds the bootstrap superuser's password")
+# A postgres healthcheck goes over TCP: while the image sets up a new volume, a temporary server answers on
+# the local socket only and then stops, so a socket check calls a database healthy that nothing can reach.
+for name, svc in services.items():
+    test = " ".join((svc.get("healthcheck") or {}).get("test") or [])
+    if "pg_isready" in test and "-h 127.0.0.1" not in test:
+        failures.append(f"{name}'s healthcheck asks postgres over the local socket, not over TCP: {test}")
+
+# EXC-1199: the installer's service token. platform-db-role writes it; provisioning and bootstrap read it;
+# nothing else, a customer's container included, may mount the volume, and it is in no environment.
+token_mounts = {name: [v for v in svc.get("volumes") or [] if v.get("source") == "bootstrap_token"]
+                for name, svc in services.items()}
+token_mounts = {name: mounts for name, mounts in token_mounts.items() if mounts}
+if set(token_mounts) != {"platform-db-role", "provisioning", "bootstrap"}:
+    failures.append(f"the installer's token volume is mounted by {sorted(token_mounts)}, want platform-db-role, "
+                    "provisioning and bootstrap")
+for name in ("provisioning", "bootstrap"):
+    if any(not v.get("read_only") or v.get("target") != "/bootstrap-token" for v in token_mounts.get(name, [])):
+        failures.append(f"{name} does not mount the installer's token read-only at /bootstrap-token")
+for name, svc in services.items():
+    if "BOOTSTRAP_SERVICE_TOKEN" in (svc.get("environment") or {}):
+        failures.append(f"{name} holds the installer's token in its environment, where docker inspect shows it")
+# The entrypoint is run, with stand-ins for the token file and the server: what the server's process is
+# given is what counts.
+def adopted(entry):
+    if len(entry) < 3 or entry[:2] != ["sh", "-c"]:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(f"{tmp}/token", "w") as f:
+            f.write("the-token")
+        with open(f"{tmp}/server", "w") as f:
+            f.write('#!/bin/sh\necho "$BOOTSTRAP_SERVICE_TOKEN $*"\n')
+        os.chmod(f"{tmp}/server", 0o755)
+        script = entry[2].replace("$$", "$").replace("/bootstrap-token/token", f"{tmp}/token")
+        script = script.replace("/bin/excalibase-provisioning", f"{tmp}/server")
+        run = subprocess.run(["sh", "-c", script, *entry[3:], "an-argument"], capture_output=True, text=True,
+                             env={"PATH": os.environ["PATH"]}, timeout=30)
+        return run.stdout.strip()
+entry = services["provisioning"].get("entrypoint") or []
+if adopted(entry) != "the-token an-argument":
+    failures.append(f"provisioning does not adopt the installer's token at start: entrypoint {entry!r}")
+want_manage = ["service-tokens:manage:" + name for name in ("svc-auth", "svc-graphql", "svc-s3gateway")]
+manage = services["provisioning"]["environment"].get("BOOTSTRAP_SERVICE_PERMISSIONS") or ""
+if manage.split(",") != want_manage:
+    failures.append(f"BOOTSTRAP_SERVICE_PERMISSIONS={manage!r}, want only managing the three service tokens")
+
 role = services.get("platform-db-role")
 if not role:
     failures.append("no platform-db-role one-shot")

@@ -5,9 +5,10 @@
 #   CALL_LOG           file each call is appended to as "METHOD URL DATA"
 #   ME_FAIL            space-separated bearers /api/auth/me rejects
 #   VAULT_STATUS       body of GET /api/vault/status (default: open)
-#   SIGNING_PRIVATE    body of GET of the signing key ("" = 404)
 #   REGISTERED         non-empty: /api/auth/register creates the admin
-#   LOGIN_FAIL         non-empty: /api/auth/login answers without a token
+#   HAS_ADMIN          non-empty: /api/auth/setup-status says an admin exists
+#                      (default: exists unless REGISTERED or NO_ADMIN is set)
+#   SIGNING_PUBLIC     body of GET /api/vault/pki/public-key ("" = 404)
 #   PRINCIPALS_EXIST   space-separated service principals that exist (default both)
 #   STORED_AUTH_PERMISSIONS / STORED_GRAPHQL_PERMISSIONS
 #                      permission list the listed token carries (default: the
@@ -66,17 +67,27 @@ case "$URL" in
     for rejected in ${ME_FAIL:-}; do [ "$BEARER" = "$rejected" ] && { CODE=401; emit '{}'; }; done
     emit "{\"username\":\"${BEARER#excb_}\"}" ;;
   */api/vault/status) emit "${VAULT_STATUS:-$OPEN_VAULT}" ;;
-  */api/vault/secrets/pki/signing/*)
-    if [ "$METHOD" = PUT ]; then emit '{"status":"ok"}'
-    elif [ -n "${SIGNING_PRIVATE:-}" ]; then emit "$SIGNING_PRIVATE"
+  */api/vault/pki/public-key)
+    if [ -n "${SIGNING_PUBLIC-x}" ]; then emit "${SIGNING_PUBLIC:-{\"key\":\"public\"\}}"
     else CODE=404; emit '{"error":"secret not found"}'; fi ;;
+  */api/auth/setup-status)
+    # SETUP_STATUS_FAILS: how many calls fail first, as a connection lost for a moment does.
+    if [ -n "${SETUP_STATUS_FAILS:-}" ]; then
+      n=$(cat /tmp/stub-status-calls 2>/dev/null || echo 0); echo $((n + 1)) > /tmp/stub-status-calls
+      [ "$n" -ge "$SETUP_STATUS_FAILS" ] || exit 22
+    fi
+    if [ -n "${HAS_ADMIN-}" ] || { [ -z "${REGISTERED:-}" ] && [ -z "${NO_ADMIN:-}" ]; } || [ -f /tmp/stub-admin ]; then
+      emit '{"hasAdmin":true}'; else emit '{"hasAdmin":false}'; fi ;;
   */api/auth/register)
-    if [ -n "${REGISTERED:-}" ]; then emit '{"user":{"id":"admin"}}'; else CODE=409; emit '{"error":"registration closed"}'; fi ;;
+    # REGISTER_TAKEN: someone else's admin appears first. REGISTER_LOST: the account is made, the answer is not received.
+    if [ -n "${REGISTER_TAKEN:-}" ]; then : > /tmp/stub-admin; fi
+    if [ -n "${REGISTER_LOST:-}" ]; then : > /tmp/stub-admin; : > /tmp/stub-admin-ours; exit 52; fi
+    if [ -n "${REGISTERED:-}" ]; then : > /tmp/stub-admin; emit '{"user":{"id":"admin"}}'; else CODE=400; emit '{"error":"password is too common"}'; fi ;;
   */api/auth/login)
-    if [ -n "${LOGIN_FAIL:-}" ]; then CODE=401; emit '{"error":"invalid credentials"}'; else emit '{"token":"session-admin"}'; fi ;;
+    if [ -f /tmp/stub-admin-ours ]; then emit '{"user":{"id":"admin"}}'; else CODE=401; emit '{"error":"invalid credentials"}'; fi ;;
   */api/admin/service-accounts/*/tokens)
     principal=$(basename "$(dirname "$URL")")
-    if [ "$BEARER" != session-admin ]; then CODE=401; emit '{"error":"auth required"}'
+    if [ "$BEARER" != excb_svc-bootstrap ]; then CODE=401; emit '{"error":"auth required"}'
     elif [ -n "${LISTING_CODE:-}" ]; then CODE=$LISTING_CODE; emit '{"error":"failed"}'
     elif principal_exists "$principal"; then
       case "$principal" in

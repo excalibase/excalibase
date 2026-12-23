@@ -5,16 +5,19 @@
 #   1. wait for provisioning /healthz
 #   2. if both service tokens on disk still authenticate and were minted with
 #      this version's permission lists, there is nothing to do
-#   3. otherwise register (first run) or reuse the platform admin and log in for
-#      a 12h session — the session is never written anywhere
+#   3. otherwise, on a new install, register the first platform admin with the
+#      one-time setup token and print the generated password once, before any
+#      step that can fail
 #   4. ensure the svc-auth and svc-graphql service principals (and svc-s3gateway while
 #      S3_PUBLIC_URL is set) exist and mint one
 #      non-expiring capability token each, written to $SECRETS_DIR; a token whose
 #      permission list differs from the one below is revoked and re-minted
-#   5. seed the ES256 signing keypair into vault (bbolt auto-init/unseal in
-#      selfhosted/docker — no /api/vault/init or /unseal needed). Under manual
-#      unseal (EXC-579) the vault waits for the admin: this step is skipped and
-#      the admin initializes or unseals it in Studio, which seeds the key.
+#   5. check the signing key the vault made when it was initialized
+#
+# This script signs in as nobody: its calls carry the token of the svc-bootstrap
+# service account (EXC-1199, as the Kubernetes Job does, EXC-485), which
+# platform-db-role makes and provisioning adopts at start. Staff two-step, which
+# holds a password-only admin, does not apply to a service account.
 #
 # The tokens are FILES, not env vars: auth and graphql re-read them on change,
 # so re-minting here does not need the stack restarted. There is no shared
@@ -35,6 +38,9 @@ S3GATEWAY_TOKEN_FILE="$S3GATEWAY_SECRETS_DIR/s3gateway-token"
 PERMISSIONS_SUFFIX=.permissions
 ADMIN_EMAIL="${ADMIN_EMAIL:?ADMIN_EMAIL is required: the first platform admin address}"
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
+BOOTSTRAP_TOKEN_FILE="${BOOTSTRAP_TOKEN_FILE:-/bootstrap-token/token}"
+# What to run when the installer's own token is not the one provisioning holds.
+REFRESH="run 'docker compose up -d --force-recreate provisioning bootstrap' (or 'podman compose ...')"
 
 # Permission lists — keep in sync with charts/platform-aio values.yaml.
 AUTH_PERMISSIONS='["vault:read:pki/signing/*","vault:read:projects/*/credentials/auth_admin","projects:info:read","email:send"]'
@@ -107,10 +113,23 @@ record_permissions() {
   chmod 0644 "$1$PERMISSIONS_SUFFIX"
 }
 
-# Returns the first bytes of the vault signing key (empty when absent).
+# Whether the vault holds the signing key it made when it was initialized.
 signing_key_present() {
-  curl -sS "$PROV_URL/api/vault/secrets/pki/signing/private" \
-    -H "Authorization: Bearer $1" 2>/dev/null | jq -r '.key // empty' | head -c 10
+  [ -n "$(curl -sS "$PROV_URL/api/vault/pki/public-key" 2>/dev/null | jq -r '.key // empty')" ]
+}
+
+# Where to sign in next, and what the first sign-in asks for.
+next_steps() {
+  [ -n "${STUDIO_URL:-}" ] || return 0
+  echo "Sign in to Studio at $STUDIO_URL"
+  [ "${STUDIO_STAFF_REQUIRE_TWO_STEP:-true}" = false ] ||
+    echo "At the first sign-in the admin sets up two-step sign-in (an authenticator app)."
+}
+
+finish() {
+  echo "BOOTSTRAP COMPLETE"
+  next_steps
+  exit 0
 }
 
 # vault_state: open, sealed or uninitialized. A provisioning that does not
@@ -127,9 +146,13 @@ vault_state() {
   return 1
 }
 waiting_for_admin() {
-  echo "  the vault is $1: sign in to Studio (/setup) as the platform admin to"
-  echo "  initialize or unseal it, or run 'excalibase-provisioning vault unseal' in the"
-  echo "  provisioning container. The unseal key is never stored on this host."
+  if [ "$1" = uninitialized ]; then
+    echo "  the vault is uninitialized: initialize it as the platform admin, as the self-hosting guide"
+    echo "  shows under 'Manual vault unseal'. The unseal key is never stored on this host."
+  else
+    echo "  the vault is sealed: sign in to Studio (/setup) as the platform admin to unseal it, or run"
+    echo "  'excalibase-provisioning vault unseal' in the provisioning container."
+  fi
 }
 
 # s3gateway_settled — true when the gateway's token is not wanted and none is stored
@@ -143,81 +166,88 @@ s3gateway_settled() {
 }
 
 echo "[2/5] checking the stored service tokens ..."
-if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && s3gateway_settled; then
+if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && s3gateway_settled &&
+  permissions_recorded "$AUTH_TOKEN_FILE" "$AUTH_PERMISSIONS" &&
+  permissions_recorded "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_PERMISSIONS"; then
   echo "  every service token is valid"
   restrict_token "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
   restrict_token "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
   [ "${S3_PUBLIC_URL:-}" = "" ] || restrict_token "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_UID"
   VAULT=$(vault_state) || exit 1
-  KEY_SETTLED=0
-  if [ "$VAULT" != open ] || [ -n "$(signing_key_present "$(cat "$AUTH_TOKEN_FILE")")" ]; then
-    KEY_SETTLED=1
+  if [ "$VAULT" != open ]; then
+    waiting_for_admin "$VAULT"
+  elif ! signing_key_present; then
+    echo "ERROR: the vault is open but holds no signing key; see 'docker compose logs provisioning'" >&2
+    exit 1
   fi
-  if permissions_recorded "$AUTH_TOKEN_FILE" "$AUTH_PERMISSIONS" &&
-    permissions_recorded "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_PERMISSIONS"; then
-    if [ "$VAULT" != open ]; then
-      waiting_for_admin "$VAULT"
-      echo "BOOTSTRAP COMPLETE"
-      exit 0
-    fi
-    if [ "$KEY_SETTLED" = 1 ]; then
-      echo "  signing key present — nothing to do"
-      echo "BOOTSTRAP COMPLETE"
-      exit 0
-    fi
-    echo "  signing key missing — an admin session is needed to seed it"
-  elif [ "$KEY_SETTLED" = 1 ] && [ -z "${ADMIN_PASSWORD:-}" ]; then
-    # The admin's password is stored nowhere, so a doomed login (which counts
-    # toward the admin's lockout) is not attempted; the old tokens keep working.
-    echo "WARN: the service tokens may carry another permission list than this version"
-    echo "      declares. Set ADMIN_PASSWORD (the platform admin's password) and run the"
-    echo "      bootstrap service again to re-mint them."
-    [ "$VAULT" = open ] || waiting_for_admin "$VAULT"
-    echo "BOOTSTRAP COMPLETE"
-    exit 0
-  else
-    echo "  their permission lists may differ from this version's — re-minting needs an admin session"
-  fi
-elif token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && [ -z "${ADMIN_PASSWORD:-}" ]; then
-  # Only the gateway's token is off (minted for a flag just turned on, or left
-  # over from one turned off). Auth and graphql keep working; a login that is
-  # bound to fail is not attempted because it counts toward the admin's lockout.
-  restrict_token "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
-  restrict_token "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
-  echo "WARN: the S3 gateway's token needs an admin session: to mint it after the S3 endpoint"
-  echo "      was set up, or to revoke it after it was removed. Set"
-  echo "      ADMIN_PASSWORD (the platform admin's password) and run the bootstrap"
-  echo "      service again. Auth and graphql are unaffected."
-  echo "BOOTSTRAP COMPLETE"
-  exit 0
+  finish
 fi
 
 echo "[3/5] platform admin ..."
-ADMIN_REGISTERED=0
-if [ -z "${ADMIN_PASSWORD:-}" ]; then
-  # Prefix satisfies the complexity rule (upper+lower+digit); hex supplies entropy.
-  ADMIN_PASSWORD="Aa1$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-fi
-# EXC-451: provisioning only promotes this registration to platform_admin
-# when it presents the one-time setup token — provisioning was started with
-# the same SETUP_TOKEN value (compose.yaml requires both share it).
-[ -n "${SETUP_TOKEN:-}" ] || { echo "ERROR: SETUP_TOKEN is empty — cannot register the initial platform admin" >&2; exit 1; }
-REG=$(curl -sS -X POST "$PROV_URL/api/auth/register" -H "X-Return-Session-Token: true" \
-  -H 'Content-Type: application/json' \
-  -d "{\"username\":\"$ADMIN_USERNAME\",\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\",\"setupToken\":\"$SETUP_TOKEN\"}")
-if echo "$REG" | jq -e '.token // .id // .user' >/dev/null 2>&1; then
-  ADMIN_REGISTERED=1
-  echo "  registered $ADMIN_EMAIL"
+# true or false. A call that fails is asked again: read as "no admin", it would register one over an install.
+has_admin() {
+  for _ in 1 2 3 4 5; do
+    answer=$(curl -fsS --max-time 10 "$PROV_URL/api/auth/setup-status" 2>/dev/null | jq -r '.hasAdmin' 2>/dev/null) || answer=
+    case "$answer" in true | false) echo "$answer"; return 0 ;; esac
+    sleep 2
+  done
+  echo "ERROR: could not ask provisioning whether an admin exists ($PROV_URL/api/auth/setup-status)" >&2
+  return 1
+}
+
+print_admin() {
+  echo "admin credentials (logged here only, not written to any file):"
+  echo "  email:    $ADMIN_EMAIL"
+  echo "  username: $ADMIN_USERNAME"
+  [ -z "$GENERATED_PASSWORD" ] || echo "  password: $GENERATED_PASSWORD"
+  [ -z "$GENERATED_PASSWORD" ] || echo "  (save it now: it is not stored anywhere)"
+}
+
+signs_in() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PROV_URL/api/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\"}")" = 200 ]
+}
+
+register_admin() {
+  GENERATED_PASSWORD=
+  if [ -z "${ADMIN_PASSWORD:-}" ]; then
+    # Prefix satisfies the complexity rule (upper+lower+digit); hex supplies entropy.
+    GENERATED_PASSWORD="Aa1$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    ADMIN_PASSWORD=$GENERATED_PASSWORD
+  fi
+  # EXC-451: provisioning only promotes this registration to platform_admin
+  # when it presents the one-time setup token — provisioning was started with
+  # the same SETUP_TOKEN value (compose.yaml requires both share it).
+  [ -n "${SETUP_TOKEN:-}" ] || { echo "ERROR: SETUP_TOKEN is empty — cannot register the initial platform admin" >&2; exit 1; }
+  REG=$(curl -sS -X POST "$PROV_URL/api/auth/register" -H 'Content-Type: application/json' \
+    -d "{\"username\":\"$ADMIN_USERNAME\",\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\",\"setupToken\":\"$SETUP_TOKEN\"}") || REG=
+  # The password is shown only for an account it opens: the registration answered with it, or, when the
+  # answer was lost on the way, a sign-in with it is accepted.
+  if printf '%s' "$REG" | jq -e '.user' >/dev/null 2>&1 || signs_in; then
+    echo "  registered $ADMIN_EMAIL"
+    print_admin
+  else
+    echo "ERROR: the platform admin was not created: $(printf '%s' "$REG" | jq -r '.error // empty' 2>/dev/null)" >&2
+    exit 1
+  fi
+}
+
+ADMIN_EXISTS=$(has_admin) || exit 1
+if [ "$ADMIN_EXISTS" = true ]; then
+  echo "  admin already exists — left as it is"
 else
-  echo "  admin already exists — reusing it"
+  register_admin
 fi
 
-SESSION=$(curl -sS -X POST "$PROV_URL/api/auth/login" -H "X-Return-Session-Token: true" \
-  -H 'Content-Type: application/json' \
-  -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\"}" | jq -r '.token')
-if [ -z "$SESSION" ] || [ "$SESSION" = "null" ]; then
-  echo "ERROR: admin login failed. The platform admin already exists and its"
-  echo "       password is not stored anywhere — re-run with ADMIN_PASSWORD set."
+# The installer's own token. A wrong one must not break an install whose service
+# tokens work: it says what to run and leaves them as they are.
+BOOTSTRAP_TOKEN=$(cat "$BOOTSTRAP_TOKEN_FILE" 2>/dev/null) || BOOTSTRAP_TOKEN=
+if [ -z "$BOOTSTRAP_TOKEN" ] || ! token_valid "$BOOTSTRAP_TOKEN_FILE"; then
+  if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE"; then
+    echo "WARN: provisioning does not accept the installer's token, so the service tokens were not checked: $REFRESH."
+    finish
+  fi
+  echo "ERROR: provisioning does not accept the installer's token: $REFRESH." >&2
   exit 1
 fi
 
@@ -232,7 +262,7 @@ service_tokens() {
   BODY=/tmp/service-tokens.json
   CODE=$(curl -sS -o "$BODY" -w '%{http_code}' \
     "$PROV_URL/api/admin/service-accounts/$1/tokens" \
-    -H "Authorization: Bearer $SESSION") || return 1
+    -H "Authorization: Bearer $BOOTSTRAP_TOKEN") || return 1
   case "$CODE" in
     200) cat "$BODY" ;;
     404) return $SERVICE_PRINCIPAL_ABSENT ;;
@@ -265,7 +295,7 @@ revoke_service_tokens() {
   esac
   for HASH in $(printf '%s' "$LISTING" | jq -r '.[].tokenHash'); do
     curl -fsS -X DELETE "$PROV_URL/api/auth/tokens/$HASH" \
-      -H "Authorization: Bearer $SESSION" >/dev/null || return 1
+      -H "Authorization: Bearer $BOOTSTRAP_TOKEN" >/dev/null || return 1
   done
 }
 
@@ -274,13 +304,13 @@ revoke_service_tokens() {
 # The secret is never echoed to the log.
 mint_service_token() {
   ID=$(curl -fsS -X POST "$PROV_URL/api/admin/service-accounts" \
-    -H "Authorization: Bearer $SESSION" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $BOOTSTRAP_TOKEN" -H 'Content-Type: application/json' \
     -d "{\"name\":\"$1\"}" | jq -r '.id')
   if [ -z "$ID" ] || [ "$ID" = "null" ]; then
     echo "ERROR: could not create the $1 service account"; exit 1
   fi
   TOKEN=$(curl -fsS -X POST "$PROV_URL/api/auth/tokens" \
-    -H "Authorization: Bearer $SESSION" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $BOOTSTRAP_TOKEN" -H 'Content-Type: application/json' \
     -d "{\"name\":\"$1\",\"expiresIn\":\"never\",\"userId\":\"$ID\",\"permissions\":$2}" \
     | jq -r '.token')
   if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
@@ -320,28 +350,11 @@ echo "[5/5] signing key ..."
 VAULT=$(vault_state) || exit 1
 if [ "$VAULT" != open ]; then
   waiting_for_admin "$VAULT"
-elif [ -z "$(signing_key_present "$SESSION")" ]; then
-  openssl ecparam -name prime256v1 -genkey -noout -out /tmp/priv.pem
-  openssl ec -in /tmp/priv.pem -pubout -out /tmp/pub.pem 2>/dev/null
-  PRIV=$(jq -Rs . < /tmp/priv.pem)
-  PUB=$(jq -Rs . < /tmp/pub.pem)
-  curl -sS -X PUT "$PROV_URL/api/vault/secrets/pki/signing/private" \
-    -H "Authorization: Bearer $SESSION" -H 'Content-Type: application/json' \
-    -d "{\"key\":$PRIV}" >/dev/null
-  curl -sS -X PUT "$PROV_URL/api/vault/secrets/pki/signing/public" \
-    -H "Authorization: Bearer $SESSION" -H 'Content-Type: application/json' \
-    -d "{\"key\":$PUB}" >/dev/null
-  echo "  seeded ES256 signing keypair"
+elif signing_key_present; then
+  echo "  present"
 else
-  echo "  already present"
+  echo "ERROR: the vault is open but holds no signing key; see 'docker compose logs provisioning'" >&2
+  exit 1
 fi
 
-if [ "$ADMIN_REGISTERED" = "1" ]; then
-  echo "admin credentials (logged here only — not written to any file):"
-  echo "  email:    $ADMIN_EMAIL"
-  echo "  username: $ADMIN_USERNAME"
-  echo "  password: $ADMIN_PASSWORD"
-  echo "  (save these now — the password is not persisted anywhere)"
-fi
-
-echo "BOOTSTRAP COMPLETE"
+finish

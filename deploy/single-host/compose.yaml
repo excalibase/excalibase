@@ -110,7 +110,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U excalibase -d excalibase_platform"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U excalibase -d excalibase_platform"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -138,6 +138,8 @@ services:
       - ./platform-db-role.sh:/platform-db-role.sh:ro,z
       - ./platform-db-role.sql:/platform-db-role.sql:ro,z
       - platform_db_creds:/creds
+      # The installer's service token (EXC-1199), made here and kept.
+      - bootstrap_token:/bootstrap-token
     depends_on:
       postgres:
         condition: service_healthy
@@ -338,7 +340,19 @@ services:
   provisioning:
     image: docker.io/excalibase/provisioning:${TAG:-1.10.0}
     container_name: excalibase-provisioning
+    # The installer's service token is read from its volume into this process, so it is in no
+    # environment `docker inspect` shows (EXC-1199). Arguments pass through.
+    entrypoint:
+      - sh
+      - -c
+      - BOOTSTRAP_SERVICE_TOKEN="$$(cat /bootstrap-token/token)" && export BOOTSTRAP_SERVICE_TOKEN && exec /bin/excalibase-provisioning "$$@"
+      - provisioning
     environment:
+      # The bootstrap service signs in as nobody: provisioning adopts its token as the svc-bootstrap
+      # service account, which may only manage the three service tokens, within these lists (as the
+      # Kubernetes install does, EXC-485). Keep the lists equal to bootstrap.sh's.
+      BOOTSTRAP_SERVICE_PERMISSIONS: service-tokens:manage:svc-auth,service-tokens:manage:svc-graphql,service-tokens:manage:svc-s3gateway
+      SERVICE_TOKEN_CEILINGS: '{"svc-auth":["vault:read:pki/signing/*","vault:read:projects/*/credentials/auth_admin","projects:info:read","email:send","vault:read:projects/*/auth/providers/*","vault:read:projects/*/auth/captcha","vault:read:projects/*/auth/hooks","vault:read:projects/*/auth/mfa"],"svc-graphql":["vault:read:projects/*/credentials/excalibase_app","projects:info:read","policies:read"],"svc-s3gateway":["s3gateway:serve"]}'
       # PORT serves the other services and ignores X-Forwarded-For.
       # PUBLIC_PORT is for the edge and Studio's nginx alone: only the edge
       # network reaches it by a trusted address, and tenant containers never join it.
@@ -599,6 +613,7 @@ services:
       # Registries on this host (e.g. localhost:5000) that apps deploy from by digest; never dialled by the platform.
       APP_LOCAL_REGISTRIES: ${APP_LOCAL_REGISTRIES:-}
     volumes:
+      - bootstrap_token:/bootstrap-token:ro
       - provisioning_data:/var/lib/excalibase
       - platform_db_creds:/creds:ro
       - app_routes:/srv/excalibase-app-routes
@@ -731,13 +746,13 @@ services:
     restart: unless-stopped
 
   # One-shot bootstrap — the docker/podman equivalent of the k8s
-  # platform-bootstrap Job. Registers the initial platform admin, creates the
-  # svc-auth and svc-graphql service principals, mints one permission-scoped
-  # capability token each, and seeds the ES256 signing keypair into vault. The
-  # tokens are handed to the consumers as FILES on a shared named volume.
+  # platform-bootstrap Job. On a new install it registers the first platform
+  # admin, then creates the svc-auth and svc-graphql service principals and
+  # mints one permission-scoped capability token each, handed to the consumers
+  # as FILES on a shared named volume. It signs its calls with the installer's
+  # own service token (EXC-1199), never with the admin's password.
   # Idempotent: re-mints only the tokens that no longer authenticate or carry
-  # another permission list than this version's; that re-mint needs
-  # ADMIN_PASSWORD, and without it the old tokens are kept with a warning.
+  # another permission list than this version's.
   bootstrap:
     image: docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     container_name: excalibase-bootstrap
@@ -750,6 +765,9 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SETUP_TOKEN: ${SETUP_TOKEN:?run ./init.sh first}
+      # Printed when it is done: where to sign in, and that the first sign-in sets up the second step.
+      STUDIO_URL: https://studio.${EXCALIBASE_DOMAIN:?run ./init.sh first}
+      STUDIO_STAFF_REQUIRE_TWO_STEP: ${STUDIO_STAFF_REQUIRE_TWO_STEP:-true}
       S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
       SECRETS_DIR: /var/run/excalibase
       S3GATEWAY_SECRETS_DIR: /var/run/excalibase-s3gateway
@@ -757,6 +775,7 @@ services:
     volumes:
       - excalibase_secrets:/var/run/excalibase
       - s3gateway_secrets:/var/run/excalibase-s3gateway
+      - bootstrap_token:/bootstrap-token:ro
       - ./bootstrap.sh:/bootstrap.sh:ro,z
     depends_on:
       provisioning:
@@ -1012,6 +1031,9 @@ volumes:
   # The platform role's password and URL (platform-db-role): provisioning mounts it read-only.
   platform_db_creds:
     name: excalibase-platform-db-creds
+  # The installer's service token (EXC-1199): provisioning and bootstrap mount it read-only.
+  bootstrap_token:
+    name: excalibase-platform-bootstrap-token
   objectstore_data:
     name: excalibase-platform-objectstore
   nats_data:

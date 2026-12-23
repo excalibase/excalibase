@@ -112,7 +112,8 @@ with `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS` (`starttls`, `tls` or `none`),
 `SES_REGION`; or `EMAIL_PROVIDER=resend` with `RESEND_API_KEY`. Set
 `EMAIL_FROM_ADDRESS` (and optionally `EMAIL_FROM_NAME`) to an address your
 provider may send as. Without it email is off: invitations and resets cannot be
-sent.
+sent, and nobody but the first admin can sign up with an email address and
+password: every such sign-up, with an invitation or without, is answered `503`.
 
 Start it:
 
@@ -121,7 +122,28 @@ docker compose up -d
 docker compose logs bootstrap      # the first admin's generated password, printed once
 ```
 
-Open `https://studio.<domain>` and sign in as `admin` with that password.
+Open `https://studio.<domain>` and sign in as `admin` with that password. The
+first sign-in asks you to set up two-step sign-in (an authenticator app) before
+anything else; see [Two-step sign-in](../studio-two-step-sign-in.md).
+
+The bootstrap service does not use your password. It signs its calls with a
+token of its own (the `svc-bootstrap` service account, which may only manage
+the platform services' tokens). `platform-db-role` makes it, only `provisioning`
+and `bootstrap` mount its volume, and it is never in `.env`. Upgrading needs
+nothing from you: `docker compose up -d` with the new bundle makes it. If the
+bootstrap log says provisioning does not accept it, run
+`docker compose up -d --force-recreate provisioning bootstrap`. To replace it:
+
+```bash
+docker compose rm -sf provisioning bootstrap platform-db-role
+docker volume rm excalibase-platform-bootstrap-token
+docker compose up -d
+```
+
+The old one stops working. Going back to 1.10.0 with two-step sign-in set up
+and `ADMIN_PASSWORD` in `.env` stops its bootstrap: remove `ADMIN_PASSWORD`
+first.
+
 Create a project; its API is `https://api.<domain>/<projectId>/graphql` and
 `https://api.<domain>/<projectId>/api/v1/<table>`. Each project's database is a
 container named `excalibase-<projectId>-postgres` with the tier's memory and
@@ -134,8 +156,8 @@ SSH tunnel).
 |---|---|---|
 | `EDGE_BIND_ADDRESS` | `0.0.0.0` | Host address the edge listens on |
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `80` / `443` | Host ports of the edge |
-| `REGISTRATION_MODE` | `invite` | `open` lets anyone who reaches Studio sign up |
-| `ADMIN_PASSWORD` | generated | First admin's password (12+ characters). Set it again when the bootstrap log warns that the service tokens need re-minting after an upgrade |
+| `REGISTRATION_MODE` | `invite` | `open` lets anyone who reaches Studio sign up (needs email, as every sign-up does) |
+| `ADMIN_PASSWORD` | generated | First admin's password (12+ characters), used only to create that admin |
 | `TAG` | the release this bundle came with (`1.10.0`) | Image tag of the platform services; set it to move to another release |
 | `AIO_EDGE_SUBNET` / `AIO_DATAPLANE_SUBNET` | `10.203.250.0/28` / `10.203.250.16/28` | Change if they clash with your network |
 
@@ -187,15 +209,32 @@ itself. With `./init.sh ... --manual-unseal` (or `VAULT_UNSEAL_PROVIDER=manual`
 in `.env` before the first start) the key is never stored on the host:
 
 1. After `docker compose up -d` the bootstrap log says the vault is
-   uninitialized. Sign in to `https://studio.<domain>` as `admin`: Studio opens
-   the setup screen. Initialize the vault and keep the key it shows once (a
-   password manager, or shares split among people).
+   uninitialized. Initialize it once, from any machine that reaches Studio, with
+   the admin's password from that log (Studio's setup screen cannot do this first
+   step yet):
+
+   ```bash
+   TOKEN=$(curl -s https://studio.<domain>/api/auth/login -H 'X-Return-Session-Token: true' \
+     -H 'Content-Type: application/json' -d '{"username":"admin","password":"<password>"}' | jq -r .token)
+   curl -s -X POST https://studio.<domain>/api/vault/init -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"shares":1,"threshold":1}'
+   ```
+
+   Keep the key it shows once (`shares`; a password manager, or raise `shares`
+   and `threshold` to split it among people). Then sign in to Studio, which asks
+   you to set up two-step sign-in, whose secret is kept in the vault.
 2. After every restart of provisioning (upgrade, reboot) the vault is sealed:
    Studio shows the unseal screen, `auth` waits and logs `the vault is sealed`,
    and project APIs answer errors until an admin unseals it, in Studio or with
    `docker exec -it excalibase-provisioning excalibase-provisioning vault unseal`
    (it asks for an admin token and the key without echo; `vault status` shows
    the state).
+
+Authenticator codes cannot be checked while the vault is sealed: sign in with
+one of your two-step recovery codes to unseal it in Studio. Setting up two-step
+sign-in gives 10, each works once, and every unseal after a restart that needs a
+new sign-in uses one. Keep them at hand, and make new ones on your account's security page
+(**Regenerate recovery codes**) before they run out.
 
 Lose every copy of the key and the vault, with the projects' credentials in
 it, cannot be recovered. Unseal attempts are limited to 10 a minute per address
