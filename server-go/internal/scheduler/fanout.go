@@ -7,6 +7,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/workqueue"
 )
 
 // Deferred tasks and cron registries live in each tenant's own database —
@@ -22,9 +24,7 @@ type ProjectsFn func(ctx context.Context) ([]string, error)
 type ProjectDBFn func(ctx context.Context, projectID string) (*sql.DB, error)
 
 // Leader reports whether this replica may fire schedules.
-type Leader interface {
-	IsLeader(ctx context.Context) (bool, error)
-}
+type Leader = workqueue.Leader
 
 // FanoutConfig wires the sweep's collaborators.
 type FanoutConfig struct {
