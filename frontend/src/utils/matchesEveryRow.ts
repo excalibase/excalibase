@@ -36,17 +36,21 @@ function operatorTruth(op: string, operand: unknown): Truth {
 function term(key: string, value: unknown): Truth {
   if (key === '_and' || key === '_or') {
     const parts = value as unknown[];
-    if (parts.length === 0) throw new Empty();
+    // An empty _and takes every row; an empty _or takes none.
+    if (parts.length === 0 && key === '_and') throw new Empty();
     return (key === '_and' ? both : either)(parts.map(truth));
   }
   if (key === '_not') return opposite[truth(value)];
   if (key === '_exists') {
-    truth((value as { _where: unknown })._where);
+    // Whether such a row exists is for the data to say; {} there asks for any row of that table.
+    const where = (value as { _where: Record<string, unknown> })._where;
+    if (Object.keys(where).length > 0) truth(where);
     return 'some';
   }
   const inner = value as Record<string, unknown>;
   const entries = Object.entries(inner);
-  if (entries.length === 0) throw new Empty();
+  // A relationship with nothing asked of it: whether there is a related row at all.
+  if (entries.length === 0) return 'some';
   // A relationship: whether a related row matches is for the data to say.
   if (entries.some(([, operand]) => isObject(operand)) || Object.keys(inner).some((op) => op === '_and' || op === '_or')) {
     truth(inner);

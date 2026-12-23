@@ -68,14 +68,16 @@ describe('typed text that is not a value yet', () => {
 });
 
 describe('an empty exclusion list', () => {
-  test('is an unfinished value: it is said, and the JSON tab is held', async () => {
+  test('chosen on the screen is refused by Save, and typing nothing into a list is unfinished', async () => {
     const u = userEvent.setup();
     const onPending = vi.fn();
     render(<Harness start='{"id":{"_eq":""}}' onPending={onPending} />);
     await u.selectOptions(screen.getByLabelText('Operator'), '_nin');
+    expect(validateBoolExpText(screen.getByTestId('stored').textContent ?? '').error).toContain('every row');
+    fireEvent.change(value(), { target: { value: '1' } });
+    fireEvent.change(value(), { target: { value: '' } });
     expect(screen.getByText('Type at least one value')).toBeInTheDocument();
     expect(onPending).toHaveBeenLastCalledWith(true);
-    expect(validateBoolExpText(screen.getByTestId('stored').textContent ?? '').error).toContain('every row');
   });
 
   test.each(['number', 'boolean'])('a %s list can be built', async (type) => {
@@ -94,4 +96,23 @@ test('the second-step preset leaves a number it would round alone', () => {
 
 test('an empty comparison object stays on the JSON tab', () => {
   expect(parseTree('{"id":{}}')).toMatchObject({ ok: false });
+});
+
+describe('typed text stays with its own condition', () => {
+  test('removing a condition with a half-typed value does not hand its text to the next', async () => {
+    const u = userEvent.setup();
+    const onPending = vi.fn();
+    render(<Harness start='{"_and":[{"id":{"_eq":1}},{"id":{"_eq":2}}]}' onPending={onPending} />);
+    fireEvent.change(screen.getAllByLabelText('Value')[0], { target: { value: '7x' } });
+    await u.click(screen.getByRole('button', { name: 'Remove condition 1' }));
+    expect(screen.getByLabelText('Value')).toHaveValue('2');
+    expect(screen.getByLabelText('Value')).toHaveAttribute('aria-invalid', 'false');
+    expect(onPending).toHaveBeenLastCalledWith(false);
+  });
+
+  test('the second-step preset waits while a value is unfinished', () => {
+    render(<Harness start='{"id":{"_eq":15}}' />);
+    fireEvent.change(value(), { target: { value: '' } });
+    expect(screen.getByRole('button', { name: 'Require the second step (MFA)' })).toBeDisabled();
+  });
 });

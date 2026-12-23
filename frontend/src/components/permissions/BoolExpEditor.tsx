@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ownerOnlyExpression, requireSecondStep } from '../../utils/permissionRules';
 import { VisualJsonEditor } from '../policyEditor/VisualJsonEditor';
 import { BoolExpVisual } from './BoolExpVisual';
@@ -24,6 +24,11 @@ const chipClass =
 export function BoolExpEditor({ id, label, help, value, error, columns, onChange, onPendingChange }: BoolExpEditorProps) {
   const [ownerColumn, setOwnerColumn] = useState('');
   const inputId = `perm-${id}`;
+  const [pending, setPending] = useState(false);
+  const reportPending = useCallback((next: boolean) => {
+    setPending(next);
+    onPendingChange?.(next);
+  }, [onPendingChange]);
 
   return (
     <div className="space-y-2">
@@ -54,7 +59,8 @@ export function BoolExpEditor({ id, label, help, value, error, columns, onChange
         >
           Owner only
         </button>
-        <button type="button" className={chipClass} onClick={() => onChange(requireSecondStep(value))}>
+        {/* It rewrites the rule around what is there, which would redraw an unfinished field as its last value. */}
+        <button type="button" className={chipClass} disabled={pending} onClick={() => onChange(requireSecondStep(value))}>
           Require the second step (MFA)
         </button>
       </div>
@@ -64,7 +70,7 @@ export function BoolExpEditor({ id, label, help, value, error, columns, onChange
         onTextChange={onChange}
         parse={parseTree}
         format={formatTree}
-        onPendingChange={onPendingChange}
+        onPendingChange={reportPending}
         areaProps={{
           id: inputId,
           placeholder: '{ "owner_id": { "_eq": "X-Excalibase-User-Id" } }',

@@ -49,14 +49,15 @@ const COLUMNS_LEGEND: Partial<Record<Operation, string>> = {
 
 /** Edits one (table, role, operation) permission. Save is PUT, remove is DELETE. */
 export function PermissionEditor({ projectId, table, role, operation, existing, columns, onClose }: PermissionEditorProps) {
-  const [form, setForm] = useState<PermissionForm>(() => initialForm(operation, existing));
+  const [loaded] = useState<PermissionForm>(() => initialForm(operation, existing));
+  const [form, setForm] = useState<PermissionForm>(loaded);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const save = useSaveTablePermission(projectId);
   const remove = useDeleteTablePermission(projectId);
   const [filterPending, setFilterPending] = useState(false);
   const [checkPending, setCheckPending] = useState(false);
-  const errors = formErrors(operation, form);
+  const errors = formErrors(operation, form, existing ? loaded : undefined);
   const patch = (next: Partial<PermissionForm>) => setForm((current) => ({ ...current, ...next }));
 
   const handleSave = () => {

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { USER_ID_VARIABLE, isSessionVariable } from '../../utils/permissionRules';
 import { RuleValue } from './RuleValue';
 import {
@@ -52,8 +53,18 @@ function RuleFields({ number, rule, columns, onChange, onRemove }: Readonly<{
 }
 
 function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group; path: string; columns: readonly string[]; onChange: (next: Group) => void }>) {
+  // What is typed in a row is held by the row, so each needs a key that survives the removal of another. Rows can
+  // also be added from outside (a preset), which gives the new ones a key here.
+  const [keys, setKeys] = useState<readonly number[]>(() => group.items.map((_, at) => at));
+  if (keys.length < group.items.length) {
+    const next = Math.max(-1, ...keys) + 1;
+    setKeys([...keys, ...group.items.slice(keys.length).map((_, at) => next + at)]);
+  }
   const replace = (position: number, next: Node) => onChange({ ...group, items: group.items.map((item, at) => (at === position ? next : item)) });
-  const remove = (position: number) => onChange({ ...group, items: group.items.filter((_, at) => at !== position) });
+  const remove = (position: number) => {
+    setKeys(keys.filter((_, at) => at !== position));
+    onChange({ ...group, items: group.items.filter((_, at) => at !== position) });
+  };
   const add = (item: Node) => onChange({ ...group, items: [...group.items, item] });
   const newRule: Rule = { type: 'rule', field: columns[0] ?? USER_ID_VARIABLE, op: '_eq', value: '' };
   // A group with nothing in it matches every row, so it goes with its last condition.
@@ -61,12 +72,12 @@ function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group
 
   const shown = (item: Node, position: number) => {
     if (item.type === 'rule') {
-      return <RuleFields key={pathOf(path, position)} number={position + 1} rule={item} columns={columns}
+      return <RuleFields key={pathOf(path, keys[position] ?? position)} number={position + 1} rule={item} columns={columns}
         onChange={(next) => replace(position, next)} onRemove={() => remove(position)} />;
     }
     return (
-      <div key={pathOf(path, position)} role="group" aria-label="Group" className="space-y-2 rounded-lg border border-border-primary p-2">
-        <GroupFields group={item} path={pathOf(path, position)} columns={columns} onChange={(next) => replaceGroup(position, next)} />
+      <div key={pathOf(path, keys[position] ?? position)} role="group" aria-label="Group" className="space-y-2 rounded-lg border border-border-primary p-2">
+        <GroupFields group={item} path={pathOf(path, keys[position] ?? position)} columns={columns} onChange={(next) => replaceGroup(position, next)} />
         <button type="button" className={SMALL} onClick={() => remove(position)}>Remove group</button>
       </div>
     );

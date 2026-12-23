@@ -50,18 +50,22 @@ interface DraftProps {
 // The text as typed, so "-", "1." or "a," can be typed on the way to a value. Only a complete value is written.
 function DraftInput({ value, read, onCommit }: DraftProps) {
   const [draft, setDraft] = useState(() => shownAs(value));
+  // Only typing can leave a field unfinished: what arrived, an empty list included, is the rule as it stands.
+  const [edited, setEdited] = useState(false);
   const typed = read(draft);
-  usePendingInput(!typed.ok);
+  const unfinished = edited && !typed.ok;
+  usePendingInput(unfinished);
   const current = !typed.ok || JSON.stringify(typed.value) === JSON.stringify(value);
   const change = (text: string) => {
+    setEdited(true);
     setDraft(text);
     const next = read(text);
     if (next.ok) onCommit(next.value);
   };
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1">
-      <input aria-label="Value" className="inp w-full" value={current ? draft : shownAs(value)} aria-invalid={!typed.ok} onChange={(e) => change(e.target.value)} />
-      {!typed.ok && <span className="text-xs text-bad-text">{typed.error}</span>}
+      <input aria-label="Value" className="inp w-full" value={current ? draft : shownAs(value)} aria-invalid={unfinished} onChange={(e) => change(e.target.value)} />
+      {unfinished && <span className="text-xs text-bad-text">{typed.ok ? null : typed.error}</span>}
     </span>
   );
 }
