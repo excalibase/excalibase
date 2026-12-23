@@ -16,6 +16,7 @@ var featureEnv = map[features.Feature]string{
 	features.CreditBurn:       "FEATURE_CREDITBURN",
 	features.FreeLimits:       "FEATURE_FREELIMITS",
 	features.SSHBastion:       "FEATURE_SSHBASTION",
+	features.Workflows:        "FEATURE_WORKFLOWS",
 }
 
 // loadDarkFeatures reads once at startup; only the exact value "true" turns a flag on.

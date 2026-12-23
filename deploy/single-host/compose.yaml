@@ -409,6 +409,8 @@ services:
       # FREELIMITS_FREE_EGRESS_BPS (default 1000000), FREELIMITS_FREE_DENY_WEBSOCKET (default false) and the
       # same for STANDARD set its numbers. A capped app needs the limiter image below, or it is refused.
       FEATURE_FREELIMITS: ${FEATURE_FREELIMITS:-false}
+      # Workflows (EXC-295): multi-step runs stored in the platform database; off until chosen.
+      FEATURE_WORKFLOWS: ${FEATURE_WORKFLOWS:-false}
       # What Studio tells S3 clients to connect to (https://s3.<domain>, written by init.sh --s3).
       S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
       FEATURE_SUSPENSIONEMAILS: ${FEATURE_SUSPENSIONEMAILS:-false}

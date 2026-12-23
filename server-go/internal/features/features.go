@@ -42,11 +42,14 @@ const (
 	// Kubernetes only: v1 ships no bastion on a single host. Off: no route is
 	// mounted and nothing listens.
 	SSHBastion Feature = "sshbastion"
+	// Workflows is workflows on the platform (EXC-295): multi-step runs kept in
+	// the platform database. Off: no route is mounted and no loop runs.
+	Workflows Feature = "workflows"
 )
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{SuspensionEmails, LimitedTrial, Credits, PlanBudget, CreditBurn, FreeLimits, SSHBastion}
+	return []Feature{SuspensionEmails, LimitedTrial, Credits, PlanBudget, CreditBurn, FreeLimits, SSHBastion, Workflows}
 }
 
 // Retired are the names of flags that were removed once their feature was on
