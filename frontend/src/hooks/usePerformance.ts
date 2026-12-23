@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 
 // What GET /provision/{id}/performance/{summary,top-queries,wait-events} send.
@@ -67,11 +67,16 @@ export const useWaitEvents = (projectId: string) => {
   });
 };
 
+// Turning statistics on is the slow-queries route; it answers 202 with no body.
 export const useEnablePerformanceInsights = (projectId: string) => {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      const response = await api.post<Record<string, string>>(`/provision/${projectId}/performance/enable`);
-      return response.data;
+      await api.post(`/provision/${encodeURIComponent(projectId)}/slow-queries/enable`);
     },
+    onSuccess: () => Promise.all([
+      client.invalidateQueries({ queryKey: ['performance'] }),
+      client.invalidateQueries({ queryKey: ['slow-queries', projectId] }),
+    ]),
   });
 };

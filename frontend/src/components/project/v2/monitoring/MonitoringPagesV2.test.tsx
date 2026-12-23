@@ -44,15 +44,21 @@ describe('Performance page', () => {
     expect(screen.getByRole('tab', { name: 'Top queries' })).toBeInTheDocument();
   });
 
-  test('without pg_stat_statements the page says so and offers to enable it, with a toast on the result', async () => {
+  // The server's real answer to the enable call: 202 Accepted with no body.
+  test('without pg_stat_statements the page offers to enable it, through the slow-queries route', async () => {
     plane.routes[`${PERF}/summary`] = { available: false };
-    vi.mocked(api.post).mockResolvedValue({ data: { status: 'Enabled, restarting' } } as never);
+    vi.mocked(api.post).mockResolvedValue({ status: 202, data: '' } as never);
     renderTab(<PerformanceV2 />, '/project/p1');
     expect(await screen.findByText('Performance Insights not enabled')).toBeInTheDocument();
-    expect(screen.getByText(/rolling database restart/)).toBeInTheDocument();
+    expect(screen.getByText(/restarts once to load pg_stat_statements/)).toBeInTheDocument();
+    plane.routes[`${PERF}/summary`] = summary;
     await userEvent.click(screen.getByRole('button', { name: 'Enable pg_stat_statements' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${PERF}/enable`));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Enabled, restarting'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/slow-queries/enable'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
+      'Accepted. The database restarts once to load pg_stat_statements, which takes about a minute; connections drop meanwhile.',
+    ));
+    // The page reads the figures again instead of staying on "not enabled".
+    expect(await screen.findByText('99.4%')).toBeInTheDocument();
   });
 
   test('a refused enable is a toast with the reason', async () => {
