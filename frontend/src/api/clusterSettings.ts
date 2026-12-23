@@ -17,6 +17,8 @@ export interface ClusterSettings {
   // Whether the caller may change size, plan or settings (Admin and up).
   canChange: boolean;
   instances: number;
+  // True while a bigger disk could not be added to a copy of the database (EXC-1191).
+  diskGrowFailed?: boolean;
   // The most copies one database may run on the organization's plan; 0 while choosing copies is off (EXC-952).
   maxCopies: number;
   // True for a one-copy database made before the one-per-machine rule was set at its first copy: growing it restarts the primary once (EXC-1025).

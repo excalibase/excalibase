@@ -419,6 +419,7 @@ func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *do
 		StorageSize: disk.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		Instances: instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, k8s.MySQLPodSelector(inst.Infra)), CPU: cpu, Memory: memory,
 		Parameters: map[string]string{}, TunableParameters: []string{},
+		DiskGrowFailed: s.diskGrowFailed(ctx, inst, "app.kubernetes.io/created-by=moco,app.kubernetes.io/instance="+cluster.GetName()),
 	}, nil
 }
 

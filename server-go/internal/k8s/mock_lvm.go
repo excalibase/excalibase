@@ -11,6 +11,9 @@ type MockLVM struct {
 	VolumeRoom      map[string]int64
 	VolumeRoomErr   error
 	VolumeRoomAsked []string
+	// DiskGrowthStuck answers DiskGrowthFailed per namespace/selector; DiskGrowthErr fails it.
+	DiskGrowthStuck map[string]bool
+	DiskGrowthErr   error
 }
 
 func (m *MockClient) NodeVolumeRoom(ctx context.Context, storageClass string) (map[string]int64, error) {
