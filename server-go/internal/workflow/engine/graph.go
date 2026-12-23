@@ -50,7 +50,7 @@ func nodesOf(def *spec.Definition, tasks []model.TaskRun) []plan.Node {
 
 func outputsOf(run model.TaskRun) map[string]any {
 	var out map[string]any
-	if len(run.Outputs) > 0 && json.Unmarshal(run.Outputs, &out) != nil {
+	if len(run.Outputs) > 0 && unmarshal(run.Outputs, &out) != nil {
 		return nil
 	}
 	return out

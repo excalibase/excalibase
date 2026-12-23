@@ -32,6 +32,8 @@ const (
 	fieldType          = "type"
 	fieldMessage       = "message"
 	fieldValues        = "values"
+	fieldFunction      = "function"
+	fieldArgs          = "args"
 	fieldCases         = "cases"
 	fieldDuration      = "duration"
 	fieldErrors        = "errors"

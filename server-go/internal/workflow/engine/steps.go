@@ -27,6 +27,10 @@ type step struct {
 	read func(t spec.Task, value any) (stepResult, error)
 }
 
+// sideEffects reports a step that acts outside the run: a lost one is not
+// repeated unless the task asked for retries.
+func sideEffects(kind string) bool { return kind == spec.TypeFunctionCall }
+
 const defaultFailMessage = "failed by a fail step"
 
 func inProcessSteps() map[string]step {

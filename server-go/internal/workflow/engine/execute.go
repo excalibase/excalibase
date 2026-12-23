@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,6 +149,9 @@ func (e *Engine) attempt(ctx context.Context, claim model.Claim, def *spec.Defin
 	}
 	woken := claim.PriorReason == model.ReasonSleeping
 	current, ok := e.steps[t.Type]
+	if t.Type == spec.TypeFunctionCall && e.functions != nil {
+		current, ok = step{item: argsItem}, true
+	}
 	if !ok && t.Type != spec.TypeSleep {
 		return failed(fmt.Sprintf("step type %q is not available", t.Type)), nil
 	}
@@ -177,7 +181,11 @@ func (e *Engine) attempt(ctx context.Context, claim model.Claim, def *spec.Defin
 	if len(reply.Values) != len(job.Items) {
 		return outcome{}, errors.New("the evaluator answered too few values")
 	}
-	result, err := current.read(t, reply.Values[len(reply.Values)-1])
+	value := reply.Values[len(reply.Values)-1]
+	if current.read == nil {
+		return e.call(ctx, claim.Task, t, value), nil
+	}
+	result, err := current.read(t, value)
 	if err != nil {
 		return outcome{state: plan.Failed, err: err.Error(), log: result.log}, nil
 	}
@@ -270,7 +278,7 @@ func mask(o outcome, m *tmpl.Masker) outcome {
 		return o
 	}
 	var decoded any
-	err := json.Unmarshal(o.outputs, &decoded)
+	err := unmarshal(o.outputs, &decoded)
 	if err == nil {
 		decoded, err = m.Value(decoded)
 	}
@@ -425,5 +433,13 @@ func decodeObject(raw json.RawMessage, into *map[string]any) error {
 	if len(raw) == 0 {
 		return nil
 	}
-	return json.Unmarshal(raw, into)
+	return unmarshal(raw, into)
+}
+
+// unmarshal keeps numbers as they are written: a large id must not be rounded on
+// its way from one task to the next.
+func unmarshal(raw []byte, into any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	return decoder.Decode(into)
 }

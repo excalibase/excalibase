@@ -31,6 +31,7 @@ type Config struct {
 	Secrets     SecretSource
 	Gate        Gate
 	Evaluator   Evaluator
+	Functions   FunctionCaller // optional: without it function.call steps fail
 	Logger      *slog.Logger
 	Now         func() time.Time
 	Poll, Lease time.Duration
@@ -43,6 +44,7 @@ type Engine struct {
 	secrets     SecretSource
 	gate        Gate
 	evaluator   Evaluator
+	functions   FunctionCaller
 	log         *slog.Logger
 	now         func() time.Time
 	poll, lease time.Duration
@@ -59,7 +61,7 @@ func New(c Config) (*Engine, error) {
 		return nil, errors.New("the workflow engine needs a store, a secret source, a gate and an evaluator")
 	}
 	e := &Engine{
-		store: c.Store, secrets: c.Secrets, gate: c.Gate, evaluator: c.Evaluator, log: c.Logger, now: c.Now,
+		store: c.Store, secrets: c.Secrets, gate: c.Gate, evaluator: c.Evaluator, functions: c.Functions, log: c.Logger, now: c.Now,
 		poll: c.Poll, lease: c.Lease, concurrency: c.Concurrency, steps: inProcessSteps(), jitter: halfJitter,
 	}
 	if e.log == nil {

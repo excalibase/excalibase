@@ -11,6 +11,8 @@ const (
 	TypeIf     = "if"
 	TypeSwitch = "switch"
 	TypeSleep  = "sleep"
+	// TypeFunctionCall calls a deployed function of the project.
+	TypeFunctionCall = "function.call"
 )
 
 // Concurrency strategies, applied when max_concurrent is reached.

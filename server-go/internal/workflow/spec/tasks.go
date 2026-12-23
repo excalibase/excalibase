@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"regexp"
 	"slices"
 	"time"
 
@@ -26,12 +27,13 @@ type step struct {
 }
 
 var stepTypes = map[string]step{
-	TypeLog:    {[]string{fieldMessage}, readLog},
-	TypeSet:    {[]string{fieldValues}, readSet},
-	TypeFail:   {[]string{fieldMessage}, readFail},
-	TypeIf:     {[]string{fieldCondition, fieldThen, fieldElse}, readIf},
-	TypeSwitch: {[]string{fieldValue, fieldCases, BranchDefault}, readSwitch},
-	TypeSleep:  {[]string{fieldDuration}, readSleep},
+	TypeLog:          {[]string{fieldMessage}, readLog},
+	TypeSet:          {[]string{fieldValues}, readSet},
+	TypeFail:         {[]string{fieldMessage}, readFail},
+	TypeIf:           {[]string{fieldCondition, fieldThen, fieldElse}, readIf},
+	TypeSwitch:       {[]string{fieldValue, fieldCases, BranchDefault}, readSwitch},
+	TypeSleep:        {[]string{fieldDuration}, readSleep},
+	TypeFunctionCall: {[]string{fieldFunction, fieldArgs}, readFunctionCall},
 }
 
 // parsedTask keeps where a task was written, for the checks across tasks.
@@ -82,7 +84,7 @@ func (r *reader) task(n *yaml.Node, path string, handler bool) parsedTask {
 	case t.Type == "":
 		r.add(n, join(path, fieldType), "type is required")
 	case !known:
-		r.add(values[fieldType], join(path, fieldType), "step type %q is not available (use log, set, fail, if, switch or sleep)", t.Type)
+		r.add(values[fieldType], join(path, fieldType), "step type %q is not available (use log, set, fail, if, switch, sleep or function.call)", t.Type)
 	}
 	r.commonFields(n, path, values, &t.Task)
 	if known {
@@ -200,6 +202,27 @@ func readSet(r *reader, n *yaml.Node, path string, f map[string]*yaml.Node, t *T
 		r.add(values, join(path, fieldValues), "values must not be empty")
 	default:
 		setProp(t, fieldValues, r.value(values, join(path, fieldValues)))
+	}
+}
+
+// functionName is a function id without an export: it also names the deployment
+// in the project's runtime.
+var functionName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func readFunctionCall(r *reader, n *yaml.Node, path string, f map[string]*yaml.Node, t *Task) {
+	if name := f[fieldFunction]; name == nil {
+		r.add(n, join(path, fieldFunction), "function is required")
+	} else if text := r.text(name, join(path, fieldFunction)); !functionName.MatchString(text) {
+		r.add(name, join(path, fieldFunction), "write the name of a deployed function")
+	} else {
+		setProp(t, fieldFunction, text)
+	}
+	switch args := f[fieldArgs]; {
+	case args == nil:
+	case args.Kind != yaml.MappingNode:
+		r.add(args, join(path, fieldArgs), "args must be a mapping")
+	default:
+		setProp(t, fieldArgs, r.value(args, join(path, fieldArgs)))
 	}
 }
 

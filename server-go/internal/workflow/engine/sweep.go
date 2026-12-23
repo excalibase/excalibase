@@ -75,7 +75,11 @@ func (e *Engine) lost(snap model.Snapshot, run model.TaskRun) (model.Changes, er
 	if killing {
 		change.State = model.TaskState(plan.Killed)
 	} else {
-		e.retryOrEnd(tasksByKey(def)[run.Key], run, &change, max(run.MaxAttempts, lostTries))
+		tries := max(run.MaxAttempts, lostTries)
+		if sideEffects(run.Type) {
+			tries = run.MaxAttempts
+		}
+		e.retryOrEnd(tasksByKey(def)[run.Key], run, &change, tries)
 	}
 	ch := model.Changes{Actor: actorSystem, Tasks: []model.TaskChange{change}}
 	if change.State != model.TaskState(plan.Queued) {

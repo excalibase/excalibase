@@ -3,6 +3,7 @@ package edgefn
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -168,6 +169,14 @@ func runtimeErrorText(body []byte) string {
 // Invoke calls the function with the given Request shape and returns the
 // Response shape. Caller is responsible for forwarding it to the end user.
 func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeRequest) (*InvokeResponse, error) {
+	return c.InvokeBounded(ctx, id, invokeReq, 0)
+}
+
+// ErrResponseTooLarge is an answer over the caller's limit, which is not read.
+var ErrResponseTooLarge = errors.New("the function's response is too large")
+
+// InvokeBounded is Invoke reading at most maxBytes of the answer; 0 = no limit.
+func (c *RuntimeClient) InvokeBounded(ctx context.Context, id string, invokeReq InvokeRequest, maxBytes int64) (*InvokeResponse, error) {
 	body, err := json.Marshal(invokeReq)
 	if err != nil {
 		return nil, fmt.Errorf("marshal invoke body: %w", err)
@@ -185,8 +194,17 @@ func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeR
 		}
 		return nil, fmt.Errorf("invoke %s: status %d: %s", id, resp.StatusCode, string(b))
 	}
+	var answer io.Reader = resp.Body
+	limited := &io.LimitedReader{R: resp.Body, N: maxBytes + 1}
+	if maxBytes > 0 {
+		answer = limited
+	}
 	var result InvokeResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	err = json.NewDecoder(answer).Decode(&result)
+	if maxBytes > 0 && limited.N == 0 {
+		return nil, fmt.Errorf("invoke %s: %w", id, ErrResponseTooLarge)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("invoke %s: decode response: %w", id, err)
 	}
 	return &result, nil
