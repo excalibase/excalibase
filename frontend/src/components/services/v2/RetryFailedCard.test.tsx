@@ -91,7 +91,7 @@ describe('retrying a failed database', () => {
   });
 
   test.each([
-    [409, 'the cleanup of the failed attempt is still finishing; try again in a few minutes'],
+    [409, 'we are still cleaning up the failed attempt; you can retry in a few minutes'],
     [429, 'too many retries; try again after 2026-12-02T11:00:00Z'],
   ])('a %i refusal is shown in the server\'s plain words', async (status, error) => {
     await show();

@@ -164,6 +164,8 @@ func assertNothingStarted(t *testing.T, f *retryFixture) {
 }
 
 func TestARollbackThatIsNotProvenCompleteIsNotRetried(t *testing.T) {
+	// The one the sweep will finish is answered as still cleaning up; the rest cannot be retried.
+	want := map[string]error{"a cleanup failed": ErrRetryCleanupPending}
 	cases := map[string]func(*domain.DatabaseInstance){
 		"a cleanup failed": func(row *domain.DatabaseInstance) {
 			row.RollbackLog = rollbackLogOf(row, provisioner.CleanupResult{Name: deleteNamespaceCleanup(row.Namespace), OK: false, Error: "forbidden", ForFailure: row.FailureReason})
@@ -193,8 +195,12 @@ func TestARollbackThatIsNotProvenCompleteIsNotRetried(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newRetryFixture(t)
 			f.change(t, stage)
-			if _, err := f.retry(); !errors.Is(err, ErrRetryNotRecoverable) {
-				t.Fatalf("got %v, want ErrRetryNotRecoverable", err)
+			expected := want[name]
+			if expected == nil {
+				expected = ErrRetryNotRecoverable
+			}
+			if _, err := f.retry(); !errors.Is(err, expected) {
+				t.Fatalf("got %v, want %v", err, expected)
 			}
 			assertNothingStarted(t, f)
 			if f.row(t).Status != rowFailed {

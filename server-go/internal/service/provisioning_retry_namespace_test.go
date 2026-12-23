@@ -165,8 +165,8 @@ func TestANamespaceThatCannotBeRemovedAgainIsLeftToTheSweep(t *testing.T) {
 	if f.svc.leftoverOf(row) != leftoverNamespace {
 		t.Fatal("the sweep would not finish the namespace delete")
 	}
-	if _, err := f.retry(); !errors.Is(err, ErrRetryNotRecoverable) {
-		t.Fatalf("a retry before the sweep finished: got %v, want ErrRetryNotRecoverable", err)
+	if _, err := f.retry(); !errors.Is(err, ErrRetryCleanupPending) {
+		t.Fatalf("a retry before the sweep finished: got %v, want ErrRetryCleanupPending", err)
 	}
 
 	f.mock.DeleteNamespaceError = nil
@@ -234,5 +234,41 @@ func TestAMissingProjectOrNonK8sRowIsNotRetried(t *testing.T) {
 	})
 	if _, err := f.retry(); !errors.Is(err, ErrRetryNotRecoverable) {
 		t.Fatalf("restored row: got %v", err)
+	}
+}
+
+// The button shows on a failed project while the sweep still has its namespace to remove: the refusal says
+// to come back, and after the sweep's pass the retry is accepted.
+func TestARetryWaitsForTheSweepToFinishTheFailedCleanup(t *testing.T) {
+	f := newRetryFixture(t)
+	left := func(t *testing.T, names ...string) {
+		f.change(t, func(row *domain.DatabaseInstance) {
+			results := []provisioner.CleanupResult{}
+			for _, name := range names {
+				results = append(results, provisioner.CleanupResult{Name: name, ForFailure: row.FailureReason, Error: "timed out"})
+			}
+			encoded, err := provisioner.EncodeCleanupResults(results)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row.RollbackLog = encoded
+		})
+	}
+	// A second step nobody retries: waiting would not help, so the answer must not say it would.
+	left(t, deleteNamespaceCleanup(f.namespace), "delete something else")
+	if _, err := f.retry(); !errors.Is(err, ErrRetryNotRecoverable) {
+		t.Fatalf("with a step the sweep does not retry: %v", err)
+	}
+	left(t, deleteNamespaceCleanup(f.namespace))
+	f.mock.Namespaces[f.namespace] = true
+	if _, err := f.retry(); !errors.Is(err, ErrRetryCleanupPending) {
+		t.Fatalf("before the sweep: %v", err)
+	}
+	if got := f.svc.RetryFailedRollbacks(context.Background()); len(got) != 1 || got[0] != f.projectID {
+		t.Fatalf("the sweep finished %v", got)
+	}
+	resp, err := f.retry()
+	if err != nil || resp.Status != rowActive {
+		t.Fatalf("after the sweep: %+v %v", resp, err)
 	}
 }

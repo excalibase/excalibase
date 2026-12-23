@@ -163,7 +163,7 @@ func TestRetryFailedAnswersEachRefusalPlainly(t *testing.T) {
 		want  int
 		says  string
 	}{
-		"cleanup still finishing": {func(f *retryRouteFixture) { f.mock.Namespaces["org1-"+f.projectID] = true }, http.StatusConflict, "cleanup of the failed attempt is still finishing"},
+		"cleanup still finishing": {func(f *retryRouteFixture) { f.mock.Namespaces["org1-"+f.projectID] = true }, http.StatusConflict, "still cleaning up the failed attempt; you can retry in a few minutes"},
 		"not failed": {func(f *retryRouteFixture) {
 			row, _ := f.store.FindByProjectID(f.projectID)
 			row.Status, row.CurrentStage = rowActive, domain.StageCompleted
