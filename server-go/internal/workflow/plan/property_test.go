@@ -121,16 +121,21 @@ func TestAdvance_Properties(t *testing.T) {
 		if other != got || !sameStates(nodes, again) {
 			t.Fatalf("seed %d: another completion order gave another run\n%+v\n%+v", seed, nodes, again)
 		}
-		for _, n := range nodes {
-			if !n.State.Terminal() || queued[n.Key] > 1 {
-				t.Fatalf("seed %d: %s ended %s, queued %d times", seed, n.Key, n.State, queued[n.Key])
-			}
-			if queued[n.Key] == 1 && !n.ErrorHandler && !allowedToRun(nodes, n) {
-				t.Fatalf("seed %d: %s ran against its dependencies (%+v)", seed, n.Key, nodes)
-			}
-		}
+		checkFinished(t, seed, nodes, queued)
 		if want := expectedOutcome(nodes); got != want {
 			t.Fatalf("seed %d: outcome %s want %s (%+v)", seed, got, want, nodes)
+		}
+	}
+}
+
+func checkFinished(t *testing.T, seed uint64, nodes []Node, queued map[string]int) {
+	t.Helper()
+	for _, n := range nodes {
+		if !n.State.Terminal() || queued[n.Key] > 1 {
+			t.Fatalf("seed %d: %s ended %s, queued %d times", seed, n.Key, n.State, queued[n.Key])
+		}
+		if queued[n.Key] == 1 && !n.ErrorHandler && !allowedToRun(nodes, n) {
+			t.Fatalf("seed %d: %s ran against its dependencies (%+v)", seed, n.Key, nodes)
 		}
 	}
 }
@@ -185,39 +190,54 @@ func TestKill_Properties(t *testing.T) {
 	for seed := range uint64(3000) {
 		r := rand.New(rand.NewPCG(seed, 11))
 		nodes := randomDAG(r)
-		results := randomResults(r, nodes)
-		for range r.IntN(len(nodes)) {
-			d := Advance(nodes)
-			apply(t, nodes, d, map[string]int{})
-			if d.Done {
-				break
-			}
-			n := pickQueued(t, r, nodes)
-			n.State, n.Reason, n.Taken = results[n.Key].state, results[n.Key].reason, results[n.Key].taken
-		}
-		running := map[string]bool{}
-		for i := range nodes {
-			if nodes[i].State == Queued && r.IntN(2) == 0 {
-				nodes[i].State, running[nodes[i].Key] = Running, true
-			}
-		}
+		playPartly(t, r, nodes)
+		running := claimSome(r, nodes)
 		d := Kill(nodes)
 		apply(t, nodes, d, map[string]int{})
-		for _, n := range nodes {
-			if running[n.Key] != (n.State == Running) || (!running[n.Key] && !n.State.Terminal()) {
-				t.Fatalf("seed %d: %s is %s after kill", seed, n.Key, n.State)
-			}
-		}
+		checkKilled(t, seed, nodes, running)
 		if d.Done != (len(running) == 0) {
 			t.Fatalf("seed %d: done=%v with %d running", seed, d.Done, len(running))
 		}
-		for i := range nodes {
-			if nodes[i].State == Running {
-				nodes[i].State = Killed
-			}
+		for key := range running {
+			find(nodes, key).State = Killed
 		}
 		if last := Kill(nodes); !last.Done || last.Outcome != KilledRun || len(last.Transitions) != 0 {
 			t.Fatalf("seed %d: %+v", seed, last)
+		}
+	}
+}
+
+// playPartly finishes a random number of tasks.
+func playPartly(t *testing.T, r *rand.Rand, nodes []Node) {
+	t.Helper()
+	results := randomResults(r, nodes)
+	for range r.IntN(len(nodes)) {
+		d := Advance(nodes)
+		apply(t, nodes, d, map[string]int{})
+		if d.Done {
+			return
+		}
+		n := pickQueued(t, r, nodes)
+		n.State, n.Reason, n.Taken = results[n.Key].state, results[n.Key].reason, results[n.Key].taken
+	}
+}
+
+// claimSome marks some of the queued tasks running.
+func claimSome(r *rand.Rand, nodes []Node) map[string]bool {
+	running := map[string]bool{}
+	for i := range nodes {
+		if nodes[i].State == Queued && r.IntN(2) == 0 {
+			nodes[i].State, running[nodes[i].Key] = Running, true
+		}
+	}
+	return running
+}
+
+func checkKilled(t *testing.T, seed uint64, nodes []Node, running map[string]bool) {
+	t.Helper()
+	for _, n := range nodes {
+		if running[n.Key] != (n.State == Running) || (!running[n.Key] && !n.State.Terminal()) {
+			t.Fatalf("seed %d: %s is %s after kill", seed, n.Key, n.State)
 		}
 	}
 }
