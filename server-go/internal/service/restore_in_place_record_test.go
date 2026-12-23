@@ -9,14 +9,21 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
+// recordsFail fails the conditional write too: the one that closes a restore.
+type recordsFail struct{ *failingStore }
+
+func (s recordsFail) UpdateIfStatus(*domain.DatabaseInstance, string) error { return s.updateErr }
+
 // withFailingRecords is the restorer over a store whose status writes fail.
 func withFailingRecords(t *testing.T, w *inPlaceWorld) *InPlaceRestore {
 	t.Helper()
-	return NewInPlaceRestore(InPlaceRestoreConfig{
+	restorer := NewInPlaceRestore(InPlaceRestoreConfig{
 		Projects:  w,
-		Instances: &failingStore{InstanceStore: w.instances, updateErr: errors.New("disk full")},
+		Instances: recordsFail{&failingStore{InstanceStore: w.instances, updateErr: errors.New("disk full")}},
 		Probe:     w,
 	})
+	restorer.after = immediately
+	return restorer
 }
 
 func TestInPlaceRestore_AStatusThatCannotBeRecordedStopsBeforeTheSwap(t *testing.T) {
@@ -71,6 +78,12 @@ func TestInPlaceRestore_RollbacksAnswerEvenWhenTheirStatusCannotBeWritten(t *tes
 			w.replaceErrs = c.failures
 			restorer := withFailingRecords(t, w)
 			inst, _ := w.instances.FindByProjectID("proj-a")
+			// As Restore leaves the row before it replaces the database.
+			replacing := inst.Clone()
+			replacing.Status, replacing.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepReplacing
+			if err := w.instances.Update(replacing); err != nil {
+				t.Fatal(err)
+			}
 			var safety *safetyBackup
 			if inst.Status == string(domain.StatusActive) {
 				safety = &safetyBackup{id: "safety-1", target: map[string]interface{}{"backupID": "safety-1"}}

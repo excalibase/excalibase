@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -94,6 +95,8 @@ type InPlaceProjects interface {
 // so a plan at its project limit can restore. The running database is backed
 // up first; a replace that cannot be proved is rolled back to that backup.
 type InPlaceRestore struct {
+	// after spaces the tries of the closing write; tests replace it.
+	after     func(time.Duration) <-chan time.Time
 	projects  InPlaceProjects
 	instances storage.InstanceStore
 	probe     DatabaseProbe
@@ -112,7 +115,7 @@ type InPlaceRestoreConfig struct {
 }
 
 func NewInPlaceRestore(c InPlaceRestoreConfig) *InPlaceRestore {
-	return &InPlaceRestore{projects: c.Projects, instances: c.Instances, probe: c.Probe, observers: c.Observers}
+	return &InPlaceRestore{projects: c.Projects, instances: c.Instances, probe: c.Probe, observers: c.Observers, after: time.After}
 }
 
 // Restore replaces projectID's database with cluster, reporting its phases.
@@ -136,11 +139,12 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
 	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, ""); err != nil {
+		r.returnUntouched(ctx, inst)
 		return err
 	}
 	cause := r.replace(ctx, cluster, inst, target)
 	if cause == nil {
-		return r.setStatus(inst.ProjectID, domain.StatusActive, "", "")
+		return r.closeAs(inst.ProjectID, domain.StatusActive, "", "")
 	}
 	log.Printf("in-place restore %s: %v", projectID, cause)
 	if rollback != nil && errors.Is(cause, ErrDatabaseNotReplaced) {
@@ -149,12 +153,27 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	return r.rollBack(ctx, cluster, inst, rollback, cause)
 }
 
+// returnUntouched covers a first write that landed with only its answer lost:
+// the running database was not touched, so once it answers it goes back.
+func (r *InPlaceRestore) returnUntouched(ctx context.Context, inst *domain.DatabaseInstance) {
+	if inst.Status != string(domain.StatusActive) {
+		return
+	}
+	err := r.probe.Probe(ctx, inst.ProjectID)
+	if err == nil {
+		err = r.closeAs(inst.ProjectID, domain.StatusActive, "", "")
+	}
+	if err != nil {
+		log.Printf("in-place restore %s: return the untouched project: %v", inst.ProjectID, err)
+	}
+}
+
 // resumeUnchanged returns a project whose database was never replaced to service.
 func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
 	if err := r.projects.RestartReplication(ctx, inst); err != nil {
 		log.Printf("in-place restore %s: restart replication: %v", inst.ProjectID, err)
 	}
-	if err := r.setStatus(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
+	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
 		return err
 	}
 	return &InPlaceRestoreError{Public: "the restore could not start, so nothing was changed; try again", Cause: cause}
@@ -229,7 +248,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		if inst.CurrentStep == domain.RestoreStepRestoreStopped && inst.FailureReason != "" {
 			reason = inst.FailureReason
 		}
-		if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
+		if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
 			log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
 		}
 		return &InPlaceRestoreError{Public: reason, Cause: cause}
@@ -241,7 +260,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		if waiter, ok := cluster.(HostFirewallWaiter); ok {
 			if err := waiter.WaitHostFirewall(ctx); err != nil {
 				reason := fmt.Sprintf(RestoreFirewallDownFormat, safety.id)
-				if statusErr := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); statusErr != nil {
+				if statusErr := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); statusErr != nil {
 					log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, statusErr)
 				}
 				return &InPlaceRestoreError{Public: reason, Cause: errors.Join(cause, err)}
@@ -250,12 +269,12 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	}
 	if err := r.replace(ctx, cluster, inst, safety.target); err != nil {
 		reason := fmt.Sprintf(RestoreNotPutBackFormat, safety.id)
-		if statusErr := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); statusErr != nil {
+		if statusErr := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); statusErr != nil {
 			log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, statusErr)
 		}
 		return &InPlaceRestoreError{Public: reason, Cause: errors.Join(cause, err)}
 	}
-	if err := r.setStatus(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
+	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
 		return err
 	}
 	return &InPlaceRestoreError{
@@ -268,15 +287,69 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 // deletion protection and everything else as they are, and tells the
 // observers.
 func (r *InPlaceRestore) setStatus(projectID string, status domain.ProvisioningStage, step, reason string) error {
+	row, err := r.projectRow(projectID)
+	if err != nil {
+		return err
+	}
+	row.Status, row.CurrentStep, row.FailureReason = string(status), step, reason
+	return r.recorded(projectID, status, r.instances.Update(row))
+}
+
+// recordStatusFailed names the status that could not be written on a project.
+const recordStatusFailed = "record project %s %s: %w"
+
+// closingWriteWaits are the pauses between tries of the write that ends a
+// restore: long enough to outlast a platform database failover.
+var closingWriteWaits = []time.Duration{
+	time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second,
+	15 * time.Second, 30 * time.Second, 30 * time.Second,
+}
+
+// closeAs records how a restore ended. It is tried again, under the lease this
+// run holds, because what it proved about the database is known only here. A
+// project that is no longer RESTORING is someone else's and is left alone.
+// Past the last try the recovery pass settles the row as stopped.
+func (r *InPlaceRestore) closeAs(projectID string, status domain.ProvisioningStage, step, reason string) error {
+	err := r.tryClose(projectID, status, step, reason)
+	for _, wait := range closingWriteWaits {
+		if err == nil || errors.Is(err, storage.ErrProjectStatusChanged) || errors.Is(err, storage.ErrProjectDeleting) {
+			break
+		}
+		log.Printf("in-place restore %s: %v; trying again", projectID, err)
+		<-r.after(wait)
+		err = r.tryClose(projectID, status, step, reason)
+	}
+	return err
+}
+
+func (r *InPlaceRestore) tryClose(projectID string, status domain.ProvisioningStage, step, reason string) error {
+	row, err := r.projectRow(projectID)
+	if err != nil {
+		return err
+	}
+	// An earlier try landed and only its answer was lost.
+	if row.Status == string(status) && row.CurrentStep == step && row.FailureReason == reason {
+		return r.recorded(projectID, status, nil)
+	}
+	if row.Status != string(domain.StatusRestoring) {
+		return fmt.Errorf(recordStatusFailed, projectID, status, storage.ErrProjectStatusChanged)
+	}
+	row.Status, row.CurrentStep, row.FailureReason = string(status), step, reason
+	return r.recorded(projectID, status, r.instances.UpdateIfStatus(row, string(domain.StatusRestoring)))
+}
+
+func (r *InPlaceRestore) projectRow(projectID string) (*domain.DatabaseInstance, error) {
 	row, err := r.instances.FindByProjectID(projectID)
 	if err != nil || row == nil {
-		return fmt.Errorf("read project %s: %w", projectID, errors.Join(err, storage.ErrProjectNotFound))
+		return nil, fmt.Errorf(readProjectFailed, projectID, errors.Join(err, storage.ErrProjectNotFound))
 	}
-	row.Status = string(status)
-	row.CurrentStep = step
-	row.FailureReason = reason
-	if err := r.instances.Update(row); err != nil {
-		return fmt.Errorf("record project %s %s: %w", projectID, status, err)
+	return row, nil
+}
+
+// recorded tells the observers of a status that was written.
+func (r *InPlaceRestore) recorded(projectID string, status domain.ProvisioningStage, err error) error {
+	if err != nil {
+		return fmt.Errorf(recordStatusFailed, projectID, status, err)
 	}
 	for _, o := range r.observers {
 		o.ProjectStatusChanged(projectID, string(status))
