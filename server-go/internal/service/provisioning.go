@@ -505,7 +505,7 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 		pulling := provisioner.NewProvisionContext(nil, nil)
 		pulling.SetStage(domain.StageContainerCreation)
 		pulling.SetStep("pull image")
-		return admitted.fail(ctx, inst, req, pulling.Fail(err), pulling), nil
+		return admitted.failed(ctx, inst, req, pulling.Fail(err), pulling), nil
 	}
 	// Nothing below the provisioner has a timeout of its own: an exec whose
 	// commit waits on dead standbys would hold the row PROVISIONING for good.
@@ -548,7 +548,7 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 		if errors.Is(context.Cause(ctx), deadline) {
 			failure = pc.Fail(deadline)
 		}
-		return admitted.fail(ctx, inst, req, failure, pc)
+		return admitted.failed(ctx, inst, req, failure, pc)
 	}
 	defer func() {
 		if r := recover(); r != nil {

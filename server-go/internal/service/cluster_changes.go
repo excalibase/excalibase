@@ -269,7 +269,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 		return err
 	}
 	if inst.DBType == domain.MySQL {
-		return s.applyMySQLPlan(ctx, inst, orgTier, plan)
+		return countPlanChange(projectID, choices, s.applyMySQLPlan(ctx, inst, orgTier, plan))
 	}
 	change, err := s.checkTierChange(ctx, inst, orgTier, plan)
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 	if !choices.acceptRestart && k8s.PlanChangeRestarts(change.cluster, change.retiered) {
 		return ErrRestartNotAccepted
 	}
-	return s.commitTierChange(ctx, inst, change)
+	return countPlanChange(projectID, choices, s.commitTierChange(ctx, inst, change))
 }
 
 // tierChangePlan is the organization's plan, sized to the database's own copies.
@@ -354,14 +354,14 @@ func (s *ProvisioningService) commitTierChange(ctx context.Context, inst *domain
 		})
 	}); err != nil {
 		putBack()
-		return fmt.Errorf("apply the %s plan to the cluster: %w", change.orgTier, err)
+		return started(fmt.Errorf("apply the %s plan to the cluster: %w", change.orgTier, err))
 	}
 	previousTier := inst.Tier
 	inst.Tier = change.orgTier
 	if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
 		inst.Tier = previousTier
 		putBack()
-		return errors.Join(fmt.Errorf("record the %s plan: %w", change.orgTier, err), s.restoreSizing(ctx, inst, change.cluster))
+		return started(errors.Join(fmt.Errorf("record the %s plan: %w", change.orgTier, err), s.restoreSizing(ctx, inst, change.cluster)))
 	}
 	return s.recordPlanCopies(ctx, inst, change.plan)
 }

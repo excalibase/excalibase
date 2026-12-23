@@ -326,18 +326,18 @@ func (s *ProvisioningService) applyMySQLTier(ctx context.Context, inst *domain.D
 	}
 	if err := s.reserveMySQLPlan(ctx, inst, mysql, orgTier, plan); err != nil {
 		putBack()
-		return err
+		return started(err)
 	}
 	previous, previousSchedule := inst.Tier, inst.BackupSchedule
 	if err := s.moveMySQLBackupPlan(ctx, inst, mysql, orgTier, plan); err != nil {
 		putBack()
-		return err
+		return started(err)
 	}
 	inst.Tier = orgTier
 	if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
 		inst.Tier, inst.BackupSchedule = previous, previousSchedule
 		putBack()
-		return fmt.Errorf("record the %s plan: %w", orgTier, err)
+		return started(fmt.Errorf("record the %s plan: %w", orgTier, err))
 	}
 	namespace, projectID, instances := inst.Namespace, inst.ProjectID, plan.Instances
 	s.startInBackground(func() {

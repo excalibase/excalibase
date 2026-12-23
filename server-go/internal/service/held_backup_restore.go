@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
@@ -275,7 +276,16 @@ func (r *HeldBackupRestorer) fail(ctx context.Context, req HeldRestoreRequest, b
 		log.Printf("ERROR: remove the database %s of a failed held backup restore: %v", databaseID, err)
 		details["removeFailed"] = true
 	}
+	// One still filed as being loaded is removed, and counted, by the recovery pass.
+	if row, err := r.instances.FindByProjectID(databaseID); err != nil || !filedAsLoading(row) {
+		countFailedOperation(metrics.OperationRestore, databaseID, nil)
+	}
 	r.record(ctx, req.ActorID, req.ClientIP, auditHeldRestoreFail, backup.ID, details)
+}
+
+// filedAsLoading is a database a held restore created and is still loading, which the recovery pass looks for.
+func filedAsLoading(inst *domain.DatabaseInstance) bool {
+	return inst != nil && inst.Status == string(domain.StatusRestoring) && inst.CurrentStep == domain.RestoreStepLoadingHeldBackup
 }
 
 // load streams the object into the restore command of the new database and demands the command's completion mark.

@@ -272,7 +272,7 @@ func (s *ProvisioningService) admitNewContainerDatabase(ctx context.Context, con
 		req.ContainerID = container.ID
 	}
 	admitted := &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
-		fail: s.handleProvisionFailure}
+		fail: s.handleProvisionFailure, countAs: metrics.OperationAddDatabase}
 	return admitted, admitted.holdUntilRegistered(release), nil
 }
 
