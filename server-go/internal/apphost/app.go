@@ -152,7 +152,7 @@ func IsNotServable(status string) bool { return status != StatusRunning }
 type SecretRef struct {
 	// Path is the vault path, which must sit under the project's own
 	// "projects/{projectID}/" prefix.
-	Path string `json:"path"`
+	Path string `json:"path,omitempty"`
 	// Key is the field within the secret at Path.
 	Key string `json:"key"`
 }

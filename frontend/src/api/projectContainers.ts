@@ -23,7 +23,6 @@ export interface ProjectContainer {
   orgId: string;
   name: string;
   status: string;
-  namespace: string;
   createdAt: string;
   services: ContainerService[];
   addFailure?: ContainerAddFailure;

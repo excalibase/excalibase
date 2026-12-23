@@ -741,7 +741,7 @@ func TestAppUpdateReplacesTheEnvSet(t *testing.T) {
 // Swapping a literal value for a secret reference must not leave the literal
 // behind: the two are mutually exclusive.
 func TestAppUpdateSwapsAValueForASecret(t *testing.T) {
-	r, _ := setupAppRouter(t)
+	r, store := setupAppRouter(t)
 	created := createAppForTest(t, r)
 	own := apphost.AppSecretRef(appTestProject, created.ID, "MODE")
 
@@ -758,8 +758,9 @@ func TestAppUpdateSwapsAValueForASecret(t *testing.T) {
 	if got.Env[0].Value != nil {
 		t.Errorf("the literal value must be gone, got %q", *got.Env[0].Value)
 	}
-	if got.Env[0].Secret == nil || *got.Env[0].Secret != own {
-		t.Errorf("the secret reference must be applied, got %+v", got.Env[0].Secret)
+	stored, _ := store.Get(appTestProject, created.ID)
+	if ref := stored.Env[0].Secret; ref == nil || *ref != own {
+		t.Errorf("the secret reference must be applied, got %+v", ref)
 	}
 }
 
