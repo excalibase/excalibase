@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -13,9 +14,21 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-type MigrationHandler struct{ svc *service.MigrationService }
+// migrationService is what the handler needs of the migration service.
+type migrationService interface {
+	ApplyMigration(ctx context.Context, projectID string, req domain.MigrationRequest) (*domain.MigrationRecord, error)
+	ListMigrations(ctx context.Context, projectID string) ([]domain.MigrationRecord, error)
+	GetMigration(ctx context.Context, projectID, id string) (*domain.MigrationRecord, error)
+	PlanMigrations(ctx context.Context, projectID string, items []domain.MigrationRequest) ([]domain.MigrationPlanItem, error)
+}
+
+type MigrationHandler struct{ svc migrationService }
 
 func NewMigrationHandler(svc *service.MigrationService) *MigrationHandler {
+	return &MigrationHandler{svc: svc}
+}
+
+func newMigrationHandlerFor(svc migrationService) *MigrationHandler {
 	return &MigrationHandler{svc: svc}
 }
 
@@ -23,7 +36,17 @@ func (h *MigrationHandler) Routes(r chi.Router) {
 	r.Get("/", h.List)
 	r.Post("/", h.Apply)
 	r.Post("/pending", h.Pending)
+	r.Get("/{migrationId}", h.Get)
 }
+
+// headerLocation names the run a 202 answer points at.
+const headerLocation = "Location"
+
+// maxIdempotencyKey bounds the Idempotency-Key header a caller may send.
+const maxIdempotencyKey = 100
+
+// retryAfterSeconds is what a caller is told to wait when the replica runs as many migrations as it may.
+const retryAfterSeconds = "30"
 
 func (h *MigrationHandler) List(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
@@ -33,7 +56,28 @@ func (h *MigrationHandler) List(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "migration history could not be read", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, list)
+	public := make([]domain.MigrationRecord, len(list))
+	for i := range list {
+		public[i] = list[i].Public()
+	}
+	writeJSON(w, public)
+}
+
+// Get answers one migration, RUNNING while it runs. An id the project does not hold, and one that is another
+// project's, answer the same 404.
+func (h *MigrationHandler) Get(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "projectId")
+	rec, err := h.svc.GetMigration(r.Context(), projectID, chi.URLParam(r, "migrationId"))
+	if errors.Is(err, service.ErrMigrationNotFound) {
+		httpError(w, "migration not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Printf("ERROR: read migration of project %s: %v", projectID, err)
+		httpError(w, "the migration could not be read", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, rec.Public())
 }
 
 func (h *MigrationHandler) Apply(w http.ResponseWriter, r *http.Request) {
@@ -45,12 +89,35 @@ func (h *MigrationHandler) Apply(w http.ResponseWriter, r *http.Request) {
 	if user := auth.GetUser(r.Context()); user != nil {
 		req.AppliedBy = user.ID
 	}
+	req.Async = prefersAsync(r)
+	req.IdempotencyKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(req.IdempotencyKey) > maxIdempotencyKey {
+		httpError(w, "the Idempotency-Key is at most 100 characters", http.StatusBadRequest)
+		return
+	}
 	rec, err := h.svc.ApplyMigration(r.Context(), chi.URLParam(r, "projectId"), req)
 	if err != nil {
 		migrationFailure(w, err)
 		return
 	}
-	writeJSON(w, rec)
+	if rec.Status == "RUNNING" {
+		w.Header().Set(headerLocation, strings.TrimRight(r.URL.Path, "/")+"/"+rec.ID)
+		writeJSONStatus(w, http.StatusAccepted, rec.Public())
+		return
+	}
+	writeJSON(w, rec.Public())
+}
+
+// prefersAsync is a request that asks for its answer at once (RFC 7240: Prefer: respond-async).
+func prefersAsync(r *http.Request) bool {
+	for _, value := range r.Header.Values("Prefer") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "respond-async") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Pending reads the migrations in the body against the history and runs none of them.
@@ -78,6 +145,9 @@ func migrationFailure(w http.ResponseWriter, err error) {
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, service.ErrMigrationApplied), errors.Is(err, service.ErrMigrationDrift), errors.Is(err, service.ErrMigrationBusy):
 		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrMigrationTooManyRuns):
+		w.Header().Set(headerRetryAfter, retryAfterSeconds)
+		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	default:
 		httpError(w, safeError(err), http.StatusInternalServerError)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -33,6 +34,15 @@ type MigrationHistoryStore interface {
 	ImportAll(ctx context.Context, records []domain.MigrationRecord) (int, error)
 	// ReplaceAll makes records, owned by projectID, the whole history of projectID, in one transaction.
 	ReplaceAll(ctx context.Context, projectID string, records []domain.MigrationRecord) error
+	// Get is one record, or nil when the project holds none under that id.
+	Get(ctx context.Context, projectID, id string) (*domain.MigrationRecord, error)
+	// Settle replaces a RUNNING record by its final form. It reports false, writing nothing, when the row is
+	// missing or no longer RUNNING: the first settlement stays.
+	Settle(ctx context.Context, record domain.MigrationRecord) (bool, error)
+	// Heartbeat moves the heartbeat of a RUNNING record, and reports false when the row is no longer RUNNING.
+	Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error)
+	// ListRunning is every RUNNING record of every project.
+	ListRunning(ctx context.Context) ([]domain.MigrationRecord, error)
 }
 
 // maxIDAttempts bounds the search for a free id among migrations recorded in the same nanosecond.
@@ -173,8 +183,34 @@ func (h *MigrationHistory) CopyMigrationHistory(ctx context.Context, sourceID, t
 	if err != nil {
 		return err
 	}
+	// A run belongs to the database it started on; the copy's reaper would settle it for a database that never ran it.
+	records = slices.DeleteFunc(records, func(r domain.MigrationRecord) bool { return r.Status == migrationStatusRunning })
 	if err := h.table.ReplaceAll(ctx, targetID, records); err != nil {
 		return fmt.Errorf("place migration history of %s: %w", targetID, err)
 	}
 	return nil
+}
+
+// Get is one record of a project, or nil.
+func (h *MigrationHistory) Get(ctx context.Context, projectID, id string) (*domain.MigrationRecord, error) {
+	record, err := h.table.Get(ctx, projectID, id)
+	if err != nil {
+		return nil, fmt.Errorf("read migration record %s: %w", id, err)
+	}
+	return record, nil
+}
+
+// Settle saves the final form of a RUNNING record; false means another settler was first.
+func (h *MigrationHistory) Settle(ctx context.Context, record domain.MigrationRecord) (bool, error) {
+	return h.table.Settle(ctx, record)
+}
+
+// Heartbeat marks a RUNNING record alive; false means it is no longer RUNNING.
+func (h *MigrationHistory) Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error) {
+	return h.table.Heartbeat(ctx, projectID, id, at)
+}
+
+// ListRunning is every RUNNING record of every project.
+func (h *MigrationHistory) ListRunning(ctx context.Context) ([]domain.MigrationRecord, error) {
+	return h.table.ListRunning(ctx)
 }
