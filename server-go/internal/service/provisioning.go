@@ -1787,7 +1787,7 @@ func (s *ProvisioningService) checkClusterCapacity(tier config.TierConfig, docum
 	if documentWatcher {
 		pods++
 	}
-	if err := requirePodSlots(cap, pods, "provision tier "+tier.CPUString()); err != nil {
+	if err := requireSlotsAndOneServer(cap, tier, pods); err != nil {
 		return err
 	}
 	// Allocatable=0 means we couldn't read node status (mock or stale API

@@ -125,3 +125,31 @@ func loggedNotEnoughNodes(refused *NotEnoughNodesError) error {
 	log.Printf("INFO: %s", refused.Detail())
 	return refused
 }
+
+// requireSlotsAndOneServer refuses a database with no pod slots, or whose instance no single server can hold:
+// room summed over the servers does not place a pod. Servers that report no size are unknown, not full.
+func requireSlotsAndOneServer(capacity k8s.ClusterCapacity, tier config.TierConfig, pods int64) error {
+	if err := requirePodSlots(capacity, pods, "provision tier "+tier.CPUString()); err != nil {
+		return err
+	}
+	cpu, memory, err := quantities(tier.CPU, tier.Memory)
+	if err != nil {
+		log.Printf("WARN: tier resource parse failed (proceeding anyway): %v", err)
+		return nil
+	}
+	sized := false
+	for _, node := range capacity.Nodes {
+		if node.AllocatableCPUMilli == 0 || node.AllocatableMemBytes == 0 {
+			continue
+		}
+		sized = true
+		if !node.Tainted && node.Fits(cpu, memory, capacity.HeadroomPercent) {
+			return nil
+		}
+	}
+	if !sized {
+		return nil
+	}
+	log.Printf("INFO: provision refused (no one server has room): tier=%s", tier.CPUString())
+	return ErrNotEnoughCapacity
+}
