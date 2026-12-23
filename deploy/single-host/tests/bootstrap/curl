@@ -32,6 +32,8 @@ for arg in "$@"; do
   prev=$arg
 done
 printf '%s %s %s\n' "$METHOD" "$URL" "$DATA" >> "$CALL_LOG"
+# A call with no time limit hangs the install when provisioning accepts and says nothing.
+case " $* " in *" --max-time "*) ;; *) printf 'NOLIMIT %s\n' "$URL" >> "$CALL_LOG" ;; esac
 
 CODE=200
 OPEN_VAULT='{"initialized":true,"sealed":false}'

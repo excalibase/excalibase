@@ -5,15 +5,25 @@
 # permission this version adds (EXC-662).
 set -u
 
-apk add --no-cache jq openssl >/dev/null 2>&1 || { echo "could not install jq/openssl"; exit 1; }
+apk add --no-cache curl jq openssl >/dev/null 2>&1 || { echo "could not install curl/jq/openssl"; exit 1; }
 
 STUB=/stub
 mkdir -p "$STUB"
 cp /suite/curl "$STUB/curl"
 printf '#!/bin/sh\nexit 0\n' > "$STUB/apk"
-# Waits are not slept through: the cases below count the health checks instead.
-printf '#!/bin/sh\nexit 0\n' > "$STUB/sleep"
-chmod +x "$STUB/curl" "$STUB/apk" "$STUB/sleep"
+# Waits are not slept through: a sleep moves a pretend clock on, which `date +%s`
+# reads. CLOCK_STEP also moves it on at each read, for a call that takes long.
+cat > "$STUB/sleep" <<'SH'
+#!/bin/sh
+echo $(($(cat /tmp/clock 2>/dev/null || echo 1000) + $1)) > /tmp/clock
+SH
+cat > "$STUB/date" <<'SH'
+#!/bin/sh
+now=$(($(cat /tmp/clock 2>/dev/null || echo 1000) + ${CLOCK_STEP:-0}))
+echo "$now" > /tmp/clock
+echo "$now"
+SH
+chmod +x "$STUB/curl" "$STUB/apk" "$STUB/sleep" "$STUB/date"
 PATH="$STUB:$PATH"
 export PATH
 
@@ -49,8 +59,8 @@ CASE=
 start() {
   CASE=$1
   unset S3_PUBLIC_URL ME_FAIL VAULT_STATUS REGISTERED LOGIN_FAIL PRINCIPALS_EXIST STORED_AUTH_PERMISSIONS \
-    STORED_GRAPHQL_PERMISSIONS LISTING_CODE REVOKE_FAIL ADMIN_PASSWORD DOWN_FOR
-  rm -f /tmp/stub-health
+    STORED_GRAPHQL_PERMISSIONS LISTING_CODE REVOKE_FAIL ADMIN_PASSWORD DOWN_FOR CLOCK_STEP
+  rm -f /tmp/stub-health /tmp/clock
   SIGNING_PRIVATE='{"key":"stored-private-key"}'
   export SIGNING_PRIVATE
   rm -rf "$SECRETS_DIR" /tmp/stub-principal-*
@@ -118,6 +128,7 @@ expect_recorded graphql-token "$WANT_GRAPHQL"
 expect_owned auth-token 65532
 expect_owned graphql-token 1000
 expect_not_called "DELETE"
+expect_not_called "NOLIMIT"
 if grep -F '/api/auth/tokens {"name":"svc-auth"' "$CALL_LOG" | grep -qF "$PROVIDERS_GRANT"; then
   ok "svc-auth minted with the provider grant"
 else bad "svc-auth minted without $PROVIDERS_GRANT"; fi
@@ -140,6 +151,21 @@ expect_not_called "/api/auth/register"
 if grep -q "did not answer .* after 15 minutes" "$OUTPUT" && grep -q "logs provisioning" "$OUTPUT"; then
   ok "says what to look at"
 else bad "no clear message"; fi
+
+# A listener that takes the connection and never answers, asked with the real curl.
+start "provisioning accepts and says nothing"
+: > /tmp/connections
+nc -lk -p 24999 -e sh -c 'echo x >> /tmp/connections; exec /bin/sleep 600' &
+SILENT=$!
+mv "$STUB/curl" "$STUB/curl.off"
+: > "$CALL_LOG"
+CLOCK_STEP=300 PROVISIONING_URL=http://127.0.0.1:24999 timeout 60 sh /bootstrap.sh > "$OUTPUT" 2>&1
+RC=$?
+mv "$STUB/curl.off" "$STUB/curl"
+kill "$SILENT"
+expect_rc 1
+if [ "$(wc -l < /tmp/connections)" -ge 2 ]; then ok "asked again"; else bad "the first check never returned"; fi
+if grep -q "did not answer .* after 15 minutes" "$OUTPUT"; then ok "gives up by the clock"; else bad "no give-up message"; fi
 
 start "restart with current tokens"
 installed recorded
