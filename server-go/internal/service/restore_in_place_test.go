@@ -316,6 +316,8 @@ func TestInPlaceRestore_AgainAfterAnInterruptionSkipsTheSafetyBackup(t *testing.
 	project.FailureReason = "interrupted"
 	w, restorer := newInPlaceWorld(t, project)
 
+	// Nothing answers, so there is nothing to back up.
+	w.probeErrs = []error{errors.New("no database answers")}
 	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -335,6 +337,8 @@ func TestInPlaceRestore_AgainAfterAnInterruptionThatFailsStaysStopped(t *testing
 	w, restorer := newInPlaceWorld(t, project)
 	w.replaceErrs = []error{errors.New("boom")}
 
+	// Nothing answers, so there is nothing to back up.
+	w.probeErrs = []error{errors.New("no database answers")}
 	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err == nil {
 		t.Fatal("want an error")
 	}

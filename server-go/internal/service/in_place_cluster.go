@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -19,6 +20,23 @@ import (
 
 // notReplaced marks a failure that left the old database where it was.
 func notReplaced(err error) error { return fmt.Errorf(wrappedPair, ErrDatabaseNotReplaced, err) }
+
+// ErrDatabaseUnverified is a failed replace after which the database could not
+// be read: it may or may not still be there.
+var ErrDatabaseUnverified = errors.New("the database could not be checked")
+
+// inPlaceRemovalLimit bounds removing a database and reading back what a
+// failed removal did. It runs apart from the caller's context: a removal left
+// half-asked would be answered by nobody.
+const inPlaceRemovalLimit = 10 * time.Minute
+
+func removalContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), inPlaceRemovalLimit)
+}
+
+func unverified(errs ...error) error {
+	return fmt.Errorf(wrappedPair, ErrDatabaseUnverified, errors.Join(errs...))
+}
 
 // readCluster is the cluster's object; nil with no error means the cluster
 // answered that there is none.
@@ -39,9 +57,11 @@ func clusterIdentityOf(ctx context.Context, kube k8s.KubeClient, gvr schema.Grou
 }
 
 // deleteCluster returns nil only when the delete took hold. A delete call that
-// failed may have been carried out, so the cluster is read back; anything
-// short of "gone" or "going" is not replaced.
+// failed may have been carried out, so the cluster is read back: still there
+// is "not replaced", unreadable is unverified, gone or going is done.
 func deleteCluster(ctx context.Context, kube k8s.KubeClient, poller provisioner.Poller, gvr schema.GroupVersionResource, namespace, name string) error {
+	ctx, cancel := removalContext(ctx)
+	defer cancel()
 	deleteErr := kube.DeleteCRD(ctx, gvr, namespace, name)
 	if deleteErr == nil {
 		return nil
@@ -52,8 +72,12 @@ func deleteCluster(ctx context.Context, kube k8s.KubeClient, poller provisioner.
 		standing = found
 		return err == nil, nil
 	})
-	if readErr != nil || standing {
-		return notReplaced(fmt.Errorf("delete the project's cluster: %w", errors.Join(deleteErr, readErr)))
+	cause := fmt.Errorf("delete the project's cluster: %w", deleteErr)
+	switch {
+	case readErr != nil:
+		return unverified(cause, readErr)
+	case standing:
+		return notReplaced(cause)
 	}
 	return nil
 }
@@ -61,7 +85,7 @@ func deleteCluster(ctx context.Context, kube k8s.KubeClient, poller provisioner.
 // replacementTemplate is the definition the replacement is built from: the one
 // an earlier replace saved before it deleted the cluster, or else the live
 // cluster, saved now. A definition whose own cluster is still running was
-// saved by a replace that deleted nothing, and is read again.
+// saved by a replace that deleted nothing, and is updated where it lies.
 func replacementTemplate(ctx context.Context, kube k8s.KubeClient, gvr schema.GroupVersionResource, inst *domain.DatabaseInstance, name string) (*unstructured.Unstructured, error) {
 	secretName := inPlaceTemplateSecret(inst.Infra)
 	saved, err := savedTemplate(ctx, kube, inst.Namespace, secretName)
@@ -72,7 +96,8 @@ func replacementTemplate(ctx context.Context, kube k8s.KubeClient, gvr schema.Gr
 	if err != nil {
 		return nil, fmt.Errorf("read the project's cluster: %w", err)
 	}
-	stale := saved != nil && live != nil && live.GetUID() != "" && live.GetUID() == saved.GetUID()
+	// A cluster that is going is not running: its saved definition is all that is left of it.
+	stale := saved != nil && live != nil && live.GetDeletionTimestamp() == nil && live.GetUID() != "" && live.GetUID() == saved.GetUID()
 	if saved != nil && !stale {
 		return saved, nil
 	}
@@ -83,12 +108,11 @@ func replacementTemplate(ctx context.Context, kube k8s.KubeClient, gvr schema.Gr
 	if err != nil {
 		return nil, fmt.Errorf("save the cluster definition: %w", err)
 	}
+	write := kube.CreateSecret
 	if stale {
-		if err := kube.DeleteSecret(ctx, inst.Namespace, secretName); err != nil {
-			return nil, fmt.Errorf("replace the saved cluster definition: %w", err)
-		}
+		write = kube.UpdateSecret
 	}
-	if err := kube.CreateSecret(ctx, inst.Namespace, secretName, map[string][]byte{inPlaceTemplateKey: raw}); err != nil {
+	if err := write(ctx, inst.Namespace, secretName, map[string][]byte{inPlaceTemplateKey: raw}); err != nil {
 		return nil, fmt.Errorf("save the cluster definition: %w", err)
 	}
 	return live, nil

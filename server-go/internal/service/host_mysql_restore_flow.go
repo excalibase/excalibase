@@ -141,23 +141,25 @@ func (a *HostMySQLBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *dom
 func (a *HostMySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
 	point, err := a.pointOf(ctx, inst, target)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	restore, err := a.planRestoreAt(ctx, inst, point)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	unlock, err := a.lock(ctx, inst.ProjectID)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	defer unlock()
 	// Last before the data goes: the rebuilt database must be able to start.
 	if err := a.mysql.RequireHostFirewall(ctx); err != nil {
-		return fmt.Errorf("%w: %w", ErrDatabaseNotReplaced, err)
+		return notReplaced(err)
 	}
-	if err := a.mysql.RemoveData(ctx, inst.ProjectID); err != nil {
-		return fmt.Errorf("remove the project's database: %w", err)
+	removal, cancel := removalContext(ctx)
+	defer cancel()
+	if err := a.mysql.RemoveData(removal, inst.ProjectID); err != nil {
+		return a.keptAfterFailedRemoval(removal, inst, restore, fmt.Errorf("remove the project's database: %w", err))
 	}
 	pc := provisioner.NewProvisionContext(nil, nil)
 	if _, err := a.build(ctx, pc, inst.ProjectID, restore); err != nil {
@@ -170,6 +172,26 @@ func (a *HostMySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *doma
 		return err
 	}
 	return nil
+}
+
+// DatabaseIdentity names the project's database container. See DatabaseIdentifier.
+func (a *HostMySQLBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (string, bool, error) {
+	state, err := a.docker.ContainerState(ctx, provisioner.MySQLContainerName(inst.ProjectID))
+	return state.ID, state.Found, err
+}
+
+// keptAfterFailedRemoval brings the database back when its data outlived a
+// removal that failed: it is then "not replaced". Data that cannot be read or
+// started is unverified; data that is gone is the failure it was.
+func (a *HostMySQLBackupAdapter) keptAfterFailedRemoval(ctx context.Context, inst *domain.DatabaseInstance, restore plannedRestore, cause error) error {
+	found, err := a.mysql.BringBack(ctx, inst.ProjectID, restore.image, restore.plan.Config)
+	switch {
+	case err != nil:
+		return unverified(cause, err)
+	case !found:
+		return cause
+	}
+	return notReplaced(cause)
 }
 
 // WaitHostFirewall waits for the database to be able to start again. See HostFirewallWaiter.

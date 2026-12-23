@@ -261,6 +261,35 @@ func (p *DockerMySQLProvisioner) WorkloadStopped(ctx context.Context, namespace,
 	return len(running) == 0, nil
 }
 
+// BringBack starts the project's database again over the data volume it has.
+// found is false when there is no volume any more, so no data to bring back.
+func (p *DockerMySQLProvisioner) BringBack(ctx context.Context, projectID, image string, plan config.TierConfig) (bool, error) {
+	volumes, err := p.volumes()
+	if err != nil {
+		return false, err
+	}
+	if _, err := volumes.VolumeLabels(ctx, MySQLVolumeName(projectID)); errors.Is(err, ErrVolumeNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("read the data volume: %w", err)
+	}
+	name := MySQLContainerName(projectID)
+	status, err := p.docker.ContainerStatus(ctx, name)
+	if err != nil {
+		return true, fmt.Errorf("container status: %w", err)
+	}
+	if status == containerNotFound {
+		_, err = p.StartOnVolume(ctx, projectID, image, plan)
+		return true, err
+	}
+	if status != containerRunning {
+		if err := p.start(ctx, name); err != nil {
+			return true, fmt.Errorf("start container: %w", err)
+		}
+	}
+	return true, p.AwaitServing(ctx, name)
+}
+
 // Deprovision removes the container with its volume and returns once it is
 // observed gone. An absent container counts as removed.
 func (p *DockerMySQLProvisioner) Deprovision(ctx context.Context, namespace, projectID string) error {

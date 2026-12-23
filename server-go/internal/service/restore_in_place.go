@@ -38,6 +38,7 @@ const (
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
 	RestorePutBackFormat      = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted         = "The restore did not start. Nothing was changed."
+	RestoreUnverified         = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
 )
 
 // InPlaceRestoreError is how an in-place restore that did not complete ends:
@@ -99,6 +100,13 @@ type InPlaceProjects interface {
 	AnnounceDatabaseReplaced(ctx context.Context, projectID string)
 }
 
+// RestoreAlerter tells staff about a restore that left a database nobody
+// could check, and that a later restore closed it.
+type RestoreAlerter interface {
+	DatabaseUnverified(ctx context.Context, projectID string)
+	DatabaseVerified(ctx context.Context, projectID string)
+}
+
 // InPlaceRestore replaces a project's database with its own backups at a
 // chosen point. The project keeps its id, slot, endpoints and credentials,
 // so a plan at its project limit can restore. The running database is backed
@@ -110,10 +118,11 @@ type InPlaceRestore struct {
 	instances storage.InstanceStore
 	probe     DatabaseProbe
 	observers []StatusObserver
+	alerter   RestoreAlerter
 }
 
 // InPlaceRestoreConfig wires an InPlaceRestore. Every field is required
-// except Observers.
+// except Observers and Alerter.
 type InPlaceRestoreConfig struct {
 	Projects  InPlaceProjects
 	Instances storage.InstanceStore
@@ -121,10 +130,11 @@ type InPlaceRestoreConfig struct {
 	// Observers are told each status the project is given, so pools holding
 	// connections to the old database drop them.
 	Observers []StatusObserver
+	Alerter   RestoreAlerter
 }
 
 func NewInPlaceRestore(c InPlaceRestoreConfig) *InPlaceRestore {
-	return &InPlaceRestore{projects: c.Projects, instances: c.Instances, probe: c.Probe, observers: c.Observers, after: time.After}
+	return &InPlaceRestore{projects: c.Projects, instances: c.Instances, probe: c.Probe, observers: c.Observers, alerter: c.Alerter, after: time.After}
 }
 
 // Restore replaces projectID's database with cluster, reporting its phases.
@@ -160,13 +170,39 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	}
 	cause := r.replace(ctx, cluster, inst, target)
 	if cause == nil {
-		return r.closeAs(inst.ProjectID, domain.StatusActive, "", "")
+		return r.finished(ctx, inst.ProjectID)
 	}
 	log.Printf("in-place restore %s: %v", projectID, cause)
+	// What follows a failure does not stop with whoever asked.
+	ctx = context.WithoutCancel(ctx)
+	if errors.Is(cause, ErrDatabaseUnverified) {
+		return r.stopUnverified(ctx, inst, cause)
+	}
 	if rollback != nil && errors.Is(cause, ErrDatabaseNotReplaced) {
 		return r.resumeUnchanged(ctx, inst, cause)
 	}
 	return r.rollBack(ctx, cluster, inst, rollback, before, cause)
+}
+
+// finished closes a restore that replaced the database.
+func (r *InPlaceRestore) finished(ctx context.Context, projectID string) error {
+	if r.alerter != nil {
+		r.alerter.DatabaseVerified(ctx, projectID)
+	}
+	return r.closeAs(projectID, domain.StatusActive, "", "")
+}
+
+// stopUnverified leaves stopped a project whose database could not be read,
+// promising nothing about it and advising nothing that would overwrite it.
+func (r *InPlaceRestore) stopUnverified(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
+	log.Printf("ERROR: in-place restore %s left the database unchecked: %v", inst.ProjectID, cause)
+	if r.alerter != nil {
+		r.alerter.DatabaseUnverified(ctx, inst.ProjectID)
+	}
+	if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, RestoreUnverified); err != nil {
+		log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
+	}
+	return &InPlaceRestoreError{Public: RestoreUnverified, Cause: cause}
 }
 
 // databaseState is the database as it was before a restore changed anything.
@@ -215,23 +251,30 @@ func (r *InPlaceRestore) returnUntouched(ctx context.Context, inst *domain.Datab
 	}
 }
 
-// resumeUnchanged returns a project whose database was never replaced to service.
+// resumeUnchanged returns a project whose database was never replaced to
+// where it was: in service, or stopped as an earlier restore left it.
 func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
-	if err := r.projects.RestartReplication(ctx, inst); err != nil {
+	status, step, reason := domain.StatusActive, "", ""
+	if inst.Status != string(domain.StatusActive) {
+		status, step, reason = domain.StatusRestoring, domain.RestoreStepRestoreStopped, inst.FailureReason
+	} else if err := r.projects.RestartReplication(ctx, inst); err != nil {
 		log.Printf("in-place restore %s: restart replication: %v", inst.ProjectID, err)
 	}
-	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
+	if err := r.closeAs(inst.ProjectID, status, step, reason); err != nil {
 		return err
 	}
 	return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
 }
 
-// safetyPoint is the backup a failed replace is rolled back to. A project
-// left stopped by an earlier restore has no running database to back up;
-// it has none, and a failure leaves it stopped as it was.
+// safetyPoint is the backup a failed replace is rolled back to, taken whenever
+// the database answers. A project an earlier restore left stopped with one
+// that does not has nothing to back up, and a failure leaves it stopped.
 func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (*safetyBackup, error) {
 	if inst.Status != string(domain.StatusActive) {
-		return nil, nil
+		if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {
+			log.Printf("in-place restore %s: no database answers, so there is nothing to back up: %v", inst.ProjectID, err)
+			return nil, nil
+		}
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepSafetyBackup)
 	takenAt := time.Now().UTC()
@@ -299,12 +342,11 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	if untouched, err := stillThere(ctx, cluster, inst, before); untouched {
 		return r.resumeUnchanged(ctx, inst, cause)
 	} else if err != nil {
-		return r.stopNotPutBack(inst, safety, errors.Join(cause, err))
+		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
 	if errors.Is(cause, provisioner.ErrHostFirewallDown) {
 		// Whoever asked may be long gone; the project should not stay down for that.
-		ctx = context.WithoutCancel(ctx)
 		if waiter, ok := cluster.(HostFirewallWaiter); ok {
 			if err := waiter.WaitHostFirewall(ctx); err != nil {
 				reason := fmt.Sprintf(RestoreFirewallDownFormat, safety.id)
@@ -315,10 +357,12 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 			}
 		}
 	}
-	if err := r.replace(ctx, cluster, inst, safety.target); err != nil {
+	if err := r.replace(ctx, cluster, inst, safety.target); errors.Is(err, ErrDatabaseUnverified) {
+		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
+	} else if err != nil {
 		return r.stopNotPutBack(inst, safety, errors.Join(cause, err))
 	}
-	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
+	if err := r.finished(ctx, inst.ProjectID); err != nil {
 		return err
 	}
 	return &InPlaceRestoreError{

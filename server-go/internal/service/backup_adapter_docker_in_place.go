@@ -69,32 +69,32 @@ func (a *DockerBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain
 func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
 	req, ok := target[inPlaceRequestKey].(domain.RestoreRequest)
 	if !ok {
-		return errInPlaceTargetMalformed
+		return notReplaced(errInPlaceTargetMalformed)
 	}
 	a.mu.RLock()
 	dc, plans := a.docker, a.plans
 	a.mu.RUnlock()
 	if dc == nil {
-		return fmt.Errorf("docker restore: docker client not configured (call SetDockerClient)")
+		return notReplaced(errors.New("docker restore: docker client not configured (call SetDockerClient)"))
 	}
 	plan, limits, err := restorePlanOf(ctx, plans, inst)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	ports, err := a.heldPorts(ctx, inst.ProjectID, inst.DocumentDB)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	gatewayTLS, err := keptGatewayTLS(ctx, dc, inst)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	// Last before the old database goes: the new one must be able to start.
 	if err := provisioner.RequireHostFirewall(ctx, dc); err != nil {
-		return fmt.Errorf("%w: %w", ErrDatabaseNotReplaced, err)
+		return notReplaced(err)
 	}
 	if err := a.retireContainer(ctx, dc, inst); err != nil {
-		return err
+		return keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
 	}
 	seeded, err := a.recoverContainer(ctx, dc, inst, req, recoveryTarget{
 		projectID:     inst.ProjectID,
@@ -190,12 +190,69 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 	if inst.DocumentDB {
 		containers = append([]string{provisioner.DocumentDBGatewayName(inst.ProjectID)}, containers...)
 	}
+	removal, cancel := removalContext(ctx)
+	defer cancel()
 	for _, container := range containers {
-		if err := dc.RemoveContainer(ctx, container); err != nil {
+		if err := dc.RemoveContainer(removal, container); err != nil {
 			return fmt.Errorf("remove the project's database: %w", err)
 		}
 	}
 	return nil
+}
+
+// DatabaseIdentity names the project's database container. See DatabaseIdentifier.
+func (a *DockerBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (string, bool, error) {
+	a.mu.RLock()
+	dc := a.docker
+	a.mu.RUnlock()
+	if dc == nil {
+		return "", false, errors.New("docker restore: docker client not configured")
+	}
+	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
+	return state.ID, state.Found, err
+}
+
+// keptAfterFailedRemoval reads back what a removal that failed left. A database
+// still there is started again, its gateway with it, and is "not replaced";
+// one that cannot be read or started is unverified; one that is gone is the
+// failure it was.
+func keptAfterFailedRemoval(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance,
+	limits provisioner.ContainerLimits, kept *provisioner.GatewayTLS, cause error) error {
+	ctx, cancel := removalContext(ctx)
+	defer cancel()
+	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
+	if err != nil {
+		return unverified(cause, err)
+	}
+	if !state.Found {
+		return cause
+	}
+	if !state.Running {
+		if err := dc.StartContainer(ctx, state.ID); err != nil {
+			return unverified(cause, err)
+		}
+	}
+	if err := keepGateway(ctx, dc, inst, state.ID, limits, kept); err != nil {
+		return unverified(cause, err)
+	}
+	return notReplaced(cause)
+}
+
+// keepGateway gives a DocumentDB database that stayed its gateway back.
+func keepGateway(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance, database string,
+	limits provisioner.ContainerLimits, kept *provisioner.GatewayTLS) error {
+	if !inst.DocumentDB {
+		return nil
+	}
+	gateway, err := dc.ContainerState(ctx, provisioner.DocumentDBGatewayName(inst.ProjectID))
+	if err != nil || (gateway.Found && gateway.Running) {
+		return err
+	}
+	_, share := provisioner.DocumentDBLimits(limits)
+	if kept == nil {
+		return provisioner.StartDocumentDBGateway(ctx, dc, inst.ProjectID, database, share)
+	}
+	return provisioner.StartDocumentDBGatewayWithTLS(ctx, dc, inst.ProjectID, database, share, *kept)
 }
 
 // recordContainer points the project at its rebuilt container.
