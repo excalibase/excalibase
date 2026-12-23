@@ -235,8 +235,9 @@ func newPoolWorld(t *testing.T, steps *fakeSteps) *poolWorld {
 	return w
 }
 
-// actions is the log without the read notes.
+// actions is the log without the read notes, once a wake's background work is done.
 func (w *poolWorld) actions() []string {
+	w.pool.WaitWatchers()
 	var out []string
 	for _, entry := range w.steps.log {
 		if entry != "pod at sold size" {
@@ -391,6 +392,7 @@ func TestWakeFromColdStartsTheFencedPodFirst(t *testing.T) {
 	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
 		t.Fatal(err)
 	}
+	w.pool.WaitWatchers() // the backup resumes after the answer
 	want := []string{"unhibernate", "attach", "resize sold", "attach", "stamp", "unfence", "resume backups"}
 	if got := w.actions(); !slices.Equal(got, want) {
 		t.Fatalf("steps %v, want %v", got, want)
@@ -590,4 +592,9 @@ func TestPoolReportsBothErrorsWhenTheStepAndTheReleaseFail(t *testing.T) {
 	if len(w.record.records) != 1 || !errors.Is(w.record.records[0].Err, releaseErr) {
 		t.Fatalf("records %+v", w.record.records)
 	}
+}
+
+// PodChanges tells nothing: the pool polls.
+func (f *fakeSteps) PodChanges(context.Context, string, string) (<-chan struct{}, func()) {
+	return nil, func() {}
 }
