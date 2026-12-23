@@ -47,6 +47,10 @@ type UserRef struct {
 	Suspended bool
 	// MailSent is set once the suspension mail is settled: sent, or not owed.
 	MailSent bool
+	// DeletionOn is the last day a deletion the holder asked for waits under a suspension, and DeletingNow is a
+	// delete-now of theirs under way (EXC-1134).
+	DeletionOn  *time.Time
+	DeletingNow bool
 }
 
 // OwnedApp is an app in a project the account owns.

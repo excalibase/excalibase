@@ -10,7 +10,7 @@ import (
 // The held files of a removed database are a COMPLETED record whose location is not an object (the files are named by the database
 // id). The insert skips a database whose files are already held, so a retried removal leaves one record.
 const holdFilesSQL = `INSERT INTO retained_service_backups (id, container_id, org_id, container_name, kind, service_id, type, status, size_bytes, location, taken_at, deleted_at, retained_until)
-		SELECT $1, p.id, p.org_id, p.name, $4, d.project_id, $5, 'COMPLETED', 0, $7, now(), now(), now() + $6 * interval '1 second'
+		SELECT $1, p.id, p.org_id, p.name, $4, d.project_id, $5, 'COMPLETED', 0, $7, now(), now(), LEAST(now() + $6 * interval '1 second', account_deletion_deadline(p.org_id))
 		FROM database_instances d JOIN projects p ON p.id = d.container_id WHERE d.project_id = $3 AND p.id = $2
 		AND NOT EXISTS (SELECT 1 FROM retained_service_backups r WHERE r.kind = $4 AND r.service_id = $3 AND r.retained_until > now())`
 

@@ -19,7 +19,7 @@ const (
 	PendingFinal
 )
 
-const awaitingDeletionSQL = `SELECT NOT delete_now AND cancel_hash IS NOT NULL AND due_at > now() FROM account_deletions WHERE user_id = $1 AND status = 'pending' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions WHERE user_id = $1)`
+const awaitingDeletionSQL = `SELECT NOT delete_now AND cancel_hash IS NOT NULL AND (due_at > now() OR link_owed) FROM account_deletions WHERE user_id = $1 AND status = 'pending' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions WHERE user_id = $1)`
 
 // AwaitingDeletion reports whether the account is off because it is queued for
 // deletion, and whether its holder can still cancel.

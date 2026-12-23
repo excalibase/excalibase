@@ -70,6 +70,9 @@ export function CancelDeletionPage() {
 // The link mailed to an account with no password: it confirms the request, in the browser that is signed in.
 export function ConfirmDeletionPage() {
   useDocumentTitle('Confirm account deletion');
+  const { hash } = useLocation();
+  // Read on the first render, before useMailedToken takes the fragment out of the address.
+  const [deleteNow] = useState(() => new URLSearchParams(hash.slice(1)).get('now') === '1');
   const token = useMailedToken();
   const signedIn = useAuthStore((state) => state.isAuthenticated);
   const navigate = useNavigate();
@@ -81,7 +84,7 @@ export function ConfirmDeletionPage() {
     setError(null);
     try {
       const outcome = await confirmAccountDeletion(token);
-      navigate(SCHEDULED_PATH, { replace: true, state: { dueAt: outcome.status === 'pending' ? outcome.dueAt : undefined, sessionEnded: true } });
+      navigate(SCHEDULED_PATH, { replace: true, state: { dueAt: outcome.status === 'pending' ? outcome.dueAt : undefined, deleteNow: outcome.status === 'deleting', sessionEnded: true } });
     } catch (err) {
       setError(serverErrorMessage(err, 'Could not confirm the deletion'));
       setBusy(false);
@@ -103,9 +106,15 @@ export function ConfirmDeletionPage() {
       {error && <Alert text={error} />}
       {token && (
         <>
-          <p className="text-sm text-text-secondary">
-            Your account is switched off at once and you are signed out everywhere. You can still cancel from the link we email you, until the grace period ends.
-          </p>
+          {deleteNow ? (
+            <p data-testid="confirm-delete-now" className="text-sm text-text-secondary">
+              Your account, its projects and their backups are removed at once. There is no wait and no way back: they cannot be brought back.
+            </p>
+          ) : (
+            <p className="text-sm text-text-secondary">
+              Your account is switched off at once and you are signed out everywhere. You can still cancel from the link we email you, until the grace period ends.
+            </p>
+          )}
           <AuthButton type="button" danger busy={busy} label="Delete my account" disabled={busy} onClick={() => void confirm()} />
         </>
       )}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
 )
 
@@ -17,12 +18,12 @@ const (
 	cancelLockTimeoutSQL = `SET LOCAL lock_timeout = '5s'`
 	// busy is whether a project of the deletion is being scheduled under an unexpired lease.
 	// The database's clock ends the grace, the clock the project sweep's claim reads (pg_account_restore_guard.go).
-	cancelClaimSQL = `SELECT d.user_id, d.queued_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id), COALESCE(d.busy_until > now(), false) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND d.due_at > now() FOR UPDATE OF d`
+	cancelClaimSQL = `SELECT d.user_id, d.queued_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id), COALESCE(d.busy_until > now(), false) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND (d.due_at > now() OR d.link_owed) FOR UPDATE OF d`
 	switchOnSQL    = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
 	// The token is spent and the row kept, restoring, under a lease, until the projects are back. A queued project
 	// pending deletion now, with no date its schedule recorded, keeps today's date: the account was off since the
 	// request, so only the deletion set it. The last value bounds the deletions a schedule that died could have set.
-	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, restored_at = now(), busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due, GREATEST(d.restored_at, d.busy_since + make_interval(secs => 2 * $2))`
+	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, link_owed = false, restored_at = now(), busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due, GREATEST(d.restored_at, d.busy_since + make_interval(secs => 2 * $2))`
 	// free is false while a schedule of the cancelled deletion may still run: its lease token is set and it
 	// was taken less than two leases ago.
 	lockRestoreSQL   = `SELECT queued_projects, busy_token IS NULL OR busy_since < now() - make_interval(secs => 2 * $2) FROM account_deletions WHERE user_id = $1 AND status = 'restoring' FOR UPDATE`
@@ -33,7 +34,10 @@ const (
 	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	// The database's clock ends the grace, as it does for the cancel.
 	// An admin delete has no grace, so a host clock ahead of the database never holds it back.
-	purgeClaimSQL = `SELECT u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.due_at <= now() OR d.requested_by <> 'self' OR d.delete_now) FOR UPDATE`
+	purgeClaimSQL = `SELECT u.email, d.requested_by, d.delete_now FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.requested_by <> 'self' OR d.delete_now OR (d.due_at <= now() AND d.cancel_hash IS NOT NULL AND NOT d.link_owed)) FOR UPDATE`
+	// Asked in its own statement once the account row is locked: a suspension that committed while the claim waited
+	// for that lock is seen only by a new statement.
+	heldSQL = `SELECT EXISTS (SELECT 1 FROM abuse_suspensions WHERE user_id = $1)`
 	// The lock project creation and the org delete take (pg_orgs.go), so no project lands in an org being deleted.
 	orgSlotLockSQL = `SELECT pg_advisory_xact_lock(421, hashtext($1))`
 	// Containers too, as the org delete trigger counts them (000141), so the wait is read here, not from its refusal.
@@ -68,6 +72,9 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 	}
 	if err := tx.QueryRowContext(ctx, switchOnSQL, cancelled.UserID, now).Scan(&cancelled.Email); err != nil {
 		return nil, fmt.Errorf("switch the account on: %w", err)
+	}
+	if err := restoreKeptDates(ctx, tx, cancelled.UserID); err != nil {
+		return nil, err
 	}
 	var restoreDue []byte
 	var unrecordedBefore sql.NullTime
@@ -188,12 +195,8 @@ func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string) (*Purge
 		return nil, err
 	}
 	purged := &Purged{UserID: userID}
-	err = tx.QueryRowContext(ctx, purgeClaimSQL, userID).Scan(&purged.Email)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotDue
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read deletion: %w", err)
+	if err := claimPurge(ctx, tx, purged); err != nil {
+		return nil, err
 	}
 	if purged.Orgs, err = claimSoloOrgs(ctx, tx, userID); err != nil {
 		return nil, err
@@ -205,6 +208,32 @@ func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string) (*Purge
 		return nil, fmt.Errorf("commit purge: %w", err)
 	}
 	return purged, nil
+}
+
+// claimPurge locks a due deletion. The holder's own waiting one is held while the account is suspended (EXC-1134),
+// so waiting out the grace is no way back in under the same address. A delete-now is carried out all the same, as is
+// an admin's delete; a hold still there at the deadline becomes a delete-now (ExpireHolds).
+func claimPurge(ctx context.Context, tx *sql.Tx, purged *Purged) error {
+	var requestedBy string
+	var deleteNow bool
+	err := tx.QueryRowContext(ctx, purgeClaimSQL, purged.UserID).Scan(&purged.Email, &requestedBy, &deleteNow)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotDue
+	}
+	if err != nil {
+		return fmt.Errorf("read deletion: %w", err)
+	}
+	if requestedBy != RequestedBySelf || deleteNow {
+		return nil
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx, heldSQL, purged.UserID).Scan(&held); err != nil {
+		return fmt.Errorf("read the suspension: %w", err)
+	}
+	if held {
+		return ErrSuspended
+	}
+	return nil
 }
 
 // claimSoloOrgs returns the ids of the account's orgs, locked by the caller, or why they cannot go yet.
@@ -249,6 +278,23 @@ func removeAccount(ctx context.Context, tx *sql.Tx, userID string, orgIDs []stri
 	}
 	if _, err := tx.ExecContext(ctx, deleteUserSQL, userID); err != nil {
 		return fmt.Errorf("delete account: %w", err)
+	}
+	return nil
+}
+
+// A copy the deletion shortened ends exactly on day 20 of its request (account_deletion_deadline, migration
+// 000211), so only those get their 13 days back: one deleted on purpose, or already due, stays as it is.
+const (
+	restoreKeptDatabasesSQL = `UPDATE retained_backups b SET purge_after = b.deleted_at + make_interval(secs => $2) FROM account_deletions d JOIN orgs o ON o.owner_id = d.user_id WHERE d.user_id = $1 AND b.org_id = o.id AND b.purge_after = d.requested_at + interval '20 days' AND b.purge_after > now()`
+	restoreKeptServicesSQL  = `UPDATE retained_service_backups b SET retained_until = b.deleted_at + make_interval(secs => $2) FROM account_deletions d JOIN orgs o ON o.owner_id = d.user_id WHERE d.user_id = $1 AND b.org_id = o.id AND b.retained_until = d.requested_at + interval '20 days' AND b.retained_until > now()`
+)
+
+// restoreKeptDates runs with a cancel: what was deleted by itself keeps its own retention again (EXC-1134).
+func restoreKeptDates(ctx context.Context, tx *sql.Tx, userID string) error {
+	for _, query := range []string{restoreKeptDatabasesSQL, restoreKeptServicesSQL} {
+		if _, err := tx.ExecContext(ctx, query, userID, storage.RetainedServiceBackupPeriod.Seconds()); err != nil {
+			return fmt.Errorf("give the kept backups their date back: %w", err)
+		}
 	}
 	return nil
 }

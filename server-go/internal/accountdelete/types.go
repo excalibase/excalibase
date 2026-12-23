@@ -129,6 +129,8 @@ type Holdings struct {
 	LastAdmin   bool
 	// PendingDue is set while a deletion is pending.
 	PendingDue *time.Time
+	// PendingSelf says the holder asked for the pending deletion; a staff deletion takes it over while suspended.
+	PendingSelf bool
 	// Restoring is set while a cancelled deletion is still restoring its projects.
 	Restoring bool
 }
@@ -200,10 +202,12 @@ type Request struct {
 
 // Revoked is what a request switched off at once.
 type Revoked struct {
-	Email    string
-	Sessions int
-	SSHKeys  int
-	Keys     []Key
+	// TakenOver is set by a staff deletion of an account whose holder had asked for one.
+	TakenOver bool
+	Email     string
+	Sessions  int
+	SSHKeys   int
+	Keys      []Key
 	// Scheduled are the projects of the orgs owned alone, to be given the project grace period.
 	Scheduled []string
 	// OrgOwners maps an org one of the revoked keys acted in to its other owners' addresses.
@@ -293,6 +297,12 @@ type Store interface {
 	// orgs it owned alone listed for deletion. The key is the cancel token's digest, or the confirm link's.
 	ExpediteDeletion(ctx context.Context, key ExpediteKey) (*Expedited, error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
+	// ExpireHolds turns every deletion held longer than after since its request into a delete-now.
+	ExpireHolds(ctx context.Context, after time.Duration) ([]string, error)
+	// OwedCancelLinks lists the waiting deletions that need a new cancel link mailed.
+	OwedCancelLinks(ctx context.Context) ([]OwedLink, error)
+	// RecordCancelLink keeps a link that was mailed and starts its wait.
+	RecordCancelLink(ctx context.Context, userID, cancelHash string, dueAt time.Time) (recorded bool, err error)
 	// PurgeAccount removes an account due by the database's clock and the orgs it owned alone, once their
 	// projects are gone.
 	PurgeAccount(ctx context.Context, userID string) (*Purged, error)

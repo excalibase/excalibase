@@ -27,12 +27,29 @@ func TestAccountDeletionMailer_CancelLinkCarriesTheTokenInTheFragment(t *testing
 	}
 }
 
+func TestAccountDeletionMailer_ConfirmLinkOfADeleteNowIsMarked(t *testing.T) {
+	sender := &recordingSender{}
+	mailer := newTestDeletionMailer(sender, "https://studio.example.test")
+	for _, deleteNow := range []bool{false, true} {
+		if err := mailer.DeletionConfirm(context.Background(), "dev@example.test", "tok", deleteNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain, now := sender.sent[0].TextBody, sender.sent[1].TextBody
+	if !strings.Contains(plain, "/account/delete/confirm#token=tok") || strings.Contains(plain, "backups") {
+		t.Fatalf("plain %s", plain)
+	}
+	if !strings.Contains(now, "/account/delete/confirm#now=1&token=tok") || !strings.Contains(now, "backups") {
+		t.Fatalf("delete now %s", now)
+	}
+}
+
 func TestAccountDeletionMailer_NoStudioURLMeansNoMail(t *testing.T) {
 	mailer := newTestDeletionMailer(&recordingSender{}, "")
 	if mailer.CanMail() {
 		t.Fatal("a mailer with no Studio address claimed it can mail links")
 	}
-	if err := mailer.DeletionConfirm(context.Background(), "dev@example.test", "tok"); err == nil {
+	if err := mailer.DeletionConfirm(context.Background(), "dev@example.test", "tok", false); err == nil {
 		t.Fatal("a confirmation was sent without a link")
 	}
 }

@@ -28,8 +28,9 @@ type fakeStore struct {
 	pending  *Request
 	confirm  string
 	fakeDeleteNowStore
-	requests  []Request
-	purged    bool
+	requests []Request
+	purged   bool
+	fakeOwedLinks
 	projectsN int
 	cancelled bool
 	// purgeErr, when set, is what the purge answers.
@@ -84,6 +85,7 @@ func (f *fakeStore) RequestDeletion(_ context.Context, req Request) (*Revoked, e
 		scheduled = append(scheduled, p.ID)
 	}
 	return &Revoked{Email: testEmail, Sessions: 2, Keys: f.holdings.Keys, Scheduled: scheduled, DeleteNow: deleteNow,
+		TakenOver: req.RequestedBy != RequestedBySelf && h.PendingDue != nil && h.PendingSelf,
 		OrgOwners: map[string][]string{"org-team": {"owner@example.test"}}, OrgNames: map[string]string{"org-team": "Team"}}, nil
 }
 
@@ -277,6 +279,7 @@ type fakeNotifier struct {
 	cancelToken string
 	confirmTok  string
 	fakeDeleteNowMail
+	fakeRenewMail
 	deleted []string
 	teams   []string
 }
@@ -285,7 +288,7 @@ func (n *fakeNotifier) CanMail() bool { return n.canMail }
 func (n *fakeNotifier) DeletionRequested(_ context.Context, _ string, _ time.Time, token string) {
 	n.cancelToken = token
 }
-func (n *fakeNotifier) DeletionConfirm(_ context.Context, _, token string) error {
+func (n *fakeNotifier) DeletionConfirm(_ context.Context, _, token string, _ bool) error {
 	n.confirmTok = token
 	return nil
 }

@@ -118,7 +118,11 @@ export function StuckColumn({ query }: { readonly query: PagedQuery<StuckContain
   );
 }
 
-const blockerName = (blocker: StuckBlockerBrief) => (blocker.kind === 'shared_org' ? `Org ${blocker.orgName}` : blocker.projectName || blocker.projectId || blocker.orgName);
+const blockerName = (blocker: StuckBlockerBrief) => {
+  if (blocker.kind === 'suspension') return 'Suspension';
+  if (blocker.kind === 'cancel_link') return 'Cancel link';
+  return blocker.kind === 'shared_org' ? `Org ${blocker.orgName}` : blocker.projectName || blocker.projectId || blocker.orgName;
+};
 
 // What the row says about time: how late it is, and from 18 days after the request how close the 20-day personal-data deadline is.
 function deadlineText(item: StuckAccountBrief): string {

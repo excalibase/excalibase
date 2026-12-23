@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 // The delete-now choice of an account's own deletion (EXC-1111c). At the start it rides on the signed-in request;
@@ -37,6 +38,8 @@ type accountDeleteNowRequest struct {
 	Password     string `json:"password"`
 	Code         string `json:"code"`
 	RecoveryCode string `json:"recoveryCode"`
+	// Check asks only whether the account can still be mailed, for the page to say before the button.
+	Check bool `json:"check"`
 }
 
 // typedDeleteNow is the words that say the person means it; case and spacing around them do not matter.
@@ -48,6 +51,11 @@ func typedDeleteNow(typed string) bool {
 func (h *AccountDeleteHandler) deleteNowDuringGrace(w http.ResponseWriter, r *http.Request) {
 	var body accountDeleteNowRequest
 	if !decodeAccountDeleteBody(w, r, &body) {
+		return
+	}
+	// First, so a request that asks only never deletes, whatever else it carries.
+	if body.Check {
+		h.deleteNowCheck(w, r, body.Token)
 		return
 	}
 	if body.ConfirmToken != "" {
@@ -68,7 +76,8 @@ func (h *AccountDeleteHandler) deleteNowDuringGrace(w http.ResponseWriter, r *ht
 		h.fresh.RefuseReauth(w, err)
 		return
 	}
-	if byEmail {
+	// An address already made unreadable (day 9) takes no second link; the holder's own link is the proof left.
+	if byEmail && !emailhash.IsHashed(user.Email) {
 		if err := h.svc.StartDeleteNowConfirm(r.Context(), body.Token); err != nil {
 			writeAccountDeletionError(w, "start delete now", err)
 			return
@@ -81,6 +90,15 @@ func (h *AccountDeleteHandler) deleteNowDuringGrace(w http.ResponseWriter, r *ht
 		return
 	}
 	writeJSON(w, map[string]string{statusKey: statusDeletingNow})
+}
+
+// deleteNowCheck tells the holder of a working cancel token whether mail can still reach the account.
+func (h *AccountDeleteHandler) deleteNowCheck(w http.ResponseWriter, r *http.Request, token string) {
+	user, ok := h.accountOfToken(w, r, token)
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]bool{"noMail": emailhash.IsHashed(user.Email)})
 }
 
 func (h *AccountDeleteHandler) deleteNowWithLink(w http.ResponseWriter, r *http.Request, confirmToken string) {

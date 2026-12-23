@@ -15,8 +15,8 @@ import (
 // pendingAt records alice's deletion as pending, asked and due the given time ago, by the database's clock.
 func (w *world) pendingAt(user string, deleteNow bool, ago string) {
 	w.t.Helper()
-	w.exec(`INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, delete_now)
-		VALUES ($1, 'pending', 'self', now() - $2::interval, now() - $2::interval, $3)`, user, ago, deleteNow)
+	w.exec(`INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, delete_now, cancel_hash)
+		VALUES ($1, 'pending', 'self', now() - $2::interval, now() - $2::interval, $3, CASE WHEN $3 THEN NULL ELSE 'hash-' || $1 END)`, user, ago, deleteNow)
 }
 
 func (w *world) stuckIDs(after time.Duration) []string {

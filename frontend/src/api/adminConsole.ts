@@ -170,7 +170,7 @@ export interface StuckContainerBrief {
 
 // One thing that keeps a due account deletion from finishing, with the platform's own reason (EXC-1127).
 export interface StuckBlockerBrief {
-  kind: 'project' | 'container' | 'shared_org';
+  kind: 'project' | 'container' | 'shared_org' | 'suspension' | 'cancel_link';
   projectId?: string;
   projectName?: string;
   orgId: string;

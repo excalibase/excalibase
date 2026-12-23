@@ -12,7 +12,7 @@ import (
 // plain text with no key, so it never holds a legacy container back when its last database goes.
 const (
 	beginHeldBackupSQL = `INSERT INTO retained_service_backups (id, container_id, org_id, container_name, kind, service_id, type, status, size_bytes, location, taken_at, deleted_at, retained_until)
-		SELECT $1, p.id, p.org_id, p.name, $4, $8::text, $5, 'RUNNING', 0, $6, now(), now(), now() + $7 * interval '1 second'
+		SELECT $1, p.id, p.org_id, p.name, $4, $8::text, $5, 'RUNNING', 0, $6, now(), now(), LEAST(now() + $7 * interval '1 second', account_deletion_deadline(p.org_id))
 		FROM database_instances d JOIN projects p ON p.id = d.container_id WHERE d.project_id = $3 AND p.id = $2`
 	finishHeldBackupSQL = `UPDATE retained_service_backups SET status = 'COMPLETED', size_bytes = $2 WHERE id = $1 AND status = 'RUNNING'`
 	failHeldBackupSQL   = `UPDATE retained_service_backups SET status = 'FAILED', last_error = $2 WHERE id = $1 AND status = 'RUNNING'`

@@ -278,7 +278,7 @@ func TestPostgres_ProjectOnALaterDeletionWaitsForItsSchedule(t *testing.T) {
 	w.org(orgSolo, alice, nil)
 	w.project(projOne, orgSolo)
 	w.exec(`UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() - interval '1 minute' WHERE project_id = $1`, projOne)
-	w.exec(`INSERT INTO account_deletions (user_id, status, requested_by, due_at, queued_projects) VALUES ($1, 'pending', 'self', now() + interval '1 hour', ARRAY['proj-one'])`, alice)
+	w.exec(`INSERT INTO account_deletions (user_id, status, requested_by, due_at, queued_projects, cancel_hash) VALUES ($1, 'pending', 'self', now() + interval '1 hour', ARRAY['proj-one'], 'hash')`, alice)
 	if _, err := w.pg.BeginDeletion(projOne, nil); err == nil {
 		t.Fatal("the project sweep claimed a project a deletion that can still be cancelled holds")
 	}

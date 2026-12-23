@@ -97,6 +97,17 @@ describe('ConfirmDeletionPage', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
+  test('a delete-now link says the backups go for good, and ends on the deleting page', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'deleting', dueAt: DUE } } as never);
+    renderAt({ pathname: '/account/delete/confirm', hash: '#now=1&token=tok-confirm' });
+    expect(screen.getByTestId('confirm-delete-now')).toHaveTextContent(/backups.*cannot be brought back/i);
+    expect(screen.queryByText(/grace period/i)).not.toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: CONFIRM }));
+    expect(await screen.findByTestId('deletion-now')).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete/confirm', { token: 'tok-confirm' });
+  });
+
   test('signed out, it asks to sign in first and sends nothing', () => {
     useAuthStore.setState({ user: null, isAuthenticated: false });
     renderAt({ pathname: '/account/delete/confirm', hash: '#token=tok-confirm' });
@@ -145,9 +156,12 @@ describe('DeletionScheduledPage', () => {
 describe('CancelDeletionPage: delete now during the 7 days', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  async function openNowForm(u: ReturnType<typeof userEvent.setup>) {
+  // The form asks the server first whether this account can still be mailed, so every test answers that.
+  async function openNowForm(u: ReturnType<typeof userEvent.setup>, noMail = false) {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { noMail } } as never);
     renderAt({ pathname: '/account/delete/cancel', hash: '#token=tok-cancel' });
     await u.click(await screen.findByRole('button', { name: NOW_CHOICE }));
+    await screen.findByTestId('delete-now-what-happens');
   }
 
   test('keeping the account is still the first choice, and delete now sends nothing until the words are typed', async () => {
@@ -157,13 +171,32 @@ describe('CancelDeletionPage: delete now during the 7 days', () => {
     expect(screen.getByRole('button', { name: NOW_BUTTON })).toBeDisabled();
     await u.type(screen.getByLabelText(NOW_WORDS), 'delete');
     expect(screen.getByRole('button', { name: NOW_BUTTON })).toBeDisabled();
-    expect(api.post).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith('/auth/account/delete/now', { token: 'tok-cancel', check: true });
+  });
+
+  test('an account that can be mailed is told a passwordless one confirms by link', async () => {
+    const u = userEvent.setup();
+    await openNowForm(u);
+    expect(screen.getByTestId('delete-now-what-happens')).toHaveTextContent(/at once.*no way back.*we email you a link/i);
+  });
+
+  // Its address is already unreadable (EXC-1134): no second link and no closing mail, so neither is promised.
+  test('an account that cannot be mailed is told it goes at once, and no mail is promised', async () => {
+    const u = userEvent.setup();
+    await openNowForm(u, true);
+    expect(screen.getByTestId('delete-now-what-happens')).toHaveTextContent('This deletes your account, your projects and their backups at once. It cannot be undone.');
+    expect(screen.getByTestId('delete-now-what-happens')).not.toHaveTextContent(/email you/i);
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'deleting' } } as never);
+    await u.type(screen.getByLabelText(NOW_WORDS), 'delete now');
+    await u.click(screen.getByRole('button', { name: NOW_BUTTON }));
+    expect(await screen.findByTestId('deletion-now-started')).not.toHaveTextContent(/email you/i);
   });
 
   test('the cancel token, the typed words and the password go together, then the page says it is going', async () => {
     const u = userEvent.setup();
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'deleting' } } as never);
     await openNowForm(u);
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'deleting' } } as never);
     await u.type(screen.getByLabelText('Your password'), PASSWORD);
     await u.type(screen.getByLabelText(NOW_WORDS), 'Delete Now');
     await u.click(screen.getByRole('button', { name: NOW_BUTTON }));
@@ -173,8 +206,8 @@ describe('CancelDeletionPage: delete now during the 7 days', () => {
 
   test('an account with no password is told to open the link we mail it', async () => {
     const u = userEvent.setup();
-    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'confirm_by_email' } } as never);
     await openNowForm(u);
+    vi.mocked(api.post).mockResolvedValueOnce({ status: 202, data: { status: 'confirm_by_email' } } as never);
     await u.type(screen.getByLabelText(NOW_WORDS), 'delete now');
     await u.click(screen.getByRole('button', { name: NOW_BUTTON }));
     expect(await screen.findByTestId('deletion-now-mailed')).toHaveTextContent(/30 minutes/);
@@ -183,8 +216,8 @@ describe('CancelDeletionPage: delete now during the 7 days', () => {
 
   test('a wrong password shows the reason and keeps the account', async () => {
     const u = userEvent.setup();
-    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 403, data: { error: 'incorrect password' } } });
     await openNowForm(u);
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 403, data: { error: 'incorrect password' } } });
     await u.type(screen.getByLabelText('Your password'), 'nope');
     await u.type(screen.getByLabelText(NOW_WORDS), 'delete now');
     await u.click(screen.getByRole('button', { name: NOW_BUTTON }));

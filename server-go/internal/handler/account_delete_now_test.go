@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 const (
@@ -178,6 +179,40 @@ func TestAccountDelete_DeleteNowRouteForAnAccountWithNoPasswordMailsTheSecondLin
 	}
 	if len(h.svc.nowMailed) != 1 || h.svc.nowMailed[0] != "tok-c" || len(h.svc.nowByToken) != 1 {
 		t.Fatalf("mailed %v, deleted %v: the cancel token alone must delete nothing", h.svc.nowMailed, h.svc.nowByToken)
+	}
+}
+
+// After day 9 the address is unreadable, so no second link can be mailed: the holder's own link is enough.
+func TestAccountDelete_DeleteNowRouteWithAnUnreadableAddressDeletesWithoutASecondLink(t *testing.T) {
+	h := newDeleteNowHarness()
+	h.handler.SetUsers(fakeDeletionUsers{user: &domain.User{ID: deleteNowUserID, Email: emailhash.Prefix + "abc"}})
+	h.fresh.byEmail = true
+	rec := h.do(http.MethodPost, deleteNowPath, `{"token":"tok-c","confirmNow":"delete now"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "deleting") || len(h.svc.nowMailed) != 0 {
+		t.Fatalf("status %d %s, mailed %v", rec.Code, rec.Body, h.svc.nowMailed)
+	}
+}
+
+// The page asks before the button, so it can say what will happen; asking deletes and mails nothing.
+func TestAccountDelete_DeleteNowRouteCheckSaysWhetherTheAccountCanBeMailed(t *testing.T) {
+	for email, want := range map[string]string{deleteTestEmail: `"noMail":false`, emailhash.Prefix + "abc": `"noMail":true`} {
+		h := newDeleteNowHarness()
+		h.handler.SetUsers(fakeDeletionUsers{user: &domain.User{ID: deleteNowUserID, Email: email}})
+		rec := h.do(http.MethodPost, deleteNowPath, `{"token":"tok-c","check":true}`)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("status %d %s, want %s", rec.Code, rec.Body, want)
+		}
+		if len(h.svc.nowMailed) != 0 || len(h.svc.nowByToken) != 1 {
+			t.Fatalf("mailed %v, calls %v: a check only looks the account up", h.svc.nowMailed, h.svc.nowByToken)
+		}
+	}
+}
+
+func TestAccountDelete_DeleteNowRouteCheckWinsOverAConfirmToken(t *testing.T) {
+	h := newDeleteNowHarness()
+	rec := h.do(http.MethodPost, deleteNowPath, `{"token":"tok-c","confirmToken":"tok-link","check":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "noMail") || len(h.svc.nowByLink) != 0 {
+		t.Fatalf("status %d %s, deleted by link %v", rec.Code, rec.Body, h.svc.nowByLink)
 	}
 }
 
