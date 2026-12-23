@@ -49,12 +49,15 @@ const COLUMNS_LEGEND: Partial<Record<Operation, string>> = {
 
 /** Edits one (table, role, operation) permission. Save is PUT, remove is DELETE. */
 export function PermissionEditor({ projectId, table, role, operation, existing, columns, onClose }: PermissionEditorProps) {
-  const [form, setForm] = useState<PermissionForm>(() => initialForm(operation, existing));
+  const [loaded] = useState<PermissionForm>(() => initialForm(operation, existing));
+  const [form, setForm] = useState<PermissionForm>(loaded);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const save = useSaveTablePermission(projectId);
   const remove = useDeleteTablePermission(projectId);
-  const errors = formErrors(operation, form);
+  const [filterPending, setFilterPending] = useState(false);
+  const [checkPending, setCheckPending] = useState(false);
+  const errors = formErrors(operation, form, existing ? loaded : undefined);
   const patch = (next: Partial<PermissionForm>) => setForm((current) => ({ ...current, ...next }));
 
   const handleSave = () => {
@@ -107,7 +110,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
         <button
           type="button"
           onClick={handleSave}
-          disabled={hasErrors(errors) || save.isPending}
+          disabled={filterPending || checkPending || hasErrors(errors) || save.isPending}
           className="flex-1 px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg disabled:opacity-50"
         >
           {save.isPending ? 'Saving...' : 'Save permission'}
@@ -117,7 +120,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
   );
 
   return (
-    <SidePanel open onClose={onClose} title={`${role} · ${operation} on ${table}`} width="w-[520px]" footer={footer}>
+    <SidePanel open onClose={onClose} title={`${role} · ${operation} on ${table}`} width="w-[520px] max-w-full" footer={footer}>
       <div className="space-y-5">
         {usesFilter(operation) && (
           <BoolExpEditor
@@ -128,6 +131,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
             error={errors.filter}
             columns={columns}
             onChange={(filter) => patch({ filter })}
+            onPendingChange={setFilterPending}
           />
         )}
         {usesCheck(operation) && (
@@ -139,6 +143,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
             error={errors.check}
             columns={columns}
             onChange={(check) => patch({ check })}
+            onPendingChange={setCheckPending}
           />
         )}
         {usesColumns(operation) && (
