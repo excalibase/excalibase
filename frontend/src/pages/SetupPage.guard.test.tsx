@@ -13,8 +13,8 @@ import { useUnsavedVaultKeys } from '../stores/unsaved-vault-keys';
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 // The server's vault is open straight after its initialization.
-function renderApp(entry = '/setup') {
-  const vault = { initialized: false, sealed: true, unsealProvider: 'manual' };
+function renderApp(entry = '/setup', unsealProvider = 'manual') {
+  const vault = { initialized: false, sealed: true, unsealProvider };
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/vault/status') return Promise.resolve({ data: { ...vault } } as never);
     if (url === '/auth/setup-status') return Promise.resolve({ data: { hasAdmin: true } } as never);
@@ -99,5 +99,14 @@ describe('SetupPage behind the vault guard', () => {
     const leaving = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leaving);
     expect(leaving.defaultPrevented).toBe(true);
+  });
+
+  // With the key under KMS the server refuses a rekey (409): the screen must not offer one.
+  test.each([['manual', true], ['awskms', false]])('the way out of a lost key is named only where it exists (%s)', async (provider, named) => {
+    const user = userEvent.setup();
+    renderApp('/setup', provider);
+    await user.click(await screen.findByTestId('vault-init-submit'));
+    const warning = await screen.findByTestId('vault-shares-warning');
+    expect(warning.textContent?.includes('/api/vault/rekey')).toBe(named);
   });
 });
