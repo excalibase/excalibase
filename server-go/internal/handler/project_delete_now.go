@@ -20,8 +20,8 @@ const (
 // deleteNow is DELETE with deleteNow: true (EXC-1111b). It skips the 7-day wait, at the start or while the
 // wait runs, and deletes the backups too. The person must have typed the project's id; the check is here, not
 // only in the page, so a script cannot delete by accident.
-func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, projectID string, body deprovisionBody, opts service.DeprovisionOptions) {
-	if body.Confirm != projectID {
+func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, projectID, shownID string, body deprovisionBody, opts service.DeprovisionOptions) {
+	if body.Confirm != shownID {
 		httpError(w, errDeleteNowConfirm, http.StatusBadRequest)
 		return
 	}
@@ -42,11 +42,11 @@ func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, 
 		h.auditDeleteNow(r, projectID)
 		if deleting != nil {
 			writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{
-				projectParam: projectID, statusKey: deleting.Status, "deleteBackups": true,
+				projectParam: shownID, statusKey: deleting.Status, "deleteBackups": true,
 			})
 			return
 		}
-		writeJSON(w, h.deleteResponse(projectID, inst))
+		writeJSON(w, h.deleteResponse(shownID, inst))
 		return
 	}
 	if err := h.svc.DeleteNow(r.Context(), projectID, opts); err != nil {
@@ -58,7 +58,7 @@ func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, 
 	if inst != nil {
 		inst.DeletionDeleteBackups = true
 	}
-	writeJSON(w, h.deleteResponse(projectID, inst))
+	writeJSON(w, h.deleteResponse(shownID, inst))
 }
 
 // auditDeleteNow records who asked for the project to go now, once the request was accepted.

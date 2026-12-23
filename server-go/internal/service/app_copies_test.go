@@ -54,7 +54,9 @@ type readyRuntime struct{ *k8s.MockClient }
 
 func (readyRuntime) AppReadyReplicas(context.Context, string, string) (int32, error) { return 1, nil }
 
-func (readyRuntime) AppAvailableReplicas(context.Context, string, string) (int32, error) { return 3, nil }
+func (readyRuntime) AppAvailableReplicas(context.Context, string, string) (int32, error) {
+	return 3, nil
+}
 
 // Available counts every running copy, a warm standby too; ready counts those traffic reaches.
 func TestAppCopies_CountsTheCopiesTrafficReaches(t *testing.T) {

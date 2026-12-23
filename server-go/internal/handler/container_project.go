@@ -229,9 +229,12 @@ func backupChoiceOf(r *http.Request) (storage.BackupChoice, bool) {
 	return storage.KeepBackups, false
 }
 
-// Delete removes an empty project. Its service backups are held for the retention period before the purge
-// removes them, unless the caller passes keep_backups=false, in which case the purge removes them, with their
-// stored objects, on its next pass. Nothing lists or restores held backups yet.
+// Delete removes an empty project. An empty one's service backups are held for the retention period before the
+// purge removes them, unless the caller passes keep_backups=false, in which case the purge removes them, with
+// their stored objects, on its next pass. Nothing lists or restores held backups yet.
+//
+// A project created without a database is held by a placeholder row: it is deleted as any project with a
+// database is, its apps and sites with it, waiting time and delete now included (EXC-426).
 func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	container, ok := h.containerForCaller(w, r, authz.ProjectDelete)
 	if !ok {
@@ -240,6 +243,9 @@ func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request)
 	choice, valid := backupChoiceOf(r)
 	if !valid {
 		httpError(w, errKeepBackups, http.StatusBadRequest)
+		return
+	}
+	if h.deletedWithoutDatabase(w, r, container, choice) {
 		return
 	}
 	err := h.projects.WithV2Writer(r.Context(), func(writer storage.ProjectWriter) error {
@@ -253,6 +259,20 @@ func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request)
 	default:
 		writeJSON(w, deletedResponse{Status: statusDeleted, Backups: backupsOutcome(choice)})
 	}
+}
+
+// deletedWithoutDatabase answers the delete of a project whose only database is the placeholder of one
+// without a database; false leaves the request to the delete of an empty project.
+func (h *ContainerProjectHandler) deletedWithoutDatabase(w http.ResponseWriter, r *http.Request, container *domain.Project, choice storage.BackupChoice) bool {
+	if h.databases == nil {
+		return false
+	}
+	services, err := h.projects.ServicesOfProject(r.Context(), container.ID)
+	if err != nil {
+		httpError(w, errContainerFailed, http.StatusInternalServerError)
+		return true
+	}
+	return h.databases.DeleteWithoutDatabase(w, r, services, choice)
 }
 
 func backupsOutcome(choice storage.BackupChoice) string {
