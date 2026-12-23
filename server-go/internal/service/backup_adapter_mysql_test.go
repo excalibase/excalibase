@@ -278,7 +278,7 @@ func TestMySQLAdapterUnseenManualRunClaimsTheNextRunOnly(t *testing.T) {
 		t.Fatalf("TriggerManual: %v", err)
 	}
 	for name := range lab.mock.CRDs {
-		if k8s.IsMySQLBackupJob(lab.mock.CRDs[name], mysqlSourceProject) {
+		if k8s.IsMySQLBackupJob(lab.mock.CRDs[name], domain.NewInfraNames(mysqlSourceProject)) {
 			delete(lab.mock.CRDs, name)
 		}
 	}
@@ -320,7 +320,7 @@ func TestMySQLAdapterManualBackupNeedsItsRecord(t *testing.T) {
 		t.Fatal("a manual backup started without its record")
 	}
 	for name := range lab.mock.CRDs {
-		if k8s.IsMySQLBackupJob(lab.mock.CRDs[name], mysqlSourceProject) {
+		if k8s.IsMySQLBackupJob(lab.mock.CRDs[name], domain.NewInfraNames(mysqlSourceProject)) {
 			t.Errorf("Job %s started", name)
 		}
 	}

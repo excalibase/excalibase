@@ -50,6 +50,9 @@ type KubeClient interface {
 	DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error
 	// DeleteJobWithPods deletes a Job and what it owns; one already gone is not an error.
 	DeleteJobWithPods(ctx context.Context, namespace, name string) error
+	// DeletePod deletes one pod and, with it, the ephemeral volumes it owns;
+	// one already gone is not an error.
+	DeletePod(ctx context.Context, namespace, name string) error
 	// CRDExists reports whether the named resource is still present. Used to
 	// confirm a database Cluster is really gone before its namespace is
 	// deleted — a namespace removed under a live Cluster wedges the

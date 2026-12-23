@@ -326,8 +326,8 @@ func SetJobDeadline(job *unstructured.Unstructured, deadline time.Duration) erro
 
 // IsMySQLBackupJob reports whether job is one of the project's backup runs,
 // scheduled or manual.
-func IsMySQLBackupJob(job *unstructured.Unstructured, projectID string) bool {
-	return strings.HasPrefix(job.GetName(), MySQLBackupCronJobName(domain.NewInfraNames(projectID))+"-")
+func IsMySQLBackupJob(job *unstructured.Unstructured, names domain.InfraNames) bool {
+	return strings.HasPrefix(job.GetName(), MySQLBackupCronJobName(names)+"-")
 }
 
 // IsManualMySQLBackupJob reports whether a backup run was started by hand.

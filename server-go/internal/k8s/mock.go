@@ -133,7 +133,7 @@ type MockClient struct {
 	GatewayReady      map[string]bool
 	GatewayReadyError error
 
-	ForceDeletePodsError error
+	ForceDeletePodsError, DeletePodError error
 	// GatewayAddresses is what DocumentDBGatewayAddress reports, keyed
 	// "namespace/readWriteService".
 	GatewayAddresses map[string]string
