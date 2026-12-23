@@ -97,6 +97,9 @@ type AppConfig struct {
 	// PublicPort serves the edge only; Port serves in-cluster callers and
 	// never believes X-Forwarded-For.
 	PublicPort string
+	// StudioPort serves the Studio pod of an install with no public Studio address; empty serves none. It never
+	// believes X-Forwarded-For.
+	StudioPort string
 	// TrustedProxyCIDRs are the peers whose X-Forwarded-For the public
 	// listener believes (the edge).
 	TrustedProxyCIDRs []*net.IPNet
@@ -687,6 +690,7 @@ func load() AppConfig {
 		NatsCDCStream:            envOr("NATS_CDC_STREAM", "CDC"),
 		RegistrationMode:         envOr("REGISTRATION_MODE", "open"),
 		PublicPort:               os.Getenv("PUBLIC_PORT"),
+		StudioPort:               os.Getenv("STUDIO_PORT"),
 		TrustedProxyCIDRs:        envTrustedProxyCIDRs("TRUSTED_PROXY_CIDRS"),
 		DBEndpointDomain:         envDBEndpointDomain("EXCALIBASE_DB_ENDPOINT_DOMAIN"),
 		DBEndpointPorts:          envDBEndpointPortRange("EXCALIBASE_DB_ENDPOINT_PORT_RANGE"),
@@ -965,24 +969,6 @@ func (c AppConfig) CheckStudioURL() error {
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return fmt.Errorf("STUDIO_URL %q must be an origin without a path or query", c.StudioURL)
-	}
-	return nil
-}
-
-// CheckPublicListener refuses to start without the edge's own listener and
-// the edge addresses it believes.
-func (c AppConfig) CheckPublicListener() error {
-	if c.PublicPort == "" {
-		return errors.New("PUBLIC_PORT must be set: the port only the edge reaches")
-	}
-	if n, err := strconv.Atoi(c.PublicPort); err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("PUBLIC_PORT %q is not a port", c.PublicPort)
-	}
-	if c.PublicPort == c.Port {
-		return errors.New("PUBLIC_PORT must differ from PORT: in-cluster callers must not reach the edge's listener")
-	}
-	if len(c.TrustedProxyCIDRs) == 0 {
-		return errors.New("TRUSTED_PROXY_CIDRS must name the edge: the public listener believes X-Forwarded-For only from it")
 	}
 	return nil
 }
