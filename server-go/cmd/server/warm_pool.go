@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"os"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
@@ -211,7 +213,11 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	if err := wireHeldBackupWaker(provSvc, kube, parts.hibernation); err != nil {
 		log.Fatal(err)
 	}
-	waker, err := serverlessIfReachable(cfg, config.ServerlessWakerIngress(), store, kube, parts, leader)
+	keep, err := keepAwakeRule(cfg, sqlStore)
+	if err != nil {
+		log.Fatal(err)
+	}
+	waker, err := serverlessIfReachable(cfg, config.ServerlessWakerIngress(), store, kube, parts, leader, keep)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -234,4 +240,21 @@ func offerServerless(provSvc *service.ProvisioningService, sw service.Serverless
 	if provSvc != nil && wakerReachable {
 		provSvc.SetServerlessSwitch(sw)
 	}
+}
+
+// keepAwakeRule is the platform's half of the keep-awake rules (EXC-1164).
+func keepAwakeRule(cfg config.AppConfig, sqlStore storage.PlatformStore) (warmpool.KeepReason, error) {
+	instances, hasInstances := sqlStore.(storage.InstanceStore)
+	replicas, hasReplicas := sqlStore.(storage.ReplicaReader)
+	database, hasApps := sqlStore.(interface{ DB() *sql.DB })
+	if !hasInstances || !hasReplicas || !hasApps {
+		return nil, errors.New("serverless warm pool: the platform store must list projects, replicas and apps")
+	}
+	rules, err := service.NewKeepAwakeRules(instances, replicas, apphost.NewPostgresAppStore(database.DB()), buildFunctionStore(cfg, sqlStore), appDatabasesFor(cfg, instances))
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, db warmpool.Database) (string, error) {
+		return rules.Reason(ctx, db.ProjectID)
+	}, nil
 }

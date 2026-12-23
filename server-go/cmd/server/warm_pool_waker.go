@@ -55,20 +55,24 @@ type serverlessWaker struct {
 // serverlessIfReachable builds the idle sleep and the waker's handler only when
 // the chart named a way for clients to reach the waker; otherwise it logs why and
 // returns nil, so no database is routed to a waker nobody can reach.
-func serverlessIfReachable(cfg config.AppConfig, ingress string, store warmPoolStore, kube k8s.KubeClient, parts *warmPoolParts, leader warmpool.Leader) (*serverlessWaker, error) {
+func serverlessIfReachable(cfg config.AppConfig, ingress string, store warmPoolStore, kube k8s.KubeClient, parts *warmPoolParts, leader warmpool.Leader, keep warmpool.KeepReason) (*serverlessWaker, error) {
 	if ingress == wakerIngressCilium {
-		return buildServerless(cfg, store, kube, parts, leader)
+		return buildServerless(cfg, store, kube, parts, leader, keep)
 	}
 	log.Printf("serverless warm pool: no database is put to sleep, SERVERLESS_WAKER_INGRESS is %q: the chart names no way for clients to reach the waker (the cluster serves cilium.io/v2/CiliumNetworkPolicy)", ingress)
 	return nil, nil
 }
 
-func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, parts *warmPoolParts, leader warmpool.Leader) (*serverlessWaker, error) {
+func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, parts *warmPoolParts, leader warmpool.Leader, keep warmpool.KeepReason) (*serverlessWaker, error) {
 	routing, routes := kube.(wakerKube)
 	if !routes || cfg.PodNamespace == "" {
 		return nil, errors.New("serverless waker: needs a Kubernetes client that routes Services and the platform namespace")
 	}
-	source, err := warmpool.NewKubeServerless(serverlessProjects(store.FindAll), kube, routing)
+	listed, err := warmpool.NewKubeServerless(serverlessProjects(store.FindAll), kube, routing)
+	if err != nil {
+		return nil, err
+	}
+	source, err := warmpool.NewKeptSource(listed, keep, warmpool.ReplicationReaderRule(kube))
 	if err != nil {
 		return nil, err
 	}
