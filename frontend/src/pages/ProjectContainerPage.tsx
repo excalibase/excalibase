@@ -24,7 +24,7 @@ import {
   type ProjectContainer,
 } from '../api/projectContainers';
 import { useMemberOrgs } from '../hooks/useMemberOrgs';
-import { plainProvisionFailure } from '../utils/provisionFailure';
+import { plainAddFailure } from '../utils/provisionFailure';
 import type { Tone } from '../components/containers/appCopy';
 import type { DatabaseSettings } from '../types';
 import { READ_CHANGED_NOTHING } from '../components/containers/ReadFailed';
@@ -133,7 +133,7 @@ function AddFailure({ container }: { readonly container: ProjectContainer }) {
   return (
     <Alert testId="add-failure">
       The last database could not be added.{' '}
-      {failure.message || plainProvisionFailure(undefined, failure.kind)}
+      {failure.message || plainAddFailure(undefined, failure.kind)}
     </Alert>
   );
 }

@@ -148,12 +148,20 @@ func withActivity(inst *domain.DatabaseInstance, activity domain.ProjectActivity
 	return view
 }
 
+// shownFailureReason words the reason of a failed add for a project that stayed.
+func shownFailureReason(inst *domain.DatabaseInstance) string {
+	if inst.NoDatabase && inst.Status != string(domain.StageFailed) {
+		return domain.ForAddedDatabase(inst.FailureReason)
+	}
+	return inst.FailureReason
+}
+
 // visibleTo is the project as the caller may see it. The cluster's internal
 // addresses and namespace are for platform admins and the console; a customer
 // reaches the database through its public endpoint (EXC-759).
 func visibleTo(ctx context.Context, inst *domain.DatabaseInstance) *domain.DatabaseInstance {
 	shown := *inst
-	failure := failureForCaller(ctx, inst.FailureReason, inst.RollbackLog)
+	failure := failureForCaller(ctx, shownFailureReason(inst), inst.RollbackLog)
 	shown.FailureKind, shown.FailureMessage, shown.FailureReason, shown.RollbackLog = failure.Kind, failure.Message, failure.Reason, failure.RollbackLog
 	if user := auth.GetUser(ctx); user != nil && auth.HasPermission(user.Role, auth.PermManageUsers) {
 		return &shown

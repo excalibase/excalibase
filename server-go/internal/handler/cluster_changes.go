@@ -148,6 +148,9 @@ func writeClusterChangeError(w http.ResponseWriter, projectID, what string, err 
 
 // writeClusterError is writeClusterChangeError with the words for a platform failure chosen by the caller.
 func writeClusterError(w http.ResponseWriter, projectID, what, failed string, err error) {
+	if writeIfCountFailed(w, err) {
+		return
+	}
 	status := clusterChangeStatus(err)
 	if status == http.StatusInternalServerError || status == http.StatusServiceUnavailable {
 		log.Printf("ERROR: %s for project %s: %v", what, projectID, err)

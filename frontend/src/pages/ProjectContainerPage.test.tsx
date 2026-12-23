@@ -247,6 +247,14 @@ describe('ProjectContainerPage', () => {
     expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects')).toHaveLength(calls);
   });
 
+  test('a failed add with only its kind never advises deleting the project', async () => {
+    world.container = { ...base, services: [], addFailure: { kind: 'timeout', at: '2026-12-02T00:00:00Z' } };
+    renderPage();
+    const alert = await screen.findByTestId('add-failure');
+    expect(alert).toHaveTextContent('Try adding it again');
+    expect(alert).not.toHaveTextContent(/delete/i);
+  });
+
   test('shows why the last add failed', async () => {
     world.container = { ...base, services: [], addFailure: { kind: 'no_capacity', message: 'There is no room to run it right now.', at: '2026-12-02T00:00:00Z' } };
     renderPage();

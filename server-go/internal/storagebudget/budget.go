@@ -11,6 +11,7 @@ import (
 	"log"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -54,6 +55,9 @@ type Budget struct {
 	mu       sync.Mutex
 	lock     func(key int64) storage.LeaderLock
 	lockWait time.Duration
+	// onCount hears how each count went: nil, or why it failed.
+	// Atomic: the periodic count already runs when it is set.
+	onCount atomic.Pointer[func(error)]
 }
 
 // budgetLockKey is the one lock every replica takes around check-then-allocate:
@@ -67,7 +71,7 @@ const (
 
 // ErrBudgetBusy is an admission that could not start because another
 // replica's check-then-allocate kept running.
-var ErrBudgetBusy = errors.New("another storage allocation is being admitted; retry in a moment")
+var ErrBudgetBusy = errors.New("Another database or disk is being set up right now. Try again in a moment.")
 
 // ShareLock makes check-then-allocate one step across every replica sharing
 // the platform database (EXC-914): lock is its lifecycle lock pool. Without it
@@ -95,7 +99,7 @@ func (b *Budget) hold(ctx context.Context) (func(), error) {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return nil, ErrBudgetBusy
 		}
-		return nil, fmt.Errorf("lock the storage budget: %w", err)
+		return nil, countFailed(fmt.Errorf("lock the storage budget: %w", err))
 	}
 	return func() {
 		release()
@@ -132,10 +136,22 @@ func (b *Budget) CheckCapacity(ctx context.Context) error {
 	return nil
 }
 
+// Report counts the budget. A count that fails answers ErrCountFailed; why is logged and told to OnCount.
 func (b *Budget) Report(ctx context.Context) (Report, error) {
 	if b == nil {
 		return Report{}, nil
 	}
+	report, err := b.count(ctx)
+	if heard := b.onCount.Load(); heard != nil && ctx.Err() == nil {
+		(*heard)(err)
+	}
+	if err != nil {
+		return Report{}, countFailed(err)
+	}
+	return report, nil
+}
+
+func (b *Budget) count(ctx context.Context) (Report, error) {
 	capacity, err := b.source.Capacity(ctx)
 	if err != nil {
 		return Report{}, fmt.Errorf("read the platform's storage capacity: %w", err)

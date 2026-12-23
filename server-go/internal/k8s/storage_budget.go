@@ -184,7 +184,7 @@ func (c *Client) StorageAllocated(ctx context.Context) (StorageAllocation, error
 	}
 	allocation, claimed := sumClaims(claims.Items, isProject)
 	for _, namespace := range live {
-		pending, err := c.clusterBytesStillToClaim(ctx, namespace, claimed)
+		pending, err := c.pendingInProject(ctx, namespace, claimed)
 		if err != nil {
 			return StorageAllocation{}, err
 		}

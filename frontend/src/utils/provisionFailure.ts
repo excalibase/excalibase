@@ -16,7 +16,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [/ImagePullBackOff|ErrImagePull|InvalidImageName/i, `The image could not be downloaded. ${WHAT_TO_DO}`],
   [/CrashLoopBackOff/i, `It kept crashing while starting. ${WHAT_TO_DO}`],
-  [/Unschedulable|Insufficient (?:cpu|memory)|nodes? are available/i, `There is no room to run it right now. ${WHAT_TO_DO}`],
+  [/Unschedulable|Insufficient (?:cpu|memory)|nodes? are available|no room for this database/i, `There is no room to run it right now. ${WHAT_TO_DO}`],
   // Anchored to start-up wording, so a database's own "lock timeout" or an etcd timeout stays generic.
   [
     /did not become ready|timed out waiting for|(?:provision\w*|readiness)\W.*?(?:timed out|timeout|deadline exceeded)/i,
@@ -39,4 +39,9 @@ export function plainProvisionFailure(raw: string | undefined, kind?: string): s
   const text = raw?.trim();
   if (!text) return GENERIC_PROVISION_FAILURE;
   return RULES.find(([pattern]) => pattern.test(text))?.[1] ?? GENERIC_PROVISION_FAILURE;
+}
+
+// The same failure of a database added to a project: the project stays, so it is never "delete it".
+export function plainAddFailure(raw: string | undefined, kind?: string): string {
+  return plainProvisionFailure(raw, kind).replace(WHAT_TO_DO, 'Try adding it again. If it keeps failing, tell us.');
 }

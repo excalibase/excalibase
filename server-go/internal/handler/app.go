@@ -28,7 +28,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/go-chi/chi/v5"
@@ -605,12 +604,7 @@ func (h *AppHandler) diskWithinPlan(w http.ResponseWriter, r *http.Request, proj
 	}
 	size, _ := disk.Bytes()
 	if err := h.budget.Check(r.Context(), size, "an app disk ("+disk.Size+")"); err != nil {
-		if errors.Is(err, storagebudget.ErrExceeded) {
-			httpError(w, err.Error(), http.StatusConflict)
-			return false
-		}
-		log.Printf("app disk: storage budget: %v", err)
-		httpError(w, domain.MsgTryAgain, http.StatusInternalServerError)
+		writeDiskBudgetRefusal(w, err)
 		return false
 	}
 	return true

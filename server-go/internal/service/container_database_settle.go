@@ -23,7 +23,7 @@ func (s *ProvisioningService) settleFailedContainerAdd(ctx context.Context, proj
 		log.Printf("failed add of %s into %s is not this build's to settle", projectID, containerID)
 		return
 	}
-	if !s.recordContainerAddFailure(ctx, containerID, row.FailureReason) {
+	if !s.recordContainerAddFailure(ctx, containerID, domain.ForAddedDatabase(row.FailureReason)) {
 		return
 	}
 	if err := s.DeprovisionWithOptions(ctx, projectID, DeprovisionOptions{DeleteBackups: DeleteBackupsOption(true)}); err != nil {

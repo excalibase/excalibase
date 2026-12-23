@@ -5,7 +5,7 @@ import { useCreateBucket } from '../../../../hooks/useStorage';
 import { useAddDatabase } from '../../../../hooks/useProvisioning';
 import { isValidAppName } from '../../../containers/appName';
 import { passwordProblem } from '../../../../utils/databasePassword';
-import { plainProvisionFailure } from '../../../../utils/provisionFailure';
+import { plainAddFailure } from '../../../../utils/provisionFailure';
 import { bucketNameProblem } from '../../../../pages/StoragePage';
 import { ProjectPasswordPanel } from '../../../ProjectPasswordPanel';
 import { PlanBudgetLeft } from '../../../PlanBudgetLeft';
@@ -73,7 +73,7 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
     const result = await addDatabase.mutateAsync(settings).finally(() => onBusy(false));
     addDatabase.reset();
     if (result.noDatabase && result.status !== 'PROVISIONING') {
-      setFailure(result.failureMessage ?? plainProvisionFailure(result.failureReason, result.failureKind));
+      setFailure(result.failureMessage ?? plainAddFailure(result.failureReason, result.failureKind));
     } else if (result.password) {
       onSecret(true);
       setIssued(result.password);

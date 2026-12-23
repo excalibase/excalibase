@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 // The sentences a customer reads when the platform cannot do something and the
 // reason is the platform's own business (EXC-1066, EXC-1070). They carry no
 // number, node, store, bucket or plan figure: the detail is in the server log.
@@ -8,8 +10,26 @@ package domain
 const (
 	// MsgNoRoom answers a refusal for lack of the platform's room, for a create or a resize.
 	MsgNoRoom = "We can't create this right now. Please try again in a few minutes or contact support."
+	// MsgNoRoomForDatabase is why an accepted database failed for lack of room (EXC-1198).
+	MsgNoRoomForDatabase = "There is no room for this database right now. Retry later, or contact support."
+	// MsgSpaceUncheckedForDatabase is why an accepted database failed where the room could not be counted.
+	MsgSpaceUncheckedForDatabase = "We could not check the free space for this database. Retry in a minute, or contact support."
+	// The two above for a database added to a project, which has no retry of its own.
+	MsgNoRoomForAddedDatabase         = "There is no room for this database right now. The rest of the project was not changed. Try again later, or contact support."
+	MsgSpaceUncheckedForAddedDatabase = "We could not check the free space for this database. The rest of the project was not changed. Try again in a minute."
 	// MsgNoRoomYet answers a start or a deploy the platform has no room to run now.
 	MsgNoRoomYet = "We can't start this right now. Please try again in a few minutes or contact support."
 	// MsgTryAgain answers a failure the customer cannot act on.
 	MsgTryAgain = "We could not do this right now. Please try again, or contact support."
 )
+
+// ForAddedDatabase is a stored create reason as it reads for a database added to a project. The stored text is
+// never changed: the rollback log names it, and the retry and the backup purge match by it.
+func ForAddedDatabase(reason string) string {
+	for created, added := range map[string]string{MsgNoRoomForDatabase: MsgNoRoomForAddedDatabase, MsgSpaceUncheckedForDatabase: MsgSpaceUncheckedForAddedDatabase} {
+		if rest, found := strings.CutPrefix(reason, created); found {
+			return added + rest
+		}
+	}
+	return reason
+}
