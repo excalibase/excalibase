@@ -142,6 +142,6 @@ func customerProvisioning(ctx context.Context, resp *domain.ProvisioningResponse
 	shown := *resp
 	failure := failureForCaller(ctx, resp.FailureReason, resp.RollbackLog)
 	shown.FailureKind, shown.FailureMessage, shown.FailureReason, shown.RollbackLog = failure.Kind, failure.Message, failure.Reason, failure.RollbackLog
-	shown.FailureStep = domain.ScrubClusterText(resp.FailureStep, resp.Namespace)
+	shown.FailureStep = failedStepForCaller(ctx, resp.FailureStep, resp.Namespace)
 	return &shown
 }

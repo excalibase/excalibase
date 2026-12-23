@@ -6,7 +6,8 @@ import { SitesUnavailable } from '../components/services/SitesUnavailable';
 import { AddServiceButton, EmptyServices } from '../components/services/v2/AddService';
 import { AddServiceDialog } from '../components/services/v2/add/AddServiceDialog';
 import { UnavailableNotice } from '../components/services/v2/add/UnavailableNotice';
-import { addChoices, addSearch, parseAddState, unavailableReason, type AddKind } from '../components/services/v2/add/addModel';
+import { useOpenAddKind } from '../components/services/v2/add/useOpenAddKind';
+import { addSearch, parseAddState, unavailableReason, type AddKind } from '../components/services/v2/add/addModel';
 import { NotOffered } from '../components/services/v2/NotOffered';
 import { ServicePanel } from '../components/services/v2/ServicePanel';
 import { ServicesLoading } from '../components/services/v2/ServiceList';
@@ -44,6 +45,7 @@ export function ProjectServicesPage() {
     (ref: ServiceRef | null) => navigate({ search: panelSearch(addSearch(params, null, 1), ref).toString() }, { replace: true }),
     [params, navigate],
   );
+  const dialogKind = useOpenAddKind(add.kind, services);
   const open = service && !services.loading && hasService(services, service) ? service : null;
   const gone = service !== null && !services.loading && open === null;
 
@@ -61,11 +63,10 @@ export function ProjectServicesPage() {
   // While a restore is interrupted the database reads answer 409 "being restored"; the notice above says what is true.
   const refusedByRestore = services.project !== undefined && isRestoreInterrupted(services.project) && serverErrorStatus(services.error) === 409;
   const failed = services.error != null && !refusedByRestore;
-  const choices = addChoices(services);
-  const dialog = add.kind && choices.some((choice) => choice.kind === add.kind) && (
-    <AddServiceDialog projectId={projectId} services={services} kind={add.kind} step={add.step} onChange={changeAdd} onClose={closeAdd} onCreated={created} />
+  const dialog = dialogKind && (
+    <AddServiceDialog projectId={projectId} services={services} kind={dialogKind} step={add.step} onChange={changeAdd} onClose={closeAdd} onCreated={created} />
   );
-  const reason = add.kind && !dialog ? unavailableReason(add.kind, services) : null;
+  const reason = add.kind && !dialogKind ? unavailableReason(add.kind, services) : null;
   const notice = reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />;
   const empty = (
     <>

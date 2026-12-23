@@ -78,7 +78,7 @@ describe('ChoiceStep', () => {
   const services = { project: { projectId: 'p1', noDatabase: false } as never, apps: [], sites: [], buckets: [], functions: [], appHosting: true, sitesOn: false, storageOffered: false, functionsOffered: false, canDevelop: true, canAdmin: true, loading: false, error: null } as ProjectServices;
   test('an app is named here before step 2', async () => {
     const onApp = vi.fn();
-    wrap(<ChoiceStep projectId="p1" services={services} kind="app" name="" onName={() => {}} onKind={() => {}} onCancel={() => {}} onApp={onApp} onCreated={() => {}} onSecret={() => {}} />);
+    wrap(<ChoiceStep projectId="p1" services={services} kind="app" name="" onName={() => {}} onKind={() => {}} onCancel={() => {}} onApp={onApp} onCreated={() => {}} onSecret={() => {}} onBusy={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(onApp).not.toHaveBeenCalled();
     expect(screen.getByText(/Use 2 to 50 lowercase/)).toBeInTheDocument();

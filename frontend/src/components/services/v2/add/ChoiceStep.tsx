@@ -12,7 +12,7 @@ import { appSizeNote, databaseSizeNote, usePlanFit } from './appSize';
 import { useTiers } from '../../../../api/tiers';
 import { useServerlessOffered } from '../../../../hooks/useDeploymentMode';
 import type { ServiceRef } from '../panelState';
-import { addChoices, continueRoute, type AddKind } from './addModel';
+import { continueRoute, dialogChoices, type AddKind } from './addModel';
 import { ChoiceList } from './ChoiceList';
 import { DatabaseFields } from './DatabaseFields';
 import { databaseSettings } from './engineOptions';
@@ -35,10 +35,12 @@ interface Props {
   readonly onCreated: (ref: ServiceRef | null) => void;
   // True while a one-time secret is on screen, so the dialog cannot be dismissed.
   readonly onSecret: (showing: boolean) => void;
+  // True while the request that answers with that secret is in flight.
+  readonly onBusy: (busy: boolean) => void;
 }
 
 // Step 1: pick a service and give it what it needs. A database and a bucket are made here; an app goes on to step 2.
-export function ChoiceStep({ projectId, services, kind, name, onName, onKind, onCancel, onApp, onCreated, onSecret }: Props) {
+export function ChoiceStep({ projectId, services, kind, name, onName, onKind, onCancel, onApp, onCreated, onSecret, onBusy }: Props) {
   const navigate = useNavigate();
   const addDatabase = useAddDatabase(projectId);
   const createBucket = useCreateBucket(projectId);
@@ -50,7 +52,7 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
   const [failure, setFailure] = useState('');
   const [issued, setIssued] = useState<string | null>(null);
   const busy = useRef(false);
-  const choices = addChoices(services);
+  const choices = dialogChoices(services, kind);
   const fit = usePlanFit(projectId);
   const tiers = useTiers();
   const serverlessOn = useServerlessOffered();
@@ -66,7 +68,8 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
     const found = passwordProblem(password) ?? undefined;
     setPasswordError(found);
     if (!settings || found) return;
-    const result = await addDatabase.mutateAsync(settings);
+    onBusy(true);
+    const result = await addDatabase.mutateAsync(settings).finally(() => onBusy(false));
     addDatabase.reset();
     if (result.noDatabase && result.status !== 'PROVISIONING') {
       setFailure(result.failureMessage ?? plainProvisionFailure(result.failureReason, result.failureKind));
@@ -124,7 +127,7 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
       {failure && <p role="alert" className="px-5 pb-3 text-[13px] text-bad-text">{failure}</p>}
       <p className={`${HINT} px-5 pb-4`}>{kind === 'app' ? `${appNote} ${PLAN_TAIL}`.trim() : `${databaseNote} ${PLAN_TAIL}`}</p>
       <div className="flex items-center gap-2 border-t border-border-primary px-5 py-3.5">
-        <button type="button" className="btn ml-auto shrink-0 whitespace-nowrap" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn ml-auto shrink-0 whitespace-nowrap disabled:opacity-60" disabled={addDatabase.isPending} onClick={onCancel}>Cancel</button>
         <button type="submit" className="pri shrink-0 whitespace-nowrap disabled:opacity-60" disabled={pending || needsEngine}>{pending ? 'Creating…' : (choice?.cta ?? 'Continue')}</button>
       </div>
     </form>

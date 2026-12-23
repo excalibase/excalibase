@@ -6,11 +6,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
+	"crypto/sha256"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -25,9 +26,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	testcontainers "github.com/testcontainers/testcontainers-go"
 	tclocalstack "github.com/testcontainers/testcontainers-go/modules/localstack"
-	tusd "github.com/tus/tusd/v2/pkg/handler"
-	"github.com/tus/tusd/v2/pkg/memorylocker"
-	"github.com/tus/tusd/v2/pkg/s3store"
 )
 
 // TestTus_ResumableMultipartUpload_LandsObjectAndMetadata exercises the whole
@@ -59,14 +57,7 @@ func TestTus_ResumableMultipartUpload_LandsObjectAndMetadata(t *testing.T) {
 	svc.SetLinkSigner(signer)
 	h := NewStorageHandler(svc, nil)
 
-	// Force real multipart: 5 MiB parts so a 6 MiB upload lands as 2 S3 parts.
-	tusStore := s3store.New(platformBucket, s3Client)
-	tusStore.PreferredPartSize = 5 * 1024 * 1024
-	tusStore.MinPartSize = 5 * 1024 * 1024
-	composer := tusd.NewStoreComposer()
-	tusStore.UseIn(composer)
-	memorylocker.New().UseIn(composer)
-	if err := h.EnableResumableUploads(composer); err != nil {
+	if err := h.EnableResumableUploads(svc.TusComposer()); err != nil {
 		t.Fatalf("enable resumable uploads: %v", err)
 	}
 
@@ -76,7 +67,7 @@ func TestTus_ResumableMultipartUpload_LandsObjectAndMetadata(t *testing.T) {
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/storage", func(r chi.Router) { h.Routes(r) })
 
-	payload := make([]byte, 6*1024*1024)
+	payload := make([]byte, 20*mib)
 	if _, err := rand.Read(payload); err != nil {
 		t.Fatalf("rand: %v", err)
 	}
@@ -106,10 +97,28 @@ func TestTus_ResumableMultipartUpload_LandsObjectAndMetadata(t *testing.T) {
 		t.Fatalf("Location not under mount path: %s", location)
 	}
 
-	// 2) Upload in two PATCH requests (resumable) to exercise offset resume.
-	half := len(payload) / 2
-	patchAt(t, r, uploadPath, 0, payload[:half])
-	patchAt(t, r, uploadPath, half, payload[half:])
+	// 2) Upload in PATCH requests, one cut inside its part, and resume from the
+	// offset the server reports, which is off every part boundary.
+	patchAt(t, r, uploadPath, 0, payload[:8*mib])
+	cut := httptest.NewRequest(http.MethodPatch, uploadPath, cutBody{bytes.NewReader(payload[8*mib : 8*mib+518039])})
+	cut.ContentLength = 8 * mib
+	cut.Header.Set("Tus-Resumable", "1.0.0")
+	cut.Header.Set("Content-Type", "application/offset+octet-stream")
+	cut.Header.Set("Upload-Offset", strconv.Itoa(8*mib))
+	r.ServeHTTP(httptest.NewRecorder(), cut)
+	ask := httptest.NewRequest(http.MethodHead, uploadPath, nil)
+	ask.Header.Set("Tus-Resumable", "1.0.0")
+	asked := httptest.NewRecorder()
+	r.ServeHTTP(asked, ask)
+	offset, err := strconv.Atoi(asked.Header().Get("Upload-Offset"))
+	if err != nil || offset != 8*mib+518039 {
+		t.Fatalf("HEAD after the cut: %d offset %q", asked.Code, asked.Header().Get("Upload-Offset"))
+	}
+	for offset < len(payload) {
+		end := min(offset+8*mib, len(payload))
+		patchAt(t, r, uploadPath, offset, payload[offset:end])
+		offset = end
+	}
 
 	// 3) Object present in S3 at the canonical key.
 	// Keys are namespaced by the bucket id, not its name.
@@ -122,6 +131,15 @@ func TestTus_ResumableMultipartUpload_LandsObjectAndMetadata(t *testing.T) {
 	}
 	if head.ContentLength == nil || *head.ContentLength != int64(len(payload)) {
 		t.Fatalf("S3 object size = %v, want %d", head.ContentLength, len(payload))
+	}
+
+	stored, err := s3Client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(platformBucket), Key: aws.String(wantKey)})
+	if err != nil {
+		t.Fatalf("GetObject %s: %v", wantKey, err)
+	}
+	defer stored.Body.Close()
+	if got, err := io.ReadAll(stored.Body); err != nil || sha256.Sum256(got) != sha256.Sum256(payload) {
+		t.Fatalf("the stored bytes differ: %v", err)
 	}
 
 	// 4) Metadata row recorded (completion hook), same shape as ConfirmUpload.
@@ -149,8 +167,6 @@ func patchAt(t *testing.T, r chi.Router, path string, offset int, chunk []byte) 
 		t.Fatalf("PATCH @%d: got %d body=%s", offset, w.Code, w.Body.String())
 	}
 }
-
-func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 func startLocalStackS3(ctx context.Context, t *testing.T, bucket string) (*s3.Client, string) {
 	t.Helper()

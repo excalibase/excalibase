@@ -168,16 +168,10 @@ func runServer(cfg config.AppConfig) {
 	bootstrapDefaultOrgIfNeeded(cfg, sqlStore)
 
 	k8sClient := buildK8sClient(cfg)
-	storageBudget, err := buildStorageBudget(cfg, k8sClient)
-	if err != nil {
-		log.Fatalf("storage budget: %v", err)
-	}
-	if err := verifyTenantStorage(context.Background(), cfg, k8sClient, storageBudget); err != nil {
-		log.Fatalf("tenant storage: %v", err)
-	}
+	storageBudget := mustTenantStorageBudget(cfg, k8sClient)
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
-	startStorageMetrics(context.Background(), storageBudget)
+	startPlatformMetrics(context.Background(), storageBudget, sqlStore)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
 	warnTenantsHoldingNetRaw(dockerClientRef)

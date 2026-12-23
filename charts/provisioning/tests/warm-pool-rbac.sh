@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# The serverless warm pool (EXC-994) needs these grants, and only while its flag
-# is on: get on PersistentVolumes (which server a disk is pinned to), update on
+# The serverless warm pool (EXC-994) needs these grants, and only while serverless
+# is on (serverless.enabled on a Cilium cluster): get on PersistentVolumes (which server a disk is pinned to), update on
 # pods (the lease token stamped on an instance pod), pods/resize (the in-place
 # shrink and grow), EndpointSlices in a project (a sleeping database's port routed
 # to the waker, EXC-995) and TokenReviews (the waker's token). Off, none of them
@@ -43,5 +43,6 @@ if failures: sys.exit("%s: %s" % (check, "; ".join(failures)))
 }
 
 render off
-render on --api-versions cilium.io/v2/CiliumNetworkPolicy
+render off --api-versions cilium.io/v2/CiliumNetworkPolicy
+render on --set serverless.enabled=true --api-versions cilium.io/v2/CiliumNetworkPolicy
 echo "warm pool RBAC chart cases passed"

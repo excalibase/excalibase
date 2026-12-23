@@ -44,6 +44,7 @@ type StorageHandler struct {
 	store         storage.InstanceStore // looks up project tier for quota enforcement
 	runtimeSecret string                // shared secret for /internal/storage/* (Phase 10)
 	tusd          *tusd.Handler         // resumable/multipart uploads; nil = feature disabled
+	tusStore      *tusd.StoreComposer   // the store and locker behind tusd
 	orgGuard      *orgguard.Guard       // refuses a runtime callback for a project that may not run
 	downloadStall time.Duration         // how long a download waits on a silent side; zero is linkReadStall
 }
