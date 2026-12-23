@@ -382,8 +382,6 @@ func parseDiskSpace(output string) (diskSpace, error) {
 	return diskSpace{size: usage.SizeBytes, available: max(0, usage.AvailableBytes-stillWAL), waiting: waiting * walSegmentBytes}, nil
 }
 
-// change rewrites the database's cluster under the project's claim, so no other operation or platform
-// replica writes it meanwhile. done is false when another operation holds the project; the next look retries.
 // afterLook does what a hold, or the lack of one, calls for once the disk was read: the extra gigabyte,
 // the platform's logins and the owners' warning.
 func (g *DiskGuard) afterLook(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured,
@@ -410,6 +408,8 @@ func (g *DiskGuard) afterLook(ctx context.Context, inst *domain.DatabaseInstance
 	return err
 }
 
+// change rewrites the database's cluster under the project's claim, so no other operation or platform
+// replica writes it meanwhile. done is false when another operation holds the project; the next look retries.
 func (g *DiskGuard) change(ctx context.Context, inst *domain.DatabaseInstance,
 	rewrite func(*domain.DatabaseInstance, *unstructured.Unstructured) (*unstructured.Unstructured, error)) (done bool, err error) {
 	current, release, err := g.projects.holdProject(ctx, inst.ProjectID, OperationDiskGuard, requireActive)
