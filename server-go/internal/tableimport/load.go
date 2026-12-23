@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
 	"github.com/lib/pq"
 )
 
@@ -43,6 +44,9 @@ func (l Loader) Load(ctx context.Context, db *sql.DB, opts Options, src RecordRe
 		return Result{}, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := pgreadonly.Follow(ctx, tx); err != nil {
+		return Result{}, err
+	}
 	for _, h := range hooks {
 		if err := announce(ctx, tx, h); err != nil {
 			return Result{}, err

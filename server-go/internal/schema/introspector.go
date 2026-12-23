@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
 	"github.com/lib/pq"
 )
 
@@ -221,6 +222,9 @@ func (i *Introspector) runInTransaction(ctx context.Context, db *sql.DB, query s
 		return QueryResult{Error: userMessage(fmt.Errorf(beginTxFormat, err))}
 	}
 	defer tx.Rollback()
+	if err := pgreadonly.Follow(ctx, tx); err != nil {
+		return QueryResult{Error: userMessage(err)}
+	}
 
 	timeout := fmt.Sprintf("SET LOCAL statement_timeout = %d", i.statementTimeout.Milliseconds())
 	if _, err := tx.ExecContext(ctx, timeout); err != nil {

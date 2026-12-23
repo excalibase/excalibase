@@ -225,16 +225,23 @@ func (n *CustomerDiskNotices) Flush(ctx context.Context) {
 		log.Printf("customer disk notice: read what was sent: %v", err)
 		return
 	}
-	critical := map[string]bool{}
+	critical, readOnly := map[string]bool{}, map[string]bool{}
 	for _, alert := range open {
 		if alert.Metric == diskCriticalMetric {
 			critical[alert.ProjectID] = true
+		}
+		if isReadOnlyMetric(alert.Metric) {
+			readOnly[alert.ProjectID] = true
 		}
 	}
 	live := map[string]bool{}
 	for _, alert := range open {
 		live[alert.ID] = true
 		if sent[alert.ID] || ctx.Err() != nil {
+			continue
+		}
+		if readOnly[alert.ProjectID] && strings.HasPrefix(alert.Metric, "disk.usage.") {
+			n.settle(ctx, alert)
 			continue
 		}
 		n.deliver(ctx, alert, critical[alert.ProjectID])
@@ -469,14 +476,15 @@ func (n *CustomerDiskNotices) ReconcileDisk(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if open.ProjectID == "" || !noticeKindOf(open.Metric).sampled {
+		kind := noticeKindOf(open.Metric)
+		if open.ProjectID == "" || (!kind.sampled && !kind.closeWhenDeleted) {
 			continue
 		}
 		inst, err := n.instances.FindByProjectID(open.ProjectID)
 		switch {
 		case err != nil:
 			log.Printf("customer disk notice: project %s: %v", open.ProjectID, err)
-		case inst == nil || inst.Status == string(domain.StatusPaused) || domain.IsDeletionStatus(inst.Status):
+		case inst == nil || (kind.sampled && inst.Status == string(domain.StatusPaused)) || domain.IsDeletionStatus(inst.Status):
 			n.alerts.Track(open.ProjectID, open.Metric, false, nil)
 		}
 	}

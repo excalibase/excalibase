@@ -1,0 +1,92 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+func (l *diskLab) readOnly(held, uploads bool) {
+	l.notices.ReadOnly(context.Background(), l.inst, held, uploads)
+	l.notices.Flush(context.Background())
+}
+
+func TestReadOnlyNotice_OneMailForAsLongAsTheHoldLasts(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.readOnly(true, false)
+	lab.readOnly(true, false)
+	subjects := lab.subjects()
+	if len(subjects) != 1 || subjects[0] != `Your database "Shop" is now read-only` {
+		t.Fatalf("subjects %q", subjects)
+	}
+	body := lab.sender.sent[0].TextBody
+	for _, want := range []string{"Reading your data", "signing in", "SET TRANSACTION READ WRITE", "SET default_transaction_read_only = off",
+		"VACUUM FULL", "bigger disk", "https://studio.example.test/project/p1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the mail does not say %q:\n%s", want, body)
+		}
+	}
+	for _, internal := range []string{"WAL", "CloudNativePG", "cluster", "PVC"} {
+		if strings.Contains(body, internal) {
+			t.Errorf("the mail names %q:\n%s", internal, body)
+		}
+	}
+}
+
+func TestReadOnlyNotice_OurUploadFailureNeverAsksTheCustomerToDelete(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.readOnly(true, true)
+	if len(lab.sender.sent) != 1 {
+		t.Fatalf("sent %d", len(lab.sender.sent))
+	}
+	body := lab.sender.sent[0].TextBody
+	if !strings.Contains(body, "problem on our side") || !strings.Contains(body, "do not need to delete") {
+		t.Errorf("the mail does not say it is ours:\n%s", body)
+	}
+	for _, advice := range []string{"DROP", "Delete data", "Free space", "bigger disk", "VACUUM"} {
+		if strings.Contains(body, advice) {
+			t.Errorf("the mail asks the customer to act (%q):\n%s", advice, body)
+		}
+	}
+}
+
+func TestReadOnlyNotice_ClosesWithTheHold(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.readOnly(true, false)
+	lab.readOnly(false, false)
+	if open := lab.open(); len(open) != 0 {
+		t.Fatalf("open %v", open)
+	}
+}
+
+func TestReadOnlyNotice_SpeaksForTheDiskWarnings(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.notices.ReadOnly(context.Background(), lab.inst, true, false)
+	lab.pass(92)
+	if subjects := lab.subjects(); len(subjects) != 1 || !strings.Contains(subjects[0], "read-only") {
+		t.Fatalf("subjects %q", subjects)
+	}
+}
+
+func TestReadOnlyNotice_OutlivesAPauseAndClosesWithTheProject(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.notices.ReadOnly(context.Background(), lab.inst, true, false)
+	lab.inst.Status = string(domain.StatusPaused)
+	if err := lab.instances.Update(lab.inst); err != nil {
+		t.Fatal(err)
+	}
+	lab.notices.ReconcileDisk(context.Background())
+	if len(lab.open()) != 1 {
+		t.Fatalf("closed by a pause: %v", lab.open())
+	}
+	lab.inst.Status = string(domain.StatusDeleting)
+	if err := lab.instances.Update(lab.inst); err != nil {
+		t.Fatal(err)
+	}
+	lab.notices.ReconcileDisk(context.Background())
+	if len(lab.open()) != 0 {
+		t.Fatalf("open after deletion: %v", lab.open())
+	}
+}

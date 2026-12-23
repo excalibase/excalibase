@@ -97,12 +97,20 @@ func capitalize(s string) string {
 
 // userMessage is err as a user reads it: a Postgres refusal without the
 // driver's "pq: " prefix, keeping any context our code wrapped around it.
+// readOnlyDatabaseHint follows a write refused because the database is read-only, which the platform
+// does to a database whose disk is nearly full (EXC-1046).
+const readOnlyDatabaseHint = "If the database is read-only because its disk is nearly full, you can still read and export. " +
+	"To delete data, start your SQL with SET TRANSACTION READ WRITE;"
+
 func userMessage(err error) string {
 	msg := err.Error()
 	var pgErr *pq.Error
 	if errors.As(err, &pgErr) {
 		if isStatementTimeout(pgErr) {
 			return strings.Replace(msg, pgErr.Error(), AsStatementTimeout(pgErr, 0).Error(), 1)
+		}
+		if pgErr.Code == readOnlyTransaction {
+			return strings.Replace(msg, pgErr.Error(), pgErr.Message+". "+readOnlyDatabaseHint, 1)
 		}
 		return strings.Replace(msg, pgErr.Error(), pgErr.Message, 1)
 	}

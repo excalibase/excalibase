@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
 	"time"
 )
 
@@ -50,6 +51,9 @@ func execInTx(ctx context.Context, conn *sql.Conn, script string, limit time.Dur
 		return 0, fmt.Errorf(beginTxFormat, err)
 	}
 	defer tx.Rollback()
+	if err := pgreadonly.Follow(ctx, tx); err != nil {
+		return 0, err
+	}
 	if limit > 0 {
 		if _, err := tx.ExecContext(ctx, setStatementTimeoutSQL, timeoutMillis(limit), true); err != nil {
 			return 0, fmt.Errorf(setStatementTimeoutFormat, err)
