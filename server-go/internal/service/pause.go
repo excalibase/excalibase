@@ -585,7 +585,7 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 	if errors.Is(cause, storage.ErrProjectDeleting) {
 		return cause
 	}
-	clientErr := ErrPauseRetrying
+	clientErr := pauseRetryingError(inst.PauseReason)
 	if step == pauseStepBackup {
 		clientErr = ErrPauseBackupNotCompleted
 		inst.Status = "ACTIVE"

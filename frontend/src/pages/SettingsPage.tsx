@@ -1,3 +1,4 @@
+import { pausedSentence } from '../utils/pausedSentence';
 import { failureHeadline } from '../utils/stageLabels';
 import { ProvisionFailure } from '../components/shared/ProvisionFailure';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -258,7 +259,7 @@ function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
       {project.status === 'PAUSED' ? (
         <>
           <p className="text-xs text-text-secondary mb-3">
-            This project is paused {project.pauseReason ? `(${project.pauseReason})` : ''}. Click Resume to bring it back online.
+            {pausedSentence(project)}
             {project.lastActiveAt && (
               <> Last active: {formatInstant(project.lastActiveAt)}.</>
             )}

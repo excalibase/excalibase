@@ -150,10 +150,17 @@ func (s *ProvisioningService) ScheduleDeletion(ctx context.Context, projectID st
 	// The pause waits for a backup; a caller hanging up must not leave the
 	// project half paused. The pause bounds itself (EXCALIBASE_PAUSE_TIMEOUT).
 	ctx = context.WithoutCancel(ctx)
-	if err := s.deletionPauser.PauseForDeletion(ctx, projectID, s.appsStopperFor(projectID)); err != nil {
-		return nil, deletionStopError(err)
+	if err := s.recordDeletionRequest(projectID, opts); err != nil {
+		return nil, err
 	}
-	return s.markPendingDeletion(ctx, projectID, opts)
+	if err := s.deletionPauser.PauseForDeletion(ctx, projectID, s.appsStopperFor(projectID)); err != nil {
+		return nil, s.orGoesOn(projectID, deletionStopError(err))
+	}
+	scheduled, err = s.markPendingDeletion(ctx, projectID, opts)
+	if err != nil {
+		return nil, s.orGoesOn(projectID, err)
+	}
+	return scheduled, nil
 }
 
 // appsStopperFor is the stop a deletion's pause runs once it is recorded: the apps stop answering now, not once
@@ -182,15 +189,22 @@ func (s *ProvisioningService) ScheduleDeletionInBackground(ctx context.Context, 
 		return scheduled, err
 	}
 	ctx = context.WithoutCancel(ctx)
+	if err := s.recordDeletionRequest(projectID, opts); err != nil {
+		return nil, err
+	}
 	started, err := pauser.StartPauseForDeletion(ctx, projectID, s.appsStopperFor(projectID), func(err error) {
 		s.finishDeletionStop(ctx, projectID, opts, err)
 	})
 	if err != nil {
-		return nil, deletionStopError(err)
+		return nil, s.orGoesOn(projectID, deletionStopError(err))
 	}
 	if !started {
 		// Already stopped: nothing to wait for.
-		return s.markPendingDeletion(ctx, projectID, opts)
+		scheduled, err = s.markPendingDeletion(ctx, projectID, opts)
+		if err != nil {
+			return nil, s.orGoesOn(projectID, err)
+		}
+		return scheduled, nil
 	}
 	return s.store.FindByProjectID(projectID)
 }
@@ -386,6 +400,10 @@ func (s *ProvisioningService) markPendingDeletion(ctx context.Context, projectID
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	}
+	// The deletion sweep and a DELETE may both finish one deletion.
+	if inst.Status == string(domain.StatusPendingDeletion) {
+		return inst, nil
 	}
 	settled := settledStatus(inst)
 	if inst.Status != settled {
@@ -623,6 +641,7 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 		log.Printf("deletion sweep: list projects: %v", err)
 		return report
 	}
+	s.scheduleRecordedDeletions(ctx, all)
 	now := s.deletionClock()
 	var due []*domain.DatabaseInstance
 	for _, inst := range all {
