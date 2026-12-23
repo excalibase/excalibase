@@ -448,7 +448,7 @@ func (n *CustomerDiskNotices) body(inst *domain.DatabaseInstance, alert domain.A
 	if n.stillOpen(alert) {
 		fmt.Fprintf(&b, "This was first raised %s ago and is still the case.\n\n", sinceText(n.now().Sub(alert.Timestamp.Time)))
 	}
-	text := noticeText(alert)
+	text := noticeText(alert, inst.DocumentDB)
 	if text.now != "" {
 		b.WriteString(text.now + "\n\n")
 	}
