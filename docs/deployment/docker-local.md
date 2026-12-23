@@ -64,7 +64,7 @@ cannot reach the host through the engine.
 
 ## Prerequisites
 
-- Linux host with Docker Engine 24+ and the Compose plugin (`docker compose version`).
+- Linux host with Docker Engine 24+ and the Compose plugin (`docker compose version`; 2.20 or newer with the app registry).
 - A DNS name pointing at the host with three records: `studio.<domain>`,
   `api.<domain>` and `files.<domain>` (a wildcard `*.<domain>` works). Ports 80 and 443 reachable
   from the internet for Let's Encrypt. For a trial on your own machine use
