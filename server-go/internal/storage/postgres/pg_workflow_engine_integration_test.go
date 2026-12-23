@@ -595,4 +595,10 @@ func checkRunRecordsOfAnotherProjectAreNotFound(t *testing.T, store *Store) {
 	wantNotFound(t, "ListHistory", err)
 	_, err = store.ListAttempts(ctx, wfProjectB, "wfx_1_a")
 	wantNotFound(t, "ListAttempts", err)
+	_, err = store.ListExecutionAttempts(ctx, wfProjectB, "wfx_1")
+	wantNotFound(t, "ListExecutionAttempts", err)
+	claimOneTask(t, store)
+	if attempts, err := store.ListExecutionAttempts(ctx, wfProjectA, "wfx_1"); err != nil || len(attempts) != 1 || attempts[0].TaskRunID != "wfx_1_a" {
+		t.Errorf("attempts of the run = %+v, %v", attempts, err)
+	}
 }

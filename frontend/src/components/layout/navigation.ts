@@ -33,6 +33,7 @@ import {
   Bot,
   Timer,
   Gauge,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 import type { Feature } from '../../hooks/useDeploymentMode';
@@ -83,6 +84,8 @@ export interface NavCapabilities {
   functions?: boolean;
   // False when the install has no file storage; unset keeps the page.
   storage?: boolean;
+  // Workflows, only where the server reports them (EXC-296).
+  workflows?: boolean;
 }
 
 // Why a database page is not offered on a MySQL project (ADR 0041 decision 9).
@@ -132,6 +135,7 @@ export const PROJECT_NAV: NavSection[] = [
     ],
   },
   { key: 'edge-functions', label: 'Edge Functions', icon: Code2, to: 'edge-functions', unlessOff: 'functions' },
+  { key: 'workflows', label: 'Workflows', icon: Workflow, to: 'workflows', requires: 'workflows' },
   // Temporarily hidden — pending integration with excalibase-rest/watcher/serverless
   // { key: 'api', label: 'API', icon: Globe, to: 'api' },
   // { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime' },

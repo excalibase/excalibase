@@ -9,6 +9,7 @@ import { UnavailableNotice } from '../components/services/v2/add/UnavailableNoti
 import { addChoices, addSearch, parseAddState, unavailableReason, type AddKind } from '../components/services/v2/add/addModel';
 import { NotOffered } from '../components/services/v2/NotOffered';
 import { ServicePanel } from '../components/services/v2/ServicePanel';
+import { WorkflowsLink } from '../components/project/v2/workflows/WorkflowsLink';
 import { ServicesLoading } from '../components/services/v2/ServiceList';
 import { ServicesCanvas } from '../components/services/v2/ServicesCanvas';
 import { ServiceRail } from '../components/services/v2/ServiceRail';
@@ -71,6 +72,7 @@ export function ProjectServicesPage() {
     <>
       {notice}
       <EmptyServices services={services} />
+      <div className="flex justify-center"><WorkflowsLink projectId={projectId} /></div>
       <div className="mx-auto max-w-2xl space-y-1 text-center">
         {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
         <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />
@@ -86,7 +88,10 @@ export function ProjectServicesPage() {
           <h1 className={PAGE_TITLE_CLASS}>{services.project?.projectName || projectId}</h1>
           <p className="text-sm text-text-tertiary">The services in this project. Each one runs and reports on its own.</p>
         </div>
-        <AddServiceButton services={services} />
+        <div className="flex flex-wrap items-center gap-2">
+          <WorkflowsLink projectId={projectId} />
+          <AddServiceButton services={services} />
+        </div>
       </div>
       {notice}
       {(failed || gone) && (

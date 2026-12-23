@@ -57,6 +57,7 @@ DELETE /api/projects/{projectId}/storage/buckets/{bucket}/objects/*
 DELETE /api/projects/{projectId}/storage/s3-keys/{keyId}
 DELETE /api/projects/{projectId}/storage/tus
 DELETE /api/projects/{projectId}/storage/tus/*
+DELETE /api/projects/{projectId}/workflows/{workflowId}
 DELETE /api/provision/{projectId}/
 DELETE /api/provision/{projectId}/backup/schedule
 DELETE /api/provision/{projectId}/documentdb/users/{username}
@@ -235,6 +236,13 @@ GET /api/projects/{projectId}/storage/buckets/{bucket}/objects/*
 GET /api/projects/{projectId}/storage/s3-keys
 GET /api/projects/{projectId}/storage/tus
 GET /api/projects/{projectId}/storage/tus/*
+GET /api/projects/{projectId}/workflow-executions/
+GET /api/projects/{projectId}/workflow-executions/{executionId}
+GET /api/projects/{projectId}/workflow-executions/{executionId}/logs
+GET /api/projects/{projectId}/workflows/
+GET /api/projects/{projectId}/workflows/{workflowId}
+GET /api/projects/{projectId}/workflows/{workflowId}/revisions
+GET /api/projects/{projectId}/workflows/{workflowId}/revisions/{revision}
 GET /api/provision/
 GET /api/provision/{projectId}/
 GET /api/provision/{projectId}/activity/
@@ -467,6 +475,12 @@ POST /api/projects/{projectId}/storage/buckets/{bucket}/upload-url
 POST /api/projects/{projectId}/storage/s3-keys
 POST /api/projects/{projectId}/storage/tus
 POST /api/projects/{projectId}/storage/tus/*
+POST /api/projects/{projectId}/workflow-executions/{executionId}/kill
+POST /api/projects/{projectId}/workflows/
+POST /api/projects/{projectId}/workflows/validate
+POST /api/projects/{projectId}/workflows/{workflowId}/disable
+POST /api/projects/{projectId}/workflows/{workflowId}/enable
+POST /api/projects/{projectId}/workflows/{workflowId}/executions
 POST /api/provision/
 POST /api/provision/estimate
 POST /api/provision/{projectId}/activity/cancel
@@ -598,6 +612,7 @@ PUT /api/projects/{projectId}/ssh-tunnel/
 PUT /api/projects/{projectId}/storage/buckets/{bucket}/access
 PUT /api/projects/{projectId}/storage/tus
 PUT /api/projects/{projectId}/storage/tus/*
+PUT /api/projects/{projectId}/workflows/{workflowId}
 PUT /api/provision/{projectId}/copies
 PUT /api/provision/{projectId}/documentdb/collections/
 PUT /api/provision/{projectId}/function-permissions/{function}/roles/{role}

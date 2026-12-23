@@ -163,6 +163,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 	console.SetNotices(notices)
 	return &handlerDeps{
 		provHandler:           handler.NewProvisioningHandler(provSvc, nil),
+		workflows:             workflowParts{handler: handler.NewWorkflowHandler(nil, nil, nil)},
 		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
 		adminConsoleHandler:   console,
 		replicaHandler:        handler.NewReplicaHandler(provSvc, nil),

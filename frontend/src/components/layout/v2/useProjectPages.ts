@@ -43,7 +43,7 @@ export function useProjectPages(projectId: string | undefined): Destination[] {
   const { canDevelop, canAdmin } = useProjectRole(projectId ?? '');
   const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
   return useMemo(
-    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff, projectAdmin: canAdmin, functions, storage }, documentDb, features, canDevelop),
+    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff, projectAdmin: canAdmin, functions, storage, workflows: features.workflows === true }, documentDb, features, canDevelop),
     [projectId, appHosting, sites, functions, storage, project, platformStaff, canAdmin, documentDb, features, canDevelop],
   );
 }

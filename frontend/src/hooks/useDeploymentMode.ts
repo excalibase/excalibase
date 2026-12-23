@@ -26,7 +26,9 @@ export type Feature =
   // The plan is a CPU/RAM/disk budget every growth step is held to (EXC-901).
   | 'planbudget'
   // SSH tunnels to databases through the platform's bastion (EXC-966).
-  | 'sshbastion';
+  | 'sshbastion'
+  // Workflows: steps the platform runs for a project (EXC-296).
+  | 'workflows';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

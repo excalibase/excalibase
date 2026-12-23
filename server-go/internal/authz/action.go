@@ -21,7 +21,8 @@ const (
 var services = map[string]bool{
 	"org": true, "iam": true, "project": true, "database": true, "documentdb": true,
 	"schema": true, "app": true, "site": true, "function": true, "storage": true,
-	"auth": true, "monitoring": true, "backup": true, "billing": true,
+	"workflow": true,
+	"auth":     true, "monitoring": true, "backup": true, "billing": true,
 	ServiceSelf: true, ServiceCatalog: true, ServicePlatform: true,
 }
 

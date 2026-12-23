@@ -354,6 +354,7 @@ func runServer(cfg config.AppConfig) {
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service(), deps.accountDelete.service)()
 	defer startMigrationReaper(sqlStore, deps.migrationSvc)()
+	defer startWorkflowEngine(deps.workflows)()
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
@@ -638,6 +639,8 @@ type handlerDeps struct {
 	// mcpConfirms keeps the destructive tools' confirmation tokens in the platform database, so
 	// every replica redeems what another minted (EXC-914); nil keeps them in process.
 	mcpConfirms storage.MCPConfirmStore
+	// workflows serves a project's workflows and runs them (EXC-295).
+	workflows workflowParts
 	// features decides what ships dark (EXC-554); routes ask it per request.
 	features features.Flags
 	// activity marks a project as seen on every successful project-scoped
@@ -1047,6 +1050,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		appDomainHandler:       newAppDomainHandler(appDomainSvc),
 		appNetworkHandler:      newAppNetworkHandler(appNetworkSvc),
 		sharedVariablesHandler: newSharedVariablesHandler(sqlStore, vc, projectServing(store)),
+		workflows:              newWorkflows(cfg, sqlStore, vc, newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore)),
 		appTemplateHandler: newAppTemplateHandler(appTemplateArgs{
 			replicas: cfg.ProvisioningReplicas, sqlStore: sqlStore, projects: store, deployer: appDeploySvc, tiers: provSvc, disks: appDiskLimits,
 			budget: a.budget, network: appNetworkSvc, vault: vc, claimer: a.claimer, flags: cfg.Features(),

@@ -204,6 +204,21 @@ const (
 	SiteUpdate             Action = "site:Update"
 )
 
+// Workflows.
+const (
+	WorkflowCreate     Action = "workflow:Create"
+	WorkflowDelete     Action = "workflow:Delete"
+	WorkflowGet        Action = "workflow:Get"
+	WorkflowGetRun     Action = "workflow:GetRun"
+	WorkflowGetRunLogs Action = "workflow:GetRunLogs"
+	WorkflowKillRun    Action = "workflow:KillRun"
+	WorkflowList       Action = "workflow:List"
+	WorkflowListRuns   Action = "workflow:ListRuns"
+	WorkflowRun        Action = "workflow:Run"
+	WorkflowUpdate     Action = "workflow:Update"
+	WorkflowValidate   Action = "workflow:Validate"
+)
+
 // Edge functions.
 const (
 	FunctionApplySchema Action = "function:ApplySchema"

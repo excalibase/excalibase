@@ -251,6 +251,7 @@ func Table() []Row {
 	rows = append(rows, projectRows...)
 	rows = append(rows, appRows...)
 	rows = append(rows, sharedVariableRows...)
+	rows = append(rows, workflowRows...)
 	rows = append(rows, siteRows...)
 	rows = append(rows, siteBuildRows...)
 	rows = append(rows, appBuildRows...)

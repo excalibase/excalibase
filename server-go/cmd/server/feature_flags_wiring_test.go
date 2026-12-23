@@ -42,6 +42,13 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/plan-budget"},
 	},
 
+	features.Workflows: {
+		{http.MethodGet, "/api/projects/" + matrixProjectA + "/workflows/"},
+		{http.MethodPost, "/api/projects/" + matrixProjectA + "/workflows/"},
+		{http.MethodPost, "/api/projects/" + matrixProjectA + "/workflows/validate"},
+		{http.MethodGet, "/api/projects/" + matrixProjectA + "/workflow-executions/"},
+		{http.MethodGet, "/api/projects/" + matrixProjectA + "/workflow-executions/wfx_1/logs"},
+	},
 	features.SSHBastion: {
 		{http.MethodGet, "/api/auth/ssh-keys/"},
 		{http.MethodPost, "/api/auth/ssh-keys/"},
@@ -124,9 +131,6 @@ var darkWork = map[features.Feature]string{
 	features.CreditBurn: "TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn",
 	// Off, no app is rendered with a bandwidth cap or a WebSocket refusal (internal/freelimits).
 	features.FreeLimits: "TestFlagOffNoAppIsLimited",
-	// Nothing is mounted or started yet (EXC-296). The change that adds the workflow
-	// routes moves this to darkRoutes.
-	features.Workflows: "TestWorkflowsFlag_OffUntilChosen",
 	// Decides after the answer has gone and changes nothing: off, no request is queued or checked (internal/iam/shadow).
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
 	// No route: off, nothing is built and no disk lease is taken (cmd/server).

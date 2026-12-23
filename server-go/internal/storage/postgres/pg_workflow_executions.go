@@ -28,6 +28,7 @@ const (
 	listExecutionsSQL          = `SELECT id, project_id, workflow_id, revision, state, trigger_kind, trigger_key, trigger_payload, inputs, COALESCE(idempotency_key, ''), deadline_at, started_by, error_summary, created_at, started_at, ended_at FROM workflow_executions WHERE project_id = $1 AND ($2 = '' OR workflow_id = $2) AND ($3 = '' OR state = $3) AND ($4 = '' OR trigger_kind = $4) AND ($5::timestamptz IS NULL OR created_at >= $5) AND ($6::timestamptz IS NULL OR created_at <= $6) ORDER BY created_at DESC, id DESC LIMIT $7`
 	listTaskRunsSQL            = `SELECT id, project_id, execution_id, task_key, task_type, is_error_handler, iteration_index, state, state_reason, attempt_count, max_attempts, timeout_seconds, allow_failure, available_at, COALESCE(lease_token, ''), lease_expires_at, outputs, error_message, created_at, started_at, ended_at FROM workflow_task_runs WHERE project_id = $1 AND execution_id = $2 ORDER BY position, id`
 	listAttemptsSQL            = `SELECT task_run_id, attempt_no, state, error_message, log_tail, started_at, ended_at FROM workflow_attempts WHERE project_id = $1 AND task_run_id = $2 ORDER BY attempt_no`
+	listExecutionAttemptsSQL   = `SELECT a.task_run_id, a.attempt_no, a.state, a.error_message, a.log_tail, a.started_at, a.ended_at FROM workflow_attempts a JOIN workflow_task_runs t ON t.project_id = a.project_id AND t.id = a.task_run_id WHERE a.project_id = $1 AND t.execution_id = $2 ORDER BY a.task_run_id, a.attempt_no`
 	listWorkflowHistorySQL     = `SELECT id, COALESCE(task_run_id, ''), COALESCE(attempt_no, 0), from_state, to_state, reason, actor, at FROM workflow_state_history WHERE project_id = $1 AND execution_id = $2 ORDER BY id`
 	workflowExecutionExistsSQL = `SELECT EXISTS (SELECT 1 FROM workflow_executions WHERE project_id = $1 AND id = $2)`
 	workflowTaskRunExistsSQL   = `SELECT EXISTS (SELECT 1 FROM workflow_task_runs WHERE project_id = $1 AND id = $2)`
@@ -249,14 +250,23 @@ func (s *Store) ListTaskRuns(ctx context.Context, projectID, executionID string)
 
 // ListAttempts returns a task's tries, first first.
 func (s *Store) ListAttempts(ctx context.Context, projectID, taskRunID string) ([]model.Attempt, error) {
-	if err := s.requireOwned(ctx, workflowTaskRunExistsSQL, projectID, taskRunID); err != nil {
+	return s.listAttempts(ctx, workflowTaskRunExistsSQL, listAttemptsSQL, projectID, taskRunID)
+}
+
+// ListExecutionAttempts returns the tries of every task of a run.
+func (s *Store) ListExecutionAttempts(ctx context.Context, projectID, executionID string) ([]model.Attempt, error) {
+	return s.listAttempts(ctx, workflowExecutionExistsSQL, listExecutionAttemptsSQL, projectID, executionID)
+}
+
+func (s *Store) listAttempts(ctx context.Context, ownedQuery, query, projectID, parentID string) ([]model.Attempt, error) {
+	if err := s.requireOwned(ctx, ownedQuery, projectID, parentID); err != nil {
 		return nil, err
 	}
 	attempts, err := queryAll(ctx, s.db, func(row rowScanner) (model.Attempt, error) {
 		var a model.Attempt
 		err := row.Scan(&a.TaskRunID, &a.Number, &a.State, &a.Error, &a.LogTail, &a.StartedAt, &a.EndedAt)
 		return a, err
-	}, listAttemptsSQL, projectID, taskRunID)
+	}, query, projectID, parentID)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow attempts: %w", err)
 	}

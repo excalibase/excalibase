@@ -134,6 +134,7 @@ func mountAppNetworkAndVariables(r *chi.Mux, sqlStore storage.OrgStore, store st
 // mountProjectScopedRoutes mounts every /api/projects/{projectId}/* subtree.
 func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	mountFunctionRoutes(r, cfg, sqlStore, store, d)
+	mountWorkflowRoutes(r, sqlStore, store, d)
 	// Customer applications (EXC-378): unmounted, so 404, until the hosting
 	// epic (EXC-377) is done. Reads = any member; writes = Developer+.
 	if cfg.AppHostingEnabled {

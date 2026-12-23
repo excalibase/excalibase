@@ -6,6 +6,7 @@ import { PlatformLayoutSwitch } from './components/layout/v2/LayoutSwitch';
 import { DatabaseRequired } from './components/DatabaseRequired';
 import { DatabaseRunning } from './components/DatabaseRunning';
 import { FeatureGate } from './components/FeatureGate';
+import { WorkflowsRoute, WorkflowEditorRoute, WorkflowRunRoute } from './pages/V2WorkflowRoutes';
 import { SshKeysGate } from './components/sshkeys/SshKeysGate';
 import { AdminRouteGuard } from './components/admin/AdminRouteGuard';
 import { ProjectNotFoundPage } from './pages/ProjectNotFoundPage';
@@ -200,6 +201,11 @@ export default function App() {
             <Route path="sites/:siteId" element={<SiteDetailRoute />} />
             {/* Edge Functions */}
             <Route path="edge-functions" element={<EdgeFunctionsRoute />} />
+            {/* Workflows (EXC-296) */}
+            <Route path="workflows" element={<WorkflowsRoute />} />
+            <Route path="workflows/new" element={<WorkflowEditorRoute />} />
+            <Route path="workflows/:workflowId" element={<WorkflowEditorRoute />} />
+            <Route path="workflow-runs/:executionId" element={<WorkflowRunRoute />} />
             {/* Storage */}
             <Route path="storage" element={<StorageRoute />} />
             <Route path="onboarding" element={<OnboardingPage />} />
