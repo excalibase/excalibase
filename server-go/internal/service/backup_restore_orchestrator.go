@@ -403,6 +403,10 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 	reason := RestoreInterruptedReason
 	if job.Mode == domain.RestoreModeInPlace {
 		reason = InPlaceInterruptedReason
+		// A row that already names a way back keeps naming it.
+		if row, err := o.instances.FindByProjectID(job.NewProjectID); err == nil && row != nil && firstNamedBackup(row.FailureReason) != "" {
+			reason = row.FailureReason
+		}
 	}
 	err := o.instances.RecordRestoreInterrupted(job.NewProjectID, restoreInterruptedStep, reason)
 	switch {

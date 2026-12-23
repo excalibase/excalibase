@@ -174,12 +174,12 @@ func (a *HostMySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *doma
 	return nil
 }
 
-// ReviveDatabase starts the database again over data whose container is gone,
-// as a platform that stopped between removing the two leaves it. See
-// DatabaseReviver.
+// ReviveDatabase has the database serving over its data volume before
+// anything else, whatever became of its container: only a database that serves
+// can be copied. See DatabaseReviver.
 func (a *HostMySQLBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.DatabaseInstance) error {
 	state, err := a.docker.ContainerState(ctx, provisioner.MySQLContainerName(inst.ProjectID))
-	if err != nil || state.Found {
+	if err != nil || (state.Found && state.Running) {
 		return err
 	}
 	image, err := hostMySQLImage(inst)
@@ -193,6 +193,7 @@ func (a *HostMySQLBackupAdapter) ReviveDatabase(ctx context.Context, inst *domai
 	if err != nil {
 		return fmt.Errorf("size the container of %s: %w", inst.ProjectID, err)
 	}
+	// With no volume there is no data, and nothing to start.
 	_, err = a.mysql.BringBack(ctx, inst.ProjectID, image, plan.Config)
 	return err
 }

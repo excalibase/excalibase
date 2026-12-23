@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,7 +146,8 @@ func TestInPlaceRestore_WritesThatKeepFailingEndAsStoppedByTheRecoveryPass(t *te
 	if row.Status != string(domain.StatusRestoring) || row.CurrentStep != domain.RestoreStepRestoreStopped {
 		t.Fatalf("project is %s/%s, want stopped and restorable", row.Status, row.CurrentStep)
 	}
-	if row.FailureReason != InPlaceInterruptedReason {
+	// The copy taken before the replace stays named.
+	if !strings.Contains(row.FailureReason, "safety-1") {
 		t.Fatalf("reason = %q", row.FailureReason)
 	}
 }

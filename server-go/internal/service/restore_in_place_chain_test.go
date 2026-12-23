@@ -3,11 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 // EXC-1213: fail, fail, succeed. The backup the first failure names holds the
@@ -136,6 +139,12 @@ func TestInPlaceRestore_EveryStopOfARetryKeepsTheName(t *testing.T) {
 // leaves the data with nothing serving it: it is started and copied before
 // anything replaces it, and left alone when it cannot be.
 func TestInPlaceRestore_DataWithoutAContainerIsNeverRemovedUncopied(t *testing.T) {
+	// A container that is there and stopped is started, copied and replaced.
+	t.Run("stopped container", func(t *testing.T) {
+		r := dataWithoutContainer(t, domain.StatusRestoring)
+		mysqlHostOf(r).hostEngine.containers["excalibase-p1-mysql"] = false
+		requireCopiedBeforeRemoval(t, r)
+	})
 	for name, status := range map[string]domain.ProvisioningStage{"active": domain.StatusActive, "stopped": domain.StatusRestoring} {
 		t.Run(name+"/starts", func(t *testing.T) { requireCopiedBeforeRemoval(t, dataWithoutContainer(t, status)) })
 		t.Run(name+"/cannot start", func(t *testing.T) {
@@ -188,5 +197,141 @@ func requireCopiedBeforeRemoval(t *testing.T, r *cutRestore) {
 	}
 	if err := r.run(); err != nil || atFirstRemoval <= before {
 		t.Errorf("err %v: %d copies before, %d when the data was removed", err, before, atFirstRemoval)
+	}
+}
+
+// However many retries fail, each sentence is said once and two copies are
+// named: the first and the newest.
+func TestInPlaceRestore_ManyFailedRetriesNameTheFirstCopyAndTheNewest(t *testing.T) {
+	for name, start := range map[string]struct {
+		project  *domain.DatabaseInstance
+		firstEnd []error
+	}{
+		"not put back":            {inPlaceProject(), []error{errors.New("never ready"), errors.New("never ready")}},
+		"unverified":              {inPlaceProject(), []error{unverified(errRestoreCut)}},
+		"stopped with none named": {stoppedProject(), []error{errors.New("never ready")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, restorer := newInPlaceWorld(t, start.project)
+			numbered := &numberedCopies{inPlaceWorld: w}
+			w.replaceErrs = start.firstEnd
+			_ = restorer.Restore(context.Background(), numbered, "proj-a", restoreAt())
+			requireNames(t, w, "safety-1")
+			var last error
+			for range 3 {
+				w.replaceErrs = []error{errors.New("never ready")}
+				last = restorer.Restore(context.Background(), numbered, "proj-a", restoreAt())
+			}
+			row := requireNames(t, w, "safety-1", "safety-4")
+			var outcome *InPlaceRestoreError
+			if !errors.As(last, &outcome) || outcome.Public != row {
+				t.Errorf("answer %v, row %q", last, row)
+			}
+		})
+	}
+}
+
+// requireNames holds the row to exactly these copies and no sentence twice.
+func requireNames(t *testing.T, w *inPlaceWorld, copies ...string) string {
+	t.Helper()
+	row, _ := w.instances.FindByProjectID("proj-a")
+	var named []string
+	for _, match := range rowBackupPattern.FindAllStringSubmatch(row.FailureReason, -1) {
+		named = append(named, strings.TrimSuffix(match[1], "."))
+	}
+	seen := map[string]bool{}
+	for _, sentence := range strings.Split(row.FailureReason, ". ") {
+		if seen[sentence] {
+			t.Errorf("said twice: %q", row.FailureReason)
+		}
+		seen[sentence] = true
+	}
+	if !slices.Equal(named, copies) {
+		t.Errorf("names %v, want %v: %q", named, copies, row.FailureReason)
+	}
+	return row.FailureReason
+}
+
+type numberedCopies struct {
+	*inPlaceWorld
+	taken int
+}
+
+func (n *numberedCopies) TakeSafetyBackup(context.Context, *domain.DatabaseInstance) (string, error) {
+	n.taken++
+	return fmt.Sprintf("safety-%d", n.taken), nil
+}
+
+// The copy is named on the row before anything is replaced: an end that
+// records nothing, a restart, leaves it named.
+func TestInPlaceRestore_TheCopyIsNamedBeforeAnythingIsReplaced(t *testing.T) {
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	named := &rowAtReplace{inPlaceWorld: w}
+	if err := restorer.Restore(context.Background(), named, "proj-a", restoreAt()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(named.reason, "safety-1") {
+		t.Errorf("the row read %q while the database was replaced", named.reason)
+	}
+	if row, _ := w.instances.FindByProjectID("proj-a"); row.FailureReason != "" {
+		t.Errorf("a restore that succeeded leaves %q", row.FailureReason)
+	}
+}
+
+type rowAtReplace struct {
+	*inPlaceWorld
+	reason string
+}
+
+func (r *rowAtReplace) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
+	row, _ := r.instances.FindByProjectID(inst.ProjectID)
+	r.reason = row.FailureReason
+	return r.inPlaceWorld.ReplaceDatabase(ctx, inst, target)
+}
+
+// Data that is there and cannot be copied is left alone, on every try.
+func TestInPlaceRestore_DataThatCannotBeCopiedIsNeverRemoved(t *testing.T) {
+	refusals := map[string]func(*testing.T) (*cutRestore, func() int){
+		"mysql, container stopped, cannot start": func(t *testing.T) (*cutRestore, func() int) {
+			r := dataWithoutContainer(t, domain.StatusRestoring)
+			host := mysqlHostOf(r)
+			host.hostEngine.containers["excalibase-p1-mysql"] = false
+			host.hostEngine.refuseStarts = true
+			return r, func() int { return host.emptied }
+		},
+		"mysql, a start that fails once leaves a container": func(t *testing.T) (*cutRestore, func() int) {
+			r := dataWithoutContainer(t, domain.StatusRestoring)
+			host := mysqlHostOf(r)
+			host.hostEngine.refuseStarts = true
+			return r, func() int { return host.emptied }
+		},
+		"postgres, container stopped, cannot start":   stoppedPostgres(false),
+		"documentdb, container stopped, cannot start": stoppedPostgres(true),
+	}
+	for name, build := range refusals {
+		t.Run(name, func(t *testing.T) {
+			r, removals := build(t)
+			for try := 1; try <= 4; try++ {
+				if err := r.run(); err == nil || removals() != 0 {
+					t.Fatalf("try %d: %v, data removed %d times", try, err, removals())
+				}
+			}
+		})
+	}
+}
+
+func stoppedPostgres(documentDB bool) func(*testing.T) (*cutRestore, func() int) {
+	return func(t *testing.T) (*cutRestore, func() int) {
+		t.Helper()
+		r := hostPostgresCutRestore(documentDB)(t)
+		host := r.cluster.(*DockerBackupAdapter).docker.(*faultyPostgresHost)
+		row := r.row(t)
+		row.Status, row.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
+		if err := r.world.instances.Update(row); err != nil {
+			t.Fatal(err)
+		}
+		host.running[provisioner.DatabaseContainerName("dk-1")] = false
+		host.cannotStart = true
+		return r, func() int { return host.removals }
 	}
 }

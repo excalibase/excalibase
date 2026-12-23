@@ -211,7 +211,7 @@ func (r *cutRestore) check(t *testing.T, err error) {
 	}
 	if r.intact() {
 		// With the cluster unreachable for good the project may stop, saying so.
-		stopped := lasting && row.FailureReason == RestoreUnverified
+		stopped := lasting && row.CurrentStep == domain.RestoreStepRestoreStopped
 		if row.Status != string(domain.StatusActive) && !stopped {
 			t.Errorf("cut at %s: data untouched, project %s (%q)", hit, row.Status, row.FailureReason)
 		}

@@ -35,6 +35,9 @@ type faultyPostgresHost struct {
 	*faults
 	containers *engineIDs
 	running    map[string]bool
+	// cannotStart refuses every start; removals counts what was removed.
+	cannotStart bool
+	removals    int
 }
 
 func (h *faultyPostgresHost) CreateContainer(ctx context.Context, name, image string, env, ports map[string]string, limits provisioner.ContainerLimits) (string, error) {
@@ -53,6 +56,15 @@ func (h *faultyPostgresHost) StartContainer(ctx context.Context, id string) erro
 	if err := h.fail("StartContainer " + id); err != nil {
 		return err
 	}
+	if h.cannotStart {
+		return errRestoreCut
+	}
+	// The engine takes a container by its id or its name.
+	for name, uid := range h.containers.ids {
+		if uid == id {
+			h.running[name] = true
+		}
+	}
 	h.running[id] = true
 	return h.recordingDocker.StartContainer(ctx, id)
 }
@@ -60,6 +72,9 @@ func (h *faultyPostgresHost) StartContainer(ctx context.Context, id string) erro
 func (h *faultyPostgresHost) RemoveContainer(_ context.Context, id string) error {
 	err := h.fail("RemoveContainer " + id)
 	if err == nil || h.carried {
+		if h.containers.ids[id] != "" {
+			h.removals++
+		}
 		delete(h.containers.ids, id)
 		delete(h.running, id)
 	}

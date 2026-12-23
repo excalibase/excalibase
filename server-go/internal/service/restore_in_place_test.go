@@ -316,9 +316,8 @@ func TestInPlaceRestore_AgainAfterAnInterruptionSkipsTheSafetyBackup(t *testing.
 	project.FailureReason = "interrupted"
 	w, restorer := newInPlaceWorld(t, project)
 
-	// Nothing answers, so there is nothing to back up.
-	w.probeErrs = []error{errors.New("no database answers")}
-	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err != nil {
+	// The interrupted run had removed the database: there is nothing to back up.
+	if err := restorer.Restore(context.Background(), &identified{inPlaceWorld: w, reads: []identityRead{noneLeft}}, "proj-a", restoreAt()); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 	if hasEntry(w.calls, "safety-backup") {
@@ -337,9 +336,8 @@ func TestInPlaceRestore_AgainAfterAnInterruptionThatFailsStaysStopped(t *testing
 	w, restorer := newInPlaceWorld(t, project)
 	w.replaceErrs = []error{errors.New("boom")}
 
-	// Nothing answers, so there is nothing to back up.
-	w.probeErrs = []error{errors.New("no database answers")}
-	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err == nil {
+	// The interrupted run had removed the database: there is nothing to back up.
+	if err := restorer.Restore(context.Background(), &identified{inPlaceWorld: w, reads: []identityRead{noneLeft}}, "proj-a", restoreAt()); err == nil {
 		t.Fatal("want an error")
 	}
 	if len(w.targets) != 1 {

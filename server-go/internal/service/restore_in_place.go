@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ const (
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
 	RestorePutBackFormat      = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted         = "The restore did not start. Nothing was changed."
+	RestoreHeldFormat         = "this restore has not succeeded; the data from just before it is in backup %s"
 	RestoreAlsoCopiedFormat   = restoreAlsoCopiedMark + " is in backup %s"
 	RestoreUnverified         = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
 )
@@ -166,19 +168,47 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	return stillNaming(r.run(ctx, cluster, inst, target), namedWayBack(inst))
 }
 
+// rowBackupPattern finds the backups a project's sentence names.
+var rowBackupPattern = regexp.MustCompile(`(?:in|restore) backup ([A-Za-z0-9._:-]+)`)
+
+// firstNamedBackup is the first backup reason names, or "".
+func firstNamedBackup(reason string) string {
+	named := rowBackupPattern.FindStringSubmatch(reason)
+	if named == nil {
+		return ""
+	}
+	return strings.TrimSuffix(named[1], ".")
+}
+
 // namedWayBack is the stopped project's sentence naming the backup that holds
 // its data, or "". It stays on the row until a restore has succeeded.
 func namedWayBack(inst *domain.DatabaseInstance) string {
-	if inst.Status == string(domain.StatusActive) || !strings.Contains(inst.FailureReason, "backup ") {
+	if inst.Status == string(domain.StatusActive) || firstNamedBackup(inst.FailureReason) == "" {
 		return ""
 	}
 	return inst.FailureReason
 }
 
-// stillNaming adds the way back to an answer that does not carry it.
+// holding is the project's sentence once the copy of this try exists: the
+// first good copy, and at most this newer one beside it.
+func holding(inst *domain.DatabaseInstance, copied string) string {
+	if inst.Status == string(domain.StatusActive) {
+		return fmt.Sprintf(RestoreHeldFormat, copied)
+	}
+	before, earlier, _ := strings.Cut(inst.FailureReason, restoreAlsoCopiedMark)
+	if first := firstNamedBackup(earlier); first != "" && firstNamedBackup(before) == "" {
+		before = fmt.Sprintf(RestoreHeldFormat, first)
+	}
+	if before == "" {
+		before = RestoreStoppedReason
+	}
+	return before + fmt.Sprintf(RestoreAlsoCopiedFormat, copied)
+}
+
+// stillNaming adds the way back to an answer that does not name it already.
 func stillNaming(err error, way string) error {
 	var outcome *InPlaceRestoreError
-	if way == "" || !errors.As(err, &outcome) || strings.Contains(outcome.Public, way) {
+	if way == "" || !errors.As(err, &outcome) || strings.Contains(outcome.Public, firstNamedBackup(way)) {
 		return err
 	}
 	return &InPlaceRestoreError{Public: strings.TrimSuffix(outcome.Public, ".") + ". " + way, Cause: outcome.Cause}
@@ -199,11 +229,19 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	}
 
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
-	// A stopped project keeps its sentence on the row while it is replaced.
-	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, namedWayBack(inst)); err != nil {
+	// The copy is named on the row before anything is replaced, so that no
+	// end, a restart among them, leaves it unnamed.
+	held := namedWayBack(inst)
+	if rollback != nil {
+		held = holding(inst, rollback.id)
+	}
+	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, held); err != nil {
 		r.returnUntouched(ctx, inst)
 		return err
 	}
+	// From here the row's sentence is the one that names this try's copy.
+	row := *inst
+	row.FailureReason = held
 	cause := r.replace(ctx, cluster, inst, target)
 	if cause == nil {
 		return r.finished(ctx, inst.ProjectID)
@@ -212,12 +250,12 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	// What follows a failure does not stop with whoever asked.
 	ctx = context.WithoutCancel(ctx)
 	if errors.Is(cause, ErrDatabaseUnverified) {
-		return r.stopUnverified(ctx, inst, cause)
+		return r.stopUnverified(ctx, &row, cause)
 	}
 	if rollback != nil && errors.Is(cause, ErrDatabaseNotReplaced) {
-		return r.resumeUnchanged(ctx, inst, cause)
+		return r.resumeUnchanged(ctx, &row, cause)
 	}
-	return r.rollBack(ctx, cluster, inst, rollback, before, cause)
+	return r.rollBack(ctx, cluster, &row, rollback, before, cause)
 }
 
 // finished closes a restore that replaced the database.
@@ -235,10 +273,13 @@ func (r *InPlaceRestore) stopUnverified(ctx context.Context, inst *domain.Databa
 	if r.alerter != nil {
 		r.alerter.DatabaseUnverified(ctx, inst.ProjectID)
 	}
-	if way := namedWayBack(inst); way != "" {
-		return stillNaming(r.stop(inst, way, cause), RestoreUnverified)
+	held := inst.FailureReason
+	if firstNamedBackup(held) == "" {
+		return r.stop(inst, RestoreUnverified, cause)
 	}
-	return r.stop(inst, RestoreUnverified, cause)
+	// The row goes on naming the copies; the answer says both.
+	_ = r.stop(inst, held, cause)
+	return &InPlaceRestoreError{Public: RestoreUnverified + ". " + held, Cause: cause}
 }
 
 // databaseState is the database as it was before a restore changed anything.
@@ -311,16 +352,9 @@ func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.Datab
 	return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
 }
 
-// safetyPoint is the backup a failed replace is rolled back to, taken whenever
-// the database answers. A project an earlier restore left stopped with one
-// that does not has nothing to back up, and a failure leaves it stopped.
+// safetyPoint is the copy of the database that is there. It is taken whatever
+// state the project is in: a database that cannot be copied is not replaced.
 func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (*safetyBackup, error) {
-	if inst.Status != string(domain.StatusActive) {
-		if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {
-			log.Printf("in-place restore %s: no database answers, so there is nothing to back up: %v", inst.ProjectID, err)
-			return nil, nil
-		}
-	}
 	ReportRestoreProgress(ctx, domain.RestoreStepSafetyBackup)
 	takenAt := time.Now().UTC()
 	id, err := cluster.TakeSafetyBackup(ctx, inst)
@@ -392,7 +426,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	// A copy of a stopped project's database is not proven to be the
 	// customer's own, so it is kept and named but never put back.
 	if inst.Status != string(domain.StatusActive) {
-		return r.stopKeepingCopy(inst, safety, cause)
+		return r.stop(inst, inst.FailureReason, cause)
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
 	if err := awaitFirewall(ctx, cluster, cause); err != nil {
@@ -410,18 +444,6 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		Public: fmt.Sprintf(RestorePutBackFormat, safety.takenAt.Format(time.RFC3339), safety.id),
 		Cause:  cause,
 	}
-}
-
-// stopKeepingCopy leaves a stopped project stopped, naming this try's copy
-// beside what it named before.
-func (r *InPlaceRestore) stopKeepingCopy(inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
-	reason := inst.FailureReason
-	if reason == "" {
-		reason = RestoreStoppedReason
-	}
-	// An earlier try's copy makes way for this one; the backup named before it stays.
-	reason, _, _ = strings.Cut(reason, restoreAlsoCopiedMark)
-	return r.stop(inst, reason+fmt.Sprintf(RestoreAlsoCopiedFormat, safety.id), cause)
 }
 
 // stopAsItWas leaves stopped a project that had no database to back up.

@@ -47,6 +47,7 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestoreFirewallDownFormat),
 	exactSentence(service.RestoreNotPutBackFormat),
 	exactSentence(service.RestorePutBackFormat),
+	exactSentence(service.RestoreHeldFormat),
 }
 
 // alsoCopiedPattern splits what a failed retry added from the sentence before it.
