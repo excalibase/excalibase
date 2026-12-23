@@ -17,6 +17,7 @@ const (
 	CheckLargeTableNoIndexUse = "large_table_without_index_use"
 	CheckAnonUnfiltered       = "anon_unfiltered_access"
 	CheckWriteWithoutSelect   = "write_without_select"
+	CheckEveryRow             = "permission_every_row"
 )
 
 const (

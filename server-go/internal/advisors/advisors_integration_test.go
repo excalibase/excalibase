@@ -195,6 +195,7 @@ func TestIntegration_MySQLAdvisors(t *testing.T) {
 			{CheckUnusedIndex, "app.notes", "notes_body"},
 			{CheckLargeTableNoIndexUse, "app.big", ""},
 			{CheckAnonUnfiltered, "app.orders", ""},
+			{CheckEveryRow, "app.items", ""},
 		})
 		if status := statusOf(report, CheckFKWithoutIndex); status.Status != StatusNotApplicable {
 			t.Errorf("fk: %+v", status)
