@@ -2,31 +2,40 @@ package storage
 
 import (
 	"fmt"
-	"maps"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-// ApplyDatabaseChoices is the in-memory stores' RecordDatabaseChoices: the
-// stored row with the new database's create-time choices written onto it.
-func ApplyDatabaseChoices(stored, choices *domain.DatabaseInstance, expected string) (*domain.DatabaseInstance, error) {
+// statusMovedFormat refuses a write whose row no longer holds the status it was read at.
+const statusMovedFormat = "%w: %s is %s, expected %s"
+
+// ApplyStartDatabaseAdd is the in-memory stores' StartDatabaseAdd: the row to
+// keep, or why the stored one no longer takes the add. Callers hold their lock.
+func ApplyStartDatabaseAdd(rows map[string]*domain.DatabaseInstance, inst *domain.DatabaseInstance,
+	from string, maxProjects int) (*domain.DatabaseInstance, error) {
+	stored, ok := rows[inst.ProjectID]
+	if !ok {
+		return nil, ErrProjectNotFound
+	}
 	if err := CheckUpdatable(stored); err != nil {
 		return nil, err
 	}
-	if !stored.NoDatabase {
+	reopening := from == string(domain.StageFailed)
+	if !reopening && !stored.NoDatabase {
 		return nil, fmt.Errorf("%w: %s", ErrProjectHasDatabase, stored.ProjectID)
 	}
-	if stored.Status != expected {
-		return nil, fmt.Errorf("%w: %s is %s, expected %s", ErrProjectStatusChanged, stored.ProjectID, stored.Status, expected)
+	if stored.Status != from || (reopening && stored.NoDatabase) {
+		return nil, fmt.Errorf(statusMovedFormat, ErrProjectStatusChanged, stored.ProjectID, stored.Status, from)
 	}
-	updated := stored.Clone()
-	updated.DocumentDB = choices.DocumentDB
-	updated.StorageClass = choices.StorageClass
-	updated.Parameters = maps.Clone(choices.Parameters)
-	updated.StorageSize = choices.StorageSize
-	if choices.Copies != nil {
-		recorded := *choices.Copies
-		updated.Copies = &recorded
+	if reopening && maxProjects > 0 {
+		if err := AdmitReopenedFailed(rows, stored, maxProjects); err != nil {
+			return nil, err
+		}
+	}
+	updated := inst.Clone()
+	updated.OrgID, updated.NoDatabase = stored.OrgID, true
+	if updated.Copies == nil {
+		updated.Copies = stored.Copies
 	}
 	return updated, nil
 }
@@ -61,7 +70,8 @@ func ApplyRollbackRetry(stored *domain.DatabaseInstance, rollbackLog, failureRea
 	return updated, nil
 }
 
-// ApplyReopenFailed is the in-memory stores' ReopenFailedForDatabase.
+// ApplyReopenFailed is a failed project as its retry builds from it: without a
+// database, on the given plan, the failure and the settings kept.
 func ApplyReopenFailed(stored *domain.DatabaseInstance, tier domain.TierType) (*domain.DatabaseInstance, error) {
 	if err := CheckUpdatable(stored); err != nil {
 		return nil, err
@@ -78,21 +88,5 @@ func ApplyReopenFailed(stored *domain.DatabaseInstance, tier domain.TierType) (*
 	updated.Host, updated.ReadOnlyHost, updated.DatabaseName, updated.Username = "", "", "", ""
 	updated.SSLMode, updated.PoolerHost, updated.MetricsEndpoint = "", "", ""
 	updated.Port = nil
-	return updated, nil
-}
-
-// ApplyReturnReopened is the in-memory stores' ReturnReopenedToFailed.
-func ApplyReturnReopened(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
-	if err := CheckUpdatable(stored); err != nil {
-		return nil, err
-	}
-	if stored.Status != string(domain.StatusActive) || !stored.NoDatabase || stored.FailureReason == "" {
-		return nil, fmt.Errorf("%w: %s is not a reopened failed project", ErrProjectStatusChanged, stored.ProjectID)
-	}
-	updated := stored.Clone()
-	updated.Status = string(domain.StageFailed)
-	updated.CurrentStage = domain.StageFailed
-	updated.CurrentStep = ""
-	updated.NoDatabase = false
 	return updated, nil
 }

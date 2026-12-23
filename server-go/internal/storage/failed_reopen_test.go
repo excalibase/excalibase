@@ -21,9 +21,24 @@ func failedProject(id string) *domain.DatabaseInstance {
 	}
 }
 
-// EXC-762: a rolled-back failed project becomes a project without a database
-// in one step, so the add-database path can build onto it.
-func TestFileSystemStore_ReopenFailedForDatabase(t *testing.T) {
+// retryStart is the one write a retry makes on a failed project: the reopened row, building.
+func retryStart(t *testing.T, store *FileSystemStore, projectID string, tier domain.TierType, maxProjects int) error {
+	t.Helper()
+	inst, err := store.FindByProjectID(projectID)
+	if err != nil || inst == nil {
+		return ErrProjectNotFound
+	}
+	building := inst.Clone()
+	if reopened, err := ApplyReopenFailed(inst, tier); err == nil {
+		building = reopened
+	}
+	building.Status, building.CurrentStage = string(domain.StatusProvisioning), domain.StageValidating
+	return store.StartDatabaseAdd(building, rowFailed, maxProjects)
+}
+
+// EXC-762: a rolled-back failed project starts building again as a project
+// without a database, in one write.
+func TestFileSystemStore_ARetryStartsFromAFailedProject(t *testing.T) {
 	store, err := NewFileSystemStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -32,22 +47,19 @@ func TestFileSystemStore_ReopenFailedForDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.ReopenFailedForDatabase("p", domain.Standard, 0); err != nil {
-		t.Fatalf("reopen: %v", err)
+	if err := retryStart(t, store, "p", domain.Standard, 0); err != nil {
+		t.Fatalf("retry: %v", err)
 	}
 	got, _ := store.FindByProjectID("p")
-	if got.Status != rowActive || got.CurrentStage != domain.StageCompleted || !got.NoDatabase || got.Tier != domain.Standard {
-		t.Fatalf("reopened row %+v, want ACTIVE, COMPLETED, no database, on the new plan", got)
+	if got.Status != string(domain.StatusProvisioning) || !got.NoDatabase || got.Tier != domain.Standard {
+		t.Fatalf("row %+v, want PROVISIONING, no database, on the new plan", got)
 	}
 	if got.Host != "" || got.Port != nil || got.DatabaseName != "" || got.Username != "" {
-		t.Fatalf("reopened row keeps connection details of the failed build: %+v", got)
-	}
-	if got.FailureReason != "boom" || got.RollbackLog == "" {
-		t.Fatalf("reopened row lost the failure it is recovering from: %+v", got)
+		t.Fatalf("row keeps connection details of the failed build: %+v", got)
 	}
 }
 
-func TestFileSystemStore_ReopenFailedForDatabaseRefusesWhatIsNotFailed(t *testing.T) {
+func TestFileSystemStore_ARetryRefusesWhatIsNotFailed(t *testing.T) {
 	store, err := NewFileSystemStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -60,64 +72,18 @@ func TestFileSystemStore_ReopenFailedForDatabaseRefusesWhatIsNotFailed(t *testin
 		if err := store.Create(inst); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.ReopenFailedForDatabase(inst.ProjectID, domain.Free, 0); !errors.Is(err, ErrProjectStatusChanged) {
+		if err := retryStart(t, store, inst.ProjectID, domain.Free, 0); !errors.Is(err, ErrProjectStatusChanged) {
 			t.Fatalf("%s: got %v, want ErrProjectStatusChanged", inst.ProjectID, err)
 		}
 	}
-	if err := store.ReopenFailedForDatabase("missing", domain.Free, 0); !errors.Is(err, ErrProjectNotFound) {
+	if err := retryStart(t, store, "missing", domain.Free, 0); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("missing: got %v", err)
 	}
 }
 
-func TestFileSystemStore_ReturnReopenedToFailed(t *testing.T) {
-	store, err := NewFileSystemStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Create(failedProject("p")); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReopenFailedForDatabase("p", domain.Free, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReturnReopenedToFailed("p"); err != nil {
-		t.Fatalf("return: %v", err)
-	}
-	got, _ := store.FindByProjectID("p")
-	if got.Status != rowFailed || got.CurrentStage != domain.StageFailed || got.NoDatabase || got.FailureReason != "boom" {
-		t.Fatalf("returned row %+v, want FAILED with a database again and the failure kept", got)
-	}
-	// Only a reopened row goes back: an ACTIVE project that has a database does not.
-	active := failedProject("live")
-	active.Status, active.CurrentStage = rowActive, domain.StageCompleted
-	if err := store.Create(active); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReturnReopenedToFailed("live"); !errors.Is(err, ErrProjectStatusChanged) {
-		t.Fatalf("a live project: got %v, want ErrProjectStatusChanged", err)
-	}
-}
-
-// A project with no database but no failure on record is not a reopened failed
-// one, so the return refuses it.
-func TestFileSystemStore_ReturnReopenedRefusesAProjectWithNoFailureOnRecord(t *testing.T) {
-	store, err := NewFileSystemStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	bare := failedProject("bare")
-	bare.Status, bare.CurrentStage, bare.NoDatabase, bare.FailureReason = rowActive, domain.StageCompleted, true, ""
-	if err := store.Create(bare); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReturnReopenedToFailed("bare"); !errors.Is(err, ErrProjectStatusChanged) {
-		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
-	}
-}
-
-// A failed project holds no slot (EXC-1096), so reopening it for a retry takes one: with the org full the
-// retry is refused and the project stays FAILED; with a slot free it goes ahead.
-func TestFileSystemStore_ReopenFailedForDatabaseNeedsAFreeSlot(t *testing.T) {
+// A failed project holds no slot (EXC-1096), so retrying it takes one: with the org full the retry is refused
+// and the project stays FAILED; with a slot free it goes ahead.
+func TestFileSystemStore_ARetryNeedsAFreeSlot(t *testing.T) {
 	store, err := NewFileSystemStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -129,13 +95,13 @@ func TestFileSystemStore_ReopenFailedForDatabaseNeedsAFreeSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.ReopenFailedForDatabase("p", domain.Free, 1); !errors.Is(err, ErrOrgProjectLimitReached) {
+	if err := retryStart(t, store, "p", domain.Free, 1); !errors.Is(err, ErrOrgProjectLimitReached) {
 		t.Fatalf("a full org must refuse the retry, got %v", err)
 	}
 	if got, _ := store.FindByProjectID("p"); got.Status != rowFailed {
 		t.Fatalf("a refused retry must leave the project FAILED, got %s", got.Status)
 	}
-	if err := store.ReopenFailedForDatabase("p", domain.Free, 2); err != nil {
+	if err := retryStart(t, store, "p", domain.Free, 2); err != nil {
 		t.Fatalf("a free slot must admit the retry: %v", err)
 	}
 }

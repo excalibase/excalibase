@@ -161,7 +161,6 @@ type retryRun struct {
 	inst          *domain.DatabaseInstance
 	actorID       string
 	namespaceOurs bool
-	reopened      bool
 	requested     bool // retry_requested is on the audit trail
 }
 
@@ -347,16 +346,17 @@ func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun,
 	if err != nil {
 		return nil, err
 	}
-	databases := s.store.(storage.ProjectDatabaseStore)
-	if err := databases.ReopenFailedForDatabase(inst.ProjectID, tier, limit); err != nil {
-		return nil, s.slotRefusal(err, inst.OrgID, limit, tier)
-	}
-	run.reopened = true
-	reopened, err := s.GetInstance(inst.ProjectID)
+	// The add is admitted on the row as it will be once reopened. Nothing is written until its one write, so a
+	// run cut off before that leaves the project FAILED (EXC-1172).
+	reopened, err := storage.ApplyReopenFailed(inst, tier)
 	if err != nil {
 		return nil, err
 	}
-	return s.startDatabaseAdd(ctx, reopened, req)
+	add, err := s.startDatabaseAdd(ctx, reopened, req, addStart{from: string(domain.StageFailed), maxProjects: limit})
+	if err != nil {
+		return nil, s.slotRefusal(err, inst.OrgID, limit, tier)
+	}
+	return add, nil
 }
 
 // requireNamespaceGone refuses while the failed attempt's namespace still exists.
@@ -418,19 +418,12 @@ func (s *ProvisioningService) clearRetryBackups(ctx context.Context, inst *domai
 	return nil
 }
 
-// revertRetry puts the project back as the retry found it. The namespace is
-// removed only once the row is FAILED again, so a project never ends ACTIVE
-// without the namespace its row names; a removal that cannot be sent is
+// revertRetry removes what a retry that did not start had made. The row was not
+// written, so the project is still FAILED; a removal that cannot be sent is
 // recorded as a failed cleanup for the sweep that finishes rollbacks.
 func (s *ProvisioningService) revertRetry(ctx context.Context, run *retryRun) {
 	if run.requested {
 		s.auditRetryRefused(ctx, run)
-	}
-	if run.reopened {
-		if err := s.store.(storage.ProjectDatabaseStore).ReturnReopenedToFailed(run.inst.ProjectID); err != nil {
-			log.Printf("ERROR: return project %s to FAILED after a retry that did not start: %v", run.inst.ProjectID, err)
-			return
-		}
 	}
 	if !run.namespaceOurs {
 		return

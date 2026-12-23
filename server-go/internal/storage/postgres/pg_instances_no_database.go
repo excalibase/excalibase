@@ -13,30 +13,10 @@ import (
 	"github.com/lib/pq"
 )
 
-// RecordDatabaseChoices writes a new database's create-time choices. See
-// storage.ProjectDatabaseStore. The database is admitted against the org's
-// budget here, at the start of the add, and the reservation is recorded in the
-// same transaction, so two adds racing for the last of the budget cannot both
-// pass: the second reads the first's reservation. A failed add gives it back
-// when the project settles without a database again.
-func (s *Store) RecordDatabaseChoices(inst *domain.DatabaseInstance, expected string) error {
-	if expected == "" {
-		return fmt.Errorf("%w: no expected status given for %s", storage.ErrProjectStatusChanged, inst.ProjectID)
-	}
-	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin database choices: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
-	if err := s.recordChoices(ctx, tx, inst, expected); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // recordChoices admits the database being added and writes its choices into the project's database-less row,
-// in the caller's transaction.
+// in the caller's transaction. The reservation is recorded with them, so two adds racing for the last of the
+// org's budget cannot both pass: the second reads the first's. A failed add gives it back when the project
+// settles without a database again.
 func (s *Store) recordChoices(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance, expected string) error {
 	parameters, err := encodeParameters(inst.Parameters)
 	if err != nil {
@@ -131,55 +111,8 @@ func (s *Store) admitAddedDatabase(ctx context.Context, tx *sql.Tx, inst *domain
 	return perCopy, copies, err
 }
 
-// ReopenFailedForDatabase turns a failed project into one without a database.
-// See storage.ProjectDatabaseStore. The plan reservation is cleared with it, so
-// the add that follows is admitted against the org's budget as a new database.
-func (s *Store) ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error {
-	if maxProjects <= 0 {
-		res, err := reopenFailedRow(s.db, projectID, tier)
-		if err != nil {
-			return err
-		}
-		return s.explainReopenRefused(res, projectID)
-	}
-	return s.reopenFailedWithinOrgLimit(projectID, tier, maxProjects)
-}
-
-// reopenFailedWithinOrgLimit reopens the project only while its organisation has a free slot. A FAILED project
-// holds none (EXC-1096) and the reopened one does, so the write is admitted under the org's slot lock, the way a
-// create is: the count is taken before and after, and a write that raises it past the limit is rolled back.
-func (s *Store) reopenFailedWithinOrgLimit(projectID string, tier domain.TierType, maxProjects int) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin reopen of failed project: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
-
-	orgID, err := projectOrg(tx, projectID)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(orgSlotLockSQL, orgProjectLimitLockSpace, orgID); err != nil {
-		return fmt.Errorf(lockSlotsFormat, err)
-	}
-	before, err := countOrgProjectSlots(tx, orgID, projectID)
-	if err != nil {
-		return err
-	}
-	res, err := reopenFailedRow(tx, projectID, tier)
-	if err != nil {
-		return err
-	}
-	if err := s.explainReopenRefused(res, projectID); err != nil {
-		return err
-	}
-	if err := admitSlotRaise(tx, orgID, projectID, before, maxProjects); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// reopenFailedRow is the write of ReopenFailedForDatabase.
+// reopenFailedRow turns a failed project into one without a database. The failure, its rollback log and the
+// project's settings are kept; the plan reservation is cleared, so the add is admitted as a new database.
 func reopenFailedRow(q execQuerier, projectID string, tier domain.TierType) (sql.Result, error) {
 	res, err := q.Exec(`
 		UPDATE database_instances SET
@@ -195,21 +128,7 @@ func reopenFailedRow(q execQuerier, projectID string, tier domain.TierType) (sql
 	return res, nil
 }
 
-// ReturnReopenedToFailed undoes ReopenFailedForDatabase. See storage.ProjectDatabaseStore.
-func (s *Store) ReturnReopenedToFailed(projectID string) error {
-	res, err := s.db.Exec(`
-		UPDATE database_instances SET
-			status = 'FAILED', current_stage = 'FAILED', current_step = '', no_database = FALSE,
-			reserved_copies = 0, updated_at = now()
-		WHERE project_id = $1 AND status = 'ACTIVE' AND no_database AND failure_reason <> '' AND status <> ALL($2)`,
-		projectID, pq.Array(deletionStatuses))
-	if err != nil {
-		return fmt.Errorf("return reopened project to failed: %w", err)
-	}
-	return s.explainReopenRefused(res, projectID)
-}
-
-// explainReopenRefused says why a reopen or return changed no row.
+// explainReopenRefused says why a reopen changed no row.
 func (s *Store) explainReopenRefused(res rowsAffecter, projectID string) error {
 	affected, err := res.RowsAffected()
 	if err != nil {
