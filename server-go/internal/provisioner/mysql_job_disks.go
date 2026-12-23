@@ -32,12 +32,13 @@ const (
 // ReleaseFinishedJobDisks deletes the finished pods of the project's backup
 // and restore Jobs. The Jobs stay: the backup list and status are read from
 // them. A failed pod's last log lines are written to the platform log first.
-func (p *MySQLProvisioner) ReleaseFinishedJobDisks(ctx context.Context, namespace, projectID string) error {
+func (p *MySQLProvisioner) ReleaseFinishedJobDisks(ctx context.Context, inst *domain.DatabaseInstance) error {
+	namespace, projectID := inst.Namespace, inst.ProjectID
 	jobs, err := p.client.ListCRDs(ctx, k8s.JobGVR, namespace)
 	if err != nil {
 		return fmt.Errorf("list the jobs of %s: %w", projectID, err)
 	}
-	restore := k8s.MySQLRestoreJobName(domain.NewInfraNames(projectID))
+	restore := k8s.MySQLRestoreJobName(inst.Infra)
 	var failures []error
 	for _, job := range jobs {
 		if job.GetName() != restore && !k8s.IsMySQLBackupJob(job, projectID) {

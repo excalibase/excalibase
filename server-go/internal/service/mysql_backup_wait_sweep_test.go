@@ -23,9 +23,9 @@ func (w *recordingEgressWaiter) NamespaceExists(context.Context, string) (bool, 
 	return w.namespaceExists, nil
 }
 
-func (w *recordingEgressWaiter) ReleaseFinishedJobDisks(_ context.Context, namespace, projectID string) error {
-	w.released = append(w.released, namespace+"/"+projectID)
-	if projectID == w.failOn {
+func (w *recordingEgressWaiter) ReleaseFinishedJobDisks(_ context.Context, inst *domain.DatabaseInstance) error {
+	w.released = append(w.released, inst.Namespace+"/"+inst.ProjectID)
+	if inst.ProjectID == w.failOn {
 		return errors.New("api server down")
 	}
 	return nil

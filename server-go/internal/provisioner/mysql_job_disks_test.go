@@ -80,7 +80,26 @@ func captureLog(t *testing.T) *bytes.Buffer {
 
 func release(t *testing.T, mock *k8s.MockClient) error {
 	t.Helper()
-	return NewMySQLProvisioner(mock).ReleaseFinishedJobDisks(context.Background(), diskNamespace, diskProject)
+	return releaseNamed(t, mock, domain.NewInfraNames(diskProject))
+}
+
+func releaseNamed(t *testing.T, mock *k8s.MockClient, names domain.InfraNames) error {
+	t.Helper()
+	inst := &domain.DatabaseInstance{ProjectID: diskProject, Namespace: diskNamespace, Infra: names}
+	return NewMySQLProvisioner(mock).ReleaseFinishedJobDisks(context.Background(), inst)
+}
+
+// The restore Job is found by the database's stored names, not by names derived from its id (EXC-947).
+func TestReleaseFinishedJobDisks_FindsTheRestoreJobByTheStoredNames(t *testing.T) {
+	stored := domain.NewInfraNames("first-key")
+	restore := k8s.MySQLRestoreJobName(stored)
+	mock := diskMock([]*unstructured.Unstructured{diskJob(restore, "Complete")}, diskPod(restore, "d", corev1.PodSucceeded))
+	if err := releaseNamed(t, mock, stored); err != nil {
+		t.Fatal(err)
+	}
+	if left := podNames(mock); len(left) != 0 {
+		t.Errorf("the restore pod still holds its work volume: %v", left)
+	}
 }
 
 // EXC-1176: a finished run's work volume goes with its pod; the Job stays,

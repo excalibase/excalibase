@@ -14,7 +14,7 @@ import (
 // egress, and give their work disks back once finished.
 type BackupEgressWaiter interface {
 	EnsureBackupEgressWait(ctx context.Context, namespace, projectID string) (bool, error)
-	ReleaseFinishedJobDisks(ctx context.Context, namespace, projectID string) error
+	ReleaseFinishedJobDisks(ctx context.Context, inst *domain.DatabaseInstance) error
 	k8s.NamespaceProber
 }
 
@@ -78,7 +78,7 @@ func (s *MySQLBackupWaitSweep) Sweep(ctx context.Context) {
 		}
 		// A paused project, or one with backups since turned off, still has
 		// the pods of its earlier runs.
-		err := s.waiter.ReleaseFinishedJobDisks(ctx, inst.Namespace, inst.ProjectID)
+		err := s.waiter.ReleaseFinishedJobDisks(ctx, inst)
 		if err != nil && !k8s.DeletedProjectNamespaceGone(ctx, s.waiter, inst) {
 			log.Printf("ERROR: mysql backup wait sweep %s: release job disks: %v", inst.ProjectID, err)
 		}
