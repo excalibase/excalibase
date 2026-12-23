@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ConditionBuilder } from './ConditionBuilder';
@@ -22,4 +23,16 @@ describe('ConditionBuilder', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove condition 1' })[1]);
     expect(onChange).toHaveBeenCalledWith('"id" = 1');
   });
+});
+
+test('removing a condition with a half-typed number does not hand its text to the next', () => {
+  function Harness() {
+    const [sql, setSql] = useState('"id" = 1 AND "id" = 2');
+    return <ConditionBuilder label="USING" sql={sql} columns={['id']} onChange={setSql} />;
+  }
+  render(<Harness />);
+  fireEvent.change(screen.getAllByLabelText('Value')[0], { target: { value: '7x' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove condition 1' }));
+  expect(screen.getByLabelText('Value')).toHaveValue('2');
+  expect(screen.getByLabelText('Value')).toHaveAttribute('aria-invalid', 'false');
 });

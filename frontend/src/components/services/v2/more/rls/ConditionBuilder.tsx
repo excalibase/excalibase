@@ -74,20 +74,30 @@ function ConditionFields({ number, condition, columns, onChange, onRemove }: Rea
 
 function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group; path: string; columns: readonly string[]; onChange: (next: Group) => void }>) {
   const fresh: Condition = { type: 'condition', column: columns[0] ?? 'id', op: '=', values: [STARTS.text] };
+  // A half-typed number is held by its row, so each needs a key that survives the removal of another. Rows also
+  // arrive from the SQL box, which gives the new ones a key here.
+  const [keys, setKeys] = useState<readonly number[]>(() => group.items.map((_, at) => at));
+  if (keys.length < group.items.length) {
+    const next = Math.max(-1, ...keys) + 1;
+    setKeys([...keys, ...group.items.slice(keys.length).map((_, at) => next + at)]);
+  }
   const replace = (position: number, next: Node) => onChange({ ...group, items: group.items.map((item, at) => (at === position ? next : item)) });
-  const remove = (position: number) => onChange({ ...group, items: group.items.filter((_, at) => at !== position) });
+  const remove = (position: number) => {
+    setKeys(keys.filter((_, at) => at !== position));
+    onChange({ ...group, items: group.items.filter((_, at) => at !== position) });
+  };
   const add = (item: Node) => onChange({ ...group, items: [...group.items, item] });
   // A group left with nothing would be "()", which is not SQL, so it goes with its last condition.
   const replaceGroup = (position: number, next: Group) => (next.items.length === 0 ? remove(position) : replace(position, next));
 
   const shown = (item: Node, position: number) => {
     if (item.type === 'condition') {
-      return <ConditionFields key={pathOf(path, position)} number={position + 1} condition={item} columns={columns}
+      return <ConditionFields key={pathOf(path, keys[position] ?? position)} number={position + 1} condition={item} columns={columns}
         onChange={(next) => replace(position, next)} onRemove={() => remove(position)} />;
     }
     return (
-      <div key={pathOf(path, position)} className="space-y-2 rounded-lg border border-border-primary p-2">
-        <GroupFields group={item} path={pathOf(path, position)} columns={columns} onChange={(next) => replaceGroup(position, next)} />
+      <div key={pathOf(path, keys[position] ?? position)} className="space-y-2 rounded-lg border border-border-primary p-2">
+        <GroupFields group={item} path={pathOf(path, keys[position] ?? position)} columns={columns} onChange={(next) => replaceGroup(position, next)} />
         <button type="button" className={SMALL} onClick={() => remove(position)}>Remove group</button>
       </div>
     );
