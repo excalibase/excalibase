@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
 // EXC-1212: a DELETE the platform finishes by itself is answered so, not as "was not deleted".
@@ -35,5 +38,43 @@ func TestDeleteThatTheSweepFinishesSaysTheDeletionGoesOn(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
 	if w.Code != http.StatusAccepted || body["status"] != string(domain.StatusPausing) || body["deletionContinues"] != true {
 		t.Fatalf("answer = %d %s", w.Code, w.Body.String())
+	}
+}
+
+// "deletion" is what the platform files a deletion's own stop under; a caller naming it could schedule one.
+func TestPauseRefusesTheDeletionReason(t *testing.T) {
+	r, store, pauser, _ := setupPauseHandler(t)
+	seedPausableProject(t, store)
+
+	w := doRequest(r, "POST", "/api/provision/pause-db/pause", `{"reason":"deletion"}`)
+
+	row, _ := store.FindByProjectID("pause-db")
+	if w.Code != http.StatusBadRequest || row.Status != "ACTIVE" || pauser.paused {
+		t.Fatalf("answer = %d %s, row = %s", w.Code, w.Body.String(), row.Status)
+	}
+}
+
+func TestPauseDuringADeletionSaysWhy(t *testing.T) {
+	r, store, _, _ := setupPauseHandler(t)
+	seedPausableProject(t, store)
+	row, _ := store.FindByProjectID("pause-db")
+	at := time.Now()
+	row.Status, row.PauseReason, row.DeletionScheduledAt = string(domain.StatusPausing), "deletion", &at
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+
+	w := doRequest(r, "POST", "/api/provision/pause-db/pause", "")
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), service.ErrDeletionUnderWay.Error()) {
+		t.Fatalf("answer = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestACustomerReadsTheDeletionSentences(t *testing.T) {
+	for _, sentence := range []string{service.DeletionContinuesNotice, service.DeletionDroppedReason} {
+		if publicFailureMessage(sentence) != sentence {
+			t.Errorf("withheld from the customer: %q", sentence)
+		}
 	}
 }

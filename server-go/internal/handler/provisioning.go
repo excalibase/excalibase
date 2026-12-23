@@ -144,6 +144,7 @@ func (h *ProvisioningHandler) writeLifecycleError(ctx context.Context, w http.Re
 	if errors.Is(err, service.ErrPauseNotObserved) ||
 		errors.Is(err, service.ErrPauseBackupNotCompleted) ||
 		errors.Is(err, service.ErrResumeNotObserved) ||
+		errors.Is(err, service.ErrDeletionUnderWay) ||
 		errors.Is(err, storage.ErrProjectBusy) ||
 		errors.Is(err, storage.ErrProjectStatusChanged) {
 		status = http.StatusConflict
@@ -192,6 +193,10 @@ func (h *ProvisioningHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.Reason == "" {
 		body.Reason = domain.PauseReasonManual
+	}
+	if body.Reason == service.PauseReasonDeletion {
+		httpError(w, errPauseReasonReserved, http.StatusBadRequest)
+		return
 	}
 	if prefersRespondAsync(r) {
 		started, err := h.pauseSvc.StartPause(r.Context(), projectID, body.Reason, nil)
@@ -374,6 +379,9 @@ func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) 
 		custommw.ProjectAccessFromContext(r.Context()).May(authz.DatabaseAddToProject)
 	writeJSON(w, view)
 }
+
+// errPauseReasonReserved refuses the reason a deletion's own pause is filed under.
+const errPauseReasonReserved = "that pause reason is used by the platform only"
 
 // errDeletionStopFailed is the fixed answer when the pause a scheduled
 // deletion starts with does not complete; the cause stays in the server log.
@@ -745,7 +753,7 @@ const lifecycleUnexpected = "the operation could not be completed; try again, an
 // lifecycleSentinels are the pause and resume outcomes whose own words are
 // meant for the caller.
 var lifecycleSentinels = []error{
-	service.ErrProjectOperationRunning, service.ErrPauseRetrying, service.ErrResumeRetrying, service.ErrPauseNotObserved, service.ErrPauseBackupNotCompleted, service.ErrResumeNotObserved,
+	service.ErrProjectOperationRunning, service.ErrPauseRetrying, service.ErrResumeRetrying, service.ErrPauseNotObserved, service.ErrPauseBackupNotCompleted, service.ErrResumeNotObserved, service.ErrDeletionUnderWay,
 	storage.ErrProjectBusy, storage.ErrProjectStatusChanged,
 }
 

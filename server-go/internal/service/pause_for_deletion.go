@@ -76,6 +76,7 @@ func (s *PauseService) stopAppsOrPutBack(ctx context.Context, recorded string, b
 		return nil
 	}
 	restored := *before
+	forgetDeletionRequest(&restored)
 	if err := s.persistFrom(&restored, recorded); err != nil {
 		return errors.Join(stopErr, fmt.Errorf("put %s back after its apps did not stop: %w", restored.ProjectID, err))
 	}

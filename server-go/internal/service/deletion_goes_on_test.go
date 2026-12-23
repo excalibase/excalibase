@@ -413,3 +413,61 @@ func TestTheDeletionSweepLeavesAnUnfinishedStopAndAnEndedSweepSchedulesNothing(t
 		t.Fatalf("row = %s, want PAUSED", got)
 	}
 }
+
+// A deletion whose apps did not stop leaves nothing recorded: a later stop for another reason, or one named
+// "deletion", must not schedule it with the backup choice of the request that was refused.
+func TestARefusedDeletionLeavesNothingRecorded(t *testing.T) {
+	for _, status := range []string{"ACTIVE", "PAUSED"} {
+		t.Run(status, func(t *testing.T) {
+			l, kept := servingLab(t)
+			kept.stopErr = errClusterCut
+			row := l.row(t)
+			row.Status = status
+			if err := l.store.Update(row); err != nil {
+				t.Fatal(err)
+			}
+			deleteBackups := true
+
+			_, err := l.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &deleteBackups})
+
+			got := l.row(t)
+			if err == nil || got.Status != status || got.DeletionScheduledAt != nil || got.DeletionDeleteBackups {
+				t.Fatalf("err %v, row = %s recorded %v %t", err, got.Status, got.DeletionScheduledAt, got.DeletionDeleteBackups)
+			}
+		})
+	}
+}
+
+func TestAnOpenUpgradeThatDoesNotStopForDeletionIsServedAgain(t *testing.T) {
+	l, kept := servingLab(t)
+	l.svc.SetDeletionPauser(&stoppingPauser{store: l.store, err: errClusterCut})
+	row := l.row(t)
+	row.Status, row.CurrentStep = string(domain.StatusUpgrading), domain.MajorUpgradeStepWaiting
+	if err := l.store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := l.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{})
+
+	if got := l.row(t); err == nil || got.PauseReason != "" || got.DeletionScheduledAt != nil {
+		t.Fatalf("err %v, row = %q %v", err, got.PauseReason, got.DeletionScheduledAt)
+	}
+	kept.requireBack(t)
+}
+
+// A pause by hand would take the place of the deletion's and drop it without a word, so it is refused.
+func TestAPauseByHandIsRefusedWhileADeletionIsStopping(t *testing.T) {
+	l := newGoesOnLab(t)
+	l.pauser.pauseErr = errClusterCut
+	_, _ = l.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{})
+
+	err := l.pauses.Pause(context.Background(), graceProject, domain.PauseReasonManual)
+	_, startErr := l.pauses.StartPause(context.Background(), graceProject, domain.PauseReasonManual, nil)
+
+	if !errors.Is(err, ErrDeletionUnderWay) || !errors.Is(startErr, ErrDeletionUnderWay) {
+		t.Fatalf("pause = %v, start = %v", err, startErr)
+	}
+	if got := l.row(t); !deletionRecorded(got) || got.Status != string(domain.StatusPausing) {
+		t.Fatalf("row = %s %q %v", got.Status, got.PauseReason, got.DeletionScheduledAt)
+	}
+}
