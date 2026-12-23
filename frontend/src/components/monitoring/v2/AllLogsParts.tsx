@@ -27,7 +27,7 @@ function Line({ line, withPod }: { readonly line: LogLine; readonly withPod: boo
     <li className={`flex flex-wrap gap-x-2 py-0.5 ${LEVEL_COLOR[line.level ?? ''] ?? 'text-text-secondary'}`}>
       {when && <time dateTime={when.toISOString()} className="shrink-0 text-text-tertiary">{when.toLocaleString(undefined, TIME_FORMAT)}</time>}
       <span className="shrink-0 self-start rounded bg-bg-secondary px-1.5 text-text-primary" data-testid="log-line-source">{withPod && line.pod ? `${line.sourceName} · ${line.pod}` : line.sourceName}</span>
-      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{line.text}</span>
+      <span className="min-w-0 basis-full md:basis-0 md:flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{line.text}</span>
     </li>
   );
 }
@@ -58,7 +58,7 @@ export function LogList({ lines, follow, podSources }: { readonly lines: readonl
   useEffect(() => { if (follow && count > 0) end.current?.scrollIntoView?.({ block: 'end' }); }, [count, follow]);
   return (
     <ScrollBox label="Log lines" height="max-h-[600px]" testId="log-lines">
-      <ol>{lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}</ol>
+      <ol className="clear-right md:clear-none">{lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}</ol>
       <div ref={end} />
     </ScrollBox>
   );
@@ -71,7 +71,7 @@ export function UntimedLines({ lines, podSources }: { readonly lines: readonly L
       <h2 className="text-sm font-semibold text-text-primary">Lines with no time ({lines.length})</h2>
       <p className="text-xs text-text-tertiary">The database sends some lines without a time. They cannot be placed in the order above and are listed as they came.</p>
       <ScrollBox label="Log lines with no time" height="max-h-64">
-        <ol>{lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}</ol>
+        <ol className="clear-right md:clear-none">{lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}</ol>
       </ScrollBox>
     </section>
   );

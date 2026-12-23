@@ -39,7 +39,7 @@ export function PanelTabs({ label, tabs, active, onSelect, idPrefix, guardLeave 
 
   return (
     <div>
-      <div role="tablist" aria-label={label} className="flex gap-1 overflow-x-auto border-b border-border-primary">
+      <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 border-b border-border-primary md:flex-nowrap md:overflow-x-auto">
         {tabs.map((tab, index) => (
           <button
             key={tab.key}
