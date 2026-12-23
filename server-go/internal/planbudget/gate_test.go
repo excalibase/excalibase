@@ -402,9 +402,9 @@ func TestADiskRefusalNamesTheProjectWaitingForItsDeletionOnlyToWhoMaySeeIt(t *te
 		tail   string
 	}{
 		"may see and delete": {rights(true, true), "; name-of-p-old" + held + ", which delete now frees"},
-		"may only see":       {rights(true, false), "; name-of-p-old" + held + "; an admin of the organisation can delete it now"},
-		"may see nothing":    {rights(false, false), "; a deleted project" + held + "; an admin of the organisation can delete it now"},
-		"nobody is reading":  {nil, "; a deleted project" + held + "; an admin of the organisation can delete it now"},
+		"may only see":       {rights(true, false), "; name-of-p-old" + held + ". An admin of the organisation can delete it now"},
+		"may see nothing":    {rights(false, false), "; a deleted project" + held + ". An admin of the organisation can delete it now"},
+		"nobody is reading":  {nil, "; a deleted project" + held + ". An admin of the organisation can delete it now"},
 	} {
 		if got := refusal.Message(tc.rights); !strings.HasSuffix(got, tc.tail) {
 			t.Errorf("%s: %q, want it to end %q", name, got, tc.tail)
@@ -450,6 +450,26 @@ func TestADiskRefusalNamesTenWaitingProjectsAndSumsTheRest(t *testing.T) {
 	if !strings.Contains(got, "shop-9 is waiting") || strings.Contains(got, "shop-10") ||
 		!strings.HasSuffix(got, "; and 2 more waiting for deletion, holding 2 GiB of disk") {
 		t.Fatalf("%q", got)
+	}
+}
+
+// Who can delete is said once, after the last project; "; " parts the projects and "," the parts of one.
+func TestADiskRefusalSaysOnceWhoCanDelete(t *testing.T) {
+	refusal := &Refusal{Dimension: "disk", Waiting: []Holding{
+		{ProjectID: "p1", Name: "shop", DiskBytes: 1 << 30}, {ProjectID: "p2", Name: "blog", DiskBytes: 2 << 30}}}
+	shop, blog := "; shop is waiting for deletion and still holds 1 GiB of disk", "; blog is waiting for deletion and still holds 2 GiB of disk"
+	for name, tc := range map[string]struct {
+		rights Rights
+		tail   string
+	}{
+		"may delete neither": {rights(true, false), shop + blog + ". An admin of the organisation can delete them now"},
+		"may delete both":    {rights(true, true), shop + ", which delete now frees" + blog + ", which delete now frees"},
+		"may delete one": {func(id string, _ bool) (bool, bool) { return true, id == "p1" },
+			shop + ", which delete now frees" + blog + ". An admin of the organisation can delete the others now"},
+	} {
+		if got := refusal.Message(tc.rights); !strings.HasSuffix(got, tc.tail) || strings.Count(got, "An admin") > 1 {
+			t.Errorf("%s: %q, want it to end %q", name, got, tc.tail)
+		}
 	}
 }
 

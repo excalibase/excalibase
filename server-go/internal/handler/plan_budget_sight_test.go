@@ -72,7 +72,7 @@ func assertDeletedProjectSentence(t *testing.T, body string, named, removes bool
 	if got := strings.Contains(body, "which delete now frees"); got != removes {
 		t.Errorf("told to delete = %v, want %v: %s", got, removes, body)
 	}
-	if !removes && !strings.Contains(body, "an admin of the organisation can delete it now") {
+	if !removes && !strings.Contains(body, "An admin of the organisation can delete it now") {
 		t.Errorf("not told who can: %s", body)
 	}
 }
