@@ -441,6 +441,18 @@ func TestK8sPreflightBlocksAClusterThatArchivesNowhere(t *testing.T) {
 	}
 }
 
+func TestK8sPreflightBlocksAReadOnlyDatabase(t *testing.T) {
+	w := newK8sUpgradeWorld(t)
+	w.serving(16, 1, 1)
+	held := k8s.WithDiskReadOnly(w.cluster(), k8s.DiskReadOnly{Since: time.Now()})
+	w.mock.CRDs[upgradeCluster] = held
+	w.mock.ExecAnswerInPod = func(string, []string) (string, error) { return preflightDoneMarker + "\n", nil }
+	blockers, err := w.upgrader.Preflight(context.Background(), w.inst, "17")
+	if err != nil || len(blockers) != 1 || !strings.Contains(blockers[0], "read-only") {
+		t.Fatalf("blockers = %v, %v", blockers, err)
+	}
+}
+
 func TestK8sTakeBackupIsTheSafetyBackup(t *testing.T) {
 	w := newK8sUpgradeWorld(t)
 	if id, err := w.upgrader.TakeBackup(context.Background(), w.inst); err != nil || id != "backup-a" {

@@ -94,6 +94,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 const (
 	cnpgPostgresContainer = "postgres"
+	readOnlyBlocker       = "this database is read-only because its disk is nearly full; free space first"
 	noArchiveBlocker      = "this database has no backup archive; turn on backups for this project"
 	stillRunningPublic    = "the conversion is taking much longer than expected; it was left running and is checked again every few minutes, and the database is offline until it ends"
 	notPutBackPublic      = "the upgrade failed and the database could not be started again on its old version"
@@ -159,6 +160,9 @@ func (u *K8sMajorUpgrader) Preflight(ctx context.Context, inst *domain.DatabaseI
 	}
 	if _, _, ok := k8s.ClusterArchive(cluster); !ok {
 		return []string{noArchiveBlocker}, nil
+	}
+	if _, held := k8s.ReadDiskReadOnly(cluster); held {
+		return []string{readOnlyBlocker}, nil
 	}
 	primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
 	if primary == "" {

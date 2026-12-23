@@ -344,6 +344,10 @@ func (s *ProvisioningService) commitTierChange(ctx context.Context, inst *domain
 	}
 	// The write that resizes the database also ends any change planned for later.
 	next := k8s.WithPlanChange(change.retiered, nil)
+	// Only a Free database is held read-only, and a bigger plan is a way out the customer is told of.
+	if change.orgTier != domain.Free {
+		next = k8s.WithoutDiskReadOnly(next)
+	}
 	if err := s.reserveClusterChange(ctx, change.cluster, next, "moving the database onto the "+string(change.orgTier)+" plan", func() error {
 		// Read again while the storage is held: another change may have taken the room (EXC-1191).
 		if err := s.requireRoomForPlan(ctx, inst, change.cluster, change.plan, change.disk); err != nil {
@@ -397,6 +401,9 @@ func (s *ProvisioningService) restoreSizing(ctx context.Context, inst *domain.Da
 	restored := k8s.WithSizingOf(current, previous)
 	if planned, ok := k8s.ReadPlanChange(previous); ok {
 		restored = k8s.WithPlanChange(restored, planned)
+	}
+	if state, held := k8s.ReadDiskReadOnly(previous); held {
+		restored = k8s.WithDiskReadOnly(restored, state)
 	}
 	if err := s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, restored); err != nil {
 		return fmt.Errorf("put the previous size back: %w", err)
