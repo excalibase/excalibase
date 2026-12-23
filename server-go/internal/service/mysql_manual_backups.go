@@ -84,7 +84,7 @@ func (a *MySQLBackupAdapter) runIDOf(ctx context.Context, inst *domain.DatabaseI
 		return backupID, nil
 	}
 	job, err := a.kube.GetCRD(ctx, k8s.JobGVR, inst.Namespace, backupID)
-	if err != nil || !k8s.IsMySQLBackupJob(job, inst.ProjectID) {
+	if err != nil || !k8s.IsMySQLBackupJob(job, inst.Infra) {
 		job = nil
 	}
 	run, found, err := a.manualRunOf(ctx, record, job, completed)

@@ -19,3 +19,13 @@ func (c *Client) DeleteJobWithPods(ctx context.Context, namespace, name string) 
 	}
 	return nil
 }
+
+// DeletePod deletes one pod; the ephemeral volumes it owns go with it.
+// A pod already gone is not an error.
+func (c *Client) DeletePod(ctx context.Context, namespace, name string) error {
+	err := c.clientset.CoreV1().Pods(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete pod %s/%s: %w", namespace, name, err)
+	}
+	return nil
+}
