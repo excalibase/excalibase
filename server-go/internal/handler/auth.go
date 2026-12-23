@@ -58,6 +58,8 @@ type AuthHandler struct {
 	personalOrgs auth.PersonalOrgStore
 	// studioMFA is the second sign-in step (EXC-14); nil until wired.
 	studioMFA studioSecondStep
+	// deletionQueue words the refusal of an account waiting to be deleted; nil until wired.
+	deletionQueue DeletionQueue
 	// accountDeleter is the account-deletion service an admin delete goes through (EXC-989).
 	accountDeleter adminAccountDeleter
 	// background runs the work a sign-up does off its request, so a taken and a
@@ -607,7 +609,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// A suspended or revoked account holds no session: it would only meet 401s.
 	// The right password has proved who is asking, so saying why is no leak.
 	if !user.Active {
-		httpError(w, "this account is suspended", http.StatusForbidden)
+		h.refuseInactive(w, r, user)
 		return
 	}
 	if user.EmailVerifiedAt == nil {

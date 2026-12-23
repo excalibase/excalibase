@@ -336,15 +336,30 @@ func (h *StudioOAuthHandler) accountFor(ctx context.Context, identity studiooaut
 		}
 		return h.createFromIdentity(ctx, identity, inviteHash)
 	}
-	if user.IsService() || !user.Active {
-		return nil, false, signInRefusal("account_conflict")
+	if err := h.refuseUnusable(ctx, user); err != nil {
+		return nil, false, err
 	}
 	return user, false, nil
 }
 
+// refuseUnusable refuses an account no provider sign-in may open.
+func (h *StudioOAuthHandler) refuseUnusable(ctx context.Context, user *domain.User) error {
+	if user.IsService() {
+		return signInRefusal("account_conflict")
+	}
+	if user.Active {
+		return nil
+	}
+	reason, err := h.auth.inactiveReason(ctx, user)
+	if err != nil {
+		return err
+	}
+	return reason.oauth
+}
+
 func (h *StudioOAuthHandler) linkExisting(ctx context.Context, user *domain.User, identity studiooauth.Identity) (*domain.User, bool, error) {
-	if user.IsService() || !user.Active {
-		return nil, false, signInRefusal("account_conflict")
+	if err := h.refuseUnusable(ctx, user); err != nil {
+		return nil, false, err
 	}
 	if user.EmailVerifiedAt == nil {
 		if err := h.discardUnprovenCredentials(ctx, user); err != nil {

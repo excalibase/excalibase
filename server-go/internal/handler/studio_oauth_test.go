@@ -369,6 +369,15 @@ func TestOAuthNeverSignsInAsAServicePrincipal(t *testing.T) {
 	}
 }
 
+func TestOAuthSaysAnAccountIsWaitingToBeDeleted(t *testing.T) {
+	h := newOAuthHarness(t, false)
+	h.users.users["u-dev"] = &domain.User{ID: "u-dev", Username: "dev", Email: "dev@example.com"}
+	h.auth.SetDeletionQueue(deletionQueue{waiting: true})
+	if loc := redirectedTo(t, h.callback("st4te")); loc.Query().Get("oauth_error") != "deletion_pending" {
+		t.Fatalf("redirected to %s", loc)
+	}
+}
+
 func TestOAuthRefusalsIssueNoSession(t *testing.T) {
 	cases := map[string]struct {
 		browserState string

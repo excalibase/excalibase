@@ -1,0 +1,54 @@
+package handler
+
+import (
+	"context"
+	"log"
+	"net/http"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+// DeletionQueue tells whether a switched-off account is only waiting to be
+// deleted; a suspension wins when both hold.
+type DeletionQueue interface {
+	AwaitingDeletion(ctx context.Context, userID string) (bool, error)
+}
+
+// SetDeletionQueue lets a sign-in refusal tell a pending deletion from a suspension.
+func (h *AuthHandler) SetDeletionQueue(queue DeletionQueue) { h.deletionQueue = queue }
+
+type inactiveAccount struct {
+	message string // the password form's sentence
+	oauth   signInRefusal
+}
+
+var (
+	suspendedAccount = inactiveAccount{message: "this account is suspended", oauth: "account_conflict"}
+	leavingAccount   = inactiveAccount{
+		message: "this account is waiting to be deleted. To keep it, use the cancel link in the email we sent you",
+		oauth:   "deletion_pending",
+	}
+)
+
+// inactiveReason is why a switched-off account cannot sign in. Every sign-in
+// that meets one asks here.
+func (h *AuthHandler) inactiveReason(ctx context.Context, user *domain.User) (inactiveAccount, error) {
+	if h.deletionQueue == nil {
+		return suspendedAccount, nil
+	}
+	leaving, err := h.deletionQueue.AwaitingDeletion(ctx, user.ID)
+	if err != nil || !leaving {
+		return suspendedAccount, err
+	}
+	return leavingAccount, nil
+}
+
+func (h *AuthHandler) refuseInactive(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	reason, err := h.inactiveReason(r.Context(), user)
+	if err != nil {
+		log.Printf("ERROR: sign-in of switched-off account %s: %v", user.ID, err)
+		httpError(w, "sign-in failed", http.StatusInternalServerError)
+		return
+	}
+	httpError(w, reason.message, http.StatusForbidden)
+}

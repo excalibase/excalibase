@@ -10,6 +10,7 @@ const refusals: Record<string, string> = {
   state: 'That sign-in link expired or came from another browser. Please try again.',
   email_not_verified: 'The provider has not verified that email address, so it cannot sign you in.',
   account_conflict: 'That email address belongs to an account that cannot sign in this way.',
+  deletion_pending: 'This account is waiting to be deleted. To keep it, use the cancel link in the email we sent you.',
   setup_required: 'This platform has no administrator yet. Finish setup first.',
   invite_only: 'Sign-up here needs an invite. Use the link from your invite.',
   invite_invalid: 'That invite is invalid, expired, or was issued to a different email address.',
