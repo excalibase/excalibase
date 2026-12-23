@@ -18,6 +18,7 @@ const (
 	// warnAtPercent of the month the operator hears about it.
 	warnAtPercent = 80
 
+	monthLayout  = "2006-01"
 	minuteWindow = time.Minute
 	dayWindow    = 48 * time.Hour
 	monthWindow  = 32 * 24 * time.Hour
@@ -60,7 +61,7 @@ func (b *Bot) budgets(userID string, orgIDs []string, now time.Time) (list []bud
 	}
 	list = append(list,
 		budget{limiter: b.total, key: day, full: ErrDayUsedUp},
-		budget{limiter: b.month, key: now.Format("2006-01"), full: ErrMonthUsedUp})
+		budget{limiter: b.month, key: now.Format(monthLayout), full: ErrMonthUsedUp})
 	return list, len(list) - 2, len(list) - 1
 }
 
@@ -106,9 +107,9 @@ func (b *Bot) tellWhenUsedUp(ctx context.Context, isTotal, isMonth bool, res rat
 	case isTotal && full(b.totalLimit):
 		b.tellOnce(ctx, "day|"+now.Format(time.DateOnly), "the help assistant's questions for today are used up; it answers again after 00:00 UTC")
 	case isMonth && full(b.monthLimit):
-		b.tellOnce(ctx, "month|"+now.Format("2006-01"), "the help assistant's money is used up for this month")
+		b.tellOnce(ctx, "month|"+now.Format(monthLayout), "the help assistant's money is used up for this month")
 	case isMonth && res.Hits*100 >= b.monthLimit*warnAtPercent:
-		b.tellOnce(ctx, "warn|"+now.Format("2006-01"), "the help assistant has used 80% of this month's money")
+		b.tellOnce(ctx, "warn|"+now.Format(monthLayout), "the help assistant has used 80% of this month's money")
 	}
 }
 
