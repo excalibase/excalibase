@@ -68,7 +68,7 @@ func (h *StorageHandler) EnableResumableUploads(composer *tusd.StoreComposer) er
 	if err != nil {
 		return fmt.Errorf("tusd handler: %w", err)
 	}
-	h.tusd = th
+	h.tusd, h.tusStore = th, composer
 	return nil
 }
 
@@ -148,6 +148,12 @@ func (h *StorageHandler) serveTusScoped(w http.ResponseWriter, r *http.Request, 
 		}
 		defer release()
 		r.Body = &stallBody{ReadCloser: http.MaxBytesReader(w, r.Body, tusMaxPartBytes), control: http.NewResponseController(w), stall: linkReadStall}
+	}
+	if storeID != "" && (r.Method == http.MethodPatch || r.Method == http.MethodHead) {
+		if err := h.settleTus(ctx, storeID); err != nil {
+			writeTusRefusal(w, err)
+			return
+		}
 	}
 	rr := r.Clone(ctx)
 	rr.URL.Path = "/" + storeID
@@ -241,6 +247,7 @@ func (h *StorageHandler) prepareTusUpload(event tusd.HookEvent) (tusd.HTTPRespon
 	for k, v := range event.Upload.MetaData {
 		metadata[k] = v
 	}
+	storagesvc.ForgetRecordedMark(metadata)
 	metadata[tusUploadIDKey] = uploadID
 	metadata["bucket"] = bucket
 	// Setting ID makes the S3 object key equal storeKey (ObjectPrefix is empty).
@@ -278,11 +285,11 @@ func (h *StorageHandler) recordTusUpload(event tusd.HookEvent) (tusd.HTTPRespons
 	if err != nil {
 		return tusd.HTTPResponse{}, tusd.NewError("ERR_TUS_TIER", errStorageFailed, http.StatusInternalServerError)
 	}
-	if _, err := h.svc.ConfirmUpload(ctx, projectID, bucket, tier, ownerID, storagesvc.ConfirmUploadRequest{
+	if _, err := h.svc.ConfirmResumableUpload(ctx, projectID, bucket, tier, ownerID, storagesvc.ConfirmUploadRequest{
 		Key:      key,
 		UploadID: event.Upload.MetaData[tusUploadIDKey],
-	}); err != nil {
-		return tusd.HTTPResponse{}, tusError(err)
+	}, h.noteTusRecorded(event.Upload.ID)); err != nil {
+		return tusd.HTTPResponse{}, h.tusConfirmRefusal(ctx, event.Upload.ID, err)
 	}
 	return tusd.HTTPResponse{}, nil
 }

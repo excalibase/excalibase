@@ -11,7 +11,10 @@
 // metadata + RBAC paths against a real platform-db.
 package storagesvc
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Bucket is the logical grouping users see. Maps 1:1 to a key prefix in
 // the underlying R2 bucket: projects/{projectId}/buckets/{name}/.
@@ -143,6 +146,8 @@ type ConfirmUploadRequest struct {
 	// joined marks the join of a multipart upload, which a store may date
 	// from the start of the upload: its age is no evidence it is abandoned.
 	joined bool
+	// noteRecorded runs between recording the object and dropping the staged bytes.
+	noteRecorded func(context.Context) error
 	// userMetadata is the S3 client's x-amz-meta-* headers, set only by the S3 gateway's own put.
 	userMetadata map[string]string
 }
