@@ -3,6 +3,7 @@ package accountdelete
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -101,5 +102,29 @@ func TestRunDue_ANewLinkNeverReachesPastTheDeadline(t *testing.T) {
 	h.svc.RunDue(context.Background())
 	if want := testNow.Add(5 * 24 * time.Hour); !h.store.linkDue.Equal(want) || !h.mail.renewedDue.Equal(want) {
 		t.Fatalf("recorded %v mailed %v, want %v", h.store.linkDue, h.mail.renewedDue, want)
+	}
+}
+
+// A takeover is audited apart, so the customer's request row stays the one the 9 days are counted from.
+func TestAdminDelete_TakingOverTheHoldersDeletionIsNotRecordedAsANewRequest(t *testing.T) {
+	due, holdings := testNow, soloHoldings()
+	holdings.Suspended, holdings.PendingDue, holdings.PendingSelf = true, &due, true
+	h := newHarness(holdings)
+	if _, err := h.svc.AdminDelete(context.Background(), testUser, testAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.audit.actions) == 0 || h.audit.actions[0] != AuditTakenOver {
+		t.Fatalf("audit %v", h.audit.actions)
+	}
+}
+
+// Those that ended are recorded, and each that did not is counted.
+func TestRunDue_CountsEveryHoldThatCouldNotBeEnded(t *testing.T) {
+	h := newHarness(soloHoldings())
+	h.store.expired = []string{"u-ended"}
+	h.store.expireErr = errors.Join(errors.New("one"), errors.New("two"))
+	report := h.svc.RunDue(context.Background())
+	if report.Failed != 2 || !slices.Contains(h.audit.actions, AuditHeldExpired) {
+		t.Fatalf("report %+v audit %v", report, h.audit.actions)
 	}
 }
