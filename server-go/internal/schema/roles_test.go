@@ -31,9 +31,9 @@ func TestTheRolesListLeavesOutTheRolesThePlatformHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows := sqlmock.NewRows([]string{"rolname", "rolcanlogin", "rolsuper", "rolcreatedb", "rolcreaterole", "rolconnlimit"})
+	rows := sqlmock.NewRows([]string{"rolname", "rolcanlogin", "rolsuper", "rolcreatedb", "rolcreaterole", "rolconnlimit", "droppable"})
 	for _, name := range []string{"app_owner", "cnpg_pooler_pgbouncer", "documentdb_admin_role", "excalibase_app", "excalibase_reader", "postgres", "reporting", "streaming_replica"} {
-		rows.AddRow(name, true, false, false, false, -1)
+		rows.AddRow(name, true, false, false, false, -1, false)
 	}
 	mock.ExpectQuery("pg_roles").WillReturnRows(rows)
 
@@ -51,22 +51,23 @@ func TestTheRolesListLeavesOutTheRolesThePlatformHolds(t *testing.T) {
 	}
 }
 
-// The logins the customer holds are listed but the platform's to keep: the list says so, so no Drop is offered
-// for a request that is always refused.
+// The list says which roles a drop is always refused for, so no Drop is offered for them: the platform's
+// logins, and every role the project's owner did not create, the owner's own login among them.
 func TestTheRolesListMarksTheRolesThatCannotBeDropped(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows := sqlmock.NewRows([]string{"rolname", "rolcanlogin", "rolsuper", "rolcreatedb", "rolcreaterole", "rolconnlimit"})
-	rows.AddRow("excalibase_app", true, false, false, false, -1)
-	rows.AddRow("reporting", true, false, false, false, -1)
+	rows := sqlmock.NewRows([]string{"rolname", "rolcanlogin", "rolsuper", "rolcreatedb", "rolcreaterole", "rolconnlimit", "droppable"})
+	rows.AddRow("app_owner", true, false, false, true, -1, false)
+	rows.AddRow("excalibase_app", true, false, false, false, -1, true)
+	rows.AddRow("reporting", true, false, false, false, -1, true)
 	mock.ExpectQuery("pg_roles").WillReturnRows(rows)
 
 	roles, err := NewIntrospector().GetRoles(context.Background(), db)
 
-	if err != nil || len(roles) != 2 || !roles[0].Platform || roles[1].Platform {
+	if err != nil || len(roles) != 3 || !roles[0].Protected || !roles[1].Protected || roles[2].Protected {
 		t.Fatalf("roles %+v, %v", roles, err)
 	}
 }

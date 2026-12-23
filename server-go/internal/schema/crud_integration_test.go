@@ -378,6 +378,7 @@ func TestIntegration_Roles(t *testing.T) {
 			t.Fatalf("CreateRole: %v", err)
 		}
 		assertRoleLogin(t, introspector, superDB, ctx, "test_role", true)
+		assertProtected(t, introspector, superDB, map[string]bool{"test_role": false, testOwner: true, "excalibase_app": true})
 		var stored string
 		if err := superDB.QueryRowContext(ctx, "SELECT left(rolpassword, 14) FROM pg_authid WHERE rolname = 'test_role'").Scan(&stored); err != nil || stored != "SCRAM-SHA-256$" {
 			t.Fatalf("stored password %q (%v)", stored, err)
@@ -408,6 +409,20 @@ func assertOnlyOwnedRolesDrop(t *testing.T, introspector *Introspector, superDB,
 	}
 	roles, _ := introspector.GetRoles(ctx, superDB)
 	assertRolesPresent(t, roles, "mongo_reader", "someone_else", testOwner)
+}
+
+// assertProtected checks the mark the list puts on a role that no drop is offered for.
+func assertProtected(t *testing.T, introspector *Introspector, db *sql.DB, want map[string]bool) {
+	t.Helper()
+	roles, err := introspector.GetRoles(context.Background(), db)
+	if err != nil {
+		t.Fatalf("GetRoles: %v", err)
+	}
+	for _, role := range roles {
+		if protected, named := want[role.Name]; named && role.Protected != protected {
+			t.Errorf("%s: protected %v, want %v", role.Name, role.Protected, protected)
+		}
+	}
 }
 
 func assertRolesPresent(t *testing.T, roles []RoleInfo, names ...string) {
