@@ -38,6 +38,7 @@ type retryRouteFixture struct {
 	projectID string
 	builds    []func()
 	now       time.Time
+	handler   *ProvisioningHandler
 }
 
 func newRetryRouteFixture(t *testing.T) *retryRouteFixture {
@@ -76,6 +77,7 @@ func newRetryRouteFixture(t *testing.T) *retryRouteFixture {
 	f.projectID = failed.ProjectID
 	h := NewProvisioningHandler(svc, &adminOrgStore{})
 	h.SetInstanceStore(store)
+	f.handler = h
 	f.router = chi.NewRouter()
 	f.router.Post("/api/provision/{projectId}/retry", h.RetryFailed)
 	return f

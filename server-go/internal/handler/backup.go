@@ -15,6 +15,8 @@ import (
 )
 
 type BackupHandler struct {
+	// creates limits attempts per hour (EXC-1131); nil allows all.
+	creates      *CreateBudget
 	svc          *service.BackupService
 	scheduler    *service.BackupScheduler     // optional; nil disables /schedule routes
 	orchestrator *service.RestoreOrchestrator // optional; nil → restore is synchronous
@@ -227,7 +229,7 @@ func (h *BackupHandler) restoreIntoNewProject(w http.ResponseWriter, r *http.Req
 	}
 	req.TargetProjectID = targetID
 	req, ok := h.pinLatest(w, r, inst, req)
-	if !ok {
+	if !ok || !h.creates.Allow(w, r, inst.OrgID) {
 		return
 	}
 
@@ -498,3 +500,6 @@ func backupInstant(ref service.BackupRef) string {
 	}
 	return ref.StartedAt
 }
+
+// SetCreateBudget limits how often projects and databases are created.
+func (h *BackupHandler) SetCreateBudget(budget *CreateBudget) { h.creates = budget }
