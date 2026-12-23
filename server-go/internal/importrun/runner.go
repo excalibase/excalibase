@@ -47,6 +47,9 @@ type Runner struct {
 	mu      sync.Mutex
 	held    map[string]bool
 	running sync.WaitGroup
+
+	// settledLate is told of a run whose outcome was learnt without its work's answer.
+	settledLate func(context.Context, Run)
 }
 
 func NewRunner(store Store, probe Probe, describe func(error) Failure) *Runner {
@@ -58,6 +61,26 @@ func NewRunner(store Store, probe Probe, describe func(error) Failure) *Runner {
 func (r *Runner) WithLimit(limit time.Duration) *Runner {
 	r.limit = limit
 	return r
+}
+
+// OnLateOutcome sets what is told of a run found completed after its work failed, or settled by the reaper.
+func (r *Runner) OnLateOutcome(tell func(context.Context, Run)) *Runner {
+	r.settledLate = tell
+	return r
+}
+
+func (r *Runner) tellLate(ctx context.Context, run Run) {
+	if r.settledLate == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
+	defer cancel()
+	r.settledLate(ctx, run)
+}
+
+// Unsettled reports an import into the table whose outcome is not recorded yet.
+func (r *Runner) Unsettled(ctx context.Context, projectID, schema, table string) (bool, error) {
+	return r.store.Unsettled(ctx, projectID, schema, table)
 }
 
 // Handle is one started run. run and err are read only after done closes.
@@ -105,7 +128,8 @@ func (r *Runner) Start(ctx context.Context, run Run, work Work, done func()) (*H
 }
 
 // Await is the request's answer: the settled run and the work's own error when it ends within the wait, else the
-// RUNNING run, now accepted, and false. A request dropped before then stops the work and waits for it to end.
+// RUNNING run, now accepted, and false. So is a run whose outcome could not be read, which the reaper settles. A
+// request dropped before then stops the work and waits for it to end.
 func (h *Handle) Await(ctx context.Context, async bool) (Run, error, bool) {
 	wait := h.r.syncWait
 	if async {
@@ -120,7 +144,7 @@ func (h *Handle) Await(ctx context.Context, async bool) (Run, error, bool) {
 	}
 	select {
 	case <-h.done:
-		return h.run, h.err, true
+		return h.outcome()
 	default:
 	}
 	if ctx.Err() != nil {
@@ -132,6 +156,14 @@ func (h *Handle) Await(ctx context.Context, async bool) (Run, error, bool) {
 		return run, nil, false
 	}
 	<-h.done
+	return h.outcome()
+}
+
+// outcome is what the ended work came to. A run still RUNNING has not ended for its caller.
+func (h *Handle) outcome() (Run, error, bool) {
+	if h.run.Status == Running {
+		return h.run, nil, false
+	}
 	return h.run, h.err, true
 }
 
@@ -208,9 +240,24 @@ func (r *Runner) execute(ctx, workCtx context.Context, h *Handle, work Work, don
 		h.run.Error = droppedUnsaved
 	}
 	h.run.Accepted = h.close()
-	// A run whose outcome is not known yet stays RUNNING in the store, for the reaper.
-	if h.run.Status != Running {
-		r.save(ctx, h.run)
+	// A run whose outcome is not known yet stays RUNNING in the store, for the reaper, and its caller is told so.
+	if h.run.Status == Running {
+		h.run.Accepted, h.run.Checking = true, true
+		r.markChecking(ctx, h.run)
+		return
+	}
+	r.save(ctx, h.run)
+	if err != nil && h.run.Status == Completed {
+		r.tellLate(ctx, h.run)
+	}
+}
+
+// markChecking leaves the record's heartbeat as it was: the reaper's hour counts from it.
+func (r *Runner) markChecking(ctx context.Context, run Run) {
+	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
+	defer cancel()
+	if _, err := r.store.MarkChecking(ctx, run.ProjectID, run.ID); err != nil {
+		log.Printf("WARN: table import %s of %s: record that it is being checked: %v", run.ID, run.ProjectID, err)
 	}
 }
 

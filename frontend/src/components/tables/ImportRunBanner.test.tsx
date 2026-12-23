@@ -78,4 +78,27 @@ describe('ImportRunBanner', () => {
     vi.mocked(api.get).mockResolvedValue(answer(run({ status: 'FAILED', accepted: undefined, finishedAt: now() })));
     await waitFor(() => expect(screen.queryByTestId('import-run-banner')).not.toBeInTheDocument());
   });
+
+  test('an unsettled import says not to run it again, also behind a newer import', async () => {
+    const newer = run({ id: 'imp-2', table: 'orders', status: 'COMPLETED', rows: 3, finishedAt: now() });
+    vi.mocked(api.get).mockResolvedValue(answer(newer, run({ checking: true })));
+    show();
+    expect(
+      await screen.findByText('Checking whether the import into public.people was saved. Do not run it again yet.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
+
+  test('a checked import found saved says so, and the table list is read again', async () => {
+    vi.mocked(api.get)
+      .mockResolvedValueOnce(answer(run({ checking: true })))
+      .mockResolvedValue(answer(run({ checking: true, status: 'COMPLETED', finishedAt: now() })));
+    const invalidate = show();
+    expect(
+      await screen.findByText('The import into public.people finished. Check the table for the row count.'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['schema-tables', 'p1'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('import-run-banner')).not.toBeInTheDocument();
+  });
 });

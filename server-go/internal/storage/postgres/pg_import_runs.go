@@ -93,6 +93,19 @@ func (t *ImportRunTable) MarkAccepted(ctx context.Context, projectID, id string)
 		importRunKey(projectID), id)
 }
 
+func (t *ImportRunTable) MarkChecking(ctx context.Context, projectID, id string) (bool, error) {
+	return t.changed(ctx, `UPDATE migration_history_records SET record = record || '{"accepted": true, "checking": true}'::jsonb WHERE project_id = $1 AND id = $2 AND record->>'status' = 'RUNNING'`,
+		importRunKey(projectID), id)
+}
+
+// Unsettled looks the table up directly: the run that holds it may be older than any list of recent ones.
+func (t *ImportRunTable) Unsettled(ctx context.Context, projectID, schema, table string) (bool, error) {
+	var found bool
+	err := t.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM migration_history_records WHERE project_id = $1 AND record->>'status' = 'RUNNING' AND record->>'schema' = $2 AND record->>'table' = $3)`,
+		importRunKey(projectID), schema, table).Scan(&found)
+	return found, err
+}
+
 func (t *ImportRunTable) Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error) {
 	stamp, err := json.Marshal(domain.UTCTime{Time: at})
 	if err != nil {

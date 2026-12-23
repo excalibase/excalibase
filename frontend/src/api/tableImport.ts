@@ -117,6 +117,8 @@ export interface ImportRun extends ImportResult {
   status: 'RUNNING' | 'COMPLETED' | 'FAILED' | 'UNKNOWN';
   // Set on a run whose request was answered 202 and left it running.
   accepted?: boolean;
+  // Set on a run whose answer was lost: until it is settled its rows may already be saved.
+  checking?: boolean;
   error?: string;
   rowErrors?: RowError[];
   finishedAt?: string;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -20,11 +21,14 @@ import (
 // recentRuns is how many of a project's imports the list answers.
 const recentRuns = 10
 
-const importKeySchema = "schema"
+const (
+	importKeySchema     = "schema"
+	msgImportNotStarted = "the import could not start; try again"
+)
 
 // SetRuns sets where imports are recorded and how an interrupted one is checked.
 func (h *TableImportHandler) SetRuns(store importrun.Store, probe importrun.Probe) {
-	h.runs = importrun.NewRunner(store, probe, importFailure).WithLimit(importDeadline)
+	h.runs = importrun.NewRunner(store, probe, importFailure).WithLimit(importDeadline).OnLateOutcome(h.settledLate)
 }
 
 // Runs is the imports of this replica, for shutdown and the reaper.
@@ -81,22 +85,61 @@ func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 	}
 	finish := func() { unlock(); opened.close(); release() }
 	done = finish
+	if h.refuseUnsettled(w, r, projectID, *opts) {
+		return
+	}
 
 	job := importJob{projectID: projectID, ip: clientIP(r), opts: *opts, opened: opened}
 	if user := auth.GetUser(r.Context()); user != nil {
 		job.userID = user.ID
 	}
-	handle, err := h.runs.Start(r.Context(), importrun.Run{ProjectID: projectID, Schema: opts.Schema, Table: opts.Table, Mode: string(opts.Mode)},
+	handle, err := h.runs.Start(r.Context(), importrun.Run{ProjectID: projectID, Schema: opts.Schema, Table: opts.Table, Mode: string(opts.Mode),
+		UserID: job.userID, ClientIP: job.ip},
 		h.load(context.WithoutCancel(r.Context()), job), finish)
 	if err != nil {
 		log.Printf("ERROR: import into %s: %v", safeLog(projectID), err)
-		httpError(w, "the import could not start; try again", http.StatusServiceUnavailable)
+		httpError(w, msgImportNotStarted, http.StatusServiceUnavailable)
 		return
 	}
 	done = func() {
 		// the run gives back what it holds when it ends.
 	}
 	h.answer(w, r, handle, *opts)
+}
+
+// refuseUnsettled answers an import into a table whose earlier import is not confirmed: its rows may be saved
+// already, and running it again would add them twice. The caller holds the project's claim, so a RUNNING run here
+// is one no work holds any more.
+func (h *TableImportHandler) refuseUnsettled(w http.ResponseWriter, r *http.Request, projectID string, opts tableimport.Options) bool {
+	unsettled, err := h.runs.Unsettled(r.Context(), projectID, opts.Schema, opts.Table)
+	switch {
+	case err != nil:
+		log.Printf("ERROR: check earlier imports of %s: %v", safeLog(projectID), err)
+		httpError(w, msgImportNotStarted, http.StatusServiceUnavailable)
+	case unsettled:
+		httpError(w, fmt.Sprintf("An earlier import into %s.%s is not confirmed yet: its rows may already be saved. Wait for its result, or check the table, before importing into it again.",
+			opts.Schema, opts.Table), http.StatusConflict)
+	default:
+		return false
+	}
+	return true
+}
+
+// lateOutcomes is how an audit entry names what a run turned out to be.
+var lateOutcomes = map[importrun.Status]string{importrun.Completed: "imported", importrun.Failed: sigKeyRefused, importrun.Unknown: "unknown"}
+
+// settledLate corrects what the request could not know: it writes a new audit entry and, for rows that were saved,
+// tells the data API of the schema change.
+func (h *TableImportHandler) settledLate(ctx context.Context, run importrun.Run) {
+	details := map[string]any{importKeySchema: run.Schema, auditResourceTable: run.Table, "mode": run.Mode, "run": run.ID,
+		auditKeyOutcome: lateOutcomes[run.Status], "settled": "after the import's answer"}
+	if run.Error != "" {
+		details["reason"] = run.Error
+	}
+	h.writeAudit(ctx, run.ProjectID, run.UserID, run.ClientIP, details)
+	if run.Status == importrun.Completed && h.announce != nil {
+		h.announce(ctx, run.ProjectID)
+	}
 }
 
 // load is the work of a run. audited carries the request's values past its end.
@@ -120,9 +163,12 @@ func (h *TableImportHandler) answer(w http.ResponseWriter, r *http.Request, hand
 	case err != nil:
 		writeImportError(w, err)
 	default:
-		writeJSONStatus(w, http.StatusCreated, map[string]any{
-			importKeySchema: opts.Schema, auditResourceTable: opts.Table, "mode": opts.Mode, "rows": run.Rows,
-		})
+		imported := map[string]any{importKeySchema: opts.Schema, auditResourceTable: opts.Table, "mode": opts.Mode}
+		// A load found committed after its answer was lost could not count.
+		if run.Rows > 0 {
+			imported["rows"] = run.Rows
+		}
+		writeJSONStatus(w, http.StatusCreated, imported)
 	}
 }
 
@@ -158,9 +204,6 @@ func (h *TableImportHandler) GetRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *TableImportHandler) record(ctx context.Context, job importJob, result tableimport.Result, loadErr error) {
-	if h.audit == nil {
-		return
-	}
 	details := map[string]any{
 		importKeySchema: job.opts.Schema, auditResourceTable: job.opts.Table, "mode": job.opts.Mode, "format": job.opened.format,
 		"source": job.opened.origin, "rows": result.Rows, auditKeyOutcome: "imported",
@@ -169,15 +212,22 @@ func (h *TableImportHandler) record(ctx context.Context, job importJob, result t
 		details[auditKeyOutcome] = sigKeyRefused
 		details["reason"] = importErrorMessage(loadErr)
 	}
+	h.writeAudit(ctx, job.projectID, job.userID, job.ip, details)
+}
+
+func (h *TableImportHandler) writeAudit(ctx context.Context, projectID, userID, ip string, details map[string]any) {
+	if h.audit == nil {
+		return
+	}
 	encoded, _ := json.Marshal(details)
 	now := time.Now()
 	entry := &domain.AuditEntry{
-		Action: auditActionTableImport, Resource: auditResourceTable, ResourceID: job.projectID,
-		Details: string(encoded), IPAddress: job.ip, Timestamp: &now, UserID: job.userID,
+		Action: auditActionTableImport, Resource: auditResourceTable, ResourceID: projectID,
+		Details: string(encoded), IPAddress: ip, Timestamp: &now, UserID: userID,
 	}
 	ctx, cancel := context.WithTimeout(ctx, importLockTimeout)
 	defer cancel()
 	if err := h.audit.LogAudit(ctx, entry); err != nil {
-		log.Printf(auditFailureFormat, auditActionTableImport, safeLog(job.projectID), err)
+		log.Printf(auditFailureFormat, auditActionTableImport, safeLog(projectID), err)
 	}
 }

@@ -142,7 +142,7 @@ func TestALostCommitAnswerIsReadFromTheDatabase(t *testing.T) {
 			return tableimport.Result{}, errors.New("connection reset")
 		})
 		run, err, _ := h.Await(context.Background(), false)
-		if run.Status != want || (want == Completed) != (err == nil) {
+		if run.Status != want || (want == Failed) != (err != nil) {
 			t.Errorf("tx %q: got %s %v, want %s", status, run.Status, err, want)
 		}
 	}
@@ -283,9 +283,12 @@ func assertLeftToTheReaper(t *testing.T, probe *fakeProbe) {
 		}
 		return tableimport.Result{}, errors.New("connection reset")
 	})
-	run, err, _ := h.Await(context.Background(), false)
+	run, err, ended := h.Await(context.Background(), false)
 	r.Wait(context.Background())
-	if got := stored(t, store, run.ID); err == nil || run.Status != Running || got.Status != Running || !got.HeartbeatAt.Time.Equal(beat) {
+	if ended {
+		t.Fatal("answered as ended")
+	}
+	if got := stored(t, store, run.ID); err != nil || run.Status != Running || !got.Accepted || !got.Checking || got.Status != Running || !got.HeartbeatAt.Time.Equal(beat) {
 		t.Fatalf("got %+v %v, stored %+v", run, err, got)
 	}
 	if _, err := store.Heartbeat(context.Background(), project, run.ID, time.Now().Add(-2*time.Minute)); err != nil {

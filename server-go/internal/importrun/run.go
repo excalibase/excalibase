@@ -36,7 +36,13 @@ type Run struct {
 	RowErrors   []tableimport.RowError `json:"rowErrors,omitempty"`
 	TxID        string                 `json:"txId,omitempty"`
 	// Accepted is set on a run whose caller was answered 202 and left it to go on.
-	Accepted    bool            `json:"accepted,omitempty"`
+	Accepted bool `json:"accepted,omitempty"`
+	// Checking is set on a run whose answer was lost and whose outcome the database could not say yet: its rows may
+	// already be saved.
+	Checking bool `json:"checking,omitempty"`
+	// UserID and ClientIP are who asked, for the audit entry written when the outcome is known later.
+	UserID      string          `json:"userId,omitempty"`
+	ClientIP    string          `json:"clientIp,omitempty"`
 	StartedAt   *domain.UTCTime `json:"startedAt,omitempty"`
 	HeartbeatAt *domain.UTCTime `json:"heartbeatAt,omitempty"`
 	FinishedAt  *domain.UTCTime `json:"finishedAt,omitempty"`
@@ -44,7 +50,7 @@ type Run struct {
 
 // Public is the run as a caller reads it.
 func (r Run) Public() Run {
-	r.TxID, r.HeartbeatAt = "", nil
+	r.TxID, r.HeartbeatAt, r.UserID, r.ClientIP = "", nil, "", ""
 	return r
 }
 
@@ -63,6 +69,10 @@ type Store interface {
 	SetTx(ctx context.Context, projectID, id, txID string) (bool, error)
 	// MarkAccepted sets Accepted on a RUNNING run; false means it is no longer RUNNING.
 	MarkAccepted(ctx context.Context, projectID, id string) (bool, error)
+	// MarkChecking sets Accepted and Checking on a RUNNING run; false means it is no longer RUNNING.
+	MarkChecking(ctx context.Context, projectID, id string) (bool, error)
+	// Unsettled reports a RUNNING run into the table, however old.
+	Unsettled(ctx context.Context, projectID, schema, table string) (bool, error)
 	// Heartbeat marks a RUNNING run alive; false means it is no longer RUNNING.
 	Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error)
 	// Settle writes the final run over a RUNNING one that still holds the same TxID; false writes nothing.
@@ -95,7 +105,7 @@ const (
 
 // Sentences a customer reads about a run that was interrupted.
 const (
-	nothingImported = "The import was interrupted when the service restarted. Nothing was imported. Run it again."
+	nothingImported = "The import was interrupted. Nothing was imported. Run it again."
 	outcomeUnknown  = "The import was interrupted and we could not confirm whether the rows were saved. Check the table before running it again."
 	stoppedUnsaved  = "The import was stopped before it finished. Nothing was imported. Run it again."
 	droppedUnsaved  = "The connection was closed before the import was accepted, so it was stopped. Nothing was imported."

@@ -57,7 +57,11 @@ func (r *Runner) reap(ctx context.Context, run Run) (bool, error) {
 		return false, err
 	}
 	run.Status, run.Error, run.FinishedAt = status, message, stamp(time.Now())
-	return r.store.Settle(ctx, run)
+	settled, err := r.store.Settle(ctx, run)
+	if settled {
+		r.tellLate(ctx, run)
+	}
+	return settled, err
 }
 
 // outcomeOf is what an orphaned run came to; Running means ask again on the next pass. A run with no transaction

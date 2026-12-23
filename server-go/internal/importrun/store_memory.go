@@ -72,6 +72,16 @@ func (s *MemoryStore) MarkAccepted(_ context.Context, projectID, id string) (boo
 	return s.update(projectID, id, func(r *Run) bool { r.Accepted = true; return true })
 }
 
+func (s *MemoryStore) MarkChecking(_ context.Context, projectID, id string) (bool, error) {
+	return s.update(projectID, id, func(r *Run) bool { r.Accepted, r.Checking = true, true; return true })
+}
+
+func (s *MemoryStore) Unsettled(_ context.Context, projectID, schema, table string) (bool, error) {
+	return slices.ContainsFunc(s.all(), func(r Run) bool {
+		return r.Status == Running && r.ProjectID == projectID && r.Schema == schema && r.Table == table
+	}), nil
+}
+
 func (s *MemoryStore) Heartbeat(_ context.Context, projectID, id string, at time.Time) (bool, error) {
 	return s.update(projectID, id, func(r *Run) bool { r.HeartbeatAt = stamp(at); return true })
 }

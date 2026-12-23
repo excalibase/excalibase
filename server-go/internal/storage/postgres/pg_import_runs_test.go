@@ -119,3 +119,31 @@ func TestAnImportIsMarkedAcceptedWhileItRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnsettledImportIsFoundByItsTable(t *testing.T) {
+	runs := NewImportRunTable(testStore(t))
+	ctx := context.Background()
+	for i, run := range []importrun.Run{
+		{ID: "imp-1", ProjectID: "u", Status: importrun.Running, Schema: "public", Table: "people"},
+		{ID: "imp-2", ProjectID: "u", Status: importrun.Completed, Schema: "public", Table: "orders"},
+	} {
+		if err := runs.Insert(ctx, run); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	for _, c := range []struct {
+		project, schema, table string
+		want                   bool
+	}{{"u", "public", "people", true}, {"u", "public", "orders", false}, {"u", "other", "people", false}, {"v", "public", "people", false}} {
+		if got, err := runs.Unsettled(ctx, c.project, c.schema, c.table); err != nil || got != c.want {
+			t.Fatalf("%+v: %v %v", c, got, err)
+		}
+	}
+	if marked, err := runs.MarkChecking(ctx, "u", "imp-1"); err != nil || !marked {
+		t.Fatal(marked, err)
+	}
+	got, err := runs.Get(ctx, "u", "imp-1")
+	if err != nil || !got.Accepted || !got.Checking || got.Table != "people" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
