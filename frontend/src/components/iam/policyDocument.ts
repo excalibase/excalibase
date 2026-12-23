@@ -1,6 +1,7 @@
 import type { PolicyDocument } from '../../api/iam';
 import type { ProjectContainer } from '../../api/projectContainers';
 import type { Parsed } from '../policyEditor/VisualJsonEditor';
+import { duplicateKey, duplicateKeyProblem } from '../policyEditor/duplicateKey';
 
 const DOCUMENT_FIELDS = ['version', 'statements'];
 const STATEMENT_FIELDS = ['effect', 'actions', 'resources'];
@@ -38,7 +39,8 @@ export function parsePolicyText(text: string): Parsed<PolicyDocument> {
   } catch (err) {
     return { ok: false, error: `The document is not valid JSON: ${(err as Error).message}` };
   }
-  const problem = documentProblem(document);
+  const twice = duplicateKey(text);
+  const problem = twice === null ? documentProblem(document) : duplicateKeyProblem(twice);
   return problem ? { ok: false, error: problem } : { ok: true, value: document as PolicyDocument };
 }
 

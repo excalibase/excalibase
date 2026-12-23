@@ -51,7 +51,6 @@ test('build a policy visually, edit its JSON, switch back and save', async ({ pa
   await first.getByRole('button', { name: 'Remove project:Get' }).click();
   await first.getByLabel('Service').selectOption('app');
   await first.getByRole('checkbox', { name: DEPLOY }).check();
-  await first.getByRole('button', { name: 'Remove *' }).click();
   await first.getByLabel('Add resource').selectOption('project/prj-shop/database/proj-main/app/web');
   await page.screenshot({ path: test.info().outputPath('visual.png'), fullPage: true });
 

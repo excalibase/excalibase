@@ -11,6 +11,12 @@ const DEPLOY = 'app:Deploy';
 const READ_DB = 'database:Get';
 const DOCUMENT = 'Policy document';
 const SECOND = 'Statement 2';
+const NAME = 'Policy name';
+const SAVE = 'Save policy';
+const OTHER = 'Other resource';
+const REMOVE_FIRST = 'Remove statement 1';
+const VISUAL = 'Visual';
+const TYPED = 'project/prj-q';
 const actions = [DEPLOY, 'app:Get', READ_DB];
 const projects = [
   { id: 'prj-a', orgId: 'o1', name: 'Shop', status: 'ACTIVE', namespace: 'n', createdAt: '', services: [] },
@@ -40,18 +46,17 @@ describe('PolicyEditor, Visual and JSON', () => {
   test('a policy built on the Visual tab is what is saved and what the JSON tab shows', async () => {
     const u = userEvent.setup();
     renderEditor();
-    await u.type(screen.getByLabelText('Policy name'), 'deployers');
+    await u.type(screen.getByLabelText(NAME), 'deployers');
     await u.selectOptions(within(firstStatement()).getByLabelText('Effect'), 'deny');
     await u.click(within(firstStatement()).getByRole('button', { name: 'Remove project:Get' }));
     await u.selectOptions(within(firstStatement()).getByLabelText('Service'), 'app');
     await u.click(await within(firstStatement()).findByRole('checkbox', { name: DEPLOY }));
-    await u.click(within(firstStatement()).getByRole('button', { name: 'Remove *' }));
     await u.selectOptions(await within(firstStatement()).findByLabelText('Add resource'), 'project/prj-a/*');
     const built = { version: 1, statements: [{ effect: 'deny', actions: [DEPLOY], resources: ['project/prj-a/*'] }] };
 
     await u.click(screen.getByRole('tab', { name: 'JSON' }));
     expect(JSON.parse(json())).toEqual(built);
-    await u.click(screen.getByRole('button', { name: 'Save policy' }));
+    await u.click(screen.getByRole('button', { name: SAVE }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(sent()).toEqual({ name: 'deployers', document: built });
   });
@@ -62,11 +67,11 @@ describe('PolicyEditor, Visual and JSON', () => {
     await u.click(screen.getByRole('tab', { name: 'JSON' }));
     await u.clear(screen.getByLabelText(DOCUMENT));
     await u.click(screen.getByLabelText(DOCUMENT));
-    await u.paste(JSON.stringify({ version: 1, statements: [{ effect: 'deny', actions: [READ_DB], resources: ['project/prj-q'] }] }));
-    await u.click(screen.getByRole('tab', { name: 'Visual' }));
+    await u.paste(JSON.stringify({ version: 1, statements: [{ effect: 'deny', actions: [READ_DB], resources: [TYPED] }] }));
+    await u.click(screen.getByRole('tab', { name: VISUAL }));
     expect(within(firstStatement()).getByLabelText('Effect')).toHaveValue('deny');
     expect(within(firstStatement()).getByRole('button', { name: `Remove ${READ_DB}` })).toBeInTheDocument();
-    expect(within(firstStatement()).getByRole('button', { name: 'Remove project/prj-q' })).toBeInTheDocument();
+    expect(within(firstStatement()).getByRole('button', { name: `Remove ${TYPED}` })).toBeInTheDocument();
   });
 
   test('invalid JSON keeps the JSON tab, with the reason', async () => {
@@ -76,7 +81,7 @@ describe('PolicyEditor, Visual and JSON', () => {
     await u.clear(screen.getByLabelText(DOCUMENT));
     await u.click(screen.getByLabelText(DOCUMENT));
     await u.paste('{oops');
-    await u.click(screen.getByRole('tab', { name: 'Visual' }));
+    await u.click(screen.getByRole('tab', { name: VISUAL }));
     expect(screen.getByRole('alert')).toHaveTextContent('not valid JSON');
     expect(screen.getByRole('tab', { name: 'JSON' })).toHaveAttribute('aria-selected', 'true');
     expect(json()).toBe('{oops');
@@ -99,10 +104,10 @@ describe('PolicyEditor, Visual and JSON', () => {
     renderEditor();
     await u.click(screen.getByRole('button', { name: 'Add statement' }));
     const second = screen.getByRole('group', { name: SECOND });
-    await u.type(within(second).getByLabelText('Other resource'), 'project/prj-a/database/k/bucket/logs');
+    await u.type(within(second).getByLabelText(OTHER), 'project/prj-a/database/k/bucket/logs');
     await u.click(within(second).getByRole('button', { name: 'Add' }));
     expect(within(second).getByRole('button', { name: 'Remove project/prj-a/database/k/bucket/logs' })).toBeInTheDocument();
-    await u.click(screen.getByRole('button', { name: 'Remove statement 1' }));
+    await u.click(screen.getByRole('button', { name: REMOVE_FIRST }));
     expect(screen.queryByRole('group', { name: SECOND })).not.toBeInTheDocument();
     expect(within(firstStatement()).getByRole('button', { name: 'Remove project/prj-a/database/k/bucket/logs' })).toBeInTheDocument();
   });
@@ -113,7 +118,7 @@ describe('PolicyEditor, Visual and JSON', () => {
     await u.click(screen.getByRole('button', { name: 'Add statement' }));
     const second = screen.getByRole('group', { name: SECOND });
     await u.selectOptions(await within(second).findByLabelText('Service'), 'database');
-    await u.click(screen.getByRole('button', { name: 'Remove statement 1' }));
+    await u.click(screen.getByRole('button', { name: REMOVE_FIRST }));
     expect(within(firstStatement()).getByLabelText('Service')).toHaveValue('database');
   });
 
@@ -122,5 +127,57 @@ describe('PolicyEditor, Visual and JSON', () => {
     renderEditor();
     expect(await screen.findByText('catalogue unavailable')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'JSON' })).toBeInTheDocument();
+  });
+
+  test('a new policy names no resource until one is chosen', async () => {
+    const u = userEvent.setup();
+    renderEditor();
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect(JSON.parse(json()).statements[0].resources).toEqual([]);
+  });
+
+  test('a resource typed but not added holds Save and the JSON tab', async () => {
+    const u = userEvent.setup();
+    renderEditor();
+    await u.type(screen.getByLabelText(NAME), 'readers');
+    await u.type(within(firstStatement()).getByLabelText(OTHER), TYPED);
+    expect(screen.getByRole('button', { name: SAVE })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('not in the policy yet');
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect(screen.getByRole('tab', { name: VISUAL })).toHaveAttribute('aria-selected', 'true');
+    expect(within(firstStatement()).getByLabelText(OTHER)).toHaveValue(TYPED);
+
+    await u.click(within(firstStatement()).getByRole('button', { name: 'Add' }));
+    expect(screen.getByRole('button', { name: SAVE })).toBeEnabled();
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect(JSON.parse(json()).statements[0].resources).toEqual([TYPED]);
+  });
+
+  test('clearing the typed text, or removing its statement, releases Save', async () => {
+    const u = userEvent.setup();
+    renderEditor();
+    await u.type(screen.getByLabelText(NAME), 'readers');
+    const other = () => within(firstStatement()).getByLabelText(OTHER);
+    await u.type(other(), 'x');
+    await u.clear(other());
+    expect(screen.getByRole('button', { name: SAVE })).toBeEnabled();
+    await u.type(other(), 'x');
+    await u.click(screen.getByRole('button', { name: REMOVE_FIRST }));
+    expect(screen.getByRole('button', { name: SAVE })).toBeEnabled();
+  });
+
+  test('a key written twice is neither shown on the Visual tab nor saved', async () => {
+    const u = userEvent.setup();
+    renderEditor();
+    await u.type(screen.getByLabelText(NAME), 'two');
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
+    await u.clear(screen.getByLabelText(DOCUMENT));
+    await u.click(screen.getByLabelText(DOCUMENT));
+    await u.paste('{"version":1,"statements":[{"effect":"deny","actions":["database:Get"],"resources":["*"]}],"statements":[]}');
+    await u.click(screen.getByRole('tab', { name: VISUAL }));
+    expect(screen.getByRole('alert')).toHaveTextContent('written twice');
+    await u.click(screen.getByRole('button', { name: SAVE }));
+    expect(screen.getAllByRole('alert').at(-1)).toHaveTextContent('written twice');
+    expect(api.post).not.toHaveBeenCalled();
   });
 });

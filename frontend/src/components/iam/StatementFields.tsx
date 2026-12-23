@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { PolicyStatement } from '../../api/iam';
 import type { ResourceOption } from './policyDocument';
+import { usePendingInput } from '../policyEditor/pendingInput';
 
 const FIELD = 'inp w-full';
 const SMALL = 'btn !min-h-8 !px-2.5 !py-1';
@@ -59,6 +60,7 @@ function ActionPicker({ catalogue, selected, onChange }: Readonly<{ catalogue: r
 
 function ResourcePicker({ options, selected, onChange }: Readonly<{ options: readonly ResourceOption[]; selected: readonly string[]; onChange: (next: string[]) => void }>) {
   const [typed, setTyped] = useState('');
+  usePendingInput(typed.trim() !== '');
   const add = (resource: string) => {
     if (resource && !selected.includes(resource)) onChange([...selected, resource]);
   };

@@ -1,5 +1,6 @@
-import { useState, type ReactNode, type TextareaHTMLAttributes } from 'react';
+import { useCallback, useEffect, useState, type ReactNode, type TextareaHTMLAttributes } from 'react';
 import { TabStrip } from '../ui/v2/TabStrip';
+import { PendingInput } from './pendingInput';
 
 export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
 
@@ -19,17 +20,30 @@ interface Props<T> {
   readonly format?: (value: T) => string;
   // What the JSON field needs to be tied to its form: an id, a description, whether it is in error.
   readonly areaProps?: TextareaHTMLAttributes<HTMLTextAreaElement>;
+  // Told while the Visual tab holds typed text that is not in the policy, so the form can refuse to save.
+  readonly onPendingChange?: (pending: boolean) => void;
 }
 
 // One policy on two tabs. The text is the only thing held: the Visual tab reads it and writes it back, so an edit on
 // either shows on the other. Text the Visual tab cannot show keeps the person on JSON, with the reason.
-export function VisualJsonEditor<T>({ label, text, onTextChange, parse, renderVisual, format = pretty, areaProps }: Props<T>) {
+export function VisualJsonEditor<T>({ label, text, onTextChange, parse, renderVisual, format = pretty, areaProps, onPendingChange }: Props<T>) {
   const [wanted, setWanted] = useState<string>(() => (parse(text).ok ? 'visual' : 'json'));
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const report = useCallback((id: string, pending: boolean) => setPendingIds((ids) => {
+    if (ids.has(id) === pending) return ids;
+    const next = new Set(ids);
+    if (pending) next.add(id);
+    else next.delete(id);
+    return next;
+  }), []);
+  const pending = pendingIds.size > 0;
+  useEffect(() => onPendingChange?.(pending), [onPendingChange, pending]);
   const parsed = parse(text);
   const active = wanted === 'visual' && parsed.ok ? 'visual' : 'json';
 
   const select = (key: string) => {
+    if (key === 'json' && pending) return;
     if (key === 'visual' && !parsed.ok) {
       setRefusal(parsed.error);
       return;
@@ -46,8 +60,9 @@ export function VisualJsonEditor<T>({ label, text, onTextChange, parse, renderVi
     <div className="space-y-3">
       <TabStrip label={`${label} view`} tabs={TABS} active={active} onSelect={select} />
       {refusal && <p role="alert" className="text-bad-text">{refusal}</p>}
+      {pending && <p role="status" className="text-xs text-bad-text">Some typed text is not in the policy yet. Add or finish it, or clear it, before you save or switch tabs.</p>}
       {active === 'visual' && parsed.ok
-        ? renderVisual(parsed.value, (next) => edit(format(next)))
+        ? <PendingInput.Provider value={report}>{renderVisual(parsed.value, (next) => edit(format(next)))}</PendingInput.Provider>
         : <textarea {...areaProps} aria-label={label} value={text} onChange={(e) => edit(e.target.value)} rows={14} spellCheck={false} className={AREA} />}
     </div>
   );

@@ -6,8 +6,9 @@ import { policiesKey } from './usePolicies';
 import { VisualJsonEditor } from '../policyEditor/VisualJsonEditor';
 import { PolicyVisual } from './PolicyVisual';
 import { parsePolicyText } from './policyDocument';
+import { duplicateKey, duplicateKeyProblem } from '../policyEditor/duplicateKey';
 
-const STARTER: PolicyDocument = { version: 1, statements: [{ effect: 'allow', actions: ['project:Get'], resources: ['*'] }] };
+const STARTER: PolicyDocument = { version: 1, statements: [{ effect: 'allow', actions: ['project:Get'], resources: [] }] };
 const FIELD = 'inp w-full';
 
 // Create (no policy) or edit (a custom policy), on a Visual or a JSON tab. The text is parsed here only to be shown
@@ -17,6 +18,8 @@ export function PolicyEditor({ orgId, policy, onClose }: Readonly<{ orgId: strin
   const [name, setName] = useState(policy?.name ?? '');
   const [text, setText] = useState(JSON.stringify(policy?.document ?? STARTER, null, 2));
   const [problem, setProblem] = useState<string | null>(null);
+
+  const [pending, setPending] = useState(false);
 
   const save = useMutation({
     mutationFn: (document: PolicyDocument) => (policy ? editPolicy(orgId, policy.id, policy.name, document) : createPolicy(orgId, name.trim(), document)),
@@ -35,6 +38,11 @@ export function PolicyEditor({ orgId, policy, onClose }: Readonly<{ orgId: strin
       setProblem(`The document is not valid JSON: ${(err as Error).message}`);
       return;
     }
+    const twice = duplicateKey(text);
+    if (twice !== null) {
+      setProblem(duplicateKeyProblem(twice));
+      return;
+    }
     setProblem(null);
     save.mutate(document);
   };
@@ -45,11 +53,11 @@ export function PolicyEditor({ orgId, policy, onClose }: Readonly<{ orgId: strin
       <label className="block text-xs text-text-secondary"><span>Policy name</span>
         <input aria-label="Policy name" value={name} disabled={Boolean(policy)} onChange={(e) => setName(e.target.value)} className={FIELD} />
       </label>
-      <VisualJsonEditor label="Policy document" text={text} onTextChange={setText} parse={parsePolicyText}
+      <VisualJsonEditor label="Policy document" text={text} onTextChange={setText} parse={parsePolicyText} onPendingChange={setPending}
         renderVisual={(document, onChange) => <PolicyVisual orgId={orgId} document={document} onChange={onChange} />} />
       {problem && <p role="alert" className="text-bad-text">{problem}</p>}
       <div className="flex gap-2">
-        <button type="button" className="pri" onClick={submit} disabled={save.isPending || (!policy && !name.trim())}>Save policy</button>
+        <button type="button" className="pri" onClick={submit} disabled={pending || save.isPending || (!policy && !name.trim())}>Save policy</button>
         <button type="button" className="btn" onClick={onClose}>Cancel</button>
       </div>
     </div>
