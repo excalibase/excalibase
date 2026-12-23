@@ -22,6 +22,7 @@ const (
 	executionIDParam     = "executionId"
 	triggerManual        = "manual"
 	headerIdempotencyKey = "Idempotency-Key"
+	sinceParam           = "since"
 )
 
 type executionView struct {
@@ -112,11 +113,11 @@ var executionStates = []model.ExecutionState{model.ExecutionQueued, model.Execut
 func executionFilter(r *http.Request) (model.ExecutionFilter, bool) {
 	query := r.URL.Query()
 	filter := model.ExecutionFilter{WorkflowID: query.Get(workflowIDParam), TriggerKind: query.Get("trigger"),
-		State: model.ExecutionState(query.Get("state"))}
+		State: model.ExecutionState(query.Get(stateParam))}
 	if filter.State != "" && !slices.Contains(executionStates, filter.State) {
 		return filter, false
 	}
-	for name, into := range map[string]*time.Time{"since": &filter.Since, "until": &filter.Until} {
+	for name, into := range map[string]*time.Time{sinceParam: &filter.Since, "until": &filter.Until} {
 		if text := query.Get(name); text != "" {
 			at, err := time.Parse(time.RFC3339, text)
 			if err != nil {
@@ -125,7 +126,7 @@ func executionFilter(r *http.Request) (model.ExecutionFilter, bool) {
 			*into = at
 		}
 	}
-	if text := query.Get("limit"); text != "" {
+	if text := query.Get(paramLimit); text != "" {
 		limit, err := strconv.Atoi(text)
 		if err != nil {
 			return filter, false

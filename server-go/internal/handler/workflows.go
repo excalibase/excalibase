@@ -353,7 +353,7 @@ func (h *WorkflowHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.record(r, projectID, auditWorkflowDelete, workflowID)
-	writeJSON(w, map[string]any{"id": workflowID, "deleted": true})
+	writeJSON(w, map[string]any{"id": workflowID, statusDeleted: true})
 }
 
 // maxKillRounds bounds the pages of unfinished runs one delete ends.
@@ -363,18 +363,23 @@ func (h *WorkflowHandler) endRuns(r *http.Request, projectID, workflowID string)
 	// Queued first, so that ending a running one does not start the next.
 	for _, state := range []model.ExecutionState{model.ExecutionQueued, model.ExecutionRunning, model.ExecutionPaused} {
 		filter := model.ExecutionFilter{WorkflowID: workflowID, State: state, Limit: 200}
-		for range maxKillRounds {
-			runs, err := h.store.ListExecutions(r.Context(), projectID, filter)
-			if err != nil {
+		if err := h.endRunsOf(r, projectID, filter); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// endRunsOf kills the runs the filter finds, a page at a time.
+func (h *WorkflowHandler) endRunsOf(r *http.Request, projectID string, filter model.ExecutionFilter) error {
+	for range maxKillRounds {
+		runs, err := h.store.ListExecutions(r.Context(), projectID, filter)
+		if err != nil || len(runs) == 0 {
+			return err
+		}
+		for _, run := range runs {
+			if err := h.runner.Kill(r.Context(), projectID, run.ID, actorID(r)); err != nil {
 				return err
-			}
-			if len(runs) == 0 {
-				break
-			}
-			for _, run := range runs {
-				if err := h.runner.Kill(r.Context(), projectID, run.ID, actorID(r)); err != nil {
-					return err
-				}
 			}
 		}
 	}

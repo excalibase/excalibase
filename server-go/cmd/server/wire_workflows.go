@@ -26,6 +26,8 @@ const (
 	// A definition is at most 256 KiB before JSON escaping.
 	workflowSourceBodyLimit = 2 << 20
 	workflowRunBodyLimit    = 1 << 20
+
+	onePath = "/{workflowId}"
 )
 
 // workflowParts are the workflow routes and the engine behind them. The engine
@@ -93,14 +95,14 @@ func mountWorkflowRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.In
 		r.Get("/", h.List)
 		r.With(source).Post("/validate", h.Validate)
 		r.With(dev, source).Post("/", h.Create)
-		r.Get("/{workflowId}", h.Get)
-		r.With(dev, source).Put("/{workflowId}", h.Update)
-		r.With(dev).Delete("/{workflowId}", h.Delete)
-		r.With(dev).Post("/{workflowId}/enable", h.Enable)
-		r.With(dev).Post("/{workflowId}/disable", h.Disable)
-		r.Get("/{workflowId}/revisions", h.ListRevisions)
-		r.Get("/{workflowId}/revisions/{revision}", h.GetRevision)
-		r.With(dev, custommw.LimitBody(workflowRunBodyLimit)).Post("/{workflowId}/executions", h.Start)
+		r.Get(onePath, h.Get)
+		r.With(dev, source).Put(onePath, h.Update)
+		r.With(dev).Delete(onePath, h.Delete)
+		r.With(dev).Post(onePath+"/enable", h.Enable)
+		r.With(dev).Post(onePath+"/disable", h.Disable)
+		r.Get(onePath+"/revisions", h.ListRevisions)
+		r.Get(onePath+"/revisions/{revision}", h.GetRevision)
+		r.With(dev, custommw.LimitBody(workflowRunBodyLimit)).Post(onePath+"/executions", h.Start)
 	})
 	r.Route("/api/projects/{projectId}/workflow-executions", func(r chi.Router) {
 		r.Use(gates...)
