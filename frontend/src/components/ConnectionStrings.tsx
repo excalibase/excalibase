@@ -3,8 +3,8 @@ import { useCredentials } from '../hooks/useProvisioning';
 import type { ProjectEndpoint } from '../api/projectEndpoint';
 import type { CredentialsResponse } from '../types';
 import { SshTunnelNote } from './SshTunnelNote';
-import { CertificateAuthority } from './CertificateAuthority';
-import { NOT_REACHABLE, StringRow, publicLabel, publicTarget, userinfo, type SectionProps, type Target } from './ConnectionParts';
+import { CertificateAuthority, CertificateHowTo } from './CertificateAuthority';
+import { NOT_REACHABLE, StringRow, publicLabel, publicTarget, userinfo, postgresUri, type SectionProps, type Target } from './ConnectionParts';
 import { ResetPasswordButton } from './ResetPasswordButton';
 import { useHostsApps } from '../hooks/useHostsApps';
 import { MySQLSection } from './MySQLConnection';
@@ -25,10 +25,6 @@ interface ConnectionStringsProps {
 // username and password work with psql and with a Mongo driver alike; the
 // password is never stored, so every string carries a placeholder for it.
 
-function postgresUri(credentials: CredentialsResponse, target: Target, sslMode: string): string {
-  return `postgresql://${userinfo(credentials.username)}@${target.host}:${target.port}/${credentials.databaseName}?sslmode=${sslMode}`;
-}
-
 // The shape the control plane renders and the gateway was proven to accept.
 // TLS is spelled the way a driver reads it — `tls`, never libpq's `sslmode`.
 // directConnection: the gateway is one server, and topology discovery would
@@ -45,12 +41,6 @@ function mongoPublicTarget(endpoint?: ProjectEndpoint): Target | null {
   const mongo = endpoint?.mongo;
   if (!external || !mongo?.available || !mongo.port) return null;
   return { host: external.host, port: mongo.port };
-}
-
-// A single host's Postgres serves no TLS; its strings say so rather than prefer it.
-function postgresSslMode(endpoint?: ProjectEndpoint): string {
-  if (endpoint?.singleHost) return 'disable';
-  return endpoint?.requireTls ? 'verify-full' : 'prefer';
 }
 
 function CredentialField({ testId, label, value }: { readonly testId: string; readonly label: string; readonly value: string }) {
@@ -75,11 +65,12 @@ function PostgresSection({ projectId, credentials, endpoint, hostsApps }: Sectio
       <h5 className="text-sm font-medium text-text-primary">PostgreSQL</h5>
       {hostsApps && <AppsConnectionNote />}
       {external ? (
-        <StringRow testId="conn-postgres-public" label={publicLabel(endpoint)} value={postgresUri(credentials, external, postgresSslMode(endpoint))} />
+        <StringRow testId="conn-postgres-public" label={publicLabel(endpoint)} value={postgresUri(credentials.username, external, credentials.databaseName, endpoint)} />
       ) : (
         !hostsApps && <p className="text-xs text-text-tertiary" data-testid="conn-postgres-public-absent">{NOT_REACHABLE}</p>
       )}
       {external && endpoint?.singleHost && <SshTunnelNote port={external.port} />}
+      {!endpoint?.singleHost && external && endpoint?.requireTls && endpoint.caCertificate && <CertificateHowTo projectId={projectId} />}
       {!endpoint?.singleHost && external && <CertificateAuthority projectId={projectId} pem={endpoint?.caCertificate ?? ''} />}
     </div>
   );

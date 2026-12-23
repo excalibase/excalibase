@@ -22,3 +22,13 @@ export function CertificateAuthority({ projectId, pem }: { readonly projectId: s
 export function caFileName(projectId: string): string {
   return `${projectId}-ca.crt`;
 }
+
+// A verify-full string copied alone fails on a machine without the certificate: this says what else it takes.
+export function CertificateHowTo({ projectId }: { readonly projectId: string }) {
+  return (
+    <p className="text-xs text-text-tertiary" data-testid="conn-ca-howto">
+      Before you connect: download the certificate authority and add <code>&amp;sslrootcert={caFileName(projectId)}</code> to the
+      end of the string, with the path to where you saved it.
+    </p>
+  );
+}

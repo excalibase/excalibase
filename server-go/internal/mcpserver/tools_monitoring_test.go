@@ -93,8 +93,7 @@ func monitoringRouteCases() []routeCase {
 			},
 			expect: []string{"GET " + projectsA + "/db-endpoint/"},
 			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
-				strings, _ := out["connectionStrings"].(map[string]any)
-				if out["host"] != "db.example.test" || strings["requireTls"] == nil {
+				if out["host"] != "db.example.test" || out["connectionString"] == nil || out["connectionStrings"] != nil {
 					t.Errorf("out = %v", out)
 				}
 			},

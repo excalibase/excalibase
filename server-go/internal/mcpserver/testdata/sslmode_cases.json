@@ -1,0 +1,5 @@
+[
+  { "singleHost": false, "requireTls": true, "sslmode": "verify-full" },
+  { "singleHost": false, "requireTls": false, "sslmode": "require" },
+  { "singleHost": true, "requireTls": false, "sslmode": "disable" }
+]
