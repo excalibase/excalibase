@@ -23,7 +23,7 @@ const (
 	readOnlyMessage       = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
 	readOnlyUploadsReason = "The database is read-only because backup files could not be uploaded and filled its disk. " +
 		"This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything"
-	rescueAdded    = "We are adding 1 GB to its disk, once and free of charge"
+	rescueAdded    = "We added 1 GB to its disk, once and free of charge"
 	rescueNotData  = "Your plan is not bigger: the extra room is not for more data"
 	rescueSentence = rescueAdded + ", so that you have room to delete data. " + rescueNotData
 	// memoryRestartHold is how long that alert stays open after the last such restart.
