@@ -35,7 +35,9 @@ func (h *StorageHandler) settleTus(ctx context.Context, id string) error {
 		defer cancel()
 		// As for tusd's own requests, a resuming client may interrupt its stalled one on this replica.
 		// This lock is held briefly and ignores such a request itself.
-		if err := lock.Lock(lockCtx, func() {}); err != nil {
+		if err := lock.Lock(lockCtx, func() {
+			// A request to release is not honoured: the lock is let go when this returns.
+		}); err != nil {
 			return tusd.ErrLockTimeout
 		}
 		defer func() {

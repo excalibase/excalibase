@@ -137,6 +137,18 @@ func verifyHostingRuntime(cfg config.AppConfig, k8sClient k8s.KubeClient) {
 	}
 }
 
+// mustTenantStorageBudget is the tenant disk budget, once the cluster's tenant storage has been checked.
+func mustTenantStorageBudget(cfg config.AppConfig, client k8s.KubeClient) *storagebudget.Budget {
+	budget, err := buildStorageBudget(cfg, client)
+	if err != nil {
+		log.Fatalf("storage budget: %v", err)
+	}
+	if err := verifyTenantStorage(context.Background(), cfg, client, budget); err != nil {
+		log.Fatalf("tenant storage: %v", err)
+	}
+	return budget
+}
+
 // runServer initialises all dependencies and starts the HTTP server.
 func runServer(cfg config.AppConfig) {
 	checkListenerConfig(cfg)
@@ -168,13 +180,7 @@ func runServer(cfg config.AppConfig) {
 	bootstrapDefaultOrgIfNeeded(cfg, sqlStore)
 
 	k8sClient := buildK8sClient(cfg)
-	storageBudget, err := buildStorageBudget(cfg, k8sClient)
-	if err != nil {
-		log.Fatalf("storage budget: %v", err)
-	}
-	if err := verifyTenantStorage(context.Background(), cfg, k8sClient, storageBudget); err != nil {
-		log.Fatalf("tenant storage: %v", err)
-	}
+	storageBudget := mustTenantStorageBudget(cfg, k8sClient)
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
 	startPlatformMetrics(context.Background(), storageBudget, sqlStore)

@@ -7,7 +7,7 @@ package strictstoretest
 import (
 	"bufio"
 	"bytes"
-	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -135,8 +135,8 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 func etag(data []byte) string {
-	sum := md5.Sum(data)
-	return `"` + hex.EncodeToString(sum[:]) + `"`
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
 }
 
 func refuse(w http.ResponseWriter, status int, code, message string) {
