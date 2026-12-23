@@ -197,6 +197,9 @@ type TaskChange struct {
 	RefundAttempt bool
 	// AttemptState closes the running attempt row, if one is open.
 	AttemptState, AttemptError, LogTail string
+	// LeaseToken, where set, is the claim the change comes from: the store
+	// refuses it with ErrLeaseLost once the task is leased to somebody else.
+	LeaseToken string
 }
 
 // NewExecution is an execution to insert. Every id is filled by the caller.
