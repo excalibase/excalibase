@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/cfworkers"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -32,9 +33,8 @@ const hostnameSweepInterval = 2 * time.Minute
 // and project deletion still refuses to forget sites it cannot remove. Limits
 // follow each project's plan (EXC-620).
 func newSitesService(cfg config.AppConfig, sqlStore storage.PlatformStore, limits sites.DeployLimiter,
-	claimer service.ProjectOperationClaimer, secrets sites.SecretReader, shared sites.SharedReader) *sites.Service {
-	origins, ok := sqlStore.(storage.ProjectCorsEditor)
-	if !ok {
+	claimer service.ProjectOperationClaimer, secrets sites.SecretReader, shared sites.SharedReader, origins apppreviews.Origins) *sites.Service {
+	if origins == nil {
 		log.Fatal("sites: the platform store cannot edit a project's CORS list")
 	}
 	var publisher sites.Publisher
