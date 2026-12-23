@@ -25,7 +25,7 @@ func TestTheRoomCheckIsGivenThePlatformsRecord(t *testing.T) {
 	}
 	var _ interface{ SetAskedDisks(k8s.AskedDisks) } = (*k8s.Client)(nil)
 	main, err := os.ReadFile("main.go")
-	if err != nil || !strings.Contains(string(main), "holdRoomToRecords(k8sClient, provSvc.AskedDisks)") {
+	if err != nil || !strings.Contains(string(main), "wireDiskRoom(provSvc, k8sClient, storageBudget)") {
 		t.Fatal("main no longer hands the room check the record")
 	}
 }

@@ -27,6 +27,12 @@ type nodeGroups struct {
 	size  int64
 }
 
+// volumeRoomSettings is what the room check needs to know of this install.
+type volumeRoomSettings struct {
+	volumeRoomNamespace string // where the LVM driver reports each server's volume room; empty checks nothing per server
+	askedDisks          AskedDisks
+}
+
 // AskedDisk is what the platform's own record says one database asks for: the disk of each of its copies,
 // written before the cluster is, and the copies it should have when volumes may still be missing for them.
 type AskedDisk struct {
