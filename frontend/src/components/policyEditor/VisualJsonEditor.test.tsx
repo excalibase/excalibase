@@ -1,4 +1,4 @@
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -22,6 +22,17 @@ describe('VisualJsonEditor', () => {
     await u.click(screen.getByRole('button', { name: 'is 1' }));
     await u.click(screen.getByRole('tab', { name: 'JSON' }));
     expect(screen.getByRole('textbox', { name: 'Value' })).toHaveValue('2');
+  });
+
+  test('the caller may say how a value is written, and tie the JSON field to its form', async () => {
+    const u = userEvent.setup();
+    const onTextChange = vi.fn();
+    render(<VisualJsonEditor label="Value" text="1" onTextChange={onTextChange} parse={parse} format={(value: number) => `#${value}`}
+      areaProps={{ id: 'the-area' }} renderVisual={(value, onChange) => <button type="button" onClick={() => onChange(value + 1)}>go</button>} />);
+    await u.click(screen.getByRole('button', { name: 'go' }));
+    expect(onTextChange).toHaveBeenCalledWith('#2');
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect(screen.getByRole('textbox', { name: 'Value' })).toHaveAttribute('id', 'the-area');
   });
 
   test('text the Visual tab cannot show opens on JSON, and says why until it is edited', async () => {
