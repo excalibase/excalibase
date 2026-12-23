@@ -169,10 +169,22 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 		g.forget(inst.ProjectID)
 		return err
 	}
+	if k8s.ClusterDiskFull(cluster) {
+		g.forget(inst.ProjectID)
+		return g.down(ctx, inst, cluster)
+	}
 	space, err := g.space(ctx, inst, cluster)
 	if err != nil {
 		g.forget(inst.ProjectID)
 		return fmt.Errorf("read the disk: %w", err)
+	}
+	g.staffAlert(ctx, staffDownMetric, inst, false, "")
+	rescue, err := g.rescueOf(ctx, inst)
+	if err != nil {
+		return err
+	}
+	if rescue.given {
+		space = space.withoutRescue()
 	}
 	state, held := k8s.ReadDiskReadOnly(cluster)
 	low, high := g.observe(inst.ProjectID, space, held)
@@ -189,6 +201,9 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 		held = !lifted
 	default:
 		err = g.capTempFiles(ctx, inst, cluster)
+	}
+	if held && rescue.due {
+		err = errors.Join(err, g.grant(ctx, inst))
 	}
 	g.tell(ctx, inst, held, state.Uploads)
 	return err
@@ -337,17 +352,32 @@ func (g *DiskGuard) capTempFiles(ctx context.Context, inst *domain.DatabaseInsta
 // with the hold.
 func (g *DiskGuard) tell(ctx context.Context, inst *domain.DatabaseInstance, held, uploads bool) {
 	if g.notices != nil {
-		g.notices.ReadOnly(ctx, inst, held, uploads)
+		g.notices.ReadOnly(ctx, g.current(ctx, inst), held, uploads)
 	}
+	g.staffAlert(ctx, staffDiskMetric, inst, held && uploads,
+		"Project %s: its database disk filled with WAL that could not be uploaded, and it is now read-only. Fix the upload; it takes writes again by itself")
+}
+
+// current is the project's record now, which may have been given its extra gigabyte during this look.
+func (g *DiskGuard) current(ctx context.Context, inst *domain.DatabaseInstance) *domain.DatabaseInstance {
+	if fresh, err := g.projects.store.FindByProjectID(inst.ProjectID); err == nil && fresh != nil {
+		return fresh
+	}
+	return inst
+}
+
+// staffAlert keeps one platform alert per namespace open while breached, and mails the admins of changes.
+// message takes the project id.
+func (g *DiskGuard) staffAlert(ctx context.Context, metric string, inst *domain.DatabaseInstance, breached bool, message string) {
 	if g.alerts == nil {
 		return
 	}
-	change := g.alerts.Track("", staffDiskMetric+"/"+inst.Namespace, held && uploads, func() domain.Alert {
+	change := g.alerts.Track("", metric+"/"+inst.Namespace, breached, func() domain.Alert {
 		now := g.now()
 		return domain.Alert{
-			ID:       fmt.Sprintf(diskAlertIDFormat, staffDiskMetric, inst.Namespace, now.UnixNano()),
+			ID:       fmt.Sprintf(diskAlertIDFormat, metric, inst.Namespace, now.UnixNano()),
 			Severity: alertSeverityCritical, Timestamp: &domain.FlexTime{Time: now},
-			Message: fmt.Sprintf("Project %s: its database disk filled with WAL that could not be uploaded, and it is now read-only. Fix the upload; it takes writes again by itself", inst.ProjectID),
+			Message: fmt.Sprintf(message, inst.ProjectID),
 		}
 	})
 	if g.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
