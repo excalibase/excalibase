@@ -6,6 +6,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { SshTunnelCard } from './SshTunnelCard';
 import { api } from '../../api/client';
 
+vi.mock('../../hooks/useProjectRole', async (original) => (await import('../../test/projectRole')).asOwner(original));
+
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
 const feature = vi.hoisted(() => ({ on: true }));
 vi.mock('../../hooks/useDeploymentMode', () => ({ useFeatureEnabled: () => ({ enabled: feature.on, isLoading: false }) }));

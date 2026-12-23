@@ -16,6 +16,8 @@ import {
 } from './useProvisioning';
 import { api } from '../api/client';
 
+vi.mock('./useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('../api/client', () => ({
   api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }));

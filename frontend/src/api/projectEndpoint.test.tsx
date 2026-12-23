@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useProjectEndpoint } from './projectEndpoint';
 import { api } from './client';
 
+vi.mock('../hooks/useProjectRole', async (original) => (await import('../test/projectRole')).asOwner(original));
+
 vi.mock('./client', () => ({ api: { get: vi.fn() } }));
 
 function makeWrapper() {

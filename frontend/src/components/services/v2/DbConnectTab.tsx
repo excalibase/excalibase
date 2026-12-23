@@ -11,6 +11,8 @@ import { ConnectionDetailsCard } from './connect/ConnectionDetailsCard';
 import { MysqlLine } from './connect/MysqlLine';
 import { PasswordCard } from './connect/PasswordCard';
 import { PsqlLine } from './connect/PsqlLine';
+import { RoleHidden } from '../../shared/RoleHidden';
+import { useProjectRead } from '../../../hooks/useProjectGate';
 
 // How to reach the database, one card per way in. The public port, the password reset and the
 // read address are the same components the project's Settings page uses, so what they show and
@@ -19,8 +21,10 @@ import { PsqlLine } from './connect/PsqlLine';
 export function DbConnectTab({ project }: { readonly project: DatabaseInstance }) {
   const endpoint = useProjectEndpoint(project.projectId);
   const mysql = isMySQLProject(project);
+  const credentials = useProjectRead(project.projectId, 'admin');
   return (
     <div className="space-y-4" data-testid="db-connect">
+      <RoleHidden projectId={project.projectId} admin="Connection details" developer="The public port and the read-only address" />
       {!mysql && <ConnectApiCard projectId={project.projectId} />}
       <ConnectionDetailsCard projectId={project.projectId} />
       <ConnectCard title="From your apps in this project">
@@ -36,12 +40,12 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
       <div className="empty:hidden">
         <ReadAddressCard projectId={project.projectId} status={project.status} />
       </div>
-      <details className="rounded-[10px] border border-border-primary bg-surface-card p-3.5 text-[13px]">
+      {!credentials.blocked && <details className="rounded-[10px] border border-border-primary bg-surface-card p-3.5 text-[13px]">
         <summary className="cursor-pointer font-semibold text-text-primary">Connection strings</summary>
         <div className="mt-3">
           <ConnectionStrings projectId={project.projectId} documentDb={!mysql && project.documentDb === true} endpoint={endpoint.data} />
         </div>
-      </details>
+      </details>}
     </div>
   );
 }

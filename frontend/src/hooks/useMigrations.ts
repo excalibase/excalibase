@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useProjectRead } from './useProjectGate';
 import type { SqlFinding } from '../types/schema';
 
 export interface MigrationRecord {
@@ -36,13 +37,14 @@ const isRunning = (history: MigrationRecord[] | undefined) => history?.some((m) 
 
 // useMigrations reads the history, and again every few seconds for as long as one of its migrations is RUNNING.
 export const useMigrations = (projectId: string, pollMs: number = MIGRATION_POLL_MS) => {
+  const { ask } = useProjectRead(projectId, 'developer');
   return useQuery({
     queryKey: ['migrations', projectId],
     queryFn: async () => {
       const response = await api.get<MigrationRecord[]>(`/provision/${projectId}/migrations`);
       return response.data;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && ask,
     refetchInterval: (query) => (isRunning(query.state.data) ? pollMs : false),
   });
 };

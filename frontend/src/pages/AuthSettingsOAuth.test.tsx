@@ -111,7 +111,7 @@ describe('end-user sign-in settings', () => {
     renderPage();
     const github = await screen.findByTestId('auth-provider-github');
     await u.click(within(github).getByRole('button', { name: 'Save GitHub' }));
-    expect(await within(github).findByRole('alert')).toHaveTextContent('insufficient project role');
+    expect(await within(github).findByRole('alert')).toHaveTextContent('Your role does not allow this.');
   });
 
   test('add and remove redirect URLs with the whole settings body', async () => {

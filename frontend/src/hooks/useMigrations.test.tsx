@@ -5,6 +5,9 @@ import { MIGRATION_POST_TIMEOUT_MS, nextMigrationVersion, useApplyMigration, use
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+// The role check makes reads of its own; here only the history's reads are counted.
+const gate = vi.hoisted(() => ({ ask: true }));
+vi.mock('./useProjectGate', () => ({ useProjectRead: () => ({ ask: gate.ask, blocked: !gate.ask }) }));
 
 const record = (version: string, status: MigrationRecord['status']): MigrationRecord =>
   ({ id: `m-${version}`, projectId: 'p1', version, name: version, sql: 'x', status, executionTimeMs: 0, checksum: 'c' });
@@ -14,7 +17,10 @@ function wrapper() {
   return ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  gate.ask = true;
+});
 
 describe('nextMigrationVersion', () => {
   test('never proposes a version that is still RUNNING', () => {
@@ -46,6 +52,13 @@ describe('useMigrations polling', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  test('a role that may not read the history never asks for it', async () => {
+    gate.ask = false;
+    renderHook(() => useMigrations('p1', 20), { wrapper: wrapper() });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(api.get).not.toHaveBeenCalled();
   });
 });
 

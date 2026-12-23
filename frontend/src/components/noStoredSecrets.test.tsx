@@ -9,7 +9,7 @@ import { CredentialsViewer } from './CredentialsViewer';
 import { InstanceDetailPage } from '../pages/InstanceDetailPage';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
-vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false }) }));
+vi.mock('../hooks/useProjectRole', async (original) => ({ ...(await original() as object), useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false, failed: false }) }));
 
 const INTERNAL_HOST = 'p-1-postgres-rw.org-1.svc.cluster.local';
 const CREDENTIALS = {
