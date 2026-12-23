@@ -64,6 +64,8 @@ type SleepLoopConfig struct {
 	Clusters ClusterReader
 	Disks    DiskInspector
 	Leader   Leader
+	// Held reports whether an operation holds the database awake. Optional.
+	Held func(ctx context.Context, projectID string) (bool, error)
 	// IdleAfter is how long a database goes without client work before it sleeps.
 	IdleAfter time.Duration
 	// ListenWait bounds the wait for the waker to listen on a port.
@@ -225,10 +227,25 @@ func (l *SleepLoop) look(ctx context.Context, db ServerlessDB) (bool, error) {
 		return false, l.settleAwake(ctx, db, route)
 	}
 	delete(l.wakingSince, db.DB.ProjectID)
+	if held, err := l.held(ctx, db.DB.ProjectID); held || err != nil {
+		return false, err
+	}
 	if !l.idle(ctx, db) {
 		return false, nil
 	}
 	return l.sleep(ctx, db)
+}
+
+// held: an operation keeps the database awake, and its idle time starts again after.
+func (l *SleepLoop) held(ctx context.Context, projectID string) (bool, error) {
+	if l.cfg.Held == nil {
+		return false, nil
+	}
+	held, err := l.cfg.Held(ctx, projectID)
+	if held || err != nil {
+		l.cfg.Tracker.Unreadable(projectID, l.cfg.Now())
+	}
+	return held, err
 }
 
 // settleAwake gives the port back of an awake database that still has a route,
@@ -277,6 +294,9 @@ func (l *SleepLoop) sleep(ctx context.Context, db ServerlessDB) (bool, error) {
 		return false, l.giveBack(ctx, db)
 	}
 	sleepErr := l.cfg.Pool.SleepWarm(ctx, db.DB)
+	if errors.Is(sleepErr, ErrHeld) {
+		return false, l.giveBack(ctx, db)
+	}
 	if sleepErr != nil && !l.fenced(ctx, db) {
 		return false, errors.Join(sleepErr, l.giveBack(ctx, db))
 	}

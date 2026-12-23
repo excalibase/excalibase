@@ -396,3 +396,34 @@ func TestSleepLoop_KeepsTheRouteOfADatabaseNotReadThisPass(t *testing.T) {
 		t.Fatalf("routes %+v, public %+v", f.routes.routes, f.public)
 	}
 }
+
+// A held database is not put to sleep, and its idle time starts again when the hold ends.
+func TestSleepLoop_AHeldDatabaseIsNotSleptAndStartsItsIdleTimeAgain(t *testing.T) {
+	f := newSleepFixture(t, awakeDB("a"))
+	held := false
+	f.loop.cfg.Held = func(context.Context, string) (bool, error) { return held, nil }
+	start := f.clock
+	f.activity.samples["ns-a"] = []ActivitySample{still(start), still(start.Add(31 * time.Minute)), still(start.Add(62 * time.Minute))}
+	f.pass(0) // seen idle before the hold
+	held = true
+	if report := f.pass(31 * time.Minute); len(report.Slept) != 0 || len(report.Failed) != 0 || len(f.routes.routes) != 0 {
+		t.Fatalf("a held database: %+v", report)
+	}
+	held = false
+	if report := f.pass(time.Minute); len(report.Slept) != 0 {
+		t.Fatalf("slept at once when the hold ended: %+v", report)
+	}
+}
+
+// A hold that lands after the pass looked, before the sleep: the port comes back and nothing is reported.
+func TestSleepLoop_AHoldTakenDuringThePassGivesThePortBack(t *testing.T) {
+	f := newSleepFixture(t, awakeDB("a"))
+	start := f.clock
+	f.activity.samples["ns-a"] = []ActivitySample{still(start), still(start.Add(31 * time.Minute))}
+	f.pool.err = ErrHeld
+	f.pass(0)
+	report := f.pass(31 * time.Minute)
+	if len(report.Slept) != 0 || len(report.Failed) != 0 || len(f.routes.routes) != 0 {
+		t.Fatalf("report %+v, routes %v", report, f.routes.routes)
+	}
+}

@@ -87,6 +87,9 @@ type PoolConfig struct {
 	// asks it under the disk's lease: a pause records PAUSING before it takes
 	// that lease, so a database its owner paused is never warmed.
 	Active func(ctx context.Context, projectID string) (bool, error)
+	// Held reports whether an operation holds the database awake; a sleep asks it
+	// under the disk's lease. Optional: without it nothing is held.
+	Held func(ctx context.Context, projectID string) (bool, error)
 	// AfterWake runs whenever a database serves again after its watchers were
 	// stopped: once a wake is done, and when a sleep fails after stopping them.
 	// The control plane restarts the watchers there (part C). Optional: without
@@ -265,6 +268,9 @@ func (p *Pool) sleepCold(ctx context.Context, db Database, lease Lease) error {
 // A fence that was not set hands the backup and the watchers back: the database
 // still serves (review of PR 1004).
 func (p *Pool) stopServing(ctx context.Context, db Database, lease Lease) error {
+	if err := p.refuseHeld(ctx, db); err != nil {
+		return err
+	}
 	if err := p.cfg.Steps.SetBackupsSuspended(ctx, db.Namespace, db.ProjectID, true); err != nil {
 		return err
 	}
