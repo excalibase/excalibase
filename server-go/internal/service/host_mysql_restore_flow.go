@@ -174,6 +174,29 @@ func (a *HostMySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *doma
 	return nil
 }
 
+// ReviveDatabase starts the database again over data whose container is gone,
+// as a platform that stopped between removing the two leaves it. See
+// DatabaseReviver.
+func (a *HostMySQLBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.DatabaseInstance) error {
+	state, err := a.docker.ContainerState(ctx, provisioner.MySQLContainerName(inst.ProjectID))
+	if err != nil || state.Found {
+		return err
+	}
+	image, err := hostMySQLImage(inst)
+	if err != nil {
+		return err
+	}
+	if a.plans == nil {
+		return ErrRestorePlanNotConfigured
+	}
+	plan, err := a.plans.RestorePlan(ctx, inst)
+	if err != nil {
+		return fmt.Errorf("size the container of %s: %w", inst.ProjectID, err)
+	}
+	_, err = a.mysql.BringBack(ctx, inst.ProjectID, image, plan.Config)
+	return err
+}
+
 // DatabaseIdentity names the project's database container. See DatabaseIdentifier.
 func (a *HostMySQLBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (string, bool, error) {
 	state, err := a.docker.ContainerState(ctx, provisioner.MySQLContainerName(inst.ProjectID))

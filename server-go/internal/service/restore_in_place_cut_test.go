@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -163,7 +166,7 @@ func mysqlCutRestore(t *testing.T) *cutRestore {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)
 	lab.liveSourceCluster(t)
 	lab.cronJob()
-	lab.adapter.SetReadyPoller(lab.mocoPoller(k8s.MySQLJobSucceeded))
+	lab.adapter.SetReadyPoller(lab.everyRunItsOwn())
 	source := *lab.source
 	source.Status, source.BackupEnabled = string(domain.StatusActive), boolPtr(true)
 	kube := &cutOnCall{MockClient: lab.mock, faults: &faults{}}
@@ -351,5 +354,35 @@ func TestInPlaceRestore_ADefinitionSavedBeforeANoopIsNotReused(t *testing.T) {
 	}
 	if size, _, _ := unstructured.NestedString(r.mock.CRDs[r.key].Object, "spec", "storage", "size"); size != "900Gi" {
 		t.Errorf("rebuilt with the stale size %s", size)
+	}
+}
+
+// everyRunItsOwn is mocoPoller for a test that takes more than one manual
+// backup: each Job writes a run of its own.
+func (lab *mysqlAdapterLab) everyRunItsOwn() provisioner.Poller {
+	now, taken := time.Unix(0, 0), 0
+	return provisioner.Poller{
+		Interval: time.Second, Timeout: time.Minute,
+		Now: func() time.Time { return now },
+		After: func(d time.Duration) <-chan time.Time {
+			now = now.Add(d)
+			for key, job := range lab.mock.CRDs {
+				done, _, _ := unstructured.NestedInt64(job.Object, "status", "succeeded")
+				if job.GetKind() != "Job" || !strings.Contains(key, "-manual-") || done > 0 {
+					continue
+				}
+				taken++
+				run := at(13, 0).Add(time.Duration(taken-1) * 10 * time.Minute)
+				_ = unstructured.SetNestedField(job.Object, int64(1), "status", "succeeded")
+				_ = unstructured.SetNestedField(job.Object, run.Add(-30*time.Second).Format(time.RFC3339), "status", "startTime")
+				_ = unstructured.SetNestedField(job.Object, run.Add(2*time.Minute).Format(time.RFC3339), "status", "completionTime")
+				lab.objects.keys = append(lab.objects.keys, k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))+
+					run.Format("20060102-150405")+"/dump.tar")
+				sort.Strings(lab.objects.keys)
+			}
+			tick := make(chan time.Time, 1)
+			tick <- now
+			return tick
+		},
 	}
 }

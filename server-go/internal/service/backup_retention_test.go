@@ -42,7 +42,10 @@ func TestPurgeExpiredBackupsCoversLiveMySQLProjects(t *testing.T) {
 	deleting.ProjectID, deleting.Status = "gone", string(domain.StatusDeleting)
 	postgres := *lab.source
 	postgres.ProjectID, postgres.DBType = "pg", domain.PostgreSQL
-	for _, inst := range []*domain.DatabaseInstance{lab.source, &deleting, &postgres} {
+	// EXC-1213: a project stopped by a restore may name a backup as its way back.
+	stopped := *lab.source
+	stopped.ProjectID, stopped.Status, stopped.CurrentStep = "stopped", string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
+	for _, inst := range []*domain.DatabaseInstance{lab.source, &deleting, &postgres, &stopped} {
 		if err := store.Create(inst); err != nil {
 			t.Fatal(err)
 		}

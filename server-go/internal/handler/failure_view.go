@@ -49,6 +49,9 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestorePutBackFormat),
 }
 
+// alsoCopiedPattern splits what a failed retry added from the sentence before it.
+var alsoCopiedPattern = regexp.MustCompile(`^(.+)` + strings.Replace(regexp.QuoteMeta(service.RestoreAlsoCopiedFormat), "%s", backupIDPattern, 1) + `$`)
+
 // exactSentence anchors format, with each %s as a backup id or a time.
 func exactSentence(format string) *regexp.Regexp {
 	quoted := regexp.QuoteMeta(format)
@@ -57,6 +60,12 @@ func exactSentence(format string) *regexp.Regexp {
 
 // publicFailureMessage is text when it is one of our own sentences, else "".
 func publicFailureMessage(text string) string {
+	if also := alsoCopiedPattern.FindStringSubmatch(text); also != nil {
+		if publicFailureMessage(also[1]) == "" {
+			return ""
+		}
+		return text
+	}
 	for _, sentence := range customerSafeFailures {
 		if text == sentence {
 			return text

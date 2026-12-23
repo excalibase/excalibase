@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -38,8 +39,12 @@ const (
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
 	RestorePutBackFormat      = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted         = "The restore did not start. Nothing was changed."
+	RestoreAlsoCopiedFormat   = restoreAlsoCopiedMark + " is in backup %s"
 	RestoreUnverified         = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
 )
+
+// restoreAlsoCopiedMark starts what a failed retry adds about its own copy.
+const restoreAlsoCopiedMark = ". What the database held before this try"
 
 // InPlaceRestoreError is how an in-place restore that did not complete ends:
 // Public is written for the user, Cause stays in the log.
@@ -77,6 +82,13 @@ type DatabaseIdentifier interface {
 	// DatabaseIdentity names the database in the cluster. found is false only
 	// when the cluster answers that there is none, or that it is going.
 	DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (id string, found bool, err error)
+}
+
+// DatabaseReviver is a cluster where a database's data can outlive what
+// serves it. It is started again before anything else, so that it is copied
+// before a restore replaces it; an error starts nothing.
+type DatabaseReviver interface {
+	ReviveDatabase(ctx context.Context, inst *domain.DatabaseInstance) error
 }
 
 // HostFirewallWaiter is a cluster whose database starts only behind a host
@@ -151,6 +163,29 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	if err != nil {
 		return err
 	}
+	return stillNaming(r.run(ctx, cluster, inst, target), namedWayBack(inst))
+}
+
+// namedWayBack is the stopped project's sentence naming the backup that holds
+// its data, or "". It stays on the row until a restore has succeeded.
+func namedWayBack(inst *domain.DatabaseInstance) string {
+	if inst.Status == string(domain.StatusActive) || !strings.Contains(inst.FailureReason, "backup ") {
+		return ""
+	}
+	return inst.FailureReason
+}
+
+// stillNaming adds the way back to an answer that does not carry it.
+func stillNaming(err error, way string) error {
+	var outcome *InPlaceRestoreError
+	if way == "" || !errors.As(err, &outcome) || strings.Contains(outcome.Public, way) {
+		return err
+	}
+	return &InPlaceRestoreError{Public: strings.TrimSuffix(outcome.Public, ".") + ". " + way, Cause: outcome.Cause}
+}
+
+// run is the restore itself, under the lease, with a target the backups reach.
+func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, target map[string]interface{}) error {
 	before, err := databaseBefore(ctx, cluster, inst)
 	if err != nil {
 		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
@@ -164,7 +199,8 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	}
 
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
-	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, ""); err != nil {
+	// A stopped project keeps its sentence on the row while it is replaced.
+	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, namedWayBack(inst)); err != nil {
 		r.returnUntouched(ctx, inst)
 		return err
 	}
@@ -172,7 +208,7 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	if cause == nil {
 		return r.finished(ctx, inst.ProjectID)
 	}
-	log.Printf("in-place restore %s: %v", projectID, cause)
+	log.Printf("in-place restore %s: %v", inst.ProjectID, cause)
 	// What follows a failure does not stop with whoever asked.
 	ctx = context.WithoutCancel(ctx)
 	if errors.Is(cause, ErrDatabaseUnverified) {
@@ -199,6 +235,9 @@ func (r *InPlaceRestore) stopUnverified(ctx context.Context, inst *domain.Databa
 	if r.alerter != nil {
 		r.alerter.DatabaseUnverified(ctx, inst.ProjectID)
 	}
+	if way := namedWayBack(inst); way != "" {
+		return stillNaming(r.stop(inst, way, cause), RestoreUnverified)
+	}
 	return r.stop(inst, RestoreUnverified, cause)
 }
 
@@ -209,6 +248,15 @@ type databaseState struct {
 }
 
 func databaseBefore(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, error) {
+	if reviver, ok := cluster.(DatabaseReviver); ok {
+		if err := reviver.ReviveDatabase(ctx, inst); err != nil {
+			return databaseState{}, fmt.Errorf("start the project's database again: %w", err)
+		}
+	}
+	return databaseNow(ctx, cluster, inst)
+}
+
+func databaseNow(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, error) {
 	identifier, ok := cluster.(DatabaseIdentifier)
 	if !ok {
 		return databaseState{}, nil
@@ -226,7 +274,7 @@ func stillThere(ctx context.Context, cluster InPlaceCluster, inst *domain.Databa
 	if _, ok := cluster.(DatabaseIdentifier); !ok {
 		return false, nil
 	}
-	now, err := databaseBefore(ctx, cluster, inst)
+	now, err := databaseNow(ctx, cluster, inst)
 	if err != nil {
 		return false, err
 	}
@@ -341,6 +389,11 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	} else if err != nil {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	}
+	// A copy of a stopped project's database is not proven to be the
+	// customer's own, so it is kept and named but never put back.
+	if inst.Status != string(domain.StatusActive) {
+		return r.stopKeepingCopy(inst, safety, cause)
+	}
 	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
 	if err := awaitFirewall(ctx, cluster, cause); err != nil {
 		return r.stop(inst, fmt.Sprintf(RestoreFirewallDownFormat, safety.id), errors.Join(cause, err))
@@ -357,6 +410,18 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		Public: fmt.Sprintf(RestorePutBackFormat, safety.takenAt.Format(time.RFC3339), safety.id),
 		Cause:  cause,
 	}
+}
+
+// stopKeepingCopy leaves a stopped project stopped, naming this try's copy
+// beside what it named before.
+func (r *InPlaceRestore) stopKeepingCopy(inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
+	reason := inst.FailureReason
+	if reason == "" {
+		reason = RestoreStoppedReason
+	}
+	// An earlier try's copy makes way for this one; the backup named before it stays.
+	reason, _, _ = strings.Cut(reason, restoreAlsoCopiedMark)
+	return r.stop(inst, reason+fmt.Sprintf(RestoreAlsoCopiedFormat, safety.id), cause)
 }
 
 // stopAsItWas leaves stopped a project that had no database to back up.
