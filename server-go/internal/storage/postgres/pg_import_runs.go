@@ -117,10 +117,11 @@ func (t *ImportRunTable) changed(ctx context.Context, query string, args ...any)
 	return rows == 1, err
 }
 
-// deleteImportRuns removes a deleted project's import records, which its own key holds apart from the migrations.
-func deleteImportRuns(tx *sql.Tx, projectID string) error {
+// deleteUnlistedRows removes what goes with a database and is not in projectOwnedTables: its import records, which
+// a key of their own holds apart from the migrations, and the members of a container's last database.
+func deleteUnlistedRows(tx *sql.Tx, projectID string) error {
 	if _, err := tx.Exec(`DELETE FROM migration_history_records WHERE project_id = 'table-import/' || $1`, projectID); err != nil {
 		return fmt.Errorf("delete import records: %w", err)
 	}
-	return nil
+	return deleteMembersOfLastDatabase(tx, projectID)
 }
