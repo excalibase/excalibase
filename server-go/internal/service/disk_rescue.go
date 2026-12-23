@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -22,6 +23,9 @@ const planDiskFormat = "plan disk %q: %w"
 const (
 	staffNoRescueMetric = "database.disk.noroom"
 	staffDownMetric     = "database.disk.full"
+	staffNotGrownMetric = "database.disk.notgrown"
+	// guardGrowGrace is how long a volume may take to grow before it counts as refused.
+	guardGrowGrace = 3 * time.Minute
 )
 
 // rescueDisk is the disk a database on the plan has once it was given the rescue gigabyte.
@@ -151,21 +155,20 @@ func (g *DiskGuard) grow(ctx context.Context, inst *domain.DatabaseInstance, clu
 		return err
 	}
 	grown := k8s.WithDiskRescue(cluster, size.String())
-	return g.projects.reserveClusterChange(ctx, cluster, grown, "the rescue gigabyte of a full database", func() error {
+	err = g.projects.reserveClusterChange(ctx, cluster, grown, "the rescue gigabyte of a full database", func() error {
 		return g.projects.growDisk(ctx, inst, size.String(), func() error {
-			return g.writeGrown(ctx, inst, grown, size.String(), k8s.ClusterDiskFull(cluster))
+			if err := g.projects.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown); err != nil {
+				return fmt.Errorf("write the cluster: %w", err)
+			}
+			return nil
 		})
 	})
-}
-
-func (g *DiskGuard) writeGrown(ctx context.Context, inst *domain.DatabaseInstance, grown *unstructured.Unstructured, size string, down bool) error {
-	if err := g.projects.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown); err != nil {
-		return fmt.Errorf("write the cluster: %w", err)
+	if err != nil || !k8s.ClusterDiskFull(cluster) {
+		return err
 	}
-	if !down {
-		return nil
-	}
-	return g.projects.k8sClient.GrowClusterVolumes(ctx, inst.Namespace, grown.GetName(), size)
+	// Outside the record above: the cluster asks for the size now, so the record says it too. A claim that
+	// could not be grown is asked again on the next look.
+	return g.projects.k8sClient.GrowClusterVolumes(ctx, inst.Namespace, name, size.String())
 }
 
 // down is a database the operator has stopped on its full disk. Nothing can be read from it, so it gets

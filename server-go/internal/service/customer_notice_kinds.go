@@ -165,7 +165,7 @@ const (
 		"To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
 		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
 		"DROP and TRUNCATE give the space back at once. After DELETE, run VACUUM FULL on the table from your own client. " +
-		"The database takes writes again by itself once there is room.\n"
+		"The database takes writes again by itself after some minutes, once there is room.\n"
 	readOnlyUploadsAdvice = readOnlyStillWorks + "What to do\nNothing. This is a problem on our side: we have been told and are " +
 		"working on it. You do not need to delete anything.\n"
 	onceForThisHold = "We send at most one of these a day for each database."

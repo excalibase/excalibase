@@ -1,6 +1,7 @@
 package service
 
 import (
+	"time"
 	"context"
 	"strings"
 	"testing"
@@ -111,12 +112,27 @@ func TestReadOnlyNotice_SaysTheExtraGigabyteDoesNotMakeThePlanBigger(t *testing.
 func TestReadOnlyNotice_AtMostOneMailADayForEachDatabase(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
 	lab.inst.Tier = domain.Free
-	lab.readOnly(true, false)
-	lab.readOnly(false, false)
-	lab.readOnly(true, false)
-	lab.readOnly(false, false)
-	lab.readOnly(true, false)
+	for range 3 {
+		lab.readOnly(true, false)
+		lab.clock = lab.clock.Add(time.Hour) // a later hold is a new alert
+		lab.readOnly(false, false)
+	}
 	if len(lab.sender.sent) != 1 {
-		t.Fatalf("sent %d", len(lab.sender.sent))
+		t.Fatalf("sent %d in one day", len(lab.sender.sent))
+	}
+	lab.clock = lab.clock.Add(24 * time.Hour)
+	lab.readOnly(true, false)
+	if len(lab.sender.sent) != 2 {
+		t.Fatalf("sent %d, want the next day's", len(lab.sender.sent))
+	}
+}
+
+// Writes come back after a while, and the mail says so without naming a time.
+func TestReadOnlyNotice_SaysWritesComeBackAfterSomeMinutes(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.Tier = domain.Free
+	lab.readOnly(true, false)
+	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "after some minutes") {
+		t.Fatalf("%s", body)
 	}
 }

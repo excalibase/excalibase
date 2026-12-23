@@ -132,6 +132,9 @@ func TestADatabaseGoesReadOnlyOnTheSecondLowReading(t *testing.T) {
 	lab.wantHeld(false)
 	lab.looks(1)
 	lab.wantHeld(true)
+	lab.disk.sizeKiB = guardDiskSizeKiB + kib(0.97) // the extra gigabyte arrives
+	lab.disk.availableKiB += kib(0.97)
+	lab.looks(1)
 	if got := lab.notices.last(); got != (heldNotice{held: true, rescued: true}) {
 		t.Fatalf("owners told %+v", got)
 	}
