@@ -723,7 +723,8 @@ func (h *AuthHandler) writeRotationFailure(w http.ResponseWriter, err error) {
 }
 
 // tokenForCaller resolves {tokenHash} and enforces ownership. It writes the
-// error response itself and returns ok=false when the caller may not act.
+// error response itself and returns ok=false when the caller may not act. A
+// token the caller may not act on answers as one that does not exist (EXC-1070).
 func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*domain.AccessToken, bool) {
 	caller := auth.GetUser(r.Context())
 	if caller == nil {
@@ -741,7 +742,7 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 		// A service token acts only on the tokens of the principals it
 		// manages, whatever role its own principal carries (EXC-485).
 		if !h.managesOwner(r.Context(), callerToken, tok) {
-			httpError(w, "forbidden", http.StatusForbidden)
+			httpError(w, errTokenNotFound, http.StatusNotFound)
 			return nil, false
 		}
 		return tok, true
@@ -750,7 +751,7 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 	// customer's token is revoked through the console, with a reason (EXC-757).
 	admin := h.ownedByService(r.Context(), tok) && auth.HasPermission(caller.Role, auth.PermManageUsers)
 	if !owner && !admin {
-		httpError(w, "forbidden", http.StatusForbidden)
+		httpError(w, errTokenNotFound, http.StatusNotFound)
 		return nil, false
 	}
 	return tok, true

@@ -731,8 +731,8 @@ func TestAuthRevokeToken_RejectsForeign(t *testing.T) {
 
 	r, tok := setupAuthRouterWithUser(t, us, ts, caller)
 	w := doAuthRequest(r, "DELETE", "/api/auth/tokens/"+foreignHash, tok, "")
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 revoking foreign token, got %d body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 revoking foreign token, got %d body=%s", w.Code, w.Body.String())
 	}
 	if ts.tokens[foreignHash] == nil {
 		t.Error("foreign token must NOT be deleted on 403")
