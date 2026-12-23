@@ -59,7 +59,7 @@ export function AdminDeleteAccount({ target, onFinished, onCancel }: {
   );
 }
 
-const orgLabel = (org: DeletionOrg) => org.name + ' (' + String(org.otherMembers) + ' other members)';
+const orgLabel = (org: DeletionOrg) => `${org.name} (${org.otherMembers} other ${org.otherMembers === 1 ? 'member' : 'members'})`;
 const projectsNote = (projects: readonly string[]) => (projects.length > 0 ? ' (' + projects.join(', ') + ')' : '');
 
 function outcomeText(outcome: AdminDeleteOutcome): string {

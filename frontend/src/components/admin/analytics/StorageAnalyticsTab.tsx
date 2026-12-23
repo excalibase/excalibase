@@ -43,7 +43,7 @@ function Body({ data }: { readonly data: StorageAnalytics }) {
         { label: 'Database size', value: measured ? data.databaseBytes : null, display: formatBytes(data.databaseBytes), note: measured ? `${data.projectsMeasured} projects, latest sample` : 'not sampled' },
         { label: 'Backups', value: backups.total === 0 ? null : backups.completed, note: backups.total === 0 ? `none recorded in ${data.windowDays} days` : `completed of ${backups.total}, last ${data.windowDays} days`, tone: backups.failed > 0 ? 'bad' : 'neutral' },
         { label: 'File storage', value: data.objectBytes, display: data.objectBytes === 0 ? '0 B' : formatBytes(data.objectBytes), note: 'app buckets' },
-        { label: 'Volume pool', value: null, note: 'see the Platform tab' },
+        { label: 'Volume pool', value: null, note: 'see the Capacity tab' },
       ]}
       />
       {measured && (
