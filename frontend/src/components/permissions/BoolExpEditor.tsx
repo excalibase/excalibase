@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ownerOnlyExpression, requireSecondStep } from '../../utils/permissionRules';
+import { matchesEveryRowText, ownerOnlyExpression, requireSecondStep } from '../../utils/permissionRules';
 import { VisualJsonEditor } from '../policyEditor/VisualJsonEditor';
 import { BoolExpVisual } from './BoolExpVisual';
 import { formatTree, parseTree } from './boolExpTree';
@@ -79,6 +79,9 @@ export function BoolExpEditor({ id, label, help, value, error, columns, onChange
         }}
         renderVisual={(tree, write) => <BoolExpVisual tree={tree} columns={columns} onChange={write} />}
       />
+      {!error && matchesEveryRowText(value) && (
+        <p className="text-xs text-yellow-400" data-testid={`${id}-every-row`}>This rule matches every row.</p>
+      )}
       {error && (
         <p id={`${inputId}-error`} className="text-xs text-red-400" data-testid={`${id}-error`}>
           {error}
