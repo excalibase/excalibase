@@ -744,7 +744,6 @@ func TestAppUpdateSwapsAValueForASecret(t *testing.T) {
 	r, store := setupAppRouter(t)
 	created := createAppForTest(t, r)
 	own := apphost.AppSecretRef(appTestProject, created.ID, "MODE")
-
 	w := doAppRequest(t, r, http.MethodPatch, "/api/projects/"+appTestProject+"/apps/"+created.ID+"/",
 		map[string]any{"env": []map[string]any{{
 			"name":   "MODE",
