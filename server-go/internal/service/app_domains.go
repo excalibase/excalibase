@@ -141,7 +141,9 @@ func (s *AppDomainService) view(app *apphost.App, domain *apphost.Domain) (*Doma
 	if err != nil {
 		return nil, err
 	}
-	return &DomainView{Domain: *domain, CNAMETarget: target}, nil
+	view := &DomainView{Domain: *domain, CNAMETarget: target}
+	view.FailureReason = shownReason(view.FailureReason, target)
+	return view, nil
 }
 
 // Verify routes the domain once its CNAME names the app's own hostname. A
@@ -166,7 +168,7 @@ func (s *AppDomainService) Verify(ctx context.Context, projectID, appID, id stri
 		return nil, err
 	}
 	if err := s.SyncApp(ctx, "", app); err != nil {
-		return nil, errors.Join(err, s.domains.SetStatus(id, apphost.DomainPending, "the route could not be written; verify again", 0, s.now()))
+		return nil, errors.Join(err, s.domains.SetStatus(id, apphost.DomainPending, routeNotWrittenReason, 0, s.now()))
 	}
 	domain, err = s.domains.Get(projectID, appID, id)
 	if err != nil || domain == nil {
@@ -298,7 +300,8 @@ func (s *AppDomainService) HostCertificate(ctx context.Context, projectID, appID
 	case state.Ready:
 		view.Status = apphost.DomainActive
 	case state.Failure != "":
-		view.Status, view.FailureReason = apphost.DomainIssueFailed, state.Failure
+		log.Printf("certificate of %s: %s", host, state.Failure)
+		view.Status, view.FailureReason = apphost.DomainIssueFailed, certificateSentence(state.Failure)
 	case s.overdue(state):
 		view.Status, view.FailureReason = apphost.DomainIssueFailed, notIssuedReason(host)
 	default:
@@ -364,7 +367,8 @@ func (s *AppDomainService) recheck(ctx context.Context, namespace string, app *a
 	}
 	reason := fmt.Sprintf("the CNAME of %s points at %q, not %s", domain.Hostname, got, target)
 	if lookupErr != nil {
-		reason = fmt.Sprintf("the CNAME of %s could not be looked up: %v", domain.Hostname, lookupErr)
+		log.Printf("custom domain %s: look up the CNAME: %v", domain.Hostname, lookupErr)
+		reason = lookupFailedReason(domain.Hostname)
 	}
 	failures := domain.ConsecutiveFailures + 1
 	if failures < apphost.DomainDetachAfter {
@@ -382,16 +386,18 @@ func (s *AppDomainService) followCertificate(ctx context.Context, namespace stri
 	if err != nil {
 		return err
 	}
-	status, reason := apphost.DomainIssuing, ""
+	status, reason, cause := apphost.DomainIssuing, "", ""
 	switch {
 	case state.Ready:
 		status = apphost.DomainActive
 	case state.AcmeError != "":
 		// Before Failure: an invalid order sets both, and Failure's text is cut off before the cause.
-		status, reason = apphost.DomainIssueFailed, attemptFailedReason(domain.Hostname, state.AcmeError)
+		cause = state.AcmeError
+		status, reason = apphost.DomainIssueFailed, attemptFailedReason(domain.Hostname, certificateSentence(cause))
 		s.retryAttempt(ctx, namespace, state)
 	case state.Failure != "":
-		status, reason = apphost.DomainIssueFailed, state.Failure
+		cause = state.Failure
+		status, reason = apphost.DomainIssueFailed, certificateSentence(cause)
 	case s.overdue(state) && strings.HasPrefix(domain.FailureReason, attemptFailedPrefix):
 		// A new attempt is running after a failed one: its reason stays until the attempt ends or issues.
 		status, reason = apphost.DomainIssueFailed, domain.FailureReason
@@ -408,6 +414,9 @@ func (s *AppDomainService) followCertificate(ctx context.Context, namespace stri
 	}
 	if status == domain.Status && reason == domain.FailureReason {
 		return nil
+	}
+	if cause != "" {
+		log.Printf("certificate of %s: %s", domain.Hostname, cause)
 	}
 	checked := s.now()
 	if domain.LastCheckedAt != nil {

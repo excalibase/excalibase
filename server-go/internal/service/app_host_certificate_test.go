@@ -42,7 +42,7 @@ func TestHostCertificate_ReportsTheAppHostnamesCertificate(t *testing.T) {
 	}{
 		{"not deployed yet", nil, k8s.ErrNoCertificate, HostCertificateNone, ""},
 		{"issuing", &k8s.CertificateState{}, nil, apphost.DomainIssuing, ""},
-		{"failed", &k8s.CertificateState{Failure: "acme: rate limited"}, nil, apphost.DomainIssueFailed, "acme: rate limited"},
+		{"failed", &k8s.CertificateState{Failure: "acme: rate limited"}, nil, apphost.DomainIssueFailed, certificateRateLimited},
 		{"issued", &k8s.CertificateState{Ready: true}, nil, apphost.DomainActive, ""},
 	}
 	for _, tc := range cases {

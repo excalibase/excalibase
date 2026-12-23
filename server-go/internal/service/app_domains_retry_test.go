@@ -27,7 +27,7 @@ func TestSweep_AnErroredAcmeAttemptIsRetriedOnceAnHourAndTheReasonStays(t *testi
 	f.kube.DomainCerts[stuckHost] = erroredAttempt(f.now.Add(-20 * time.Minute))
 	f.svc.Sweep(context.Background())
 	got := f.store.status(d.ID)
-	if got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, wedgedReason) {
+	if got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, certificateSentence(wedgedReason)) {
 		t.Fatalf("the reason must be visible at once: %+v", got)
 	}
 	if retries() != 0 {
@@ -44,7 +44,7 @@ func TestSweep_AnErroredAcmeAttemptIsRetriedOnceAnHourAndTheReasonStays(t *testi
 	f.kube.DomainCerts[stuckHost] = k8s.CertificateState{Since: f.now.Add(-2 * time.Hour), RequestName: "req-2", RequestUID: "uid-2", RequestCreated: f.now}
 	f.svc.Sweep(context.Background())
 	got = f.store.status(d.ID)
-	if got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, wedgedReason) || retries() != 1 {
+	if got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, certificateSentence(wedgedReason)) || retries() != 1 {
 		t.Fatalf("after the retry = %+v, retries %v", got, f.kube.RetriedRequests)
 	}
 
@@ -86,7 +86,7 @@ func TestSweep_AFailedRetryLeavesTheReasonAndTriesAgain(t *testing.T) {
 	f.kube.DomainCerts[stuckHost] = erroredAttempt(f.now.Add(-2 * time.Hour))
 	f.kube.RetryRequestErr = errors.New("forbidden")
 	f.svc.Sweep(context.Background())
-	if got := f.store.status(d.ID); got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, wedgedReason) {
+	if got := f.store.status(d.ID); got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, certificateSentence(wedgedReason)) {
 		t.Fatalf("status = %+v", got)
 	}
 	f.kube.RetryRequestErr = nil
@@ -106,22 +106,22 @@ func TestSweep_ARealFailedOrderShowsItsCauseAndIsRetried(t *testing.T) {
 	f.kube.DomainCerts[stuckHost] = k8s.CertificateState{Since: f.now.Add(-70 * time.Minute), Failure: cutOff, AcmeError: cause,
 		RequestName: "req-1", RequestUID: "uid-1", RequestCreated: f.now.Add(-61 * time.Minute)}
 	f.svc.Sweep(context.Background())
-	if got := f.store.status(d.ID); got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, cause) || strings.Contains(got.FailureReason, "will be retried") {
-		t.Fatalf("reason = %+v, want the challenge's cause", got)
+	if got := f.store.status(d.ID); got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, certificateUnreachable) || strings.Contains(got.FailureReason, "10.0.0.1") {
+		t.Fatalf("reason = %+v, want what the challenge's cause means", got)
 	}
 	if want := testDeployNamespace + "/req-1/uid-1"; len(f.kube.RetriedRequests) != 1 || f.kube.RetriedRequests[0] != want {
 		t.Fatalf("retries = %v, want [%s]", f.kube.RetriedRequests, want)
 	}
 }
 
-// Control: with no errored challenge, cert-manager's own failure text is still the reason.
-func TestSweep_AFailureWithoutAChallengeErrorKeepsCertManagersText(t *testing.T) {
+// Control: with no errored challenge, cert-manager's own failure text decides the reason.
+func TestSweep_AFailureWithoutAChallengeErrorIsReadFromCertManagersText(t *testing.T) {
 	f := newDomainFixture(t)
 	d := verified(t, f, stuckHost)
 	f.kube.DomainCerts[stuckHost] = k8s.CertificateState{Since: f.now.Add(-70 * time.Minute), Failure: "rate limited",
 		RequestName: "req-1", RequestUID: "uid-1", RequestCreated: f.now.Add(-61 * time.Minute)}
 	f.svc.Sweep(context.Background())
-	if got := f.store.status(d.ID); got.FailureReason != "rate limited" || len(f.kube.RetriedRequests) != 0 {
+	if got := f.store.status(d.ID); got.FailureReason != certificateRateLimited || len(f.kube.RetriedRequests) != 0 {
 		t.Fatalf("status = %+v retries %v", got, f.kube.RetriedRequests)
 	}
 }
