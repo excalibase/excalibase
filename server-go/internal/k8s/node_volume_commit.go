@@ -63,7 +63,8 @@ func AskedCluster(postgresCluster, mysqlCluster string, mysql bool) string {
 func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, nodes []unstructured.Unstructured,
 	pattern *regexp.Regexp, claims []corev1.PersistentVolumeClaim) error {
 	groups := sizedGroups(nodes, pattern)
-	placed, err := c.claimsInGroups(ctx, groups, claims)
+	classes := classGroups{}
+	placed, err := c.claimsInGroups(ctx, groups, claims, classes)
 	if err != nil {
 		return err
 	}
@@ -71,7 +72,7 @@ func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, no
 	for _, claim := range placed {
 		committed[claim.Annotations[selectedNodeAnnotation]] += claimBytes(claim)
 	}
-	if err := c.addAskedDisks(ctx, committed, groups, placed); err != nil {
+	if err := c.addAskedDisks(ctx, committedRoom{committed, groups, classes}, claims, placed); err != nil {
 		return err
 	}
 	for node, held := range groups {
@@ -82,10 +83,18 @@ func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, no
 	return nil
 }
 
+// committedRoom is what is asked for on each server, as one room read builds it up.
+type committedRoom struct {
+	bytes   map[string]int64
+	groups  map[string]nodeGroups
+	classes classGroups
+}
+
 // addAskedDisks adds what the record asks for beyond the claims: the growth of a claim not yet patched, and
-// the copies that have no volume yet.
-func (c *Client) addAskedDisks(ctx context.Context, committed map[string]int64, groups map[string]nodeGroups,
-	placed []*corev1.PersistentVolumeClaim) error {
+// the copies that have no volume yet. Where a database's volumes are, and of what class, its claims say; the
+// row's class serves only while there is no claim.
+func (c *Client) addAskedDisks(ctx context.Context, room committedRoom, claims []corev1.PersistentVolumeClaim,
+	inGroups []*corev1.PersistentVolumeClaim) error {
 	if c.askedDisks == nil {
 		return nil
 	}
@@ -93,61 +102,97 @@ func (c *Client) addAskedDisks(ctx context.Context, committed map[string]int64, 
 	if err != nil {
 		return fmt.Errorf("read the recorded database disks: %w", err)
 	}
+	held := placedByCluster(claims)
+	for _, disk := range asked {
+		for _, claim := range held[disk.Namespace+"/"+disk.Cluster] {
+			if slices.Contains(inGroups, claim) {
+				room.bytes[claim.Annotations[selectedNodeAnnotation]] += max(0, disk.Bytes-claimBytes(claim))
+			}
+		}
+	}
+	return c.placeAllMissingCopies(ctx, room, held, asked)
+}
+
+// placedByCluster is every database's claims that have a server, whatever their class.
+func placedByCluster(claims []corev1.PersistentVolumeClaim) map[string][]*corev1.PersistentVolumeClaim {
 	held := map[string][]*corev1.PersistentVolumeClaim{}
-	for _, claim := range placed {
-		if cluster := claimCluster(claim); cluster != "" {
+	for i := range claims {
+		claim := &claims[i]
+		if cluster := claimCluster(claim); cluster != "" && claim.Annotations[selectedNodeAnnotation] != "" {
 			key := claim.Namespace + "/" + cluster
 			held[key] = append(held[key], claim)
 		}
 	}
-	var missing []AskedDisk
+	return held
+}
+
+// placeAllMissingCopies takes each copy with no volume yet off a server that can take a database and holds
+// none of this one's: the one with the most room, which is where the scheduler can put it. Which server it
+// will be is not yet known.
+func (c *Client) placeAllMissingCopies(ctx context.Context, room committedRoom,
+	held map[string][]*corev1.PersistentVolumeClaim, asked []AskedDisk) error {
+	var usable map[string]bool
 	for _, disk := range asked {
 		claims := held[disk.Namespace+"/"+disk.Cluster]
-		for _, claim := range claims {
-			committed[claim.Annotations[selectedNodeAnnotation]] += max(0, disk.Bytes-claimBytes(claim))
+		if disk.Copies <= len(claims) {
+			continue
 		}
-		if disk.Copies > len(claims) {
-			missing = append(missing, disk)
+		if len(claims) > 0 && claims[0].Spec.StorageClassName != nil {
+			disk.Class = *claims[0].Spec.StorageClassName
 		}
-	}
-	for _, disk := range missing {
-		if err := c.placeMissingCopies(ctx, committed, groups, held[disk.Namespace+"/"+disk.Cluster], disk); err != nil {
+		pattern, err := c.cachedClassGroups(ctx, room.classes, disk.Class)
+		if err != nil {
 			return err
 		}
+		if pattern == nil {
+			continue
+		}
+		if usable == nil {
+			if usable, err = c.serversForDatabases(ctx); err != nil {
+				return err
+			}
+		}
+		placeMissingCopies(room, usable, pattern, claims, disk)
 	}
 	return nil
 }
 
-// placeMissingCopies takes each copy with no volume yet off a server that holds none of this database's: the
-// one with the most room, which is where the scheduler can put it. Which server it will be is not yet known.
-func (c *Client) placeMissingCopies(ctx context.Context, committed map[string]int64, groups map[string]nodeGroups,
-	claims []*corev1.PersistentVolumeClaim, disk AskedDisk) error {
-	pattern, err := c.lvmClassGroups(ctx, disk.Class)
-	if err != nil || pattern == nil {
-		return err
-	}
+func placeMissingCopies(room committedRoom, usable map[string]bool, pattern *regexp.Regexp,
+	claims []*corev1.PersistentVolumeClaim, disk AskedDisk) {
 	taken := map[string]bool{}
 	for _, claim := range claims {
 		taken[claim.Annotations[selectedNodeAnnotation]] = true
 	}
 	for copies := disk.Copies - len(claims); copies > 0; copies-- {
-		node := roomiestServer(committed, groups, pattern, taken)
+		node := roomiestServer(room, usable, pattern, taken)
 		if node == "" {
-			return nil
+			return
 		}
 		taken[node] = true
-		committed[node] += disk.Bytes
+		room.bytes[node] += disk.Bytes
 	}
-	return nil
 }
 
-func roomiestServer(committed map[string]int64, groups map[string]nodeGroups, pattern *regexp.Regexp, taken map[string]bool) string {
+// serversForDatabases is the servers a database can be put on: not drained, not tainted, as admission reads them.
+func (c *Client) serversForDatabases(ctx context.Context) (map[string]bool, error) {
+	var capacity ClusterCapacity
+	if err := c.accumulateNodeCapacity(ctx, &capacity); err != nil {
+		return nil, err
+	}
+	usable := map[string]bool{}
+	for _, node := range capacity.Nodes {
+		usable[node.Name] = !node.Tainted
+	}
+	return usable, nil
+}
+
+func roomiestServer(room committedRoom, usable map[string]bool, pattern *regexp.Regexp, taken map[string]bool) string {
 	best, most := "", int64(0)
-	for node, held := range groups {
-		if taken[node] || !slices.ContainsFunc(held.names, pattern.MatchString) {
+	for node, held := range room.groups {
+		if taken[node] || !usable[node] || !slices.ContainsFunc(held.names, pattern.MatchString) {
 			continue
 		}
-		if left := held.size - committed[node]; best == "" || left > most || (left == most && node < best) {
+		if left := held.size - room.bytes[node]; best == "" || left > most || (left == most && node < best) {
 			best, most = node, left
 		}
 	}
@@ -183,8 +228,7 @@ func sizedGroups(nodes []unstructured.Unstructured, pattern *regexp.Regexp) map[
 
 // claimsInGroups is the claims whose volume is, or will be, in one of a server's groups.
 func (c *Client) claimsInGroups(ctx context.Context, groups map[string]nodeGroups,
-	claims []corev1.PersistentVolumeClaim) ([]*corev1.PersistentVolumeClaim, error) {
-	patterns := map[string]*regexp.Regexp{}
+	claims []corev1.PersistentVolumeClaim, classes classGroups) ([]*corev1.PersistentVolumeClaim, error) {
 	var placed []*corev1.PersistentVolumeClaim
 	for i := range claims {
 		claim := &claims[i]
@@ -192,19 +236,31 @@ func (c *Client) claimsInGroups(ctx context.Context, groups map[string]nodeGroup
 		if !known || claim.Spec.StorageClassName == nil {
 			continue
 		}
-		name := *claim.Spec.StorageClassName
-		if _, read := patterns[name]; !read {
-			pattern, err := c.lvmClassGroups(ctx, name)
-			if err != nil {
-				return nil, err
-			}
-			patterns[name] = pattern
+		pattern, err := c.cachedClassGroups(ctx, classes, *claim.Spec.StorageClassName)
+		if err != nil {
+			return nil, err
 		}
-		if pattern := patterns[name]; pattern != nil && slices.ContainsFunc(held.names, pattern.MatchString) {
+		if pattern != nil && slices.ContainsFunc(held.names, pattern.MatchString) {
 			placed = append(placed, claim)
 		}
 	}
 	return placed, nil
+}
+
+// classGroups holds what each class cuts from, so that one room read asks for a class once.
+type classGroups map[string]*regexp.Regexp
+
+func (c *Client) cachedClassGroups(ctx context.Context, classes classGroups, name string) (*regexp.Regexp, error) {
+	pattern, read := classes[name]
+	if read {
+		return pattern, nil
+	}
+	pattern, err := c.lvmClassGroups(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	classes[name] = pattern
+	return pattern, nil
 }
 
 // lvmClassGroups is the volume groups a class cuts from, nil for a class of another driver or one that is gone.

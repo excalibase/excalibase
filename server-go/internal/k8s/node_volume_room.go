@@ -59,7 +59,8 @@ func (c *Client) NodeVolumeRoom(ctx context.Context, storageClass string) (map[s
 		return nil, fmt.Errorf("%w: list volume claims: %v", ErrStorageCapacityUnknown, err)
 	}
 	takePendingClaims(room, claims.Items, storageClass)
-	// A thin pool is overprovisioned by design: what its claims ask for bounds nothing.
+	// A thin pool is overprovisioned by design: what its claims ask for bounds nothing. A thin and a thick
+	// class cutting from one volume group would make that wrong; no install has such a pair.
 	if thinClass {
 		return room, nil
 	}

@@ -198,6 +198,48 @@ func TestSetCopies_RefusesWhenTheRoomWentOrTheBudgetIsFull(t *testing.T) {
 	})
 }
 
+// A sleeping MySQL database has volumes and no pod: the server holding one needs no room for a new volume.
+func TestMySQLCopies_AServerHoldingAVolumeNeedsNoRoomWithNoPod(t *testing.T) {
+	svc, _, mock, inst := setupMySQLCopiesTest(t)
+	svc.SetStorageClassPolicy(config.StorageClassPolicy{Default: "tenant"})
+	mock.VolumeRoom = map[string]int64{"node-0": 0, "node-1": 500 * gibibyte, "node-2": 500 * gibibyte}
+	delete(mock.Pods, inst.Namespace)
+	mock.ClaimHosts = map[string][]string{inst.Namespace + "/" + k8s.MySQLClusterName(inst.Infra): {"node-0"}}
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// MySQL copies are read again while the budget is held, and a room that went refuses them.
+func TestMySQLCopies_TheRoomIsReadAgainWhileTheBudgetIsHeld(t *testing.T) {
+	roomy := map[string]int64{"node-0": 500 * gibibyte, "node-1": 500 * gibibyte, "node-2": 500 * gibibyte}
+	svc, _, mock, inst := setupMySQLCopiesTest(t)
+	svc.SetStorageClassPolicy(config.StorageClassPolicy{Default: "tenant"})
+	mock.VolumeRoom = roomy
+	mock.VolumeRoomThen = map[string]int64{"node-0": 500 * gibibyte, "node-1": 0, "node-2": 0}
+	mock.VolumeRoomAsked = nil
+	held := heldDuringRoomReads(t, svc, mock)
+	err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause)
+	if !errors.Is(err, ErrPlanDoesNotFit) || runningMySQLCopies(t, mock, inst) != 1 {
+		t.Fatalf("err = %v, copies %d; want a refusal and 1", err, runningMySQLCopies(t, mock, inst))
+	}
+	if len(*held) < 2 || !(*held)[len(*held)-1] {
+		t.Fatalf("budget held at each room read = %v; the last must be true", *held)
+	}
+}
+
+// A database being restored asks for its volumes too; a restore that stopped must not hold room for ever.
+func TestAskedDisksCountARestoreThatIsRunning(t *testing.T) {
+	svc, store, _ := setupCopiesTest(t)
+	inst, _ := store.FindByProjectID(testOpsDB)
+	for step, copies := range map[string]int{"": 1, domain.RestoreStepRestoreStopped: 0} {
+		inst.Status, inst.CurrentStep = string(domain.StatusRestoring), step
+		if got := askedDisksOf(svc, []*domain.DatabaseInstance{inst}); len(got) != 1 || got[0].Copies != copies {
+			t.Errorf("step %q: %+v, want %d copies allowed for", step, got, copies)
+		}
+	}
+}
+
 // The platform's record of its databases is what counts before a claim is made or patched.
 func TestAskedDisksAreTheRecordOfEveryDatabaseThatHoldsVolumes(t *testing.T) {
 	svc, store, _ := setupCopiesTest(t)

@@ -32,8 +32,8 @@ func askedDisksOf(s *ProvisioningService, instances []*domain.DatabaseInstance) 
 			continue
 		}
 		copies := 0
-		// Only a database being built or running can be waiting for a volume.
-		if inst.Status == string(domain.StatusActive) || domain.IsBuildingStatus(inst.Status) {
+		// Only a database being built, restored or running can be waiting for a volume.
+		if mayAwaitVolumes(inst) {
 			copies = 1
 			if inst.Copies != nil {
 				copies = *inst.Copies
@@ -46,4 +46,13 @@ func askedDisksOf(s *ProvisioningService, instances []*domain.DatabaseInstance) 
 		})
 	}
 	return disks
+}
+
+// mayAwaitVolumes is whether copies of the database may still be without a volume. A restore that stopped
+// makes none, so it holds no room.
+func mayAwaitVolumes(inst *domain.DatabaseInstance) bool {
+	if inst.Status == string(domain.StatusRestoring) {
+		return inst.CurrentStep != domain.RestoreStepRestoreStopped
+	}
+	return inst.Status == string(domain.StatusActive) || domain.IsBuildingStatus(inst.Status)
 }

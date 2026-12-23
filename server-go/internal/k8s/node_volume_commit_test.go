@@ -111,6 +111,7 @@ func TestNodeVolumeRoom_ACopyWithNoVolumeYetIsTaken(t *testing.T) {
 		placedClaim("org-p1", "pg-1", tenantClass, "stg1", "30Gi", "30Gi", map[string]string{cnpgClusterLabel: "pg"}))
 	recorded(c, askedDisk("org-p1", "pg", 2, 30), askedDisk("org-p2", "new", 1, 10))
 	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "100Gi")), lvmNode("stg2", vgOf("90Gi", "90Gi")), lvmNode("stg3", vgOf("100Gi", "100Gi")))
+	servers(t, c, server("stg1", corev1.NodeSpec{}), server("stg2", corev1.NodeSpec{}), server("stg3", corev1.NodeSpec{}))
 	room, err := c.NodeVolumeRoom(context.Background(), tenantClass)
 	if err != nil {
 		t.Fatal(err)
@@ -162,5 +163,66 @@ func TestNodeVolumeRoom_WhatCannotBeCountedIsUnknownNotRoom(t *testing.T) {
 	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "95Gi")))
 	if _, err := c.NodeVolumeRoom(context.Background(), tenantClass); !errors.Is(err, ErrStorageCapacityUnknown) {
 		t.Errorf("record unreadable: err = %v, want ErrStorageCapacityUnknown", err)
+	}
+}
+
+// servers registers the cluster's nodes: a missing copy is only charged to one a database can be put on.
+func servers(t *testing.T, c *Client, nodes ...*corev1.Node) {
+	t.Helper()
+	for _, node := range nodes {
+		if _, err := c.clientset.CoreV1().Nodes().Create(context.Background(), node, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func server(name string, spec corev1.NodeSpec) *corev1.Node {
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
+}
+
+// An empty drained or tainted server takes no database, so it must not take the charge either: the server
+// that will get the copy would read as free.
+func TestNodeVolumeRoom_AMissingCopyIsNotChargedToAServerThatTakesNoDatabase(t *testing.T) {
+	c, _, _ := lvmRoomClient(tenantLVMClass())
+	recorded(c, askedDisk("org-p1", "new", 1, 10))
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "100Gi")), lvmNode("stg2", vgOf("100Gi", "100Gi")), lvmNode("stg3", vgOf("50Gi", "50Gi")))
+	servers(t, c, server("stg1", corev1.NodeSpec{Unschedulable: true}),
+		server("stg2", corev1.NodeSpec{Taints: []corev1.Taint{{Key: "k", Effect: corev1.TaintEffectNoSchedule}}}),
+		server("stg3", corev1.NodeSpec{}))
+	if got := tenantRoom(t, c, "stg3"); got != 40*gib {
+		t.Fatalf("room = %dGi, want 40Gi", got/gib)
+	}
+}
+
+// Where a database's volumes are is said by its claims. A row naming no class, or another one, must not make
+// a volume that is already there count again.
+func TestNodeVolumeRoom_APlacedVolumeIsNotChargedAgainForWhatTheRowSays(t *testing.T) {
+	c, _, _ := lvmRoomClient(tenantLVMClass(), lvmClass("fast", map[string]string{"volgroup": "other"}),
+		placedClaim("org-p1", "pg-1", "fast", "stg1", "30Gi", "30Gi", map[string]string{cnpgClusterLabel: "pg"}))
+	recorded(c, askedDisk("org-p1", "pg", 2, 30))
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "95Gi")), lvmNode("stg2", vgOf("100Gi", "95Gi")))
+	servers(t, c, server("stg1", corev1.NodeSpec{}), server("stg2", corev1.NodeSpec{}))
+	room, err := c.NodeVolumeRoom(context.Background(), tenantClass)
+	if err != nil || room["stg1"] != 95*gib || room["stg2"] != 95*gib {
+		t.Fatalf("room = %v, %v; want the report's 95Gi on both", room, err)
+	}
+}
+
+func TestNodeVolumeRoom_ReadsEachStorageClassOnce(t *testing.T) {
+	c, clientset, _ := lvmRoomClient(tenantLVMClass())
+	recorded(c, askedDisk("org-p1", "a", 1, 1), askedDisk("org-p2", "b", 1, 1), askedDisk("org-p3", "c", 1, 1))
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "95Gi")))
+	servers(t, c, server("stg1", corev1.NodeSpec{}))
+	clientset.ClearActions()
+	tenantRoom(t, c, "stg1")
+	reads := 0
+	for _, action := range clientset.Actions() {
+		if action.GetResource().Resource == "storageclasses" {
+			reads++
+		}
+	}
+	// One for the room asked about, one for the record.
+	if reads > 2 {
+		t.Errorf("%d reads of the class", reads)
 	}
 }
