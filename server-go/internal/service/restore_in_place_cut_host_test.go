@@ -337,7 +337,7 @@ type runningProbe func() bool
 
 func (p runningProbe) Probe(context.Context, string) error {
 	if !p() {
-		return errClusterCut
+		return errRestoreCut
 	}
 	return nil
 }
