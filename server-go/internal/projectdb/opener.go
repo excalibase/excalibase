@@ -520,9 +520,9 @@ func (o *Opener) servableInstance(projectID string) (*domain.DatabaseInstance, e
 	return inst, nil
 }
 
-// ServableProjectIDs lists the projects whose databases may be reached now.
-// Callers that sweep every project (the function scheduler) use it so a
-// project under teardown is never touched.
+// ServableProjectIDs lists the projects the function scheduler sweeps, so a
+// project under teardown is never touched. An unpromoted read replica is left
+// out: it has no scheduler login and takes no writes.
 func (o *Opener) ServableProjectIDs(_ context.Context) ([]string, error) {
 	if o.instances == nil {
 		return nil, errors.New("no instance store configured")
@@ -533,7 +533,8 @@ func (o *Opener) ServableProjectIDs(_ context.Context) ([]string, error) {
 	}
 	ids := make([]string, 0, len(insts))
 	for _, inst := range insts {
-		if inst == nil || !domain.IsActive(inst.Status) || inst.NoDatabase || inst.DBType == domain.MySQL {
+		if inst == nil || !domain.IsActive(inst.Status) || inst.NoDatabase || inst.DBType == domain.MySQL ||
+			inst.IsReadReplica() {
 			continue
 		}
 		ids = append(ids, inst.ProjectID)
