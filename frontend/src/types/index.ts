@@ -65,6 +65,8 @@ export type ProvisioningRequest =
   | ({ projectName: string; orgId: string; noDatabase?: false } & DatabaseSettings)
   | { projectName: string; orgId: string; noDatabase: true };
 
+export type DatabaseState = 'DOWN' | 'UNKNOWN';
+
 export interface DatabaseInstance {
   id: number;
   projectId: string;
@@ -119,6 +121,9 @@ export interface DatabaseInstance {
   deletionProtection?: boolean;
   // Set while the project is PENDING_DELETION: when it is permanently deleted.
   deletionDueAt?: string;
+  // Set while no copy of the database is up, or none can be read; the status still reads what it was
+  // asked to be (EXC-1202).
+  databaseState?: DatabaseState;
   backupSchedule?: string;
   backupRetentionDays?: number;
   metricsEndpoint?: string;

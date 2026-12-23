@@ -8,6 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func crashStatus(name string, restarts int32, reason string, exitCode int32, finished time.Time) corev1.ContainerStatus {
@@ -124,6 +125,31 @@ func TestResumeAppWorkload_ClearsTheSuspension(t *testing.T) {
 	for _, key := range []string{AppSuspendedAnnotation, AppSuspendedReasonAnnotation, AppSuspendedAtAnnotation} {
 		if _, left := readDeployment(t, c, app).Annotations[key]; left {
 			t.Errorf("%s survived a resume", key)
+		}
+	}
+}
+
+// A pod on a lost server keeps its containers' last word, so the pod's condition counts too (EXC-1202).
+func TestDatabaseContainerStates_AContainerServesOnlyInAReadyPod(t *testing.T) {
+	pod := func(name string, ready corev1.ConditionStatus) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: map[string]string{"cnpg.io/cluster": "pg"}},
+			Status: corev1.PodStatus{
+				Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: ready}},
+				ContainerStatuses: []corev1.ContainerStatus{{Name: "postgres", Ready: true}},
+			},
+		}
+	}
+	client := &Client{clientset: fake.NewClientset(pod("up", corev1.ConditionTrue), pod("lost", corev1.ConditionFalse))}
+
+	states, err := client.DatabaseContainerStates(context.Background(), "ns")
+
+	if err != nil || len(states) != 2 {
+		t.Fatalf("%v %v", states, err)
+	}
+	for _, state := range states {
+		if state.Ready != (state.PodName == "up") {
+			t.Errorf("%s: ready=%v", state.PodName, state.Ready)
 		}
 	}
 }

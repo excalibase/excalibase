@@ -100,6 +100,8 @@ export function attentionItems(input: { projects: readonly DatabaseInstance[]; t
       items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: `: ${restoreInterruptedSentence(project)}`, actions: [{ label: 'Open Backups', to: backupsPath(project.projectId) }] });
     } else if (isFailed(project)) {
       items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: ' did not finish building.', actions: [{ label: 'See why', to: `/project/${project.projectId}` }] });
+    } else if (project.databaseState === 'DOWN') {
+      items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: ' has a database that is down.', actions: [{ label: 'Open', to: `/project/${project.projectId}` }] });
     } else if (project.status === 'PAUSED') {
       items.push(pausedItem(project, mayDelete));
     }
@@ -118,13 +120,14 @@ export function attentionItems(input: { projects: readonly DatabaseInstance[]; t
   return items.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
 }
 
-export interface HealthCounts { running: number; paused: number; failing: number; inProgress: number }
+export interface HealthCounts { running: number; paused: number; failing: number; inProgress: number; unknown?: number }
 
 export function healthCounts(projects: readonly DatabaseInstance[]): HealthCounts {
   const counts: HealthCounts = { running: 0, paused: 0, failing: 0, inProgress: 0 };
   for (const project of projects) {
     if (DELETION_STATES.has(project.status)) continue;
-    if (isFailed(project) || isRestoreInterrupted(project)) counts.failing++;
+    if (isFailed(project) || isRestoreInterrupted(project) || project.databaseState === 'DOWN') counts.failing++;
+    else if (project.databaseState === 'UNKNOWN') counts.unknown = (counts.unknown ?? 0) + 1;
     else if (project.status === 'ACTIVE') counts.running++;
     else if (project.status === 'PAUSED') counts.paused++;
     else counts.inProgress++;
@@ -196,6 +199,8 @@ export function projectStatus(project: DatabaseInstance, services: ProjectServic
     const reason = PAUSE_REASON[project.pauseReason ?? ''];
     return { key: 'paused', label: reason ? `Paused · ${reason}` : 'Paused', tone: 'amber' };
   }
+  if (project.databaseState === 'DOWN') return { key: 'failed', label: 'Down', tone: 'red' };
+  if (project.databaseState === 'UNKNOWN') return { key: 'working', label: 'Unknown', tone: 'neutral' };
   if (project.status === 'ACTIVE') {
     const empty = project.noDatabase === true && services.apps === 0 && services.sites === 0;
     return empty ? { key: 'empty', label: 'No services yet', tone: 'neutral' } : { key: 'running', label: 'Running', tone: 'green' };

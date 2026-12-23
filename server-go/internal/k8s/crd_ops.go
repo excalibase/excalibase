@@ -12,7 +12,7 @@ import (
 // UpdateCRD replaces an existing unstructured CRD resource, keeping the
 // optimistic-concurrency check on the object's resourceVersion.
 func (c *Client) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
-	obj = c.withClusterTolerations(gvr, obj)
+	obj = c.noteChange(ctx, gvr, namespace, c.withClusterTolerations(gvr, obj))
 	_, err := c.dynamicClient.Resource(gvr).Namespace(namespace).Update(ctx, obj, metav1.UpdateOptions{})
 	return err
 }

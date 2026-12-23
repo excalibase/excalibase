@@ -56,6 +56,11 @@ describe('ReadReplicasCard', () => {
     expect(screen.queryByTestId('read-replicas-card')).not.toBeInTheDocument();
   });
 
+  test('a replica that is down says so (EXC-1202)', async () => {
+    renderCard([{ ...running, databaseState: 'DOWN' }]);
+    expect(await screen.findByTestId('replica-r-1')).toHaveTextContent('Down');
+  });
+
   // The list is what the route writes (the Go handler test pins the same file), not a shape made up here.
   test('reads the list exactly as the server writes it', async () => {
     renderCard(replicaList.replicas);

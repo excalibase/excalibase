@@ -29,6 +29,9 @@ type projectView struct {
 	// OwnerSuspended is set while the project's org owner is suspended, so the
 	// Studio shows "Suspended" instead of the database's own status (EXC-757).
 	OwnerSuspended bool `json:"ownerSuspended,omitempty"`
+	// DatabaseState is set while no copy of the database is up, or none can be
+	// read: the status then still reads what it was asked to be (EXC-1202).
+	DatabaseState string `json:"databaseState,omitempty"`
 }
 
 // platformNames are the project fields that say how the platform names, places or runs a project.
@@ -96,6 +99,7 @@ func (h *ProvisioningHandler) projectResponse(ctx context.Context, inst *domain.
 		view = withActivity(inst, activity, ok)
 	}
 	view.OwnerSuspended = h.suspendedOrgSet(ctx)[inst.OrgID]
+	view.DatabaseState = shownState(readDatabaseStates(ctx, h.databaseStates), inst)
 	return view
 }
 
@@ -106,7 +110,7 @@ func (h *ProvisioningHandler) projectListResponse(ctx context.Context, insts []*
 		visible[i] = visibleTo(ctx, inst)
 	}
 	insts = visible
-	if h.activity == nil && h.suspendedOrgs == nil {
+	if h.activity == nil && h.suspendedOrgs == nil && h.databaseStates == nil {
 		plain := make([]projectView, 0, len(insts))
 		for _, inst := range insts {
 			plain = append(plain, projectView{DatabaseInstance: inst})
@@ -120,12 +124,13 @@ func (h *ProvisioningHandler) projectListResponse(ctx context.Context, insts []*
 			log.Printf("WARN: project activity list failed: %v", err)
 		}
 	}
-	suspended := h.suspendedOrgSet(ctx)
+	suspended, states := h.suspendedOrgSet(ctx), readDatabaseStates(ctx, h.databaseStates)
 	out := make([]projectView, 0, len(insts))
 	for _, inst := range insts {
 		activity, ok := byProject[inst.ProjectID]
 		view := withActivity(inst, activity, ok)
 		view.OwnerSuspended = suspended[inst.OrgID]
+		view.DatabaseState = shownState(states, inst)
 		out = append(out, view)
 	}
 	return out

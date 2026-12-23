@@ -98,6 +98,7 @@ func (s *MetricsService) SampleAll(ctx context.Context) {
 		log.Printf("metrics sampler: list projects: %v", err)
 		return
 	}
+	pass := s.down.pass(ctx, instances)
 	for _, inst := range instances {
 		if !s.sampled(inst) {
 			continue
@@ -112,7 +113,7 @@ func (s *MetricsService) SampleAll(ctx context.Context) {
 			s.alerts.CheckMetrics(metrics)
 		}
 		s.tellCustomerOfDisk(ctx, inst, metrics)
-		s.tellCustomerOfRestart(ctx, inst)
+		s.readDatabaseCopies(ctx, inst, metrics, pass)
 	}
 	if s.diskNotices != nil {
 		s.diskNotices.ReconcileDisk(ctx)

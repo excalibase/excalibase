@@ -52,7 +52,7 @@ type AdminAlertMailConfig struct {
 	// mails each at once. Schedule runs the flush after it; time.AfterFunc when nil.
 	Batch    time.Duration
 	Schedule func(after time.Duration, flush func())
-	// OpenAlerts reads, once per mail, the metrics of the platform alerts that
+	// OpenAlerts reads, once per mail, the keys (alertKey) of the alerts that
 	// are still raised. A queued alert that has resolved by the time its mail
 	// goes out is left out. Nil keeps every queued alert, and so does a failed
 	// read: the queue is already cleared, so dropping on an error would lose them.
@@ -98,8 +98,16 @@ func alertKind(metric string) string {
 	return kind
 }
 
+// alertKey names one open alert: a platform alert is its metric, a project's alert its project and metric.
+func alertKey(alert domain.Alert) string {
+	if alert.ProjectID == "" {
+		return alert.Metric
+	}
+	return alert.ProjectID + " " + alert.Metric
+}
+
 // queue adds the alert to its kind's next mail, replacing an earlier raise of
-// the same metric, and reports how long to wait before that mail goes out;
+// the same alert, and reports how long to wait before that mail goes out;
 // ok is false when a mail for the kind is already scheduled.
 func (m *AdminAlertMail) queue(alert domain.Alert) (wait time.Duration, ok bool) {
 	kind := alertKind(alert.Metric)
@@ -108,7 +116,7 @@ func (m *AdminAlertMail) queue(alert domain.Alert) (wait time.Duration, ok bool)
 	queued := m.pending[kind]
 	replaced := false
 	for i := range queued {
-		if queued[i].Metric == alert.Metric {
+		if alertKey(queued[i]) == alertKey(alert) {
 			queued[i], replaced = alert, true
 		}
 	}
@@ -206,7 +214,7 @@ func (m *AdminAlertMail) stillOpen(ctx context.Context, queued []domain.Alert) [
 	}
 	var still []domain.Alert
 	for _, alert := range queued {
-		if open[alert.Metric] {
+		if open[alertKey(alert)] {
 			still = append(still, alert)
 		}
 	}

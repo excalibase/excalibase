@@ -23,13 +23,15 @@ const DATABASE_STATUS: Record<string, ServiceStatus> = {
 };
 
 export function databaseServiceStatus(
-  project: Pick<DatabaseInstance, 'status' | 'currentStage' | 'noDatabase'> & { readonly currentStep?: string },
+  project: Pick<DatabaseInstance, 'status' | 'currentStage' | 'noDatabase' | 'databaseState'> & { readonly currentStep?: string },
 ): ServiceStatus {
   // A project created without a database (EXC-426) is running; it just has
   // no database service to report on.
   if (project.noDatabase && project.status === 'ACTIVE') return { label: 'No database', tone: 'neutral' };
   if (project.currentStage === 'FAILED') return DATABASE_STATUS.FAILED;
   if (isRestoreInterrupted(project)) return { label: 'Restore interrupted', tone: 'error' };
+  if (project.databaseState === 'DOWN') return { label: 'Down', tone: 'error' };
+  if (project.databaseState === 'UNKNOWN') return { label: 'Unknown', tone: 'neutral' };
   return DATABASE_STATUS[project.status] ?? { label: project.status, tone: 'neutral' };
 }
 

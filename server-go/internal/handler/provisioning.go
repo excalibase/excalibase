@@ -48,8 +48,8 @@ type ProvisioningHandler struct {
 	homes DatabaseHomes
 	// activity supplies lastSeenAt for GET / list; nil → field omitted.
 	activity storage.ProjectActivityStore
-	// suspendedOrgs names the orgs whose owner is suspended (EXC-757); nil → no marker.
-	suspendedOrgs SuspendedOrgsLookup
+	// projectMarks are what a project read adds to the stored row (suspended owner, database down).
+	projectMarks
 	// servingGuard refuses to serve a project whose owner is suspended (EXC-845); nil allows all.
 	servingGuard *orgguard.Guard
 	// corsStore backs /cors and the corsAllowedOrigins field on /info;

@@ -48,7 +48,7 @@ export function projectColumns(): Column<AdminProject>[] {
       id: 'status', header: 'Status', sortValue: serverSorted,
       cell: (p) => (
         <div>
-          <StatusBadge status={p.status} />
+          <StatusBadge status={p.databaseState ?? p.status} />
           {p.deletionError && <div className="mt-1 text-xs text-text-tertiary">Delete stopped at {p.deletionStep}: {p.deletionError}</div>}
         </div>
       ),

@@ -587,7 +587,13 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 		return fmt.Errorf("apply mysqld settings: %w", err)
 	}
 	return p.updateCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
-		return k8s.WithMySQLTier(cluster, plan, disk)
+		next, err := k8s.WithMySQLTier(cluster, plan, disk)
+		if err != nil {
+			return nil, err
+		}
+		// The settings alone restart every instance, so the change is noted whether or not the spec differs.
+		k8s.MarkClusterChanged(next)
+		return next, nil
 	})
 }
 

@@ -15,7 +15,7 @@ export function DatabaseOverviewHeader({ instance }: { readonly instance: Databa
       <div className="min-w-0">
         <div className="flex items-center gap-3">
           <h1 className={PAGE_TITLE_CLASS}>{name}</h1>
-          <StatusBadge status={instance.status} stage={instance.currentStage} step={instance.currentStep} deletionDueAt={instance.deletionDueAt} />
+          <StatusBadge status={instance.databaseState ?? instance.status} stage={instance.currentStage} step={instance.currentStep} deletionDueAt={instance.deletionDueAt} />
         </div>
         <p className="mt-1 text-sm text-text-secondary">
           <span data-testid="project-id" className="font-mono">{instance.projectId}</span>

@@ -56,6 +56,8 @@ type ContainerProjectHandler struct {
 	guard    *orgguard.Guard
 	// databases adds a database to a project; nil where none can be built.
 	databases ContainerDatabaseAdder
+	// databaseStates names the databases that are down or unknown (EXC-1202).
+	databaseStates DatabaseStatesLookup
 }
 
 func NewContainerProjectHandler(projects storage.ProjectWriteStore, orgs ContainerOrgs, limit ProjectLimit) *ContainerProjectHandler {
@@ -154,6 +156,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	views := []ContainerProjectView{}
+	states := readDatabaseStates(r.Context(), h.databaseStates)
 	for _, org := range orgs {
 		projects, err := h.projects.ProjectsOfOrg(r.Context(), org.ID)
 		if err != nil {
@@ -169,7 +172,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
 				return
 			}
-			views = append(views, containerView(r.Context(), &projects[i], shownServices(visibleServices(list, org.ID, projects[i].ID, services))))
+			views = append(views, containerView(r.Context(), &projects[i], withDatabaseStates(shownServices(visibleServices(list, org.ID, projects[i].ID, services)), states)))
 		}
 	}
 	writeJSON(w, views)
@@ -190,7 +193,8 @@ func (h *ContainerProjectHandler) Services(w http.ResponseWriter, r *http.Reques
 		writeListError(w, err, http.StatusInternalServerError, errContainerFailed)
 		return
 	}
-	writeJSON(w, shownServices(visibleServices(list, container.OrgID, container.ID, services)))
+	writeJSON(w, withDatabaseStates(shownServices(visibleServices(list, container.OrgID, container.ID, services)),
+		readDatabaseStates(r.Context(), h.databaseStates)))
 }
 
 // servicesList is what the policies say about the services of one org's container for the caller; nil while they

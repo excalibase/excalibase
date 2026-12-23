@@ -15,6 +15,8 @@ export interface ReadReplica {
   projectId: string;
   projectName: string;
   status: string;
+  // A running replica that is down or cannot be read (EXC-1202).
+  databaseState?: 'DOWN' | 'UNKNOWN';
   lag?: ReplicaLag;
   // A promotion was asked for and has not ended; its status is read from the promotion route.
   promoting?: boolean;

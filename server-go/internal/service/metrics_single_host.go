@@ -50,7 +50,7 @@ func (s *MetricsService) collectSingleHostMetrics(ctx context.Context, inst *dom
 		return metricsUnavailable(metrics, "the database container could not be read")
 	}
 	if !figures.Running {
-		metrics.HealthStatus = "DOWN"
+		metrics.HealthStatus = healthDown
 		return metricsUnavailable(metrics, "the database container is not running")
 	}
 	metrics.HealthStatus = healthOf(inst)

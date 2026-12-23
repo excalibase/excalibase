@@ -8,6 +8,8 @@ export interface ContainerService {
   id: string;
   name: string;
   status: string;
+  // A running database that is down or cannot be read (EXC-1202).
+  databaseState?: 'DOWN' | 'UNKNOWN';
 }
 
 // Why the last add of a database failed; the customer reads the message, never the raw reason.

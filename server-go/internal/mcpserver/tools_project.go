@@ -23,6 +23,8 @@ type projectSummary struct {
 	Status      string `json:"status,omitempty"`
 	OrgID       string `json:"orgId,omitempty"`
 	NoDatabase  bool   `json:"noDatabase,omitempty"`
+	// DatabaseState is DOWN or UNKNOWN when a running database is not seen running (EXC-1202).
+	DatabaseState string `json:"databaseState,omitempty"`
 	// Database and Container are set only for a database whose project holds more than one (EXC-946): its name beside
 	// its id, and the project with every database in it.
 	Database  *databaseLabel  `json:"database,omitempty"`
@@ -49,7 +51,7 @@ type createKeyArgs struct {
 
 func projectTools() []entry {
 	return []entry{
-		tool("list_projects", "List the projects this connection can reach, with their ids and status. A project that holds more than one database lists each with a database block (its name beside its id) and a container block (the project and all its databases): "+confirmDatabaseText[1:], readTool, listProjects),
+		tool("list_projects", "List the projects this connection can reach, with their ids and status. databaseState, when present, is DOWN (no copy of the database is running) or UNKNOWN (it cannot be read); status then still says what was asked for. A project that holds more than one database lists each with a database block (its name beside its id) and a container block (the project and all its databases): "+confirmDatabaseText[1:], readTool, listProjects),
 		tool("get_project_info", "Endpoints for the project's GraphQL, REST, auth and realtime APIs, its publishable SDK keys, its CORS origins, "+
 			"the GraphQL root field names of its public tables, how end users register and sign in, the realtime protocol, "+
 			"how permissions name the signed-in user, and a setup snippet for @excalibase/sdk. Read it before writing a page.", readTool, getProjectInfo),

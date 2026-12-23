@@ -43,6 +43,7 @@ const LOOKS: Record<string, Look> = {
   HEALTHY: { tone: 'green', label: 'Healthy', Icon: CheckCircle },
   DEGRADED: { tone: 'amber', label: 'Degraded', Icon: AlertTriangle },
   DOWN: { tone: 'red', label: 'Down', Icon: XCircle },
+  UNKNOWN: { tone: 'neutral', label: 'Unknown', Icon: HelpCircle },
   DEPROVISIONED: { tone: 'neutral', label: 'Deprovisioned', Icon: MinusCircle },
   PAUSED: { tone: 'amber', label: 'Paused', Icon: PauseCircle },
   PAUSING: { tone: 'blue', label: 'Pausing', Icon: Loader2, spin: true },

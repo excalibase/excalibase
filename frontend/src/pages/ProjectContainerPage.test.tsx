@@ -76,6 +76,14 @@ describe('ProjectContainerPage', () => {
     expect(rows[1]).toHaveTextContent('App');
   });
 
+  test.each([['DOWN', 'Down'], ['UNKNOWN', 'Unknown']])('a database the server reads as %s is not shown as Active (EXC-1202)', async (databaseState, label) => {
+    world.container = { ...base, services: [{ ...db('ACTIVE'), databaseState }] };
+    renderPage();
+    const [row] = await screen.findAllByTestId('service-row');
+    expect(row).toHaveTextContent(label);
+    expect(row).not.toHaveTextContent('Active');
+  });
+
   test('a database scheduled for deletion says so in words, not as Pending_deletion', async () => {
     world.container = { ...base, services: [db('PENDING_DELETION')] };
     renderPage();

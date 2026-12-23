@@ -52,6 +52,8 @@ type AdminHandler struct {
 	// orgCascades are the orgs whose delete is running in this process; detached starts one's work (nil: a goroutine).
 	orgCascades sync.Map
 	detached    func(func())
+	// databaseStates names the databases that are down or unknown (EXC-1202).
+	databaseStates DatabaseStatesLookup
 }
 
 // ProjectFactsLookup reads every project's org, owner and latest stored usage.
@@ -162,6 +164,7 @@ func (h *AdminHandler) projectFacts(ctx context.Context) map[string]adminconsole
 // list asks Prometheus about the rows it shows and no others.
 func (h *AdminHandler) projectRows(ctx context.Context, entries []projectEntry) []map[string]interface{} {
 	out := make([]map[string]interface{}, 0, len(entries))
+	states := readDatabaseStates(ctx, h.databaseStates)
 	for _, entry := range entries {
 		inst, fact := entry.inst, entry.fact
 		row := map[string]interface{}{
@@ -182,6 +185,9 @@ func (h *AdminHandler) projectRows(ctx context.Context, entries []projectEntry) 
 		}
 		if inst.DeletionError != "" {
 			row["deletionStep"], row["deletionError"] = inst.DeletionStep, inst.DeletionError
+		}
+		if state := shownState(states, inst); state != "" {
+			row["databaseState"] = state
 		}
 		h.addUsage(ctx, row, inst, fact)
 		out = append(out, row)

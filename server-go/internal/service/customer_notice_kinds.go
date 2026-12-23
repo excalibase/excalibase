@@ -147,15 +147,26 @@ type DatabaseRestartSource interface {
 func (s *MetricsService) SetRestartSource(source DatabaseRestartSource) { s.restarts = source }
 
 func (s *MetricsService) tellCustomerOfRestart(ctx context.Context, inst *domain.DatabaseInstance) {
-	if s.diskNotices == nil || s.restarts == nil || inst.Namespace == "" || inst.DeploymentMode == domain.ModeDocker {
+	if s.diskNotices == nil {
 		return
+	}
+	if states, read := s.databaseContainers(ctx, inst); read {
+		s.diskNotices.MemoryRestarts(ctx, inst, states)
+	}
+}
+
+// databaseContainers reads the database's containers in the cluster; read is false when there is nothing to
+// go by.
+func (s *MetricsService) databaseContainers(ctx context.Context, inst *domain.DatabaseInstance) (states []k8s.ContainerCrash, read bool) {
+	if s.restarts == nil || inst.Namespace == "" || inst.DeploymentMode == domain.ModeDocker {
+		return nil, false
 	}
 	states, err := s.restarts.DatabaseContainerStates(ctx, inst.Namespace)
 	if err != nil {
 		log.Printf("metrics sampler: read the database containers of %s: %v", inst.ProjectID, err)
-		return
+		return nil, false
 	}
-	s.diskNotices.MemoryRestarts(ctx, inst, states)
+	return states, true
 }
 
 // MemoryRestarts takes one reading of the project's database containers. A container whose last run was
