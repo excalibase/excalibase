@@ -108,12 +108,13 @@ func resetPasswordCLI() {
 // passwordResetStore is what reset-password reads and writes.
 type passwordResetStore interface {
 	auth.CredentialTokens
+	DropStudioMFAChallenges(ctx context.Context, userID string) error
 	FindUserByUsername(ctx context.Context, username string) (*domain.User, error)
 	UpdateUserPassword(ctx context.Context, username, passwordHash string) error
 }
 
-// runPasswordReset gives the account a new random password, prints it and ends every session of the account.
-// Sessions are rows of the platform database, so every copy of the server refuses them from then on.
+// runPasswordReset gives the account a new random password, prints it and ends what the old one opened, as the
+// mailed reset does: every session, every access key and any two-step sign-in half done. These are rows of the platform database, so every copy of the server refuses them from then on.
 func runPasswordReset(ctx context.Context, store passwordResetStore, username string, out io.Writer) error {
 	user, err := store.FindUserByUsername(ctx, username)
 	if err != nil {
@@ -140,10 +141,14 @@ func runPasswordReset(ctx context.Context, store passwordResetStore, username st
 Store this password securely. It will not be shown again.
 `, user.Username, newPassword)
 	// After the update, so a sign-in with the old password in between is ended too.
-	if _, err := auth.EndCredentials(ctx, store, user.ID, auth.CredentialSweep{}); err != nil {
-		return fmt.Errorf("the password is changed but older sessions still work; run reset-password again: %w", err)
+	revoked, err := auth.EndCredentials(ctx, store, user.ID, auth.CredentialSweep{AccessKeys: true})
+	if err != nil {
+		return fmt.Errorf("the password is changed but older sessions or access keys still work; run reset-password again: %w", err)
 	}
-	_, _ = fmt.Fprintln(out, "Every older session of this account has been signed out.")
+	if err := store.DropStudioMFAChallenges(ctx, user.ID); err != nil {
+		return fmt.Errorf("the password is changed but a two-step sign-in half done with the old one is still open; run reset-password again: %w", err)
+	}
+	_, _ = fmt.Fprintf(out, "Every older session of this account has been signed out and %d access key(s) revoked.\n", revoked)
 	return nil
 }
 
@@ -365,7 +370,7 @@ func helpText() string {
 
 Commands:
   (none)              Start the HTTP server
-  reset-password      Reset admin password (vault-gated)
+  reset-password      Reset admin password; signs out its sessions and revokes its access keys (vault-gated)
   tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
   app-registry        keys <key file> <public file> | check: the registry of built images (single host)
   recover-instances   Re-discover K8s clusters into SQLite (vault-gated)

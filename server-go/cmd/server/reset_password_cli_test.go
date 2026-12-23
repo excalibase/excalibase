@@ -16,6 +16,13 @@ type resetFake struct {
 	hash      string
 	tokens    map[string]string // hash -> scopes
 	deleteErr error
+	dropped   []string // accounts whose open two-step sign-ins were dropped
+	dropErr   error
+}
+
+func (f *resetFake) DropStudioMFAChallenges(_ context.Context, userID string) error {
+	f.dropped = append(f.dropped, userID)
+	return f.dropErr
 }
 
 func (f *resetFake) FindUserByUsername(context.Context, string) (*domain.User, error) {
@@ -77,5 +84,36 @@ func TestResetPasswordThatCannotEndSessionsSaysSoAndStillPrintsThePassword(t *te
 	}
 	if !auth.CheckPassword(printedPassword(t, out.String()), store.hash) {
 		t.Fatal("the new password was not printed")
+	}
+}
+
+func TestResetPasswordRevokesAccessKeysAndSaysHowMany(t *testing.T) {
+	store := &resetFake{tokens: map[string]string{"session": auth.ScopeSession, "key-a": "", "key-b": "database:read"}}
+	var out strings.Builder
+	if err := runPasswordReset(context.Background(), store, resetUser, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.tokens) != 0 {
+		t.Fatalf("credentials left: %v", store.tokens)
+	}
+	if !strings.Contains(out.String(), "2 access key(s) revoked") {
+		t.Errorf("the output does not say how many keys went: %q", out.String())
+	}
+	if len(store.dropped) != 1 || store.dropped[0] != "u1" {
+		t.Errorf("open two-step sign-ins dropped for %v, want the account", store.dropped)
+	}
+}
+
+func TestResetPasswordThatCannotDropTheTwoStepSaysSo(t *testing.T) {
+	store := &resetFake{tokens: map[string]string{}, dropErr: errors.New("database away")}
+	var out strings.Builder
+	if err := runPasswordReset(context.Background(), store, resetUser, &out); err == nil {
+		t.Fatal("want an error")
+	}
+}
+
+func TestHelpSaysResetPasswordRevokesAccessKeys(t *testing.T) {
+	if !strings.Contains(helpText(), "revokes its access keys") {
+		t.Error("the help does not say access keys are revoked")
 	}
 }
