@@ -124,6 +124,9 @@ var darkWork = map[features.Feature]string{
 	features.CreditBurn: "TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn",
 	// Off, no app is rendered with a bandwidth cap or a WebSocket refusal (internal/freelimits).
 	features.FreeLimits: "TestFlagOffNoAppIsLimited",
+	// Nothing is mounted or started yet (EXC-296). The change that adds the workflow
+	// routes moves this to darkRoutes.
+	features.Workflows: "TestWorkflowsFlag_OffUntilChosen",
 	// Decides after the answer has gone and changes nothing: off, no request is queued or checked (internal/iam/shadow).
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
 	// No route: off, nothing is built and no disk lease is taken (cmd/server).
