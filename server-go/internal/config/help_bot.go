@@ -21,8 +21,6 @@ type HelpBot struct {
 	// MonthlyUSD is the most it may spend in one calendar month.
 	MonthlyUSD    float64
 	PerUserPerDay int
-	// DocsPath overrides the docs file built into the image (tests, local runs).
-	DocsPath string
 }
 
 // Enabled reports whether the assistant has a key.
@@ -38,7 +36,6 @@ func loadHelpBot() HelpBot {
 		APIKey:        strings.TrimSpace(os.Getenv("HELP_BOT_API_KEY")),
 		MonthlyUSD:    monthly,
 		PerUserPerDay: envPositiveInt("HELP_BOT_QUESTIONS_PER_DAY", defaultHelpBotPerUserPerDay),
-		DocsPath:      os.Getenv("HELP_BOT_DOCS_PATH"),
 	}
 }
 

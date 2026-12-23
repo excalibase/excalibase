@@ -1,17 +1,19 @@
 //go:build live
 
-package helpbot
+package helpbot_test
 
 import (
 	"context"
 	"os"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/helpbot"
+	"github.com/excalibase/provisioning-poc/internal/helpdocs"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
-// Measures what an answer really costs, against the real provider. It spends money
-// (well under one cent), so it runs only when asked:
+// Measures what an answer really costs, against the real provider and the public
+// docs. It spends money (well under one cent), so it runs only when asked:
 //
 //	HELP_BOT_API_KEY=... go test -tags live -run TestLiveCostPerAnswer -v ./internal/helpbot
 //
@@ -21,8 +23,14 @@ func TestLiveCostPerAnswer(t *testing.T) {
 	if key == "" {
 		t.Skip("HELP_BOT_API_KEY is not set")
 	}
-	bot, err := New(Config{APIKey: key, MonthlyUSD: 1, PerUserPerDay: 10, DocsPath: os.Getenv("HELP_BOT_DOCS_PATH")}, ratelimit.NewMemory())
+	docs := func(ctx context.Context) ([]helpbot.Section, error) {
+		return helpdocs.Fetch(ctx, helpdocs.NewClient(), helpdocs.Site{URL: helpdocs.PublicSite, MinPages: 30})
+	}
+	bot, err := helpbot.New(helpbot.Config{APIKey: key, MonthlyUSD: 1, PerUserPerDay: 10, Docs: docs}, ratelimit.NewMemory())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.RefreshDocs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for _, question := range []string{

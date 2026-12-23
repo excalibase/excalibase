@@ -9,8 +9,6 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=1 go build -o /bin/excalibase-provisioning ./cmd/server/
-# The help assistant's copy of the published docs (EXC-1190). The build fails when they cannot be read in full.
-RUN CGO_ENABLED=0 go run ./cmd/helpdocs -out /help-docs.json
 # The single-host engine proxy ships in this image so it needs no pipeline of its own.
 RUN CGO_ENABLED=0 go build -o /bin/excalibase-engine-proxy ./cmd/engine-proxy/
 # Copied into every app container on a single host as its readiness check: static, so any image runs it.
@@ -41,7 +39,6 @@ COPY --from=build /bin/excalibase-build-egress /bin/excalibase-build-egress
 COPY --from=build /bin/excalibase-s3gateway /bin/excalibase-s3gateway
 COPY --from=build /bin/excalibase-sshbastion /bin/excalibase-sshbastion
 COPY --from=build /bin/excalibase-waker /bin/excalibase-waker
-COPY --from=build /help-docs.json /usr/share/excalibase/help-docs.json
 
 # Bundle watcher Helm chart so provisioning can auto-deploy per-tenant CDC watchers.
 # Path matches default WATCHER_CHART_PATH env.

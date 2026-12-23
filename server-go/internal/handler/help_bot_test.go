@@ -64,6 +64,7 @@ func TestHelpBotErrors(t *testing.T) {
 		{"bad question", `{"question":""}`, helpbot.ErrBadQuestion, http.StatusBadRequest, "1000 characters"},
 		{"daily limit", anyHelpQuestion, helpbot.ErrDailyLimit, http.StatusTooManyRequests, "tomorrow"},
 		{"unavailable", anyHelpQuestion, helpbot.ErrUnavailable, http.StatusServiceUnavailable, "not available now"},
+		{"no docs yet", anyHelpQuestion, helpbot.ErrNoDocs, http.StatusServiceUnavailable, "https://excalibase.io/docs/"},
 		{"anything else", anyHelpQuestion, errors.New("pq: secret internals"), http.StatusServiceUnavailable, "not available now"},
 	}
 	for _, tc := range cases {

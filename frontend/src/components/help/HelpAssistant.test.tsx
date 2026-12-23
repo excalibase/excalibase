@@ -104,6 +104,7 @@ describe('help assistant', () => {
     await ask(QUESTION);
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByLabelText('Your question')).toHaveValue(QUESTION);
+    expect(screen.getByRole('link', { name: 'Browse the docs' })).toHaveAttribute('href', 'https://excalibase.io/docs');
   });
 
   test('sends nothing for an empty question', async () => {

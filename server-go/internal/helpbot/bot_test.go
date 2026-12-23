@@ -94,13 +94,16 @@ func (f *fakeAPI) answer(status int, body string) {
 }
 
 func testConfig(url string) Config {
-	return Config{APIKey: testKey, BaseURL: url, MonthlyUSD: 20, PerUserPerDay: 20, DocsPath: fixtureDocs}
+	return Config{APIKey: testKey, BaseURL: url, MonthlyUSD: 20, PerUserPerDay: 20, Docs: fixture, MinSections: 1}
 }
 
 func newBot(t *testing.T, cfg Config, counter ratelimit.Counter) *Bot {
 	t.Helper()
 	bot, err := New(cfg, counter)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.RefreshDocs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	return bot
@@ -403,8 +406,8 @@ func TestNewIsOffWithoutAKeyAndRefusesBadLimits(t *testing.T) {
 		t.Fatalf("no key means no bot, got %v %v", bot, err)
 	}
 	for _, cfg := range []Config{
-		{APIKey: testKey, MonthlyUSD: 0, PerUserPerDay: 20},
-		{APIKey: testKey, MonthlyUSD: 20, PerUserPerDay: 0},
+		{APIKey: testKey, MonthlyUSD: 0, PerUserPerDay: 20, Docs: fixture},
+		{APIKey: testKey, MonthlyUSD: 20, PerUserPerDay: 0, Docs: fixture},
 	} {
 		if _, err := New(cfg, ratelimit.NewMemory()); err == nil {
 			t.Fatalf("%+v must be refused", cfg)

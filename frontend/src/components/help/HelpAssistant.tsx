@@ -21,12 +21,14 @@ function failureText(error: unknown): string {
   return typeof data === 'string' && data.trim() ? data.trim() : 'the help assistant is not available now';
 }
 
+const DocsLink = () => <a className={LINK} href={DOCS_URL} target="_blank" rel="noreferrer">Browse the docs</a>;
+
 // The answer is shown as text, never as markup, and only links into our docs are followed.
 function Reply({ answer }: { readonly answer: HelpAnswer }) {
   if (!answer.answered) {
     return (
       <p className="text-text-secondary">
-        I don't know: the docs I can read do not answer this. <a className={LINK} href={DOCS_URL} target="_blank" rel="noreferrer">Browse the docs</a>
+        I don't know: the docs I can read do not answer this. <DocsLink />
       </p>
     );
   }
@@ -64,7 +66,7 @@ export function HelpAssistant({ open, onClose }: { readonly open: boolean; reado
       <label htmlFor="help-question" className="block text-sm font-medium text-text-primary">Your question</label>
       <textarea id="help-question" rows={3} maxLength={MAX_QUESTION_LENGTH} value={question} onChange={(e) => setQuestion(e.target.value)}
         className="w-full rounded-lg border border-border-primary bg-bg-secondary px-3 py-2 text-sm text-text-primary" />
-      {send.isError && <p role="alert" className="text-sm text-color-error">{failureText(send.error)}</p>}
+      {send.isError && <p role="alert" className="text-sm text-color-error">{failureText(send.error)} <DocsLink /></p>}
       <button type="submit" disabled={!question.trim() || send.isPending}
         className="rounded-lg bg-accent-primary px-4 min-h-10 text-sm font-medium text-white disabled:opacity-50">
         {send.isPending ? 'Asking…' : 'Ask'}

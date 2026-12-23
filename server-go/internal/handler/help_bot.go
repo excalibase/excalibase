@@ -46,6 +46,8 @@ func (h *HelpBotHandler) Ask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "write a question of up to 1000 characters", http.StatusBadRequest)
 	case errors.Is(err, helpbot.ErrDailyLimit):
 		http.Error(w, "you have reached today's question limit; try again tomorrow", http.StatusTooManyRequests)
+	case errors.Is(err, helpbot.ErrNoDocs):
+		http.Error(w, "the help assistant is not available: it cannot read the docs right now; read them at https://excalibase.io/docs/", http.StatusServiceUnavailable)
 	default:
 		http.Error(w, "the help assistant is not available now", http.StatusServiceUnavailable)
 	}

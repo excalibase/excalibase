@@ -11,6 +11,7 @@ import (
 	"log"
 	"math"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -39,6 +40,8 @@ var (
 	// ErrUnavailable is every other reason no answer can be given now: the month's money
 	// is spent, the provider refused or did not answer, or the count cannot be read.
 	ErrUnavailable = errors.New("helpbot: not available now")
+	// ErrNoDocs is a bot that has not managed to read the docs yet.
+	ErrNoDocs = errors.New("helpbot: no copy of the docs yet")
 )
 
 // Config is the bot's settings. It is off while APIKey is empty.
@@ -50,8 +53,10 @@ type Config struct {
 	MonthlyUSD float64
 	// PerUserPerDay is how many questions one user may ask in one UTC day.
 	PerUserPerDay int
-	// DocsPath is the docs file the image was built with; empty means DefaultDocsPath.
-	DocsPath string
+	// Docs reads the published docs; the bot answers from its last good copy.
+	Docs DocsSource
+	// MinSections is the fewest a copy may have; zero means the default.
+	MinSections int
 }
 
 // Source is a docs page an answer came from.
@@ -69,12 +74,15 @@ type Answer struct {
 
 // Bot answers questions. Every copy of the server spends the same two budgets.
 type Bot struct {
-	docs    *index
-	client  anthropic.Client
-	users   *ratelimit.Limiter
-	month   *ratelimit.Limiter
-	now     func() time.Time
-	timeout time.Duration
+	docs        atomic.Pointer[index]
+	source      DocsSource
+	minSections int
+	wait        func(context.Context, time.Duration) bool
+	client      anthropic.Client
+	users       *ratelimit.Limiter
+	month       *ratelimit.Limiter
+	now         func() time.Time
+	timeout     time.Duration
 }
 
 // New returns nil, with no error, when no API key is set.
@@ -90,17 +98,18 @@ func New(cfg Config, counter ratelimit.Counter) (*Bot, error) {
 	if !(questions >= 1 && questions <= math.MaxInt32) {
 		return nil, fmt.Errorf("helpbot: the monthly cap of %v USD must buy at least one question", cfg.MonthlyUSD)
 	}
-	idx, err := loadIndex(cmp.Or(cfg.DocsPath, DefaultDocsPath))
-	if err != nil {
-		return nil, fmt.Errorf("helpbot: %w", err)
+	if cfg.Docs == nil {
+		return nil, errors.New("helpbot: no docs source")
 	}
 	return &Bot{
-		docs:    idx,
-		client:  newClient(cfg.APIKey, cfg.BaseURL),
-		users:   ratelimit.NewLimiter(counter, "help-bot-user", cfg.PerUserPerDay, dayWindow),
-		month:   ratelimit.NewLimiter(counter, "help-bot-month", int(questions), monthWindow),
-		now:     time.Now,
-		timeout: requestTimeout,
+		source:      cfg.Docs,
+		minSections: cmp.Or(cfg.MinSections, minSections),
+		wait:        waitFor,
+		client:      newClient(cfg.APIKey, cfg.BaseURL),
+		users:       ratelimit.NewLimiter(counter, "help-bot-user", cfg.PerUserPerDay, dayWindow),
+		month:       ratelimit.NewLimiter(counter, "help-bot-month", int(questions), monthWindow),
+		now:         time.Now,
+		timeout:     requestTimeout,
 	}, nil
 }
 
@@ -123,7 +132,11 @@ func (b *Bot) Ask(ctx context.Context, userID, question string) (Answer, error) 
 	if err != nil {
 		return Answer{}, err
 	}
-	sections := search(b.docs, question)
+	docs := b.docs.Load()
+	if docs == nil {
+		return Answer{}, ErrNoDocs
+	}
+	sections := search(docs, question)
 	if len(sections) == 0 {
 		return Answer{Sources: []Source{}}, nil
 	}

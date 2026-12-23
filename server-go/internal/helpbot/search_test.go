@@ -1,38 +1,30 @@
 package helpbot
 
 import (
+	"context"
+	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-const fixtureDocs = "testdata/docs.json"
+// fixture is a made-up copy of the docs.
+func fixture(context.Context) ([]Section, error) {
+	raw, err := os.ReadFile("testdata/docs.json")
+	if err != nil {
+		return nil, err
+	}
+	var sections []Section
+	return sections, json.Unmarshal(raw, &sections)
+}
 
 func testIndex(t *testing.T) *index {
 	t.Helper()
-	idx, err := loadIndex(fixtureDocs)
+	sections, err := fixture(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return idx
-}
-
-// The bot never starts on missing or empty docs.
-func TestLoadIndexRefusesMissingOrEmptyDocs(t *testing.T) {
-	dir := t.TempDir()
-	for name, content := range map[string]string{"empty": "[]", "broken": "{"} {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := loadIndex(path); err == nil {
-			t.Errorf("%s docs were accepted", name)
-		}
-	}
-	if _, err := loadIndex(filepath.Join(dir, "absent")); err == nil {
-		t.Error("absent docs were accepted")
-	}
+	return newIndex(sections)
 }
 
 func TestSearchFindsTheRightPages(t *testing.T) {

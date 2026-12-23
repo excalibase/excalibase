@@ -1,5 +1,5 @@
 // Package helpdocs reads the published docs site into the sections the help
-// assistant answers from. The image build runs it (cmd/helpdocs).
+// assistant answers from. The server runs it while the assistant is on.
 package helpdocs
 
 import (
@@ -11,13 +11,19 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/helpbot"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
 
+// PublicSite is the only site the server reads docs from.
+const PublicSite = "https://excalibase.io"
+
 const (
+	requestTimeout  = 20 * time.Second
+	maxPages        = 200
 	maxSectionBytes = 2500
 	maxPageBytes    = 4 << 20
 	userAgent       = "excalibase-helpdocs"
@@ -33,6 +39,19 @@ var demoValues = []struct {
 	{regexp.MustCompile(`\bproj-[a-z0-9]{10}\b`), "YOUR_PROJECT_ID"},
 }
 
+// NewClient makes requests that are bounded in time and never leave the host they were sent to.
+func NewClient() *http.Client {
+	return &http.Client{
+		Timeout: requestTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme || len(via) > 3 {
+				return errors.New("redirect refused: " + req.URL.Redacted())
+			}
+			return nil
+		},
+	}
+}
+
 // Site says where the docs are and how many pages make a believable copy.
 type Site struct {
 	// URL is the site's address, without a trailing slash.
@@ -41,7 +60,7 @@ type Site struct {
 }
 
 // Fetch reads every docs page the site map lists. It fails rather than return a
-// partial copy: a page that is missing or has no text stops the build.
+// partial copy: a page that is missing or has no text fails the whole read.
 func Fetch(ctx context.Context, client *http.Client, site Site) ([]helpbot.Section, error) {
 	pages, err := docsPages(ctx, client, site.URL)
 	if err != nil {
@@ -49,6 +68,9 @@ func Fetch(ctx context.Context, client *http.Client, site Site) ([]helpbot.Secti
 	}
 	if len(pages) < site.MinPages {
 		return nil, fmt.Errorf("the site map lists %d docs pages, want at least %d", len(pages), site.MinPages)
+	}
+	if len(pages) > maxPages {
+		return nil, fmt.Errorf("the site map lists %d docs pages, more than %d", len(pages), maxPages)
 	}
 	var sections []helpbot.Section
 	for _, page := range pages {
@@ -79,7 +101,11 @@ func get(ctx context.Context, client *http.Client, address string) ([]byte, erro
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: status %d", address, res.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes+1))
+	if err == nil && len(body) > maxPageBytes {
+		err = fmt.Errorf("%s: larger than %d bytes", address, maxPageBytes)
+	}
+	return body, err
 }
 
 func docsPages(ctx context.Context, client *http.Client, site string) ([]string, error) {

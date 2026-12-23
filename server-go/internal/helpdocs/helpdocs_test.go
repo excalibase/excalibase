@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -103,5 +104,36 @@ func TestFetchRefusesAPartialCopy(t *testing.T) {
 	}
 	if _, err := Fetch(context.Background(), http.DefaultClient, Site{URL: serve(t, nil) + "/absent"}); err == nil {
 		t.Error("a missing site map was accepted")
+	}
+}
+
+// The reader only ever talks to the docs site, and takes no more than its limits.
+func TestFetchKeepsToItsHostAndLimits(t *testing.T) {
+	good := "<main><div><h1>T</h1><p>text</p></div></main>"
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, good)
+	}))
+	t.Cleanup(elsewhere.Close)
+	redirect := httptest.NewServer(nil)
+	t.Cleanup(redirect.Close)
+	redirect.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sitemap.xml" {
+			_, _ = io.WriteString(w, `<urlset><url><loc>`+redirect.URL+`/docs/a/</loc></url></urlset>`)
+			return
+		}
+		http.Redirect(w, r, elsewhere.URL+"/docs/a/", http.StatusFound)
+	})
+	many := map[string]string{}
+	for i := range maxPages + 1 {
+		many["/docs/"+strconv.Itoa(i)+"/"] = good
+	}
+	for name, address := range map[string]string{
+		"a redirect to another host": redirect.URL,
+		"an oversized page":          serve(t, map[string]string{"/docs/a/": good + strings.Repeat(" ", maxPageBytes)}),
+		"too many pages":             serve(t, many),
+	} {
+		if got, err := Fetch(context.Background(), NewClient(), Site{URL: address, MinPages: 1}); err == nil {
+			t.Errorf("%s: accepted %d sections", name, len(got))
+		}
 	}
 }

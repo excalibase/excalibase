@@ -56,12 +56,15 @@ func TestHelpAskIsNotMountedWithoutAKey(t *testing.T) {
 }
 
 func TestNewHelpBotHandlerFollowsTheKey(t *testing.T) {
-	cfg := config.HelpBot{MonthlyUSD: 20, PerUserPerDay: 20, DocsPath: "../../internal/helpbot/testdata/docs.json"}
-	if got := newHelpBotHandler(cfg, ratelimit.NewMemory()); got != nil {
+	// Ended already, so nothing is read from the public site.
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	cfg := config.HelpBot{MonthlyUSD: 20, PerUserPerDay: 20}
+	if got := newHelpBotHandler(ctx, cfg, ratelimit.NewMemory()); got != nil {
 		t.Fatal("a handler without a key")
 	}
 	cfg.APIKey = "test-key-not-real"
-	if got := newHelpBotHandler(cfg, ratelimit.NewMemory()); got == nil {
+	if got := newHelpBotHandler(ctx, cfg, ratelimit.NewMemory()); got == nil {
 		t.Fatal("no handler with a key")
 	}
 }
