@@ -53,6 +53,7 @@ describe('PermissionEditor', () => {
   test('a filter that is not JSON is refused before sending', () => {
     renderEditor('select');
     fillValidSelect();
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
     fireEvent.change(screen.getByLabelText('Row filter'), { target: { value: '{ not json' } });
     expect(screen.getByTestId('filter-error')).toBeInTheDocument();
     expect(saveButton()).toBeDisabled();

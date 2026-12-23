@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { ownerOnlyExpression, requireSecondStep } from '../../utils/permissionRules';
+import { VisualJsonEditor } from '../policyEditor/VisualJsonEditor';
+import { BoolExpVisual } from './BoolExpVisual';
+import { formatTree, parseTree } from './boolExpTree';
 
 interface BoolExpEditorProps {
   readonly id: 'filter' | 'check';
@@ -12,21 +15,17 @@ interface BoolExpEditorProps {
   readonly onChange: (text: string) => void;
 }
 
-const inputClass =
-  'w-full px-3 py-2 rounded-lg border border-border-primary bg-bg-primary text-text-primary text-xs font-mono focus:outline-none focus:ring-2 focus:ring-purple-500';
 const chipClass =
   'px-2 py-1 text-xs rounded-md border border-border-primary text-text-secondary hover:text-text-primary hover:bg-surface-hover disabled:opacity-50';
 
-/** A Hasura boolean expression as JSON, with the two presets most tables need. */
+/** A Hasura boolean expression, on a Visual tab or as JSON, with the two presets most tables need. */
 export function BoolExpEditor({ id, label, help, value, error, columns, onChange }: BoolExpEditorProps) {
   const [ownerColumn, setOwnerColumn] = useState('');
   const inputId = `perm-${id}`;
 
   return (
     <div className="space-y-2">
-      <label htmlFor={inputId} className="block text-sm font-medium text-text-secondary">
-        {label}
-      </label>
+      <p className="text-sm font-medium text-text-secondary">{label}</p>
       <p className="text-xs text-text-tertiary">{help}</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={chipClass} onClick={() => onChange('{}')}>
@@ -57,16 +56,19 @@ export function BoolExpEditor({ id, label, help, value, error, columns, onChange
           Require the second step (MFA)
         </button>
       </div>
-      <textarea
-        id={inputId}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        rows={6}
-        spellCheck={false}
-        className={inputClass}
-        placeholder={'{ "owner_id": { "_eq": "X-Excalibase-User-Id" } }'}
-        aria-invalid={!!error}
-        aria-describedby={error ? `${inputId}-error` : undefined}
+      <VisualJsonEditor
+        label={label}
+        text={value}
+        onTextChange={onChange}
+        parse={parseTree}
+        format={formatTree}
+        areaProps={{
+          id: inputId,
+          placeholder: '{ "owner_id": { "_eq": "X-Excalibase-User-Id" } }',
+          'aria-invalid': !!error,
+          'aria-describedby': error ? `${inputId}-error` : undefined,
+        }}
+        renderVisual={(tree, write) => <BoolExpVisual tree={tree} columns={columns} onChange={write} />}
       />
       {error && (
         <p id={`${inputId}-error`} className="text-xs text-red-400" data-testid={`${id}-error`}>
