@@ -21,26 +21,37 @@ import (
 	k8sunstructured "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// unsealVaultInteractive prompts for Shamir shares and unseals the vault.
-// This is the security gate — only someone with unseal keys can proceed.
-func unsealVaultInteractive(v *vault.Vault) error {
+// unlockCLIVault opens the vault for a command. An install whose server opens its own vault (single host,
+// automatic unseal) never gave its operator a share, so the command opens it with the server's key, which
+// whoever can run the command can read. Everywhere else the operator is asked for the shares (EXC-1188).
+func unlockCLIVault(v *vault.Vault, cfg config.AppConfig, readSecret func(prompt string) (string, error)) error {
 	if !v.Initialized() {
 		return fmt.Errorf("vault is not initialized — start the server first")
 	}
 	if !v.Sealed() {
 		return nil
 	}
+	if localVaultNeedsAutoReady(cfg) {
+		err := vault.EnsureReady(v, cfg.StoragePath+"/unseal.key", os.Getenv("VAULT_UNSEAL_KEY"))
+		if err == nil {
+			return nil
+		}
+		fmt.Fprintln(os.Stderr, err)
+	}
+	return unsealVaultInteractive(v, readSecret)
+}
 
+// unsealVaultInteractive prompts for Shamir shares, never echoed, and unseals the vault.
+func unsealVaultInteractive(v *vault.Vault, readSecret func(prompt string) (string, error)) error {
 	fmt.Println("\nVault is sealed. Enter unseal shares to proceed.")
 	fmt.Println("(Press Ctrl+C to cancel)")
-	scanner := bufio.NewScanner(os.Stdin)
 
 	for i := 1; ; i++ {
-		fmt.Printf("Share %d: ", i)
-		if !scanner.Scan() {
-			return fmt.Errorf("input cancelled")
+		share, err := readSecret(fmt.Sprintf("Share %d: ", i))
+		if err != nil {
+			return fmt.Errorf("input cancelled: %w", err)
 		}
-		share := strings.TrimSpace(scanner.Text())
+		share = strings.TrimSpace(share)
 		if share == "" {
 			return fmt.Errorf("empty share")
 		}
@@ -64,10 +75,10 @@ func unsealVaultInteractive(v *vault.Vault) error {
 	return nil
 }
 
-// openPlatformStoreCLI opens the platform store and requires an interactive
-// unseal of the vault that lives on it as proof of authority. Exits the
-// process on any failure; callers own closing the store.
-func openPlatformStoreCLI(dbURL string) *pgstore.Store {
+// openPlatformStoreCLI opens the platform store and the vault that lives on it;
+// opening the vault is the command's proof of authority. Exits the process on
+// any failure; callers own closing the store.
+func openPlatformStoreCLI(cfg config.AppConfig, dbURL string) *pgstore.Store {
 	sqlStore, err := pgstore.New(dbURL)
 	if err != nil {
 		log.Fatalf("Open database: %v", err)
@@ -77,7 +88,13 @@ func openPlatformStoreCLI(dbURL string) *pgstore.Store {
 		sqlStore.Close()
 		log.Fatalf("Open vault: %v", err)
 	}
-	if err := unsealVaultInteractive(v); err != nil {
+	unseal, err := config.LoadVaultUnseal()
+	if err != nil {
+		sqlStore.Close()
+		log.Fatalf("Vault unseal configuration: %v", err)
+	}
+	cfg.VaultUnseal = unseal
+	if err := unlockCLIVault(v, cfg, readSecretFromTerminal(os.Stdin)); err != nil {
 		sqlStore.Close()
 		log.Fatalf("Vault: %v", err)
 	}
@@ -96,7 +113,7 @@ func resetPasswordCLI() {
 		*dbURL = cfg.PlatformDBURL
 	}
 
-	sqlStore := openPlatformStoreCLI(*dbURL)
+	sqlStore := openPlatformStoreCLI(cfg, *dbURL)
 	defer sqlStore.Close()
 
 	// Find user
@@ -153,7 +170,7 @@ func recoverInstancesCLI() {
 		*dbURL = cfg.PlatformDBURL
 	}
 
-	sqlStore := openPlatformStoreCLI(*dbURL)
+	sqlStore := openPlatformStoreCLI(cfg, *dbURL)
 	defer sqlStore.Close()
 
 	ctx := context.Background()
