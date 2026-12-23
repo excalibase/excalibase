@@ -7,6 +7,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
+const deleteBackupsKey = "deleteBackups"
+
 // writeDeletionFailure answers a DELETE that failed.
 func (h *ProvisioningHandler) writeDeletionFailure(w http.ResponseWriter, projectID string, err error) {
 	if !h.answeredDeletionContinues(w, projectID, err) {
@@ -24,10 +26,10 @@ func (h *ProvisioningHandler) answeredDeletionContinues(w http.ResponseWriter, p
 		return false
 	}
 	writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{
-		"projectId":         projectID,
-		"status":            inst.Status,
+		projectParam:        projectID,
+		statusKey:           inst.Status,
 		"deletionContinues": true,
-		"deleteBackups":     inst.DeletionDeleteBackups,
+		deleteBackupsKey:    inst.DeletionDeleteBackups,
 		"message":           "the deletion did not finish yet; it goes on by itself and the project is then scheduled for deletion",
 	})
 	return true

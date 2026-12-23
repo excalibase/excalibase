@@ -411,10 +411,10 @@ func (h *ProvisioningHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if scheduled != nil {
 		log.Printf("tenant=%s action=deprovision status=scheduled", tenant)
 		writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{
-			"projectId":     projectID,
-			"status":        scheduled.Status,
-			"deletionDueAt": scheduled.DeletionDueAt,
-			"deleteBackups": scheduled.DeletionDeleteBackups || (opts.DeleteBackups != nil && *opts.DeleteBackups),
+			"projectId":      projectID,
+			"status":         scheduled.Status,
+			"deletionDueAt":  scheduled.DeletionDueAt,
+			deleteBackupsKey: scheduled.DeletionDeleteBackups || (opts.DeleteBackups != nil && *opts.DeleteBackups),
 		})
 		return
 	}

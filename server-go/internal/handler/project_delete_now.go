@@ -42,7 +42,7 @@ func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, 
 		h.auditDeleteNow(r, projectID)
 		if deleting != nil {
 			writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{
-				projectParam: projectID, statusKey: deleting.Status, "deleteBackups": true,
+				projectParam: projectID, statusKey: deleting.Status, deleteBackupsKey: true,
 			})
 			return
 		}

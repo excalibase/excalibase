@@ -32,7 +32,7 @@ func pauseRetryingError(reason string) error {
 func (s *ProvisioningService) recordDeletionRequest(projectID string, opts DeprovisionOptions) error {
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		return fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+		return fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
 	}
 	at := s.deletionClock().UTC()
 	inst.DeletionScheduledAt = &at
