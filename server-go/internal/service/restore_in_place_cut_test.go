@@ -16,7 +16,7 @@ import (
 // EXC-1213: an in-place restore cut at any cluster call must never delete a
 // database it has not replaced.
 
-var errClusterCut = errors.New("connection reset by peer")
+var errRestoreCut = errors.New("connection reset by peer")
 
 const originalUID = "original"
 
@@ -41,7 +41,7 @@ func (f *faults) fail(call string) error {
 			f.hit = call
 			f.untouched = f.intact() && !(f.carried && isRemoval(call))
 		}
-		return fmt.Errorf("%s: %w", call, errClusterCut)
+		return fmt.Errorf("%s: %w", call, errRestoreCut)
 	}
 	return nil
 }
@@ -291,7 +291,7 @@ func TestInPlaceRestore_AFailedDeleteSaysNothingWasChanged(t *testing.T) {
 	for kind, build := range map[string]func(*testing.T) *cutRestore{"postgres": postgresCutRestore(false), "mysql": mysqlCutRestore} {
 		t.Run(kind, func(t *testing.T) {
 			r := build(t)
-			r.mock.DeleteCRDError = errClusterCut
+			r.mock.DeleteCRDError = errRestoreCut
 			var outcome *InPlaceRestoreError
 			if err := r.run(); !errors.As(err, &outcome) || outcome.Public != RestoreNotStarted {
 				t.Fatalf("got %v", err)
@@ -342,7 +342,7 @@ func (c *countingReplace) ReplaceDatabase(ctx context.Context, inst *domain.Data
 // next restore reads the running cluster again.
 func TestInPlaceRestore_ADefinitionSavedBeforeANoopIsNotReused(t *testing.T) {
 	r := postgresCutRestore(false)(t)
-	r.mock.DeleteCRDError = errClusterCut
+	r.mock.DeleteCRDError = errRestoreCut
 	_ = r.run()
 	r.mock.DeleteCRDError = nil
 	_ = unstructured.SetNestedField(r.mock.CRDs[r.key].Object, "900Gi", "spec", "storage", "size")

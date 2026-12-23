@@ -70,7 +70,7 @@ var (
 	original = identityRead{id: "a", found: true}
 	rebuilt  = identityRead{id: "b", found: true}
 	noneLeft = identityRead{}
-	unread   = identityRead{err: errClusterCut}
+	unread   = identityRead{err: errRestoreCut}
 	broke    = []error{errors.New("never became ready")}
 )
 
@@ -124,7 +124,7 @@ func TestInPlaceGuard_AStoppedProjectWhoseDatabaseAnswersIsBackedUpFirst(t *test
 }
 
 func TestInPlaceGuard_AnUncheckedDatabaseStopsWithoutAdviceToRestore(t *testing.T) {
-	w, told, said := guardRun(t, inPlaceProject(), []error{unverified(errClusterCut)}, original)
+	w, told, said := guardRun(t, inPlaceProject(), []error{unverified(errRestoreCut)}, original)
 	row, _ := w.instances.FindByProjectID("proj-a")
 	if said != RestoreUnverified || row.FailureReason != RestoreUnverified || restoreSteps(w, "replace") != 1 || !slices.Equal(told.raised, []string{"proj-a"}) {
 		t.Errorf("said %q, project %q, staff %v, calls %v", said, row.FailureReason, told.raised, w.calls)
@@ -162,7 +162,7 @@ func (s secretFails) UpdateSecret(ctx context.Context, ns, name string, data map
 
 func TestInPlaceGuard_AnUnreadableSavedDefinitionReplacesNothing(t *testing.T) {
 	adapter, mock := inPlaceAdapter(t, "completed")
-	adapter.k8sClient = secretFails{MockClient: mock, read: errClusterCut}
+	adapter.k8sClient = secretFails{MockClient: mock, read: errRestoreCut}
 	err := adapter.ReplaceDatabase(context.Background(), backedUpSource(), map[string]interface{}{"targetImmediate": true})
 	if !errors.Is(err, ErrDatabaseNotReplaced) || mock.CRDs[srcCluster] == nil || slices.Contains(mock.Calls, "DeleteCRD:"+srcCluster) {
 		t.Errorf("got %v", err)
@@ -184,7 +184,7 @@ func TestInPlaceGuard_TheSavedDefinitionIsNeverLost(t *testing.T) {
 				now := metav1.Now()
 				mock.CRDs[srcCluster].SetDeletionTimestamp(&now)
 			}
-			_, err := replacementTemplate(context.Background(), secretFails{MockClient: mock, write: errClusterCut}, k8s.CNPGClusterGVR, inst, "src-postgres")
+			_, err := replacementTemplate(context.Background(), secretFails{MockClient: mock, write: errRestoreCut}, k8s.CNPGClusterGVR, inst, "src-postgres")
 			// A cluster on its way out is rebuilt from what was saved: nothing is written.
 			if terminating && err != nil {
 				t.Errorf("a terminating cluster's definition was rewritten: %v", err)
@@ -220,11 +220,11 @@ func TestInPlaceGuard_ADeleteUnderWayDoesNotStopWithItsCaller(t *testing.T) {
 type deleteUnanswered struct{ *k8s.MockClient }
 
 func (deleteUnanswered) DeleteCRD(context.Context, schema.GroupVersionResource, string, string) error {
-	return errClusterCut
+	return errRestoreCut
 }
 
 func (deleteUnanswered) CRDExists(context.Context, schema.GroupVersionResource, string, string) (bool, error) {
-	return false, errClusterCut
+	return false, errRestoreCut
 }
 
 // "Not replaced" is said only of a database seen to be there.
