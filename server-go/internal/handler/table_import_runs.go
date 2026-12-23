@@ -37,11 +37,10 @@ func (h *TableImportHandler) SetAnnouncer(announce func(ctx context.Context, pro
 
 func importFailure(err error) importrun.Failure {
 	status, known := importStatus(err)
-	// A failure is what the run's record keeps; the request's own answer is written from err itself.
-	kept := tableimport.Storable(err)
-	failure := importrun.Failure{Status: status, Message: importErrorMessage(kept), Known: known}
+	// A failure is what the run's record keeps: err prints our sentences, never the database's words.
+	failure := importrun.Failure{Status: status, Message: importErrorMessage(err), Known: known}
 	var rowErrs *tableimport.RowErrors
-	if errors.As(kept, &rowErrs) {
+	if errors.As(err, &rowErrs) {
 		failure.RowErrors = rowErrs.Errors
 	}
 	return failure
@@ -168,7 +167,7 @@ func (h *TableImportHandler) record(ctx context.Context, job importJob, result t
 	}
 	if loadErr != nil {
 		details[auditKeyOutcome] = sigKeyRefused
-		details["reason"] = importErrorMessage(tableimport.Storable(loadErr))
+		details["reason"] = importErrorMessage(loadErr)
 	}
 	encoded, _ := json.Marshal(details)
 	now := time.Now()

@@ -271,13 +271,13 @@ func classify(err error, chunkLines []int) error {
 	case "3F000":
 		return &FileError{Msg: "the schema does not exist"}
 	case "42501":
-		return &FileError{Msg: "the database refused: " + pqErr.Message, Stored: refused}
+		return &FileError{Msg: refused, told: "the database refused: " + pqErr.Message}
 	}
 	// Class 22 is a bad value, class 23 a broken constraint: both are a row.
 	if code := string(pqErr.Code); strings.HasPrefix(code, "22") || strings.HasPrefix(code, "23") {
 		return &RowErrors{Errors: []RowError{rowError(pqErr, fileLine(pqErr.Where, chunkLines))}}
 	}
-	return fmt.Errorf("the database refused the import: %s", pqErr.Message)
+	return &DatabaseError{State: string(pqErr.Code)}
 }
 
 func fileLine(where string, chunkLines []int) int {

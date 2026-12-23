@@ -594,5 +594,12 @@ func writeImportError(w http.ResponseWriter, err error) {
 	if errors.As(err, &rowErrs) {
 		body["rowErrors"] = rowErrs.Errors
 	}
+	// The caller's own rows are answered in the database's words; the log and the record never are.
+	if message, rows, ok := tableimport.DatabaseWords(err); ok {
+		body["error"] = message
+		if rows != nil {
+			body["rowErrors"] = rows
+		}
+	}
 	writeJSONStatus(w, status, body)
 }

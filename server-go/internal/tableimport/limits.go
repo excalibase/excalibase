@@ -75,8 +75,8 @@ var (
 type FileError struct {
 	Line int
 	Msg  string
-	// Stored is said instead of Msg in what is kept, where Msg is the database's own words (see Storable).
-	Stored string
+	// told is the database's own words, for the caller's answer alone (see DatabaseWords).
+	told string
 }
 
 func (e *FileError) Error() string {
@@ -92,8 +92,8 @@ type RowError struct {
 	Column  string `json:"column,omitempty"`
 	Value   string `json:"value,omitempty"`
 	Message string `json:"message"`
-	// Stored is what is kept of the row instead, where Message is the database's own words (see Storable).
-	Stored *RowError `json:"-"`
+	// told is the row in the database's own words, for the caller's answer alone (see DatabaseWords).
+	told *RowError
 }
 
 // RowErrors is a refused load: nothing was written.

@@ -133,7 +133,7 @@ func TestAsyncAnswersAtOnce(t *testing.T) {
 }
 
 func TestALostCommitAnswerIsReadFromTheDatabase(t *testing.T) {
-	for status, want := range map[string]Status{txCommitted: Completed, txAborted: Failed, "": Unknown} {
+	for status, want := range map[string]Status{txCommitted: Completed, txAborted: Failed, "": Running} {
 		store := NewMemoryStore()
 		h := start(t, newRunner(store, &fakeProbe{status: status}), func(ctx context.Context, hooks tableimport.Hooks) (tableimport.Result, error) {
 			if err := hooks.Begun(ctx, "42"); err != nil {
@@ -256,5 +256,43 @@ func TestAPanicInTheWorkIsRecorded(t *testing.T) {
 	run, err, done := h.Await(context.Background(), false)
 	if !done || err == nil || run.Status != Failed {
 		t.Fatalf("got %+v %v %v", run, err, done)
+	}
+}
+
+// A database that is restarting or paused answers later: a live server leaves the run to the reaper's retries, as for
+// a stopped server's run.
+func TestAnOutcomeThatCannotBeReadYetIsNotCalledUnknownAtOnce(t *testing.T) {
+	for name, probe := range map[string]*fakeProbe{"database away": {err: errors.New("starting up")}, "still committing": {status: txInProgress}} {
+		t.Run(name, func(t *testing.T) { assertLeftToTheReaper(t, probe) })
+	}
+}
+
+// assertLeftToTheReaper loses a commit's answer while probe cannot say, then lets the database answer.
+func assertLeftToTheReaper(t *testing.T, probe *fakeProbe) {
+	t.Helper()
+	store := NewMemoryStore()
+	r := newRunner(store, probe)
+	beat := time.Now().Add(time.Minute).UTC()
+	h := start(t, r, func(ctx context.Context, hooks tableimport.Hooks) (tableimport.Result, error) {
+		if err := hooks.Begun(ctx, "42"); err != nil {
+			return tableimport.Result{}, err
+		}
+		// The last beat is what the hour of retries counts from: it must not be written over.
+		if _, err := store.Heartbeat(ctx, project, store.all()[0].ID, beat); err != nil {
+			return tableimport.Result{}, err
+		}
+		return tableimport.Result{}, errors.New("connection reset")
+	})
+	run, err, _ := h.Await(context.Background(), false)
+	r.Wait(context.Background())
+	if got := stored(t, store, run.ID); err == nil || run.Status != Running || got.Status != Running || !got.HeartbeatAt.Time.Equal(beat) {
+		t.Fatalf("got %+v %v, stored %+v", run, err, got)
+	}
+	if _, err := store.Heartbeat(context.Background(), project, run.ID, time.Now().Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	probe.err, probe.status = nil, txCommitted
+	if _, err := r.ReapOnce(context.Background()); err != nil || stored(t, store, run.ID).Status != Completed {
+		t.Fatalf("after the database answered: %+v %v", stored(t, store, run.ID), err)
 	}
 }

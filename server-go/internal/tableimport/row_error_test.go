@@ -2,6 +2,7 @@ package tableimport
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -32,19 +33,16 @@ func TestARefusedRowNeverQuotesTheCell(t *testing.T) {
 		if !errors.As(classify(&tc.pqErr, []int{10, 11}), &rowErrs) {
 			t.Fatalf("%s: not a row error", tc.pqErr.Code)
 		}
-		if now := rowErrs.Errors[0]; now.Line != 11 || now.Message != tc.pqErr.Message {
-			t.Errorf("%s: the caller reads %+v", tc.pqErr.Code, now)
+		_, said, ok := DatabaseWords(rowErrs)
+		if !ok || said[0].Line != 11 || said[0].Message != tc.pqErr.Message {
+			t.Errorf("%s: the caller reads %+v", tc.pqErr.Code, said)
 		}
-		var kept *RowErrors
-		if !errors.As(Storable(rowErrs), &kept) {
-			t.Fatalf("%s: nothing to keep", tc.pqErr.Code)
-		}
-		got := kept.Errors[0]
+		got := rowErrs.Errors[0]
 		if got.Line != 11 || got.Column != tc.column || !strings.Contains(got.Message, tc.want) || got.Value != "" {
 			t.Errorf("%s: %+v, want column %q and %q", tc.pqErr.Code, got, tc.column, tc.want)
 		}
-		if strings.Contains(kept.Error(), cell) {
-			t.Errorf("%s: the sentence quotes the cell: %s", tc.pqErr.Code, kept.Error())
+		if printed := fmt.Sprintf("%v %+v", rowErrs, rowErrs.Errors); strings.Contains(printed, cell) {
+			t.Errorf("%s: printed with the cell: %s", tc.pqErr.Code, printed)
 		}
 	}
 }
@@ -58,13 +56,12 @@ func TestWhatATriggerSaysIsNotKept(t *testing.T) {
 		{Code: "23514", Message: cell, Constraint: cell, Column: cell, Where: where},
 	} {
 		refusal := classify(&pqErr, []int{10, 11})
-		if !strings.Contains(refusal.Error(), cell) {
-			t.Errorf("%s: the caller reads %s", pqErr.Code, refusal)
+		if said, _, ok := DatabaseWords(refusal); !ok || !strings.Contains(said, cell) {
+			t.Errorf("%s: the caller reads %s", pqErr.Code, said)
 		}
-		kept := Storable(refusal)
 		var rowErrs *RowErrors
-		if strings.Contains(kept.Error(), cell) || (errors.As(kept, &rowErrs) && rowErrs.Errors[0].Column != "") {
-			t.Errorf("%s: kept %s", pqErr.Code, kept)
+		if strings.Contains(refusal.Error(), cell) || (errors.As(refusal, &rowErrs) && rowErrs.Errors[0].Column != "") {
+			t.Errorf("%s: printed %s", pqErr.Code, refusal)
 		}
 	}
 }

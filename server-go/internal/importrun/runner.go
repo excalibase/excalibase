@@ -208,7 +208,10 @@ func (r *Runner) execute(ctx, workCtx context.Context, h *Handle, work Work, don
 		h.run.Error = droppedUnsaved
 	}
 	h.run.Accepted = h.close()
-	r.save(ctx, h.run)
+	// A run whose outcome is not known yet stays RUNNING in the store, for the reaper.
+	if h.run.Status != Running {
+		r.save(ctx, h.run)
+	}
 }
 
 // guarded turns a panic of the work into an error: it must not end the process.
@@ -244,7 +247,8 @@ func (r *Runner) conclude(ctx, runCtx context.Context, run Run, result tableimpo
 			run.Status, run.Error, run.ErrorStatus, run.Rows = Completed, "", 0, result.Rows
 			return run, nil
 		case probeErr != nil || status != txAborted:
-			run.Status, run.Error = Unknown, outcomeUnknown
+			// A database restarting or pausing answers later: the reaper asks again, as for a stopped server's run.
+			run.Status, run.Error, run.ErrorStatus, run.FinishedAt = Running, "", 0, nil
 			return run, err
 		}
 	}

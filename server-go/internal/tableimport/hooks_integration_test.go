@@ -133,3 +133,24 @@ func TestTheDatabaseAnswersForAnInterruptedLoad(t *testing.T) {
 		t.Fatalf("a refused load wrote: %v %v %v", exists, err, qerr)
 	}
 }
+
+// A trigger's own words, at a row or at commit, are printed by no error of the load.
+func TestATriggersWordsAreNotPrintedByTheError(t *testing.T) {
+	db := appPool(t)
+	loader := tableimport.Loader{StatementTimeout: time.Minute, LockTimeout: time.Second}
+	if _, err := db.Exec(`CREATE TABLE rowtime (n integer); CREATE TABLE atcommit (n integer);
+		CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'bad cell-marker %', NEW.n; END $$;
+		CREATE TRIGGER now BEFORE INSERT ON rowtime FOR EACH ROW EXECUTE FUNCTION refuse();
+		CREATE CONSTRAINT TRIGGER later AFTER INSERT ON atcommit DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()`); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"rowtime", "atcommit"} {
+		opts := options(table)
+		opts.Mode = tableimport.ModeAppend
+		_, err := loader.Load(context.Background(), db, opts, source(t))
+		var refusal *tableimport.DatabaseError
+		if !errors.As(err, &refusal) || refusal.State != "P0001" || strings.Contains(err.Error(), "cell-marker") {
+			t.Fatalf("%s: %v", table, err)
+		}
+	}
+}
