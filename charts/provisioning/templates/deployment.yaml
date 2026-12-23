@@ -123,6 +123,15 @@ spec:
                   name: {{ .Values.triageOwnerRef.existingSecret }}
                   key: {{ .Values.triageOwnerRef.existingSecretKey | default "key" }}
             {{- end }}
+            {{- /* Studio's help assistant: on only while this Secret holds a key (EXC-1190). */}}
+            {{- if not (hasKey .Values.env "HELP_BOT_API_KEY") }}
+            - name: HELP_BOT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: help-bot-creds
+                  key: api-key
+                  optional: true
+            {{- end }}
             - name: SIGNING_KEY_ACCESS_TTL_SECONDS
               value: {{ .Values.signingKey.accessTtlSeconds | default 3600 | quote }}
             - name: PROVISIONING_REPLICAS

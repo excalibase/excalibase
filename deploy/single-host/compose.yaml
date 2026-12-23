@@ -486,6 +486,11 @@ services:
       SES_ACCESS_KEY_ID: ${SES_ACCESS_KEY_ID:-}
       SES_SECRET_ACCESS_KEY: ${SES_SECRET_ACCESS_KEY:-}
       SES_REGION: ${SES_REGION:-us-east-1}
+      # Studio's help assistant answers from the public docs through a paid AI
+      # API; off while .env holds no key of yours. Both limits are optional.
+      HELP_BOT_API_KEY: ${HELP_BOT_API_KEY:-}
+      HELP_BOT_MONTHLY_USD: ${HELP_BOT_MONTHLY_USD:-20}
+      HELP_BOT_QUESTIONS_PER_DAY: ${HELP_BOT_QUESTIONS_PER_DAY:-20}
       # Backups go to the bundled store unless .env names an outside
       # S3-compatible bucket (R2, B2, S3) with all of BACKUP_DEFAULT_*.
       BACKUP_DEFAULT_ACCESS_KEY_ID: ${BACKUP_DEFAULT_ACCESS_KEY_ID:-excalibase-backups}

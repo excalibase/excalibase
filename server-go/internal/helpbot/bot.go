@@ -1,0 +1,208 @@
+// Package helpbot answers Studio users' questions from the published docs. It sends
+// the question and a few docs sections to an AI provider, never anything about a
+// project or account, gives the model no tools, and does not store or log questions.
+package helpbot
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
+)
+
+const (
+	docsURL = "https://excalibase.io/docs"
+
+	// MaxQuestionRunes is the longest question taken.
+	MaxQuestionRunes = 1000
+
+	requestTimeout = 30 * time.Second
+	dayWindow      = 48 * time.Hour
+	monthWindow    = 32 * 24 * time.Hour
+)
+
+var (
+	// ErrBadQuestion is an empty or over-long question.
+	ErrBadQuestion = errors.New("helpbot: the question is empty or too long")
+	// ErrDailyLimit is a user who has asked their questions for today.
+	ErrDailyLimit = errors.New("helpbot: daily question limit reached")
+	// ErrUnavailable is every other reason no answer can be given now: the month's money
+	// is spent, the provider refused or did not answer, or the count cannot be read.
+	ErrUnavailable = errors.New("helpbot: not available now")
+)
+
+// Config is the bot's settings. It is off while APIKey is empty.
+type Config struct {
+	APIKey string
+	// BaseURL is the provider's address; empty means its public one.
+	BaseURL string
+	// MonthlyUSD is the most the bot may spend in one calendar month.
+	MonthlyUSD float64
+	// PerUserPerDay is how many questions one user may ask in one UTC day.
+	PerUserPerDay int
+	// DocsPath is the docs file the image was built with; empty means DefaultDocsPath.
+	DocsPath string
+}
+
+// Source is a docs page an answer came from.
+type Source struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// Answer is what the user gets. Answered is false when the docs do not say.
+type Answer struct {
+	Answered bool     `json:"answered"`
+	Text     string   `json:"answer"`
+	Sources  []Source `json:"sources"`
+}
+
+// Bot answers questions. Every copy of the server spends the same two budgets.
+type Bot struct {
+	docs    *index
+	client  anthropic.Client
+	users   *ratelimit.Limiter
+	month   *ratelimit.Limiter
+	now     func() time.Time
+	timeout time.Duration
+}
+
+// New returns nil, with no error, when no API key is set.
+func New(cfg Config, counter ratelimit.Counter) (*Bot, error) {
+	if cfg.APIKey == "" {
+		return nil, nil
+	}
+	if cfg.PerUserPerDay < 1 {
+		return nil, fmt.Errorf("helpbot: questions per day must be at least 1, got %d", cfg.PerUserPerDay)
+	}
+	// Each question reserves its worst-case price, so the month's money buys this many.
+	questions := math.Floor(cfg.MonthlyUSD / worstCaseUSD())
+	if !(questions >= 1 && questions <= math.MaxInt32) {
+		return nil, fmt.Errorf("helpbot: the monthly cap of %v USD must buy at least one question", cfg.MonthlyUSD)
+	}
+	idx, err := loadIndex(cmp.Or(cfg.DocsPath, DefaultDocsPath))
+	if err != nil {
+		return nil, fmt.Errorf("helpbot: %w", err)
+	}
+	return &Bot{
+		docs:    idx,
+		client:  newClient(cfg.APIKey, cfg.BaseURL),
+		users:   ratelimit.NewLimiter(counter, "help-bot-user", cfg.PerUserPerDay, dayWindow),
+		month:   ratelimit.NewLimiter(counter, "help-bot-month", int(questions), monthWindow),
+		now:     time.Now,
+		timeout: requestTimeout,
+	}, nil
+}
+
+func cleanQuestion(question string) (string, error) {
+	question = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' {
+			return ' '
+		}
+		return r
+	}, question))
+	if question == "" || utf8.RuneCountInString(question) > MaxQuestionRunes {
+		return "", ErrBadQuestion
+	}
+	return question, nil
+}
+
+// Ask answers one question for one user.
+func (b *Bot) Ask(ctx context.Context, userID, question string) (Answer, error) {
+	question, err := cleanQuestion(question)
+	if err != nil {
+		return Answer{}, err
+	}
+	sections := search(b.docs, question)
+	if len(sections) == 0 {
+		return Answer{Sources: []Source{}}, nil
+	}
+	params, sent, err := buildRequest(question, sections)
+	if err != nil {
+		log.Printf("help bot: %v", err)
+		return Answer{}, ErrUnavailable
+	}
+	// From here the provider may bill whether or not the caller waits, so the count and
+	// the request run to their end even when the caller leaves.
+	ctx = context.WithoutCancel(ctx)
+	release, err := b.reserve(ctx, userID)
+	if err != nil {
+		return Answer{}, err
+	}
+	out, billed, err := b.complete(ctx, params)
+	if !billed {
+		release()
+	}
+	if err != nil {
+		return Answer{}, err
+	}
+	return toAnswer(out, sent), nil
+}
+
+// reserve counts the question against the user's day and the month's money, and
+// returns how to give both back.
+func (b *Bot) reserve(ctx context.Context, userID string) (func(), error) {
+	now := b.now().UTC()
+	userKey, monthKey := userID+"|"+now.Format(time.DateOnly), now.Format("2006-01")
+	user, err := take(ctx, b.users, userKey, ErrDailyLimit)
+	if err != nil {
+		return nil, err
+	}
+	month, err := take(ctx, b.month, monthKey, ErrUnavailable)
+	if err != nil {
+		refund(ctx, b.users, userKey, user)
+		return nil, err
+	}
+	return func() {
+		refund(ctx, b.users, userKey, user)
+		refund(ctx, b.month, monthKey, month)
+	}, nil
+}
+
+func take(ctx context.Context, limiter *ratelimit.Limiter, key string, full error) (ratelimit.Result, error) {
+	res, err := limiter.Take(ctx, key)
+	if err != nil {
+		log.Printf("help bot: count a question: %v", err)
+		return res, ErrUnavailable
+	}
+	if !res.Allowed {
+		return res, full
+	}
+	return res, nil
+}
+
+// refund that fails leaves the question counted, which only makes the limit stricter.
+func refund(ctx context.Context, limiter *ratelimit.Limiter, key string, taken ratelimit.Result) {
+	if err := limiter.Refund(ctx, key, taken); err != nil {
+		log.Printf("help bot: give a question back: %v", err)
+	}
+}
+
+// toAnswer takes links only from the sections that were sent, never from the model's text.
+func toAnswer(out reply, sent []Section) Answer {
+	answer := Answer{Sources: []Source{}}
+	if !out.Answered {
+		return answer
+	}
+	answer.Answered, answer.Text = true, strings.TrimSpace(out.Answer)
+	seen := map[string]bool{}
+	for _, number := range out.Sources {
+		if number < 1 || number > len(sent) || seen[sent[number-1].URL] {
+			continue
+		}
+		s := sent[number-1]
+		seen[s.URL] = true
+		answer.Sources = append(answer.Sources, Source{Title: s.Title, URL: s.URL})
+	}
+	return answer
+}

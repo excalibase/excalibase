@@ -98,13 +98,15 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		Serverless bool `json:"serverless"`
 		// StandbyMaxMinutes is the longest an app may keep its old copies warm after a blue-green switch (EXC-918).
 		StandbyMaxMinutes int `json:"standbyMaxMinutes"`
+		// HelpBot is whether Studio may offer the help assistant (EXC-1190).
+		HelpBot bool `json:"helpBot"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == singleHostMode, MySQL: cfg.MySQLCreationOn(), Functions: cfg.FunctionsAvailable(), Storage: cfg.FileStorage.Configured(), Serverless: cfg.ServerlessOffered(), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
+			SingleHost: cfg.ProvisionerMode == singleHostMode, MySQL: cfg.MySQLCreationOn(), Functions: cfg.FunctionsAvailable(), Storage: cfg.FileStorage.Configured(), Serverless: cfg.ServerlessOffered(), StandbyMaxMinutes: standbyMaxMinutes(cfg), HelpBot: cfg.HelpBot.Enabled()}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -211,6 +213,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	mountSimpleAuthRoutes(r, sqlStore, store, d, cfg.MySQLCreationOn())
 	mountAuthRoutes(r, d, studioSessionsHandler(sqlStore, d))
 	mountTrustRoutes(r, d)
+	mountHelpBotRoutes(r, d)
 	mountOrgAndAdminRoutes(r, cfg, d)
 	mountVaultAndSchemaRoutes(r, sqlStore, store, d)
 	mountProjectScopedRoutes(r, cfg, sqlStore, store, d)
@@ -411,6 +414,14 @@ func mountTrustRoutes(r *chi.Mux, d *handlerDeps) {
 		r.Use(d.rlTrustVerify)
 		d.trustVerifyHandler.Routes(r)
 	})
+}
+
+// mountHelpBotRoutes is Studio's help assistant, for a signed-in session only (EXC-1190).
+func mountHelpBotRoutes(r chi.Router, d *handlerDeps) {
+	if d.helpBotHandler == nil {
+		return
+	}
+	r.With(auth.RequireAuth, auth.RequireSessionCredential).Post("/api/help/ask", d.helpBotHandler.Ask)
 }
 
 // statusReadsPerMinute is the anonymous status reads one network may make per minute: a page load

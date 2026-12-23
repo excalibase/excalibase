@@ -406,6 +406,7 @@ POST /api/email/reset/send
 POST /api/email/verify/confirm
 POST /api/email/verify/resend
 POST /api/email/verify/send
+POST /api/help/ask
 POST /api/orgs/
 POST /api/orgs/invites/accept
 POST /api/orgs/{orgId}/iam/members/{userId}/policies/
