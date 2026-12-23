@@ -71,6 +71,7 @@ func matrixIAMHandler(members *fakePlatform) *handler.IAMHandler {
 
 // iamRouteCalls is every route of the IAM family, with a body where one is read.
 var iamRouteCalls = []struct{ method, path, body string }{
+	{http.MethodGet, "/api/orgs/org-a/iam/actions", ""},
 	{http.MethodGet, "/api/orgs/org-a/iam/policies/", ""},
 	{http.MethodPost, "/api/orgs/org-a/iam/policies/", `{"name":"p","document":{"version":1,"statements":[]}}`},
 	{http.MethodGet, "/api/orgs/org-a/iam/policies/pol-1", ""},

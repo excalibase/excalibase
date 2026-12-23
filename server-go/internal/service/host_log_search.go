@@ -43,7 +43,7 @@ func (s *ProvisioningService) searchHostLogStore(ctx context.Context, inst *doma
 		log.Printf("logs of a project with an unexpected id: engine log only")
 		return s.readEngineLog(ctx, inst, search)
 	}
-	out, err := s.getLogsFromLoki(ctx, s.hostLogStore, selector, inst.ProjectID, search)
+	out, err := s.getLogsFromLoki(ctx, s.hostLogStore, withoutPlatformJobs(selector, inst), inst.ProjectID, search)
 	if err == nil && out != "" {
 		return LogPage{Lines: out, KeptFor: keptFor}, nil
 	}

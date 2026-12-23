@@ -27,7 +27,7 @@ func TestParseAppLogLines_KeepsOnlyWhatIsNewer(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("lines = %+v", lines)
 	}
-	if lines[0].Text != "new line" || lines[0].Pod != "web-1" {
+	if lines[0].Text != "new line" || lines[0].Pod != "copy-1" {
 		t.Errorf("first = %+v", lines[0])
 	}
 	if len(lines[1].Text) != maxAppLogLineBytes {

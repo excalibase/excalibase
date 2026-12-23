@@ -81,7 +81,7 @@ func (a *adminOrgStore) FindPendingInviteByToken(context.Context, string, time.T
 func (a *adminOrgStore) AcceptPendingInvite(context.Context, string, string, time.Time) (*domain.PendingInvite, error) {
 	return nil, storage.ErrInviteInvalid
 }
-func (a *adminOrgStore) DeletePendingInvite(context.Context, int64) error { return nil }
+func (a *adminOrgStore) DeletePendingInvite(context.Context, string, int64) error { return nil }
 func (a *adminOrgStore) ListPendingInvites(context.Context, string) ([]*domain.PendingInvite, error) {
 	return nil, nil
 }

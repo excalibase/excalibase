@@ -15,6 +15,7 @@ const (
 // rung, and a write refuses a narrowed token. The store judges the caller again inside the change: a caller may not
 // hand out more than they hold, and only an Owner touches owner-level power.
 var iamRows = []Row{
+	{Methods: get, Pattern: "/api/orgs/{orgId}/iam/actions", Auth: AuthSession, Action: authz.IAMListPolicies, Param: ParamOrg, Owner: OwnerOrgMembership, MinRole: roleAdmin, Discloses: NoSecret, Note: "the actions a policy may name; " + noteIAMOff},
 	{Methods: get, Pattern: iamPoliciesRoute, Auth: AuthSession, Action: authz.IAMListPolicies, Param: ParamOrg, Owner: OwnerOrgMembership, MinRole: roleAdmin, Discloses: NoSecret, Note: "the built-in policies and the org's own; " + noteIAMOff},
 	{Methods: post, Pattern: iamPoliciesRoute, Trust: trustNone, Auth: AuthSession, Action: authz.IAMWritePolicy, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin, Note: "a policy that names more than the caller holds is refused; a project and a database are resolved and written by prj- id and internal key, and a foreign or unknown one is refused alike; an app, site, function or bucket is named by name, never looked up, so a name freed by a delete means whatever takes it next; " + noteIAMOff},
 	{Methods: get, Pattern: iamPolicyRoute, Auth: AuthSession, Action: authz.IAMListPolicies, Param: ParamOrg, Owner: OwnerOrgMembership, MinRole: roleAdmin, Discloses: NoSecret, Note: "one policy, built-in or the org's own; " + noteIAMOff},

@@ -38,6 +38,7 @@ function stub(world: World) {
     const data = (body: unknown) => Promise.resolve({ data: body });
     if (url === '/config') return data({ deploymentMode: 'cloud', appHosting: true, sites: true, features: {}, ...world.config });
     if (url === '/provision/p1') return world.projectError ? Promise.reject(new Error('boom')) : data(world.project ?? project());
+    if (url === '/postgres/catalog') return data({ majors: [{ major: '17', available: true }] });
     if (url === '/orgs') return data([{ id: 'org-1', name: 'Acme', role: 'owner' }]);
     if (url === '/tiers') return data([{ tier: 'FREE', cpu: '1', memory: '2Gi' }]);
     if (url.endsWith('/apps/')) return data(world.apps ?? []);
@@ -60,8 +61,10 @@ function Where() {
   return <div data-testid="where">{search}</div>;
 }
 
+let client: QueryClient;
+
 function renderAt(entry: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[entry]}>
@@ -463,5 +466,52 @@ describe('the add dialog while the project gets its first service (EXC-1035 U19)
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: 'Back' })).toBeDisabled();
     expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the add dialog while the first database is being made (EXC-1186)', () => {
+  const owner = { noDatabase: true, canAddDatabase: true };
+
+  async function createDatabase() {
+    renderAt('/project/p1?add=database');
+    const user = userEvent.setup();
+    await user.selectOptions(await screen.findByLabelText('Engine and version'), await screen.findByRole('option', { name: /PostgreSQL 17/ }));
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    return user;
+  }
+
+  test('shows the one-time password although the project no longer offers a database', async () => {
+    const world: World = { project: project(owner) };
+    stub(world);
+    vi.mocked(api.post).mockImplementation((async () => {
+      world.project = project();
+      return { data: { projectId: 'p1', password: 'Once-only-password-1', status: 'ACTIVE' } };
+    }) as never);
+    await createDatabase();
+    const dialog = screen.getByRole('dialog', { name: 'Add a service' });
+    expect(await within(dialog).findByTestId('otp-password')).toHaveTextContent('Once-only-password-1');
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Only an org admin or owner/)).not.toBeInTheDocument();
+    expect(screen.queryByText('This project already has a database.')).not.toBeInTheDocument();
+  });
+
+  test('cannot be closed while the request that carries the password is in flight', async () => {
+    const world: World = { project: project(owner) };
+    stub(world);
+    vi.mocked(api.post).mockImplementation((() => {
+      world.project = project();
+      void client.invalidateQueries();
+      return new Promise(() => {});
+    }) as never);
+    const user = await createDatabase();
+    // The refetched project has a database now, so the page behind the dialog is the filled one.
+    expect(await screen.findByText('The services in this project. Each one runs and reports on its own.')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Add a service' });
+    expect(within(dialog).getByRole('radio', { name: /^Database/ })).toBeChecked();
+    expect(within(dialog).getByRole('button', { name: 'Creating…' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Add a service' })).toBeInTheDocument();
   });
 });

@@ -343,12 +343,12 @@ func (c *Client) DeployLogTail(ctx context.Context, namespace, _, name, _ string
 	return strings.Join(out, "\n"), nil
 }
 
-// prefixedLines names the pod on each non-empty line of its log.
+// prefixedLines names the copy on each non-empty line of its log.
 func prefixedLines(pod, text string) []string {
 	var out []string
 	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
 		if line != "" {
-			out = append(out, pod+": "+line)
+			out = append(out, CopyLabel(pod)+": "+line)
 		}
 	}
 	return out

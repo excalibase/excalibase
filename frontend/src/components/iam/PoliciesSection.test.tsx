@@ -75,6 +75,7 @@ describe('PoliciesSection', () => {
     renderSection();
     await u.click(await screen.findByRole('button', { name: /new policy/i }));
     await u.type(screen.getByLabelText('Policy name'), 'ops');
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
     const editor = screen.getByLabelText('Policy document');
     await u.clear(editor);
     await u.click(editor);
@@ -89,6 +90,7 @@ describe('PoliciesSection', () => {
     renderSection();
     await u.click(await screen.findByRole('button', { name: /new policy/i }));
     await u.type(screen.getByLabelText('Policy name'), 'ops');
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
     await u.clear(screen.getByLabelText('Policy document'));
     await u.click(screen.getByLabelText('Policy document'));
     await u.paste('{ nope');
@@ -103,6 +105,7 @@ describe('PoliciesSection', () => {
     renderSection();
     await u.click(await screen.findByRole('button', { name: /new policy/i }));
     await u.type(screen.getByLabelText('Policy name'), 'ops');
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
     await u.clear(screen.getByLabelText('Policy document'));
     await u.click(screen.getByLabelText('Policy document'));
     await u.paste(JSON.stringify(DOC));
@@ -118,6 +121,7 @@ describe('PoliciesSection', () => {
     await u.click(within(await rowOf('deployers')).getByRole('button', { name: /edit/i }));
     expect(screen.getByLabelText('Policy name')).toHaveValue('deployers');
     expect(screen.getByLabelText('Policy name')).toBeDisabled();
+    await u.click(screen.getByRole('tab', { name: 'JSON' }));
     expect((screen.getByLabelText('Policy document') as HTMLTextAreaElement).value).toContain('project:Get*');
     await u.click(screen.getByRole('button', { name: 'Save policy' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/orgs/o1/iam/policies/pol-1', { name: 'deployers', document: DOC }));

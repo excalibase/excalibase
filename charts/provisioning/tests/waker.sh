@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# The serverless waker (EXC-995) is rendered only when the cluster serves cilium.io/v2/CiliumNetworkPolicy
-# (helm .Capabilities; no value); there is no flag: a DaemonSet whose token is bound to the waker audience and mounted nowhere
+# The serverless waker (EXC-995) is rendered only when serverless.enabled is true and the cluster serves
+# cilium.io/v2/CiliumNetworkPolicy (helm .Capabilities): a DaemonSet whose token is bound to the waker audience and mounted nowhere
 # else, an account no role is bound to, and a policy that lets it reach only
 # provisioning's in-cluster port and the project databases.
 #
@@ -69,11 +69,16 @@ if failures: sys.exit("%s: " % check + "; ".join(failures))
 ' "$check"
 }
 
-# No setting, no waker: nothing is rendered or demanded, and the render does not fail.
+# Off by default, on any cluster: nothing is rendered or demanded, and the render does not fail.
 render off
-render off --api-versions cilium.io/v2
-# A leftover waker.ciliumPolicy value changes nothing: the cluster decides, not a value.
+render off --api-versions cilium.io/v2/CiliumNetworkPolicy
+render off --api-versions cilium.io/v2/CiliumNetworkPolicy --set serverless.enabled=false
+# A missing block (helm upgrade --reuse-values) is off.
+render off --api-versions cilium.io/v2/CiliumNetworkPolicy --set serverless=null
+# A leftover waker.ciliumPolicy value changes nothing.
 render off --set waker.ciliumPolicy=true
-# The cluster serves CiliumNetworkPolicy: the policy and the env render, with no value set.
-render cilium --api-versions cilium.io/v2/CiliumNetworkPolicy
+# On, without Cilium: nobody could reach the waker, so it stays off.
+render off --set serverless.enabled=true --api-versions cilium.io/v2
+# On, and the cluster serves CiliumNetworkPolicy: the waker, its policy and the env render.
+render cilium --set serverless.enabled=true --api-versions cilium.io/v2/CiliumNetworkPolicy
 echo "waker chart cases passed"

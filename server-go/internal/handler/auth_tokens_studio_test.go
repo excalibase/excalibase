@@ -190,7 +190,7 @@ func TestRevokeToken_PlatformAdminCannotRevokeAnotherCustomersToken(t *testing.T
 	victim := f.mint("leaked", tokenUser, scopesRead, nil)
 
 	w := doAuthRequest(f.r, "DELETE", routeAuthTokens+"/"+auth.HashToken(victim), admin, "")
-	if w.Code != http.StatusForbidden {
+	if w.Code != http.StatusNotFound {
 		t.Fatalf(statusFmt, w.Code, w.Body.String())
 	}
 	if got := auditOf(f, actionRevoke); len(got) != 0 {
@@ -206,7 +206,7 @@ func TestRevokeToken_HumanCannotRevokeAServiceToken(t *testing.T) {
 	f.ts.tokens[auth.HashToken(svc)].Permissions = []string{"vault:read"}
 
 	w := doAuthRequest(f.r, "DELETE", routeAuthTokens+"/"+auth.HashToken(svc), session, "")
-	if w.Code != http.StatusForbidden {
+	if w.Code != http.StatusNotFound {
 		t.Fatalf(statusFmt, w.Code, w.Body.String())
 	}
 	if f.ts.tokens[auth.HashToken(svc)] == nil {
@@ -226,7 +226,7 @@ func TestRevokeToken_AnotherUserCannotRevokeOrLearnAboutMyToken(t *testing.T) {
 		t.Error("another user's list must not show my token")
 	}
 	w := doAuthRequest(f.r, "DELETE", routeAuthTokens+"/"+auth.HashToken(mine), bob, "")
-	if w.Code != http.StatusForbidden {
+	if w.Code != http.StatusNotFound {
 		t.Fatalf(statusFmt, w.Code, w.Body.String())
 	}
 	if f.meStatus(mine) != http.StatusOK {

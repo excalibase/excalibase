@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/studiooauth"
@@ -365,6 +366,26 @@ func TestOAuthNeverSignsInAsAServicePrincipal(t *testing.T) {
 	h := newOAuthHarness(t, false)
 	h.users.users["svc"] = &domain.User{ID: "svc", Username: "svc-auth", Email: "dev@example.com", Kind: domain.UserKindService}
 	if loc := redirectedTo(t, h.callback("st4te")); loc.Query().Get("oauth_error") != "account_conflict" {
+		t.Fatalf("redirected to %s", loc)
+	}
+}
+
+func TestOAuthSaysAnAccountIsWaitingToBeDeleted(t *testing.T) {
+	h := newOAuthHarness(t, false)
+	h.users.users["u-dev"] = &domain.User{ID: "u-dev", Username: "dev", Email: "dev@example.com"}
+	h.auth.SetDeletionQueue(deletionQueue{pending: accountdelete.PendingCancellable})
+	if loc := redirectedTo(t, h.callback("st4te")); loc.Query().Get("oauth_error") != "deletion_pending" {
+		t.Fatalf("redirected to %s", loc)
+	}
+}
+
+// The identity already linked to the account takes its own path to the same refusal.
+func TestOAuthOfALinkedIdentitySaysTheAccountIsBeingDeleted(t *testing.T) {
+	h := newOAuthHarness(t, false)
+	h.users.users["u-dev"] = &domain.User{ID: "u-dev", Username: "dev", Email: "dev@example.com"}
+	h.identities.links["github/4242"] = "u-dev"
+	h.auth.SetDeletionQueue(deletionQueue{pending: accountdelete.PendingFinal})
+	if loc := redirectedTo(t, h.callback("st4te")); loc.Query().Get("oauth_error") != "deletion_running" {
 		t.Fatalf("redirected to %s", loc)
 	}
 }

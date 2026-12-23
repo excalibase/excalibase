@@ -1,0 +1,44 @@
+[
+ {
+  "title": "Backup and restore",
+  "heading": "Restore",
+  "url": "https://excalibase.io/docs/provisioning/backup-restore/",
+  "text": "Made-up fixture. To restore a backup of a project, open Backups and choose Restore."
+ },
+ {
+  "title": "Sign in with OAuth",
+  "heading": "Providers",
+  "url": "https://excalibase.io/docs/auth/oauth/",
+  "text": "Made-up fixture. Your end users sign in with OAuth after you add a provider."
+ },
+ {
+  "title": "REST filtering",
+  "heading": "Filter rows",
+  "url": "https://excalibase.io/docs/rest/filtering/",
+  "text": "Made-up fixture. The REST API can filter rows with query parameters."
+ },
+ {
+  "title": "Sites",
+  "heading": "Publish",
+  "url": "https://excalibase.io/docs/sites/",
+  "text": "Made-up fixture. Publish a static site by uploading its files."
+ },
+ {
+  "title": "Self-hosting on a single host",
+  "heading": "Docker",
+  "url": "https://excalibase.io/docs/self-hosting/single-host/",
+  "text": "Made-up fixture. Self-host with Docker on a single machine using one compose file."
+ },
+ {
+  "title": "Storage",
+  "heading": "Upload",
+  "url": "https://excalibase.io/docs/storage/",
+  "text": "Made-up fixture. Upload a file to the storage API of your project database."
+ },
+ {
+  "title": "Functions",
+  "heading": "Deploy",
+  "url": "https://excalibase.io/docs/serverless-functions/",
+  "text": "Made-up fixture. Deploy a function to your project and call it with GraphQL."
+ }
+]

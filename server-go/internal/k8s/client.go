@@ -43,9 +43,9 @@ type Client struct {
 	storage      StorageReserver
 	canaryStatus CanaryStatus
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
-	mysql               bool
-	sshBastion          bool
-	volumeRoomNamespace string // where the LVM driver reports each server's volume room; empty checks nothing per server
+	mysql      bool
+	sshBastion bool
+	volumeRoomSettings
 	// nodeFailureSeconds is how long tenant pods tolerate a node that is not ready or unreachable; 0 is the cluster default.
 	nodeFailureSeconds int
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).
@@ -359,16 +359,6 @@ func ProjectPodsExceptApps() metav1.LabelSelector {
 	}}}
 }
 
-// DeleteNamespace deletes a K8s namespace. An already-absent namespace is a
-// success so a retried teardown is idempotent.
-func (c *Client) DeleteNamespace(ctx context.Context, name string) error {
-	err := c.clientset.CoreV1().Namespaces().Delete(ctx, name, metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	return err
-}
-
 // NamespaceExists reports whether the namespace object is still present. A
 // namespace in Terminating is still present — that is the point.
 func (c *Client) NamespaceExists(ctx context.Context, name string) (bool, error) {
@@ -377,7 +367,7 @@ func (c *Client) NamespaceExists(ctx context.Context, name string) (bool, error)
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("get namespace %s: %w", name, err)
+		return false, fmt.Errorf(errGetNamespaceFormat, name, err)
 	}
 	return true, nil
 }

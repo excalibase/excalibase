@@ -37,6 +37,7 @@ func (h *OrgHandler) mountOrgSubroutes(r chi.Router) {
 	h.mountPlanBudgetRoutes(r)
 	h.mountRetainedBackupRoutes(r)
 	h.mountIAMRoutes(r)
+	r.Delete("/invites/{inviteId}", h.CancelPendingInvite)
 	r.Get("/my-access", h.MyAccess)
 }
 

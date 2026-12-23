@@ -13,6 +13,8 @@ type ProjectService struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	// NoDatabase marks the database entry of a project that has none.
+	NoDatabase bool `json:"noDatabase,omitempty"`
 }
 
 // StuckService is an app or a site that still hangs on a container marked DELETED, with

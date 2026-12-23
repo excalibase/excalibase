@@ -55,13 +55,30 @@ S3GATEWAY_TOKEN_UID="${S3GATEWAY_TOKEN_UID:-65531}"
 mkdir -p "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
 chmod 0755 "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
 
+# Every call has a time limit: a server that takes the connection and never
+# answers must not hold the install for ever. The status checks ask for less.
+curl() { command curl --connect-timeout 5 --max-time 120 "$@"; }
+
+# A first start on a slow machine takes minutes: provisioning creates its
+# database schema before it listens. Waited for 15 minutes by the clock.
 echo "[1/5] waiting for provisioning at $PROV_URL ..."
-for _ in $(seq 1 60); do
-  if curl -sf "$PROV_URL/healthz" >/dev/null 2>&1; then
-    echo "  provisioning up"; break
+started=$(date +%s)
+told=0
+until curl -sf --max-time 5 "$PROV_URL/healthz" >/dev/null 2>&1; do
+  waited=$(($(date +%s) - started))
+  if [ "$waited" -ge 900 ]; then
+    echo "ERROR: provisioning did not answer at $PROV_URL/healthz after 15 minutes." >&2
+    echo "       See why with 'docker compose logs provisioning' (or 'podman compose ...')," >&2
+    echo "       then run 'docker compose up -d' again." >&2
+    exit 1
+  fi
+  if [ $((waited - told)) -ge 30 ]; then
+    told=$waited
+    echo "  still waiting for provisioning, ${waited}s so far; a first start can take several minutes"
   fi
   sleep 2
 done
+echo "  provisioning up"
 
 # token_valid <file> — a capability token may always call /api/auth/me, so this
 # check works for every token shape without widening any permission list.
@@ -101,7 +118,7 @@ signing_key_present() {
 # being taken for a waiting vault.
 vault_state() {
   for _ in $(seq 1 60); do
-    state=$(curl -fsS "$PROV_URL/api/vault/status" 2>/dev/null |
+    state=$(curl -fsS --max-time 5 "$PROV_URL/api/vault/status" 2>/dev/null |
       jq -r 'if (.initialized|not) then "uninitialized" elif .sealed then "sealed" else "open" end' 2>/dev/null) || state=
     case "$state" in open | sealed | uninitialized) echo "$state"; return 0 ;; esac
     sleep 2

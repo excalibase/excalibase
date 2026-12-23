@@ -35,6 +35,9 @@ func (u VaultUnseal) Manual() bool { return u.Provider == UnsealProviderManual }
 // LoadVaultUnseal reads the unseal settings from the environment.
 func LoadVaultUnseal() (VaultUnseal, error) { return ParseVaultUnseal(os.Getenv) }
 
+// VaultUnsealKey is the plaintext unseal key from the environment, "" where the server keeps it in its file.
+func VaultUnsealKey() string { return os.Getenv("VAULT_UNSEAL_KEY") }
+
 // ParseVaultUnseal validates the unseal settings. There is no fallback between
 // providers: material for one provider set alongside another is refused, so a
 // KMS install can never quietly boot from a plaintext key.

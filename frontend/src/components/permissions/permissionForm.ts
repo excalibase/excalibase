@@ -59,7 +59,9 @@ export function initialForm(op: Operation, existing: AnyPermission | undefined):
   };
 }
 
-function expressionError(text: string, label: string): string | undefined {
+// An expression still as the server gave it is not judged again: a column or limit change must save beside it.
+function expressionError(text: string, label: string, loaded: string | undefined): string | undefined {
+  if (loaded?.trim() && text === loaded) return undefined;
   if (!text.trim()) return `Choose a ${label}: without any checks, owner only, or write an expression.`;
   return validateBoolExpText(text).error ?? undefined;
 }
@@ -96,10 +98,10 @@ function columnsError(op: Operation, form: PermissionForm): string | undefined {
   return undefined;
 }
 
-export function formErrors(op: Operation, form: PermissionForm): FormErrors {
+export function formErrors(op: Operation, form: PermissionForm, loaded?: PermissionForm): FormErrors {
   const errors: FormErrors = {};
-  if (usesFilter(op)) errors.filter = expressionError(form.filter, 'row filter');
-  if (usesCheck(op)) errors.check = expressionError(form.check, 'row check');
+  if (usesFilter(op)) errors.filter = expressionError(form.filter, 'row filter', loaded?.filter);
+  if (usesCheck(op)) errors.check = expressionError(form.check, 'row check', loaded?.check);
   if (usesColumns(op)) errors.columns = columnsError(op, form);
   if (op === 'select') errors.limit = limitError(form.limit);
   if (usesPresets(op)) errors.presets = presetsError(form.presets);

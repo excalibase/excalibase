@@ -167,6 +167,16 @@ func (r *R2Client) ListMultipartParts(ctx context.Context, projectID, bucketID, 
 }
 
 func (r *R2Client) ListOpenMultipartUploads(ctx context.Context, projectID string, window UploadWindow, limit int) ([]OpenUpload, error) {
+	return r.listOpenUploads(ctx, projectID, stagingObjectKey(multipartStagingPrefix+"_"), window, limit)
+}
+
+// ListOpenResumableUploads is ListOpenMultipartUploads for resumable uploads.
+func (r *R2Client) ListOpenResumableUploads(ctx context.Context, projectID string, window UploadWindow, limit int) ([]OpenUpload, error) {
+	return r.listOpenUploads(ctx, projectID, stagingObjectKey(resumableStagingPrefix+"_"), window, limit)
+}
+
+// listOpenUploads lists the project's open uploads on staging keys that start with staged.
+func (r *R2Client) listOpenUploads(ctx context.Context, projectID, staged string, window UploadWindow, limit int) ([]OpenUpload, error) {
 	if projectID == "" {
 		return nil, fmt.Errorf("r2: project id required")
 	}
@@ -181,7 +191,7 @@ func (r *R2Client) ListOpenMultipartUploads(ctx context.Context, projectID strin
 		for _, upload := range out.Uploads {
 			bucketID, key, found := strings.Cut(strings.TrimPrefix(aws.ToString(upload.Key), prefix), "/")
 			started := aws.ToTime(upload.Initiated)
-			if found && len(open) < limit && strings.HasPrefix(key, stagingObjectKey(multipartStagingPrefix+"_")) && window.holds(started) {
+			if found && len(open) < limit && strings.HasPrefix(key, staged) && window.holds(started) {
 				open = append(open, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: key, UploadID: aws.ToString(upload.UploadId), Initiated: started})
 			}
 		}

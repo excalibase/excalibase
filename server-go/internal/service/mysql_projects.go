@@ -361,6 +361,10 @@ func (s *ProvisioningService) reserveMySQLPlan(ctx context.Context, inst *domain
 		return err
 	}
 	apply := func() error {
+		// Read again while the storage is held: another change may have taken the room (EXC-1191).
+		if err := s.requireMySQLDiskGrowth(ctx, inst, cluster, disk); err != nil {
+			return err
+		}
 		return s.growDisk(ctx, inst, disk, func() error {
 			return mysql.SetPlan(ctx, inst.Namespace, inst.ProjectID, plan, disk)
 		})
@@ -419,6 +423,7 @@ func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *do
 		StorageSize: disk.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		Instances: instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, k8s.MySQLPodSelector(inst.Infra)), CPU: cpu, Memory: memory,
 		Parameters: map[string]string{}, TunableParameters: []string{},
+		DiskGrowFailed: s.diskGrowFailed(ctx, inst, "app.kubernetes.io/created-by=moco,app.kubernetes.io/instance="+cluster.GetName()),
 	}, nil
 }
 

@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { removeOrgMember, updateOrgMemberRole, type OrgAction, type OrgMember } from '../../api/orgs';
+import { cancelOrgInvite, removeOrgMember, updateOrgMemberRole, type OrgAction, type OrgMember, type PendingInvite } from '../../api/orgs';
 import { serverErrorMessage } from '../../utils/serverError';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { SkeletonTable } from '../../components/ui/Skeleton';
@@ -10,7 +10,7 @@ import { MemberPolicies } from '../../components/iam/MemberPolicies';
 import { InviteForm } from './InviteForm';
 import { MemberPolicyChips } from './MemberPolicyChips';
 import { PendingInvites } from './PendingInvites';
-import { membersKey, useOrgInvites, useOrgMembers } from './useOrgMembers';
+import { invitesKey, membersKey, useOrgInvites, useOrgMembers } from './useOrgMembers';
 
 interface Props {
   readonly orgId: string;
@@ -29,6 +29,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
   const invites = useOrgInvites(orgId);
   const [policiesOf, setPoliciesOf] = useState<string | null>(null);
   const [removing, setRemoving] = useState<OrgMember | null>(null);
+  const [cancelling, setCancelling] = useState<PendingInvite | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const change = useMutation({
@@ -48,6 +49,14 @@ export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
     const target = removing;
     setRemoving(null);
     await attempt(() => removeOrgMember(orgId, target.userId), 'The member was not removed');
+  };
+
+  const confirmCancel = async () => {
+    if (!cancelling) return;
+    const target = cancelling;
+    setCancelling(null);
+    await attempt(() => cancelOrgInvite(orgId, target.id), 'The invite was not cancelled');
+    await client.invalidateQueries({ queryKey: invitesKey(orgId) });
   };
 
   const canRole = can('iam:UpdateMember');
@@ -106,7 +115,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
         </div>
       )}
       {can('iam:InviteMember') && <InviteForm orgId={orgId} />}
-      <PendingInvites invites={invites.data ?? []} />
+      <PendingInvites invites={invites.data ?? []} onCancel={can('iam:InviteMember') ? setCancelling : undefined} />
       <ConfirmModal
         open={removing !== null}
         onClose={() => setRemoving(null)}
@@ -114,6 +123,15 @@ export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
         title="Remove member"
         message={`Remove ${removing?.username ?? ''} from the organization? They lose access to its projects at once.`}
         confirmLabel="Remove"
+        destructive
+      />
+      <ConfirmModal
+        open={cancelling !== null}
+        onClose={() => setCancelling(null)}
+        onConfirm={() => { void confirmCancel(); }}
+        title="Cancel invite"
+        message={`Cancel the invite for ${cancelling?.email ?? ''}? The link in it stops working at once.`}
+        confirmLabel="Cancel invite"
         destructive
       />
     </section>

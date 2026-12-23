@@ -102,8 +102,13 @@ func (s *Service) reapBucket(ctx context.Context, bucket Bucket, cutoff time.Tim
 	if err != nil {
 		return err
 	}
+	resumable := resumableStaged(staged)
 	for _, upload := range staged {
-		if !upload.LastModified.Before(cutoffFor(upload.UploadID, cutoff)) {
+		limit := cutoffFor(upload.UploadID, cutoff)
+		if resumable[upload.UploadID] {
+			limit = cutoff.Add(-MultipartTTL)
+		}
+		if !upload.LastModified.Before(limit) {
 			continue
 		}
 		if err := s.objects.DeleteStagingObject(ctx, bucket.ProjectID, bucket.ID, upload.UploadID); err != nil {
@@ -112,6 +117,28 @@ func (s *Service) reapBucket(ctx context.Context, bucket Bucket, cutoff time.Tim
 		report.Deleted = append(report.Deleted, bucket.Name+"/"+stagingObjectKey(upload.UploadID))
 	}
 	return nil
+}
+
+// resumableStaged names what belongs to resumable uploads: the state tusd keeps
+// (".info", written once when the upload starts, and ".part") and the joined
+// object the state belongs to. They live as long as a multipart upload may.
+func resumableStaged(staged []StagedUpload) map[string]bool {
+	resumable := map[string]bool{}
+	for _, upload := range staged {
+		if id, found := strings.CutSuffix(upload.UploadID, ".info"); found {
+			resumable[id], resumable[upload.UploadID], resumable[id+".part"] = true, true, true
+		}
+		if strings.HasSuffix(upload.UploadID, ".part") {
+			resumable[upload.UploadID] = true
+		}
+	}
+	return resumable
+}
+
+// resumableUploadLister is a store that can list the resumable uploads still
+// holding parts; the gateway's own listing leaves them out.
+type resumableUploadLister interface {
+	ListOpenResumableUploads(ctx context.Context, projectID string, window UploadWindow, limit int) ([]OpenUpload, error)
 }
 
 // cutoffFor is the age a staged object must pass to be reaped. A multipart upload's joined object may be
@@ -131,9 +158,17 @@ func (s *Service) reapStaleMultipart(ctx context.Context, projectID string, cuto
 	if err != nil {
 		return nil // a blob plane without multipart has none to end
 	}
-	stale, err := store.ListOpenMultipartUploads(ctx, projectID, UploadWindow{StartedBefore: cutoff.Add(-MultipartTTL)}, reaperPageSize)
+	window := UploadWindow{StartedBefore: cutoff.Add(-MultipartTTL)}
+	stale, err := store.ListOpenMultipartUploads(ctx, projectID, window, reaperPageSize)
 	if err != nil {
 		return err
+	}
+	if lister, ok := store.(resumableUploadLister); ok {
+		resumable, err := lister.ListOpenResumableUploads(ctx, projectID, window, reaperPageSize)
+		if err != nil {
+			return err
+		}
+		stale = append(stale, resumable...)
 	}
 	for _, upload := range stale {
 		err := store.AbortMultipartUpload(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID)

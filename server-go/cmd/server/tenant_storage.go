@@ -121,3 +121,15 @@ func startStorageMetrics(ctx context.Context, budget *storagebudget.Budget) {
 		}
 	}()
 }
+
+// mustTenantStorageBudget is the tenant disk budget, once the cluster's tenant storage has been checked.
+func mustTenantStorageBudget(cfg config.AppConfig, client k8s.KubeClient) *storagebudget.Budget {
+	budget, err := buildStorageBudget(cfg, client)
+	if err != nil {
+		log.Fatalf("storage budget: %v", err)
+	}
+	if err := verifyTenantStorage(context.Background(), cfg, client, budget); err != nil {
+		log.Fatalf("tenant storage: %v", err)
+	}
+	return budget
+}

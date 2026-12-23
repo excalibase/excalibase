@@ -731,7 +731,8 @@ type OrgStore interface {
 	// AcceptPendingInvite spends the invite and adds the user to its org in
 	// one transaction, so a token joins exactly one account.
 	AcceptPendingInvite(ctx context.Context, tokenHash, userID string, now time.Time) (*domain.PendingInvite, error)
-	DeletePendingInvite(ctx context.Context, id int64) error
+	// DeletePendingInvite removes one invite of the org, or ErrInviteInvalid when the org holds no such invite.
+	DeletePendingInvite(ctx context.Context, orgID string, id int64) error
 	ListPendingInvites(ctx context.Context, orgID string) ([]*domain.PendingInvite, error)
 }
 

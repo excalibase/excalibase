@@ -20,6 +20,7 @@ var ownerlessSessionRoutes = map[string]string{
 	"GET /api/alerts/":                       "the handler scopes the list to the caller's projects",
 	"GET /api/alerts/history":                "the handler scopes the list to the caller's projects",
 	"GET /api/auth/me":                       "the caller's own identity",
+	"POST /api/help/ask":                     "a question answered from the published docs; nothing of any account is read, and each user has a daily limit (EXC-1190)",
 	"GET /api/auth/mfa/":                     "whether the caller's own account has two-step sign-in on",
 	"POST /api/auth/mfa/enroll":              "the caller sets up two-step sign-in for themself",
 	"POST /api/auth/mfa/enroll/confirm":      "the caller confirms their own set-up with a code",

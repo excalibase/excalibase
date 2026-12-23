@@ -18,10 +18,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/auth"
-	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/credits"
-	"github.com/excalibase/provisioning-poc/internal/dbid"
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/dockerapps"
 	"github.com/excalibase/provisioning-poc/internal/email"
@@ -168,16 +166,10 @@ func runServer(cfg config.AppConfig) {
 	bootstrapDefaultOrgIfNeeded(cfg, sqlStore)
 
 	k8sClient := buildK8sClient(cfg)
-	storageBudget, err := buildStorageBudget(cfg, k8sClient)
-	if err != nil {
-		log.Fatalf("storage budget: %v", err)
-	}
-	if err := verifyTenantStorage(context.Background(), cfg, k8sClient, storageBudget); err != nil {
-		log.Fatalf("tenant storage: %v", err)
-	}
+	storageBudget := mustTenantStorageBudget(cfg, k8sClient)
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
-	startStorageMetrics(context.Background(), storageBudget)
+	startPlatformMetrics(context.Background(), storageBudget, sqlStore)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
 	warnTenantsHoldingNetRaw(dockerClientRef)
@@ -206,12 +198,16 @@ func runServer(cfg config.AppConfig) {
 	})
 	// Function invocation keeps a runtime client per project; a teardown drops it at once.
 	provSvc.AddDeletionObserver(fnHandler)
-	provSvc.SetStorageBudget(storageBudget)
+	wireDiskRoom(provSvc, k8sClient, storageBudget)
 	wireReplicaBuilder(cfg, provSvc, k8sClient)
 	// A project claimed for teardown must not keep an open pool on a database
 	// that is going away.
 	provSvc.AddDeletionObserver(projectDB)
 	provSvc.AddCredentialObserver(projectDB)
+
+	// Before the handlers are built: that starts sweeps which announce project changes (EXC-1128).
+	suspensionCatchUp, policyPub := announceProjectChanges(cfg, provSvc)
+	defer closePolicyPublisher(policyPub)
 
 	deps := buildHandlerDeps(handlerDepsArgs{
 		cfg:              cfg,
@@ -276,19 +272,14 @@ func runServer(cfg config.AppConfig) {
 		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, singleHostEndpoints, newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), lifecycleClaimer))
 	}
 
-	suspensionCatchUp := newSuspensionCatchUp(deps.suspensions)
+	suspensionCatchUp.source = deps.suspensions
 	var standingAnnouncer service.StandingAnnouncer
-	policyPub, err := newPolicyPublisher(cfg, suspensionCatchUp.options(provisioningNatsOptions(cfg))...)
-	if err != nil {
-		log.Printf("WARN: policy change publisher: %v", err)
-	} else {
-		defer policyPub.Close()
+	if policyPub != nil {
 		// Permission writes evict the document the engine caches (EXC-370).
 		deps.permissionHandler.SetPublisher(policyPub)
 		// DDL reshapes the schema the engine caches for thirty minutes, so it
 		// rides the same subject (EXC-437).
 		deps.schemaHandler.SetPublisher(policyPub)
-		provSvc.SetProjectEventPublisher(policyPub)
 		// A suspension is announced the same way, and retried until the bus takes
 		// it: the engine and auth cache a project for up to an hour (EXC-845).
 		suspensionAnnouncer := service.NewDefaultSuspensionAnnouncer(policyPub)
@@ -539,9 +530,11 @@ type handlerDeps struct {
 	oauthHandler      *handler.StudioOAuthHandler
 	// trustVerifyHandler is how a limited account verifies with GitHub (EXC-899); nil leaves the routes unmounted.
 	trustVerifyHandler *handler.TrustVerifyHandler
-	ssoHandler         *handler.SSOProvidersHandler
-	svcAcctHandler     *handler.ServiceAccountHandler
-	orgHandler         *handler.OrgHandler
+	// helpBotHandler is Studio's help assistant (EXC-1190); nil, and unmounted, without its key.
+	helpBotHandler *handler.HelpBotHandler
+	ssoHandler     *handler.SSOProvidersHandler
+	svcAcctHandler *handler.ServiceAccountHandler
+	orgHandler     *handler.OrgHandler
 	// creditsHandler serves credits (EXC-866); nil when the store keeps no ledger.
 	creditsHandler *handler.CreditsHandler
 	// planBudgetHandler shows an org its plan budget (EXC-901); nil when the store cannot report it.
@@ -608,6 +601,8 @@ type handlerDeps struct {
 	keyFailureGuard auth.FailureGuard
 	// rlOrgCreate bounds organization creation per user (EXC-553).
 	rlOrgCreate func(http.Handler) http.Handler
+	// createBudget bounds project and database creates per person and per org (EXC-1131).
+	createBudget *handler.CreateBudget
 	// rlMetricsScrape bounds scrapes of a project's metrics endpoint (EXC-657).
 	rlMetricsScrape func(http.Handler) http.Handler
 	// metricsKeysHandler and metricsEndpointHandler serve the Prometheus
@@ -915,7 +910,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	withRegistryCredentials(appDeploySvc, registryCreds)
 	appDeploySvc.SetInternalRegistry(internalRegistry)
-	if origins, ok := sqlStore.(storage.ProjectCorsEditor); ok {
+	if origins := projectCorsList(sqlStore, provSvc); origins != nil {
 		appDeploySvc.SetCorsOriginReleaser(origins)
 	}
 	imageRegistry := imagedigest.NewResolverWithRoutes(cfg.ExtraDenyPrefixes(), imageRegistryRoutes(cfg))
@@ -929,7 +924,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appNetworkSvc := newAppNetworkService(sqlStore, store, appRuntime, a.claimer)
 	schemaHandler := newSchemaHandler(cfg, vc, store)
 	backfillHandler := newBackfillHandler(context.Background(), cfg, schemaHandler, sqlStore.DB())
-	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc), siteSharedReader(vc))
+	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc), siteSharedReader(vc), projectCorsList(sqlStore, provSvc))
 	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))
 	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
 	startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))
@@ -943,7 +938,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 			platformDB: sqlStore.DB(), locks: innerLockOf(sqlStore), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), database: service.NewPreviewDatabase(provSvc, apppreviews.NewPostgresStore(sqlStore.DB())),
-				gate: newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg), origins: projectCorsList(sqlStore),
+				gate: newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg), origins: projectCorsList(sqlStore, provSvc),
 				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
 				standing:   apppreviews.NewProjectStanding(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), store, containerFinderOf(sqlStore))}}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
@@ -1016,6 +1011,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		studioMFAHandler:      studioMFAHandler,
 		oauthHandler:          oauthHandler,
 		trustVerifyHandler:    trustVerify,
+		helpBotHandler:        newHelpBotHandler(context.Background(), cfg, sqlStore, emailSender, rateCounter),
 		ssoHandler:            buildSSOProvidersHandler(cfg, vc, sqlStore),
 		svcAcctHandler:        handler.NewServiceAccountHandler(sqlStore, sqlStore, sqlStore),
 		orgHandler:            withInviteMail(newOrgHandler(cfg.ProvisioningReplicas, sqlStore, store, provSvc, planChanged), cfg, emailSender, rateCounter),
@@ -1072,6 +1068,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		keyFailureGuard:        newKeyFailures(cfg, sqlStore, rateCounter),
 		rlTrustVerify:          custommw.RateLimit(custommw.PerUser, trustVerifyBudget, time.Minute),
 		rlOrgCreate:            newOrgCreateLimiter(rateCounter),
+		createBudget:           newCreateBudget(rateCounter),
 		rlMetricsScrape:        newMetricsScrapeLimiter(),
 		metricsKeysHandler:     newMetricsKeysHandler(sqlStore),
 		metricsEndpointHandler: newMetricsEndpointHandler(sqlStore, requestTotals),
@@ -1092,23 +1089,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		// authorization is the capability gate, wired at the mount below.
 		internalEmail: newInternalEmailHandler(emailSender, cfg.Features(), sqlStore),
 	}
-}
-
-// newListeners serves one router twice. The public listener is the edge's:
-// it believes X-Forwarded-For from TrustedProxyCIDRs. The internal one is for
-// in-cluster callers and keys on the TCP peer alone.
-func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *http.Server) {
-	public = &http.Server{
-		Addr:              ":" + cfg.PublicPort,
-		Handler:           clientaddr.Middleware(cfg.TrustedProxyCIDRs)(router),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
-	internal = &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           clientaddr.Middleware(nil)(custommw.MarkInternalListener(router)),
-		ReadHeaderTimeout: 30 * time.Second,
-	}
-	return public, internal
 }
 
 // startServer serves both listeners until SIGTERM or interrupt, then drains:
@@ -1240,19 +1220,4 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 		config.SingleHost = singleHostGateways{docker: docker}
 	}
 	return docbrowser.NewGatewayConnector(config)
-}
-
-// databaseKeyResolver resolves db- ids to internal keys from the alias table, and
-// drops what it cached whenever a database is created or deleted. A store without
-// the table (a test double) yields nil: db- ids then simply do not resolve.
-func databaseKeyResolver(stores any) *dbid.Resolver {
-	lookup, ok := stores.(dbid.Lookup)
-	if !ok {
-		return nil
-	}
-	resolver := dbid.NewResolver(lookup, dbid.Options{})
-	if listener, ok := stores.(interface{ SetAliasListener(func(string)) }); ok {
-		listener.SetAliasListener(resolver.InvalidateKey)
-	}
-	return resolver
 }

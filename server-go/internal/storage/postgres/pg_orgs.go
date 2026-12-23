@@ -627,8 +627,15 @@ func refuseHolderOfAttachments(ctx context.Context, tx *sql.Tx, orgID, userID st
 	return nil
 }
 
-func (s *Store) DeletePendingInvite(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM pending_invites WHERE id = $1`, id)
+func (s *Store) DeletePendingInvite(ctx context.Context, orgID string, id int64) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM pending_invites WHERE id = $1 AND org_id = $2`, id, orgID)
+	if err != nil {
+		return err
+	}
+	gone, err := result.RowsAffected()
+	if err == nil && gone == 0 {
+		return storage.ErrInviteInvalid
+	}
 	return err
 }
 

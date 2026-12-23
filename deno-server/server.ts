@@ -44,6 +44,7 @@ import { failPending } from "./runtime/pending.ts";
 import { logEntryFrom, projectIdOf, settleReply } from "./runtime/worker_messages.ts";
 import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
 import { createRequestWorkers } from "./runtime/request_workers.ts";
+import { platformRefusal } from "./runtime/platform_refusal.ts";
 import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
 import { isStuckWarmWorker, keepWhenWarm, leaseWorker, reviveWarmWorker, type WorkerLease } from "./runtime/worker_lease.ts";
 import { createIdleTimer, evictionNotice, type IdleTimer, warmIdleTtlMs } from "./runtime/idle_timer.ts";
@@ -1447,10 +1448,7 @@ async function sendSchedulerOps(projectId: string, ops: SchedulerOp[]): Promise<
     body: JSON.stringify({ ops }),
   });
   if (!res.ok) {
-    const text = await res.text();
-    console.warn(`[runtime] ctx.scheduler: provisioning returned ${res.status}: ${text.slice(0, 200)}`);
-    await res.body?.cancel();
-    throw new Error(`ctx.scheduler: the platform rejected the request (status ${res.status})`);
+    throw await platformRefusal("ctx.scheduler", res);
   }
   await res.body?.cancel();
 }

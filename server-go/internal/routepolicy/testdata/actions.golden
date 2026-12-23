@@ -97,6 +97,7 @@ POST	/api/auth/users/{userId}/verify-email	platform:ManageUsers	platform:manage_
 GET	/api/capacity	platform:ReadOperations	platform:view_any
 POST	/api/credits/terms	self:AcceptTerms	any
 POST	/api/email/verify/send	self:VerifyEmail	any
+POST	/api/help/ask	self:AskHelp	any
 GET	/api/mysql/catalog	catalog:Get	any
 GET	/api/notices/active	catalog:Get	any
 GET	/api/orgs/	self:ListOrgs	any
@@ -108,6 +109,7 @@ PATCH	/api/orgs/{orgId}/	org:Update	admin
 GET	/api/orgs/{orgId}/credits/	billing:Get	member
 GET	/api/orgs/{orgId}/credits/entries	billing:Get	member
 GET	/api/orgs/{orgId}/credits/statement	billing:Get	member
+GET	/api/orgs/{orgId}/iam/actions	iam:ListPolicies	admin
 GET	/api/orgs/{orgId}/iam/members/{userId}/policies/	iam:ListPolicies	admin
 POST	/api/orgs/{orgId}/iam/members/{userId}/policies/	iam:UpdateMember	admin
 DELETE	/api/orgs/{orgId}/iam/members/{userId}/policies/{policyId}	iam:UpdateMember	admin
@@ -130,6 +132,7 @@ GET	/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/	iam:ListService
 POST	/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/	iam:UpdateMember	admin
 DELETE	/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/{policyId}	iam:UpdateMember	admin
 GET	/api/orgs/{orgId}/invites	iam:ListMembers	member
+DELETE	/api/orgs/{orgId}/invites/{inviteId}	iam:InviteMember	admin
 GET	/api/orgs/{orgId}/members/	iam:ListMembers	member
 POST	/api/orgs/{orgId}/members/	iam:InviteMember	admin
 DELETE	/api/orgs/{orgId}/members/{userId}	iam:RemoveMember	admin

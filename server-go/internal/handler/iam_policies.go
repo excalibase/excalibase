@@ -52,6 +52,7 @@ func NewIAMHandler(store IAMBackend, members membership.Getter, dir ResourceDire
 // OrgRoutes mounts the routes under /api/orgs/{orgId}; the gate answers 404 while the feature is off.
 func (h *IAMHandler) OrgRoutes(r chi.Router) {
 	r.Route("/iam", func(r chi.Router) {
+		r.Get("/actions", h.ListActions)
 		r.Route(routePolicies, func(r chi.Router) {
 			r.Get("/", h.ListPolicies)
 			r.Post("/", h.CreatePolicy)

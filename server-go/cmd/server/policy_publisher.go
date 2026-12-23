@@ -16,3 +16,22 @@ func newPolicyPublisher(cfg config.AppConfig, opts ...nats.Option) (*service.Pol
 	}
 	return service.NewPolicyChangePublisher(cfg.NatsURL, opts...)
 }
+
+// announceProjectChanges connects the publisher and gives it to the provisioning service. The catch-up gets its
+// source once the handlers exist, before it is told to run. The publisher is nil when it could not be made.
+func announceProjectChanges(cfg config.AppConfig, provSvc *service.ProvisioningService) (*suspensionCatchUp, *service.PolicyChangePublisher) {
+	catchUp := newSuspensionCatchUp(nil)
+	publisher, err := newPolicyPublisher(cfg, catchUp.options(provisioningNatsOptions(cfg))...)
+	if err != nil {
+		log.Printf("WARN: policy change publisher: %v", err)
+		return catchUp, nil
+	}
+	provSvc.SetProjectEventPublisher(publisher)
+	return catchUp, publisher
+}
+
+func closePolicyPublisher(publisher *service.PolicyChangePublisher) {
+	if publisher != nil {
+		publisher.Close()
+	}
+}

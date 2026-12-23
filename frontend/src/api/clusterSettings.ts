@@ -17,6 +17,8 @@ export interface ClusterSettings {
   // Whether the caller may change size, plan or settings (Admin and up).
   canChange: boolean;
   instances: number;
+  // True while a bigger disk could not be added to a copy of the database (EXC-1191).
+  diskGrowFailed?: boolean;
   // The most copies one database may run on the organization's plan; 0 while choosing copies is off (EXC-952).
   maxCopies: number;
   // True for a one-copy database made before the one-per-machine rule was set at its first copy: growing it restarts the primary once (EXC-1025).
@@ -38,8 +40,12 @@ export interface ClusterSettings {
 
 const settingsKey = (projectId: string) => ['cluster-settings', projectId];
 
+// How often the settings are read again while a disk that could not grow is shown: the server keeps trying.
+export const DISK_GROW_POLL_MS = 15_000;
+
 export const useClusterSettings = (projectId: string, enabled: boolean) =>
   useQuery({
+    refetchInterval: (query) => (query.state.data?.diskGrowFailed ? DISK_GROW_POLL_MS : false),
     queryKey: settingsKey(projectId),
     queryFn: async () => (await api.get<ClusterSettings>(`/provision/${projectId}/cluster`)).data,
     enabled: enabled && !!projectId,

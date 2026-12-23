@@ -244,12 +244,12 @@ func sweepSpoolEntry(dir string, entry fs.DirEntry, cutoff time.Time) {
 	}
 }
 
-// projectCorsList is the platform store as the previews' CORS list (it edits origins and lists their owners), or nil when
-// it cannot; previews of apps then refuse to boot.
-func projectCorsList(sqlStore storage.PlatformStore) apppreviews.Origins {
+// projectCorsList is the platform store as every deploy's CORS list (it edits origins and lists their owners),
+// announcing its changes, or nil when the store has no list.
+func projectCorsList(sqlStore storage.PlatformStore, changes *service.ProvisioningService) apppreviews.Origins {
 	origins, ok := sqlStore.(apppreviews.Origins)
 	if !ok {
 		return nil
 	}
-	return origins
+	return announcedOrigins{Origins: origins, changes: changes}
 }

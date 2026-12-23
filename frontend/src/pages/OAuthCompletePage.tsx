@@ -8,6 +8,12 @@ import { SecondStepForm } from '../components/auth/SecondStepForm';
 import { forgetHeldConfirmToken } from '../api/account';
 import { afterSignInPath } from '../utils/afterSignIn';
 
+// What the org list is told about the invite the sign-in carried.
+function inviteState(joined: boolean, inviteError: string | null | undefined) {
+  if (joined) return { joinedOrgId: '' };
+  return inviteError ? { inviteError } : undefined;
+}
+
 // The provider sign-in ends here with the session cookie already set; the
 // account is read back through it.
 export function OAuthCompletePage() {
@@ -17,6 +23,7 @@ export function OAuthCompletePage() {
   const toOrgs = searchParams.has('joined') || searchParams.has('invite_error');
   // The provider's answer names no organization, only that the invite was taken.
   const joinedByProvider = searchParams.has('joined');
+  const inviteError = searchParams.get('invite_error');
   // The provider vouched for who this is, but the account asks for a code: no session exists yet.
   const needsSecondStep = searchParams.get('mfa') === 'required';
   const home = afterSignInPath();
@@ -31,11 +38,11 @@ export function OAuthCompletePage() {
         setAuth(res.data);
         // A sign-in that joined an org was for the invite, not the change of address.
         if (toOrgs) forgetHeldConfirmToken();
-        navigate(destination, { replace: true, state: joinedByProvider ? { joinedOrgId: '' } : undefined });
+        navigate(destination, { replace: true, state: inviteState(joinedByProvider, inviteError) });
       })
       .catch(() => { if (!cancelled) navigate('/login?oauth_error=failed', { replace: true }); });
     return () => { cancelled = true; };
-  }, [navigate, setAuth, destination, needsSecondStep, toOrgs, joinedByProvider]);
+  }, [navigate, setAuth, destination, needsSecondStep, toOrgs, joinedByProvider, inviteError]);
 
   if (needsSecondStep) {
     return (
@@ -45,8 +52,7 @@ export function OAuthCompletePage() {
           setAuth(user);
           const joined = Boolean(outcome?.joined || outcome?.invite_error);
           if (joined) forgetHeldConfirmToken();
-          const state = outcome?.joined ? { joinedOrgId: '' } : undefined;
-          navigate(joined ? '/orgs' : destination, { replace: true, state });
+          navigate(joined ? '/orgs' : destination, { replace: true, state: inviteState(Boolean(outcome?.joined), outcome?.invite_error) });
         }}
       />
     );

@@ -172,7 +172,7 @@ func (r *Runtime) DeployLogTail(ctx context.Context, namespace, appID, _, deploy
 		}
 		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
 			if line != "" {
-				out = append(out, nameOf(summary)+": "+line)
+				out = append(out, k8s.CopyLabel(nameOf(summary))+": "+line)
 			}
 		}
 	}
