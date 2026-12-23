@@ -9,6 +9,7 @@ import type { DatabaseInstance } from '../../../types';
 import type { EdgeFunction } from '../../../types/edgefn';
 import type { ServiceRef } from './panelState';
 import { useProjectRole } from '../../../hooks/useProjectRole';
+import { useContainerOfDatabase } from '../../../api/projectContainers';
 
 export interface ProjectServices {
   // The project record, whether or not it has a database.
@@ -28,6 +29,8 @@ export interface ProjectServices {
   // What this caller may add: an app, site, function or bucket needs Developer, a database Admin.
   readonly canDevelop: boolean;
   readonly canAdmin: boolean;
+  // The project that holds the database, where one more can be added; read for an admin only.
+  readonly containerId?: string;
   readonly loading: boolean;
   readonly error: unknown;
 }
@@ -50,6 +53,7 @@ export function useProjectServices(projectId: string): ProjectServices {
   const runtime = useFunctionsOffered();
   const functions = useEdgeFunctions(projectId, runtime.offered && !runtime.isLoading);
   const project = instance.data;
+  const container = useContainerOfDatabase(projectId, role.canAdmin && project !== undefined && !project.noDatabase);
   const storageOffered = storage.offered && !isNotOffered(buckets.error);
   const functionsOffered = runtime.offered && !runtime.isLoading && !functions.isLoading && !isNotOffered(functions.error);
 
@@ -66,6 +70,7 @@ export function useProjectServices(projectId: string): ProjectServices {
     functionsOffered,
     canDevelop: role.canDevelop,
     canAdmin: role.canAdmin,
+    containerId: container?.id,
     loading: role.isLoading || hostingLoading || sitesConfigLoading || storage.isLoading || instance.isLoading || apps.isLoading || sites.isLoading || buckets.isLoading || functions.isLoading,
     error: instance.error ?? apps.error ?? sites.error ?? (storageOffered ? buckets.error : undefined) ?? (isNotOffered(functions.error) ? undefined : functions.error),
   };

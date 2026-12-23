@@ -1,6 +1,7 @@
 import type { ProjectServices } from '../useProjectServices';
 
-export type AddKind = 'database' | 'app' | 'site' | 'functions' | 'storage';
+// 'sibling' is another database beside the one the project has.
+export type AddKind = 'database' | 'app' | 'site' | 'functions' | 'storage' | 'sibling';
 
 export interface AddChoice {
   readonly kind: AddKind;
@@ -16,6 +17,7 @@ const ALL: readonly AddChoice[] = [
   { kind: 'site', label: 'Static site', detail: 'Upload a build folder or connect a repo.', cta: 'Continue' },
   { kind: 'functions', label: 'Function', detail: 'An edge function on a URL or a schedule.', cta: 'Continue' },
   { kind: 'storage', label: 'Storage bucket', detail: 'Files with public or signed links. S3 compatible. One step.', cta: 'Create bucket' },
+  { kind: 'sibling', label: 'Another database', detail: 'A second database in this project, with its own data and login. Next: engine and name.', cta: 'Continue' },
 ];
 
 // Only what this install offers and this caller may create.
@@ -26,6 +28,7 @@ export function addChoices(services: ProjectServices): AddChoice[] {
     site: services.canDevelop && services.sitesOn,
     functions: services.canDevelop && services.functionsOffered,
     storage: services.canDevelop && services.storageOffered,
+    sibling: services.canAdmin && services.database !== undefined && services.containerId !== undefined,
   };
   return ALL.filter((choice) => offered[choice.kind]);
 }
@@ -58,8 +61,9 @@ export function addSearch(params: URLSearchParams, kind: AddKind | null, step: 1
   return next;
 }
 
-// A site and functions still have their own create pages; the dialog hands over to them.
-export function continueRoute(kind: AddKind, projectId: string): string | null {
+// A site, functions and another database have their own create pages; the dialog hands over to them.
+export function continueRoute(kind: AddKind, projectId: string, containerId?: string): string | null {
+  if (kind === 'sibling') return containerId ? `/projects/${containerId}?add=database` : null;
   const base = `/project/${projectId}`;
   if (kind === 'site') return `${base}/sites/new`;
   if (kind === 'functions') return `${base}/edge-functions`;
@@ -79,6 +83,7 @@ export function unavailableReason(kind: AddKind, services: ProjectServices): Una
       ? { testId: 'add-database-not-allowed', text: 'This project has no database. Only an org admin or owner can add one.' }
       : { testId: 'add-database-has-one', text: 'This project already has a database.' };
   }
+  if (kind === 'sibling') return { testId: 'add-another-database-not-offered', text: 'Only an org admin or owner can add another database.' };
   const installed = { app: services.appHosting, site: services.sitesOn, functions: services.functionsOffered, storage: services.storageOffered };
   if (installed[kind] && !services.canDevelop) return { testId: 'add-service-not-allowed', text: 'Adding a service needs the Developer role or above on this project.' };
   if (kind === 'app') return { testId: 'containers-unavailable', text: 'Containers are not available on this installation. An administrator can turn app hosting on.' };

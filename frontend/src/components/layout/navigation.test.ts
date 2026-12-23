@@ -112,3 +112,12 @@ describe('deriveSection', () => {
     expect(deriveSection('/project/p1')).toBeNull();
   });
 });
+
+describe('Realtime is listed where it is served (EXC-1214)', () => {
+  const keys = (postgres: boolean) => visibleProjectNav({ appHosting: true, postgres }).map((section) => section.key);
+
+  test('a Postgres project lists it, a MySQL project does not', () => {
+    expect(keys(true)).toContain('realtime');
+    expect(keys(false)).not.toContain('realtime');
+  });
+});

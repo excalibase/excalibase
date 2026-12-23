@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AiActivityFeed } from '../../AiActivityFeed';
 import { Alert } from '../../ui/v2/PageParts';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { useHoldSecret } from '../../../hooks/useHoldSecret';
-import { useCreateAccessToken, type CreatedAccessToken, type TokenAccess } from '../../../api/accessTokens';
+import { useAccessTokens, useCreateAccessToken, type CreatedAccessToken, type TokenAccess } from '../../../api/accessTokens';
+import { MAX_ACTIVE_KEYS, activeKeyCount } from '../../../api/accessKeys';
 import { AI_TOOLS, mcpSetup, mcpUrl, type AiToolId } from '../../../utils/mcpConfig';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { PageSection, ProjectPage } from './ProjectPage';
@@ -57,12 +59,25 @@ export function AiToolsV2() {
                 {EXPIRY.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
+            <KeyNote />
             <button type="submit" className="pri" disabled={createToken.isPending}>Create token and show setup</button>
           </form>
         </PageSection>
       )}
       <AiActivityFeed projectId={projectId} />
     </ProjectPage>
+  );
+}
+
+// The token is one of the person's access keys, of which there are only so many.
+function KeyNote() {
+  const tokens = useAccessTokens();
+  return (
+    <p data-testid="ai-token-key-note" className="text-xs text-text-secondary">
+      Each press makes one of your access keys.{' '}
+      {Array.isArray(tokens.data) && `You hold ${activeKeyCount(tokens.data)} of ${MAX_ACTIVE_KEYS}. `}
+      To free a place, delete one under <Link to="/account/tokens" className="text-purple-400 hover:text-purple-300">Access keys</Link>.
+    </p>
   );
 }
 

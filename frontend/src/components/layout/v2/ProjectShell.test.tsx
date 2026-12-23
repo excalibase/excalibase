@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, within, act, cleanup } from '@testing-library/react';
+import { render, screen, within, act, cleanup, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -18,7 +18,7 @@ const PROJECTS = [
   { projectId: 'p2', orgId: 'org-1', tier: 'FREE', status: 'ACTIVE', databaseType: 'POSTGRESQL' },
 ];
 
-function renderShell(path: string, projectError?: unknown) {
+function renderShell(path: string, projectError?: unknown, project: Record<string, unknown> = PROJECTS[0]) {
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'd@e.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'u1', role: 'owner' }] }) as never;
@@ -26,7 +26,7 @@ function renderShell(path: string, projectError?: unknown) {
     if (url === '/projects') return Promise.resolve({ data: [] }) as never;
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) as never;
     if (projectError && url.startsWith('/provision/')) return Promise.reject(projectError) as never;
-    return Promise.resolve({ data: PROJECTS[0] }) as never;
+    return Promise.resolve({ data: project }) as never;
   });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -66,13 +66,32 @@ describe('ProjectShell', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
-  test('the tab bar offers Services, Shared variables, Logs and Settings, each named for the page it opens', async () => {
+  test('the tab bar offers the project pages, each named for the page it opens', async () => {
     renderShell('/project/p1');
     const tabs = await screen.findByRole('navigation', { name: 'Project' });
-    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual(['Services', 'Shared variables', 'Logs', 'Settings']);
+    // EXC-1214: Realtime and AI Tools have a link, not only an address.
+    await within(tabs).findByRole('link', { name: 'Realtime' });
+    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual(['Services', 'Shared variables', 'Logs', 'Realtime', 'AI Tools', 'Settings']);
+    expect(within(tabs).getByRole('link', { name: 'Realtime' })).toHaveAttribute('href', '/project/p1/realtime');
+    expect(within(tabs).getByRole('link', { name: 'AI Tools' })).toHaveAttribute('href', '/project/p1/ai-tools');
+    // A phone's row holds four: the other two are in its menu, which lists every page.
+    for (const name of ['Realtime', 'AI Tools']) expect(within(tabs).getByRole('link', { name })).toHaveClass('max-md:hidden');
+    expect(within(tabs).getByRole('link', { name: 'Settings' })).not.toHaveClass('max-md:hidden');
     expect(within(tabs).getByRole('link', { name: 'Logs' })).toHaveAttribute('href', '/project/p1/monitoring/logs');
     expect(within(tabs).getByRole('link', { name: 'Shared variables' })).toHaveAttribute('href', '/project/p1/variables');
     expect(within(tabs).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/project/p1/settings');
+  });
+
+  test.each([
+    ['a MySQL project', { ...PROJECTS[0], databaseType: 'MYSQL' }],
+    ['a project without a database', { ...PROJECTS[0], noDatabase: true }],
+  ])('%s has no Realtime tab, and keeps AI Tools', async (_, project) => {
+    renderShell('/project/p1', undefined, project);
+    const tabs = await screen.findByRole('navigation', { name: 'Project' });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p1'));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(within(tabs).queryByRole('link', { name: 'Realtime' })).not.toBeInTheDocument();
+    expect(within(tabs).getByRole('link', { name: 'AI Tools' })).toBeInTheDocument();
   });
 
   test('a project the server does not show gets one not-found page, not a project shell', async () => {

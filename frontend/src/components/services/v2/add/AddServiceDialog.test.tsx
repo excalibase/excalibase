@@ -258,3 +258,26 @@ describe('AddServiceDialog', () => {
     expect(changes).toEqual([['app', 1]]);
   });
 });
+
+describe('another database from Add a service (EXC-1214)', () => {
+  const holding = (over: Partial<ProjectServices> = {}) => services({
+    project: { projectId: 'p1', noDatabase: false, orgId: 'org-1' } as never, database: { projectId: 'p1' } as never, containerId: 'prj-1', ...over,
+  });
+
+  test('an admin goes on to the page that adds it', async () => {
+    const { user } = setup({ services: holding(), kind: 'sibling' });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/projects/prj-1');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('a Developer is told who can add one', () => {
+    setup({ services: holding({ canAdmin: false }), kind: 'app' });
+    expect(screen.getByTestId('add-another-database-admin-only')).toHaveTextContent('Only an org admin or owner can add another database.');
+  });
+
+  test('an admin, and a project without a database, are not told that', () => {
+    setup({ services: holding(), kind: 'app' });
+    expect(screen.queryByTestId('add-another-database-admin-only')).not.toBeInTheDocument();
+  });
+});

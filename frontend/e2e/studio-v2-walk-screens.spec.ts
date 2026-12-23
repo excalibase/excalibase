@@ -22,7 +22,10 @@ test.describe('the header on a phone', () => {
     for (const name of ['Services', 'Shared variables', 'Logs', 'Settings']) {
       await expect(tabs.getByRole('link', { name })).toBeInViewport({ ratio: 1 });
     }
-    await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
+    // Realtime and AI Tools do not fit that row; the menu has them (EXC-1214).
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    for (const name of ['Realtime', 'AI Tools']) await expect(page.getByRole('dialog', { name: 'Project navigation' }).getByRole('link', { name })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Project: desk-pg' })).toBeInViewport({ ratio: 1 });
     expect(await contentTop(page)).toBeLessThanOrEqual(PHONE_HEADER_MAX);
     await expectNoSidewaysScroll(page, 'header');

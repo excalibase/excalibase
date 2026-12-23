@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { Alert, PageHeader } from '../components/ui/v2/PageParts';
 import { ErrorState } from '../components/ui/v2/ErrorState';
 import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useHoldSecret } from '../hooks/useHoldSecret';
 import { serverErrorMessage } from '../utils/serverError';
+import { PlanBudgetLeft } from '../components/PlanBudgetLeft';
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
@@ -139,6 +140,7 @@ function AddFailure({ container }: { readonly container: ProjectContainer }) {
 
 interface AddFormProps {
   readonly containerId: string;
+  readonly orgId: string;
   // The project already holds a database, so this one would be its second (or later).
   readonly holdsDatabase: boolean;
   readonly onIssued: (databaseId: string, password: string) => void;
@@ -155,7 +157,7 @@ const tileClass = (selected: boolean): string =>
     ? 'border-accent-primary bg-bg-tertiary'
     : 'border-border-primary bg-bg-secondary hover:border-border-secondary';
 
-function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: AddFormProps) {
+function AddDatabaseForm({ containerId, orgId, holdsDatabase, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();
   const add = useAddContainerDatabase(containerId);
   // The owner password comes back once: held from the click, while the request is out.
@@ -253,6 +255,7 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
           own login). Multi-server installs keep them apart.
         </p>
       )}
+      <PlanBudgetLeft orgId={orgId} />
       {add.error != null && (
         <Alert>{apiErrorMessage(add.error, 'Could not add the database')}</Alert>
       )}
@@ -287,7 +290,9 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
   const { container, isLoading, error, refetch } = useProjectContainer(containerId);
   const orgs = useMemberOrgs();
   const usage = useContainerDatabases(container);
-  const [adding, setAdding] = useState(false);
+  // "Add a service" sends an admin here to add another database (EXC-1214), so the form is open on arrival.
+  const [params] = useSearchParams();
+  const [adding, setAdding] = useState(() => params.get('add') === 'database');
   // The password lives in this state only until the customer confirms they saved it.
   const [issued, setIssued] = useState<{ databaseId: string; password: string } | null>(null);
   useHoldSecret('db-password', issued !== null);
@@ -322,13 +327,14 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       <PageHeader
         title={container.name}
         description="The services in this project, databases first."
-        actions={!adding && <button type="button" className="pri" disabled={!mayAdd} onClick={() => setAdding(true)}>Add database</button>}
+        actions={!(adding && mayAdd) && <button type="button" className="pri" disabled={!mayAdd} onClick={() => setAdding(true)}>Add database</button>}
       />
       {!mayAdd && <p className="text-xs text-text-tertiary">{ADD_DENIED}</p>}
       <AddFailure container={container} />
       {adding && mayAdd && (
         <AddDatabaseForm
           containerId={containerId}
+          orgId={container.orgId}
           holdsDatabase={services.some(
             (service) => service.kind === 'database' && !isLeaving(service.status),
           )}

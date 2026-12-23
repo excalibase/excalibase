@@ -40,3 +40,25 @@ describe('KeySecretPanel', () => {
     expect(await screen.findByText(/select the text and copy it by hand/)).toBeInTheDocument();
   });
 });
+
+describe('the ready token (EXC-1214)', () => {
+  test('is shown hidden, as one value, and copied in one press', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<KeySecretPanel issued={issued} onDone={() => {}} />);
+    const token = screen.getByLabelText('Access token');
+    expect(token).toHaveValue(`EXCKNEW0001.${SECRET}`);
+    expect(token).toHaveAttribute('type', 'password');
+    await user.click(screen.getByRole('button', { name: 'Show access token' }));
+    expect(token).toHaveAttribute('type', 'text');
+    await user.click(screen.getByRole('button', { name: 'Copy access token' }));
+    expect(writeText).toHaveBeenCalledWith(`EXCKNEW0001.${SECRET}`);
+    expect(screen.getByText('Access token copied to the clipboard.')).toBeInTheDocument();
+  });
+
+  test('a legacy token is its own secret, so there is no second field', () => {
+    render(<KeySecretPanel issued={{ ...issued, isLegacy: true }} onDone={() => {}} />);
+    expect(screen.queryByLabelText('Access token')).not.toBeInTheDocument();
+  });
+});

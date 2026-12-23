@@ -86,3 +86,27 @@ describe('unavailableReason', () => {
     expect(unavailableReason('storage', services({ storageOffered: false }))?.testId).toBe('add-service-unavailable');
   });
 });
+
+describe('another database in a project that has one (EXC-1214)', () => {
+  const holding = (over: Partial<ProjectServices> = {}) => services({
+    project: { projectId: 'p1', noDatabase: false } as never, database: { projectId: 'p1' } as never, containerId: 'prj-1', ...over,
+  });
+
+  test('an org admin is offered it, last, and it continues on the project page that adds databases', () => {
+    expect(kinds(holding())).toEqual(['app', 'site', 'functions', 'storage', 'sibling']);
+    expect(addChoices(holding()).at(-1)).toMatchObject({ label: 'Another database', cta: 'Continue' });
+    expect(continueRoute('sibling', 'p1', 'prj-1')).toBe('/projects/prj-1?add=database');
+  });
+
+  test('a Developer is not offered it', () => {
+    expect(kinds(holding({ canAdmin: false }))).not.toContain('sibling');
+  });
+
+  test('it is not offered where the project that would hold it is not known', () => {
+    expect(kinds(holding({ containerId: undefined }))).not.toContain('sibling');
+  });
+
+  test('a project without a database is offered its first one, not another', () => {
+    expect(kinds(services({ containerId: 'prj-1' }))).not.toContain('sibling');
+  });
+});
