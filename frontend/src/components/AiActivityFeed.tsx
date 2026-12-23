@@ -4,12 +4,8 @@ import { Activity, Loader2 } from 'lucide-react';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { aiActivityKey, callResult, useAiActivity, useRevokeActivityToken, type AiActivityCall } from '../api/aiActivity';
 import { formatInstant } from '../utils/instant';
+import { serverErrorMessage } from '../utils/serverError';
 import { RoleGate } from './shared/RoleGate';
-
-function errorText(err: unknown, fallback: string): string {
-  const axiosErr = err as { response?: { data?: { error?: string } } };
-  return axiosErr?.response?.data?.error || fallback;
-}
 
 function TokenCell({ call, onRevoke }: { readonly call: AiActivityCall; readonly onRevoke: (call: AiActivityCall) => void }) {
   return (
@@ -44,7 +40,7 @@ export function AiActivityFeed({ projectId }: { readonly projectId: string }) {
       await revokeToken.mutateAsync(revoking.tokenId);
       await queryClient.invalidateQueries({ queryKey: aiActivityKey(projectId) });
     } catch (err) {
-      setError(errorText(err, 'Could not revoke the token'));
+      setError(serverErrorMessage(err, 'Could not revoke the token'));
     } finally {
       setRevoking(null);
     }
@@ -55,7 +51,7 @@ export function AiActivityFeed({ projectId }: { readonly projectId: string }) {
       <h4 className="flex items-center gap-2 text-sm font-medium text-text-primary"><Activity className="w-4 h-4" /> AI activity</h4>
       {error && <div className="px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">{error}</div>}
       {activity.isLoading && <Loader2 className="w-5 h-5 animate-spin text-text-secondary" />}
-      {activity.isError && <p className="text-sm text-red-400">{errorText(activity.error, 'Could not load the activity')}</p>}
+      {activity.isError && <p className="text-sm text-red-400">{serverErrorMessage(activity.error, 'Could not load the activity')}</p>}
       {activity.data?.length === 0 && <p className="text-sm text-text-secondary">No AI tool has called this project yet.</p>}
       {!!activity.data?.length && (
         <RoleGate projectId={projectId} need="developer" what="revoking a token" className="block">
