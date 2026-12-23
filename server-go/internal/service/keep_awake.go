@@ -44,7 +44,7 @@ func NewKeepAwakeRules(instances storage.InstanceStore, replicas storage.Replica
 func (k *KeepAwakeRules) Reason(ctx context.Context, projectID string) (string, error) {
 	inst, err := k.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		return "", fmt.Errorf("read project %s: %w", projectID, errors.Join(err, errProjectMissing(inst)))
+		return "", fmt.Errorf(readProjectFailed, projectID, errors.Join(err, errProjectMissing(inst)))
 	}
 	if inst.IsReadReplica() {
 		return KeepAwakeReplica, nil

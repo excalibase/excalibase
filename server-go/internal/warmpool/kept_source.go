@@ -84,7 +84,8 @@ WHERE slot_type = 'logical' AND slot_name NOT IN ('cdc_watcher', '` + config.Doc
 // sleeping database sends nothing and its slot keeps WAL.
 func ReplicationReaderRule(exec PodExec) KeepReason {
 	return func(ctx context.Context, db Database) (string, error) {
-		cmd := []string{"psql", "-U", "postgres", "-d", "postgres", "-AtX", "-v", "ON_ERROR_STOP=1", "-c", foreignSlotsSQL}
+		// The superuser and its database carry the container's name.
+		cmd := []string{"psql", "-U", postgresContainer, "-d", postgresContainer, "-AtX", "-v", "ON_ERROR_STOP=1", "-c", foreignSlotsSQL}
 		out, err := exec.ExecInPod(ctx, db.Namespace, db.Pod, postgresContainer, cmd)
 		if err != nil {
 			return "", fmt.Errorf("read the replication slots of %s: %w", db.Pod, err)
