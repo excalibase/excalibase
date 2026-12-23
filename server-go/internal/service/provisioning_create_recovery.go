@@ -211,6 +211,10 @@ func (s *ProvisioningService) RunCreateRecovery(ctx context.Context, interval ti
 		if ids := s.RecoverInterruptedReplicas(context.WithoutCancel(ctx)); len(ids) > 0 {
 			log.Printf("settled interrupted read replicas: %v", ids)
 		}
+		// And in-place restores that ended without recording how (EXC-1171).
+		if ids := s.RecoverInterruptedInPlaceRestores(context.WithoutCancel(ctx)); len(ids) > 0 {
+			log.Printf("stopped interrupted in-place restores: %v", ids)
+		}
 		select {
 		case <-ctx.Done():
 			return

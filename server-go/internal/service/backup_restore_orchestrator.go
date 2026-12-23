@@ -257,10 +257,10 @@ const abandonedRestoreReason = "the process running this restore stopped respond
 const (
 	restoreInterruptedStep   = domain.RestoreStepRestoreStopped
 	restoreInterruptedReason = "the restore that was building this project was interrupted and cannot be resumed; delete this project and start the restore again"
-	// inPlaceInterruptedReason is the in-place form: the project is the one
+	// InPlaceInterruptedReason is the in-place form: the project is the one
 	// that was being replaced, and its data from before is in the backup the
 	// restore took first.
-	inPlaceInterruptedReason = "the restore replacing this project's database was interrupted; restore again from Backups — the backup taken just before the restore holds the data as it was"
+	InPlaceInterruptedReason = "the restore replacing this project's database was interrupted; restore again from Backups — the backup taken just before the restore holds the data as it was"
 )
 
 // SweepAbandoned fails every RUNNING job whose owner has gone silent. It runs
@@ -398,7 +398,7 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 	}
 	reason := restoreInterruptedReason
 	if job.Mode == domain.RestoreModeInPlace {
-		reason = inPlaceInterruptedReason
+		reason = InPlaceInterruptedReason
 	}
 	err := o.instances.RecordRestoreInterrupted(job.NewProjectID, restoreInterruptedStep, reason)
 	switch {
