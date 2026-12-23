@@ -123,10 +123,10 @@ func TestBootstrapTokenListsRotatesAndRevokesOnlyManagedTokens(t *testing.T) {
 
 	tokenPath := func(secret string) string { return routeAuthTokens + "/" + auth.HashToken(secret) }
 	for _, secret := range []string{otherToken, f.admin, f.human} {
-		if w := f.do(http.MethodPost, tokenPath(secret)+rotateSuffix, raw, ""); w.Code != http.StatusForbidden {
+		if w := f.do(http.MethodPost, tokenPath(secret)+rotateSuffix, raw, ""); w.Code != http.StatusNotFound {
 			t.Errorf("rotate an unmanaged token: "+bodyFmt, w.Code, w.Body.String())
 		}
-		if w := f.do(http.MethodDelete, tokenPath(secret), raw, ""); w.Code != http.StatusForbidden {
+		if w := f.do(http.MethodDelete, tokenPath(secret), raw, ""); w.Code != http.StatusNotFound {
 			t.Errorf("revoke an unmanaged token: "+bodyFmt, w.Code, w.Body.String())
 		}
 	}

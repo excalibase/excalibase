@@ -291,12 +291,12 @@ func TestRotateToken_RejectsGraceOverMax(t *testing.T) {
 	}
 }
 
-func TestRotateToken_OtherUsersTokenForbidden(t *testing.T) {
+func TestRotateToken_OtherUsersTokenIsNotFound(t *testing.T) {
 	f := newTokenFixture(t)
 	caller := f.mint(nameCaller, tokenUser, "", nil)
 	victim := f.mint("victim", tokenOtherUser, "", nil)
-	if code, _ := rotate(f, caller, victim, `{}`); code != http.StatusForbidden {
-		t.Errorf("expected 403, got %d", code)
+	if code, _ := rotate(f, caller, victim, `{}`); code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", code)
 	}
 	if f.meStatus(victim) != http.StatusOK {
 		t.Error("victim token must be untouched")
