@@ -323,7 +323,7 @@ func wireGuardLifecycle(t *testing.T, g guardWiring) {
 	deps.provHandler.SetPauseService(pause)
 	deps.provHandler.SetInstanceStore(store)
 	wireDeletionPause(provSvc, pause)
-	wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, projectDB, deps.schemaHandler)
+	wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, nil, projectDB, deps.schemaHandler)
 	t.Cleanup(wireMajorUpgrades(cfg, store, majorUpgradeDeps{store: store, provSvc: provSvc,
 		backupSvc: deps.backupHandler.Service(), kube: kube, vault: vc}, deps))
 	t.Cleanup(wireRestoreOrchestrator(cfg, store, store, deps, provSvc))

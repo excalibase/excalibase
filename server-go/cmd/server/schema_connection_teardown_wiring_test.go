@@ -25,7 +25,7 @@ func TestPoolsAreToldOfAnInPlaceRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the wiring source: %v", err)
 	}
-	if !strings.Contains(string(body), "wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, projectDB, deps.schemaHandler)") {
+	if !strings.Contains(string(body), "wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, retryEscalator, projectDB, deps.schemaHandler)") {
 		t.Error("in-place restore is not wired, or its pools are not observers")
 	}
 }
