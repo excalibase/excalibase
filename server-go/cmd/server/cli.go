@@ -350,7 +350,7 @@ Commands:
   reset-password      Reset admin password (vault-gated)
   tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
   app-registry        keys <key file> <public file> | check: the registry of built images (single host)
-  recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
+  recover-instances   Re-discover K8s clusters into the platform database (vault-gated)
   vault status        Show whether the running server's vault is sealed
   vault unseal        Unseal the running server's vault (prompts for the key)
   migrate             Run the platform migrations and exit (the pre-upgrade Job; exit 1 on failure)

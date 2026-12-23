@@ -89,6 +89,7 @@ export interface RoleInfo {
   createDb: boolean;
   createRole: boolean;
   connLimit: number;
+  platform?: boolean;
 }
 
 // Extensions
