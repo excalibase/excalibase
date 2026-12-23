@@ -56,6 +56,8 @@ function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group
   const remove = (position: number) => onChange({ ...group, items: group.items.filter((_, at) => at !== position) });
   const add = (item: Node) => onChange({ ...group, items: [...group.items, item] });
   const newRule: Rule = { type: 'rule', field: columns[0] ?? USER_ID_VARIABLE, op: '_eq', value: '' };
+  // A group with nothing in it matches every row, so it goes with its last condition.
+  const replaceGroup = (position: number, next: Group) => (next.items.length === 0 ? remove(position) : replace(position, next));
 
   const shown = (item: Node, position: number) => {
     if (item.type === 'rule') {
@@ -64,7 +66,7 @@ function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group
     }
     return (
       <div key={pathOf(path, position)} role="group" aria-label="Group" className="space-y-2 rounded-lg border border-border-primary p-2">
-        <GroupFields group={item} path={pathOf(path, position)} columns={columns} onChange={(next) => replace(position, next)} />
+        <GroupFields group={item} path={pathOf(path, position)} columns={columns} onChange={(next) => replaceGroup(position, next)} />
         <button type="button" className={SMALL} onClick={() => remove(position)}>Remove group</button>
       </div>
     );
@@ -81,7 +83,7 @@ function GroupFields({ group, path, columns, onChange }: Readonly<{ group: Group
       {group.items.map(shown)}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={SMALL} onClick={() => add(newRule)}>Add condition</button>
-        <button type="button" className={SMALL} onClick={() => add(EMPTY_GROUP)}>Add group</button>
+        <button type="button" className={SMALL} onClick={() => add({ ...EMPTY_GROUP, items: [newRule] })}>Add group</button>
       </div>
     </div>
   );

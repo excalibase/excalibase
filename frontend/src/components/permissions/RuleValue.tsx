@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { USER_ID_VARIABLE, isSessionVariable } from '../../utils/permissionRules';
 import type { Parsed } from '../policyEditor/VisualJsonEditor';
+import { usePendingInput } from '../policyEditor/pendingInput';
 import { LIST_OPERATORS, type Operand, type Rule, type Scalar } from './boolExpTree';
 
 export type ValueType = 'text' | 'number' | 'boolean' | 'session';
@@ -18,9 +19,15 @@ export function valueType(value: Operand): ValueType {
 function scalarOf(type: ValueType, text: string): Parsed<Scalar> {
   if (type === 'number') {
     const number = Number(text);
-    return text.trim() && Number.isFinite(number) ? { ok: true, value: number } : { ok: false, error: 'Not a number' };
+    if (!text.trim() || !Number.isFinite(number)) return { ok: false, error: 'Not a number' };
+    // A larger whole number would be rounded to another one.
+    const exact = !Number.isInteger(number) || Number.isSafeInteger(number);
+    return exact ? { ok: true, value: number } : { ok: false, error: 'Too large to keep exactly; write it on the JSON tab' };
   }
-  if (type === 'boolean') return { ok: true, value: text.trim() === 'true' };
+  if (type === 'boolean') {
+    const word = text.trim();
+    return word === 'true' || word === 'false' ? { ok: true, value: word === 'true' } : { ok: false, error: 'Write true or false' };
+  }
   return { ok: true, value: text };
 }
 
@@ -42,6 +49,7 @@ interface DraftProps {
 function DraftInput({ value, read, onCommit }: DraftProps) {
   const [draft, setDraft] = useState(() => shownAs(value));
   const typed = read(draft);
+  usePendingInput(!typed.ok);
   const current = !typed.ok || JSON.stringify(typed.value) === JSON.stringify(value);
   const change = (text: string) => {
     setDraft(text);
@@ -86,6 +94,7 @@ export function RuleValue({ rule, onChange }: Readonly<{ rule: Rule; onChange: (
         )
         : <DraftInput key={`${rule.field} ${rule.op} ${type}`} value={rule.value} onCommit={onChange}
           read={(text) => (asList ? listOf(type, text) : scalarOf(type, text))} />}
+      {rule.op === '_nin' && Array.isArray(rule.value) && rule.value.length === 0 && <span className="text-xs text-bad-text">An empty list matches every row.</span>}
     </>
   );
 }

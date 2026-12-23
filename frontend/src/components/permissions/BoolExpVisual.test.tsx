@@ -63,8 +63,6 @@ describe('BoolExpEditor Visual tab', () => {
     render(<Harness start='{"id":{"_eq":1}}' />);
     await u.selectOptions(screen.getByLabelText('Match'), '_or');
     await u.click(screen.getByRole('button', { name: 'Add group' }));
-    const inner = screen.getByRole('group', { name: 'Group' });
-    await u.click(within(inner).getByRole('button', { name: 'Add condition' }));
     expect(stored()).toEqual({ _or: [{ id: { _eq: 1 } }, { _and: [{ id: { _eq: '' } }] }] });
     await u.click(screen.getByRole('button', { name: 'Remove group' }));
     expect(stored()).toEqual({ _or: [{ id: { _eq: 1 } }] });

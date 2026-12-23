@@ -2,6 +2,7 @@
 // and relationships stay on the JSON tab. The server stays the judge of what an expression may say.
 import { isColumnName, isSessionVariable } from '../../utils/permissionRules';
 import type { Parsed } from '../policyEditor/VisualJsonEditor';
+import { duplicateKey, duplicateKeyProblem } from '../policyEditor/duplicateKey';
 
 export type Scalar = string | number | boolean;
 export type Operand = Scalar | Scalar[];
@@ -76,12 +77,15 @@ function nodesOf(value: unknown): Node[] {
   return Object.entries(value).flatMap(([key, inner]): Node[] => {
     if (!isJoin(key)) return rulesOf(key, inner);
     if (!Array.isArray(inner)) return cannot(`${key} without a list`);
+    // An empty _and matches every row, which a group on screen with nothing in it would not say.
+    if (key === '_and' && inner.length === 0) return cannot(`an empty ${key}`);
     return [{ type: 'group', join: key, items: inner.map(nodeOf) }];
   });
 }
 
 function nodeOf(value: unknown): Node {
   const nodes = nodesOf(value);
+  if (nodes.length === 0) return cannot('an empty object inside a group');
   return nodes.length === 1 ? nodes[0] : { type: 'group', join: '_and', items: nodes };
 }
 
@@ -100,6 +104,8 @@ export function parseTree(text: string): Parsed<Tree> {
   } catch {
     return { ok: false, error: 'The expression is not valid JSON' };
   }
+  const twice = duplicateKey(text);
+  if (twice !== null) return { ok: false, error: duplicateKeyProblem(twice) };
   try {
     return { ok: true, value: treeOf(parsed) };
   } catch (err) {

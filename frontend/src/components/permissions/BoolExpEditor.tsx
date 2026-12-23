@@ -13,13 +13,15 @@ interface BoolExpEditorProps {
   readonly columns: string[];
   /** The project may ask end users for a second sign-in step (flag authmfa): offer to require it. */
   readonly onChange: (text: string) => void;
+  // Told while a typed value is not in the expression yet, so Save can be held.
+  readonly onPendingChange?: (pending: boolean) => void;
 }
 
 const chipClass =
   'px-2 py-1 text-xs rounded-md border border-border-primary text-text-secondary hover:text-text-primary hover:bg-surface-hover disabled:opacity-50';
 
 /** A Hasura boolean expression, on a Visual tab or as JSON, with the two presets most tables need. */
-export function BoolExpEditor({ id, label, help, value, error, columns, onChange }: BoolExpEditorProps) {
+export function BoolExpEditor({ id, label, help, value, error, columns, onChange, onPendingChange }: BoolExpEditorProps) {
   const [ownerColumn, setOwnerColumn] = useState('');
   const inputId = `perm-${id}`;
 
@@ -62,6 +64,7 @@ export function BoolExpEditor({ id, label, help, value, error, columns, onChange
         onTextChange={onChange}
         parse={parseTree}
         format={formatTree}
+        onPendingChange={onPendingChange}
         areaProps={{
           id: inputId,
           placeholder: '{ "owner_id": { "_eq": "X-Excalibase-User-Id" } }',

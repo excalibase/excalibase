@@ -54,6 +54,8 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
   const [serverError, setServerError] = useState<string | null>(null);
   const save = useSaveTablePermission(projectId);
   const remove = useDeleteTablePermission(projectId);
+  const [filterPending, setFilterPending] = useState(false);
+  const [checkPending, setCheckPending] = useState(false);
   const errors = formErrors(operation, form);
   const patch = (next: Partial<PermissionForm>) => setForm((current) => ({ ...current, ...next }));
 
@@ -107,7 +109,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
         <button
           type="button"
           onClick={handleSave}
-          disabled={hasErrors(errors) || save.isPending}
+          disabled={filterPending || checkPending || hasErrors(errors) || save.isPending}
           className="flex-1 px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg disabled:opacity-50"
         >
           {save.isPending ? 'Saving...' : 'Save permission'}
@@ -128,6 +130,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
             error={errors.filter}
             columns={columns}
             onChange={(filter) => patch({ filter })}
+            onPendingChange={setFilterPending}
           />
         )}
         {usesCheck(operation) && (
@@ -139,6 +142,7 @@ export function PermissionEditor({ projectId, table, role, operation, existing, 
             error={errors.check}
             columns={columns}
             onChange={(check) => patch({ check })}
+            onPendingChange={setCheckPending}
           />
         )}
         {usesColumns(operation) && (

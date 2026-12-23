@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PermissionEditor } from './PermissionEditor';
 import { api } from '../../api/client';
@@ -57,6 +57,16 @@ describe('PermissionEditor', () => {
     fireEvent.change(screen.getByLabelText('Row filter'), { target: { value: '{ not json' } });
     expect(screen.getByTestId('filter-error')).toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
+  });
+
+  test.each(['Row filter', 'Row check'])('typed text in the %s that is not a value yet holds Save', (label) => {
+    renderEditor('update', { filter: { id: { _eq: 1 } }, check: { id: { _eq: 2 } }, columns: '*' } as AnyPermission);
+    expect(saveButton()).toBeEnabled();
+    const value = within(screen.getByTestId('sidepanel')).getAllByLabelText('Value')[label === 'Row filter' ? 0 : 1];
+    fireEvent.change(value, { target: { value: '1x' } });
+    expect(saveButton()).toBeDisabled();
+    fireEvent.change(value, { target: { value: '12' } });
+    expect(saveButton()).toBeEnabled();
   });
 
   test('a row limit must be a positive whole number within range', () => {
