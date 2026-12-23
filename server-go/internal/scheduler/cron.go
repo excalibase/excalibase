@@ -191,7 +191,7 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 			sweep.Next = earlierOf(sweep.Next, lastEnqueued.Time)
 			continue
 		}
-		nextDue, ok := cr.nextEnqueue(projectID, name, scheduleRaw, cr.countFrom(lastEnqueued, now))
+		nextDue, ok := cr.nextEnqueue(projectID, name, scheduleRaw, cr.countFrom(lastEnqueued, now), lastEnqueued)
 		if !ok {
 			continue
 		}
@@ -250,9 +250,12 @@ func (cr *CronRunner) countFrom(lastEnqueued sql.NullTime, now time.Time) time.T
 	return now
 }
 
+// kindInterval is the schedule counted from a moment; every other kind has its own times.
+const kindInterval = "interval"
+
 // nextEnqueue parses a registry schedule and returns the due time after from,
 // clipped to the platform minimum cadence.
-func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, from time.Time) (time.Time, bool) {
+func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, from time.Time, lastRun sql.NullTime) (time.Time, bool) {
 	var schedule struct {
 		Kind       string `json:"kind"`
 		Expression string `json:"expression,omitempty"`
@@ -273,7 +276,16 @@ func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, fr
 	}
 	// A schedule finer than the platform minimum is clipped: the cadence
 	// a tenant asks for cannot set the platform's load.
-	if earliest := from.Add(cr.minInterval); nextDue.Before(earliest) {
+	// An interval is counted from "from". A calendar schedule has its own times, so only two runs are kept
+	// apart: after a gap it returns to them.
+	earliest := from.Add(cr.minInterval)
+	if schedule.Kind != kindInterval {
+		earliest = time.Time{}
+		if lastRun.Valid {
+			earliest = lastRun.Time.Add(cr.minInterval)
+		}
+	}
+	if nextDue.Before(earliest) {
 		nextDue = earliest
 	}
 	// The database keeps microseconds; report the time the row will hold.
@@ -367,7 +379,7 @@ func nextDueAt(s struct {
 			return time.Time{}, false
 		}
 		return sched.Next(now), true
-	case "interval":
+	case kindInterval:
 		d := time.Duration(s.Hours)*time.Hour +
 			time.Duration(s.Minutes)*time.Minute +
 			time.Duration(s.Seconds)*time.Second

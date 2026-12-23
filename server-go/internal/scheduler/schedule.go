@@ -53,7 +53,7 @@ func ValidateSchedule(raw json.RawMessage) error {
 	switch spec.Kind {
 	case "cron":
 		return validateCronExpression(spec.Expression)
-	case "interval":
+	case kindInterval:
 		return validateInterval(spec)
 	case "daily":
 		if err := wholeWithin("hourUTC", spec.HourUTC, 0, 23); err != nil {
