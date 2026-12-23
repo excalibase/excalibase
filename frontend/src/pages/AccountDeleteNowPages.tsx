@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AuthAlert, AuthButton, AuthHeading } from '../components/auth/v2/AuthParts';
-import { deleteAccountNow, deleteAccountNowByLink } from '../api/accountDelete';
+import { checkDeleteNow, deleteAccountNow, deleteAccountNowByLink } from '../api/accountDelete';
 import { DeleteNowWordsField, isDeleteNowWords } from '../components/account/AccountTimingChoice';
 import { EMPTY_REAUTH, ReauthFields, toProof } from '../components/account/ReauthFields';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -11,6 +11,23 @@ import { INCOMPLETE_LINK, useMailedToken } from './useMailedToken';
 // cancel token names the account, and its password (and second step) is asked again.
 
 const NOW_BUTTON = 'Delete my account now';
+
+const MAILABLE_TEXT = 'This deletes your account, its projects and their backups at once and for good: there is no way back. Enter your password. Signed up with Google or GitHub and never set one? Leave it empty: we email you a link to confirm.';
+// An account whose address is already removed from our records gets no mail: nothing after the button confirms it.
+const NO_MAIL_TEXT = 'This deletes your account, your projects and their backups at once. It cannot be undone. Enter your password. Signed up with Google or GitHub and never set one? Leave it empty.';
+const STARTED_TEXT = 'Your account, its projects and their backups are being removed, and this cannot be undone.';
+
+// Whether no mail can reach the account; undefined until the server has said. No answer promises no mail.
+function useNoMail(token: string, asked: boolean): boolean | undefined {
+  const [noMail, setNoMail] = useState<boolean>();
+  useEffect(() => {
+    if (!asked) return;
+    checkDeleteNow(token)
+      .then((answer) => setNoMail(answer.noMail))
+      .catch(() => setNoMail(true));
+  }, [token, asked]);
+  return noMail;
+}
 
 function Started({ text }: { readonly text: string }) {
   return (
@@ -24,6 +41,7 @@ function Started({ text }: { readonly text: string }) {
 // The cancel page's second choice: a button that opens the form, so keeping the account stays the first thing offered.
 export function DeleteNowForm({ token }: { readonly token: string }) {
   const [open, setOpen] = useState(false);
+  const noMail = useNoMail(token, open);
   const [reauth, setReauth] = useState(EMPTY_REAUTH);
   const [words, setWords] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +63,7 @@ export function DeleteNowForm({ token }: { readonly token: string }) {
   };
 
   if (outcome === 'deleting') {
-    return <Started text="Your account, its projects and their backups are being removed, and this cannot be undone. We email you when it is done." />;
+    return <Started text={noMail ? STARTED_TEXT : `${STARTED_TEXT} We email you when it is done.`} />;
   }
   if (outcome === 'mailed') {
     return (
@@ -59,13 +77,13 @@ export function DeleteNowForm({ token }: { readonly token: string }) {
   }
   return (
     <form className="space-y-3 border-t border-border-subtle pt-3" onSubmit={(event) => void submit(event)}>
-      <p className="text-sm text-text-secondary">
-        This deletes your account, its projects and their backups now, with no way back. Enter your password. Signed up with Google or GitHub and never set one? Leave it empty: we email you a link to confirm.
-      </p>
+      {noMail !== undefined && (
+        <p data-testid="delete-now-what-happens" className="text-sm text-text-secondary">{noMail ? NO_MAIL_TEXT : MAILABLE_TEXT}</p>
+      )}
       <ReauthFields value={reauth} onChange={setReauth} twoStepOn={true} />
       <DeleteNowWordsField value={words} onChange={setWords} />
       {error && <AuthAlert>{error}</AuthAlert>}
-      <AuthButton type="submit" danger busy={busy} label={NOW_BUTTON} disabled={busy || !isDeleteNowWords(words)} />
+      <AuthButton type="submit" danger busy={busy} label={NOW_BUTTON} disabled={busy || noMail === undefined || !isDeleteNowWords(words)} />
     </form>
   );
 }

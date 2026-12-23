@@ -193,6 +193,21 @@ func TestAccountDelete_DeleteNowRouteWithAnUnreadableAddressDeletesWithoutASecon
 	}
 }
 
+// The page asks before the button, so it can say what will happen; asking deletes and mails nothing.
+func TestAccountDelete_DeleteNowRouteCheckSaysWhetherTheAccountCanBeMailed(t *testing.T) {
+	for email, want := range map[string]string{deleteTestEmail: `"noMail":false`, emailhash.Prefix + "abc": `"noMail":true`} {
+		h := newDeleteNowHarness()
+		h.handler.SetUsers(fakeDeletionUsers{user: &domain.User{ID: deleteNowUserID, Email: email}})
+		rec := h.do(http.MethodPost, deleteNowPath, `{"token":"tok-c","check":true}`)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("status %d %s, want %s", rec.Code, rec.Body, want)
+		}
+		if len(h.svc.nowMailed) != 0 || len(h.svc.nowByToken) != 1 {
+			t.Fatalf("mailed %v, calls %v: a check only looks the account up", h.svc.nowMailed, h.svc.nowByToken)
+		}
+	}
+}
+
 func TestAccountDelete_DeleteNowRouteWithTheMailedLinkDeletes(t *testing.T) {
 	h := newDeleteNowHarness()
 	rec := h.do(http.MethodPost, deleteNowPath, nowLinkBody)

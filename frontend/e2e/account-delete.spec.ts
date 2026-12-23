@@ -130,8 +130,9 @@ test.describe('Account deletion', () => {
     await mockConfig(page, true);
     const bodies: unknown[] = [];
     await page.route('**/api/auth/account/delete/now', (route) => {
-      bodies.push(JSON.parse(route.request().postData() ?? '{}'));
-      return route.fulfill(json({ status: 'deleting' }));
+      const body = JSON.parse(route.request().postData() ?? '{}');
+      bodies.push(body);
+      return route.fulfill(json(body.check ? { noMail: false } : { status: 'deleting' }));
     });
     await page.goto('/account/delete/cancel#token=mailed-token');
     await expect(page.getByRole('button', { name: 'Keep my account' })).toBeVisible();
@@ -142,7 +143,8 @@ test.describe('Account deletion', () => {
     await page.getByLabel(/type the words/i).fill('delete now');
     await submit.click();
     await expect(page.getByTestId('deletion-now-started')).toContainText('cannot be undone');
-    expect(bodies).toEqual([{ token: 'mailed-token', confirmNow: 'delete now', password: PASSWORD }]);
+    expect(bodies).toContainEqual({ token: 'mailed-token', check: true });
+    expect(bodies.at(-1)).toEqual({ token: 'mailed-token', confirmNow: 'delete now', password: PASSWORD });
   });
 
   test('the second mailed link deletes an account with no password', async ({ page }) => {

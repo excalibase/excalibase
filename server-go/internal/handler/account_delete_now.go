@@ -38,6 +38,8 @@ type accountDeleteNowRequest struct {
 	Password     string `json:"password"`
 	Code         string `json:"code"`
 	RecoveryCode string `json:"recoveryCode"`
+	// Check asks only whether the account can still be mailed, for the page to say before the button.
+	Check bool `json:"check"`
 }
 
 // typedDeleteNow is the words that say the person means it; case and spacing around them do not matter.
@@ -53,6 +55,10 @@ func (h *AccountDeleteHandler) deleteNowDuringGrace(w http.ResponseWriter, r *ht
 	}
 	if body.ConfirmToken != "" {
 		h.deleteNowWithLink(w, r, body.ConfirmToken)
+		return
+	}
+	if body.Check {
+		h.deleteNowCheck(w, r, body.Token)
 		return
 	}
 	// Before the token and the password: a typo must not spend a one-time code or a guess.
@@ -83,6 +89,15 @@ func (h *AccountDeleteHandler) deleteNowDuringGrace(w http.ResponseWriter, r *ht
 		return
 	}
 	writeJSON(w, map[string]string{statusKey: statusDeletingNow})
+}
+
+// deleteNowCheck tells the holder of a working cancel token whether mail can still reach the account.
+func (h *AccountDeleteHandler) deleteNowCheck(w http.ResponseWriter, r *http.Request, token string) {
+	user, ok := h.accountOfToken(w, r, token)
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]bool{"noMail": emailhash.IsHashed(user.Email)})
 }
 
 func (h *AccountDeleteHandler) deleteNowWithLink(w http.ResponseWriter, r *http.Request, confirmToken string) {

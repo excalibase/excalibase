@@ -176,7 +176,8 @@ func yourData(notice adminconsole.SuspensionNotice) string {
 		return "You asked us to delete your account now, so the account, its projects and their backups are being deleted. The suspension does not stop that.\n"
 	case notice.DeletionOn != nil:
 		return fmt.Sprintf("You asked us to delete this account. While it is suspended your databases, files and backups are kept, but no later than %s, "+
-			"20 days after your request: then the account and its data are permanently deleted, suspended or not. If you want to keep them, contact us before that day.\n",
+			"20 days after your request: then the account and its data are permanently deleted, suspended or not. If you want to keep them, contact us before that day.\n"+
+			"The cancel link we mailed you cannot be used to keep the account while it is suspended. It still lets you delete it now.\n",
 			notice.DeletionOn.UTC().Format("2 January 2006"))
 	}
 	return fmt.Sprintf("Your databases, files and backups are kept untouched for at least %d days while your account is suspended. "+

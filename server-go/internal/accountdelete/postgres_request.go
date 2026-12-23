@@ -59,6 +59,9 @@ func (s *PostgresStore) RequestDeletion(ctx context.Context, req Request) (*Revo
 	if err != nil {
 		return nil, err
 	}
+	if err := keepDeleteNow(ctx, tx, &req); err != nil {
+		return nil, err
+	}
 	if confirmedNow || req.DeleteNow {
 		// No grace period, so nothing to cancel: the deletion is due now and no cancel link exists.
 		req.DeleteNow, req.DueAt, req.CancelHash = true, req.Now, ""
@@ -212,4 +215,21 @@ func nonNil(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+const pendingDeleteNowSQL = `SELECT delete_now FROM account_deletions WHERE user_id = $1 AND status = 'pending'`
+
+// keepDeleteNow carries the holder's "delete now" into a staff deletion that takes theirs over: nothing they asked
+// to have at once starts waiting again (EXC-1134).
+func keepDeleteNow(ctx context.Context, tx *sql.Tx, req *Request) error {
+	if req.RequestedBy == RequestedBySelf {
+		return nil
+	}
+	var chosen bool
+	err := tx.QueryRowContext(ctx, pendingDeleteNowSQL, req.UserID).Scan(&chosen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	req.DeleteNow = req.DeleteNow || chosen
+	return err
 }
