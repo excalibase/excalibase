@@ -6,6 +6,8 @@ import { useColumns, useTables } from '../../../../hooks/useSchemaTables';
 import { GraphqlNameHint } from '../../../GraphqlNameHint';
 import { connectEndpoints, curlSnippet, sdkInstall, sdkSnippet } from '../../../../utils/connectSnippets';
 import { cn } from '../../../../utils/cn';
+import { useProjectGate } from '../../../../hooks/useProjectGate';
+import { RoleReason } from '../../../shared/RoleGate';
 import { ConnectCard, Note, WARN_BADGE } from './ConnectCard';
 import { CopyButton, CopyRow } from './CopyRow';
 
@@ -13,6 +15,7 @@ type Snippet = 'curl' | 'sdk';
 
 function KeyState({ projectId }: { readonly projectId: string }) {
   const keys = useSdkKeys(projectId);
+  const mayCreate = useProjectGate(projectId, 'developer', 'creating a publishable key').allowed;
   const publishable = keys.data?.filter((key) => key.keyType === 'publishable').length;
   let state: React.ReactNode = <span className="text-text-tertiary">Checking…</span>;
   if (keys.isError) state = <span className="text-bad-text">Could not read the keys</span>;
@@ -22,7 +25,8 @@ function KeyState({ projectId }: { readonly projectId: string }) {
     <div className="flex flex-wrap items-center gap-2">
       <span className="w-28 shrink-0 text-text-tertiary">Publishable key</span>
       {state}
-      {publishable === 0 && <Link to={`/project/${projectId}/api-keys`} className="pri ml-auto !text-white">Create a publishable key</Link>}
+      {publishable === 0 && mayCreate && <Link to={`/project/${projectId}/api-keys`} className="pri ml-auto !text-white">Create a publishable key</Link>}
+      {publishable === 0 && <RoleReason projectId={projectId} need="developer" what="creating a publishable key" />}
     </div>
   );
 }

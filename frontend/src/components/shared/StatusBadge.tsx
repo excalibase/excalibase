@@ -2,12 +2,15 @@ import { CheckCircle, AlertTriangle, XCircle, Loader2, MinusCircle, PauseCircle,
 import { cn } from '../../utils/cn';
 import type { ProvisioningStage } from '../../types';
 import { parseInstant } from '../../utils/instant';
+import { isRestoreInterrupted } from '../../utils/restoreState';
 
 interface StatusBadgeProps {
   // The record's own status (project, backup, ...). Wins over the stage unless
   // the project is still provisioning, when the pipeline stage says more.
   status?: string;
   stage?: ProvisioningStage;
+  // Where in the operation a project is: an interrupted restore is not a running one.
+  step?: string;
   // When a PENDING_DELETION project is permanently deleted.
   deletionDueAt?: string;
   className?: string;
@@ -71,8 +74,9 @@ function lookFor(status: string | undefined, stage: string | undefined): Look | 
   return { unknown: value };
 }
 
-export function StatusBadge({ status, stage, deletionDueAt, className }: StatusBadgeProps) {
-  const look = lookFor(status, stage);
+export function StatusBadge({ status, stage, step, deletionDueAt, className }: StatusBadgeProps) {
+  const interrupted = status !== undefined && isRestoreInterrupted({ status, currentStep: step });
+  const look: ReturnType<typeof lookFor> = interrupted ? { tone: 'red', label: 'Restore interrupted', Icon: XCircle } : lookFor(status, stage);
   const badge = (tone: Tone, content: React.ReactNode, label: string) => (
     <span className={cn('inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full border', TONES[tone], className)}>
       {content} {label}

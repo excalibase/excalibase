@@ -7,6 +7,7 @@ import { describeBackupSchedule } from '../../../utils/backupSchedule';
 import { formatBytes } from '../../../utils/formatBytes';
 import { isMySQLProject } from '../../../utils/engine';
 import { serverErrorMessage } from '../../../utils/serverError';
+import { isRestoreInterrupted } from '../../../utils/restoreState';
 import type { BackupInfo, DatabaseInstance } from '../../../types';
 import { StatusBadge } from '../../shared/StatusBadge';
 import { RestoreForm } from '../../backups/RestoreForm';
@@ -107,7 +108,7 @@ function RestoreSections({ project, backupId, onUseLatest }: { readonly project:
           </p>
         )}
         <RestoreForm key={backupId ?? 'latest'} projectId={project.projectId} engine={engine} restoreWindow={restoreWindow}
-          latestBackup={data?.latestBackup} initialMode="in_place" confirmName={project.projectId} backupId={backupId ?? undefined} />
+          latestBackup={data?.latestBackup} interrupted={isRestoreInterrupted(project)} initialMode="in_place" confirmName={project.projectId} backupId={backupId ?? undefined} />
       </Section>
       <Section id="db-copy" title="Copy into a new project">
         <CopyDatabaseForm projectId={project.projectId} engine={engine} restoreWindow={restoreWindow} latestBackup={data?.latestBackup ?? undefined} />

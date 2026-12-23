@@ -24,6 +24,7 @@ import { isDeletionProtected } from '../../../../utils/deletionProtection';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import { hasMaintenanceWindow, isMySQLProject } from '../../../../utils/engine';
 import type { DatabaseInstance } from '../../../../types';
+import { isRestoreInterrupted } from '../../../../utils/restoreState';
 import { LoadingRows, PageSection, ProjectPage } from '../ProjectPage';
 import { DangerCard } from './DangerCard';
 import { LifecycleCard } from './LifecycleCard';
@@ -39,6 +40,8 @@ export function SettingsV2() {
     queryKey: ['project', projectId],
     queryFn: async () => (await api.get<DatabaseInstance>(`/provision/${projectId}`)).data,
     enabled: !!projectId,
+    // A restore ends without this page doing anything; the cards it hides come back when it does.
+    refetchInterval: (query) => (query.state.data?.status === 'RESTORING' ? 3000 : false),
   });
   if (error && !project) {
     return (
@@ -63,6 +66,8 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
   const noDatabase = project.noDatabase === true;
   const mysql = isMySQLProject(project);
   const postgres = !noDatabase && !mysql;
+  // The cards that read the database only answer "being restored" then; the notice above the page says what is true.
+  const interrupted = isRestoreInterrupted(project);
   const endpoint = useProjectEndpoint(noDatabase ? undefined : project.projectId);
   const id = project.projectId;
   return (
@@ -80,7 +85,7 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
         {postgres && (
           <PageSection id="settings-connect" title="Connect to your project" testId="connect-section"><ConnectSnippets projectId={id} /></PageSection>
         )}
-        {!noDatabase && (
+        {!noDatabase && !interrupted && (
           <>
             <ConnectionStrings projectId={id} documentDb={postgres && project.documentDb === true} endpoint={endpoint.data} />
             <PublicPortCard projectId={id} status={project.status} />
@@ -95,10 +100,14 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
         {!noDatabase && (
           <>
             <BackupConfigCard project={project} />
-            <MinorUpgradeCard project={project} />
-            {maintenanceupdates && postgres && hasMaintenanceWindow(project) && <MaintenanceCard project={project} />}
-            <MajorUpgradeCard project={project} />
-            {postgres && <ClusterSettingsCard project={project} />}
+            {!interrupted && (
+              <>
+                <MinorUpgradeCard project={project} />
+                {maintenanceupdates && postgres && hasMaintenanceWindow(project) && <MaintenanceCard project={project} />}
+                <MajorUpgradeCard project={project} />
+                {postgres && <ClusterSettingsCard project={project} />}
+              </>
+            )}
             <LifecycleCard project={project} />
           </>
         )}

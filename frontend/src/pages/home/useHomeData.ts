@@ -48,13 +48,14 @@ export function isOpenToInternet(sources: Pick<AllowedSources, 'publicEnabled' |
   return sources.publicEnabled && (sources.access === 'any' || sources.access === 'unset');
 }
 
-export function useOpenDatabases(projects: readonly DatabaseInstance[]): OpenDatabases & { isLoading: boolean } {
-  const withDatabase = projects.filter((p) => p.status === 'ACTIVE' && p.noDatabase !== true);
+// The server answers this read to a Developer and above: for a lower role it is not asked and no number is claimed.
+export function useOpenDatabases(projects: readonly DatabaseInstance[], mayRead: boolean): OpenDatabases & { isLoading: boolean } {
+  const withDatabase = (mayRead ? projects : []).filter((p) => p.status === 'ACTIVE' && p.noDatabase !== true);
   const results = useQueries({
     queries: withDatabase.map((p) => allowedSourcesQuery(p.projectId, true)),
   });
   return {
-    open: results.filter((q) => q.data && isOpenToInternet(q.data)).length,
+    open: mayRead ? results.filter((q) => q.data && isOpenToInternet(q.data)).length : null,
     unchecked: results.filter((q) => q.isError).length,
     isLoading: results.some((q) => q.isLoading),
   };

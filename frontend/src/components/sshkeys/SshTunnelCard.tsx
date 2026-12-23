@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useProjectEndpoint } from '../../api/projectEndpoint';
 import { SSH_KEYS_PATH } from '../../api/sshKeys';
 import { useSetSshTunnel, useSshTunnel, type SshTunnel } from '../../api/sshTunnel';
+import { useProjectRead } from '../../hooks/useProjectGate';
 import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { serverErrorMessage } from '../../utils/serverError';
 import { Alert } from '../ui/v2/PageParts';
@@ -61,10 +62,12 @@ function Body({ projectId, tunnel, change }: { readonly projectId: string; reado
 }
 
 function TunnelCard({ projectId }: { readonly projectId: string }) {
-  const tunnel = useSshTunnel(projectId, true);
+  // The server answers the switch to a Developer and above; a lower role is not asked for.
+  const read = useProjectRead(projectId, 'developer');
+  const tunnel = useSshTunnel(projectId, read.ask);
   const change = useSetSshTunnel(projectId);
   // A role that may not read the switch is shown nothing, like any part of the project it cannot see.
-  if (tunnel.isError && refused(tunnel.error)) return null;
+  if (read.blocked || (tunnel.isError && refused(tunnel.error))) return null;
   const data = tunnel.data;
   const badge = data && <span className={data.enabled ? OK_BADGE : NEUTRAL_BADGE}>{data.enabled ? 'On' : 'Off'}</span>;
   return (

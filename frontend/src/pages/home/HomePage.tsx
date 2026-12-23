@@ -11,6 +11,7 @@ import { useAppHostingEnabled, useFeatureEnabled, useSitesEnabled } from '../../
 import { useCurrentOrg, useMyProjects } from '../../hooks/useMemberOrgs';
 import { useMayCreateProject } from '../../hooks/useMayCreateProject';
 import { useOrgAccess } from '../../hooks/useOrgAccess';
+import { holds } from '../../hooks/useProjectRole';
 import { useProjectGate } from '../../hooks/useProjectGate';
 import { useAuthStore } from '../../stores/auth-store';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -91,7 +92,7 @@ export function HomePage() {
   const budget = useOrgPlanBudget(org?.id);
   const tokens = useAccessTokens();
   const { byProject } = useProjectServices(projects);
-  const openDatabases = useOpenDatabases(projects);
+  const openDatabases = useOpenDatabases(projects, platformAdmin || holds(org?.role ?? null, 'developer'));
   const projectsReady = !isLoading && !error;
   const build = useBuildLinks(projects, projectsReady, mayCreate);
   const { hidden, toggle } = useHiddenWidgets();

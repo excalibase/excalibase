@@ -26,7 +26,7 @@ export function OrgProjects({ org, canCreate }: { readonly org: Org; readonly ca
           <li key={p.projectId}>
             <Link to={`/project/${p.projectId}`} className="flex items-center gap-3 rounded-[10px] border border-border-primary bg-surface-card p-4 text-[13px] text-text-primary hover:border-purple-500/50">
               <span className="flex-1 font-medium">{p.projectName || p.projectId}</span>
-              <StatusBadge status={p.status} stage={p.currentStage} deletionDueAt={p.deletionDueAt} />
+              <StatusBadge status={p.status} stage={p.currentStage} step={p.currentStep} deletionDueAt={p.deletionDueAt} />
             </Link>
           </li>
         ))}

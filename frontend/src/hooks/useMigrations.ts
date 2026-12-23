@@ -30,9 +30,6 @@ export interface MigrationRequest {
 // How often the list is read again while a migration runs in the background.
 export const MIGRATION_POLL_MS = 3000;
 
-// The call waits up to 20 s for a short migration, after taking the database's lock; 30 s is not always enough.
-export const MIGRATION_POST_TIMEOUT_MS = 60000;
-
 const isRunning = (history: MigrationRecord[] | undefined) => history?.some((m) => m.status === 'RUNNING') ?? false;
 
 // useMigrations reads the history, and again every few seconds for as long as one of its migrations is RUNNING.
@@ -53,11 +50,7 @@ export const useApplyMigration = (projectId: string) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (request: MigrationRequest) => {
-      const response = await api.post<MigrationRecord>(
-        `/provision/${projectId}/migrations`,
-        request,
-        { timeout: MIGRATION_POST_TIMEOUT_MS },
-      );
+      const response = await api.post<MigrationRecord>(`/provision/${projectId}/migrations`, request);
       return response.data;
     },
     onSuccess: () => {

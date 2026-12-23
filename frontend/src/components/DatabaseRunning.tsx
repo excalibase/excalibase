@@ -2,12 +2,16 @@ import { Link, Outlet, useParams } from 'react-router-dom';
 import { Database, Loader2 } from 'lucide-react';
 import { useInstance } from '../hooks/useProvisioning';
 import { secondaryButton } from './containers/ContainerBits';
+import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../utils/restoreState';
+import type { DatabaseInstance } from '../types';
 
 interface NotRunning {
   readonly title: string;
   readonly body: string;
   // The state ends by itself; the page opens once it does (useInstance polls).
   readonly waits: boolean;
+  // Where to go to put it right.
+  readonly backups?: boolean;
 }
 
 const OPENS_ITSELF = 'This page opens by itself once the database is ready.';
@@ -26,7 +30,13 @@ const STATES: Readonly<Record<string, NotRunning>> = {
   BACKUPS_PENDING_DELETE: { title: 'This project has been deleted', body: 'Its database is no longer served.', waits: false },
 };
 
-function notRunning(status: string): NotRunning {
+function notRunning(project: DatabaseInstance): NotRunning {
+  const status = project.status ?? '';
+  if (isRestoreInterrupted(project)) {
+    return { title: 'The restore was interrupted', body: restoreInterruptedSentence(project), waits: false, backups: true };
+  }
+  // The server's own sentence says more than the general one.
+  if (status === 'FAILED' && project.failureMessage) return { ...STATES.FAILED, body: project.failureMessage };
   const known = STATES[status === '' ? 'PROVISIONING' : status];
   if (known) return known;
   return {
@@ -45,7 +55,7 @@ export function DatabaseRunning({ children }: { readonly children?: React.ReactN
 
   // Loading and load errors are DatabaseRequired's, which wraps this.
   if (!project || project.status === 'ACTIVE') return <>{children ?? <Outlet />}</>;
-  const state = notRunning(project.status ?? '');
+  const state = notRunning(project);
   return (
     <div data-testid="database-not-running" className="max-w-xl mx-auto py-16 text-center space-y-4">
       {state.waits ? (
@@ -55,9 +65,16 @@ export function DatabaseRunning({ children }: { readonly children?: React.ReactN
       )}
       <h2 className="text-lg font-semibold text-text-primary">{state.title}</h2>
       <p className="text-sm text-text-secondary">{state.body}</p>
-      <Link to={`/project/${projectId}`} className={secondaryButton}>
-        Project overview
-      </Link>
+      <div className="flex flex-wrap justify-center gap-2">
+        {state.backups && (
+          <Link to={backupsPath(projectId)} className={secondaryButton}>
+            Open Backups
+          </Link>
+        )}
+        <Link to={`/project/${projectId}`} className={secondaryButton}>
+          Project overview
+        </Link>
+      </div>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { TopBar } from './TopBar';
 import { NoticeBar } from './NoticeBar';
 import { ProjectDiskBanner } from './ProjectDiskBanner';
+import { RestoreInterruptedBanner } from '../../shared/RestoreInterrupted';
 import { activeTab, ProjectCrumb, ProjectTabs } from './ProjectBar';
 import { PROJECT_NAV, deriveSection, sectionLabel } from '../navigation';
 import { MissingProject, useProjectMissing } from './MissingProject';
@@ -67,6 +68,7 @@ export function ProjectShell() {
       {phone && sectionName && (
         <p className="flex-shrink-0 truncate border-b border-border-primary bg-surface-card px-4 py-1 text-xs font-medium text-text-primary"><span>{sectionName}</span></p>
       )}
+      <RestoreInterruptedBanner projectId={projectId} />
       <div className="flex min-h-0 flex-1">
         <main className={`min-w-0 flex-1 overflow-y-auto ${padding}`}><Outlet /></main>
       </div>

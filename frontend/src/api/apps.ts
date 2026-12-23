@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { timedOut, tookTooLong } from '../utils/requestTimeout';
 import type { TierType } from '../types';
 import { parseInstant } from '../utils/instant';
 import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
@@ -277,6 +278,7 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
   const response = (err as { response?: { data?: { error?: unknown } } } | null)?.response;
   const message = response?.data?.error;
   if (typeof message === 'string' && message.trim() !== '') return message;
+  if (timedOut(err)) return tookTooLong(fallback);
   if (!response) return `${fallback}: the server could not be reached.`;
   return fallback;
 }

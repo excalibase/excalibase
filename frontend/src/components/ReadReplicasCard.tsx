@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { GitFork, Loader2 } from 'lucide-react';
 import {
   useReadReplicas,
+  useFailedReplica,
   usePromoteReplica,
   useReplicaPromotion,
   isPromotionSettled,
@@ -12,6 +14,7 @@ import { refusalMessage } from '../api/clusterSettings';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { Button } from './Button';
+import { plainProvisionFailure } from '../utils/provisionFailure';
 
 interface ReadReplicasCardProps {
   readonly projectId: string;
@@ -23,6 +26,7 @@ const ONE_WAY =
   'replica last caught up is not in it.';
 
 function lagText(lag: ReplicaLag | undefined, status: string): string {
+  if (status === 'FAILED') return 'failed';
   if (status !== 'ACTIVE') return 'being built';
   if (!lag) return 'lag unknown';
   if (!lag.streaming) return 'not receiving changes right now';
@@ -61,6 +65,8 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
   const running = promote.isPending || (asked && !unread && state !== 'pending' && !isPromotionSettled(state));
   const pending = asked && !unread && state === 'pending';
   const name = replica.projectName || replica.projectId;
+  const failed = replica.status === 'FAILED';
+  const failure = useFailedReplica(replica.projectId, failed);
 
   return (
     <li className="flex flex-wrap items-center gap-3 text-sm" data-testid={`replica-${replica.projectId}`}>
@@ -79,6 +85,12 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
         >
           {running ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Promote'}
         </Button>
+      )}
+      {failed && (
+        <p className="w-full break-words text-xs text-color-error" data-testid={`replica-failure-${replica.projectId}`}>
+          <span>{failure.data?.failureMessage ?? plainProvisionFailure(failure.data?.failureReason, failure.data?.failureKind)}</span>{' '}
+          <Link to={`/project/${replica.projectId}/settings`} aria-label={`Open ${name} settings`} className="text-purple-400 hover:underline">Open its settings</Link>
+        </p>
       )}
       {running && (
         <p className="w-full text-xs text-text-secondary" data-testid={`replica-promoting-${replica.projectId}`}>
