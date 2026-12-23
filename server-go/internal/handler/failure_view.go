@@ -84,6 +84,25 @@ func failureForCaller(ctx context.Context, reason, rollbackLog string) failureVi
 	return view
 }
 
+// stepCode is a step a client turns into words. Every other step is the platform's own name for its work.
+var stepCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// customerStep is a stored step as a customer reads it: its code, or nothing (EXC-1070).
+func customerStep(step string) string {
+	if stepCode.MatchString(step) {
+		return step
+	}
+	return ""
+}
+
+// failedStepForCaller is the failed step of a create answer: platform staff read it, a customer only a code.
+func failedStepForCaller(ctx context.Context, step, namespace string) string {
+	if user := auth.GetUser(ctx); user != nil && auth.SeesRawProvisioningText(user.Role) {
+		return domain.ScrubClusterText(step, namespace)
+	}
+	return customerStep(step)
+}
+
 // deletionStopped is what a customer reads of a teardown that stopped; the
 // cause names buckets and keys, and stays in the log and with platform staff.
 const deletionStopped = "the deletion did not complete; delete it again, and if it keeps failing tell us"

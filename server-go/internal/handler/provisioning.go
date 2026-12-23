@@ -154,7 +154,7 @@ func (h *ProvisioningHandler) writeLifecycleError(ctx context.Context, w http.Re
 		if inst, _ := h.instances.FindByProjectID(projectID); inst != nil {
 			body["projectId"] = inst.ProjectID
 			body["status"] = inst.Status
-			body["currentStep"] = inst.CurrentStep
+			body["currentStep"] = visibleTo(ctx, inst).CurrentStep
 			failure := failureForCaller(ctx, inst.FailureReason, "")
 			setIfNotEmpty(body, "failureKind", string(failure.Kind))
 			setIfNotEmpty(body, "failureMessage", failure.Message)

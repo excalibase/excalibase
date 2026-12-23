@@ -154,7 +154,7 @@ func visibleTo(ctx context.Context, inst *domain.DatabaseInstance) *domain.Datab
 		return &shown
 	}
 	customer := shown
-	customer.FailureStep = domain.ScrubClusterText(inst.FailureStep, inst.Namespace)
+	customer.CurrentStep, customer.FailureStep = customerStep(inst.CurrentStep), customerStep(inst.FailureStep)
 	customer.DeletionError = deletionErrorForCaller(ctx, inst.DeletionError, inst.Namespace)
 	customer.Host, customer.ReadOnlyHost, customer.Namespace = "", "", ""
 	customer.PoolerHost, customer.MetricsEndpoint = "", ""
