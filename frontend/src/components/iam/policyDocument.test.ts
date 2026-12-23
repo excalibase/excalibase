@@ -30,7 +30,7 @@ describe('parsePolicyText', () => {
 });
 
 const container = (id: string, name: string, services: ProjectContainer['services']): ProjectContainer =>
-  ({ id, orgId: 'o1', name, status: 'ACTIVE', namespace: 'n', createdAt: '', services });
+  ({ id, orgId: 'o1', name, status: 'ACTIVE', createdAt: '', services });
 
 describe('resourceOptions', () => {
   test('offers everything, each project, what is in it, its database and what runs on it', () => {
