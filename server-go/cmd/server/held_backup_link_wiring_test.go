@@ -14,15 +14,22 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// A download link's token is a credential for as long as it lives: the access log never prints it (EXC-1136).
+// A link's token is a credential for as long as it lives: the access log never prints it, on a held backup's link
+// (EXC-1136) or on a file's download and upload links (EXC-1076).
 func TestAccessLogDropsALinkToken(t *testing.T) {
-	var logged, read string
-	handler := custommw.RedactQueryParams(accessLogRedactedParams...)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		logged, read = r.RequestURI, r.URL.Query().Get("sig")
-	}))
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/storage/v1/object/held-backup/o1/hb-1?exp=9&sig=tok3n", nil))
-	if strings.Contains(logged, "tok3n") || read != "tok3n" {
-		t.Fatalf("logged %s, handler read %q", logged, read)
+	for _, link := range []string{
+		"/storage/v1/object/held-backup/o1/hb-1?exp=9&sig=tok3n",
+		"/storage/v1/object/sign/p1/files/a.txt?exp=9&sig=tok3n",
+		"/storage/v1/object/upload/p1/files/u1?exp=9&size=1&type=text%2Fplain&sig=tok3n",
+	} {
+		var logged, read string
+		handler := custommw.RedactQueryParams(accessLogRedactedParams...)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			logged, read = r.RequestURI, r.URL.Query().Get("sig")
+		}))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, link, nil))
+		if strings.Contains(logged, "tok3n") || read != "tok3n" {
+			t.Errorf("logged %s, handler read %q", logged, read)
+		}
 	}
 }
 

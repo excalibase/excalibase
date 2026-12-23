@@ -3,12 +3,10 @@ package handler
 import (
 	"context"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -63,14 +61,11 @@ func (h *RetainedBackupsHandler) ServeDownload(w http.ResponseWriter, r *http.Re
 }
 
 func (h *RetainedBackupsHandler) streamHeld(w http.ResponseWriter, r *http.Request, target *service.HeldDownloadTarget, headers objectHeaders) {
-	stall := h.downloadStall
-	if stall == 0 {
-		stall = linkReadStall
-	}
+	stall := stallOr(h.downloadStall)
 	rangeHeader := heldRange(r, target.Stat.ETag)
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	obj, err := target.Open(ctx, rangeHeader)
+	obj, release, err := openStalled(r.Context(), stall, func(ctx context.Context) (*storagesvc.StreamedObject, error) {
+		return target.Open(ctx, rangeHeader)
+	})
 	if errors.Is(err, storagesvc.ErrRangeNotSatisfiable) {
 		w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(target.Stat.ContentLength, 10))
 	}
@@ -78,14 +73,13 @@ func (h *RetainedBackupsHandler) streamHeld(w http.ResponseWriter, r *http.Reque
 		heldDownloadError(w, target.BackupID, err)
 		return
 	}
+	defer release()
 	h.actions.RecordDownloadStart(r.Context(), target, clientIP(r), rangeHeader)
-	obj.Body = &storeStallReader{ReadCloser: obj.Body, cancel: cancel, stall: stall}
-	client := &clientStallWriter{ResponseWriter: w, control: http.NewResponseController(w), stall: stall}
 	// writeObject judges If-None-Match on the request's Range, so it sees the one actually used.
 	served := r.Clone(r.Context())
 	served.Header.Set(headerRange, rangeHeader)
-	writeObject(client, served, obj, headers)
-	log.Printf("held backup %s of org %s: sent %d of %d bytes", target.BackupID, target.OrgID, client.sent, obj.ContentLength)
+	sent := writeStalled(w, served, stall, obj, headers)
+	log.Printf("held backup %s of org %s: sent %d of %d bytes", target.BackupID, target.OrgID, sent, obj.ContentLength)
 }
 
 // heldRange is the Range to read: the one single-range form, and only while If-Range (when sent) names this object.
@@ -136,33 +130,4 @@ func (s *heldDownloadSlots) take(orgID string) (release func(), ok bool) {
 			delete(s.byOrg, orgID)
 		}
 	}, true
-}
-
-// storeStallReader cancels the store's request when one read brings nothing for the stall time.
-type storeStallReader struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-	stall  time.Duration
-}
-
-func (s *storeStallReader) Read(p []byte) (int, error) {
-	timer := time.AfterFunc(s.stall, s.cancel)
-	defer timer.Stop()
-	return s.ReadCloser.Read(p)
-}
-
-// clientStallWriter gives the client the stall time to take each next piece, however long the whole file takes.
-// The server lifts the deadline itself when the request ends.
-type clientStallWriter struct {
-	http.ResponseWriter
-	control *http.ResponseController
-	stall   time.Duration
-	sent    int64
-}
-
-func (c *clientStallWriter) Write(p []byte) (int, error) {
-	_ = c.control.SetWriteDeadline(time.Now().Add(c.stall))
-	n, err := c.ResponseWriter.Write(p)
-	c.sent += int64(n)
-	return n, err
 }
