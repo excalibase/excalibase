@@ -111,12 +111,22 @@ export function internalAddresses(app: App): string {
   return (app.internal ? tcp : [`http://${app.name}`, ...tcp]).join(', ');
 }
 
+// The wanted number of copies, and what runs beside it when the two differ.
+function describeCopies({ replicas, runningReplicas, replicasApplyAtNextDeploy }: App) {
+  const running = runningReplicas === undefined ? '' : `${runningReplicas} running now`;
+  if (replicasApplyAtNextDeploy) {
+    return `${replicas} (${running ? `${running}; ` : ''}the change applies at the next new deploy, not when you go back to an old one)`;
+  }
+  if (replicas === 0) return '0 (stopped)';
+  return running && runningReplicas !== replicas ? `${replicas} (${running})` : String(replicas);
+}
+
 export function Settings({ app }: { readonly app: App }) {
   const size = describeTier(app.tier);
   const rows: Array<[string, string]> = [
     ['Port', app.internal ? 'None (internal service, no public URL)' : String(app.port)],
     ['Inside the project', internalAddresses(app)],
-    ['Copies', app.replicas === 0 ? '0 (stopped)' : String(app.replicas)],
+    ['Copies', describeCopies(app)],
     ['Size', `${size.label}: ${size.detail}`],
     ['Health check', app.healthCheckPath || 'None'],
   ];

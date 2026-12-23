@@ -340,17 +340,19 @@ func (r *Runtime) AppReadyReplicas(ctx context.Context, namespace, name string) 
 	if err != nil {
 		return 0, err
 	}
+	// The route names the live slot's containers, so either slot's object name asks for the app.
+	appName := servingAppName(name)
 	records, err := r.projectRecords(project)
 	if err != nil {
 		return 0, err
 	}
-	list, err := r.listApps(ctx, labelProject, project, labelAppName, appObjectAppName(name))
+	list, err := r.listApps(ctx, labelProject, project, labelAppName, appName)
 	if err != nil {
 		return 0, err
 	}
 	var ready int32
 	for _, record := range records {
-		if record.AppName != appObjectAppName(name) {
+		if record.AppName != appName {
 			continue
 		}
 		for _, summary := range list {
