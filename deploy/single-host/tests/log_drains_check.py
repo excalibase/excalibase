@@ -39,14 +39,12 @@ else:
     if "loki" not in services:
         failures.append("log drains render without the Loki they read")
     mounts = {v.get("target"): v for v in fwd.get("volumes") or []}
-    for target, source in (("/host/fib_trie", "/proc/1/net/fib_trie"), ("/host/if_inet6", "/proc/1/net/if_inet6")):
-        mount = mounts.get(target) or {}
-        if mount.get("source") != source or not mount.get("read_only"):
-            failures.append(f"{target} is {mount}, want {source} read-only")
-    if fenv.get("LOG_FORWARDER_HOST_FIB_TRIE") != "/host/fib_trie" or fenv.get("LOG_FORWARDER_HOST_IF_INET6") != "/host/if_inet6":
+    # EXC-1217: the host firewall's copies, never a file of the host's /proc.
+    table = mounts.get("/run/host-net") or {}
+    if table.get("source") != "host_net" or not table.get("read_only") or set(mounts) != {"/run/host-net"}:
+        failures.append(f"the forwarder mounts {sorted(mounts)}; it needs the host's tables only, read-only")
+    if fenv.get("LOG_FORWARDER_HOST_FIB_TRIE") != "/run/host-net/fib_trie" or fenv.get("LOG_FORWARDER_HOST_IF_INET6") != "/run/host-net/if_inet6":
         failures.append("the forwarder is not told where the host's tables are")
-    if set(mounts) != {"/host/fib_trie", "/host/if_inet6"}:
-        failures.append(f"the forwarder mounts {sorted(mounts)}; it needs the host's tables only")
     if networks["drains-out"].get("enable_ipv6") is not False:
         failures.append("drains-out must not hand the forwarder IPv6")
     if fwd.get("ports") or not fwd.get("read_only") or "ALL" not in (fwd.get("cap_drop") or []):

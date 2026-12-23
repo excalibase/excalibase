@@ -455,7 +455,8 @@ services:
       EDGE_LIMITED_ALLOW_WS: ${EDGE_LIMITED_ALLOW_WS:-false}
       POD_LIMITED_EGRESS_MBPS: ${POD_LIMITED_EGRESS_MBPS:-1}
       HOST_METRICS_CONTAINERS: *platform_containers
-      HOST_METRICS_NET_DEV: /host/proc-net-dev
+      # With --host-metrics, the host firewall's copy of the host's counters (EXC-1217).
+      HOST_METRICS_NET_DEV: ${HOST_METRICS_NET_DEV_SOURCE:+/run/host-net/dev}
       # Stored project log search in the bundled Loki (EXC-672; init.sh --host-logs).
       # Set (to http://loki:3100) by init.sh with the hostlogs profile; empty, nothing is shipped.
       HOST_LOGS_LOKI_URL: ${HOST_LOGS_LOKI_URL:-}
@@ -617,8 +618,8 @@ services:
       - provisioning_data:/var/lib/excalibase
       - platform_db_creds:/creds:ro
       - app_routes:/srv/excalibase-app-routes
-      # The host's network counters, one read-only file (init.sh --host-metrics); /dev/null otherwise.
-      - ${HOST_METRICS_NET_DEV_SOURCE:-/dev/null}:/host/proc-net-dev:ro
+      # The copies of the host's network tables (host-firewall).
+      - host_net:/run/host-net:ro
     depends_on:
       # Not unguarded (EXC-683): only once the host firewall's rules hold, or it is off on purpose.
       host-firewall:
@@ -710,18 +711,20 @@ services:
       LOG_FORWARDER_TOKEN: ${LOG_FORWARDER_TOKEN:-}
       # init.sh fills it with what the install's names resolve to; the apps' own list otherwise.
       LOG_FORWARDER_EXTRA_DENY_CIDRS: ${LOG_FORWARDER_EXTRA_DENY_CIDRS:-${APP_EGRESS_EXTRA_DENY_CIDRS:-}}
-      LOG_FORWARDER_HOST_FIB_TRIE: /host/fib_trie
-      LOG_FORWARDER_HOST_IF_INET6: /host/if_inet6
+      LOG_FORWARDER_HOST_FIB_TRIE: /run/host-net/fib_trie
+      LOG_FORWARDER_HOST_IF_INET6: /run/host-net/if_inet6
     volumes:
-      - /proc/1/net/fib_trie:/host/fib_trie:ro
-      # /dev/null on a host without IPv6 (init.sh).
-      - ${HOST_IF_INET6_SOURCE:-/proc/1/net/if_inet6}:/host/if_inet6:ro
+      # The copies of the host's network tables (host-firewall), never the host's /proc (EXC-1217).
+      - host_net:/run/host-net:ro
     read_only: true
     mem_limit: 128m
     pids_limit: 128
     cpus: 0.5
     <<: *hardened
     depends_on:
+      # It copies the host's tables before it reports healthy; the forwarder does not start without them.
+      host-firewall:
+        condition: service_healthy
       provisioning:
         condition: service_started
     networks:
@@ -988,6 +991,8 @@ services:
       HOST_FIREWALL_LOGS_NETWORK: excalibase-logs-out
       HOST_FIREWALL_LOGS_ENDPOINT: ${LOG_S3_ENDPOINT:-}
       HOST_FIREWALL_BRIDGES_FILE: /var/lib/excalibase-bridges/networks
+      # It also copies the host's network tables for the log forwarder and host monitoring (EXC-1217).
+      HOST_NET_DIR: /run/host-net
       # engineproxy.ProjectBridgePrefix; apps reach what the edge publishes, as the internet does.
       HOST_FIREWALL_PROJECT_BRIDGES: exnet+
       # engineproxy.FunctionBridgePrefix: function runtimes reach off the host only on their allowlist's TCP ports (EXC-965).
@@ -1001,6 +1006,7 @@ services:
     volumes:
       - ./host-firewall.sh:/host-firewall.sh:ro,z
       - bridges:/var/lib/excalibase-bridges:ro
+      - host_net:/run/host-net
       # Tenants' DNS is let through only to these resolvers; preflight requires the setting.
       - ${HOST_RESOLV_CONF:-/etc/resolv.conf}:/etc/host-resolv.conf:ro
     read_only: true
@@ -1057,6 +1063,9 @@ volumes:
   # Stored project logs (EXC-672); delete it to forget them.
   logs_data:
     name: excalibase-platform-logs
+  # Copies of the host's network tables: written by host-firewall, read-only for their readers (EXC-1217).
+  host_net:
+    name: excalibase-platform-host-net
   # The engine proxy's record of the platform's bridges, for the host firewall (EXC-683).
   bridges:
     name: excalibase-platform-bridges

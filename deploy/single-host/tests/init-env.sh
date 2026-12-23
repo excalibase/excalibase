@@ -50,49 +50,15 @@ sh "$DIR/../init.sh" --env-file "$WORK/manual.env" --domain example.com --admin-
 grep -q '^VAULT_UNSEAL_PROVIDER=manual$' "$WORK/manual.env" || fail "--manual-unseal not written"
 ! grep -q '^BACKUP_DEFAULT_' "$WORK/.env" || fail "init.sh wrote a backup target"
 ! grep -q '^HOST_METRICS_NET_DEV_SOURCE' "$WORK/.env" || fail "host network counters mounted without --host-metrics"
-# EXC-1120: --host-metrics writes the mount only if the engine can make it. Some engines refuse a bind source
-# under /proc/1/net, and `up -d` then fails. A stand-in engine (docker or podman) answers the probe here.
-mkdir "$WORK/enginebin"
-cat >"$WORK/enginebin/docker" <<'FAKE'
-#!/bin/sh
-echo "$*" >>"$FAKE_ENGINE_LOG"
-case " $* " in *" inspect "*) echo healthy; exit 0 ;; *" rm "* | *" -d "*) exit 0 ;; esac
-case $FAKE_ENGINE in
-  mounts) exit 0 ;;
-  unmountable) case " $* " in *" -v "*) echo "error mounting: no such file or directory" >&2; exit 125 ;; esac; exit 0 ;;
-  *) exit 125 ;;
-esac
-FAKE
-chmod +x "$WORK/enginebin/docker"
-cp "$WORK/enginebin/docker" "$WORK/enginebin/podman"
-# metrics_init <what the engine does> <env file name> <engine> <socket> [domain]
-metrics_init() {
-  : >"$WORK/engine.log"
-  env PATH="$WORK/enginebin:$PATH" FAKE_ENGINE="$1" FAKE_ENGINE_LOG="$WORK/engine.log" \
-    CGROUP_CONTROLLERS="cpu memory" UNPRIVILEGED_PORT_START=80 SELINUX_MODE=Disabled \
-    sh "$DIR/../init.sh" --env-file "$WORK/$2" --domain mydomain.dev --admin-email me@mydomain.dev \
-    --engine "$3" --engine-socket "$4" --engine-socket-gid 998 --host-metrics >/dev/null 2>"$WORK/err"
-}
+# EXC-1217: --host-metrics only records the switch; nothing is mounted from /proc, so no engine is probed.
 : >"$WORK/metrics.sock"
 for engine in docker podman; do
-  metrics_init mounts "$engine-mounts.env" "$engine" "$WORK/metrics.sock" || fail "$engine: --host-metrics refused: $(cat "$WORK/err")"
-  grep -qx 'HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev' "$WORK/$engine-mounts.env" || fail "$engine: --host-metrics not written"
-  ! grep -q 'network' "$WORK/err" || fail "$engine: warned about a mount that works: $(cat "$WORK/err")"
-  grep -q -- "unix://$WORK/metrics.sock .*-v /proc/1/net/dev:" "$WORK/engine.log" \
-    || fail "$engine: the probe did not mount the counters on the install's engine: $(cat "$WORK/engine.log")"
-
-  metrics_init unmountable "$engine-nomount.env" "$engine" "$WORK/metrics.sock" \
-    || fail "$engine: an engine that cannot mount the counters refused the install: $(cat "$WORK/err")"
-  ! grep -q '^HOST_METRICS_NET_DEV_SOURCE' "$WORK/$engine-nomount.env" \
-    || fail "$engine: wrote a mount the engine cannot make"
-  grep -q 'warning: .*network figures' "$WORK/err" || fail "$engine: left the host network figures out silently: $(cat "$WORK/err")"
-
-  # Nothing learned (no image, no network): the line stays, as before.
-  metrics_init broken "$engine-unknown.env" "$engine" "$WORK/metrics.sock" \
-    || fail "$engine: a probe that could not run refused the install: $(cat "$WORK/err")"
-  grep -qx 'HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev' "$WORK/$engine-unknown.env" \
-    || fail "$engine: a probe that could not run dropped the counters"
-  grep -q 'could not check.*/proc/1/net/dev' "$WORK/err" || fail "$engine: a probe that could not run said nothing: $(cat "$WORK/err")"
+  CGROUP_CONTROLLERS="cpu memory" UNPRIVILEGED_PORT_START=80 SELINUX_MODE=Disabled \
+    sh "$DIR/../init.sh" --env-file "$WORK/$engine-metrics.env" --domain mydomain.dev --admin-email me@mydomain.dev \
+    --engine "$engine" --engine-socket "$WORK/metrics.sock" --engine-socket-gid 998 --host-metrics >/dev/null 2>"$WORK/err" \
+    || fail "$engine: --host-metrics refused: $(cat "$WORK/err")"
+  grep -qx 'HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev' "$WORK/$engine-metrics.env" || fail "$engine: --host-metrics not written"
+  ! grep -q 'proc/1/net' "$WORK/err" || fail "$engine: still asks about the mount: $(cat "$WORK/err")"
 done
 ! grep -q '^HOST_LOGS_LOKI_URL' "$WORK/.env" || fail "stored logs on without --host-logs"
 # EXC-683: Docker installs guard the host from the platform's bridges unless told not to.
@@ -136,12 +102,13 @@ if sh "$DIR/../init.sh" --env-file "$WORK/both.env" --domain example.com --admin
   fail "--host-logs with --host-logs-s3 accepted: two stores"
 fi
 printf '#!/bin/sh\ncase $1 in api.*) echo "203.0.113.7 STREAM $1"; echo "2001:db8::7 STREAM $1" ;; esac\n' > "$WORK/resolve"; chmod +x "$WORK/resolve"
-RESOLVE_HOSTS="$WORK/resolve" HOST_IF_INET6="$WORK/no-ipv6" sh "$DIR/../init.sh" --env-file "$WORK/drains.env" --domain example.com --admin-email me@mydomain.dev \
+RESOLVE_HOSTS="$WORK/resolve" sh "$DIR/../init.sh" --env-file "$WORK/drains.env" --domain example.com --admin-email me@mydomain.dev \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --log-drains >/dev/null
-for line in HOST_LOGS_LOKI_URL=http://loki:3100 COMPOSE_PROFILES=hostlogs,logdrains HOST_IF_INET6_SOURCE=/dev/null; do
+for line in HOST_LOGS_LOKI_URL=http://loki:3100 COMPOSE_PROFILES=hostlogs,logdrains; do
   grep -qx "$line" "$WORK/drains.env" || fail "--log-drains did not write $line"
 done
 grep -qx 'LOG_FORWARDER_EXTRA_DENY_CIDRS=2001:db8::7/128,203.0.113.7/32' "$WORK/drains.env" || fail "--log-drains did not refuse the addresses the install's names resolve to"
+! grep -q '^HOST_IF_INET6_SOURCE' "$WORK/drains.env" || fail "--log-drains still names a host file to mount"
 sed -n 's/^LOG_FORWARDER_TOKEN=//p' "$WORK/drains.env" | grep -Eq '^[0-9a-f]{64}$' || fail "the forwarder token is not 64 random hex characters"
 [ "$(value EXCALIBASE_DOMAIN)" = example.com ] || fail "domain not written"
 [ "$(value ADMIN_EMAIL)" = me@mydomain.dev ] || fail "admin email not written"

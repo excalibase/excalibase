@@ -360,9 +360,22 @@ if "FEATURE_STUDIO_V2" in penv:
 # proxy and provisioning read the same platform containers, by exact name.
 if "FEATURE_HOSTMETRICS" in penv:
     failures.append("FEATURE_HOSTMETRICS is set; host monitoring has no switch since EXC-902")
-net_dev = [v for v in services["provisioning"].get("volumes") or [] if v.get("target") == penv.get("HOST_METRICS_NET_DEV")]
-if len(net_dev) != 1 or net_dev[0].get("source") != "/dev/null" or not net_dev[0].get("read_only"):
-    failures.append(f"provisioning's network-counters mount by default is {net_dev}, want /dev/null read-only")
+if penv.get("HOST_METRICS_NET_DEV"):
+    failures.append(f"HOST_METRICS_NET_DEV={penv.get('HOST_METRICS_NET_DEV')!r} by default, want empty")
+# EXC-1217: newer kernels refuse to mount an entry under /proc/<pid>/net, and `up -d` then fails. The host's
+# tables reach their readers as copies, on a volume the host firewall (in the host's network) writes.
+for name, svc in services.items():
+    for v in svc.get("volumes") or []:
+        if str(v.get("source", "")).startswith("/proc"):
+            failures.append(f"{name} mounts {v.get('source')}")
+def host_net_mounts(name):
+    return [(v.get("target"), bool(v.get("read_only"))) for v in services[name].get("volumes") or []
+            if v.get("source") == "host_net"]
+for name, read_only in (("host-firewall", False), ("provisioning", True)):
+    if host_net_mounts(name) != [("/run/host-net", read_only)]:
+        failures.append(f"{name}'s mount of the host's tables is {host_net_mounts(name)}, read-only {read_only} wanted")
+if (services["host-firewall"].get("environment") or {}).get("HOST_NET_DIR") != "/run/host-net":
+    failures.append("the host firewall is not told to copy the host's tables")
 monitored = penv_proxy.get("PROXY_STATS_CONTAINERS", "").split(",")
 if monitored != penv.get("HOST_METRICS_CONTAINERS", "").split(","):
     failures.append("the proxy and provisioning name different platform containers")

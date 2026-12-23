@@ -809,11 +809,10 @@ project's Logs page searches what the engine kept of its database container's
 output (the last 5000 lines at most; nothing is stored beyond the engine's own log).
 
 No agent is installed. The host figures come from what an unprivileged
-container already sees of `/proc` and `/sys`; `--host-metrics` adds one
-read-only mount, the host's `/proc/1/net/dev`, for the network counters. Some
-engines cannot mount that file: `init.sh` tries it first, and where it fails
-warns and leaves the mount out (without
-it the network figure is the containers' sum, and Studio says so). Container
+container already sees of `/proc` and `/sys`. For the network counters,
+`--host-metrics` gives provisioning a copy of the host's `/proc/net/dev`, which
+the `host-firewall` service (the one in the host's network) writes to a volume
+every second; newer kernels refuse to mount that file. Container
 figures come through the engine proxy, which answers a one-sample stats call
 for a container provisioning manages, and for the platform's own containers by
 their exact names a stats call and their state only, never their settings,
@@ -831,7 +830,7 @@ read; the URL is kept in the vault and shown by its host only.
 | `.env` | Default | Meaning |
 |---|---|---|
 | `APP_EGRESS_EXTRA_DENY_CIDRS` | unset | the host's own public ranges, comma-separated, refused to the alert webhook, the log forwarder and running apps (by the host firewall, so not with `HOST_FIREWALL=off` or on rootless Podman) |
-| `HOST_METRICS_NET_DEV_SOURCE` | unset (`/proc/1/net/dev` with `--host-metrics`) | the host file mounted for network counters |
+| `HOST_METRICS_NET_DEV_SOURCE` | unset (set by `--host-metrics`) | set: provisioning reads the copy of the host's network counters |
 
 ## Stored log search
 
