@@ -75,7 +75,7 @@ func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeCli
 	loop, err := warmpool.NewSleepLoop(warmpool.SleepLoopConfig{
 		Source: source, Activity: warmpool.NewKubeActivity(kube), Tracker: warmpool.NewIdleTracker(), Pool: parts.pool,
 		Routes: store, Public: routing, Clusters: kube, Disks: parts.inspector, Leader: leader,
-		Keep:       []warmpool.KeepReason{keep, warmpool.ReplicationReaderRule(kube)},
+		Keep:       []warmpool.KeepReason{keep, warmpool.ReplicationRule(kube)},
 		IdleAfter:  time.Duration(cfg.ServerlessIdleMinutes) * time.Minute,
 		ListenWait: wakerListenWait, ListenPoll: wakerListenPoll,
 	})

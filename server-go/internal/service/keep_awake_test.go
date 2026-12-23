@@ -118,3 +118,37 @@ func TestKeepAwakeReasonNeverReadsAFailureAsNoReason(t *testing.T) {
 		t.Fatal("accepted without stores")
 	}
 }
+
+// appsOf are the apps of one project only.
+type appsOf struct {
+	apphost.Store
+	owner string
+	apps  []*apphost.App
+}
+
+func (a appsOf) List(projectID string) ([]*apphost.App, error) {
+	if projectID != a.owner {
+		return nil, nil
+	}
+	return a.apps, nil
+}
+
+// An app runs under its container's first database and may name any other of
+// that container: the one it names stays awake, and only that one.
+func TestKeepAwakeSeesTheAppOfAnotherDatabaseOfTheContainer(t *testing.T) {
+	f := newAppDatabasesFixture(t)
+	world := &keepWorld{}
+	world.functions.world = world
+	reference := &apphost.ReferenceTarget{SourceKind: apphost.SourceDatabase, SourceName: appDBOrders, Variable: "PGHOST"}
+	apps := appsOf{owner: appDBFirst, apps: []*apphost.App{{Env: []apphost.EnvVar{{Name: "DB", Kind: apphost.KindReference, Reference: reference}}}}}
+	rules, err := NewKeepAwakeRules(f.instances, world, apps, world.functions, f.finder(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for project, want := range map[string]string{appDBSecond: KeepAwakeApp, appDBFirst: "", appDBOther: ""} {
+		got, err := rules.Reason(context.Background(), project)
+		if err != nil || got != want {
+			t.Errorf("%s: %q, %v; want %q", project, got, err, want)
+		}
+	}
+}

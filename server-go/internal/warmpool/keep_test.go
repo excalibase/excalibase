@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestKeepRulesAreAskedOnlyOfIdleDatabases(t *testing.T) {
 	if asked != 0 {
 		t.Fatalf("asked %d times about a database not yet idle", asked)
 	}
-	if report := f.pass(time.Minute); len(report.Slept) != 1 || asked != 1 {
+	if report := f.pass(time.Minute); len(report.Slept) != 1 || asked != 2 {
 		t.Fatalf("report %+v, asked %d", report, asked)
 	}
 }
@@ -139,20 +140,22 @@ func (s *slotExec) ExecInPod(_ context.Context, _, _, _ string, cmd []string) (s
 	return s.out, s.err
 }
 
-func TestReplicationReaderRule(t *testing.T) {
+func TestReplicationRuleAnswers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		out, want string
 		err       error
 		fails     bool
 	}{
-		"none":       {out: "0\n"},
-		"a reader":   {out: "2\n", want: ReasonReplicationReader},
+		"none":       {out: "0|0\n"},
+		"a reader":   {out: "2|0\n", want: ReasonReplicationReader},
+		"subscribed": {out: "0|1\n", want: ReasonSubscription},
+		"one column": {out: "0\n", fails: true},
 		"unreadable": {out: "psql: oops", fails: true},
 		"exec down":  {err: errors.New("down"), fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			exec := &slotExec{out: tc.out, err: tc.err}
-			got, err := ReplicationReaderRule(exec)(context.Background(), testDatabase())
+			got, err := ReplicationRule(exec)(context.Background(), testDatabase())
 			if (err != nil) != tc.fails || got != tc.want {
 				t.Fatalf("got %q, %v", got, err)
 			}
@@ -161,5 +164,47 @@ func TestReplicationReaderRule(t *testing.T) {
 				t.Fatalf("query %s", query)
 			}
 		})
+	}
+}
+
+// A database slept earlier in the pass takes a while: what depends on the next
+// one by then is seen.
+func TestTheRulesAreAskedAgainRightBeforeEachSleep(t *testing.T) {
+	f := idleWorld(t, awakeDB("a"), awakeDB("b"))
+	f.loop.cfg.Keep = []KeepReason{func(_ context.Context, db Database) (string, error) {
+		// A function is deployed for b while a is being put to sleep.
+		if db.ProjectID == "b" && len(f.pool.slept) > 0 {
+			return "a function", nil
+		}
+		return "", nil
+	}}
+	report := f.pass(30 * time.Minute)
+	if !slices.Equal(report.Slept, []string{"a"}) {
+		t.Fatalf("slept %v", report.Slept)
+	}
+	if len(f.public.toDatabase) != 1 {
+		t.Fatalf("b's port was not given back: %v", f.public.toDatabase)
+	}
+}
+
+// A rule that never returns is not started a second time for its database.
+func TestAHangingRuleIsNotStartedAgain(t *testing.T) {
+	f := idleWorld(t, awakeDB("a"))
+	release := make(chan struct{})
+	defer close(release)
+	var started atomic.Int32
+	f.loop.cfg.KeepTimeout = 10 * time.Millisecond
+	f.loop.cfg.Keep = []KeepReason{func(context.Context, Database) (string, error) {
+		started.Add(1)
+		<-release
+		return "", nil
+	}}
+	for range 3 {
+		if report := f.pass(30 * time.Minute); len(report.Slept) != 0 {
+			t.Fatalf("slept: %+v", report)
+		}
+	}
+	if started.Load() != 1 {
+		t.Fatalf("%d checks started", started.Load())
 	}
 }

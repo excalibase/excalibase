@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -95,6 +96,8 @@ type SleepLoop struct {
 	// wakingSince is when the pass first found a database awake behind a route
 	// that says asleep. Only the pass reads and writes it.
 	wakingSince map[string]time.Time
+	// checking holds the databases whose keep-awake rules have not returned.
+	checking sync.Map
 }
 
 // SleepReport is what one pass did.
@@ -291,7 +294,9 @@ func (l *SleepLoop) sleep(ctx context.Context, db ServerlessDB) (bool, error) {
 	}
 	// Until the Service pointed at the waker clients kept connecting straight to
 	// the database, so what the first reading saw can be out of date.
-	if !l.idle(ctx, db) {
+	// The rules are asked again here, database by database: others were slept
+	// since they were first asked, and something may depend on this one by now.
+	if !l.idle(ctx, db) || l.staysAwake(ctx, db.DB) {
 		return false, l.giveBack(ctx, db)
 	}
 	sleepErr := l.cfg.Pool.SleepWarm(ctx, db.DB)
