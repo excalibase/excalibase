@@ -94,7 +94,15 @@ function tokensOf(sql: string): Token[] | null {
   return tokens;
 }
 
-const KEYWORDS = new Set(['and', 'or', 'not', 'is', 'null', 'in', 'like', 'true', 'false', 'current_user', 'current_setting', 'exists']);
+// Every word Postgres reserves (plus exists and system_user). Unquoted, none of them is a column: several are
+// values (session_user, current_date), and quoting one would change what the policy compares.
+const KEYWORDS = new Set(('all analyse analyze and any array as asc asymmetric authorization between binary both case cast check '
+  + 'collate collation column concurrently constraint create cross current_catalog current_date current_role current_schema '
+  + 'current_setting current_time current_timestamp current_user default deferrable desc distinct do else end except exists '
+  + 'false fetch for foreign freeze from full grant group having ilike in initially inner intersect into is isnull join '
+  + 'lateral leading left like limit localtime localtimestamp natural not notnull null offset on only or order outer '
+  + 'overlaps placing primary references returning right select session_user similar some symmetric system_user table '
+  + 'tablesample then to trailing true union unique user using variadic verbose when where window with').split(' '));
 
 class Unreadable extends Error {}
 

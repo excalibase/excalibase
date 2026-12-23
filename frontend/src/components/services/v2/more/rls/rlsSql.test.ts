@@ -48,3 +48,20 @@ describe('parseSql and formatSql', () => {
     expect(parseSql(sql)).toBeNull();
   });
 });
+
+// Read as a column name, a word Postgres reserves would be written back in quotes and the policy would
+// compare something else (EXC-1140).
+describe('a reserved word', () => {
+  test.each(['session_user', 'user', 'current_user', 'current_role', 'current_date', 'current_time', 'current_timestamp',
+    'localtime', 'localtimestamp', 'current_catalog', 'current_schema', 'system_user', 'SESSION_USER', 'null', 'all', 'case', 'order'])('%s on the left stays text', (word) => {
+    expect(parseSql(`${word} = 'alice'`)).toBeNull();
+  });
+
+  test.each(['session_user', 'user', 'current_role', 'current_date'])('%s on the right stays text', (word) => {
+    expect(parseSql(`"owner" = ${word}`)).toBeNull();
+  });
+
+  test('in double quotes is a column like any other', () => {
+    expect(through('"user" = \'alice\'')).toBe('"user" = \'alice\'');
+  });
+});
