@@ -43,6 +43,8 @@ const STATUS_TONES: Record<string, Tone> = {
   FAILED: 'error',
 };
 const ADMIN_ROLES = new Set(['owner', 'admin']);
+// The entry of a project that has no database: it locates the project and is not a service.
+const NO_DATABASE = 'NO_DATABASE';
 export const ADD_DENIED = 'Only an owner or admin can add a database.';
 
 const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
@@ -311,7 +313,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       />
     );
   }
-  const services = container.services.filter((service) => !service.noDatabase);
+  const services = container.services.filter((service) => service.status !== NO_DATABASE);
   const withoutDatabase = container.services.length > services.length;
   return (
     <div className="space-y-4" data-testid="project-container-page">

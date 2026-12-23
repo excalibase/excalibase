@@ -8,8 +8,6 @@ export interface ContainerService {
   id: string;
   name: string;
   status: string;
-  // The database entry of a project that has none: it locates the project and is not a service.
-  noDatabase?: boolean;
 }
 
 // Why the last add of a database failed; the customer reads the message, never the raw reason.

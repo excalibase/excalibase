@@ -27,3 +27,20 @@ func TestAProjectWithoutADatabaseNeverShowsARunningOne(t *testing.T) {
 		}
 	}
 }
+
+// The placeholder's row is reused by the database added to it, and by that database's deletion: only a
+// settled one stands for "no database". Anything else is something the reader has to see (EXC-1200).
+func TestOnlyASettledPlaceholderReadsAsNoDatabase(t *testing.T) {
+	for status, want := range map[string]string{
+		"ACTIVE":           "NO_DATABASE",
+		"PROVISIONING":     "PROVISIONING",
+		"FAILED":           "FAILED",
+		"PENDING_DELETION": "PENDING_DELETION",
+		"DELETING":         "DELETING",
+	} {
+		got := shownServices([]domain.ProjectService{{Kind: domain.ServiceDatabase, ID: "stub-1", Status: status, NoDatabase: true}})
+		if got[0].Status != want {
+			t.Errorf("%s reads as %s, want %s", status, got[0].Status, want)
+		}
+	}
+}

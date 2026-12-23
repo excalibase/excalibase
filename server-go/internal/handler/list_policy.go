@@ -125,10 +125,11 @@ func visibleServices(list policyctx.ProjectList, orgID, containerID string, serv
 const statusNoDatabase = "NO_DATABASE"
 
 // shownServices is services as a customer reads them: a project without a database says so, never a running one.
+// Only a settled placeholder says it: one building, failed or leaving is the database the reader is waiting on.
 func shownServices(services []domain.ProjectService) []domain.ProjectService {
 	shown := slices.Clone(services)
 	for i := range shown {
-		if shown[i].NoDatabase {
+		if shown[i].NoDatabase && shown[i].Status == string(domain.StatusActive) {
 			shown[i].Status = statusNoDatabase
 		}
 	}
