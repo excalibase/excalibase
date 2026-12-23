@@ -199,10 +199,7 @@ func (r *InPlaceRestore) stopUnverified(ctx context.Context, inst *domain.Databa
 	if r.alerter != nil {
 		r.alerter.DatabaseUnverified(ctx, inst.ProjectID)
 	}
-	if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, RestoreUnverified); err != nil {
-		log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
-	}
-	return &InPlaceRestoreError{Public: RestoreUnverified, Cause: cause}
+	return r.stop(inst, RestoreUnverified, cause)
 }
 
 // databaseState is the database as it was before a restore changed anything.
@@ -345,17 +342,8 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
-	if errors.Is(cause, provisioner.ErrHostFirewallDown) {
-		// Whoever asked may be long gone; the project should not stay down for that.
-		if waiter, ok := cluster.(HostFirewallWaiter); ok {
-			if err := waiter.WaitHostFirewall(ctx); err != nil {
-				reason := fmt.Sprintf(RestoreFirewallDownFormat, safety.id)
-				if statusErr := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); statusErr != nil {
-					log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, statusErr)
-				}
-				return &InPlaceRestoreError{Public: reason, Cause: errors.Join(cause, err)}
-			}
-		}
+	if err := awaitFirewall(ctx, cluster, cause); err != nil {
+		return r.stop(inst, fmt.Sprintf(RestoreFirewallDownFormat, safety.id), errors.Join(cause, err))
 	}
 	if err := r.replace(ctx, cluster, inst, safety.target); errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
@@ -378,20 +366,31 @@ func (r *InPlaceRestore) stopAsItWas(inst *domain.DatabaseInstance, cause error)
 	if inst.CurrentStep == domain.RestoreStepRestoreStopped && inst.FailureReason != "" {
 		reason = inst.FailureReason
 	}
+	return r.stop(inst, reason, cause)
+}
+
+// stopNotPutBack leaves the project stopped, naming the backup that holds its
+// data from before the restore.
+func (r *InPlaceRestore) stopNotPutBack(inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
+	return r.stop(inst, fmt.Sprintf(RestoreNotPutBackFormat, safety.id), cause)
+}
+
+// stop leaves the project stopped with reason, which is also what is said.
+func (r *InPlaceRestore) stop(inst *domain.DatabaseInstance, reason string, cause error) error {
 	if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
 		log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
 	}
 	return &InPlaceRestoreError{Public: reason, Cause: cause}
 }
 
-// stopNotPutBack leaves the project stopped, naming the backup that holds its
-// data from before the restore.
-func (r *InPlaceRestore) stopNotPutBack(inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
-	reason := fmt.Sprintf(RestoreNotPutBackFormat, safety.id)
-	if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
-		log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
+// awaitFirewall waits, after a start the host firewall refused, for one that
+// will be allowed.
+func awaitFirewall(ctx context.Context, cluster InPlaceCluster, cause error) error {
+	waiter, ok := cluster.(HostFirewallWaiter)
+	if !ok || !errors.Is(cause, provisioner.ErrHostFirewallDown) {
+		return nil
 	}
-	return &InPlaceRestoreError{Public: reason, Cause: cause}
+	return waiter.WaitHostFirewall(ctx)
 }
 
 // setStatus writes the project's status from its current row, leaving its
