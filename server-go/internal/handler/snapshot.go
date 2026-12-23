@@ -47,7 +47,7 @@ func (h *SnapshotHandler) Export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, service.ErrDocumentExportUnavailable) {
-		httpError(w, err.Error(), http.StatusConflict)
+		httpError(w, service.ErrDocumentExportUnavailable.Error(), http.StatusConflict)
 		return
 	}
 	if err != nil {
