@@ -1,4 +1,5 @@
 import type { SuspendResult } from '../../api/adminConsole';
+import { countOf } from '../../utils/plural';
 
 // What a suspend or unsuspend did: the account's status, its apps, and any
 // project whose public port or workload could not be stopped or restored
@@ -21,7 +22,7 @@ export function SuspendResultNotice({ result, onDismiss, onRetry, retrying, retr
   return (
     <output className={`flex justify-between rounded-lg border border-border-primary px-3 py-2 text-sm ${warn ? 'text-warn-text' : 'text-ok-text'}`}>
       <span>
-        Account is now {result.status}; {(result.appsStopped ?? []).length} app(s) stopped, {(result.appsRestored ?? []).length} restored.
+        Account is now {result.status}; {countOf((result.appsStopped ?? []).length, 'app')} stopped, {(result.appsRestored ?? []).length} restored.
         {failed.map((app) => ` ${app.appName}: ${app.reason}.`)}
         {retryError && <span role="alert"> {retryError}</span>}
         {serving.length > 0 && ` Serving could not be ${verb} for: ${serving.map(describeFailure).join('; ')}; ${again}.`}

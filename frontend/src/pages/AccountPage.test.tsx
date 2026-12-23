@@ -112,7 +112,7 @@ describe('AccountPage', () => {
     await userEvent.type(screen.getByLabelText('New password again'), 'New-pass-12');
     await userEvent.click(within(form).getByRole('button', { name: /change password/i }));
     expect(api.post).toHaveBeenCalledWith('/auth/password', { currentPassword: 'Old-pass-1', newPassword: 'New-pass-12', revokeAccessKeys: true });
-    expect(await screen.findByText(/2 access key\(s\) were revoked/i)).toBeInTheDocument();
+    expect(await screen.findByText(/2 access keys were revoked/i)).toBeInTheDocument();
   });
 
   test('with two-step on, the code goes with the password change', async () => {
