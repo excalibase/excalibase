@@ -46,7 +46,7 @@ function Pipeline({
       <section className="space-y-2 mb-6">
         <h2 className="text-sm font-semibold text-text-primary">Deploys</h2>
         <div className="rounded-lg border border-border-primary bg-bg-secondary">
-          <RoleGate projectId={projectId} need="developer" what="redeploying" className="block">
+          <RoleGate projectId={projectId} need="developer" what="redeploying" className="block min-w-0">
             <PipelineDeploys deploys={deploys} busy={busy} onRedeploy={(id) => redeploy.mutate(id)} />
           </RoleGate>
         </div>

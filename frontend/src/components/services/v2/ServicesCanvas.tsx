@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { To } from 'react-router-dom';
+import { useIsPhone } from '../../layout/v2/MobileNav';
 import { canvasEdges, canvasNodes, canvasSize, edgePath, CARD_HEIGHT } from './canvasModel';
 import type { ServiceRef } from './panelState';
 import { ServiceItems } from './ServiceList';
@@ -14,9 +15,25 @@ interface ServicesCanvasProps {
 const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5] as const;
 const FIT = 2;
 
+// Cards sit at fixed places wider than a phone, which would open on empty canvas,
+// so a phone gets the same cards as a list.
+export function ServicesCanvas(props: ServicesCanvasProps) {
+  return useIsPhone() ? <PhoneServices {...props} /> : <Canvas {...props} />;
+}
+
+function PhoneServices({ projectId, services, to }: ServicesCanvasProps) {
+  return (
+    <section aria-label="Services list" className="px-4 py-3">
+      <ul aria-label="Services" className="flex flex-col gap-2">
+        <ServiceItems projectId={projectId} services={services} selected={null} to={to} variant="rail" />
+      </ul>
+    </section>
+  );
+}
+
 // Cards and the lines between them. A line is drawn only where the project's own data
 // says one service uses another; click a card to open it in a side panel.
-export function ServicesCanvas({ projectId, services, to }: ServicesCanvasProps) {
+function Canvas({ projectId, services, to }: ServicesCanvasProps) {
   const [zoom, setZoom] = useState(FIT);
   const nodes = useMemo(() => canvasNodes(services), [services]);
   const edges = useMemo(() => canvasEdges(services), [services]);

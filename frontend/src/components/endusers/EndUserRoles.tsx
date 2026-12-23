@@ -90,7 +90,7 @@ function EndUserRolesBody({ roleLoading, canAdmin, users, filter, children }: Bo
 
 function EndUserTable({ projectId, users, total }: Readonly<{ projectId: string; users: EndUser[]; total?: number }>) {
   return (
-    <div className="rounded-lg border border-border-primary overflow-hidden">
+    <div className="rounded-lg border border-border-primary overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-bg-secondary">
