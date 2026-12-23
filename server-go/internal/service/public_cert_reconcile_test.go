@@ -83,3 +83,38 @@ func TestPromoteReplica_GivesTheNewProjectItsPublicName(t *testing.T) {
 		t.Fatalf("names = %v, want %s", names, host)
 	}
 }
+
+// The pass runs for the leader without anyone asking for it.
+func TestRunRoleReconcile_TheLeaderPassGivesAPublicName(t *testing.T) {
+	svc, _, mock := setupClusterChangeTest(t)
+	withPublicDatabaseNames(svc, mock)
+
+	svc.RunRoleReconcile(context.Background(), reconcileLeader{leads: true})
+
+	if names := certNames(t, opsCluster(t, mock)); len(names) != 1 {
+		t.Fatalf("names = %v, want the public name", names)
+	}
+}
+
+// A read replica has no public name of its own until it is promoted.
+func TestReconcilePublicCertNames_LeavesAReadReplicaAlone(t *testing.T) {
+	svc, store, mock := setupClusterChangeTest(t)
+	withPublicDatabaseNames(svc, mock)
+	replica, err := store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replica.Kind, replica.SourceProjectID = domain.KindReadReplica, "proj-src0001"
+	if err := store.Update(replica); err != nil {
+		t.Fatal(err)
+	}
+
+	report := svc.ReconcilePublicCertNames(context.Background())
+
+	if report.Updated != 0 || len(report.Failed) != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	if names := certNames(t, opsCluster(t, mock)); len(names) != 0 {
+		t.Fatalf("names = %v", names)
+	}
+}
