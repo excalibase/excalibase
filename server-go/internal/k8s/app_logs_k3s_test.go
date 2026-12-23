@@ -33,10 +33,10 @@ func TestK3sAppLogs(t *testing.T) {
 		lines = got.Lines
 		return len(got.Lines) > 0
 	})
-	webPod := g.appPod(t, namespace, "web").Name
+	webCopy := CopyLabel(g.appPod(t, namespace, "web").Name)
 	for _, line := range lines {
-		if line.Pod != webPod {
-			t.Fatalf("a line from %s, which is not the app's pod %s", line.Pod, webPod)
+		if line.Pod != webCopy {
+			t.Fatalf("a line from %s, which is not the app's copy %s", line.Pod, webCopy)
 		}
 		if line.Time.IsZero() {
 			t.Fatalf("a line without its time: %+v", line)

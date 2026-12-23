@@ -38,7 +38,6 @@ type ContainerProjectView struct {
 	OrgID     string                  `json:"orgId"`
 	Name      string                  `json:"name"`
 	Status    domain.ProjectStatus    `json:"status"`
-	Namespace string                  `json:"namespace"`
 	CreatedAt time.Time               `json:"createdAt"`
 	Services  []domain.ProjectService `json:"services"`
 	// AddFailure is set while the last add of a database failed and none has been added since.
@@ -325,7 +324,7 @@ func (h *ContainerProjectHandler) containerForAccount(w http.ResponseWriter, r *
 
 func containerView(ctx context.Context, project *domain.Project, services []domain.ProjectService) ContainerProjectView {
 	return ContainerProjectView{ID: project.ID, OrgID: project.OrgID, Name: project.Name, Status: project.Status,
-		Namespace: project.Namespace, CreatedAt: project.CreatedAt, Services: services, AddFailure: addFailureView(ctx, project)}
+		CreatedAt: project.CreatedAt, Services: services, AddFailure: addFailureView(ctx, project)}
 }
 
 type deletedResponse struct {
