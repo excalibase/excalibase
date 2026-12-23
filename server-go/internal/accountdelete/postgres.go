@@ -17,8 +17,8 @@ const (
 	lockUserSQL  = `SELECT u.email, u.role, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = u.id) FROM users u WHERE u.id = $1 FOR UPDATE OF u`
 	// Platform admins other than the account who can still sign in, locked so two admins deleting each other both see the other.
 	otherAdminsSQL = `SELECT id FROM users WHERE role = 'platform_admin' AND kind <> 'service' AND active AND id <> $1 ORDER BY id FOR UPDATE`
-	pendingSQL     = `SELECT status, COALESCE(confirm_hash, ''), due_at FROM account_deletions WHERE user_id = $1`
-	lockPendingSQL = `SELECT status, COALESCE(confirm_hash, ''), due_at FROM account_deletions WHERE user_id = $1 FOR UPDATE`
+	pendingSQL     = `SELECT status, COALESCE(confirm_hash, ''), due_at, requested_by = 'self' FROM account_deletions WHERE user_id = $1`
+	lockPendingSQL = `SELECT status, COALESCE(confirm_hash, ''), due_at, requested_by = 'self' FROM account_deletions WHERE user_id = $1 FOR UPDATE`
 	lockConfirmSQL = `SELECT status, COALESCE(confirm_hash, ''), due_at, delete_now FROM account_deletions WHERE user_id = $1 FOR UPDATE`
 	// Members of an org besides the account, counting project-only members.
 	ownedOrgsSQL     = `SELECT o.id, o.name, (SELECT count(*) FROM (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id UNION SELECT p.user_id FROM project_members p WHERE p.org_id = o.id) other WHERE other.user_id <> $1) FROM orgs o WHERE o.owner_id = $1 ORDER BY o.created_at, o.id`
@@ -93,7 +93,7 @@ func readHoldings(ctx context.Context, q querier, userID string, locked bool) (*
 	if holdings.LastAdmin, err = lastAdmin(ctx, q, userID, user.role); err != nil {
 		return nil, nil, err
 	}
-	if holdings.PendingDue, holdings.Restoring, err = pendingDue(ctx, q, pendSQL, userID); err != nil {
+	if holdings.PendingDue, holdings.PendingSelf, holdings.Restoring, err = pendingDue(ctx, q, pendSQL, userID); err != nil {
 		return nil, nil, err
 	}
 	if holdings.Orgs, err = ownedOrgs(ctx, q, userID); err != nil {
@@ -144,19 +144,19 @@ func lastAdmin(ctx context.Context, q querier, userID, role string) (bool, error
 }
 
 // pendingDue reads the account's deletion: its due time while pending, and whether a cancel is still restoring.
-func pendingDue(ctx context.Context, q querier, query, userID string) (*time.Time, bool, error) {
+func pendingDue(ctx context.Context, q querier, query, userID string) (due *time.Time, self, restoring bool, err error) {
 	var status, confirmHash string
-	var due time.Time
-	err := q.QueryRowContext(ctx, query, userID).Scan(&status, &confirmHash, &due)
+	var dueAt time.Time
+	err = q.QueryRowContext(ctx, query, userID).Scan(&status, &confirmHash, &dueAt, &self)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, false, nil
+		return nil, false, false, nil
 	case err != nil:
-		return nil, false, fmt.Errorf("read pending deletion: %w", err)
+		return nil, false, false, fmt.Errorf("read pending deletion: %w", err)
 	case status != statusPending:
-		return nil, status == statusRestoring, nil
+		return nil, false, status == statusRestoring, nil
 	}
-	return &due, false, nil
+	return &dueAt, self, false, nil
 }
 
 func ownedOrgs(ctx context.Context, q querier, userID string) ([]Org, error) {

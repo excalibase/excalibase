@@ -460,6 +460,7 @@ type Report struct {
 func (s *Service) RunDue(ctx context.Context) Report {
 	var report Report
 	s.finishStaleRestores(ctx, &report)
+	s.mailOwedCancelLinks(ctx, &report)
 	pending, err := s.deps.Store.PendingDeletions(ctx)
 	if err != nil {
 		log.Printf("account deletion sweep: list: %v", err)
@@ -545,7 +546,8 @@ func refuseHoldings(h *Holdings, self bool) error {
 		return ErrRestoring
 	case self && h.Suspended:
 		return ErrSuspended
-	case h.PendingDue != nil:
+	// Staff take over the holder's pending deletion, so a suspension that holds it does not hold them.
+	case h.PendingDue != nil && (self || !h.PendingSelf):
 		return ErrAlreadyPending
 	case h.LastAdmin:
 		return ErrLastAdmin

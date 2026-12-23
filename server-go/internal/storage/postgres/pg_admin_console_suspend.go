@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
@@ -170,18 +171,28 @@ func (a *AdminConsole) ReleaseClosureMail(ctx context.Context, userID, orgID str
 // deletion stays switched off (EXC-989); the row lock comes first, so a
 // deletion request that commits meanwhile is seen.
 func (a *AdminConsole) Unsuspend(ctx context.Context, userID string) error {
-	return a.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
-			return fmt.Errorf("lock account: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = users.id AND d.status = 'pending'), updated_at = NOW() WHERE id = $1`, userID); err != nil {
-			return fmt.Errorf("reactivate: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspensions WHERE user_id = $1`, userID); err != nil {
-			return fmt.Errorf("remove suspension: %w", err)
-		}
-		return nil
-	})
+	return a.inTx(ctx, func(tx *sql.Tx) error { return UnsuspendInTx(ctx, tx, userID) })
+}
+
+const renewGraceSQL = `UPDATE account_deletions SET due_at = now() + make_interval(secs => $2), cancel_hash = NULL WHERE user_id = $1 AND status = 'pending' AND requested_by = 'self' AND NOT delete_now AND due_at <= now() AND EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = $1)`
+
+// UnsuspendInTx is Unsuspend's writes, for a caller that holds the transaction.
+func UnsuspendInTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("lock account: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET active = NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = users.id AND d.status = 'pending'), updated_at = NOW() WHERE id = $1`, userID); err != nil {
+		return fmt.Errorf("reactivate: %w", err)
+	}
+	// A date that passed while the suspension held the deletion moves a full grace on, in the same transaction, so
+	// no sweep sees the account both unsuspended and due. The old link goes; the sweep mails a new one (EXC-1134).
+	if _, err := tx.ExecContext(ctx, renewGraceSQL, userID, accountdelete.GracePeriod.Seconds()); err != nil {
+		return fmt.Errorf("renew the deletion's grace: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspensions WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("remove suspension: %w", err)
+	}
+	return nil
 }
 
 func (a *AdminConsole) SuspendedApps(ctx context.Context, userID string) ([]adminconsole.SuspendedApp, error) {

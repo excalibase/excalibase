@@ -28,8 +28,9 @@ type fakeStore struct {
 	pending  *Request
 	confirm  string
 	fakeDeleteNowStore
-	requests  []Request
-	purged    bool
+	requests []Request
+	purged   bool
+	fakeOwedLinks
 	projectsN int
 	cancelled bool
 	// purgeErr, when set, is what the purge answers.

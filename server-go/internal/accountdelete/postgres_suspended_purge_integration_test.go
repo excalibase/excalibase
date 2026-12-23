@@ -45,6 +45,22 @@ func TestPurge_AnAccountSuspendedDuringItsWaitIsHeldUntilTheSuspensionIsLifted(t
 	}
 }
 
+// waitForALock returns once the operation answering on done is waiting for a row lock.
+func (w *world) waitForALock(done <-chan error) {
+	w.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for w.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
+		if time.Now().After(deadline) {
+			w.t.Fatal("nothing waited for a lock")
+		}
+		select {
+		case err := <-done:
+			w.t.Fatalf("did not wait: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 func TestPurge_AStaffDeletionOfASuspendedAccountGoesOn(t *testing.T) {
 	w := newWorld(t)
 	w.user(alice, "user")
@@ -89,17 +105,7 @@ func TestPurge_ASuspensionCommittingDuringTheClaimStillHoldsTheAccount(t *testin
 		_, err := w.store.PurgeAccount(ctx, alice)
 		purged <- err
 	}()
-	deadline := time.Now().Add(30 * time.Second)
-	for w.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the purge never waited for the account row")
-		}
-		select {
-		case err := <-purged:
-			t.Fatalf("the purge did not wait: %v", err)
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	w.waitForALock(purged)
 	if err := suspending.Commit(); err != nil {
 		t.Fatal(err)
 	}
