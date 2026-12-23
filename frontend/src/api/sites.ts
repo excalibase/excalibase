@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { PUBLISH_TIMEOUT_MS } from './requestLimits';
@@ -272,4 +273,12 @@ export const useDeleteSite = (projectId: string, siteId: string) => {
       return qc.invalidateQueries({ queryKey: sitesKey(projectId), exact: true });
     },
   });
+};
+
+// Reads the site and its deploys again whenever the caller is shown: a build may have ended while nobody looked (EXC-354).
+export const useRereadSitesWhenShown = (projectId: string) => {
+  const qc = useQueryClient();
+  useEffect(() => {
+    void qc.invalidateQueries({ queryKey: sitesKey(projectId) }, { cancelRefetch: false });
+  }, [qc, projectId]);
 };
