@@ -20,6 +20,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testca"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // ADR 0041, EXC-583: MySQL projects on MOCO.
@@ -131,6 +132,7 @@ func TestUpgradeMySQLMovesToTheNewestPatch(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	inst := provisionMySQL(t, svc, store, "8.4.9")
 	newest := config.DefaultMySQLVersion()
+	runMySQLVersion(t, mock, inst.Namespace, newest)
 	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, newest); err != nil {
 		t.Fatalf("UpgradeVersion: %v", err)
 	}
@@ -465,4 +467,48 @@ func TestErrMySQLBackupScheduleFixed_NamesTheDailyBackup(t *testing.T) {
 	if !strings.Contains(text, "once a day") {
 		t.Errorf("the refusal does not name the daily backup: %s", text)
 	}
+}
+
+// The row says what the servers run: an upgrade whose rollout never completes is not recorded, and asking
+// again records it once the servers are on it.
+func TestUpgradeMySQLIsRecordedOnlyOnceTheServersRunIt(t *testing.T) {
+	svc, store, mock := setupMySQLTest(t)
+	inst := provisionMySQL(t, svc, store, "8.4.9")
+	newest := config.DefaultMySQLVersion()
+	recorded := func() string {
+		row, err := store.FindByProjectID(inst.ProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.MySQLVersion
+	}
+
+	runMySQLVersion(t, mock, inst.Namespace, "8.4.9")
+	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, newest); err != nil {
+		t.Fatalf("UpgradeVersion: %v", err)
+	}
+	if got := recorded(); got != "8.4.9" {
+		t.Fatalf("recorded %s while the servers still run 8.4.9", got)
+	}
+
+	runMySQLVersion(t, mock, inst.Namespace, newest)
+	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, newest); err != nil {
+		t.Fatalf("asking again: %v", err)
+	}
+	if got := recorded(); got != newest {
+		t.Errorf("recorded %s once the servers run %s", got, newest)
+	}
+}
+
+// runMySQLVersion puts the project's one instance on version, as the operator's rollout would.
+func runMySQLVersion(t *testing.T, mock *k8s.MockClient, namespace, version string) {
+	t.Helper()
+	image, err := config.MySQLImage(version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mock.Pods == nil {
+		mock.Pods = map[string][]corev1.Pod{}
+	}
+	mock.Pods[namespace] = []corev1.Pod{{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "mysqld", Image: image}}}}}
 }
