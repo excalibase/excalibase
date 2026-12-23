@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -150,3 +154,29 @@ func TestServerless_StaysOffWithoutAWayToReachTheWaker(t *testing.T) {
 }
 
 func noKeep(context.Context, warmpool.Database) (string, error) { return "", nil }
+
+// keepStore is a platform store with one project and no replicas or apps.
+type keepStore struct{ storage.PlatformStore }
+
+func (keepStore) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
+	return &domain.DatabaseInstance{ProjectID: id}, nil
+}
+func (keepStore) FindReplicasOf(string) ([]*domain.DatabaseInstance, error) { return nil, nil }
+func (keepStore) DB() *sql.DB                                               { return nil }
+
+// A function deployed after the boot is seen: the rule reads the store the
+// deploys write to.
+func TestKeepAwakeRuleSeesAFunctionDeployedAfterTheBoot(t *testing.T) {
+	functions := edgefn.NewFunctionStore(t.TempDir())
+	keep, err := keepAwakeRule(warmPoolConfig("k8s"), keepStore{}, functions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := functions.Save(&edgefn.Function{ID: "hello", ProjectID: "p1", Name: "hello", Files: []edgefn.File{{Path: "index.ts", Content: "export default () => new Response()"}}}); err != nil {
+		t.Fatal(err)
+	}
+	reason, err := keep(context.Background(), warmpool.Database{ProjectID: "p1"})
+	if err != nil || reason != service.KeepAwakeFunction {
+		t.Fatalf("reason %q, %v", reason, err)
+	}
+}

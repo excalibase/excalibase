@@ -70,6 +70,14 @@ func TestKeepAwakeReason(t *testing.T) {
 		"a function":         {func(w *keepWorld) { w.functions.list = []*edgefn.Function{{}} }, KeepAwakeFunction},
 		"an app's reference": {func(w *keepWorld) { w.apps = reference("app") }, KeepAwakeApp},
 		"another database":   {func(w *keepWorld) { w.apps = reference("other") }, ""},
+		"an app being deleted": {func(w *keepWorld) {
+			w.apps = reference("app")
+			w.apps[0].Status = apphost.StatusDeleting
+		}, KeepAwakeDeletingApp},
+		"a live app beside a deleted one": {func(w *keepWorld) {
+			w.apps = append(reference("app"), reference("app")...)
+			w.apps[0].Status = apphost.StatusDeleting
+		}, KeepAwakeApp},
 		"a preview's secret": {func(w *keepWorld) {
 			w.apps = []*apphost.App{{Env: []apphost.EnvVar{{Name: "DATABASE_URL", Kind: apphost.KindSecret}}}}
 		}, KeepAwakeApp},

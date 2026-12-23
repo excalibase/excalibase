@@ -16,6 +16,9 @@ const (
 	KeepAwakeReplica  = "a read replica"
 	KeepAwakeFunction = "a function"
 	KeepAwakeApp      = "an app that connects to it"
+	// KeepAwakeDeletingApp is an app whose removal has not finished: it counts
+	// until it is gone, also when the removal is stuck.
+	KeepAwakeDeletingApp = "an app that connects to it and is still being deleted"
 )
 
 // appDatabaseVariable is the variable an app conventionally reads its connection from.
@@ -86,18 +89,23 @@ func (k *KeepAwakeRules) appReason(ctx context.Context, inst *domain.DatabaseIns
 			owners = append(owners, other.ProjectID)
 		}
 	}
+	found := ""
 	for _, owner := range owners {
 		apps, err := k.apps.List(owner)
 		if err != nil {
 			return "", fmt.Errorf("list the apps of %s: %w", owner, err)
 		}
 		for _, app := range apps {
-			if appUsesDatabase(app, inst, owner == inst.ProjectID) {
+			if !appUsesDatabase(app, inst, owner == inst.ProjectID) {
+				continue
+			}
+			if app.Status != apphost.StatusDeleting {
 				return KeepAwakeApp, nil
 			}
+			found = KeepAwakeDeletingApp
 		}
 	}
-	return "", nil
+	return found, nil
 }
 
 // appUsesDatabase: a reference that names the database, or, for the project's

@@ -68,17 +68,14 @@ func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeCli
 	if !routes || cfg.PodNamespace == "" {
 		return nil, errors.New("serverless waker: needs a Kubernetes client that routes Services and the platform namespace")
 	}
-	listed, err := warmpool.NewKubeServerless(serverlessProjects(store.FindAll), kube, routing)
-	if err != nil {
-		return nil, err
-	}
-	source, err := warmpool.NewKeptSource(listed, keep, warmpool.ReplicationReaderRule(kube))
+	source, err := warmpool.NewKubeServerless(serverlessProjects(store.FindAll), kube, routing)
 	if err != nil {
 		return nil, err
 	}
 	loop, err := warmpool.NewSleepLoop(warmpool.SleepLoopConfig{
 		Source: source, Activity: warmpool.NewKubeActivity(kube), Tracker: warmpool.NewIdleTracker(), Pool: parts.pool,
 		Routes: store, Public: routing, Clusters: kube, Disks: parts.inspector, Leader: leader,
+		Keep:       []warmpool.KeepReason{keep, warmpool.ReplicationReaderRule(kube)},
 		IdleAfter:  time.Duration(cfg.ServerlessIdleMinutes) * time.Minute,
 		ListenWait: wakerListenWait, ListenPoll: wakerListenPoll,
 	})

@@ -241,7 +241,7 @@ func runServer(cfg config.AppConfig) {
 	wireSchemaHandler(provSvc, deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
-	deps.wakerHandler, deps.projectWakeHandler = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc)
+	deps.wakerHandler, deps.projectWakeHandler = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc, fnHandler.Store())
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
 	// every caller then carries no endpoint step at all.

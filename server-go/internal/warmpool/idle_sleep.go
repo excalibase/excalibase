@@ -64,6 +64,10 @@ type SleepLoopConfig struct {
 	Clusters ClusterReader
 	Disks    DiskInspector
 	Leader   Leader
+	// Keep are the rules that hold an idle database awake, asked in order.
+	Keep []KeepReason
+	// KeepTimeout bounds one database's rules; zero means defaultKeepTimeout.
+	KeepTimeout time.Duration
 	// IdleAfter is how long a database goes without client work before it sleeps.
 	IdleAfter time.Duration
 	// ListenWait bounds the wait for the waker to listen on a port.
@@ -112,6 +116,9 @@ func NewSleepLoop(cfg SleepLoopConfig) (*SleepLoop, error) {
 	if cfg.WakeGrace <= 0 {
 		cfg.WakeGrace = defaultWakeGrace
 	}
+	if cfg.KeepTimeout <= 0 {
+		cfg.KeepTimeout = defaultKeepTimeout
+	}
 	return &SleepLoop{cfg: cfg, wakingSince: map[string]time.Time{}}, nil
 }
 
@@ -159,11 +166,21 @@ func (l *SleepLoop) Pass(ctx context.Context) SleepReport {
 		report.Failed = append(report.Failed, err)
 	}
 	awake := map[string]bool{}
+	var idle []ServerlessDB
 	for _, db := range list.DBs {
 		if !db.Asleep {
 			awake[db.DB.ProjectID] = true
 		}
-		slept, err := l.look(ctx, db)
+		ready, err := l.look(ctx, db)
+		if err != nil {
+			report.Failed = append(report.Failed, fmt.Errorf("%s: %w", db.DB.ProjectID, err))
+		}
+		if ready {
+			idle = append(idle, db)
+		}
+	}
+	for _, db := range l.unkept(ctx, idle) {
+		slept, err := l.sleep(ctx, db)
 		if err != nil {
 			report.Failed = append(report.Failed, fmt.Errorf("%s: %w", db.DB.ProjectID, err))
 		}
@@ -205,7 +222,8 @@ func (l *SleepLoop) dropUnlisted(ctx context.Context, list ServerlessList) error
 
 // look reads the database's Cluster again before it acts: the pass's snapshot
 // can be minutes old by the time it reaches a database, and a wake may have
-// finished since. A Cluster that cannot be read moves nothing.
+// finished since. A Cluster that cannot be read moves nothing. It reports
+// whether the database is awake and has been idle long enough to sleep.
 func (l *SleepLoop) look(ctx context.Context, db ServerlessDB) (bool, error) {
 	cluster, err := l.cfg.Clusters.GetCRD(ctx, k8s.CNPGClusterGVR, db.DB.Namespace, db.DB.Cluster)
 	if err != nil {
@@ -225,10 +243,7 @@ func (l *SleepLoop) look(ctx context.Context, db ServerlessDB) (bool, error) {
 		return false, l.settleAwake(ctx, db, route)
 	}
 	delete(l.wakingSince, db.DB.ProjectID)
-	if !l.idle(ctx, db) {
-		return false, nil
-	}
-	return l.sleep(ctx, db)
+	return l.idle(ctx, db), nil
 }
 
 // settleAwake gives the port back of an awake database that still has a route,

@@ -40,6 +40,9 @@ const errInvalidRequestBody = "invalid request body"
 // k8s client is configured (self-hosted / docker mode).
 const sharedClientKey = "__shared__"
 
+// Store is where this handler keeps functions.
+func (h *FunctionHandler) Store() edgefn.Store { return h.store }
+
 // FunctionHandler exposes per-project edge function CRUD + invoke + secrets.
 // Routes are all scoped under /api/projects/{projectId}/functions and use the
 // new multi-file Function model.
