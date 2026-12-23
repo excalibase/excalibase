@@ -7,7 +7,7 @@ import (
 
 // HostMetrics is where single-host monitoring reads (EXC-670).
 type HostMetrics struct {
-	// NetDev is the host's /proc/1/net/dev, bind-mounted read-only; empty
+	// NetDev is a copy of the host's /proc/net/dev (EXC-1217); empty
 	// leaves the host's network to the containers' sum.
 	NetDev string
 	// Containers are the platform's long-running containers, by name.

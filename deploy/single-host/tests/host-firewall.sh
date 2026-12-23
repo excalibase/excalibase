@@ -247,6 +247,36 @@ if run; then fail "the guard reported success without its rules"; fi
 reset
 run
 ! grep -q '^DOCKER-USER -i br-aa11bb22cc33\|^DOCKER-USER -i br-77aa88bb99cc' "$WORK/v4.rules" || fail "a platform network's forwarding is filtered"
+# EXC-1217: newer kernels refuse to mount an entry under /proc/1/net, so this container, alone in the
+# host's network namespace, copies the tables the other services read into a volume.
+mkdir -p "$WORK/proc-net" "$WORK/host-net"
+printf 'dev-table\n' >"$WORK/proc-net/dev"
+printf 'fib-table\n' >"$WORK/proc-net/fib_trie"
+printf 'v6-table\n' >"$WORK/proc-net/if_inet6"
+copy() { HOST_NET_PROC="$WORK/proc-net" HOST_NET_DIR="$WORK/host-net" "$@"; }
+copied() { [ "$(cat "$WORK/host-net/$1" 2>/dev/null)" = "$2" ] || fail "$3: $1 is '$(cat "$WORK/host-net/$1" 2>&1)', want '$2'"; }
+reset
+copy run || fail "with the tables to copy: $(cat "$WORK/out")"
+copied dev dev-table "guard on"; copied fib_trie fib-table "guard on"; copied if_inet6 v6-table "guard on"
+[ "$(ls "$WORK/host-net" | tr '\n' ' ')" = "dev fib_trie if_inet6 " ] || fail "left beside the tables: $(ls "$WORK/host-net")"
+[ "$(stat -c %a "$WORK/host-net/fib_trie")" = 644 ] || fail "the tables are not readable by the services' user"
+# A host without IPv6 has no if_inet6: the file is there and empty, so the reader starts.
+rm "$WORK/proc-net/if_inet6"
+reset
+copy run || fail "no IPv6: $(cat "$WORK/out")"
+[ -f "$WORK/host-net/if_inet6" ] && [ ! -s "$WORK/host-net/if_inet6" ] || fail "no IPv6: if_inet6 is not an empty file"
+# A table that cannot be read keeps the last good copy, is said, and stops nothing.
+rm "$WORK/proc-net/fib_trie"
+reset
+copy run || fail "an unreadable table stopped the guard: $(cat "$WORK/out")"
+copied fib_trie fib-table "unreadable table"
+grep -q 'cannot read .*fib_trie' "$WORK/out" || fail "an unreadable table was not said: $(cat "$WORK/out")"
+printf 'fib-table-2\n' >"$WORK/proc-net/fib_trie"
+rm -rf "$WORK/host-net"; mkdir "$WORK/host-net"
+reset
+copy env HOST_FIREWALL=off PATH="$WORK/bin:$PATH" HOST_FIREWALL_ONCE=1 sh "$DIR/../host-firewall.sh" >"$WORK/out" 2>&1 || fail "off: $(cat "$WORK/out")"
+copied fib_trie fib-table-2 "guard off"
+
 # 11. Off on purpose (HOST_FIREWALL=off, or rootless Podman at uid 0): healthy
 #     with no rule, so the services it gates start; never off by default.
 for off in HOST_FIREWALL=off ENGINE_SOCKET_UID=0; do

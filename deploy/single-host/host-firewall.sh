@@ -39,12 +39,40 @@
 # Podman, whose bridges live in the user's own namespace) it is healthy with no rule.
 set -eu
 
+# The host's own network tables, for the services that have none of their own (EXC-1217): the log
+# forwarder refuses the host's addresses, and host monitoring counts its traffic. Newer kernels refuse to
+# mount an entry under /proc/1/net, so this container, in the host's network namespace, copies them
+# into a volume, at start and on every tick below.
+HOST_NET_DIR=${HOST_NET_DIR:-}
+HOST_NET_PROC=${HOST_NET_PROC:-/proc/net}
+TICK=${HOST_FIREWALL_TICK:-1}
+copy_host_tables() {
+  [ -n "$HOST_NET_DIR" ] || return 0
+  for table in dev fib_trie if_inet6; do
+    # A host without IPv6 has no if_inet6: an empty table, so that its reader starts.
+    source="$HOST_NET_PROC/$table"
+    [ "$table" != if_inet6 ] || [ -e "$source" ] || source=/dev/null
+    # Written beside and renamed: a reader never sees half a table.
+    if (umask 022; cat "$source" >"$HOST_NET_DIR/.$table") 2>/dev/null; then
+      mv -f "$HOST_NET_DIR/.$table" "$HOST_NET_DIR/$table"
+    else
+      rm -f "$HOST_NET_DIR/.$table"
+      echo "host-firewall: cannot read $HOST_NET_PROC/$table; its last copy stays" >&2
+    fi
+  done
+}
+[ "${1:-}" = check ] || copy_host_tables
+
 if [ "${HOST_FIREWALL:-}" = off ] || [ "${ENGINE_SOCKET_UID:-}" = 0 ]; then
   [ "${1:-}" = check ] && exit 0
   echo "host-firewall: off (HOST_FIREWALL=off or rootless Podman): no rule set, the host is guarded elsewhere"
   [ "${HOST_FIREWALL_ONCE:-}" = 1 ] && exit 0
   trap 'exit 0' TERM INT
-  while :; do sleep 3600 & wait $! || true; done
+  while :; do
+    sleep "$TICK" &
+    wait $! || true
+    copy_host_tables
+  done
 fi
 
 HOST_CHAIN=EXCALIBASE-HOST
@@ -81,7 +109,6 @@ SYSFS=${HOST_FIREWALL_SYSFS:-/sys/class/net}
 # The host's resolv.conf Docker reads: tenants' lookups are forwarded to its resolvers.
 RESOLV_CONF=${HOST_FIREWALL_RESOLV_CONF:-/etc/host-resolv.conf}
 INTERVAL=${HOST_FIREWALL_INTERVAL:-30}
-TICK=${HOST_FIREWALL_TICK:-1}
 # How soon a pass that failed is tried again.
 RETRY=${HOST_FIREWALL_RETRY:-3}
 BRIDGE_NF=${HOST_FIREWALL_BRIDGE_NF:-/proc/sys/net/bridge}
@@ -612,6 +639,7 @@ while :; do
   sleep "$TICK" &
   wait $! || true
   waited=$((waited + TICK))
+  copy_host_tables
   now="$(cat "$MEMBERS_FILE" 2>/dev/null || true)|$(cat "$FUNCTIONS_FILE" 2>/dev/null || true)"
   [ "$now" != "$seen" ] || [ "$waited" -ge "$INTERVAL" ] || { [ "$failures" -gt 0 ] && [ "$waited" -ge "$RETRY" ]; } || continue
   waited=0

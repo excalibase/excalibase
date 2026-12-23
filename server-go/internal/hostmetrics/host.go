@@ -1,8 +1,8 @@
 // Package hostmetrics reads a single host's CPU, memory, load, disk, disk
 // I/O, network and temperatures from inside an unprivileged container
 // (EXC-670). procfs and sysfs already describe the host for all of these but
-// the network, whose interfaces live in the host's network namespace: compose
-// bind-mounts the host's /proc/1/net/dev read-only for that one file.
+// the network, whose interfaces live in the host's network namespace: a service
+// in that namespace copies /proc/net/dev to a volume read here (EXC-1217).
 package hostmetrics
 
 import (

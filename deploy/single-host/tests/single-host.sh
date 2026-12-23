@@ -124,10 +124,21 @@ echo "$documentdb" | grep -q 'DOCUMENTDB_ENABLED: "true"' \
   || { echo "DOCUMENTDB_ENABLED=true does not reach provisioning" >&2; exit 1; }
 echo "$documentdb" | grep -q "PROXY_NETNS_JOIN_IMAGES: $gateway\$" \
   || { echo "the proxy does not admit the catalogue's gateway $gateway" >&2; exit 1; }
-# Host monitoring (EXC-670): the one read-only host file reaches provisioning.
-hostmetrics=$(render HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev)
-echo "$hostmetrics" | grep -q 'source: /proc/1/net/dev' \
-  || { echo "the host's network counters are not mounted with --host-metrics" >&2; exit 1; }
+# Host monitoring (EXC-670): with --host-metrics provisioning reads the copy of the host's counters (EXC-1217).
+render HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev | grep -q 'HOST_METRICS_NET_DEV: /run/host-net/dev' \
+  || { echo "--host-metrics does not give provisioning the host's network counters" >&2; exit 1; }
+# Log drains: the forwarder reads the copied tables, mounts nothing of the host's, and waits for them.
+render COMPOSE_PROFILES=hostlogs,logdrains | python3 -c '
+import sys, yaml
+svc = yaml.safe_load(sys.stdin)["services"]["log-forwarder"]
+env = svc["environment"]
+if (env.get("LOG_FORWARDER_HOST_FIB_TRIE"), env.get("LOG_FORWARDER_HOST_IF_INET6")) != ("/run/host-net/fib_trie", "/run/host-net/if_inet6"):
+    sys.exit("the log forwarder does not read the copied host tables: %s" % env)
+if [(v["source"], v["target"], v.get("read_only")) for v in svc.get("volumes") or []] != [("host_net", "/run/host-net", True)]:
+    sys.exit("log forwarder mounts: %s" % svc.get("volumes"))
+if svc["depends_on"].get("host-firewall", {}).get("condition") != "service_healthy":
+    sys.exit("the log forwarder does not wait for the host tables")
+'
 # EXC-683: no network sets driver options (a changed option makes compose
 # re-create a network tenants are attached to, which fails on upgrade); the
 # firewall guards the networks the engine proxy names the bridges of, runs only
@@ -164,8 +175,9 @@ if sorted(fw.get("cap_add") or []) != ["NET_ADMIN", "NET_RAW"] or fw.get("cap_dr
 if fw.get("privileged") or fw.get("ports") or not fw.get("read_only"):
     sys.exit("host firewall is privileged, published or writable")
 mounts = {v.get("target"): v for v in fw.get("volumes") or []}
-if set(mounts) != {"/host-firewall.sh", "/var/lib/excalibase-bridges", "/etc/host-resolv.conf"} or not all(v.get("read_only") for v in mounts.values()):
-    sys.exit(f"host firewall mounts {sorted(mounts)}, want its script, the bridges and the host resolv.conf, read-only")
+writable = sorted(target for target, v in mounts.items() if not v.get("read_only"))
+if set(mounts) != {"/host-firewall.sh", "/var/lib/excalibase-bridges", "/etc/host-resolv.conf", "/run/host-net"} or writable != ["/run/host-net"]:
+    sys.exit(f"host firewall mounts {sorted(mounts)} (writable {writable}), want its script, the bridges and the host resolv.conf read-only, and the host tables it writes")
 if mounts["/etc/host-resolv.conf"].get("source") != "/run/systemd/resolve/resolv.conf":
     sys.exit("the firewall does not read the resolv.conf HOST_RESOLV_CONF names")
 pre = doc["services"]["preflight"]["environment"]
