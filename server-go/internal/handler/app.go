@@ -131,6 +131,7 @@ func (h *AppHandler) withRestarts(ctx context.Context, response appResponse) app
 
 // present leaves the URL out when the app has no hostname; its deploy is what reports why.
 func (h *AppHandler) present(app *apphost.App) appResponse {
+	app = app.WithoutSecretPaths()
 	if app.Internal {
 		return appResponse{App: app}
 	}
@@ -502,7 +503,7 @@ func applyAppUpdate(app *apphost.App, req appUpdateRequest) {
 		app.AutoDeploy = *req.AutoDeploy
 	}
 	if req.Env != nil {
-		app.Env = normalizeEnv(*req.Env)
+		app.Env = apphost.KeepStoredSecretPaths(app.Env, normalizeEnv(*req.Env))
 	}
 	if req.Port != nil {
 		app.Port = *req.Port
