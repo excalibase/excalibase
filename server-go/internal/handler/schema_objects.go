@@ -361,7 +361,7 @@ func (h *SchemaHandler) CreateIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := catalog.CreateIndex(r.Context(), db, req); err != nil {
-		schemaError(w, err, http.StatusInternalServerError)
+		writeIndexError(w, err, req)
 		return
 	}
 	w.Header().Set(hdrContentType, mimeJSON)
