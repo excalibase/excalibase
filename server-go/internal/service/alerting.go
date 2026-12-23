@@ -25,6 +25,8 @@ type AlertingService struct {
 	// runs counts, per project and metric, the readings in a row over the line (CheckMetrics).
 	runMu sync.Mutex
 	runs  map[string]int
+	// now stamps alerts; a test sets it.
+	now func() time.Time
 }
 
 // AlertStore keeps alerts: the platform DB's alerts table. Lists answer newest first.
@@ -44,7 +46,7 @@ func (s *AlertingService) SetStore(store AlertStore) {
 }
 
 func NewAlertingService(storagePath string) *AlertingService {
-	svc := &AlertingService{storagePath: storagePath}
+	svc := &AlertingService{storagePath: storagePath, now: time.Now}
 	svc.loadHistory()
 	return svc
 }
@@ -217,7 +219,7 @@ func (s *AlertingService) CheckMetrics(metrics *domain.DatabaseMetrics) {
 				Metric:    rule.metric,
 				Value:     rule.value,
 				Threshold: float64Ptr(rule.threshold),
-				Timestamp: &domain.FlexTime{Time: time.Now()},
+				Timestamp: &domain.FlexTime{Time: s.now()},
 			})
 		case open != nil && *rule.value < rule.closeBelow:
 			s.resolve(*open)
@@ -270,7 +272,7 @@ func (s *AlertingService) TrackAmong(active []domain.Alert, projectID, metric st
 		alert := newAlert()
 		alert.ProjectID, alert.Metric = projectID, metric
 		if alert.Timestamp == nil {
-			alert.Timestamp = &domain.FlexTime{Time: time.Now()}
+			alert.Timestamp = &domain.FlexTime{Time: s.now()}
 		}
 		s.AddAlert(alert)
 		return AlertChange{Raised: &alert}
@@ -338,7 +340,7 @@ func findAlert(alerts []domain.Alert, metric string) *domain.Alert {
 
 func (s *AlertingService) resolve(alert domain.Alert) {
 	alert.Resolved = true
-	closedAt := &domain.FlexTime{Time: time.Now()}
+	closedAt := &domain.FlexTime{Time: s.now()}
 	alert.ResolvedAt = closedAt
 	if s.store != nil {
 		s.save(alert)
