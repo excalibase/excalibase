@@ -15,16 +15,20 @@ import (
 const (
 	// pgCronBackend is pg_cron's scheduling process. It has no login, so nothing it records is a person's act.
 	pgCronBackend = "pg_cron launcher"
-	// ownCronMessage is a run of a platform job. A completion names no command, so a customer's own CALL job,
-	// or one returning one row, keeps its start and error lines and loses that one.
-	ownCronMessage  = `cron job [0-9]+ (starting: (CALL|SELECT) documentdb_api_internal\.|COMMAND completed: CALL |completed: 1 row\b)`
+	// ownCronMessage is a run of a platform job. CREATE EXTENSION documentdb schedules jobs 1 to 4 before the
+	// customer can reach the database, and pg_cron never gives a number out twice. A completion names no
+	// command, so the number is what keeps a customer's own job whole. A platform job scheduled again gets a new
+	// number and its lines show.
+	ownCronMessage  = `cron job [1-4] (starting: (CALL|SELECT) documentdb_api_internal\.|COMMAND completed: CALL |completed: 1 row\b)`
 	cronBookkeeping = `(insert into|update) cron\.job_run_details `
+	// ownCronPlainLine is the same in a single host's plain log. It counts only where PostgreSQL starts a line
+	// (log_line_prefix '%m [%p] '): a customer's text is further along it, or on a line that starts with a tab.
+	ownCronPlainLine = `^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+ [^ ]+ \[[0-9]+\] LOG:  ` + ownCronMessage
 )
 
 var (
 	ownCronRecord = regexp.MustCompile(`^` + ownCronMessage)
-	// ownCronPlainLine is the same in a single host's plain log, whose lines carry no process type.
-	ownCronPlainLine = regexp.MustCompile(`LOG:  (` + ownCronMessage + `|AUDIT: SESSION,[0-9]+,[0-9]+,WRITE,[A-Z]+,,,"?` + cronBookkeeping + `)`)
+	ownCronPlain  = regexp.MustCompile(ownCronPlainLine)
 )
 
 // ofPlatformJobs is a record pg_cron wrote about the platform's jobs or its own tables.
@@ -43,12 +47,30 @@ var storedNoise = func() string {
 }()
 
 // withoutPlatformJobs has the store leave the platform's job lines of a DocumentDB project out, so they do not
-// fill the lines one search or drain batch reads.
+// fill the lines one search or drain batch reads. A single host's stored lines are plain.
 func withoutPlatformJobs(selector string, inst *domain.DatabaseInstance) string {
 	if !inst.DocumentDB {
 		return selector
 	}
-	return selector + " !~ " + strconv.Quote(storedNoise)
+	noise := storedNoise
+	if inst.DeploymentMode == domain.ModeDocker {
+		noise = ownCronPlainLine
+	}
+	return selector + " !~ " + strconv.Quote(noise)
+}
+
+// withoutPlainJobLines is withoutPlatformJobs for a single host's container log, which no store has filtered.
+func withoutPlainJobLines(logs string, inst *domain.DatabaseInstance) string {
+	if !inst.DocumentDB {
+		return logs
+	}
+	var kept strings.Builder
+	for _, line := range strings.SplitAfter(logs, "\n") {
+		if !ownCronPlain.MatchString(line) {
+			kept.WriteString(line)
+		}
+	}
+	return kept.String()
 }
 
 // tailLines is how many lines of a live log a search reads: the whole cap where platform job lines are

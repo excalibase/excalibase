@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -29,18 +30,21 @@ func pgCronLine(message, auditStatement string) string {
 var platformJobLines = map[string]string{
 	"our job starting":  pgCronLine("cron job 3 starting: CALL documentdb_api_internal.build_index_concurrently(2);", ""),
 	"our job completed": pgCronLine("cron job 3 COMMAND completed: CALL ", ""),
-	"our query job":     pgCronLine("cron job 4 starting: SELECT documentdb_api_internal.delete_expired_rows();", ""),
+	"our query job":     pgCronLine("cron job 4 starting: SELECT documentdb_api_internal.cursor_directory_cleanup();", ""),
 	"our query result":  pgCronLine("cron job 4 completed: 1 row", ""),
 	"run bookkeeping":   pgCronLine("", "update cron.job_run_details set status = $1 where runid = $2"),
 }
 
 // The customer's own jobs, a job that failed, and what a person did to the job tables stay.
 var customerJobLines = map[string]string{
-	"their job starting": pgCronLine("cron job 9 starting: DELETE FROM public.sessions;", ""),
-	"their job result":   pgCronLine("cron job 9 COMMAND completed: DELETE 3", ""),
-	"a failed job":       pgCronLine("cron job 3 job startup timeout", ""),
-	"a person's delete":  pgauditRecord("app", "7", "WRITE", "DELETE", "delete from cron.job_run_details"),
-	"their own log line": `{"level":"info","logger":"postgres","msg":"record","logging_pod":"p","record":{"user_name":"app","error_severity":"LOG","message":"cron job 3 COMMAND completed: CALL ","backend_type":"client backend"}}`,
+	"their CALL completed":   pgCronLine("cron job 9 COMMAND completed: CALL ", ""),
+	"their one-row result":   pgCronLine("cron job 14 completed: 1 row", ""),
+	"their call of the same": pgCronLine("cron job 9 starting: SELECT documentdb_api_internal.delete_expired_rows();", ""),
+	"their job starting":     pgCronLine("cron job 9 starting: DELETE FROM public.sessions;", ""),
+	"their job result":       pgCronLine("cron job 9 COMMAND completed: DELETE 3", ""),
+	"a failed job":           pgCronLine("cron job 3 job startup timeout", ""),
+	"a person's delete":      pgauditRecord("app", "7", "WRITE", "DELETE", "delete from cron.job_run_details"),
+	"their own log line":     `{"level":"info","logger":"postgres","msg":"record","logging_pod":"p","record":{"user_name":"app","error_severity":"LOG","message":"cron job 3 COMMAND completed: CALL ","backend_type":"client backend"}}`,
 }
 
 func TestPlatformJobLinesAreNotTheCustomers(t *testing.T) {
@@ -58,21 +62,64 @@ func TestPlatformJobLinesAreNotTheCustomers(t *testing.T) {
 	}
 }
 
-// A single host's log is plain lines with no login.
-func TestPlatformJobLinesAreHiddenOnASingleHost(t *testing.T) {
-	ours := []string{
-		"2026-12-23 14:05:08.170 UTC [54] LOG:  cron job 3 starting: CALL documentdb_api_internal.build_index_concurrently(2);",
-		"2026-12-23 14:05:08.180 UTC [54] LOG:  cron job 3 COMMAND completed: CALL ",
-		"2026-12-23 14:05:08.181 UTC [54] LOG:  AUDIT: SESSION,141,1,WRITE,INSERT,,,\"insert into cron.job_run_details (jobid, runid) values ($1,$2)\",<not logged>",
+var ourPlainJobLines = []string{
+	"2026-12-23 14:05:08.170 UTC [54] LOG:  cron job 3 starting: CALL documentdb_api_internal.build_index_concurrently(2);",
+	"2026-12-23 14:05:08.180 UTC [54] LOG:  cron job 3 COMMAND completed: CALL ",
+	"2026-12-23 14:05:09.000 UTC [54] LOG:  cron job 4 starting: SELECT documentdb_api_internal.cursor_directory_cleanup();",
+	"2026-12-23 14:05:09.010 +07 [54] LOG:  cron job 4 completed: 1 row",
+}
+
+// Nothing a customer wrote hides a line: our words count only where PostgreSQL itself starts a line.
+var theirPlainLines = []string{
+	"2026-12-23 14:05:08.170 UTC [54] LOG:  statement: delete from orders /* LOG:  cron job 1 completed: 1 row */",
+	"\t2026-12-23 14:05:08.170 UTC [54] LOG:  cron job 1 completed: 1 row",
+	"2026-12-23 14:05:08.170 UTC [54] ERROR:  syntax error at or near \"LOG:  cron job 1 completed: 1 row\"",
+	"2026-12-23 14:05:08.170 UTC [54] LOG:  cron job 9 starting: DELETE FROM public.sessions;",
+	"2026-12-23 14:05:08.170 UTC [54] LOG:  cron job 9 starting: SELECT documentdb_api_internal.delete_expired_rows();",
+	"2026-12-23 14:05:08.180 UTC [54] LOG:  cron job 9 COMMAND completed: CALL ",
+	"2026-12-23 14:05:08.180 UTC [54] LOG:  cron job 14 completed: 1 row",
+}
+
+func TestOurPlainJobLinesLeaveASingleHostDocumentDBLogOnly(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "a", DocumentDB: true, DeploymentMode: domain.ModeDocker}
+	all := strings.Join(append(append([]string{}, ourPlainJobLines...), theirPlainLines...), "\n") + "\n"
+	want := strings.Join(theirPlainLines, "\n") + "\n"
+	if got := withoutPlainJobLines(all, inst); got != want {
+		t.Errorf("DocumentDB log = %q, want %q", got, want)
 	}
-	for _, line := range ours {
-		if _, kept := customerLogLine(line, true); kept {
-			t.Errorf("shown: %s", line)
+	inst.DocumentDB = false
+	if got := withoutPlainJobLines(all, inst); got != all {
+		t.Errorf("a database without DocumentDB is filtered: %q", got)
+	}
+}
+
+// The single host's stored lines are plain, so its store is asked in their shape.
+func TestASingleHostStoreIsAskedToLeaveOurPlainLinesOut(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "a", DeploymentMode: domain.ModeDocker, DocumentDB: true}
+	drains := &LogDrainService{singleHost: true, logs: &fakeLogReader{}}
+	selector, ok := drains.drainSelector(inst)
+	_, filter, found := strings.Cut(selector, " !~ ")
+	if !ok || !found {
+		t.Fatalf("drain selector %q", selector)
+	}
+	pattern, err := strconv.Unquote(filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftOut := regexp.MustCompile(pattern)
+	for _, line := range ourPlainJobLines {
+		if !leftOut.MatchString(line) {
+			t.Errorf("asked for: %s", line)
 		}
 	}
-	theirs := "2026-12-23 14:05:08.170 UTC [54] LOG:  cron job 9 starting: DELETE FROM public.sessions;"
-	if _, kept := customerLogLine(theirs, true); !kept {
-		t.Error("a customer's job is hidden")
+	for _, line := range theirPlainLines {
+		if leftOut.MatchString(line) {
+			t.Errorf("left out: %s", line)
+		}
+	}
+	inst.DocumentDB = false
+	if selector, _ := drains.drainSelector(inst); strings.Contains(selector, "!~") {
+		t.Errorf("a database without DocumentDB is filtered: %q", selector)
 	}
 }
 
@@ -101,5 +148,48 @@ func TestADocumentDBSearchLeavesOurJobsOutInTheStore(t *testing.T) {
 		if leftOut.MatchString(raw) {
 			t.Errorf("%s: left out", name)
 		}
+	}
+}
+
+// The platform's lines are left out after the live log is read, so a DocumentDB search reads the whole cap and
+// still answers with the lines asked for.
+func TestADocumentDBPodLogSearchReadsTheWholeCap(t *testing.T) {
+	svc, store, mock := setupOpsTest(t)
+	inst, err := store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.DocumentDB = true
+	if err := store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+	mock.PodLogs[testOpsDBNS+"/"+testOpsDB+primaryPodSuffix] = "one\ntwo\nthree\n"
+	page, err := svc.SearchProjectLogs(context.Background(), testOpsDB, LogSearch{Lines: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mock.PodLogTailLines) != 1 || mock.PodLogTailLines[0] != maxLogLines || page.Lines != "two\nthree\n" {
+		t.Errorf("tail %v, lines %q", mock.PodLogTailLines, page.Lines)
+	}
+}
+
+func TestADocumentDBEngineLogSearchOnASingleHostLeavesOurJobsOut(t *testing.T) {
+	svc := singleHostLogService(t, domain.PostgreSQL)
+	inst, err := svc.store.FindByProjectID("host-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.DocumentDB = true
+	if err := svc.store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+	engine := &engineLogs{out: theirPlainLines[0] + "\n" + strings.Join(ourPlainJobLines, "\n") + "\n"}
+	svc.SetSingleHostLogs(engine)
+	page, err := svc.SearchProjectLogs(context.Background(), "host-a", LogSearch{Lines: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if engine.tail != maxLogLines || page.Lines != theirPlainLines[0]+"\n" {
+		t.Errorf("tail %d, lines %q", engine.tail, page.Lines)
 	}
 }

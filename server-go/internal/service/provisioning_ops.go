@@ -216,7 +216,7 @@ func (s *ProvisioningService) readEngineLog(ctx context.Context, inst *domain.Da
 		log.Printf("logs of %s: engine log: %v", inst.ProjectID, err)
 		return LogPage{}, ErrLogsUnavailable
 	}
-	return LogPage{Lines: publicLogLines(out, search, false)}, nil
+	return LogPage{Lines: publicLogLines(withoutPlainJobLines(out, inst), search, false)}, nil
 }
 
 // primaryPodLog is the live log of the database container on the primary.

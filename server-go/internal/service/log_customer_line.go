@@ -76,7 +76,7 @@ type pgauditPart struct {
 // (EXC-1080). The platform's own records and statements are not theirs. singleHost is the project's mode.
 func customerLogLine(raw string, singleHost bool) (string, bool) {
 	text, keep := databaseLogLine(raw, cnpgRecord.text)
-	if !keep || (singleHost && (markedPlainLine(raw) || ownCronPlainLine.MatchString(raw))) {
+	if !keep || (singleHost && markedPlainLine(raw)) {
 		return "", false
 	}
 	return text, true
@@ -85,7 +85,7 @@ func customerLogLine(raw string, singleHost bool) (string, bool) {
 // auditLogLine is customerLogLine for the audit trail, whose records also say who ran them and where (EXC-1138).
 func auditLogLine(raw string, singleHost bool) (string, bool) {
 	text, keep := databaseLogLine(raw, cnpgRecord.auditText)
-	if !keep || (singleHost && (markedPlainLine(raw) || ownCronPlainLine.MatchString(raw))) {
+	if !keep || (singleHost && markedPlainLine(raw)) {
 		return "", false
 	}
 	return text, true
