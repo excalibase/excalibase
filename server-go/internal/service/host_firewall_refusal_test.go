@@ -377,7 +377,7 @@ func TestARollbackWaitsForTheFirewall(t *testing.T) {
 	w.replaceErrs = []error{fmt.Errorf("start restored container: %w", provisioner.ErrHostFirewallDown)}
 	err := restorer.Restore(context.Background(), w, "proj-a", restoreAt())
 	var public *InPlaceRestoreError
-	if !errors.As(err, &public) || !strings.Contains(public.Public, "put back as it was") {
+	if !errors.As(err, &public) || !strings.Contains(public.Public, "back to the copy taken at") {
 		t.Fatalf("got %v", err)
 	}
 	if !slices.Contains(w.calls, "wait-firewall") {

@@ -201,7 +201,7 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		service.RestoreStoppedReason,
 		fmt.Sprintf(service.RestoreFirewallDownFormat, "b-1"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "backup_2024.11:25-x"),
-		fmt.Sprintf(service.RestorePutBackFormat, "b-1"),
+		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1"),
 	}
 	for _, text := range safe {
 		customer := visibleTo(userContext("user"), &domain.DatabaseInstance{ProjectID: "p1", FailureReason: text})
@@ -213,8 +213,8 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		crashText, "the restore failed: s3 AccessDenied bucket x", "pause cancelled: raw cluster text",
 		// the sentence with anything after it, or a backup id with anything else in it
 		service.RestoreStoppedReason + ": pods \"p1-postgres-1\" in namespace org1-p1 OOMKilled",
-		fmt.Sprintf(service.RestorePutBackFormat, "b-1 pod p1-postgres-1"),
-		fmt.Sprintf(service.RestorePutBackFormat, "b-1") + " org1-p1",
+		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1 pod p1-postgres-1"),
+		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1") + " org1-p1",
 		"the restore did not complete",
 		"prefix: " + service.RestoreStoppedReason,
 	}
@@ -263,7 +263,7 @@ func TestAFailureWithNoTextHasNoKind(t *testing.T) {
 // written from it would carry the cause, so it must not read as our sentence.
 func TestAnInPlaceRestoreErrorWithItsCauseIsNotACustomerMessage(t *testing.T) {
 	cause := errors.New(`pods "p1-postgres-1" in namespace org1-p1 OOMKilled`)
-	for _, public := range []string{service.RestoreStoppedReason, fmt.Sprintf(service.RestorePutBackFormat, "b-1")} {
+	for _, public := range []string{service.RestoreStoppedReason, fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1")} {
 		text := (&service.InPlaceRestoreError{Public: public, Cause: cause}).Error()
 		if got := publicFailureMessage(text); got != "" {
 			t.Errorf("%q reads as a customer message: %q", text, got)

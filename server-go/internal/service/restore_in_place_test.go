@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -247,7 +249,7 @@ func TestInPlaceRestore_AFailedReplaceIsRolledBackToTheSafetyBackup(t *testing.T
 
 	err := restorer.Restore(ctx, w, "proj-a", restoreAt())
 	var public *InPlaceRestoreError
-	if !errors.As(err, &public) || !strings.Contains(public.Public, "put back as it was") || !strings.Contains(public.Public, "safety-1") {
+	if !errors.As(err, &public) || !strings.Contains(public.Public, "back to the copy taken at") || !strings.Contains(public.Public, "safety-1") {
 		t.Fatalf("got %v", err)
 	}
 	if len(w.targets) != 2 || w.targets[1]["backupID"] != "safety-1" {
@@ -373,7 +375,7 @@ func TestInPlaceRestore_AFailedCheckAfterTheSwapIsRolledBack(t *testing.T) {
 
 			err := restorer.Restore(context.Background(), w, "proj-a", restoreAt())
 			var public *InPlaceRestoreError
-			if !errors.As(err, &public) || !strings.Contains(public.Public, "put back as it was") {
+			if !errors.As(err, &public) || !strings.Contains(public.Public, "back to the copy taken at") {
 				t.Fatalf("got %v", err)
 			}
 			if len(w.targets) != 2 {
@@ -393,5 +395,25 @@ func TestInPlaceRestore_AFailedPreviewLoginPurgeDoesNotRollTheRestoreBack(t *tes
 	want := []string{"replace", "reapply-credentials", "probe", "restart-replication", "announce", "observed:ACTIVE"}
 	if got := strings.Join(w.calls, ","); !strings.HasSuffix(got, strings.Join(want, ",")) {
 		t.Fatalf("calls: %v, want them to end with %v", w.calls, want)
+	}
+}
+
+// EXC-1213: what was written after the safety copy is gone after a rollback,
+// and the sentence says so with the copy's time.
+func TestInPlaceRestore_ARollbackSaysWhichCopyTheDatabaseIsBackTo(t *testing.T) {
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.replaceErrs = []error{errors.New("recovered cluster never became ready")}
+	began := time.Now().UTC().Truncate(time.Second)
+
+	var public *InPlaceRestoreError
+	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); !errors.As(err, &public) {
+		t.Fatalf("got %v", err)
+	}
+	said := regexp.MustCompile(`^the restore did not complete\. The database is back to the copy taken at (\S+) \(backup safety-1\); anything written after that time may be missing$`).FindStringSubmatch(public.Public)
+	if said == nil {
+		t.Fatalf("says %q", public.Public)
+	}
+	if at, err := time.Parse(time.RFC3339, said[1]); err != nil || at.Before(began) || at.After(time.Now()) {
+		t.Errorf("copy time %q (%v)", said[1], err)
 	}
 }
