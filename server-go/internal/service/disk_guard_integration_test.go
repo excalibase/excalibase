@@ -1,0 +1,215 @@
+//go:build integration
+
+package service
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"io"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	_ "github.com/lib/pq"
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	excschema "github.com/excalibase/provisioning-poc/internal/schema"
+	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
+	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
+)
+
+const (
+	pgData         = "/var/lib/postgresql/data"
+	smallDiskBytes = 400 << 20
+)
+
+// smallDiskKube is a cluster of one real Postgres whose data directory is a small disk. Exec runs in the
+// container; a cluster write applies the read-only parameter and reloads, as CloudNativePG does.
+type smallDiskKube struct {
+	*k8s.MockClient
+	t  *testing.T
+	pg *postgres.PostgresContainer
+}
+
+func (k *smallDiskKube) run(ctx context.Context, cmd []string) (string, error) {
+	code, reader, err := k.pg.Exec(ctx, cmd, tcexec.Multiplexed(), tcexec.WithUser("postgres"))
+	if err != nil {
+		return "", err
+	}
+	out, err := io.ReadAll(reader)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exit %d: %s", code, out)
+	}
+	return string(out), err
+}
+
+func (k *smallDiskKube) ExecInPod(ctx context.Context, _, _, _ string, cmd []string) (string, error) {
+	return k.run(ctx, cmd)
+}
+
+func (k *smallDiskKube) ExecInPodStdin(ctx context.Context, _, _, _ string, cmd []string, stdin string) (string, error) {
+	const script = "/tmp/script.sql"
+	if err := k.pg.CopyToContainer(ctx, []byte(stdin), script, 0o644); err != nil {
+		return "", err
+	}
+	args := append([]string{}, cmd...)
+	args[len(args)-1] = script
+	return k.run(ctx, args)
+}
+
+func (k *smallDiskKube) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
+	if err := k.MockClient.UpdateCRD(ctx, gvr, namespace, obj); err != nil {
+		return err
+	}
+	change := "ALTER SYSTEM RESET default_transaction_read_only"
+	if _, held := k8s.ReadDiskReadOnly(obj); held {
+		change = "ALTER SYSTEM SET default_transaction_read_only = on"
+	}
+	_, err := k.run(ctx, []string{"psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", change, "-c", "SELECT pg_reload_conf()"})
+	return err
+}
+
+// startSmallDiskPostgres is the database and a connection as the customer's login, which owns the table.
+func startSmallDiskPostgres(t *testing.T) (*postgres.PostgresContainer, *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
+	password := testutil.FixturePassword("diskguard")
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17Alpine); err != nil {
+		t.Fatal(err)
+	}
+	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres17Alpine,
+			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword(password), pgready.Wait(),
+			testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
+				host.Tmpfs = map[string]string{pgData: fmt.Sprintf("rw,size=%d", smallDiskBytes)}
+			}),
+			testcontainers.WithCmdArgs("-c", "max_wal_size=64MB", "-c", "min_wal_size=32MB", "-c", "wal_keep_size=0"))
+	}, containerstart.Terminate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.Terminate(ctx) })
+	dsn, err := pg.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appPassword := testutil.FixturePassword("diskguard-app")
+	code, out, err := pg.Exec(ctx, []string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1",
+		"-c", "CREATE ROLE excalibase_app LOGIN PASSWORD '" + appPassword + "'", "-c", "GRANT ALL ON SCHEMA public TO excalibase_app"}, tcexec.Multiplexed())
+	if err != nil || code != 0 {
+		t.Fatalf("create the customer's login: %d %v %v", code, out, err)
+	}
+	customer, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customer.User = url.UserPassword("excalibase_app", appPassword)
+	db, err := sql.Open("postgres", customer.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return pg, db
+}
+
+// fill writes until the database refuses, and returns why it did.
+func fill(ctx context.Context, db *sql.DB) <-chan error {
+	refused := make(chan error, 1)
+	go func() {
+		for {
+			if _, err := db.ExecContext(ctx, `INSERT INTO filler SELECT repeat(md5(random()::text), 1000) FROM generate_series(1, 40)`); err != nil {
+				refused <- err
+				return
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}()
+	return refused
+}
+
+// fillUntilRefused writes while the guard looks, and fails unless the database refused before its disk was full.
+func fillUntilRefused(ctx context.Context, t *testing.T, db *sql.DB, check func()) {
+	t.Helper()
+	writing, stopWriting := context.WithTimeout(ctx, 5*time.Minute)
+	defer stopWriting()
+	refused := fill(writing, db)
+	var why error
+	for why == nil {
+		select {
+		case why = <-refused:
+		case <-time.After(300 * time.Millisecond):
+			check()
+		}
+	}
+	// The writer is refused, or ended as a transaction still writing; anything else is the disk or a crash.
+	text := why.Error()
+	if !strings.Contains(text, "read-only transaction") && !strings.Contains(text, "administrator command") {
+		t.Fatalf("the disk filled before the database turned read-only: %v", why)
+	}
+}
+
+func TestAFillingDiskLeavesTheDatabaseUpAndReadable(t *testing.T) {
+	ctx := context.Background()
+	pg, db := startSmallDiskPostgres(t)
+	svc, _, mock := setupClusterChangeTest(t)
+	svc.k8sClient = &smallDiskKube{MockClient: mock, t: t, pg: pg}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE filler (payload text); ALTER TABLE filler ALTER payload SET STORAGE EXTERNAL`); err != nil {
+		t.Fatal(err)
+	}
+	guard := NewDiskGuard(svc, NewAlertingService(t.TempDir()), nil)
+	inst, err := svc.store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if err := guard.Check(ctx, inst); err != nil {
+			t.Fatalf("check: %v", err)
+		}
+	}
+
+	fillUntilRefused(ctx, t, db, check)
+	check()
+
+	var rows int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM filler`).Scan(&rows); err != nil || rows == 0 {
+		t.Fatalf("the database is not readable: %d rows, %v", rows, err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO filler VALUES ('x')`); err == nil || !strings.Contains(err.Error(), "read-only transaction") {
+		t.Fatalf("a write was not refused: %v", err)
+	}
+	editor := excschema.NewIntrospector()
+	if got := editor.ExecuteQuery(ctx, db, `DELETE FROM filler`); !strings.Contains(got.Error, "SET TRANSACTION READ WRITE") {
+		t.Fatalf("the SQL editor does not say how to delete: %q", got.Error)
+	}
+	// A migration runs in a transaction the Go driver opens READ WRITE; it follows the database all the same.
+	if _, err := (excschema.LockPolicy{}).ExecPostgresAtomic(ctx, db, `INSERT INTO filler VALUES ('x')`); err == nil {
+		t.Fatal("a migration wrote into a read-only database")
+	}
+	if got := editor.ExecuteQuery(ctx, db, `SET TRANSACTION READ WRITE; TRUNCATE filler`); got.Error != "" {
+		t.Fatalf("the customer could not delete: %s", got.Error)
+	}
+
+	guard.now = func() time.Time { return time.Now().Add(time.Hour) }
+	check()
+	check()
+	if _, held := k8s.ReadDiskReadOnly(opsCluster(t, mock)); held {
+		t.Fatal("still read-only with room again")
+	}
+	// The reload is not instant.
+	awaitCondition(t, "writes to come back", func() bool {
+		_, err := db.ExecContext(ctx, `INSERT INTO filler VALUES ('x')`)
+		return err == nil
+	})
+}

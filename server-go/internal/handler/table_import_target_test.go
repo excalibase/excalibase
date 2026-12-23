@@ -67,6 +67,7 @@ func TestImportTarget_LoadsWhenThereIsRoom(t *testing.T) {
 	target, mock := targetOver(t, "5Gi", nil)
 	mock.ExpectQuery("pg_database_size").WillReturnRows(sqlmock.NewRows([]string{"size"}).AddRow(int64(10 << 20)))
 	mock.ExpectBegin()
+	mock.ExpectQuery("SHOW default_transaction_read_only").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow("off"))
 	mock.ExpectExec("set_config").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`CREATE TABLE "public"."t"`).WillReturnError(errors.New("stop here"))
 	mock.ExpectRollback()

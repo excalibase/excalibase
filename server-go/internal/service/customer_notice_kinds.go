@@ -14,6 +14,13 @@ import (
 const (
 	// memoryRestartMetric is the alert a database that was killed for lack of memory raises (EXC-1144).
 	memoryRestartMetric = "databaseMemoryRestart"
+	// readOnlyMetric is a database held read-only because its disk is nearly full (EXC-1046); the uploads
+	// one is the same hold when backups that could not be uploaded filled the disk.
+	readOnlyMetric        = "database.readOnly"
+	readOnlyUploadsMetric = "database.readOnly.uploads"
+	readOnlyMessage       = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
+	readOnlyUploadsReason = "The database is read-only because backup files could not be uploaded and filled its disk. " +
+		"This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything"
 	// memoryRestartHold is how long that alert stays open after the last such restart.
 	memoryRestartHold = 30 * time.Minute
 	// usageMailAfter is how long a CPU or memory alert must have been open before its owners are mailed.
@@ -31,6 +38,8 @@ type noticeKind struct {
 	after time.Duration
 	// daily limits the mail to one a day for each project, whatever the alerts.
 	daily bool
+	// closeWhenDeleted is a metric that outlives a pause and closes only with its project.
+	closeWhenDeleted bool
 	// sampled is a metric the metrics loop raises from a sample, so a project that is gone or paused must close it.
 	sampled bool
 }
@@ -39,6 +48,8 @@ func noticeKindOf(metric string) noticeKind {
 	switch {
 	case strings.HasPrefix(metric, "disk.usage."):
 		return noticeKind{tag: "database-disk", sampled: true}
+	case isReadOnlyMetric(metric):
+		return noticeKind{tag: "database-read-only", closeWhenDeleted: true}
 	case strings.HasPrefix(metric, uploadsMetric):
 		return noticeKind{tag: "database-disk"}
 	case metric == connectionsMetric:
@@ -51,6 +62,33 @@ func noticeKindOf(metric string) noticeKind {
 		return noticeKind{tag: "database-memory-restart", sampled: true}
 	}
 	return noticeKind{}
+}
+
+func isReadOnlyMetric(metric string) bool {
+	return metric == readOnlyMetric || metric == readOnlyUploadsMetric
+}
+
+// ReadOnly keeps the project's read-only warning in step with the hold: one alert, so one mail, for as
+// long as the database is held.
+func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.DatabaseInstance, held, uploads bool) {
+	readCtx, cancel := context.WithTimeout(ctx, diskReadBudget)
+	open, err := n.alerts.OpenForProject(readCtx, inst.ProjectID)
+	cancel()
+	if err != nil {
+		log.Printf("customer disk notice: project %s: read its open alerts: %v", inst.ProjectID, err)
+		return
+	}
+	metric, message, other := readOnlyMetric, readOnlyMessage, readOnlyUploadsMetric
+	if uploads {
+		metric, message, other = readOnlyUploadsMetric, readOnlyUploadsReason, readOnlyMetric
+	}
+	n.alerts.TrackAmong(open, inst.ProjectID, other, false, nil)
+	n.alerts.TrackAmong(open, inst.ProjectID, metric, held, func() domain.Alert {
+		return domain.Alert{
+			ID:       fmt.Sprintf(diskAlertIDFormat, metric, inst.ProjectID, n.now().UnixNano()),
+			Severity: alertSeverityCritical, Message: message,
+		}
+	})
 }
 
 // tooYoung is a notice that has not been open as long as its kind waits before it is mailed: a figure that
@@ -72,6 +110,8 @@ func (n *CustomerDiskNotices) claimID(alert domain.Alert) string {
 func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool) string {
 	name := cleanName(inst.ProjectName)
 	switch alert.Metric {
+	case readOnlyMetric, readOnlyUploadsMetric:
+		return fmt.Sprintf("Your database %q is now read-only", name)
 	case connectionsMetric:
 		return fmt.Sprintf("Your database %q is using over 90%% of its connections", name)
 	case cpuMetric:
@@ -88,9 +128,19 @@ func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool
 type noticeWords struct{ now, advice, footer string }
 
 const (
-	onceAtTheLevel = "We send each of these once when the level is crossed, not on every check."
-	oneADay        = "We send at most one of these a day for each database, not on every check."
-	diskAdvice     = "What to do\nDelete data you no longer need, or move the database to a plan with a bigger disk. " +
+	onceAtTheLevel     = "We send each of these once when the level is crossed, not on every check."
+	oneADay            = "We send at most one of these a day for each database, not on every check."
+	readOnlyStillWorks = "What still works\nReading your data, exporting it and signing in to your application. " +
+		"Writing is refused until there is room again.\n\n"
+	readOnlyAdvice = readOnlyStillWorks + "What to do\nFree space, or move the database to a plan with a bigger disk. " +
+		"To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
+		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
+		"DROP and TRUNCATE give the space back at once. After DELETE, run VACUUM FULL on the table from your own client. " +
+		"The database takes writes again by itself once there is room.\n"
+	readOnlyUploadsAdvice = readOnlyStillWorks + "What to do\nNothing. This is a problem on our side: we have been told and are " +
+		"working on it. You do not need to delete anything.\n"
+	onceForThisHold = "We send this once, not on every check."
+	diskAdvice      = "What to do\nDelete data you no longer need, or move the database to a plan with a bigger disk. " +
 		"Deleting only helps while the database is running: on a full disk it stops.\n"
 )
 
@@ -102,6 +152,10 @@ func noticeText(alert domain.Alert) noticeWords {
 		return fmt.Sprintf(format, *alert.Value)
 	}
 	switch alert.Metric {
+	case readOnlyMetric:
+		return noticeWords{advice: readOnlyAdvice, footer: onceForThisHold}
+	case readOnlyUploadsMetric:
+		return noticeWords{advice: readOnlyUploadsAdvice, footer: onceForThisHold}
 	case connectionsMetric:
 		return noticeWords{
 			now: "The database has " + value("%.0f%%") + " of its connections in use now.",

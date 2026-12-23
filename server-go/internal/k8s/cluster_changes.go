@@ -33,6 +33,9 @@ func tierPlatformParameters(tier config.TierConfig) map[string]interface{} {
 	if tier.ArchiveTimeout != "" {
 		params[archiveTimeoutParameter] = tier.ArchiveTimeout
 	}
+	if tier.TempFileLimit != "" {
+		params[tempFileLimitParameter] = tier.TempFileLimit
+	}
 	return params
 }
 
@@ -133,6 +136,7 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	raiseConnections(params, ClusterConnectionLimit(cluster), tier)
 	// The plan owns the upload interval: one that names none gets the operator's, not the last plan's.
 	delete(params, archiveTimeoutParameter)
+	delete(params, tempFileLimitParameter)
 	maps.Copy(params, tierPlatformParameters(tier))
 	setPostgresParameters(spec, params)
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")

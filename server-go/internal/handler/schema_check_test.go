@@ -125,6 +125,7 @@ func TestSchemaHandler_QueryRunsTheOriginalAndCarriesTheAdvice(t *testing.T) {
 	// The schema is read for the API advice before the statement runs.
 	expectShopSchema(mock)
 	mock.ExpectBegin()
+	mock.ExpectQuery("SHOW default_transaction_read_only").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow("off"))
 	mock.ExpectExec(`SET LOCAL statement_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`SET LOCAL lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`DROP COLUMN`).WillReturnResult(sqlmock.NewResult(0, 0))
