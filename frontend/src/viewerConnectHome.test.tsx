@@ -20,6 +20,7 @@ function answer(url: string): unknown {
   if (/\/config$/.test(url)) return { deploymentMode: 'cloud', apiUrl: 'https://api.example.test', features: { sshbastion: true } };
   if (/sdk-keys/.test(url)) return { keys: [] };
   if (/\/ssh-tunnel/.test(url)) return { enabled: false, ignoreAllowList: false };
+  if (/\/allowed-sources$/.test(url)) return { access: 'listed', sources: [], canChange: true, singleHost: false, publicEnabled: false };
   return [];
 }
 
