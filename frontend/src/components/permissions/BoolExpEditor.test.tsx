@@ -18,9 +18,12 @@ function renderEditor(overrides: Partial<Parameters<typeof BoolExpEditor>[0]> = 
   return onChange;
 }
 
+const openJson = () => fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+
 describe('BoolExpEditor', () => {
   test('typed text is passed up as is', () => {
     const onChange = renderEditor();
+    openJson();
     fireEvent.change(screen.getByLabelText('Row filter'), { target: { value: '{"id":{"_eq":1}}' } });
     expect(onChange).toHaveBeenCalledWith('{"id":{"_eq":1}}');
   });
@@ -52,6 +55,7 @@ describe('BoolExpEditor', () => {
 
   test('no error, no message', () => {
     renderEditor({ value: '{}' });
+    openJson();
     expect(screen.queryByTestId('filter-error')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Row filter')).toHaveAttribute('aria-invalid', 'false');
   });
