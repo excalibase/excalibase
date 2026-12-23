@@ -131,7 +131,7 @@ func (r *reader) flow(n *yaml.Node, path string, f map[string]*yaml.Node, t *Tri
 func CheckRunnable(d *Definition) error {
 	var problems Problems
 	for i, t := range d.Triggers {
-		if t.Type != TriggerManual && len(problems) < maxProblems {
+		if t.Type != TriggerManual && t.Type != TriggerSchedule && len(problems) < maxProblems {
 			problems = append(problems, Problem{Path: index(fieldTriggers, i), Message: t.Type + " triggers are not available yet"})
 		}
 	}

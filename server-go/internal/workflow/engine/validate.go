@@ -21,7 +21,7 @@ func Validate(source []byte) (*spec.Definition, error) {
 		return nil, err
 	}
 	checker := tmpl.NewChecker() // one budget for the whole definition
-	var problems spec.Problems
+	problems := scheduleProblems(def)
 	for i, t := range def.Tasks {
 		problems = append(problems, templateProblems(checker, fmt.Sprintf("tasks[%d]", i), t)...)
 	}

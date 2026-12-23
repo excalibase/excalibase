@@ -32,6 +32,7 @@ type Config struct {
 	Gate        Gate
 	Evaluator   Evaluator
 	Functions   FunctionCaller // optional: without it function.call steps fail
+	Schedules   ScheduleStore  // optional: without it nothing fires by schedule
 	Logger      *slog.Logger
 	Now         func() time.Time
 	Poll, Lease time.Duration
@@ -45,6 +46,7 @@ type Engine struct {
 	gate        Gate
 	evaluator   Evaluator
 	functions   FunctionCaller
+	schedules   ScheduleStore
 	log         *slog.Logger
 	now         func() time.Time
 	poll, lease time.Duration
@@ -61,7 +63,7 @@ func New(c Config) (*Engine, error) {
 		return nil, errors.New("the workflow engine needs a store, a secret source, a gate and an evaluator")
 	}
 	e := &Engine{
-		store: c.Store, secrets: c.Secrets, gate: c.Gate, evaluator: c.Evaluator, functions: c.Functions, log: c.Logger, now: c.Now,
+		store: c.Store, secrets: c.Secrets, gate: c.Gate, evaluator: c.Evaluator, functions: c.Functions, schedules: c.Schedules, log: c.Logger, now: c.Now,
 		poll: c.Poll, lease: c.Lease, concurrency: c.Concurrency, steps: inProcessSteps(), jitter: halfJitter,
 	}
 	if e.log == nil {
@@ -111,6 +113,10 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.report("reap lost leases", e.reap(ctx))
 	e.report("end overdue runs", e.expire(ctx))
 	e.report("start queued runs", e.promoteAll(ctx))
+	if e.schedules != nil {
+		e.report("read schedules", e.syncSchedules(ctx))
+		e.report("fire schedules", e.fireSchedules(ctx))
+	}
 	e.report("claim tasks", e.dispatch(ctx))
 }
 

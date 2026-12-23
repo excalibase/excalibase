@@ -24,7 +24,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/workflow/tmpl"
 )
 
-var _ engine.Store = (*Store)(nil)
+var (
+	_ engine.Store         = (*Store)(nil)
+	_ engine.ScheduleStore = (*Store)(nil)
+)
 
 type noSecrets struct{}
 
@@ -164,6 +167,7 @@ func TestWorkflowDispatcher(t *testing.T) {
 		{"the same key is the same run and queued runs start in order", checkQueueOrder},
 		{"a kill reaches KILLED", checkKill},
 		{"retries and waits keep the attempt numbers", checkRetriesAndWaits},
+		{"two replicas fire a schedule once", checkSchedules},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d.t = t
@@ -267,5 +271,41 @@ func checkRetriesAndWaits(d dispatch) {
 	d.tick(d.ends(model.ExecutionFailed, id), first, second)
 	if got := d.tasks(id); got != "nap=SUCCESS/1 a=FAILED/3" {
 		d.t.Error(got)
+	}
+}
+
+func checkSchedules(d dispatch) {
+	d.save("id: run\ntriggers:\n  - {id: tick, type: schedule, cron: \"@hourly\", timezone: Asia/Ho_Chi_Minh}\ntasks:\n  - {id: a, type: log, message: x}\n")
+	ctx := context.Background()
+	replica := func() *engine.Engine {
+		e, err := engine.New(engine.Config{Store: d.store, Schedules: d.store, Secrets: noSecrets{}, Gate: alwaysRuns{},
+			Evaluator: tmpl.NewSandbox(tmpl.Options{Path: d.sandbox}), Logger: slog.New(slog.DiscardHandler)})
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		return e
+	}
+	first, second := replica(), replica()
+	first.Tick(ctx) // reads the schedule from the saved revision
+	mustExec(d.t, d.store, `UPDATE workflow_triggers SET next_fire_at = date_trunc('hour', now()) WHERE project_id = $1`, runProject)
+	done := func() bool {
+		runs, err := d.store.ListExecutions(ctx, runProject, model.ExecutionFilter{TriggerKind: "schedule"})
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		return len(runs) > 0 && runs[0].State == model.ExecutionSuccess
+	}
+	d.tick(done, first, second)
+	d.tick(done, first, second)
+	runs, err := d.store.ListExecutions(ctx, runProject, model.ExecutionFilter{TriggerKind: "schedule"})
+	if err != nil || len(runs) != 1 {
+		d.t.Fatalf("%d runs %v", len(runs), err)
+	}
+	due, err := d.store.DueSchedules(ctx, time.Now(), 10)
+	if err != nil || len(due) != 0 {
+		d.t.Errorf("still due: %+v %v", due, err)
+	}
+	if pending, err := d.store.UnsyncedSchedules(ctx, 10); err != nil || len(pending) != 0 {
+		d.t.Errorf("still unsynced: %d %v", len(pending), err)
 	}
 }

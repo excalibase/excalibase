@@ -71,6 +71,8 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"workflow_revisions":                ScopeDatabase,
 	"workflow_state_history":            ScopeDatabase,
 	"workflow_task_runs":                ScopeDatabase,
+	"workflow_trigger_sync":             ScopeDatabase,
+	"workflow_triggers":                 ScopeDatabase,
 	// Container-level: gain container_id.
 	"abuse_suspension_apps":       ScopeContainer,
 	"app_build_attempts":          ScopeContainer,

@@ -48,8 +48,12 @@ func (e *Engine) Start(ctx context.Context, req StartRequest) (model.Execution, 
 	if !wf.Enabled {
 		return none, false, ErrDisabled
 	}
-	if running, err := e.gate.CheckRunning(ctx, req.ProjectID); err != nil || !running {
-		return none, false, errors.Join(ErrNotServable, err)
+	running, err := e.gate.CheckRunning(ctx, req.ProjectID)
+	if err != nil {
+		return none, false, fmt.Errorf("can the project run now: %w", err)
+	}
+	if !running {
+		return none, false, ErrNotServable
 	}
 	def, err := e.definition(ctx, req.ProjectID, wf.ID, wf.CurrentRevision)
 	if err != nil {

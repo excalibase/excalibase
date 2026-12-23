@@ -273,6 +273,10 @@ func TestCheckRunnable_RefusesTriggersThatWouldNeverFire(t *testing.T) {
 	if err := CheckRunnable(mustParse(t, manual)); err != nil {
 		t.Fatalf("manual: %v", err)
 	}
+	daily := task("id: a\ntype: log\nmessage: x") + "triggers:\n  - {id: d, type: schedule, cron: \"@daily\"}\n"
+	if err := CheckRunnable(mustParse(t, daily)); err != nil {
+		t.Fatalf("schedule: %v", err)
+	}
 	hook := task("id: a\ntype: log\nmessage: x") + "triggers:\n  - {id: h, type: webhook}\n"
 	var p Problems
 	if err := CheckRunnable(mustParse(t, hook)); !errors.As(err, &p) || !strings.Contains(p.Error(), "not available yet") {
