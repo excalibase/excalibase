@@ -866,23 +866,6 @@ func (s *ProvisioningService) vaultBackupStorage() (*domain.S3Credentials, bool)
 	return target, true
 }
 
-// handleProvisionFailure captures the failing stage/step, runs all registered
-// compensation actions in LIFO order, persists the rollback log, and returns a
-// failure response. Cleanup errors are captured per-action but never stop the
-// rollback or return an error — the DB row surfaces the partial state.
-func (s *ProvisioningService) handleProvisionFailure(
-	ctx context.Context,
-	inst *domain.DatabaseInstance,
-	req domain.ProvisioningRequest,
-	err error,
-	pc *provisioner.ProvisionContext,
-) *domain.ProvisioningResponse {
-	s.recordProvisionFailure(ctx, inst, req, err, pc)
-	inst.Status = "FAILED"
-	inst.CurrentStage = domain.StageFailed
-	return s.saveProvisionFailure(inst)
-}
-
 // recordProvisionFailure captures the failing stage and step and runs every
 // registered compensation, newest first, keeping the log on the row.
 func (s *ProvisioningService) recordProvisionFailure(
