@@ -302,7 +302,15 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	if held {
 		err = errors.Join(err, g.keepLoginsWritable(ctx, inst, cluster), g.regrow(ctx, inst, cluster, rescue))
 	}
-	g.tell(ctx, inst, held, state.Uploads, held && given)
+	// The owners are told of the gigabyte once the volume has it. While it is on its way they hear nothing
+	// yet; a volume that does not grow is the platform's to fix, and the warning then promises nothing.
+	missing := held && given && !rescue.grown
+	if missing && g.now().Sub(state.Since) < guardGrowGrace {
+		return err
+	}
+	g.staffAlert(ctx, staffNotGrownMetric, inst, missing,
+		"Project %s: its database is read-only and the storage has not given it the extra gigabyte it was asked for")
+	g.tell(ctx, inst, held, state.Uploads, held && rescue.grown)
 	return err
 }
 

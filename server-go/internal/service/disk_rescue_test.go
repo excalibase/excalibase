@@ -225,3 +225,74 @@ func TestAFailedUploadDoesNotSpendTheExtraGigabyte(t *testing.T) {
 	lab.wantHeld(true)
 	lab.wantDisks("5Gi")
 }
+
+// A down database whose volume patch fails once: the record and the cluster end up saying the same.
+func TestAFailedVolumePatchLeavesRecordAndClusterAgreeing(t *testing.T) {
+	lab := newRescueLab(t)
+	cluster := opsCluster(t, lab.mock)
+	cluster.Object["status"] = map[string]interface{}{"phase": k8s.ClusterNotEnoughDisk}
+	if err := lab.mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, cluster); err != nil {
+		t.Fatal(err)
+	}
+	lab.svc.k8sClient = &failOncePatch{MockClient: lab.mock}
+	if err := lab.look(); err == nil {
+		t.Fatal("the failed patch was not reported")
+	}
+	lab.wantDisks("6Gi")
+	lab.looks(1)
+	lab.wantDisks("6Gi")
+	grown := "GrowClusterVolumes:" + testOpsDBNS + "/" + testOpsDBPostgres + "=6Gi"
+	if !slices.Contains(lab.mock.Calls, grown) {
+		t.Fatalf("not asked again: %v", lab.mock.Calls)
+	}
+}
+
+type failOncePatch struct {
+	*k8s.MockClient
+	failed bool
+}
+
+func (f *failOncePatch) GrowClusterVolumes(ctx context.Context, namespace, clusterName, size string) error {
+	if !f.failed {
+		f.failed = true
+		return errors.New("patch refused")
+	}
+	return f.MockClient.GrowClusterVolumes(ctx, namespace, clusterName, size)
+}
+
+// The owners are told of the gigabyte only when the volume really has it.
+func TestTheOwnersAreToldOfTheGigabyteOnceTheVolumeHasIt(t *testing.T) {
+	lab := newRescueLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	if len(lab.notices.told) != 0 {
+		t.Fatalf("told before the volume grew: %+v", lab.notices.told)
+	}
+	lab.grown()
+	lab.disk.availableKiB = kib(1.3)
+	lab.looks(1)
+	if got := lab.notices.last(); got != (heldNotice{held: true, rescued: true}) {
+		t.Fatalf("told %+v", got)
+	}
+}
+
+// Storage that refuses to grow: staff are told, and the owners' warning promises nothing.
+func TestStorageThatDoesNotGrowTellsStaffAndPromisesNothing(t *testing.T) {
+	lab := newRescueLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	lab.clock = lab.clock.Add(guardGrowGrace)
+	lab.looks(1)
+	if got := lab.notices.last(); got != (heldNotice{held: true}) {
+		t.Fatalf("told %+v", got)
+	}
+	if lab.platformAlerts(staffNotGrownMetric) != 1 {
+		t.Fatal("staff not told")
+	}
+	lab.grown()
+	lab.disk.availableKiB = kib(1.3)
+	lab.looks(1)
+	if lab.platformAlerts(staffNotGrownMetric) != 0 {
+		t.Fatal("the alert stayed")
+	}
+}
