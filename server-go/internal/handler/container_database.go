@@ -10,11 +10,14 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// ContainerDatabaseAdder builds the database a project asks for and answers the request.
+// ContainerDatabaseAdder builds the database a project asks for and answers the request. It also deletes a
+// project that has none, whose placeholder row only it can tell apart from a database.
 type ContainerDatabaseAdder interface {
 	AddToContainer(w http.ResponseWriter, r *http.Request, container *domain.Project)
+	DeleteWithoutDatabase(w http.ResponseWriter, r *http.Request, services []domain.ProjectService, choice storage.BackupChoice) bool
 }
 
 const errDatabaseIDOnAdd = "this is a database id; add a database with its project's id"
