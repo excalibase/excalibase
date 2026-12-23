@@ -258,28 +258,31 @@ func TestInPlaceRestore_CutAnywhereNeverRemovesAHealthyDatabase(t *testing.T) {
 func TestInPlaceRestore_AFailureBeforeTheRemovalIsMarked(t *testing.T) {
 	for kind, build := range cutKinds() {
 		t.Run(kind, func(t *testing.T) {
-			replace := func(n int) (*cutRestore, error) {
-				r := build(t)
-				inst := r.row(t)
-				target, err := r.cluster.InPlaceRecoveryTarget(context.Background(), inst, r.request)
-				if err != nil {
-					t.Fatalf("target: %v", err)
-				}
-				r.seen, r.at = 0, n
-				return r, r.cluster.ReplaceDatabase(context.Background(), inst, target)
-			}
-			control, err := replace(0)
+			control, err := replaceCutAt(t, build, 0)
 			if err != nil {
 				t.Fatalf("control: %v", err)
 			}
 			for n := 1; n <= control.seen; n++ {
-				r, err := replace(n)
+				r, err := replaceCutAt(t, build, n)
 				if err != nil && r.untouched && !errors.Is(err, ErrDatabaseNotReplaced) && !errors.Is(err, ErrDatabaseUnverified) {
 					t.Errorf("cut at %s: not marked: %v", r.hit, err)
 				}
 			}
 		})
 	}
+}
+
+// replaceCutAt runs the adapter's replace alone, with the n-th call failing.
+func replaceCutAt(t *testing.T, build func(*testing.T) *cutRestore, n int) (*cutRestore, error) {
+	t.Helper()
+	r := build(t)
+	inst := r.row(t)
+	target, err := r.cluster.InPlaceRecoveryTarget(context.Background(), inst, r.request)
+	if err != nil {
+		t.Fatalf("target: %v", err)
+	}
+	r.seen, r.at = 0, n
+	return r, r.cluster.ReplaceDatabase(context.Background(), inst, target)
 }
 
 // The delete call failing before it reached the cluster is "nothing changed",
