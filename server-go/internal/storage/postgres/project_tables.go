@@ -65,6 +65,12 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"storage_quota":                     ScopeDatabase,
 	"storage_s3_keys":                   ScopeDatabase,
 	"tracked_functions":                 ScopeDatabase,
+	"workflows":                         ScopeDatabase,
+	"workflow_attempts":                 ScopeDatabase,
+	"workflow_executions":               ScopeDatabase,
+	"workflow_revisions":                ScopeDatabase,
+	"workflow_state_history":            ScopeDatabase,
+	"workflow_task_runs":                ScopeDatabase,
 	// Container-level: gain container_id.
 	"abuse_suspension_apps":       ScopeContainer,
 	"app_build_attempts":          ScopeContainer,
