@@ -122,8 +122,8 @@ func TestASingleHostRollbackThatDidNotFinishIsNotRetried(t *testing.T) {
 	f, host := newHostRetryFixture(t, errors.New("remove container: busy"))
 	host.failWith = nil
 
-	if _, err := f.retry(); !errors.Is(err, ErrRetryNotRecoverable) {
-		t.Fatalf("got %v, want ErrRetryNotRecoverable", err)
+	if _, err := f.retry(); !errors.Is(err, ErrRetryCleanupPending) {
+		t.Fatalf("got %v, want ErrRetryCleanupPending: the sweep still has the build to remove", err)
 	}
 	if f.row(t).Status != rowFailed || host.built != 0 || f.attempts(t) != 0 {
 		t.Fatal("a refused retry changed the project or counted an attempt")

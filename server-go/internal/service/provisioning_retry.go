@@ -49,7 +49,7 @@ var (
 	// ErrRetryWrongMode is a project created in another deployment mode than this install runs.
 	ErrRetryWrongMode = errors.New("this project was created in another deployment mode than this install runs, so it cannot be retried here")
 	// ErrRetryCleanupPending is the failed attempt's namespace still being removed.
-	ErrRetryCleanupPending = errors.New("the cleanup of the failed attempt is still finishing; try again in a few minutes")
+	ErrRetryCleanupPending = errors.New("we are still cleaning up the failed attempt; you can retry in a few minutes")
 	// ErrRetryBackupsPending is the failed attempt's backup files not yet cleared.
 	ErrRetryBackupsPending = errors.New("the failed attempt's backups could not be cleared yet; try again in a few minutes")
 )
@@ -204,15 +204,26 @@ func (s *ProvisioningService) vetFailedProject(inst *domain.DatabaseInstance) er
 		return ErrRetryCleanupPending
 	}
 	if mode == domain.ModeDocker {
-		if !rollbackProven(inst, removeFailedBuildCleanup(inst.ProjectID)) {
-			return ErrRetryNotRecoverable
-		}
-		return nil
+		return vetRemoval(inst, removeFailedBuildCleanup(inst.ProjectID))
 	}
-	if !ownsItsNamespace(inst) || !rollbackProven(inst, deleteNamespaceCleanup(inst.Namespace)) {
+	if !ownsItsNamespace(inst) {
 		return ErrRetryNotRecoverable
 	}
-	return nil
+	return vetRemoval(inst, deleteNamespaceCleanup(inst.Namespace))
+}
+
+// vetRemoval admits a proven rollback. One whose only unfinished step is the removal the sweep retries is
+// refused as still cleaning up, since it will be admitted once the sweep is through.
+func vetRemoval(inst *domain.DatabaseInstance, removal string) error {
+	if rollbackProven(inst, removal) {
+		return nil
+	}
+	swept := *inst
+	swept.RollbackLog = rollbackLogWithCleanupDone(inst.RollbackLog, removal)
+	if failedCleanupOf(inst, removal) && rollbackProven(&swept, removal) {
+		return ErrRetryCleanupPending
+	}
+	return ErrRetryNotRecoverable
 }
 
 // rollbackProven reports a rollback whose cleanups all finished, including the

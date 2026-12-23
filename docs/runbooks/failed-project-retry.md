@@ -4,9 +4,10 @@ Flag `failedretry` must be on (`FEATURE_FAILEDRETRY`); while it is off the route
 shows no "Try again". An organisation Admin retries from the database
 Overview or with `POST /api/provision/{id}/retry`. Staff step in only when it refuses.
 
-1. **Read the refusal.** `409` "the cleanup of the failed attempt is still finishing" or "the failed
-   attempt's backups could not be cleared yet": the old namespace is terminating or the backups are not
-   cleared; wait a few minutes and retry. `429`: three attempts an hour, five minutes apart; the
+1. **Read the refusal.** `409` "we are still cleaning up the failed attempt" or "the failed
+   attempt's backups could not be cleared yet": the old namespace is terminating, the automatic cleanup has not
+   finished its removal, or the backups are not cleared; wait a few minutes and retry. If it stays, read the
+   rollback log and the cleanup alert. `429`: three attempts an hour, five minutes apart; the
    `Retry-After` header or the message says when. `409` "this project cannot be retried automatically": the
    rollback was not proven complete, or the project is protected, a failed restore or upgrade, a project restored from another project, or already
    runs without a database. `409` "only a failed project can be retried": the project is not failed. On Kubernetes this is also the answer after a retry whose build failed (the project then runs without a database): use `POST /api/provision/{id}/database` for the next attempt.
