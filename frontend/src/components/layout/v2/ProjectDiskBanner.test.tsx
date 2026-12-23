@@ -102,6 +102,24 @@ describe('ProjectDiskBanner', () => {
     focusManager.setFocused(undefined);
   });
 
+  // EXC-1046: a read-only database needs a way out on screen, and the level warnings under it are old news.
+  const readOnly = alert({ id: 'r1', severity: 'CRITICAL', metric: 'database.readOnly', message: 'The database is read-only because its disk is nearly full' });
+
+  test.each(['database.readOnly', 'database.readOnly.rescued', 'database.readOnly.paid'])(
+    'shows how to delete data for %s, in place of the disk level', async (metric) => {
+      renderBanner([alert({}), disk90, { ...readOnly, metric }]);
+      expect(await bannerLines()).toEqual([readOnly.message]);
+      expect(screen.getByText('SET TRANSACTION READ WRITE;')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'SQL Editor' })).toHaveAttribute('href', '/project/p1/sql');
+    });
+
+  test('asks for nothing when our own uploads filled the disk', async () => {
+    renderBanner([disk90, { ...readOnly, metric: 'database.readOnly.uploads', message: 'This is a problem on our side' },
+      alert({ id: 'a3', severity: 'CRITICAL', message: UPLOADS, metric: 'uploads.failing' })]);
+    expect(await bannerLines()).toEqual(['This is a problem on our side', UPLOADS]);
+    expect(screen.queryByText('SET TRANSACTION READ WRITE;')).not.toBeInTheDocument();
+  });
+
   test('is absent for resolved alerts and for alerts about something else', async () => {
     renderBanner([alert({ resolved: true }), alert({ id: 'cpu', metric: 'cpuUsagePercent', message: 'CPU usage at 95.0%' })]);
     await answered();
