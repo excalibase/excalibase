@@ -888,7 +888,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	provHandler := handler.NewProvisioningHandler(provSvc, sqlStore)
 	provHandler.SetAuditLog(sqlStore)
 	provHandler.SetActivityStore(sqlStore)
-	suspendedOwners := pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs
 	provHandler.SetServingGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	provHandler.SetAuthHookDeny(cfg.ExtraDenyPrefixes())
 	wireProjectCors(sqlStore, provHandler)
@@ -944,7 +943,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
 	notices := wireNotices(sqlStore)
 	adminConsole.SetNotices(notices)
-	replicaHandler, containerProjects := wireProjectMarks(provHandler, adminHandler, adminConsole, handler.NewReplicaHandler(a.provSvc, sqlStore), buildContainerProjects(sqlStore, a.provSvc), suspendedOwners, alertSvc)
+	replicaHandler, containerProjects := wireProjectMarks(provHandler, adminHandler, adminConsole, handler.NewReplicaHandler(a.provSvc, sqlStore), buildContainerProjects(sqlStore, a.provSvc), pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs, alertSvc)
 	// Revoking an org suspends its owner through the same operation the console uses.
 	adminHandler.SetOwnerSuspender(suspensions)
 	if teardown, ok := sqlStore.(handler.ContainerTeardownStore); ok {
