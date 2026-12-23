@@ -57,7 +57,8 @@ type AuthHandler struct {
 	// (EXC-553); nil in self-hosted mode, which keeps its one default org.
 	personalOrgs auth.PersonalOrgStore
 	// studioMFA is the second sign-in step (EXC-14); nil until wired.
-	studioMFA studioSecondStep
+	studioMFA     studioSecondStep
+	deletionQueue DeletionQueue
 	// accountDeleter is the account-deletion service an admin delete goes through (EXC-989).
 	accountDeleter adminAccountDeleter
 	// background runs the work a sign-up does off its request, so a taken and a
@@ -564,7 +565,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	user, err := h.findLoginUser(r.Context(), req.Username)
 	if err != nil {
 		log.Printf("ERROR: sign-in lookup: %v", err)
-		httpError(w, "sign-in failed", http.StatusInternalServerError)
+		httpError(w, msgSignInFailed, http.StatusInternalServerError)
 		return
 	}
 	// One budget per account whichever identifier names it; unknown names
@@ -604,10 +605,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.forgetAttempts(r.Context(), attempt)
-	// A suspended or revoked account holds no session: it would only meet 401s.
-	// The right password has proved who is asking, so saying why is no leak.
+	// A switched-off account holds no session; the right password proved who asks, so saying why is no leak.
 	if !user.Active {
-		httpError(w, "this account is suspended", http.StatusForbidden)
+		h.refuseInactive(w, r, user)
 		return
 	}
 	if user.EmailVerifiedAt == nil {
@@ -638,7 +638,7 @@ func (h *AuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user
 	token, required, err := h.studioMFA.Challenge(auth.Stamp(r.Context(), user), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: sign-in second step for %s: %v", user.ID, err)
-		httpError(w, "sign-in failed", http.StatusInternalServerError)
+		httpError(w, msgSignInFailed, http.StatusInternalServerError)
 		return true
 	}
 	if required {
