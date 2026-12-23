@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SetupPage } from './SetupPage';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
+import { useUnsavedVaultKeys } from '../stores/unsaved-vault-keys';
 
 // Non-secret placeholder password typed into the form / asserted in tests.
 const TEST_PASSWORD_PLACEHOLDER = ['Founder', '1', '!'].join('');
@@ -124,6 +125,8 @@ function renderPage(initial: State) {
   return { ...utils, state };
 }
 
+beforeEach(() => useUnsavedVaultKeys.getState().confirm());
+
 describe('SetupPage in the sign-in card', () => {
   beforeEach(() => { vi.clearAllMocks(); useAuthStore.getState().clearAuth(); });
 
@@ -140,6 +143,7 @@ describe('SetupPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAuthStore.getState().clearAuth();
+    useUnsavedVaultKeys.getState().confirm();
   });
 
   test('renders admin step first on a virgin setup (SEC-C1: admin before vault)', async () => {

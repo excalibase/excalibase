@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { useVaultStatus } from '../../hooks/useVault';
 import { useSetupStatus } from '../../hooks/useSetup';
 import { useAuthStore } from '../../stores/auth-store';
+import { useUnsavedVaultKeys } from '../../stores/unsaved-vault-keys';
 
 // Signed out the server answers /config and /vault/status with only what the sign-in pages need, so a sign-in asks again.
 function useRefreshOnSignInChange() {
@@ -37,6 +38,12 @@ export function VaultGuard() {
   const { data: vault, isLoading: vaultLoading } = vaultStatus;
   const { data: setup, isLoading: setupLoading } = setupStatus;
   const location = useLocation();
+  const unsavedKeys = useUnsavedVaultKeys((s) => s.keys !== null);
+
+  // Unsaved unseal keys win over everything the server says: they cannot be shown again.
+  if (unsavedKeys) {
+    return location.pathname === '/setup' ? <Outlet /> : <Navigate to="/setup" replace />;
+  }
 
   if ((vaultStatus.isError && !vault) || (setupStatus.isError && !setup)) {
     return (

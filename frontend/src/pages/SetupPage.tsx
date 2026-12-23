@@ -6,6 +6,8 @@ import { Lock, Loader2, Copy, Check, AlertTriangle, KeyRound, UserPlus } from 'l
 import { useVaultStatus, useInitVault, useUnsealVault } from '../hooks/useVault';
 import { useSetupStatus, useRegisterAdmin } from '../hooks/useSetup';
 import { useAuthStore } from '../stores/auth-store';
+import { useUnsavedVaultKeys } from '../stores/unsaved-vault-keys';
+import { useHoldSecret } from '../hooks/useHoldSecret';
 import { SealedVaultSignIn } from '../components/auth/SealedVaultSignIn';
 import {
   NewPasswordFields,
@@ -17,11 +19,6 @@ import { usernameError } from '../utils/names';
 import { countOf } from '../utils/plural';
 
 type Step = 'init' | 'shares' | 'unseal' | 'admin' | 'done';
-
-interface IssuedKeys {
-  shares: string[];
-  threshold: number;
-}
 
 const CLIPBOARD_CLEAR_MS = 30_000;
 const SETUP_INPUT_CLASS =
@@ -38,7 +35,9 @@ export function SetupPage() {
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const signedIn = useAuthStore((s) => s.isAuthenticated);
 
-  const [issuedKeys, setIssuedKeys] = useState<IssuedKeys | null>(null);
+  const issuedKeys = useUnsavedVaultKeys((s) => s.keys);
+  const confirmSaved = useUnsavedVaultKeys((s) => s.confirm);
+  useHoldSecret('vault-unseal-keys', issuedKeys !== null);
   const [copiedShare, setCopiedShare] = useState<string | null>(null);
   const [confirmedSaved, setConfirmedSaved] = useState(false);
   const [shareInput, setShareInput] = useState('');
@@ -52,10 +51,9 @@ export function SetupPage() {
       const thresholdNum = Number(value.threshold);
       // A refusal is shown from initMutation.error; the catch keeps it from
       // also escaping as an unhandled rejection.
-      const result = await initMutation
+      await initMutation
         .mutateAsync({ shares: sharesNum, threshold: thresholdNum })
         .catch(() => null);
-      if (result) setIssuedKeys({ shares: result.shares, threshold: result.threshold });
     },
   });
 
@@ -78,7 +76,7 @@ export function SetupPage() {
     },
   });
 
-  if (vaultLoading || setupLoading || !vaultStatus || !setupStatus) {
+  if (!issuedKeys && (vaultLoading || setupLoading || !vaultStatus || !setupStatus)) {
     return (
       <LoadingRows label="Loading" />
     );
@@ -94,8 +92,8 @@ export function SetupPage() {
     // credential (SEC-C1), and registering the first admin (auto-promoted) mints
     // the PAT the api client then sends on those calls. In auto-unseal
     // deployments the vault is already initialized, so we go straight to done.
-    if (!setupStatus?.hasAdmin) return 'admin';
     if (issuedKeys) return 'shares';
+    if (!setupStatus?.hasAdmin) return 'admin';
     if (!vaultStatus?.initialized) return 'init';
     if (vaultStatus.sealed) return 'unseal';
     return 'done';
@@ -238,6 +236,21 @@ export function SetupPage() {
           ))}
         </div>
 
+        <button
+          type="button"
+          onClick={() => downloadKeys(issuedKeys.shares)}
+          className="w-full mb-3 px-3 py-2 rounded-lg border border-border-primary text-sm text-text-primary hover:bg-surface-hover"
+          data-testid="vault-shares-download"
+        >
+          Download as a text file
+        </button>
+
+        <p className="mb-4 text-xs text-text-secondary">
+          Do not close or reload this page before you have saved them. If they are lost, an admin can
+          still make new ones while the vault stays open (<code>POST /api/vault/rekey</code>, see the
+          self-hosting guide). After the next restart there is no way to.
+        </p>
+
         <label className="flex items-start gap-2 mb-4 cursor-pointer">
           <input
             type="checkbox"
@@ -253,20 +266,20 @@ export function SetupPage() {
 
         <button
           onClick={() => {
-            setIssuedKeys(null);
+            confirmSaved();
             setConfirmedSaved(false);
           }}
           disabled={!confirmedSaved}
           className="pri w-full justify-center"
           data-testid="vault-shares-continue"
         >
-          Continue to unseal
+          Continue
         </button>
       </div>
     );
   }
 
-  if (step === 'unseal') {
+  if (step === 'unseal' && vaultStatus) {
     return (
       <div data-testid="vault-setup-unseal">
         <Header
@@ -480,6 +493,15 @@ export function SetupPage() {
 
 // ----------------------------------------------------------------------------
 // Helpers — kept inside the file because they are wizard-specific styling.
+
+function downloadKeys(shares: readonly string[]) {
+  const url = URL.createObjectURL(new Blob([`${shares.join('\n')}\n`], { type: 'text/plain' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'excalibase-unseal-keys.txt';
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 function validateInteger(raw: string, min: number, max: number, label: string): string | undefined {
   const n = Number(raw);
