@@ -407,13 +407,13 @@ func (s *ProvisioningService) planDisk(ctx context.Context, inst *domain.Databas
 	}
 	start, err := resource.ParseQuantity(plan.StorageSize)
 	if err != nil {
-		return "", fmt.Errorf("plan disk %q: %w", plan.StorageSize, err)
+		return "", fmt.Errorf(planDiskFormat, plan.StorageSize, err)
 	}
-	limit, err := resource.ParseQuantity(plan.MaxStorageSize)
+	within, err := diskWithinPlan(current, plan)
 	if err != nil {
-		return "", fmt.Errorf("plan maximum disk %q: %w", plan.MaxStorageSize, err)
+		return "", err
 	}
-	if current.Cmp(limit) > 0 {
+	if !within {
 		return "", fmt.Errorf("%w: the plan allows up to %s and the disk is %s", ErrDiskAbovePlanMax, plan.MaxStorageSize, current.String())
 	}
 	if current.Cmp(start) >= 0 {

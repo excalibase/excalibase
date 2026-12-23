@@ -18,9 +18,13 @@ const (
 	// one is the same hold when backups that could not be uploaded filled the disk.
 	readOnlyMetric        = "database.readOnly"
 	readOnlyUploadsMetric = "database.readOnly.uploads"
+	// readOnlyRescuedMetric is the hold of a database that was given its one extra gigabyte.
+	readOnlyRescuedMetric = "database.readOnly.rescued"
 	readOnlyMessage       = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
 	readOnlyUploadsReason = "The database is read-only because backup files could not be uploaded and filled its disk. " +
 		"This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything"
+	rescueSentence = "We added 1 GB to its disk, once and free of charge, so that you have room to delete data. " +
+		"Your plan is not bigger: the extra room is not for more data"
 	// memoryRestartHold is how long that alert stays open after the last such restart.
 	memoryRestartHold = 30 * time.Minute
 	// usageMailAfter is how long a CPU or memory alert must have been open before its owners are mailed.
@@ -65,7 +69,7 @@ func noticeKindOf(metric string) noticeKind {
 }
 
 func isReadOnlyMetric(metric string) bool {
-	return metric == readOnlyMetric || metric == readOnlyUploadsMetric
+	return metric == readOnlyMetric || metric == readOnlyUploadsMetric || metric == readOnlyRescuedMetric
 }
 
 // ReadOnly keeps the project's read-only warning in step with the hold: one alert, so one mail, for as
@@ -78,17 +82,34 @@ func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.Databas
 		log.Printf("customer disk notice: project %s: read its open alerts: %v", inst.ProjectID, err)
 		return
 	}
-	metric, message, other := readOnlyMetric, readOnlyMessage, readOnlyUploadsMetric
-	if uploads {
-		metric, message, other = readOnlyUploadsMetric, readOnlyUploadsReason, readOnlyMetric
+	metric, message := readOnlyKind(inst, uploads)
+	for _, other := range []string{readOnlyMetric, readOnlyRescuedMetric, readOnlyUploadsMetric} {
+		// The kind a hold started as stays its kind, so that one hold is one mail.
+		if other != metric && held && findAlert(open, other) != nil {
+			return
+		}
+		if other != metric {
+			n.alerts.TrackAmong(open, inst.ProjectID, other, false, nil)
+		}
 	}
-	n.alerts.TrackAmong(open, inst.ProjectID, other, false, nil)
 	n.alerts.TrackAmong(open, inst.ProjectID, metric, held, func() domain.Alert {
 		return domain.Alert{
 			ID:       fmt.Sprintf(diskAlertIDFormat, metric, inst.ProjectID, n.now().UnixNano()),
 			Severity: alertSeverityCritical, Message: message,
 		}
 	})
+}
+
+// readOnlyKind is which warning a hold raises. The project's recorded disk says whether it was given the
+// extra gigabyte.
+func readOnlyKind(inst *domain.DatabaseInstance, uploads bool) (metric, message string) {
+	switch {
+	case uploads:
+		return readOnlyUploadsMetric, readOnlyUploadsReason
+	case rescued(inst):
+		return readOnlyRescuedMetric, readOnlyMessage + ". " + rescueSentence
+	}
+	return readOnlyMetric, readOnlyMessage
 }
 
 // tooYoung is a notice that has not been open as long as its kind waits before it is mailed: a figure that
@@ -110,7 +131,7 @@ func (n *CustomerDiskNotices) claimID(alert domain.Alert) string {
 func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool) string {
 	name := cleanName(inst.ProjectName)
 	switch alert.Metric {
-	case readOnlyMetric, readOnlyUploadsMetric:
+	case readOnlyMetric, readOnlyUploadsMetric, readOnlyRescuedMetric:
 		return fmt.Sprintf("Your database %q is now read-only", name)
 	case connectionsMetric:
 		return fmt.Sprintf("Your database %q is using over 90%% of its connections", name)
@@ -154,6 +175,8 @@ func noticeText(alert domain.Alert) noticeWords {
 	switch alert.Metric {
 	case readOnlyMetric:
 		return noticeWords{advice: readOnlyAdvice, footer: onceForThisHold}
+	case readOnlyRescuedMetric:
+		return noticeWords{advice: rescueSentence + ".\n\n" + readOnlyAdvice, footer: onceForThisHold}
 	case readOnlyUploadsMetric:
 		return noticeWords{advice: readOnlyUploadsAdvice, footer: onceForThisHold}
 	case connectionsMetric:

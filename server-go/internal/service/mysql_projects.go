@@ -382,7 +382,7 @@ func (s *ProvisioningService) planMySQLDisk(ctx context.Context, inst *domain.Da
 	}
 	start, err := resource.ParseQuantity(plan.StorageSize)
 	if err != nil {
-		return "", fmt.Errorf("plan disk %q: %w", plan.StorageSize, err)
+		return "", fmt.Errorf(planDiskFormat, plan.StorageSize, err)
 	}
 	if current.Cmp(start) >= 0 {
 		return current.String(), nil
