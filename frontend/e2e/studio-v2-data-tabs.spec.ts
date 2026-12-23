@@ -65,6 +65,7 @@ async function mockWorld(page: Page): Promise<World> {
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/schema/p1/backfills*', []);
+  await at('**/api/schema/p1/import/runs', []);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
   await at('**/api/projects/p1/apps/', []);
   await at('**/api/projects/p1/sites/', []);
