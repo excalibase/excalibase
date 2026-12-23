@@ -1011,7 +1011,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		studioMFAHandler:      studioMFAHandler,
 		oauthHandler:          oauthHandler,
 		trustVerifyHandler:    trustVerify,
-		helpBotHandler:        newHelpBotHandler(context.Background(), cfg.HelpBot, rateCounter),
+		helpBotHandler:        newHelpBotHandler(context.Background(), cfg, sqlStore, emailSender, rateCounter),
 		ssoHandler:            buildSSOProvidersHandler(cfg, vc, sqlStore),
 		svcAcctHandler:        handler.NewServiceAccountHandler(sqlStore, sqlStore, sqlStore),
 		orgHandler:            withInviteMail(newOrgHandler(cfg.ProvisioningReplicas, sqlStore, store, provSvc, planChanged), cfg, emailSender, rateCounter),

@@ -137,3 +137,25 @@ func TestFetchKeepsToItsHostAndLimits(t *testing.T) {
 		}
 	}
 }
+
+// The docs are never read over a downgraded connection.
+func TestNewClientRefusesARedirectToPlainHTTP(t *testing.T) {
+	check := NewClient().CheckRedirect
+	from, err := http.NewRequest(http.MethodGet, "https://excalibase.io/docs/a/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for target, allowed := range map[string]bool{
+		"https://excalibase.io/docs/b/": true,
+		"http://excalibase.io/docs/b/":  false,
+		"https://elsewhere.test/docs/":  false,
+	} {
+		to, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := check(to, []*http.Request{from}) == nil; got != allowed {
+			t.Errorf("%s: followed=%t, want %t", target, got, allowed)
+		}
+	}
+}

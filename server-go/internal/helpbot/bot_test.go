@@ -94,10 +94,19 @@ func (f *fakeAPI) answer(status int, body string) {
 }
 
 func testConfig(url string) Config {
-	return Config{APIKey: testKey, BaseURL: url, MonthlyUSD: 20, PerUserPerDay: 20, Docs: fixture, MinSections: 1}
+	return Config{APIKey: testKey, BaseURL: url, MonthlyUSD: 20, PerUserPerDay: 20, Docs: fixture, MinSections: 1, PerMinute: 1000, PerOrgPerDay: 1000}
 }
 
+// newBot widens the day's total, so a test of one other limit is not stopped by it.
 func newBot(t *testing.T, cfg Config, counter ratelimit.Counter) *Bot {
+	t.Helper()
+	bot := realBot(t, cfg, counter)
+	bot.total = ratelimit.NewLimiter(counter, "help-bot-total", 1_000_000, dayWindow)
+	bot.totalLimit = 1_000_000
+	return bot
+}
+
+func realBot(t *testing.T, cfg Config, counter ratelimit.Counter) *Bot {
 	t.Helper()
 	bot, err := New(cfg, counter)
 	if err != nil {

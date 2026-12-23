@@ -26,7 +26,7 @@ func TestLiveCostPerAnswer(t *testing.T) {
 	docs := func(ctx context.Context) ([]helpbot.Section, error) {
 		return helpdocs.Fetch(ctx, helpdocs.NewClient(), helpdocs.Site{URL: helpdocs.PublicSite, MinPages: 30})
 	}
-	bot, err := helpbot.New(helpbot.Config{APIKey: key, MonthlyUSD: 1, PerUserPerDay: 10, Docs: docs}, ratelimit.NewMemory())
+	bot, err := helpbot.New(helpbot.Config{APIKey: key, MonthlyUSD: 1, PerUserPerDay: 10, PerMinute: 100, Docs: docs}, ratelimit.NewMemory())
 	if err != nil {
 		t.Fatal(err)
 	}

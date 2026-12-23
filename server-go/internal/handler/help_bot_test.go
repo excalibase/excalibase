@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -62,7 +63,11 @@ func TestHelpBotErrors(t *testing.T) {
 		{"not json", `{`, nil, http.StatusBadRequest, "question"},
 		{"too big", `{"question":"` + strings.Repeat("x", 20000) + `"}`, nil, http.StatusBadRequest, "question"},
 		{"bad question", `{"question":""}`, helpbot.ErrBadQuestion, http.StatusBadRequest, "1000 characters"},
-		{"daily limit", anyHelpQuestion, helpbot.ErrDailyLimit, http.StatusTooManyRequests, "tomorrow"},
+		{"daily limit", anyHelpQuestion, helpbot.ErrDailyLimit, http.StatusTooManyRequests, "after 00:00 UTC"},
+		{"too fast", anyHelpQuestion, helpbot.ErrBusy, http.StatusTooManyRequests, "in a minute"},
+		{"organization limit", anyHelpQuestion, helpbot.ErrOrgLimit, http.StatusTooManyRequests, "your organization"},
+		{"day used up", anyHelpQuestion, helpbot.ErrDayUsedUp, http.StatusServiceUnavailable, "after 00:00 UTC"},
+		{"month used up", anyHelpQuestion, helpbot.ErrMonthUsedUp, http.StatusServiceUnavailable, "again on 1 "},
 		{"unavailable", anyHelpQuestion, helpbot.ErrUnavailable, http.StatusServiceUnavailable, "not available now"},
 		{"no docs yet", anyHelpQuestion, helpbot.ErrNoDocs, http.StatusServiceUnavailable, "https://excalibase.io/docs/"},
 		{"anything else", anyHelpQuestion, errors.New("pq: secret internals"), http.StatusServiceUnavailable, "not available now"},
@@ -86,5 +91,12 @@ func TestHelpBotNeedsAUser(t *testing.T) {
 	NewHelpBotHandler(bot).Ask(w, httptest.NewRequest(http.MethodPost, "/api/help/ask", strings.NewReader(anyHelpQuestion)))
 	if w.Code != http.StatusUnauthorized || bot.question != "" {
 		t.Fatalf("got %d, asked %q", w.Code, bot.question)
+	}
+}
+
+func TestNextMonthStartsOnItsFirstDay(t *testing.T) {
+	got := nextMonth(time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC))
+	if !got.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("got %v", got)
 	}
 }

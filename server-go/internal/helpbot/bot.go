@@ -28,8 +28,6 @@ const (
 	MaxQuestionRunes = 1000
 
 	requestTimeout = 30 * time.Second
-	dayWindow      = 48 * time.Hour
-	monthWindow    = 32 * 24 * time.Hour
 )
 
 var (
@@ -53,6 +51,15 @@ type Config struct {
 	MonthlyUSD float64
 	// PerUserPerDay is how many questions one user may ask in one UTC day.
 	PerUserPerDay int
+	// PerOrgPerDay is how many questions an organisation's members may ask between
+	// them in one UTC day; zero means the default.
+	PerOrgPerDay int
+	// PerMinute bounds how fast one user asks; zero means the default.
+	PerMinute int
+	// Orgs names the organisations a user belongs to; nil means none.
+	Orgs func(ctx context.Context, userID string) ([]string, error)
+	// Alert tells the operator that a budget is nearly or fully spent. It must not block.
+	Alert func(ctx context.Context, message string)
 	// Docs reads the published docs; the bot answers from its last good copy.
 	Docs DocsSource
 	// MinSections is the fewest a copy may have; zero means the default.
@@ -81,6 +88,14 @@ type Bot struct {
 	client      anthropic.Client
 	users       *ratelimit.Limiter
 	month       *ratelimit.Limiter
+	minute      *ratelimit.Limiter
+	orgs        *ratelimit.Limiter
+	total       *ratelimit.Limiter
+	alerts      *ratelimit.Limiter
+	orgsOf      func(context.Context, string) ([]string, error)
+	alert       func(context.Context, string)
+	totalLimit  int
+	monthLimit  int
 	now         func() time.Time
 	timeout     time.Duration
 }
@@ -101,7 +116,20 @@ func New(cfg Config, counter ratelimit.Counter) (*Bot, error) {
 	if cfg.Docs == nil {
 		return nil, errors.New("helpbot: no docs source")
 	}
+	orgsOf := cfg.Orgs
+	if orgsOf == nil {
+		orgsOf = func(context.Context, string) ([]string, error) { return nil, nil }
+	}
+	total := max(1, int(questions)/dayShare)
 	return &Bot{
+		minute:      ratelimit.NewLimiter(counter, "help-bot-minute", cmp.Or(cfg.PerMinute, defaultPerMinute), minuteWindow),
+		orgs:        ratelimit.NewLimiter(counter, "help-bot-org", cmp.Or(cfg.PerOrgPerDay, defaultPerOrgPerDay), dayWindow),
+		total:       ratelimit.NewLimiter(counter, "help-bot-total", total, dayWindow),
+		alerts:      ratelimit.NewLimiter(counter, "help-bot-alert", 1, monthWindow),
+		orgsOf:      orgsOf,
+		alert:       cfg.Alert,
+		totalLimit:  total,
+		monthLimit:  int(questions),
 		source:      cfg.Docs,
 		minSections: cmp.Or(cfg.MinSections, minSections),
 		wait:        waitFor,
@@ -156,49 +184,13 @@ func (b *Bot) Ask(ctx context.Context, userID, question string) (Answer, error) 
 	if !billed {
 		release()
 	}
+	if errors.Is(err, errNoCredit) {
+		b.tellOnce(ctx, "credit|"+b.now().UTC().Format(time.DateOnly), "the provider refused the help assistant: the account's credit is used up")
+	}
 	if err != nil {
 		return Answer{}, err
 	}
 	return toAnswer(out, sent), nil
-}
-
-// reserve counts the question against the user's day and the month's money, and
-// returns how to give both back.
-func (b *Bot) reserve(ctx context.Context, userID string) (func(), error) {
-	now := b.now().UTC()
-	userKey, monthKey := userID+"|"+now.Format(time.DateOnly), now.Format("2006-01")
-	user, err := take(ctx, b.users, userKey, ErrDailyLimit)
-	if err != nil {
-		return nil, err
-	}
-	month, err := take(ctx, b.month, monthKey, ErrUnavailable)
-	if err != nil {
-		refund(ctx, b.users, userKey, user)
-		return nil, err
-	}
-	return func() {
-		refund(ctx, b.users, userKey, user)
-		refund(ctx, b.month, monthKey, month)
-	}, nil
-}
-
-func take(ctx context.Context, limiter *ratelimit.Limiter, key string, full error) (ratelimit.Result, error) {
-	res, err := limiter.Take(ctx, key)
-	if err != nil {
-		log.Printf("help bot: count a question: %v", err)
-		return res, ErrUnavailable
-	}
-	if !res.Allowed {
-		return res, full
-	}
-	return res, nil
-}
-
-// refund that fails leaves the question counted, which only makes the limit stricter.
-func refund(ctx context.Context, limiter *ratelimit.Limiter, key string, taken ratelimit.Result) {
-	if err := limiter.Refund(ctx, key, taken); err != nil {
-		log.Printf("help bot: give a question back: %v", err)
-	}
 }
 
 // toAnswer takes links only from the sections that were sent, never from the model's text.

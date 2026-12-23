@@ -135,6 +135,9 @@ func (b *Bot) complete(ctx context.Context, params anthropic.MessageNewParams) (
 			return reply{}, true, ErrUnavailable
 		}
 		log.Printf("help bot: provider refused the request: status=%d type=%s credit_used_up=%t", refused.StatusCode, refused.Type(), creditUsedUp(refused))
+		if creditUsedUp(refused) {
+			return reply{}, false, errNoCredit
+		}
 		return reply{}, false, ErrUnavailable
 	}
 	log.Printf("help bot: answered: input_tokens=%d output_tokens=%d cost_usd=%.6f stop_reason=%s",
@@ -142,6 +145,9 @@ func (b *Bot) complete(ctx context.Context, params anthropic.MessageNewParams) (
 	out, err = parseReply(message)
 	return out, true, err
 }
+
+// errNoCredit is the provider refusing for lack of credit, which other uses also spend.
+var errNoCredit = fmt.Errorf("%w: the provider's credit is used up", ErrUnavailable)
 
 func creditUsedUp(refused *anthropic.Error) bool {
 	return refused.StatusCode == 402 || strings.Contains(refused.RawJSON(), "credit balance is too low")
