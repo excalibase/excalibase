@@ -95,7 +95,7 @@ func TestAdvance_SkipsReachTasksWrittenFirst(t *testing.T) {
 }
 
 func TestAdvance_AnUnknownDependencyNeverRuns(t *testing.T) {
-	expect(t, Advance(graph("a:ghost")), "a=SKIPPED(upstream_failed) done:SUCCESS")
+	expect(t, Advance(graph("a:ghost")), "a=SKIPPED(upstream_failed) done:FAILED")
 }
 
 func TestAdvance_RunIfFalseSatisfiesDependents(t *testing.T) {
@@ -132,12 +132,12 @@ func TestAdvance_ErrorHandlers(t *testing.T) {
 }
 
 func TestKill(t *testing.T) {
-	nodes := graph("a", "b", "c:a", "d", "!h")
+	nodes := graph("a", "b", "c:a", "d", "q", "!h")
 	set(nodes, "a", Running, "")
 	set(nodes, "b", Paused, "")
 	set(nodes, "d", Success, "")
-	expect(t, Kill(nodes), "b=KILLED(killed_before_start) c=KILLED(killed_before_start) h=KILLED(killed_before_start)")
-	for _, key := range []string{"b", "c", "h"} {
+	expect(t, Kill(nodes), "b=KILLED(killed_before_start) c=KILLED(killed_before_start) h=KILLED(killed_before_start) q=KILLED(killed_before_start)")
+	for _, key := range []string{"b", "c", "h", "q"} {
 		set(nodes, key, Killed, ReasonKilledBeforeStart)
 	}
 	set(nodes, "a", Killed, "")
@@ -203,4 +203,44 @@ func TestAdvance_AnUnknownChoiceRunsNoBranch(t *testing.T) {
 	set(nodes, "s", Success, "")
 	find(nodes, "s").Taken = "default"
 	expect(t, Advance(nodes), "a=SKIPPED(branch_not_taken) free=QUEUED")
+}
+
+// A join with one side that ran still runs, whichever side is written first.
+func TestAdvance_JoinInEitherOrder(t *testing.T) {
+	for _, join := range []string{"join:ran,untaken", "join:untaken,ran"} {
+		nodes := graph("s", "ran:s", "untaken:s", join)
+		find(nodes, "s").Branches = map[string][]string{"true": {"ran"}, "false": {"untaken"}}
+		set(nodes, "s", Success, "")
+		find(nodes, "s").Taken = "true"
+		set(nodes, "ran", Success, "")
+		set(nodes, "untaken", Skipped, ReasonBranchNotTaken)
+		expect(t, Advance(nodes), "join=QUEUED")
+	}
+}
+
+// j is in the branch s did not take and also waits on a task that fails: the
+// answer must not depend on which of s and f reports first.
+func TestAdvance_SameResultInEitherCompletionOrder(t *testing.T) {
+	for _, order := range [][]string{{"s", "f", "g"}, {"f", "s", "g"}, {"g", "f", "s"}} {
+		nodes := graph("s", "f", "g", "j:s,f", "k:j,g")
+		find(nodes, "s").Branches = map[string][]string{"false": {"j"}}
+		find(nodes, "s").Taken = "true"
+		for _, key := range order {
+			set(nodes, key, map[string]State{"s": Success, "f": Failed, "g": Success}[key], "")
+			for _, tr := range Advance(nodes).Transitions {
+				set(nodes, tr.Key, tr.State, tr.Reason)
+			}
+		}
+		if j, k := find(nodes, "j"), find(nodes, "k"); j.Reason != ReasonBranchNotTaken || k.State != Queued {
+			t.Errorf("%v: j=%s(%s) k=%s(%s)", order, j.State, j.Reason, k.State, k.Reason)
+		}
+	}
+}
+
+// A run in which no task ran did not do what was asked.
+func TestAdvance_NothingRanIsNotSuccess(t *testing.T) {
+	nodes := graph("a", "b:a", "!h")
+	set(nodes, "a", Skipped, ReasonRunIfFalse)
+	set(nodes, "b", Skipped, ReasonRunIfFalse)
+	expect(t, Advance(nodes), "h=SKIPPED(not_needed) done:WARNING")
 }

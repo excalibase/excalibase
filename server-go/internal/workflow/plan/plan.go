@@ -60,7 +60,9 @@ type Node struct {
 	DependsOn    []string
 	ErrorHandler bool
 	// Branches names, for an if or switch task, the tasks each choice lets run,
-	// and Taken is the choice it made when it succeeded.
+	// and Taken is the choice it made when it succeeded: "true" or "false" for
+	// if; for switch the matched case, or "default" when the value matched none.
+	// The engine must set it: a name not in Branches runs no branch at all.
 	Branches map[string][]string
 	Taken    string
 }
@@ -172,27 +174,37 @@ func (r *run) settle() bool {
 }
 
 // fate says what a waiting task becomes, or false while it must still wait.
+// It depends only on how the dependencies end, never on which ended first:
+// first whether a branching step left the task out, so that step is waited for,
+// then whether a dependency failed.
 func (r *run) fate(n Node) (State, string, bool) {
-	ready, untaken, ran := true, false, false
+	var seen struct{ waiting, choiceOpen, blocked, declined, ran bool }
 	for _, key := range n.DependsOn {
 		i, known := r.byKey[key]
-		if !known || blocks(r.nodes[i]) {
-			return Skipped, ReasonUpstreamFailed, true
-		}
-		dep := r.nodes[i]
-		if !dep.State.Terminal() {
-			ready = false
+		if !known {
+			seen.blocked = true
 			continue
 		}
-		untaken = untaken || refused(dep, n.Key)
-		ran = ran || dep.State != Skipped || dep.Reason != ReasonBranchNotTaken
+		dep := r.nodes[i]
+		switch {
+		case !dep.State.Terminal():
+			seen.waiting = true
+			seen.choiceOpen = seen.choiceOpen || lists(dep, n.Key)
+		case blocks(dep):
+			seen.blocked = true
+		default:
+			seen.declined = seen.declined || declined(dep, n.Key)
+			seen.ran = seen.ran || dep.State != Skipped || dep.Reason != ReasonBranchNotTaken
+		}
 	}
 	switch {
-	case untaken:
+	case seen.declined:
 		return Skipped, ReasonBranchNotTaken, true
-	case !ready:
+	case seen.blocked && !seen.choiceOpen:
+		return Skipped, ReasonUpstreamFailed, true
+	case seen.waiting:
 		return "", "", false
-	case len(n.DependsOn) > 0 && !ran:
+	case len(n.DependsOn) > 0 && !seen.ran:
 		return Skipped, ReasonBranchNotTaken, true
 	}
 	return Queued, "", true
@@ -209,15 +221,20 @@ func blocks(n Node) bool {
 	return false
 }
 
-// refused reports that the finished dependency has key in a branch and did not
-// take it. A branching step that was skipped or failed took none.
-func refused(dep Node, key string) bool {
-	for _, keys := range dep.Branches {
+// lists reports that a branch of the step names key.
+func lists(step Node, key string) bool {
+	for _, keys := range step.Branches {
 		if slices.Contains(keys, key) {
-			return dep.State != Success || !slices.Contains(dep.Branches[dep.Taken], key)
+			return true
 		}
 	}
 	return false
+}
+
+// declined reports that the finished dependency has key in a branch and did not
+// take it. A branching step that was skipped, or allowed to fail, took none.
+func declined(dep Node, key string) bool {
+	return lists(dep, key) && (dep.State != Success || !slices.Contains(dep.Branches[dep.Taken], key))
 }
 
 func failedStep(n Node) bool {
@@ -229,10 +246,26 @@ func pending(n Node) bool { return !n.State.Terminal() && n.State != Dormant }
 
 func (r *run) outcome() Outcome {
 	switch {
-	case slices.ContainsFunc(r.nodes, failedStep):
+	case slices.ContainsFunc(r.nodes, failedStep), r.broken():
 		return FailedRun
 	case slices.ContainsFunc(r.nodes, func(n Node) bool { return n.State == Warning }):
 		return Warned
 	}
+	// A run in which nothing ran did not do what was asked.
+	if !slices.ContainsFunc(r.nodes, ran) {
+		return Warned
+	}
 	return Succeeded
 }
+
+// broken reports a task waiting on one that does not exist.
+func (r *run) broken() bool {
+	return slices.ContainsFunc(r.nodes, func(n Node) bool {
+		return slices.ContainsFunc(n.DependsOn, func(key string) bool {
+			_, known := r.byKey[key]
+			return !known
+		})
+	})
+}
+
+func ran(n Node) bool { return !n.ErrorHandler && n.State == Success }

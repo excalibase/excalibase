@@ -37,9 +37,28 @@ func depend(r *rand.Rand, on, task *Node) {
 	on.Branches[name] = append(on.Branches[name], task.Key)
 }
 
-// play runs a graph to its end, finishing one queued node at a time at random,
-// and returns how often each task was queued.
-func play(t *testing.T, r *rand.Rand, nodes []Node) (Outcome, map[string]int) {
+// result is how one task ends if it gets to run, the same in every order.
+type result struct {
+	state         State
+	reason, taken string
+}
+
+func randomResults(r *rand.Rand, nodes []Node) map[string]result {
+	out := map[string]result{}
+	for _, n := range nodes {
+		res := result{state: []State{Success, Success, Success, Warning, Failed, TimedOut, Skipped}[r.IntN(7)]}
+		if res.state == Skipped {
+			res.reason = ReasonRunIfFalse
+		}
+		res.taken = []string{"true", "false"}[r.IntN(2)]
+		out[n.Key] = res
+	}
+	return out
+}
+
+// play runs a graph to its end, finishing one queued node at a time in the
+// order r picks, and returns how often each task was queued.
+func play(t *testing.T, r *rand.Rand, nodes []Node, results map[string]result) (Outcome, map[string]int) {
 	t.Helper()
 	queued := map[string]int{}
 	for _, n := range nodes {
@@ -53,7 +72,9 @@ func play(t *testing.T, r *rand.Rand, nodes []Node) (Outcome, map[string]int) {
 		if d.Done {
 			return d.Outcome, queued
 		}
-		finishOne(t, r, nodes)
+		n := pickQueued(t, r, nodes)
+		res := results[n.Key]
+		n.State, n.Reason, n.Taken = res.state, res.reason, res.taken
 	}
 	t.Fatal("did not finish")
 	return "", nil
@@ -73,7 +94,7 @@ func apply(t *testing.T, nodes []Node, d Decision, queued map[string]int) {
 	}
 }
 
-func finishOne(t *testing.T, r *rand.Rand, nodes []Node) {
+func pickQueued(t *testing.T, r *rand.Rand, nodes []Node) *Node {
 	t.Helper()
 	var ready []int
 	for i, n := range nodes {
@@ -84,12 +105,7 @@ func finishOne(t *testing.T, r *rand.Rand, nodes []Node) {
 	if len(ready) == 0 {
 		t.Fatalf("stuck: %+v", nodes)
 	}
-	n := &nodes[ready[r.IntN(len(ready))]]
-	n.State = []State{Success, Success, Success, Warning, Failed, TimedOut, Skipped}[r.IntN(7)]
-	if n.State == Skipped {
-		n.Reason = ReasonRunIfFalse
-	}
-	n.Taken = []string{"true", "false"}[r.IntN(2)]
+	return &nodes[ready[r.IntN(len(ready))]]
 }
 
 // TestAdvance_Properties: every run ends, no task is queued twice, a task runs
@@ -98,7 +114,13 @@ func TestAdvance_Properties(t *testing.T) {
 	for seed := range uint64(3000) {
 		r := rand.New(rand.NewPCG(seed, 7))
 		nodes := randomDAG(r)
-		got, queued := play(t, r, nodes)
+		results := randomResults(r, nodes)
+		again := slices.Clone(nodes)
+		got, queued := play(t, r, nodes, results)
+		other, _ := play(t, rand.New(rand.NewPCG(seed, 99)), again, results)
+		if other != got || !sameStates(nodes, again) {
+			t.Fatalf("seed %d: another completion order gave another run\n%+v\n%+v", seed, nodes, again)
+		}
 		for _, n := range nodes {
 			if !n.State.Terminal() || queued[n.Key] > 1 {
 				t.Fatalf("seed %d: %s ended %s, queued %d times", seed, n.Key, n.State, queued[n.Key])
@@ -113,8 +135,15 @@ func TestAdvance_Properties(t *testing.T) {
 	}
 }
 
+func sameStates(a, b []Node) bool {
+	return slices.EqualFunc(a, b, func(x, y Node) bool { return x.State == y.State && x.Reason == y.Reason })
+}
+
 func expectedOutcome(nodes []Node) Outcome {
 	want := Succeeded
+	if !slices.ContainsFunc(nodes, func(n Node) bool { return !n.ErrorHandler && (n.State == Success || n.State == Warning) }) {
+		want = Warned
+	}
 	for _, n := range nodes {
 		if !n.ErrorHandler && (n.State == Failed || n.State == TimedOut) {
 			return FailedRun
@@ -148,4 +177,47 @@ func listed(n *Node, key string) bool {
 		}
 	}
 	return false
+}
+
+// Kill at any point of any run: nothing running is touched, everything else
+// ends, and the run finishes as killed once nothing is running.
+func TestKill_Properties(t *testing.T) {
+	for seed := range uint64(3000) {
+		r := rand.New(rand.NewPCG(seed, 11))
+		nodes := randomDAG(r)
+		results := randomResults(r, nodes)
+		for range r.IntN(len(nodes)) {
+			d := Advance(nodes)
+			apply(t, nodes, d, map[string]int{})
+			if d.Done {
+				break
+			}
+			n := pickQueued(t, r, nodes)
+			n.State, n.Reason, n.Taken = results[n.Key].state, results[n.Key].reason, results[n.Key].taken
+		}
+		running := map[string]bool{}
+		for i := range nodes {
+			if nodes[i].State == Queued && r.IntN(2) == 0 {
+				nodes[i].State, running[nodes[i].Key] = Running, true
+			}
+		}
+		d := Kill(nodes)
+		apply(t, nodes, d, map[string]int{})
+		for _, n := range nodes {
+			if running[n.Key] != (n.State == Running) || (!running[n.Key] && !n.State.Terminal()) {
+				t.Fatalf("seed %d: %s is %s after kill", seed, n.Key, n.State)
+			}
+		}
+		if d.Done != (len(running) == 0) {
+			t.Fatalf("seed %d: done=%v with %d running", seed, d.Done, len(running))
+		}
+		for i := range nodes {
+			if nodes[i].State == Running {
+				nodes[i].State = Killed
+			}
+		}
+		if last := Kill(nodes); !last.Done || last.Outcome != KilledRun || len(last.Transitions) != 0 {
+			t.Fatalf("seed %d: %+v", seed, last)
+		}
+	}
 }
