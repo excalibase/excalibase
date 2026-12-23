@@ -4,6 +4,7 @@ import { engineLabel, isMySQLProject } from '../../../../utils/engine';
 import { describeBackupSchedule } from '../../../../utils/backupSchedule';
 import { formatInstant } from '../../../../utils/instant';
 import { PageSection } from '../ProjectPage';
+import { countOf } from '../../../../utils/plural';
 
 const DASH = '-';
 
@@ -31,7 +32,7 @@ export function BackupConfigCard({ project }: { readonly project: DatabaseInstan
       <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Fact label="Enabled">{project.backupEnabled ? 'Yes' : 'No'}</Fact>
         <Fact label="Schedule">{project.backupSchedule ? describeBackupSchedule(project.backupSchedule) : DASH}</Fact>
-        <Fact label="Retention">{project.backupRetentionDays ? `${project.backupRetentionDays} days` : DASH}</Fact>
+        <Fact label="Retention">{project.backupRetentionDays ? countOf(project.backupRetentionDays, 'day') : DASH}</Fact>
       </dl>
     </PageSection>
   );

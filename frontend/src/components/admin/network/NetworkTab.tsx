@@ -6,6 +6,7 @@ import { cn } from '../../../utils/cn';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { Lede, Notice, Panel, Pill } from '../analytics/AnalyticsKit';
 import { IsolationPanel, RowIsolation, isolationUsable, useIsolationState, type IsolationState } from './IsolationControls';
+import { countOf } from '../../../utils/plural';
 
 const WINDOWS: { id: AttackWindow; label: string }[] = [{ id: '1h', label: 'Last hour' }, { id: '24h', label: 'Last 24 hours' }];
 const SOURCE_HEADERS = ['Address', 'Dropped flows', 'SYNs', 'Failed logins'];
@@ -59,7 +60,7 @@ function DatabaseRow({ database, isolation }: { readonly database: AttackedDatab
     <Fragment>
       <tr className="border-b border-border-primary align-top">
         <td className="py-2">
-          <button type="button" aria-expanded={open} aria-label={`${database.name}, ${database.sources.length} sources`} onClick={() => setOpen(!open)} className="flex items-center gap-1 text-left">
+          <button type="button" aria-expanded={open} aria-label={`${database.name}, ${countOf(database.sources.length, 'source')}`} onClick={() => setOpen(!open)} className="flex items-center gap-1 text-left">
             <Chevron className="w-4 h-4 text-text-tertiary" aria-hidden="true" />
             <span className="text-text-primary">{database.name}</span>
           </button>

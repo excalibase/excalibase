@@ -7,6 +7,7 @@ import { transferOrgOwnership, type DeletionOrg } from '../../api/accountDelete'
 import { useAuthStore } from '../../stores/auth-store';
 import { serverErrorMessage } from '../../utils/serverError';
 import { EMPTY_REAUTH, FIELD_CLASS, ReauthFields, toProof } from './ReauthFields';
+import { countOf } from '../../utils/plural';
 
 interface TransferOwnershipProps {
   readonly org: DeletionOrg;
@@ -42,7 +43,7 @@ export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwn
 
   return (
     <div data-testid={`transfer-${org.id}`} className="space-y-2 rounded-lg border border-border-primary p-3">
-      <p className="font-medium text-text-primary">{org.name} <span className="font-normal text-text-tertiary">({org.otherMembers} other members)</span></p>
+      <p className="font-medium text-text-primary">{org.name} <span className="font-normal text-text-tertiary">({countOf(org.otherMembers, 'other member')})</span></p>
       {members.isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading members" />}
       {members.isError && <p role="alert" className="text-bad-text">Could not read the members of {org.name}.</p>}
       {members.isSuccess && others.length > 0 && (

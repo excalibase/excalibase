@@ -11,6 +11,7 @@ import {
   type SitePreview,
 } from '../../api/sitePreviews';
 import { Spinner, secondaryButton } from '../containers/ContainerBits';
+import { countOf } from '../../utils/plural';
 
 interface SitePreviewsProps {
   readonly projectId: string;
@@ -274,7 +275,7 @@ export function SitePreviews({ projectId, siteId, productionBranch, canDevelop, 
             />
             <AccessSwitches projectId={projectId} siteId={siteId} access={data.settings} canAdmin={canAdmin} />
             <p className="text-xs text-text-secondary" data-testid="previews-usage">
-              {data.used} of {data.max} previews in use across the project
+              {data.used} of {countOf(data.max, 'preview')} in use across the project
             </p>
             {data.previews.length > 0 && (
               <ul className="divide-y divide-border-primary">

@@ -39,6 +39,18 @@ describe('TransferOwnership', () => {
     useAuthStore.setState({ user: { id: 'me', username: 'dev', email: ME.email, role: 'user' }, isAuthenticated: true });
   });
 
+  test('one other member is said in the singular', async () => {
+    const onTransferred = vi.fn();
+    vi.mocked(api.get).mockResolvedValue({ data: [ME, BO] } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter><TransferOwnership org={{ ...SHARED_ORG, otherMembers: 1 }} twoStepOn={false} onTransferred={onTransferred} /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('(1 other member)')).toBeInTheDocument();
+  });
+
   test('every other member can be picked, whatever their role', async () => {
     renderTransfer([ME, BO, CY]);
     const select = await screen.findByLabelText('New owner');
