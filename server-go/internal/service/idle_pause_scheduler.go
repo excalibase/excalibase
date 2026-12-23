@@ -333,7 +333,7 @@ func (s *IdlePauseScheduler) sweepOne(ctx context.Context, inst *domain.Database
 	if inst.Status != "ACTIVE" || s.resumedRecently(inst, now) {
 		return
 	}
-	row, seen, judged := s.withEngineActivity(ctx, inst, row, seen, now)
+	row, seen, judged := s.withEngineActivity(ctx, inst, row, seen, pauseAfterDays, now)
 	if !judged {
 		return
 	}
@@ -521,7 +521,7 @@ func (s *IdlePauseScheduler) stillIdle(ctx context.Context, projectID string) fu
 		if err != nil {
 			return fmt.Errorf("read activity of %s: %w", projectID, err)
 		}
-		row, seen, judged := s.withEngineActivity(ctx, inst, row, seen, now)
+		row, seen, judged := s.withEngineActivity(ctx, inst, row, seen, pauseAfterDays, now)
 		lastSeen, known := effectiveLastSeen(inst, row, seen)
 		if !judged || !known || now.Sub(lastSeen) < time.Duration(pauseAfterDays)*idleDay {
 			return ErrNoLongerIdle

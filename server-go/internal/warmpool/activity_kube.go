@@ -25,21 +25,29 @@ const (
 	// The two expressions read a statement text with the marker taken out.
 	withoutQuery   = `regexp_replace(q.query, '` + markerPattern + `', '')`
 	withoutSession = `regexp_replace(a.query, '` + markerPattern + `', '')`
+	// platformRoles are the logins the platform and CloudNativePG work as on
+	// their own; no client holds them.
+	platformRoles = `'postgres', 'streaming_replica', 'cnpg_metrics_exporter', 'cdc_watcher', 'excalibase_scheduler'`
+	// pingStatement matches a counted SELECT of one constant, a driver's or a
+	// pool's ping. pingSession matches a session whose last query was only
+	// housekeeping.
+	pingStatement = `'^\s*select\s+\$\d+\s*;?\s*$'`
+	pingSession   = `'^(\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*;)*\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*$'`
 )
 
 const activitySQL = `SELECT 'c|' || (extract(epoch FROM now()) * 1000)::bigint
   || '|' || (SELECT coalesce(sum(q.calls), 0) FROM pg_stat_statements q
     JOIN pg_database d ON d.oid = q.dbid JOIN pg_roles r ON r.oid = q.userid
     WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres'
-    AND r.rolname NOT IN ('postgres', 'streaming_replica', 'cnpg_metrics_exporter', 'cdc_watcher', 'excalibase_scheduler')
-    AND ` + withoutQuery + ` !~* '^\s*select\s+\$\d+\s*;?\s*$')
+    AND r.rolname NOT IN (` + platformRoles + `)
+    AND ` + withoutQuery + ` !~* ` + pingStatement + `)
   || '|' || (SELECT coalesce(extract(epoch FROM stats_reset)::bigint, 0) FROM pg_stat_statements_info)
 UNION ALL
 SELECT 's|' || (extract(epoch FROM a.backend_start) * 1000)::bigint
   || '|' || coalesce((extract(epoch FROM a.state_change) * 1000)::bigint, 0)
   || '|' || coalesce(a.state, '')
-  || '|' || CASE WHEN ` + withoutSession + ` ~* '^(\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*;)*\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*$' THEN 'h' ELSE 'w' END
-  || '|' || CASE WHEN a.backend_type = 'client backend' AND a.usename NOT IN ('postgres', 'streaming_replica', 'cnpg_metrics_exporter', 'cdc_watcher', 'excalibase_scheduler') THEN 'c' ELSE 'p' END
+  || '|' || CASE WHEN ` + withoutSession + ` ~* ` + pingSession + ` THEN 'h' ELSE 'w' END
+  || '|' || CASE WHEN a.backend_type = 'client backend' AND a.usename NOT IN (` + platformRoles + `) THEN 'c' ELSE 'p' END
 FROM pg_stat_activity a JOIN pg_database d ON d.oid = a.datid
 WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres' AND a.pid <> pg_backend_pid()`
 

@@ -15,7 +15,10 @@
 // runs through the same database role (Studio SQL, the API engine) stay listed.
 package platformsql
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // Marker is the comment every statement the platform issues for itself carries.
 const Marker = "/* excalibase:platform */"
@@ -31,4 +34,14 @@ func IsMarked(statement string) bool {
 		text = text[:SearchWindow]
 	}
 	return strings.Contains(text, Marker)
+}
+
+// UnmarkedSQL is a SQL condition, true when the statement text in column does
+// not carry Marker near its start. The marker sits just after the first
+// keyword, because Postgres 18 cuts a comment in front of a statement out of
+// pg_stat_statements' text; pg_stat_activity keeps leading white space, so it
+// is skipped.
+func UnmarkedSQL(column string) string {
+	return "NOT coalesce(strpos(left(ltrim(" + column + ", E' \\t\\r\\n'), " + strconv.Itoa(SearchWindow) + "), '" +
+		strings.ReplaceAll(Marker, "'", "''") + "') > 0, false)"
 }

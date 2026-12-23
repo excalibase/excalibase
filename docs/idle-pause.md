@@ -37,13 +37,45 @@ project_activity(project_id PK → database_instances ON DELETE CASCADE,
                  last_seen_at, last_seen_source, idle_warned_at)
 ```
 
+### Work done on the database itself
+
+Clients also reach a database directly: `psql`, a driver, an ORM, the
+customer's own app or function, a Mongo client. None of that calls the
+platform, so for each engine the sweep asks the database itself and records new
+work as activity with source `database`. A platform call above still counts for
+every engine except where noted.
+
+| Engine | What is read | What counts | What does not |
+|--------|--------------|-------------|---------------|
+| PostgreSQL | `pg_stat_statements` and `pg_stat_activity` on every instance (EXC-1170) | statements by any client login in any database (`excalibase_app`, `excalibase_runtime`, `excalibase_reader`, the owner and the roles the customer made); a statement running at the time, or a transaction opened in the last day | the logins `postgres`, `streaming_replica`, `cnpg_metrics_exporter`, `cnpg_pooler_pgbouncer`, `cdc_watcher`, `excalibase_scheduler`, `auth_admin`; statements the platform marks as its own; `SELECT 1`; `SET`, `SHOW`, `BEGIN` and other utility statements, `COPY` and DDL included |
+| DocumentDB | the same | the same, so a Mongo user's commands count | also the gateway's own login `documentdb`, which polls every few seconds, and `documentdb_bg_worker_role` |
+| MySQL | statement and connection counts in `performance_schema` (EXC-588) | client statements and new connections | platform, MOCO and system users |
+
+* **When it is read.** MySQL is read on every sweep. PostgreSQL and DocumentDB
+  are read when a project has no reading yet, and then only once its recorded
+  activity would get it warned or paused. A reading that moved counts from the
+  moment it is read, so a project used only directly is paused between `N` and
+  about `2N-1` days after its last use, never sooner than `N`.
+* **Restarts and resets.** A clean restart keeps the counts. A crash, a
+  failover or a reset of the statistics moves the reading once, which counts as
+  activity once.
+* **No reading, no pause.** A database that cannot be read is neither warned nor
+  paused: an unreachable pod, or a database without `pg_stat_statements`
+  (a project created before statement statistics existed, or a single-host
+  DocumentDB project).
+* **Sleeping and replicas.** A sleeping (serverless or hibernated) database and
+  a read replica are not read; the platform's signals alone judge them. Direct
+  use of a serverless database between sweeps that is followed by sleep is not
+  seen.
+
 ## The sweep
 
 Once an hour (cloud replicas elect a leader through a Postgres advisory lock)
 the platform walks every `ACTIVE` project whose tier has
 `autoPauseAfterDays = N > 0`:
 
-* effective last-seen = the latest of `project_activity.last_seen_at`, the
+* effective last-seen = the latest of `project_activity.last_seen_at` (platform
+  calls and work read from the database), the
   project's `created_at` (projects never seen at all) and its last resume;
 * idle for **N days or more** → `PauseService.Pause(id, "idle")` — pre-pause
   backup, workload stopped, status `PAUSED`, `pauseReason = idle`;
