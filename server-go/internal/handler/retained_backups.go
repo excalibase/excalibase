@@ -33,6 +33,7 @@ type RetainedBackupsHandler struct {
 
 // heldBackupActions is what restoring and downloading a held backup is done by.
 type heldBackupActions interface {
+	CanRestore(ctx context.Context, orgID string, backup storage.RetainedServiceBackup) (bool, error)
 	Restore(ctx context.Context, req service.HeldRestoreRequest) (*service.HeldRestoreStarted, error)
 	DownloadLink(ctx context.Context, req service.HeldDownloadRequest) (*service.HeldDownloadLink, error)
 	AuthorizeDownload(ctx context.Context, req service.HeldServeRequest) (*service.HeldDownloadTarget, error)
@@ -128,7 +129,11 @@ func (h *RetainedBackupsHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]RetainedBackupView, 0, len(held))
 	for _, b := range held {
-		views = append(views, viewOfHeldBackup(b))
+		view, ok := h.view(w, r, orgID, b)
+		if !ok {
+			return
+		}
+		views = append(views, view)
 	}
 	writeJSON(w, map[string]any{"backups": views, "retentionDays": int(storage.RetainedServiceBackupPeriod / (24 * time.Hour))})
 }
@@ -148,5 +153,24 @@ func (h *RetainedBackupsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "could not read the held backup", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, viewOfHeldBackup(*held))
+	if view, ok := h.view(w, r, orgID, *held); ok {
+		writeJSON(w, view)
+	}
+}
+
+// view is one held backup as a member reads it, offering Restore only where Restore would take it. It answers the
+// request and returns false when that could not be checked.
+func (h *RetainedBackupsHandler) view(w http.ResponseWriter, r *http.Request, orgID string, backup storage.RetainedServiceBackup) (RetainedBackupView, bool) {
+	view := viewOfHeldBackup(backup)
+	if h.actions == nil || !view.Restorable {
+		return view, true
+	}
+	can, err := h.actions.CanRestore(r.Context(), orgID, backup)
+	if err != nil {
+		log.Printf("ERROR: check held backup %s of %s: %v", safeLog(backup.ID), safeLog(orgID), err)
+		httpError(w, "could not read the held backups", http.StatusInternalServerError)
+		return view, false
+	}
+	view.Restorable = can
+	return view, true
 }

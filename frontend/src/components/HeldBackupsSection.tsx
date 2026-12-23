@@ -65,7 +65,7 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
         <td className="py-2 pr-4">{dayText(backup.retainedUntil)}</td>
         <td className="py-2 space-x-2 whitespace-nowrap">
           <button type="button" className={ACTION_CLASS} disabled={!backup.restorable || restore.isPending}
-            title={backup.restorable ? undefined : 'Not restorable yet'} onClick={() => { download.reset(); setConfirming(true); }}>Restore</button>
+            title={backup.restorable ? undefined : 'Cannot be restored; download it instead'} onClick={() => { download.reset(); setConfirming(true); }}>Restore</button>
           <button type="button" className={ACTION_CLASS} disabled={!backup.downloadable || download.isPending}
             title={backup.downloadable ? undefined : 'Nothing to download'} onClick={startDownload}>Download</button>
         </td>
@@ -113,7 +113,7 @@ export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
   return (
     <div className="p-4 bg-surface-card border border-border-primary rounded-[10px] space-y-3 text-[13px]" data-testid="held-backups">
       <h3 className="font-semibold text-text-primary">Backups kept from deleted projects</h3>
-      <p className="text-sm text-text-secondary">{data ? `Held for ${data.retentionDays} days after a project is deleted, then removed. ` : ''}A backup that is not restorable yet can still be downloaded.</p>
+      <p className="text-sm text-text-secondary">{data ? `Held for ${data.retentionDays} days after a project is deleted, then removed. ` : ''}A backup that cannot be restored can still be downloaded.</p>
       {isLoading && <p className="text-sm text-text-secondary">Loading…</p>}
       {isError && <p role="alert" className="text-sm text-bad-text">The held backups could not be loaded.</p>}
       {backups?.length === 0 && <p className="text-sm text-text-secondary">No backups are being kept.</p>}

@@ -76,7 +76,7 @@ describe('HeldBackupsSection', () => {
     expect(within(first).getByRole('button', { name: 'Restore' })).toBeEnabled();
     expect(within(first).getByRole('button', { name: 'Download' })).toBeEnabled();
     expect(within(second).getByRole('button', { name: 'Restore' })).toBeDisabled();
-    expect(within(second).getByRole('button', { name: 'Restore' })).toHaveAttribute('title', 'Not restorable yet');
+    expect(within(second).getByRole('button', { name: 'Restore' })).toHaveAttribute('title', 'Cannot be restored; download it instead');
     expect(within(second).getByRole('button', { name: 'Download' })).toBeEnabled();
   });
 

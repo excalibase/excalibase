@@ -300,6 +300,10 @@ func (matrixHeldBackups) GetRetainedServiceBackup(context.Context, string, strin
 // matrixHeldActions restores and downloads nothing: the matrix tests who may reach the routes, not what they do.
 type matrixHeldActions struct{}
 
+func (matrixHeldActions) CanRestore(context.Context, string, storage.RetainedServiceBackup) (bool, error) {
+	return false, nil
+}
+
 func (matrixHeldActions) Restore(context.Context, service.HeldRestoreRequest) (*service.HeldRestoreStarted, error) {
 	return nil, storage.ErrRetainedBackupNotFound
 }
