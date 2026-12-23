@@ -139,15 +139,26 @@ const isFinalRefusal = (err: unknown) =>
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// followImportRun reads a run until it ends. A failed one throws the same shape a refused request does.
-export async function followImportRun(projectId: string, started: ImportRun, pollMs = IMPORT_POLL_MS): Promise<ImportResult> {
+// What the panel and the Data tab say while a run whose answer was lost is being checked.
+export const checkingSentence = (run: ImportRun) =>
+  `Checking whether the import into ${run.schema}.${run.table} was saved. Do not run it again yet.`;
+
+// followImportRun reads a run until it ends, telling onRunning how it stands. A failed one throws the same shape a refused request does.
+export async function followImportRun(
+  projectId: string,
+  started: ImportRun,
+  pollMs = IMPORT_POLL_MS,
+  onRunning?: (run: ImportRun) => void,
+): Promise<ImportResult> {
   let run = started;
   let failures = 0;
+  onRunning?.(run);
   while (run.status === 'RUNNING') {
     await pause(pollMs);
     try {
       run = (await api.get<ImportRun>(`/schema/${projectId}/import/runs/${started.id}`)).data;
       failures = 0;
+      if (run.status === 'RUNNING') onRunning?.(run);
     } catch (err) {
       failures += 1;
       if (isFinalRefusal(err) || failures >= IMPORT_READ_FAILURES) throw err;
@@ -203,7 +214,7 @@ export async function importTable(
   source: ImportSource,
   options: ImportOptions,
   onProgress?: (percent: number) => void,
-  background: { onRunning?: () => void; pollMs?: number } = {},
+  background: { onRunning?: (run: ImportRun) => void; pollMs?: number } = {},
 ): Promise<ImportResult> {
   const url = `/schema/${projectId}/import`;
   const config = {
@@ -219,8 +230,7 @@ export async function importTable(
       : { sheetsUrl: source.url, options };
   const answer = await api.post<ImportResult | ImportRun>(url, body, config);
   if (answer.status !== 202) return answer.data;
-  background.onRunning?.();
-  return followImportRun(projectId, answer.data as ImportRun, background.pollMs);
+  return followImportRun(projectId, answer.data as ImportRun, background.pollMs, background.onRunning);
 }
 
 // A select permission with no row filter and every column: the table is

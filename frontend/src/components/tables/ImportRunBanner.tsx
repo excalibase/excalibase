@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { IMPORT_POLL_MS, listImportRuns, type ImportRun } from '../../api/tableImport';
+import { checkingSentence, IMPORT_POLL_MS, listImportRuns, type ImportRun } from '../../api/tableImport';
 import { useProjectRead } from '../../hooks/useProjectGate';
 
 // A result older than this is no longer news.
 const NEWS_MS = 24 * 60 * 60 * 1000;
 
 const dismissedKey = (projectId: string) => `import-run-dismissed:${projectId}`;
+// The dismissed ids, newest first; no more are kept than the list answers.
+const KEPT_DISMISSALS = 10;
+const readDismissed = (projectId: string) => (localStorage.getItem(dismissedKey(projectId)) ?? '').split(',');
 
 const isNews = (run: ImportRun) =>
   run.status === 'RUNNING' || Date.now() - Date.parse(run.finishedAt ?? '') < NEWS_MS;
@@ -15,7 +18,7 @@ function sentence(run: ImportRun): string {
   const table = `${run.schema}.${run.table}`;
   if (run.status === 'RUNNING') {
     return run.checking
-      ? `Checking whether the import into ${table} was saved. Do not run it again yet.`
+      ? checkingSentence(run)
       : `Importing into ${table}. It carries on if you leave this page.`;
   }
   if (run.status === 'COMPLETED') {
@@ -26,10 +29,10 @@ function sentence(run: ImportRun): string {
 }
 
 // The run to speak of: one still being checked first, then a checked one's result, else the newest.
-function runToShow(runs: ImportRun[], dismissed: string | null): ImportRun | undefined {
+function runToShow(runs: ImportRun[], dismissed: readonly string[]): ImportRun | undefined {
   return (
     runs.find((run) => run.checking && run.status === 'RUNNING') ??
-    runs.find((run) => run.checking && run.id !== dismissed && isNews(run)) ??
+    runs.find((run) => run.checking && !dismissed.includes(run.id) && isNews(run)) ??
     runs[0]
   );
 }
@@ -38,7 +41,7 @@ function runToShow(runs: ImportRun[], dismissed: string | null): ImportRun | und
 export function ImportRunBanner({ projectId, pollMs = IMPORT_POLL_MS }: { readonly projectId: string; readonly pollMs?: number }) {
   const queryClient = useQueryClient();
   const { ask } = useProjectRead(projectId, 'developer');
-  const [dismissed, setDismissed] = useState(() => localStorage.getItem(dismissedKey(projectId)));
+  const [dismissed, setDismissed] = useState(() => readDismissed(projectId));
   const { data } = useQuery({
     queryKey: ['import-runs', projectId],
     queryFn: () => listImportRuns(projectId),
@@ -54,11 +57,12 @@ export function ImportRunBanner({ projectId, pollMs = IMPORT_POLL_MS }: { readon
   }, [completed, projectId, queryClient]);
 
   // An import answered on the spot has already told its caller how it ended.
-  if (!latest?.accepted || latest.id === dismissed || !isNews(latest)) return null;
+  if (!latest?.accepted || dismissed.includes(latest.id) || !isNews(latest)) return null;
 
   const dismiss = () => {
-    localStorage.setItem(dismissedKey(projectId), latest.id);
-    setDismissed(latest.id);
+    const kept = [latest.id, ...dismissed].filter(Boolean).slice(0, KEPT_DISMISSALS);
+    localStorage.setItem(dismissedKey(projectId), kept.join(','));
+    setDismissed(kept);
   };
   const failed = latest.status === 'FAILED' || latest.status === 'UNKNOWN';
   return (

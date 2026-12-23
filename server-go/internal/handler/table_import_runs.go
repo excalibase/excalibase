@@ -132,7 +132,7 @@ var lateOutcomes = map[importrun.Status]string{importrun.Completed: "imported", 
 // tells the data API of the schema change.
 func (h *TableImportHandler) settledLate(ctx context.Context, run importrun.Run) {
 	details := map[string]any{importKeySchema: run.Schema, auditResourceTable: run.Table, "mode": run.Mode, "run": run.ID,
-		auditKeyOutcome: lateOutcomes[run.Status], "settled": "after the import's answer"}
+		auditKeyOutcome: lateOutcomes[run.Status], "settled": "later"}
 	if run.Error != "" {
 		details["reason"] = run.Error
 	}
@@ -145,8 +145,15 @@ func (h *TableImportHandler) settledLate(ctx context.Context, run importrun.Run)
 // load is the work of a run. audited carries the request's values past its end.
 func (h *TableImportHandler) load(audited context.Context, job importJob) importrun.Work {
 	return func(ctx context.Context, hooks tableimport.Hooks) (tableimport.Result, error) {
+		// Once the transaction is recorded, an error of no known kind does not say whether the rows were saved.
+		begun, record := false, hooks.Begun
+		hooks.Begun = func(ctx context.Context, txID string) error {
+			err := record(ctx, txID)
+			begun = err == nil
+			return err
+		}
 		result, err := h.target.Load(ctx, job.projectID, job.opts, job.opened.src, job.opened.size, hooks)
-		h.record(audited, job, result, err)
+		h.record(audited, job, hooks.RunID, begun, result, err)
 		if err == nil && h.announce != nil {
 			h.announce(audited, job.projectID)
 		}
@@ -203,13 +210,16 @@ func (h *TableImportHandler) GetRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, run.Public())
 }
 
-func (h *TableImportHandler) record(ctx context.Context, job importJob, result tableimport.Result, loadErr error) {
+func (h *TableImportHandler) record(ctx context.Context, job importJob, runID string, begun bool, result tableimport.Result, loadErr error) {
 	details := map[string]any{
-		importKeySchema: job.opts.Schema, auditResourceTable: job.opts.Table, "mode": job.opts.Mode, "format": job.opened.format,
+		"run": runID, importKeySchema: job.opts.Schema, auditResourceTable: job.opts.Table, "mode": job.opts.Mode, "format": job.opened.format,
 		"source": job.opened.origin, "rows": result.Rows, auditKeyOutcome: "imported",
 	}
 	if loadErr != nil {
 		details[auditKeyOutcome] = sigKeyRefused
+		if failure := importFailure(loadErr); begun && !failure.Known {
+			details[auditKeyOutcome] = "unconfirmed"
+		}
 		details["reason"] = importErrorMessage(loadErr)
 	}
 	h.writeAudit(ctx, job.projectID, job.userID, job.ip, details)

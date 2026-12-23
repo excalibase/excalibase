@@ -28,7 +28,8 @@ describe('importTable', () => {
     await expect(importTable('p1', sheets, options, undefined, { onRunning, pollMs: 5 })).resolves.toEqual({
       schema: 'public', table: 't', mode: 'create', rows: 9,
     });
-    expect(onRunning).toHaveBeenCalledTimes(1);
+    // Told at the 202 and after each read that still finds it running.
+    expect(onRunning.mock.calls.map(([seen]) => seen.status)).toEqual(['RUNNING', 'RUNNING']);
     expect(api.get).toHaveBeenLastCalledWith('/schema/p1/import/runs/imp-1');
   });
 
