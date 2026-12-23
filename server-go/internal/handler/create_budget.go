@@ -84,7 +84,8 @@ func (b *CreateBudget) AllowDatabase(w http.ResponseWriter, r *http.Request, pro
 			}, true
 		}
 	}
-	return func() {}, b.Allow(w, r, project.OrgID)
+	nothingToGiveBack := func() { /* no first database was taken */ }
+	return nothingToGiveBack, b.Allow(w, r, project.OrgID)
 }
 
 func takeCreate(w http.ResponseWriter, r *http.Request, limiter *ratelimit.Limiter, key string) (ratelimit.Result, bool) {

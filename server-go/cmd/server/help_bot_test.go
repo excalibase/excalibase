@@ -60,11 +60,11 @@ func TestNewHelpBotHandlerFollowsTheKey(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	stop()
 	cfg := config.AppConfig{HelpBot: config.HelpBot{MonthlyUSD: 20, PerUserPerDay: 20}}
-	if got := newHelpBotHandler(ctx, cfg, nil, nil, ratelimit.NewMemory()); got != nil {
+	if newHelpBotHandler(ctx, cfg, nil, nil, ratelimit.NewMemory()) != nil {
 		t.Fatal("a handler without a key")
 	}
 	cfg.HelpBot.APIKey = "test-key-not-real"
-	if got := newHelpBotHandler(ctx, cfg, nil, nil, ratelimit.NewMemory()); got == nil {
+	if newHelpBotHandler(ctx, cfg, nil, nil, ratelimit.NewMemory()) == nil {
 		t.Fatal("no handler with a key")
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // errNamespaceChoiceConflict refuses a build told both to use the project's namespace and to make a
@@ -32,12 +33,17 @@ func ensureBuildNamespace(ctx context.Context, client k8s.KubeClient, remover ad
 		return useExistingNamespace(ctx, client, remover, req, namespace, pc)
 	}
 	pc.SetStep("create namespace")
-	if err := createBuildNamespace(ctx, client, req, namespace); err != nil {
+	err := createBuildNamespace(ctx, client, req, namespace)
+	// A create that failed may still have made the namespace, so its removal is the build's to prove
+	// (EXC-1203). A name already taken is somebody else's and is left alone.
+	if !apierrors.IsAlreadyExists(err) {
+		pc.RegisterCleanup("delete namespace "+namespace, func(ctx context.Context) error {
+			return client.DeleteNamespace(ctx, namespace)
+		})
+	}
+	if err != nil {
 		return pc.Fail(fmt.Errorf("create namespace: %w", err))
 	}
-	pc.RegisterCleanup("delete namespace "+namespace, func(ctx context.Context) error {
-		return client.DeleteNamespace(ctx, namespace)
-	})
 	return nil
 }
 

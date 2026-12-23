@@ -312,29 +312,9 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 	if err := holdActor(ctx, tx, m.AddedBy); err != nil {
 		return err
 	}
-	var containerID sql.NullString
-	// The database row is shared-locked, so it cannot be deleted under the add; then the
-	// container row, the lock order a delete takes too.
-	err = tx.QueryRowContext(ctx, `SELECT container_id FROM database_instances WHERE project_id = $1 FOR SHARE`, m.ProjectID).Scan(&containerID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return storage.ErrProjectNotFound
-	}
+	containerID, err := holdContainerForNewMember(ctx, tx, m)
 	if err != nil {
-		return fmt.Errorf("find the container of %s: %w", m.ProjectID, err)
-	}
-	if containerID.Valid {
-		// One add at a time per container, so two databases cannot both add the same user.
-		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, containerID.String); err != nil {
-			return fmt.Errorf("lock the container of %s: %w", m.ProjectID, err)
-		}
-		var present bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_members WHERE container_id = $1 AND user_id = $2)`,
-			containerID.String, m.UserID).Scan(&present); err != nil {
-			return fmt.Errorf("look for the member: %w", err)
-		}
-		if present {
-			return storage.ErrProjectMemberExists
-		}
+		return err
 	}
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx,
@@ -360,6 +340,36 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 		return err
 	}
 	return tx.Commit()
+}
+
+// holdContainerForNewMember locks what the member is added to and refuses one who is already in it.
+func holdContainerForNewMember(ctx context.Context, tx *sql.Tx, m *domain.ProjectMember) (sql.NullString, error) {
+	var containerID sql.NullString
+	// The database row is shared-locked, so it cannot be deleted under the add; then the
+	// container row, the lock order a delete takes too.
+	err := tx.QueryRowContext(ctx, `SELECT container_id FROM database_instances WHERE project_id = $1 FOR SHARE`, m.ProjectID).Scan(&containerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return containerID, storage.ErrProjectNotFound
+	}
+	if err != nil {
+		return containerID, fmt.Errorf("find the container of %s: %w", m.ProjectID, err)
+	}
+	if !containerID.Valid {
+		return containerID, nil
+	}
+	// One add at a time per container, so two databases cannot both add the same user.
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, containerID.String); err != nil {
+		return containerID, fmt.Errorf("lock the container of %s: %w", m.ProjectID, err)
+	}
+	var present bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_members WHERE container_id = $1 AND user_id = $2)`,
+		containerID.String, m.UserID).Scan(&present); err != nil {
+		return containerID, fmt.Errorf("look for the member: %w", err)
+	}
+	if present {
+		return containerID, storage.ErrProjectMemberExists
+	}
+	return containerID, nil
 }
 
 func (s *Store) RemoveProjectMember(ctx context.Context, projectID, userID string) error {

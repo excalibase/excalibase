@@ -49,7 +49,7 @@ func parsePositiveUSD(raw string, fallback float64) (float64, error) {
 		return fallback, nil
 	}
 	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err != nil || !(value > 0) || math.IsInf(value, 1) {
+	if err != nil || math.IsNaN(value) || value <= 0 || math.IsInf(value, 1) {
 		return 0, fmt.Errorf("want a positive number of US dollars, got %q", raw)
 	}
 	return value, nil

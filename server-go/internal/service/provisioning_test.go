@@ -980,9 +980,7 @@ func TestProvisionFailure_RollsBackVaultWritesOnRoleCreationFailure(t *testing.T
 	}
 }
 
-func TestProvisionFailure_NamespaceFailureHasNoRollbackLog(t *testing.T) {
-	// When namespace creation itself fails, no cleanups are registered.
-	// Rollback log should be empty-array JSON (or omitted).
+func TestProvisionFailure_NamespaceFailureRecordsItsRemoval(t *testing.T) {
 	svc, store, mock := setupProvisioningTest(t)
 	mock.NamespaceError = errors.New("quota exceeded")
 
@@ -1002,14 +1000,9 @@ func TestProvisionFailure_NamespaceFailureHasNoRollbackLog(t *testing.T) {
 	if inst == nil {
 		t.Fatal(testNotPersisted)
 	}
-	if inst.RollbackLog != "" && inst.RollbackLog != "[]" && inst.RollbackLog != "null" {
-		var results []provisioner.CleanupResult
-		if err := json.Unmarshal([]byte(inst.RollbackLog), &results); err != nil {
-			t.Fatalf("RollbackLog not valid JSON: %v, raw=%q", err, inst.RollbackLog)
-		}
-		if len(results) != 0 {
-			t.Errorf("expected 0 cleanups for pre-namespace failure, got %d", len(results))
-		}
+	// The create may still have made the namespace, so its removal is run and recorded (EXC-1203).
+	if !rollbackProven(inst, deleteNamespaceCleanup(inst.Namespace)) {
+		t.Errorf("the removal of the namespace is not recorded: %q", inst.RollbackLog)
 	}
 }
 

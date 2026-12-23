@@ -82,11 +82,11 @@ export function RealtimeV2() {
       <ConfirmModal open={confirm === ENABLE_ALL} onClose={() => setConfirm(null)} confirmLabel="Enable all" loading={enableAll.isPending}
         onConfirm={() => enableAll.mutate(undefined, { onSettled: () => setConfirm(null) })}
         title="Enable realtime for all tables?"
-        message={`This will start streaming WAL changes for all ${all.length} user tables. Postgres CPU usage and WAL volume will increase. You can disable per-table afterward.`} />
+        message={`This will start streaming WAL changes for ${all.length === 1 ? 'the 1 user table' : `all ${all.length} user tables`}. Postgres CPU usage and WAL volume will increase. You can disable per-table afterward.`} />
       <ConfirmModal open={confirm === DISABLE_ALL} onClose={() => setConfirm(null)} confirmLabel="Disable all" destructive loading={disableAll.isPending}
         onConfirm={() => disableAll.mutate(undefined, { onSettled: () => setConfirm(null) })}
         title="Disable realtime for all tables?"
-        message={`Subscribers will stop receiving change events for all ${enabledCount} enabled tables. In-flight events already in NATS are not retracted.`} />
+        message={`Subscribers will stop receiving change events for ${enabledCount === 1 ? 'the 1 enabled table' : `all ${enabledCount} enabled tables`}. In-flight events already in NATS are not retracted.`} />
     </ProjectPage>
   );
 }

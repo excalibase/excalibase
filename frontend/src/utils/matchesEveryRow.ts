@@ -78,7 +78,7 @@ export function everyRowProblem(expression: Record<string, unknown>): string | n
 
 // JSON.parse rounds a whole number past 2^53 to another one without a word.
 export function roundedNumber(text: string): string | null {
-  const tokens = /"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  const tokens = /"(?:\\.|[^"\\])*"|-?\d[\d.eE+-]*/g;
   for (const [token] of text.matchAll(tokens)) {
     const whole = /^-?\d+$/.test(token);
     if (whole && !Number.isSafeInteger(Number(token))) return token;

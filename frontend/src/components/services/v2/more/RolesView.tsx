@@ -64,7 +64,7 @@ export function RolesView({ project }: { readonly project: DatabaseInstance }) {
                   <td className={td}>{yesNo(r.createDb)}</td>
                   <td className={td}>{yesNo(r.createRole)}</td>
                   <td className={`${td} text-text-secondary`}>{r.connLimit === -1 ? 'unlimited' : String(r.connLimit)}</td>
-                  <td className={`${td} text-right`}>{!r.superuser && <RoleGate projectId={projectId} need="developer" what="changing roles" quiet><button type="button" className={dangerLink} aria-label={`Drop role ${r.name}`} onClick={() => setDropping(r.name)}>Drop</button></RoleGate>}</td>
+                  <td className={`${td} text-right`}>{!r.superuser && !r.platform && <RoleGate projectId={projectId} need="developer" what="changing roles" quiet><button type="button" className={dangerLink} aria-label={`Drop role ${r.name}`} onClick={() => setDropping(r.name)}>Drop</button></RoleGate>}</td>
                 </tr>
               ))}
             </tbody>

@@ -35,6 +35,11 @@ describe('AttentionChips', () => {
     expect(onGo).toHaveBeenLastCalledWith('analytics-storage');
   });
 
+  test('one account is said in the singular', async () => {
+    renderChips(1);
+    expect(await screen.findByRole('button', { name: '1 account had a deploy refused and is still active' })).toBeInTheDocument();
+  });
+
   test('drops the abuse chip when nobody is refused-but-active', async () => {
     renderChips(0);
     await screen.findByRole('button', { name: STORAGE_CHIP });

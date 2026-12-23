@@ -344,7 +344,7 @@ func runServer(cfg config.AppConfig) {
 	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service(), deps.accountDelete.service)()
-	defer startMigrationReaper(sqlStore, deps.migrationSvc)()
+	defer releaseAll(startMigrationReaper(sqlStore, deps.migrationSvc), startImportReaper(sqlStore, deps.tableImportHandler))()
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
@@ -980,7 +980,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		requestMetricsHandler: newRequestMetricsHandler(requestMetricsSvc),
 		auditHandler:          handler.NewAuditHandler(auditSvc),
 		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),
-		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin()),
+		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin(), cfg.StudioLocalOrigin),
 		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
 		migrationSvc:          migrationSvc,
 		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
@@ -1099,12 +1099,12 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	public, internal := newListeners(cfg, r)
-	servers, err := openListeners(public, internal)
+	servers, err := openListeners(withStudioListener(cfg, r, public, internal)...)
 	if err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseAll(releaseDeployClaims(deps.appDeploySvc), waitForMigrationRuns(deps.migrationSvc)))}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseTogether(releaseDeployClaims(deps.appDeploySvc), waitForMigrationRuns(deps.migrationSvc), waitForImportRuns(deps.tableImportHandler)))}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

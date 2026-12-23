@@ -17,6 +17,7 @@ import { refreshAdmin } from './adminRows';
 import { ORG_SORTS } from './listQuery';
 import { useServerList } from './useServerList';
 import { formatInstant } from '../../../utils/instant';
+import { countOf } from '../../../utils/plural';
 
 const serverSorted = () => '';
 const anyRow = () => true;
@@ -134,7 +135,7 @@ export function OrgsAdminTable({ canMutate }: { readonly canMutate: boolean }) {
     const projects = items.reduce((sum, org) => sum + org.projectCount, 0);
     setBulk({
       title: `Revoke ${items.length} organization${items.length === 1 ? '' : 's'}`,
-      description: `Drops ${projects} project(s), deletes the organizations and suspends their owners so they cannot sign in again. Not reversible.`,
+      description: `Drops ${countOf(projects, 'project')}, deletes the organizations and suspends their owners so they cannot sign in again. Not reversible.`,
       confirmLabel: 'Revoke', danger: true, items, act: (org, reason) => revokeOrgCascade(org.id, reason),
       label: (org) => org.slug, verb: 'Revoked', noun: 'organizations',
       onSettled: () => { clear(); refreshAdmin(client); },
@@ -186,7 +187,7 @@ export function OrgsAdminTable({ canMutate }: { readonly canMutate: boolean }) {
       {revoking && (
         <ReasonDialog
           title={`Revoke org "${revoking.slug}"`}
-          description={`Drops ${revoking.projectCount} project(s), deletes the org, and suspends its owner (${revoking.ownerEmail}) so they cannot sign in again. Not reversible.`}
+          description={`Drops ${countOf(revoking.projectCount, 'project')}, deletes the org, and suspends its owner (${revoking.ownerEmail}) so they cannot sign in again. Not reversible.`}
           confirmLabel="Revoke"
           danger
           busy={revoke.isPending}

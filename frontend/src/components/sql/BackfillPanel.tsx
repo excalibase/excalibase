@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useBackfills, useContinueBackfill, useStartBackfill, useStopBackfill } from '../../hooks/useBackfills';
 import { serverErrorMessage } from '../../utils/serverError';
 import { isActive, type Backfill, type StartBackfill } from '../../types/backfill';
+import { countOf } from '../../utils/plural';
 
 interface BackfillPanelProps {
   readonly projectId: string;
@@ -120,7 +121,7 @@ function BackfillRow({ backfill, stopping, continuing, onStop, onContinue }: Bac
       {percent !== null && (
         <progress aria-label={`Progress of ${backfill.table}`} value={percent} max={100} className="mt-2 block h-2 w-full overflow-hidden rounded accent-purple-500" />
       )}
-      <p className="mt-1 text-xs text-text-tertiary">{backfill.rowsDone.toLocaleString()} rows changed in {backfill.batches} batches{progressNote}</p>
+      <p className="mt-1 text-xs text-text-tertiary">{backfill.rowsDone.toLocaleString()} rows changed in {countOf(backfill.batches, 'batch', 'batches')}{progressNote}</p>
       {backfill.message && <p className="mt-1 text-xs text-text-secondary">{backfill.message}</p>}
       <div className="mt-2 flex gap-2">
         {isActive(backfill) && (

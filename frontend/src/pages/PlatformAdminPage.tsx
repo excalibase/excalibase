@@ -8,6 +8,7 @@ import { TierConfigTable } from '../components/TierConfigTable';
 import { StorageBudgetCard } from '../components/StorageBudgetCard';
 import { SignInProviders } from '../components/SignInProviders';
 import { Cpu, MemoryStick } from 'lucide-react';
+import { countOf } from '../utils/plural';
 
 // PlatformAdminPage is the operator dashboard. Surfaces cluster capacity,
 // every project across every org, and lets platform_admin force-drop a
@@ -60,7 +61,7 @@ function ClusterCapacityCard() {
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Cluster capacity</h2>
         <span className="text-xs text-text-tertiary">
-          {cap.headroomPercent}% safety headroom · {cap.projects.total} projects provisioned
+          {cap.headroomPercent}% safety headroom · {countOf(cap.projects.total, 'project')} provisioned
         </span>
       </div>
       <div className="grid grid-cols-2 gap-6">
