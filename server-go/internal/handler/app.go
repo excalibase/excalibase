@@ -110,9 +110,7 @@ type appResponse struct {
 	// Restarts is live: an app the runtime restarted (OOMKilled, crash) still
 	// reads ACTIVE in its status, so this says it was not running smoothly.
 	Restarts *k8s.AppRestarts `json:"restarts,omitempty"`
-	// RunningReplicas stands beside the wanted number: a change of it runs from the next deploy.
-	RunningReplicas           *int `json:"runningReplicas,omitempty"`
-	ReplicasApplyAtNextDeploy bool `json:"replicasApplyAtNextDeploy,omitempty"`
+	copiesBeside
 }
 
 // withRestarts adds the app's restarts; a runtime that cannot answer leaves them out.
@@ -129,28 +127,6 @@ func (h *AppHandler) withRestarts(ctx context.Context, response appResponse) app
 		return response
 	}
 	response.Restarts = &restarts
-	return response
-}
-
-// appCopiesReader is a runtime reader that also knows how many copies run.
-type appCopiesReader interface {
-	AppCopies(ctx context.Context, projectID, appID string) (k8s.AppCopies, error)
-}
-
-// withCopies adds the running number of copies; a runtime that cannot answer leaves it out.
-func (h *AppHandler) withCopies(ctx context.Context, response appResponse) appResponse {
-	reader, ok := h.restarts.(appCopiesReader)
-	if !ok {
-		return response
-	}
-	ctx, cancel := context.WithTimeout(ctx, restartsReadTimeout)
-	defer cancel()
-	copies, err := reader.AppCopies(ctx, response.ProjectID, response.ID)
-	if err != nil {
-		log.Printf("app %s/%s: copies: %v", response.ProjectID, response.ID, err)
-	}
-	response.RunningReplicas = copies.Running
-	response.ReplicasApplyAtNextDeploy = copies.Deployed != nil && *copies.Deployed != response.Replicas
 	return response
 }
 
@@ -461,8 +437,7 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 		h.writeStoreError(w, err)
 		return
 	}
-	w.Header().Set("ETag", strconv.Itoa(existing.Version))
-	writeJSON(w, h.withCopies(r.Context(), h.present(existing)))
+	h.writeChangedApp(r.Context(), w, existing)
 }
 
 // -------------------- helpers --------------------
