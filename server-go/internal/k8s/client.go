@@ -359,16 +359,6 @@ func ProjectPodsExceptApps() metav1.LabelSelector {
 	}}}
 }
 
-// DeleteNamespace deletes a K8s namespace. An already-absent namespace is a
-// success so a retried teardown is idempotent.
-func (c *Client) DeleteNamespace(ctx context.Context, name string) error {
-	err := c.clientset.CoreV1().Namespaces().Delete(ctx, name, metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	return err
-}
-
 // NamespaceExists reports whether the namespace object is still present. A
 // namespace in Terminating is still present — that is the point.
 func (c *Client) NamespaceExists(ctx context.Context, name string) (bool, error) {
@@ -377,7 +367,7 @@ func (c *Client) NamespaceExists(ctx context.Context, name string) (bool, error)
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("get namespace %s: %w", name, err)
+		return false, fmt.Errorf(errGetNamespaceFormat, name, err)
 	}
 	return true, nil
 }
