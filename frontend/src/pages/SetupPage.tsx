@@ -245,10 +245,15 @@ export function SetupPage() {
           Download as a text file
         </button>
 
-        <p className="mb-4 text-xs text-text-secondary">
-          Do not close or reload this page before you have saved them. If they are lost, an admin can
-          still make new ones while the vault stays open (<code>POST /api/vault/rekey</code>, see the
-          self-hosting guide). After the next restart there is no way to.
+        <p className="mb-4 text-xs text-text-secondary" data-testid="vault-shares-warning">
+          Do not close or reload this page before you have saved them.
+          {vaultStatus?.unsealProvider !== 'awskms' && (
+            <>
+              {' '}If they are lost, an admin can still make new ones while the vault stays open (
+              <code>POST /api/vault/rekey</code>, see the self-hosting guide). After the next restart
+              there is no way to.
+            </>
+          )}
         </p>
 
         <label className="flex items-start gap-2 mb-4 cursor-pointer">

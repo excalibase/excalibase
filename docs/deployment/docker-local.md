@@ -237,12 +237,18 @@ new sign-in uses one. Keep them at hand, and make new ones on your account's sec
 (**Regenerate recovery codes**) before they run out.
 
 **Lost the key before you saved it** (the page was closed or reloaded)? While
-the vault is still open, that is before provisioning restarts, an admin can make
-a new one; the old one stops working. Create an access token in Studio (your
-account's access tokens), then:
+the vault is still open, that is before provisioning restarts, an admin who has
+finished setting up two-step sign-in can make a new one; the old one stops
+working. It takes a session token from a fresh sign-in (access tokens made in
+Studio are not accepted):
 
 ```bash
-curl -s -X POST https://studio.<domain>/api/vault/rekey -H "Authorization: Bearer $TOKEN" \
+STUDIO=https://studio.<domain>
+MFA=$(curl -s $STUDIO/api/auth/login -H 'X-Return-Session-Token: true' -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<password>"}' | jq -r .mfaToken)
+TOKEN=$(curl -s $STUDIO/api/auth/login/mfa -H 'X-Return-Session-Token: true' -H 'Content-Type: application/json' \
+  -d "{\"mfaToken\":\"$MFA\",\"code\":\"<code from your authenticator app>\"}" | jq -r .token)
+curl -s -X POST $STUDIO/api/vault/rekey -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"shares":1,"threshold":1}'
 ```
 
