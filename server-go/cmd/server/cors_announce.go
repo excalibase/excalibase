@@ -8,7 +8,8 @@ import (
 )
 
 // announcedOrigins is the CORS list as deploys change it. A change is announced, as one made on the CORS endpoints
-// is, so auth and the engine read /info again instead of waiting out their cache (EXC-1128).
+// is, so auth reads /info again instead of waiting out its cache (EXC-1128). The engine does not yet: it treats this kind
+// of change as routine (EXC-1210).
 type announcedOrigins struct {
 	apppreviews.Origins
 	changes *service.ProvisioningService

@@ -213,6 +213,10 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddDeletionObserver(projectDB)
 	provSvc.AddCredentialObserver(projectDB)
 
+	// Before the handlers are built: that starts sweeps which announce project changes (EXC-1128).
+	suspensionCatchUp, policyPub := announceProjectChanges(cfg, provSvc)
+	defer closePolicyPublisher(policyPub)
+
 	deps := buildHandlerDeps(handlerDepsArgs{
 		cfg:              cfg,
 		store:            store,
@@ -276,19 +280,14 @@ func runServer(cfg config.AppConfig) {
 		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, singleHostEndpoints, newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), lifecycleClaimer))
 	}
 
-	suspensionCatchUp := newSuspensionCatchUp(deps.suspensions)
+	suspensionCatchUp.source = deps.suspensions
 	var standingAnnouncer service.StandingAnnouncer
-	policyPub, err := newPolicyPublisher(cfg, suspensionCatchUp.options(provisioningNatsOptions(cfg))...)
-	if err != nil {
-		log.Printf("WARN: policy change publisher: %v", err)
-	} else {
-		defer policyPub.Close()
+	if policyPub != nil {
 		// Permission writes evict the document the engine caches (EXC-370).
 		deps.permissionHandler.SetPublisher(policyPub)
 		// DDL reshapes the schema the engine caches for thirty minutes, so it
 		// rides the same subject (EXC-437).
 		deps.schemaHandler.SetPublisher(policyPub)
-		provSvc.SetProjectEventPublisher(policyPub)
 		// A suspension is announced the same way, and retried until the bus takes
 		// it: the engine and auth cache a project for up to an hour (EXC-845).
 		suspensionAnnouncer := service.NewDefaultSuspensionAnnouncer(policyPub)

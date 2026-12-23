@@ -11,7 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// EXC-1128: a deploy that changes a project's CORS list tells auth and the engine, as the CORS endpoints do.
+// EXC-1128: a deploy that changes a project's CORS list tells auth, as the CORS endpoints do.
 
 type corsStoreStub struct {
 	storage.PlatformStore
