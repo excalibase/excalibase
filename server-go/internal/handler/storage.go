@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
@@ -44,6 +45,7 @@ type StorageHandler struct {
 	runtimeSecret string                // shared secret for /internal/storage/* (Phase 10)
 	tusd          *tusd.Handler         // resumable/multipart uploads; nil = feature disabled
 	orgGuard      *orgguard.Guard       // refuses a runtime callback for a project that may not run
+	downloadStall time.Duration         // how long a download waits on a silent side; zero is linkReadStall
 }
 
 func NewStorageHandler(svc *storagesvc.Service, store storage.InstanceStore) *StorageHandler {

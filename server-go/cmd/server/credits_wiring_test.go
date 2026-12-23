@@ -304,6 +304,14 @@ func (matrixHeldActions) Restore(context.Context, service.HeldRestoreRequest) (*
 	return nil, storage.ErrRetainedBackupNotFound
 }
 
+func (matrixHeldActions) AuthorizeDownload(context.Context, service.HeldServeRequest) (*service.HeldDownloadTarget, error) {
+	return nil, service.ErrHeldLinkNotFound
+}
+
+func (matrixHeldActions) RecordDownloadStart(context.Context, *service.HeldDownloadTarget, string, string) {
+	// the matrix never starts a download
+}
+
 func (matrixHeldActions) DownloadLink(context.Context, service.HeldDownloadRequest) (*service.HeldDownloadLink, error) {
 	return nil, storage.ErrRetainedBackupNotFound
 }

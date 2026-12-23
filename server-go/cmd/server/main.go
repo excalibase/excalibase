@@ -1022,7 +1022,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		credits:               creditsService,
 		creditsHandler:        newCreditsHandler(cfg, creditsService, sqlStore),
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
-		retainedBackups:       newRetainedBackupsHandler(sqlStore, provSvc, k8sClient, a.dockerClient),
+		retainedBackups:       newRetainedBackupsHandler(sqlStore, provSvc, k8sClient, a.dockerClient, storageLinkOrigin(cfg)),
 		vaultHandler:          vaultHandler,
 		schemaHandler:         schemaHandler,
 		backfillHandler:       backfillHandler,

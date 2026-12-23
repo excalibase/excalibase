@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -90,13 +91,11 @@ func (h *StorageHandler) SignedGetObject(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	q := r.URL.Query()
-	obj, err := h.svc.OpenSigned(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, linkBucketParam), key,
-		storagesvc.SignedRead{Exp: q.Get("exp"), Sig: q.Get("sig"), Download: q.Get("d") == "1"}, readRequest(r))
-	if err != nil {
-		linkReadError(w, "signed read", err)
-		return
-	}
-	writeObject(w, r, obj, objectHeaders{Download: q.Get("d") == "1", CacheControl: "private, no-store"})
+	headers := objectHeaders{Download: q.Get("d") == "1", CacheControl: "private, no-store"}
+	h.serveLinked(w, r, "signed read", headers, func(ctx context.Context) (*storagesvc.StreamedObject, error) {
+		return h.svc.OpenSigned(ctx, chi.URLParam(r, projectParam), chi.URLParam(r, linkBucketParam), key,
+			storagesvc.SignedRead{Exp: q.Get("exp"), Sig: q.Get("sig"), Download: q.Get("d") == "1"}, readRequest(r))
+	})
 }
 
 // PublicGetObject serves an object of a public bucket (no token).
@@ -107,12 +106,9 @@ func (h *StorageHandler) PublicGetObject(w http.ResponseWriter, r *http.Request)
 		httpError(w, errLinkNotFound, http.StatusNotFound)
 		return
 	}
-	obj, err := h.svc.OpenPublic(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, linkBucketParam), key, readRequest(r))
-	if err != nil {
-		linkReadError(w, "public read", err)
-		return
-	}
-	writeObject(w, r, obj, objectHeaders{CacheControl: publicMaxAgeValue})
+	h.serveLinked(w, r, "public read", objectHeaders{CacheControl: publicMaxAgeValue}, func(ctx context.Context) (*storagesvc.StreamedObject, error) {
+		return h.svc.OpenPublic(ctx, chi.URLParam(r, projectParam), chi.URLParam(r, linkBucketParam), key, readRequest(r))
+	})
 }
 
 // PublicOriginGetObject serves the older public links (the store key layout)
@@ -124,12 +120,21 @@ func (h *StorageHandler) PublicOriginGetObject(w http.ResponseWriter, r *http.Re
 		httpError(w, errLinkNotFound, http.StatusNotFound)
 		return
 	}
-	obj, err := h.svc.OpenPublicOrigin(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, "bucketId"), key, readRequest(r))
+	h.serveLinked(w, r, "public origin read", objectHeaders{CacheControl: publicMaxAgeValue}, func(ctx context.Context) (*storagesvc.StreamedObject, error) {
+		return h.svc.OpenPublicOrigin(ctx, chi.URLParam(r, projectParam), chi.URLParam(r, "bucketId"), key, readRequest(r))
+	})
+}
+
+// serveLinked opens a link's object and streams it, under the stall guards.
+func (h *StorageHandler) serveLinked(w http.ResponseWriter, r *http.Request, op string, headers objectHeaders, open objectOpen) {
+	stall := stallOr(h.downloadStall)
+	obj, release, err := openStalled(r.Context(), stall, open)
 	if err != nil {
-		linkReadError(w, "public origin read", err)
+		linkReadError(w, op, err)
 		return
 	}
-	writeObject(w, r, obj, objectHeaders{CacheControl: publicMaxAgeValue})
+	defer release()
+	writeStalled(w, r, stall, obj, headers)
 }
 
 // linkReadError answers a read that did not open. A missing object, a bad or
@@ -149,6 +154,8 @@ func linkReadError(w http.ResponseWriter, op string, err error) {
 type objectHeaders struct {
 	Download     bool
 	CacheControl string
+	// Filename names the saved file of a download; empty leaves the name to the link's path.
+	Filename string
 }
 
 // writeObject answers with the object's own headers and streams its body. An
@@ -165,7 +172,11 @@ func writeObject(w http.ResponseWriter, r *http.Request, obj *storagesvc.Streame
 	}
 	h.Set(hdrContentType, contentType)
 	if oh.Download {
-		h.Set(hdrDisposition, "attachment")
+		disposition := "attachment"
+		if oh.Filename != "" {
+			disposition += `; filename="` + oh.Filename + `"`
+		}
+		h.Set(hdrDisposition, disposition)
 	}
 	h.Set("Accept-Ranges", "bytes")
 	h.Set(cacheControlHeader, oh.CacheControl)

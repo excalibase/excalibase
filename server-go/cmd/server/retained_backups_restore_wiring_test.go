@@ -29,29 +29,31 @@ func (restoreStore) FindByProjectID(string) (*domain.DatabaseInstance, error) { 
 
 func (restoreStore) LogAudit(context.Context, *domain.AuditEntry) error { return nil }
 
+const heldTestOrigin = "https://api.example.test"
+
 // The restorer needs a store that reads, finds and audits, and the provisioning service that adds the database.
 func TestTheHeldBackupRestorerNeedsAStoreAndProvisioning(t *testing.T) {
 	provisioning := &service.ProvisioningService{}
-	if heldBackupRestorerOf(restoreStore{newPoolStore(t)}, provisioning, k8s.NewMockClient(), nil) == nil {
+	if heldBackupRestorerOf(restoreStore{newPoolStore(t)}, provisioning, k8s.NewMockClient(), nil, heldTestOrigin) == nil {
 		t.Fatal("a store that reads held backups, with provisioning, gets a restorer")
 	}
-	if heldBackupRestorerOf(restoreStore{newPoolStore(t)}, nil, k8s.NewMockClient(), nil) != nil {
+	if heldBackupRestorerOf(restoreStore{newPoolStore(t)}, nil, k8s.NewMockClient(), nil, heldTestOrigin) != nil {
 		t.Fatal("without provisioning nothing can be added, so there is no restorer")
 	}
-	if heldBackupRestorerOf(newPoolStore(t), provisioning, k8s.NewMockClient(), nil) != nil {
+	if heldBackupRestorerOf(newPoolStore(t), provisioning, k8s.NewMockClient(), nil, heldTestOrigin) != nil {
 		t.Fatal("a store that cannot read held backups gets none")
 	}
 }
 
 // The handler reads on any store that holds backups, and restores only where the restorer exists.
 func TestTheHeldBackupsHandlerRestoresOnlyWhereARestorerExists(t *testing.T) {
-	if newRetainedBackupsHandler(newPoolStore(t), nil, nil, nil) != nil {
+	if newRetainedBackupsHandler(newPoolStore(t), nil, nil, nil, heldTestOrigin) != nil {
 		t.Fatal("a store that holds no held backups gets no handler")
 	}
-	if newRetainedBackupsHandler(restoreStore{newPoolStore(t)}, &service.ProvisioningService{}, k8s.NewMockClient(), nil) == nil {
+	if newRetainedBackupsHandler(restoreStore{newPoolStore(t)}, &service.ProvisioningService{}, k8s.NewMockClient(), nil, heldTestOrigin) == nil {
 		t.Fatal("the list is served")
 	}
-	if newRetainedBackupsHandler(restoreStore{newPoolStore(t)}, nil, nil, nil) == nil {
+	if newRetainedBackupsHandler(restoreStore{newPoolStore(t)}, nil, nil, nil, heldTestOrigin) == nil {
 		t.Fatal("the list is served without a restorer")
 	}
 }
