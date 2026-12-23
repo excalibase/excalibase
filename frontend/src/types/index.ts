@@ -120,6 +120,7 @@ export interface DatabaseInstance {
   // On for every new project; only an org Owner may turn it off.
   deletionProtection?: boolean;
   // Set while the project is PENDING_DELETION: when it is permanently deleted.
+  deletionScheduledAt?: string;
   deletionDueAt?: string;
   // Set while no copy of the database is up, or none can be read; the status still reads what it was
   // asked to be (EXC-1202).
@@ -134,7 +135,7 @@ export interface DatabaseInstance {
   // Pause-related (set when project is PAUSED or has been tracked)
   deploymentMode?: 'k8s' | 'docker';
   lastActiveAt?: string;
-  pauseReason?: 'idle_7d' | 'manual' | 'tier_limit' | 'credits' | '';
+  pauseReason?: 'idle_7d' | 'manual' | 'tier_limit' | 'credits' | 'deletion' | '';
   // The backup the pause took, while the server still records it.
   pauseBackupId?: string;
   // Last successful project-scoped call seen by the platform (project_activity); absent when never seen.

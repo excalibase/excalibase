@@ -1,3 +1,4 @@
+import { DELETION_CONTINUES, deletionUnfinished, pausedSentence } from '../utils/pausedSentence';
 import { failureHeadline } from '../utils/stageLabels';
 import { ProvisionFailure } from '../components/shared/ProvisionFailure';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -259,7 +260,7 @@ function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
       {project.status === 'PAUSED' ? (
         <>
           <p className="text-xs text-text-secondary mb-3">
-            This project is paused {project.pauseReason ? `(${project.pauseReason})` : ''}. Click Resume to bring it back online.
+            {pausedSentence(project)}
             {project.lastActiveAt && (
               <> Last active: {formatInstant(project.lastActiveAt)}.</>
             )}
@@ -372,14 +373,17 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
           Stopping the project for deletion: taking a backup, then stopping the database. This can take a few minutes.
         </p>
       )}
-      {deleteError != null && !deleting && (
+      {deletionUnfinished(project) && !deleting && (
+        <p className="text-xs text-text-secondary mb-3" data-testid="deletion-continues" role="status">{DELETION_CONTINUES}</p>
+      )}
+      {deleteError != null && !deleting && !deletionUnfinished(project) && (
         <p className="text-xs text-red-400 mb-3 break-words" data-testid="delete-error" role="alert">
           The project was not scheduled for deletion: {projectOperationMessage(deleteError, 'the request was refused')}
         </p>
       )}
       {project.status === 'PENDING_DELETION' ? (
         <DeletionScheduled project={project} cancelDeletion={cancelDeletion} />
-      ) : (
+      ) : deletionUnfinished(project) ? null : (
         <>
           <p className="text-xs text-text-secondary mb-3" data-testid="deletion-grace-note">
             {graceNote(ofSeveral, project)}

@@ -1,4 +1,5 @@
 import { api } from '../api/client';
+import { DELETION_CONTINUES, deletionUnfinished } from '../utils/pausedSentence';
 import type { DatabaseInstance } from '../types';
 
 // EXC-473: a pause (backup first), a resume and the stop before a deletion's
@@ -25,6 +26,10 @@ const DONE: Record<ProjectOperation, string> = {
 // following belongs to it.
 function outcome(operation: ProjectOperation, project: DatabaseInstance): 'pending' | 'done' {
   if (project.status === DONE[operation]) return 'done';
+  // The server finishes this deletion by itself: waiting on the page or asking again adds nothing.
+  if (operation === 'deletion' && deletionUnfinished(project) && (project.failureReason || project.failureKind)) {
+    throw new ProjectOperationError(DELETION_CONTINUES);
+  }
   if (project.failureReason || project.failureKind) {
     // A customer's answer carries a kind and no text.
     throw new ProjectOperationError(project.failureMessage ?? project.failureReason ?? `The ${operation} did not complete. Try again in a moment.`);

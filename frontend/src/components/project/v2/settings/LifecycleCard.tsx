@@ -1,3 +1,4 @@
+import { pausedSentence } from '../../../../utils/pausedSentence';
 import { usePauseProject, useResumeProject } from '../../../../hooks/useProvisioning';
 import { projectOperationMessage } from '../../../../hooks/projectFollow';
 import { formatInstant } from '../../../../utils/instant';
@@ -29,7 +30,7 @@ export function LifecycleCard({ project }: { readonly project: DatabaseInstance 
         {paused ? (
           <>
             <p className="text-xs text-text-secondary">
-              This project is paused {project.pauseReason ? `(${project.pauseReason})` : ''}. Click Resume to bring it back online.
+              {pausedSentence(project)}
               {project.lastActiveAt && <> Last active: {formatInstant(project.lastActiveAt)}.</>}
             </p>
             <button type="button" className="pri" data-testid="resume-project-btn" disabled={resume.isPending} onClick={() => resume.mutate(project.projectId)}>Resume project</button>

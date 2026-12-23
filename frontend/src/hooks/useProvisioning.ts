@@ -143,8 +143,10 @@ export const useDeprovisionDatabase = (followMs = PROJECT_FOLLOW_MS) => {
       const response = await api.delete<{ status?: string }>(`/provision/${projectId}`, config);
       return settleProject(projectId, 'deletion', response, followMs);
     },
-    onSuccess: () => {
+    // Also after a failure: the project may read differently now, as a deletion the server goes on with does.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['instances'] });
+      queryClient.invalidateQueries({ queryKey: ['project'] });
     },
   });
 };

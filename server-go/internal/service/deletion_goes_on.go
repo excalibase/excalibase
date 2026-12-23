@@ -1,0 +1,185 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+)
+
+// A DELETE that records the deletion and then meets a failure goes on by itself (EXC-1212): the pause sweep
+// finishes the stop and the deletion sweep schedules the project. A Resume takes the deletion back.
+
+// ErrDeletionContinues comes with ErrDeletionStopFailed when the platform finishes the deletion by itself.
+var ErrDeletionContinues = errors.New("the deletion goes on by itself")
+
+// DeletionContinuesNotice is what the customer reads while a deletion that stopped part way is finished. It
+// names no time: the pause sweep retries the stop until it works.
+const DeletionContinuesNotice = "The deletion has started and goes on by itself. When the project is stopped, " +
+	"it is scheduled for deletion, and you can cancel for 7 days."
+
+// DeletionDroppedReason is what a project says when its deletion was given up because the backup before it failed.
+const DeletionDroppedReason = "The project was not deleted: the backup taken before the deletion did not complete. " +
+	"Its apps may be paused: resume them, then delete again."
+
+var errDeletionDropped error = &automaticRetry{ErrPauseBackupNotCompleted, DeletionDroppedReason}
+
+// errPauseForDeletionRetrying is what the project says while the platform retries a deletion's stop.
+var errPauseForDeletionRetrying error = &automaticRetry{ErrPauseNotObserved, DeletionContinuesNotice}
+
+// pauseRetryingError is what a pause that stopped part way says.
+func pauseRetryingError(reason string) error {
+	if reason == PauseReasonDeletion {
+		return errPauseForDeletionRetrying
+	}
+	return ErrPauseRetrying
+}
+
+// recordDeletionRequest writes what the customer asked for before anything stops. The pause reason says a
+// deletion is under way only once its stop is recorded, so this alone changes nothing.
+func (s *ProvisioningService) recordDeletionRequest(projectID string, opts DeprovisionOptions) error {
+	inst, err := s.store.FindByProjectID(projectID)
+	if err != nil || inst == nil {
+		return fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
+	}
+	at := s.deletionClock().UTC()
+	inst.DeletionScheduledAt = &at
+	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
+	return s.store.UpdateIfStatus(inst, inst.Status)
+}
+
+// deletionRecorded reports a project whose deletion was asked for and whose stop was recorded, not yet scheduled.
+func deletionRecorded(inst *domain.DatabaseInstance) bool {
+	if inst.PauseReason != PauseReasonDeletion || inst.DeletionScheduledAt == nil {
+		return false
+	}
+	return inst.Status == string(domain.StatusPausing) || inst.Status == string(domain.StatusPaused)
+}
+
+// orGoesOn says that a failed schedule is finished by the platform, when it is.
+func (s *ProvisioningService) orGoesOn(projectID string, err error) error {
+	inst, readErr := s.store.FindByProjectID(projectID)
+	if readErr != nil || inst == nil || !deletionRecorded(inst) {
+		return err
+	}
+	return fmt.Errorf("%w: %w: %w", ErrDeletionStopFailed, ErrDeletionContinues, err)
+}
+
+// scheduleRecordedDeletions schedules the deletions whose stop finished after their DELETE had failed. It runs
+// last in the deletion sweep, gives each project a limit and ends with the sweep's context.
+func (s *ProvisioningService) scheduleRecordedDeletions(ctx context.Context, listed []*domain.DatabaseInstance) {
+	for _, inst := range listed {
+		if ctx.Err() != nil {
+			return
+		}
+		if inst.Status != string(domain.StatusPaused) || !deletionRecorded(inst) {
+			continue
+		}
+		if err := s.scheduleRecordedDeletion(ctx, inst.ProjectID); err != nil && !errors.Is(err, ErrProjectOperationRunning) {
+			log.Printf("deletion sweep: schedule the recorded deletion of %s: %v", inst.ProjectID, err)
+		}
+	}
+}
+
+// scheduleRecordedDeletion reads the row again under the lease: since it was listed the customer may have resumed
+// the project, which takes the deletion back, and it may be paused again for another reason.
+func (s *ProvisioningService) scheduleRecordedDeletion(ctx context.Context, projectID string) error {
+	ctx, cancel := context.WithTimeout(ctx, graceStopTimeout)
+	defer cancel()
+	release, err := s.holdLifecycle(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	inst, err := s.store.FindByProjectID(projectID)
+	if err != nil || inst == nil {
+		return fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
+	}
+	if inst.Status != string(domain.StatusPaused) || !deletionRecorded(inst) {
+		return nil
+	}
+	deleteBackups := inst.DeletionDeleteBackups
+	_, err = s.scheduleHeld(ctx, inst, DeprovisionOptions{DeleteBackups: &deleteBackups})
+	return err
+}
+
+// deletionDropReporter tells when a deletion it was stopping a project for is given up (PauseService).
+type deletionDropReporter interface {
+	OnDeletionDropped(func(context.Context, string))
+}
+
+// restoreServing brings back the sites and the function runtime of a project that was taken offline for a deletion
+// that did not happen. Its apps stay paused: which of them ran before is not recorded.
+func (s *ProvisioningService) restoreServing(ctx context.Context, projectID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), graceStopTimeout)
+	defer cancel()
+	if s.siteRouter != nil {
+		if err := s.siteRouter.RouteProjectSites(ctx, projectID); err != nil {
+			log.Printf("ERROR: serve the sites of %s again: %v", projectID, err)
+		}
+	}
+	if s.workloads != nil {
+		if err := s.workloads.RestartFunctionRuntime(ctx, projectID); err != nil {
+			log.Printf("ERROR: restart the function runtime of %s: %v", projectID, err)
+		}
+	}
+}
+
+// OnDeletionDropped registers what runs when a deletion is given up: a backup that failed, or a Resume.
+func (s *PauseService) OnDeletionDropped(dropped func(context.Context, string)) {
+	s.deletionDropped = dropped
+}
+
+func (s *PauseService) tellDeletionDropped(ctx context.Context, projectID string) {
+	if s.deletionDropped != nil {
+		s.deletionDropped(ctx, projectID)
+	}
+}
+
+// backToRunning records a pause that stopped before anything did: the project runs, and a deletion's is given up.
+func backToRunning(inst *domain.DatabaseInstance) (clientErr error, deletionDropped bool) {
+	clientErr, deletionDropped = ErrPauseBackupNotCompleted, inst.PauseReason == PauseReasonDeletion
+	if deletionDropped {
+		clientErr, inst.DeletionScheduledAt, inst.DeletionDeleteBackups = errDeletionDropped, nil, false
+	}
+	inst.Status, inst.PauseReason = string(domain.StatusActive), ""
+	return clientErr, deletionDropped
+}
+
+// takeDeletionBack clears a recorded deletion from a project being resumed, and reports that there was one.
+func takeDeletionBack(inst *domain.DatabaseInstance) bool {
+	if !deletionRecorded(inst) {
+		return false
+	}
+	inst.PauseReason, inst.DeletionScheduledAt, inst.DeletionDeleteBackups = "", nil, false
+	return true
+}
+
+// resumable decides whether a resume has work to do, from observation rather
+// than from the label. PAUSED and RESUMING are plainly resumable. PAUSING is
+// the interesting one: a pause that failed after the database was already
+// down leaves that label on a project whose workload is stopped, and without
+// asking the provisioner there is no way to tell it from a pause that failed
+// before anything was stopped — which must not be "resumed" into starting a
+// database that never went away. A project whose deletion is unfinished is the
+// exception: resuming it is how the customer keeps it, stopped or not.
+func (s *PauseService) resumable(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (bool, error) {
+	if deletionRecorded(inst) {
+		return true, nil
+	}
+	switch inst.Status {
+	case string(domain.StatusPaused), string(domain.StatusResuming):
+		return true, nil
+	case string(domain.StatusPausing):
+		stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
+		if err != nil {
+			return false, fmt.Errorf("read workload state for %s: %w", inst.ProjectID, err)
+		}
+		return stopped, nil
+	default:
+		return false, nil
+	}
+}

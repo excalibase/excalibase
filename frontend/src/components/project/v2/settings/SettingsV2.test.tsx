@@ -85,6 +85,18 @@ describe('Lifecycle', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/pause', expect.anything(), expect.anything()));
   });
 
+  test('a deletion that is not finished says it goes on, and that a resume keeps the project', async () => {
+    await open({ status: 'PAUSED', pauseReason: 'deletion', deletionScheduledAt: '2026-09-27T02:00:00Z' });
+    expect(screen.getByTestId('lifecycle-section')).toHaveTextContent('deletion is not finished yet; it goes on by itself. Resume the project to keep it');
+  });
+
+  test('a deletion still going on says so, offers no second delete and calls nothing a failure', async () => {
+    await open({ status: 'PAUSING', pauseReason: 'deletion', deletionScheduledAt: '2026-09-27T02:00:00Z', failureKind: 'platform' });
+    expect(screen.getByTestId('deletion-continues')).toHaveTextContent('The deletion has started and goes on by itself. When the project is stopped, it is scheduled for deletion, and you can cancel for 7 days.');
+    expect(screen.queryByTestId('delete-project-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('delete-error')).not.toBeInTheDocument();
+  });
+
   test('a paused project says why and can be resumed', async () => {
     await open({ status: 'PAUSED', pauseReason: 'idle' });
     expect(screen.getByTestId('lifecycle-section')).toHaveTextContent('paused (idle)');
