@@ -176,7 +176,6 @@ export default function App() {
               {/* Read from the platform, so they work in any state. */}
               <Route path="database/overview" element={<InstanceDetailPage />} />
               <Route path="auth/settings" element={<AuthSettingsRoute />} />
-              <Route path="api-keys" element={<SdkKeysRoute />} />
               <Route path="api" element={<ApiRoute />} />
               <Route path="operations/snapshots" element={<SnapshotsRoute />} />
             </Route>
@@ -186,6 +185,10 @@ export default function App() {
               <Route path="monitoring/metrics" element={<MetricsRoute />} />
               <Route path="monitoring/logs" element={<LogsRoute />} />
               <Route path="monitoring/requests" element={<RequestsRoute />} />
+            </Route>
+            {/* A MySQL project's end users and API keys live in its auth database (EXC-1215). */}
+            <Route element={<DatabaseRequired mysql />}>
+              <Route path="api-keys" element={<SdkKeysRoute />} />
             </Route>
             {/* Containers */}
             <Route path="containers" element={<ContainersPage />} />

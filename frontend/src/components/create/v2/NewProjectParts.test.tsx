@@ -81,3 +81,12 @@ describe('NewProjectForm', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'New project' })).toBeInTheDocument();
   });
 });
+
+describe('the MySQL card says what MySQL has (EXC-1215)', () => {
+  test('REST and GraphQL, and what is not there yet', () => {
+    const card = startCards({ mysql: true, apps: false, sites: false, documentDbReason: null }).find((c) => c.start === 'mysql');
+    expect(card?.text).toContain('a GraphQL and REST API');
+    expect(card?.text).toContain('Realtime and scheduled functions are not available for MySQL yet');
+    expect(card?.text).not.toContain('APIs are not available');
+  });
+});

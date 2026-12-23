@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DbConnectTab } from './DbConnectTab';
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
@@ -176,5 +176,20 @@ describe('Password', () => {
     expect(within(card).getByText(/never show it again/i)).toBeInTheDocument();
     expect(within(card).getByRole('link', { name: 'Add a database user' })).toHaveAttribute('href', '/project/p1/database/roles');
     expect(within(card).getByRole('button', { name: /Reset password/ })).toBeInTheDocument();
+  });
+});
+
+describe('Connect tab of a MySQL project (EXC-1215)', () => {
+  test('has the API card, and names the table in GraphQL by its database', async () => {
+    plane.routes['/provision/p1'] = { projectId: 'p1', orgId: 'org-1', databaseType: 'MYSQL', status: 'ACTIVE' };
+    plane.routes['/schema/p1/tables'] = [{ name: 'order_items', schema: 'app', type: 'BASE TABLE' }];
+    plane.routes['/schema/p1/tables/order_items/columns'] = [{ name: 'id' }];
+    renderTab(<DbConnectTab project={database({ databaseType: 'MYSQL', databaseName: 'app' })} />);
+    await settle();
+    const card = screen.getByRole('region', { name: 'API: GraphQL and REST' });
+    expect(within(card).getByRole('link', { name: 'Create a publishable key' })).toHaveAttribute('href', '/project/p1/api-keys');
+    // The columns are read after the table list, so the query is waited for.
+    await waitFor(() => expect(within(card).getByTestId('connect-code')).toHaveTextContent('{ appOrderItems { id } }'), { timeout: 5000 });
+    expect(within(card).getByTestId('graphql-name-hint')).toHaveTextContent('appOrderItems');
   });
 });

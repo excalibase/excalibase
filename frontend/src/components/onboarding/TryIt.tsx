@@ -12,6 +12,8 @@ interface Props {
   readonly projectId: string;
   readonly table?: string;
   readonly columns?: readonly string[];
+  // The table's schema: on MySQL the project's database, which names it in GraphQL.
+  readonly schema?: string;
   // The key typed in the snippets: its value when made here, a placeholder when it already existed, none before step 4.
   readonly keyValue?: string;
   readonly keyReady: boolean;
@@ -20,9 +22,9 @@ interface Props {
 
 function codeFor(tab: Tab, props: Props): string {
   const key = props.keyValue ?? 'esk_pub_...';
-  if (tab === 'JavaScript') return sdkSnippet(props.apiUrl, props.projectId, props.table, key, props.columns);
-  if (tab === 'curl') return curlSnippet(props.apiUrl, props.projectId, props.table, key, props.columns);
-  return graphqlSnippet(props.apiUrl, props.projectId, key, props.table, props.columns);
+  if (tab === 'JavaScript') return sdkSnippet(props.apiUrl, props.projectId, props.table, key, props.columns, props.schema);
+  if (tab === 'curl') return curlSnippet(props.apiUrl, props.projectId, props.table, key, props.columns, props.schema);
+  return graphqlSnippet(props.apiUrl, props.projectId, key, props.table, props.columns, props.schema);
 }
 
 function statusText({ called, keyReady }: Pick<Props, 'called' | 'keyReady'>): string {

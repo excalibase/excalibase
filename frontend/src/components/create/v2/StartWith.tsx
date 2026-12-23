@@ -17,7 +17,7 @@ export function startCards(opts: { mysql: boolean; apps: boolean; sites: boolean
   return [
     { start: 'empty', label: 'Empty project', icon: Box, text: 'No services yet. Add a database, app or site when you are ready.' },
     { start: 'postgres', label: 'Postgres', icon: Database, text: 'Managed Postgres with automatic backups, and a GraphQL and REST API.' },
-    ...(opts.mysql ? [{ start: 'mysql' as const, label: 'MySQL', icon: Database, text: 'MySQL 8.4 with backups. GraphQL and REST APIs are not available for MySQL yet.' }] : []),
+    ...(opts.mysql ? [{ start: 'mysql' as const, label: 'MySQL', icon: Database, text: 'MySQL 8.4 with backups, and a GraphQL and REST API. Realtime and scheduled functions are not available for MySQL yet.' }] : []),
     { start: 'documentdb', label: 'DocumentDB', icon: FileText, text: opts.documentDbReason ?? 'A document database you connect to with MongoDB drivers.', disabled: opts.documentDbReason !== null },
     ...(opts.apps ? [{ start: 'image' as const, label: 'Deploy an image', icon: SquareTerminal, text: 'Run a container image from your registry. You set the port and variables next.' }] : []),
     ...(opts.sites ? [{ start: 'site' as const, label: 'Static site', icon: Globe, text: 'Host built front-end files on your own address. Deploy from CI.' }] : []),

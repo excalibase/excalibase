@@ -60,7 +60,8 @@ export function ConnectSnippets({ projectId }: ConnectSnippetsProps) {
   const table = tables.data?.[0]?.name;
   const urls = connectEndpoints(apiUrl, projectId);
   const names = columns.data?.map?.((column) => column.name);
-  const code = tab === 'sdk' ? sdkSnippet(apiUrl, projectId, table, undefined, names) : curlSnippet(apiUrl, projectId, table, undefined, names);
+  const schema = tables.data?.[0]?.schema;
+  const code = tab === 'sdk' ? sdkSnippet(apiUrl, projectId, table, undefined, names, schema) : curlSnippet(apiUrl, projectId, table, undefined, names, schema);
   return (
     <div className="space-y-3" data-testid="connect-snippets">
       <Endpoint label="Project ID" value={projectId} />
@@ -95,7 +96,7 @@ export function ConnectSnippets({ projectId }: ConnectSnippetsProps) {
           <CopyButton value={code} label="Copy snippet" />
         </div>
       </div>
-      <GraphqlNameHint table={table} />
+      <GraphqlNameHint table={table} schema={schema} />
     </div>
   );
 }

@@ -24,17 +24,21 @@ function tablePath(table: string): string {
 const GRAPHQL_NAME = /^[_A-Za-z]\w*$/;
 const EXAMPLE_COLUMNS = 5;
 
-// The engine's name for a table of schema public (server-go/internal/graphqlnames): public.order_items is publicOrderItems.
-export function graphqlName(table: string): string {
-  const pascal = table.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('');
-  return `public${pascal}`;
+const capitalized = (part: string) => part.charAt(0).toUpperCase() + part.slice(1);
+
+// The engine's name for a table (server-go/internal/graphqlnames): public.order_items is publicOrderItems, and on
+// MySQL, where the schema is the project's database, app.order_items is appOrderItems.
+export function graphqlName(table: string, schema = 'public'): string {
+  const pascal = table.split('_').map(capitalized).join('');
+  const prefix = schema.split('_').map((part, i) => (i === 0 ? part.charAt(0).toLowerCase() + part.slice(1) : capitalized(part))).join('');
+  return `${prefix}${pascal}`;
 }
 
 // The table's rows when its names can be written in GraphQL; otherwise a query every project answers.
-function exampleQuery(table?: string, columns: readonly string[] = []): string {
+function exampleQuery(table?: string, columns: readonly string[] = [], schema?: string): string {
   const fields = columns.filter((column) => GRAPHQL_NAME.test(column)).slice(0, EXAMPLE_COLUMNS);
   if (!table || !GRAPHQL_NAME.test(table) || fields.length === 0) return '{ __typename }';
-  return `{ ${graphqlName(table)} { ${fields.join(' ')} } }`;
+  return `{ ${graphqlName(table, schema)} { ${fields.join(' ')} } }`;
 }
 
 function withoutTrailingSlashes(url: string): string {
@@ -54,7 +58,7 @@ export function connectEndpoints(apiUrl: string, projectId: string): ConnectEndp
   };
 }
 
-export function sdkSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE, key: string = 'esk_pub_...', columns: readonly string[] = []): string {
+export function sdkSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE, key: string = 'esk_pub_...', columns: readonly string[] = [], schema?: string): string {
   const { apiUrl: base } = connectEndpoints(apiUrl, projectId);
   return `import { createClient } from '@excalibase/sdk';
 
@@ -69,12 +73,12 @@ const db = createClient({
 });
 
 await db.auth.signInWithApiKey();
-console.log(await db.graphql.query('${exampleQuery(table, columns)}'));
+console.log(await db.graphql.query('${exampleQuery(table, columns, schema)}'));
 // A table answers once its API permissions let this role read it.
 console.log(await db.rest.get('/${tablePath(table)}?limit=10'));`;
 }
 
-export function curlSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE, key: string = 'esk_pub_...', columns: readonly string[] = []): string {
+export function curlSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE, key: string = 'esk_pub_...', columns: readonly string[] = [], schema?: string): string {
   const urls = connectEndpoints(apiUrl, projectId);
   return String.raw`KEY='${key}'   # a publishable key from API Keys
 TOKEN=$(curl -s -X POST '${urls.token}' \
@@ -87,10 +91,10 @@ curl -s '${urls.rest}/${tablePath(table)}?limit=10' -H "Authorization: Bearer $T
 
 # GraphQL
 curl -s -X POST '${urls.graphql}' -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"query":"${exampleQuery(table, columns)}"}'`;
+  -H 'Content-Type: application/json' -d '{"query":"${exampleQuery(table, columns, schema)}"}'`;
 }
 
-export function graphqlSnippet(apiUrl: string, projectId: string, key: string = 'esk_pub_...', table?: string, columns: readonly string[] = []): string {
+export function graphqlSnippet(apiUrl: string, projectId: string, key: string = 'esk_pub_...', table?: string, columns: readonly string[] = [], schema?: string): string {
   const urls = connectEndpoints(apiUrl, projectId);
   return String.raw`KEY='${key}'   # a publishable key from API Keys
 TOKEN=$(curl -s -X POST '${urls.token}' \
@@ -98,5 +102,5 @@ TOKEN=$(curl -s -X POST '${urls.token}' \
   -d "{\"grant_type\":\"api_key\",\"api_key\":\"$KEY\"}" | jq -r .accessToken)
 
 curl -s -X POST '${urls.graphql}' -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"query":"${exampleQuery(table, columns)}"}'`;
+  -H 'Content-Type: application/json' -d '{"query":"${exampleQuery(table, columns, schema)}"}'`;
 }

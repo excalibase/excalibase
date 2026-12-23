@@ -111,6 +111,31 @@ describe('API keys page', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  // EXC-1221: a token already handed out is not looked up again, so revoking ends sign-ins, not sessions.
+  test('the revoke dialog says what revoking does and what it leaves working', async () => {
+    await open();
+    await userEvent.click(within(screen.getByTestId('sdk-key-7')).getByRole('button', { name: 'Revoke' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('No new sign-ins with this key from now on. Apps that already hold a token keep working until it expires, up to an hour.');
+    expect(dialog).not.toHaveTextContent('immediately');
+  });
+
+  // A secret-key session may itself create keys, so revoking the leaked one may not be enough.
+  test('revoking a secret key says to look for keys you do not know', async () => {
+    vi.mocked(api.get).mockImplementation(async (url: string) => (url === KEYS
+      ? { data: { keys: [{ id: 9, keyType: 'secret', keyPrefix: 'wxyz', name: 'server', createdAt: '2026-12-01T00:00:00Z' }] } }
+      : { data: {} }) as never);
+    await open();
+    await userEvent.click(within(await screen.findByTestId('sdk-key-9')).getByRole('button', { name: 'Revoke' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('If this key leaked, also check the list for keys you do not know: a secret key can create other keys.');
+  });
+
+  test('revoking a publishable key does not say that', async () => {
+    await open();
+    await userEvent.click(within(screen.getByTestId('sdk-key-7')).getByRole('button', { name: 'Revoke' }));
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('create other keys');
+  });
+
   test('a refused revoke says why', async () => {
     vi.mocked(api.delete).mockRejectedValue({ response: { data: { error: 'Not allowed' } } });
     await open();
