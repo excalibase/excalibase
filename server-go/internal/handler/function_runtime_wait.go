@@ -78,23 +78,29 @@ func (h *FunctionHandler) waitForRollout(ctx context.Context, namespace string, 
 	}
 }
 
-// runtimeRestarting reports whether the project's runtime is replacing its
-// pod right now. Only a per-project runtime that exists can be.
-func (h *FunctionHandler) runtimeRestarting(ctx context.Context, projectID string) bool {
+// runtimeRollout is where the project's runtime stands. Only a per-project
+// runtime has a rollout; ok is false for any other, or when it cannot be read.
+func (h *FunctionHandler) runtimeRollout(ctx context.Context, projectID string) (state k8s.DenoRolloutState, ok bool) {
 	host := h.host()
 	if host == nil {
-		return false
+		return 0, false
 	}
 	namespace := h.namespaceFor(projectID)
 	if namespace == "" {
-		return false
+		return 0, false
 	}
 	state, err := host.Rollout(ctx, namespace)
 	if err != nil {
 		log.Printf("WARN: read function runtime rollout in %s: %v", namespace, err)
-		return false
+		return 0, false
 	}
-	return state == k8s.DenoRuntimeRollingOut
+	return state, true
+}
+
+// runtimeRestarting reports whether the runtime is replacing its pod right now.
+func (h *FunctionHandler) runtimeRestarting(ctx context.Context, projectID string) bool {
+	state, ok := h.runtimeRollout(ctx, projectID)
+	return ok && state == k8s.DenoRuntimeRollingOut
 }
 
 // projectBeingSetUp reports a project whose provisioning has not finished. A
@@ -116,7 +122,8 @@ func (h *FunctionHandler) RuntimeStatus(w http.ResponseWriter, r *http.Request) 
 		writeRuntimeStatus(w, runtimeStatusStarting, false)
 		return
 	}
-	if h.runtimeRestarting(r.Context(), projectID) {
+	state, known := h.runtimeRollout(r.Context(), projectID)
+	if known && state == k8s.DenoRuntimeRollingOut {
 		writeRuntimeStatus(w, runtimeStatusRestart, false)
 		return
 	}
@@ -134,6 +141,10 @@ func (h *FunctionHandler) RuntimeStatus(w http.ResponseWriter, r *http.Request) 
 	status := "healthy"
 	if err != nil || !healthy {
 		status = "unavailable"
+		// This read created it: a new pod that does not answer yet is still starting.
+		if known && state == k8s.DenoRuntimeAbsent {
+			status = runtimeStatusStarting
+		}
 	}
 	writeRuntimeStatus(w, status, healthy)
 }

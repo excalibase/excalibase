@@ -450,3 +450,19 @@ func TestRuntimeStatus_SaysRestartingWhenTheRuntimeDoesNotRollOutInTime(t *testi
 		t.Fatalf("slow first start: %v, want restarting", got)
 	}
 }
+
+// The read that finds no runtime starts one; a new pod that does not answer yet is starting, not broken (EXC-1192).
+func TestRuntimeStatus_ARuntimeThisReadStartedAndCannotReachYetIsStarting(t *testing.T) {
+	f := setupRestartHandler(t)
+	reads := 0
+	f.k8s.DenoRolloutFunc = func(string) (k8s.DenoRolloutState, error) {
+		reads++
+		if reads == 1 {
+			return k8s.DenoRuntimeAbsent, nil
+		}
+		return k8s.DenoRuntimeReady, nil
+	}
+	if got := runtimeStatusOf(t, f); got["status"] != "starting" || got["healthy"] != false {
+		t.Fatalf("first start: %v, want starting", got)
+	}
+}
