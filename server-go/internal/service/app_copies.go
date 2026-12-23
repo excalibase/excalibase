@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -43,4 +44,20 @@ func (s *AppDeployService) AppCopies(ctx context.Context, projectID, appID strin
 	running := int(ready)
 	copies.Running = &running
 	return copies, nil
+}
+
+// liveWorkloadName names the workload that serves: the one of deployedName, or the second slot's.
+func (s *AppDeployService) liveWorkloadName(ctx context.Context, app *apphost.App, deployedName, namespace string) (string, error) {
+	slots, ok := s.runtime.(SlotRuntime)
+	if !ok {
+		return k8s.AppObjectName(deployedName), nil
+	}
+	state, err := slots.AppSlotState(ctx, namespace, app)
+	if err != nil {
+		return "", err
+	}
+	if state.Live != k8s.SlotGreen {
+		return k8s.AppObjectName(deployedName), nil
+	}
+	return k8s.AppSlotDeploymentName(app.Name, state.Live), nil
 }

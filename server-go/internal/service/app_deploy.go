@@ -773,22 +773,6 @@ func (s *AppDeployService) servingWorkloadName(ctx context.Context, deploy *apph
 	return name, true
 }
 
-// liveWorkloadName names the workload that serves: the one of deployedName, or the second slot's.
-func (s *AppDeployService) liveWorkloadName(ctx context.Context, app *apphost.App, deployedName, namespace string) (string, error) {
-	slots, ok := s.runtime.(SlotRuntime)
-	if !ok {
-		return k8s.AppObjectName(deployedName), nil
-	}
-	state, err := slots.AppSlotState(ctx, namespace, app)
-	if err != nil {
-		return "", err
-	}
-	if state.Live != k8s.SlotGreen {
-		return k8s.AppObjectName(deployedName), nil
-	}
-	return k8s.AppSlotDeploymentName(app.Name, state.Live), nil
-}
-
 // StartRolloutSweeper resumes orphaned rollouts at once and then on a timer,
 // while this replica leads, so a watch lost with a crashed replica does not
 // wait for the next restart. Returns a function that stops it.
