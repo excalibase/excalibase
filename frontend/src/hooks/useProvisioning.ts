@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { useCallback, useEffect } from 'react';
 import { api } from '../api/client';
 import { useSSE } from './useSSE';
+import { useProjectRead } from './useProjectGate';
 import { PROJECT_FOLLOW_MS, RESPOND_ASYNC, settleProject } from './projectFollow';
 import type { DatabaseInstance, DatabaseSettings, ProvisioningRequest, CredentialsResponse, BackupConfig, BackupInfo, RotatedCredentials, WithPassword } from '../types';
 
@@ -66,13 +67,14 @@ export const useInstanceSSE = (projectId: string) => {
 };
 
 export const useCredentials = (projectId: string) => {
+  const { ask } = useProjectRead(projectId, 'admin');
   return useQuery({
     queryKey: ['credentials', projectId],
     queryFn: async () => {
       const response = await api.get<CredentialsResponse>(`/provision/${projectId}/credentials`);
       return response.data;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && ask,
   });
 };
 
@@ -283,6 +285,7 @@ export interface BackupList {
 }
 
 export const useListBackups = (projectId: string) => {
+  const { ask } = useProjectRead(projectId, 'admin');
   return useQuery({
     queryKey: ['backups', projectId],
     queryFn: async () => {
@@ -291,7 +294,7 @@ export const useListBackups = (projectId: string) => {
       );
       return response.data;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && ask,
   });
 };
 

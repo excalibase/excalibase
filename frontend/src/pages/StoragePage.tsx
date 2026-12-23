@@ -72,7 +72,7 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
           )}
           {!bucketsLoading && buckets.length > 0 && buckets.map((b) => (
             <button
-              key={b.id}
+              key={b.name}
               onClick={() => { setSelectedBucket(b.name); setShowS3(false); }}
               className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors flex items-center gap-2 ${
                 selectedBucket === b.name

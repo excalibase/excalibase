@@ -65,9 +65,9 @@ func (h *AppSecretHandler) Set(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	readVersion := app.Version
+	readVersion, held := app.Version, app.Env
 	ref := app.SetSecretVar(name)
-	if err := app.Validate(); err != nil {
+	if err := errors.Join(app.Validate(), apphost.CheckReservedEnv(held, app.Env)); err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}

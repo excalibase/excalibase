@@ -13,9 +13,9 @@ import (
 
 func TestAFailedSweepNamesNoAddress(t *testing.T) {
 	dbErr := &pq.Error{Code: "23505", Message: "duplicate key", Detail: "Key (claim_kind, claim_value)=(email, ann@gone.example.com) already exists."}
-	got := fmt.Errorf("account u1: %w", scrubbedError{fmt.Errorf("grant claims: %w", dbErr)}).Error()
-	if strings.Contains(got, "ann@") || !strings.Contains(got, "23505") {
-		t.Fatalf("%q must hold the code and no address", got)
+	got := fmt.Errorf("account u1: %w", scrubbedError{stepError{"grant claims", dbErr}}).Error()
+	if strings.Contains(got, "ann@") || !strings.Contains(got, "23505") || !strings.Contains(got, "grant claims") {
+		t.Fatalf("%q must hold the step, the code and no address", got)
 	}
 	if !errors.Is(scrubbedError{dbErr}, dbErr) {
 		t.Fatal("the cause is lost to errors.Is")

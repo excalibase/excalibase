@@ -144,7 +144,7 @@ func (m *MySQLCatalog) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 	if err != nil {
 		return QueryResult{Error: mysqlMessage(err)}
 	}
-	return readResult(rows)
+	return readResult(rows, 0)
 }
 
 // session takes a connection of its own and its server thread id, which a

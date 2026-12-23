@@ -1,13 +1,16 @@
 import { useProjectEndpoint } from '../../../../api/projectEndpoint';
 import { ConnectCard, Note } from './ConnectCard';
 import { CopyRow } from './CopyRow';
+import { useProjectRead } from '../../../../hooks/useProjectGate';
 
 // Database name, user and port as the control plane reports them. The port exists only
 // once the public port is open, so until then it is not shown at all.
 export function ConnectionDetailsCard({ projectId }: { readonly projectId: string }) {
   const endpoint = useProjectEndpoint(projectId);
   const data = endpoint.data;
-  if (endpoint.isLoading) return <ConnectCard title="Connection details"><span className="h-16 animate-pulse rounded-md bg-bg-tertiary" /></ConnectCard>;
+  const read = useProjectRead(projectId, 'developer');
+  if (read.blocked) return null;
+  if (endpoint.isPending) return <ConnectCard title="Connection details"><span className="h-16 animate-pulse rounded-md bg-bg-tertiary" /></ConnectCard>;
   if (!data) return <ConnectCard title="Connection details"><p role="alert" className="text-bad-text">The connection details could not be read. Reload to try again.</p></ConnectCard>;
   return (
     <ConnectCard title="Connection details">

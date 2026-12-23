@@ -10,6 +10,7 @@ import { useHostsApps } from '../hooks/useHostsApps';
 import { MySQLSection } from './MySQLConnection';
 import { AppsConnectionNote } from './AppsConnectionNote';
 import { ReadOnlyLoginCard } from './ReadOnlyLoginCard';
+import { useProjectRead } from '../hooks/useProjectGate';
 
 interface ConnectionStringsProps {
   readonly projectId: string;
@@ -112,10 +113,12 @@ function MongoSection({ projectId, endpoint, credentials, hostsApps }: SectionPr
 // strings a client pastes: PostgreSQL always, MongoDB only on a project whose
 // image carries DocumentDB.
 export function ConnectionStrings({ projectId, documentDb, endpoint }: ConnectionStringsProps) {
-  const { data: credentials, isLoading, error } = useCredentials(projectId);
+  const { data: credentials, isPending, error } = useCredentials(projectId);
   const hostsApps = useHostsApps(projectId);
+  const read = useProjectRead(projectId, 'admin');
 
-  if (isLoading) {
+  if (read.blocked) return null;
+  if (isPending) {
     return (
       <div className="flex items-center justify-center py-8">
         <Loader2 className="w-6 h-6 animate-spin text-accent-primary" />

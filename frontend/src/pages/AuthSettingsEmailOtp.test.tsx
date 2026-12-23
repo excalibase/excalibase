@@ -77,6 +77,6 @@ describe('sign-in by emailed link or code', () => {
     renderPage();
     const card = await screen.findByTestId('email-sign-in-card');
     await u.click(within(card).getByLabelText(/email links and codes/i));
-    expect(await within(card).findByRole('alert')).toHaveTextContent('insufficient project role');
+    expect(await within(card).findByRole('alert')).toHaveTextContent('Your role does not allow this.');
   });
 });

@@ -29,9 +29,10 @@ const singleHostBuildStartTimeout = 10 * time.Minute
 
 const siteBuildCheckTimeout = 30 * time.Second
 
-// accessLogRedactedParams never reach the access log: read-only SQL, and the git
-// host's sign-in code and state on the callback (EXC-354).
-var accessLogRedactedParams = []string{"sql", "code", "state"}
+// accessLogRedactedParams never reach the access log: read-only SQL, the git
+// host's sign-in code and state on the callback (EXC-354), and the token of a
+// download or upload link (EXC-1136).
+var accessLogRedactedParams = []string{"sql", "code", "state", "sig"}
 
 // siteGitWebhookRate bounds deliveries per address; GitHub sends from a shared pool, so it is generous.
 var siteGitWebhookRate = custommw.RateLimit(custommw.PerIP, 600, time.Minute)

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { StorageObject } from '../../../../hooks/useStorage';
 import { crumbs, listAt } from './objectRows';
 
-const obj = (key: string, size = 10): StorageObject => ({ id: key, bucketId: 'b', key, size, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z' });
+const obj = (key: string, size = 10): StorageObject => ({ id: key, key, size, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z' });
 const ALL = [obj('logo.png'), obj('docs/a.pdf'), obj('docs/b.pdf'), obj('docs/img/c.png'), obj('avatars/u1.jpg')];
 
 describe('listAt', () => {

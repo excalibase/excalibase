@@ -113,23 +113,33 @@ func unauthenticated(code int, body string) bool {
 	return refusedAs(http.StatusUnauthorized, code, body) || (code == http.StatusNotFound && isGateRefusal(body))
 }
 
+// whyLinkToken is why a file link needs no sign-in: its own short-lived token is the credential (EXC-1076).
+const whyLinkToken = "a file link: its own HMAC token is the credential; any failure is the same 404"
+
 // anonymousMayReach is the whole list of routes a caller with no credential
 // may reach the handler of, decided once. Anything not listed must refuse.
 var anonymousMayReach = map[string]string{
-	"GET /api/auth/oauth/providers":                        "sign-in page",
-	"GET /api/auth/oauth/{provider}/callback":              whySignIn,
-	"GET /api/auth/oauth/{provider}/start":                 whySignIn,
-	"GET /api/auth/setup-status":                           "first-run probe, names no tenant",
-	"GET /api/config":                                      "public Studio config",
-	"GET /api/setup/status":                                "first-run probe, rate limited",
-	"GET /api/sites/github/callback":                       "GitHub app install redirect",
-	"POST /api/sites/github/webhook":                       "signed webhook",
-	"GET /api/vault/pki/public-key":                        "a public key",
-	"GET /api/vault/status":                                "seal state only; full status needs a session",
-	"GET /healthz":                                         "liveness",
-	"GET /readyz":                                          "readiness",
-	"GET /storage/v1/object/public/{projectId}/{bucket}/*": "public bucket reads, gated by the bucket's public flag",
-	"GET /storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*": "the public origin, serves public buckets only",
+	"GET /api/auth/oauth/providers":                         "sign-in page",
+	"GET /api/auth/oauth/{provider}/callback":               whySignIn,
+	"GET /api/auth/oauth/{provider}/start":                  whySignIn,
+	"GET /api/auth/setup-status":                            "first-run probe, names no tenant",
+	"GET /api/config":                                       "public Studio config",
+	"GET /api/setup/status":                                 "first-run probe, rate limited",
+	"GET /api/sites/github/callback":                        "GitHub app install redirect",
+	"POST /api/sites/github/webhook":                        "signed webhook",
+	"GET /api/vault/pki/public-key":                         "a public key",
+	"GET /api/vault/status":                                 "seal state only; full status needs a session",
+	"GET /healthz":                                          "liveness",
+	"GET /readyz":                                           "readiness",
+	"GET /storage/v1/object/public/{projectId}/{bucket}/*":  "public bucket reads, gated by the bucket's public flag",
+	"HEAD /storage/v1/object/public/{projectId}/{bucket}/*": "public bucket reads, gated by the bucket's public flag",
+	"GET /storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*":  "the public origin, serves public buckets only",
+	"HEAD /storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*": "the public origin, serves public buckets only",
+	"GET /storage/v1/object/sign/{projectId}/{bucket}/*":                       whyLinkToken,
+	"HEAD /storage/v1/object/sign/{projectId}/{bucket}/*":                      whyLinkToken,
+	"PUT /storage/v1/object/upload/{projectId}/{bucket}/{uploadId}":            whyLinkToken,
+	"GET /storage/v1/object/held-backup/{orgId}/{backupId}":                    whyLinkToken,
+	"HEAD /storage/v1/object/held-backup/{orgId}/{backupId}":                   whyLinkToken,
 	"POST /api/auth/login":                 whySignIn,
 	"POST /api/auth/login/mfa":             "second sign-in step",
 	"POST /api/auth/logout":                "ends the caller's own session",
@@ -175,7 +185,9 @@ func TestAnonymousIsRefusedOnEveryRouteButTheListedPublicOnes(t *testing.T) {
 
 // viewerMayWrite is the whole list of writes an org viewer keeps on a tenant
 // route, decided once.
-var viewerMayWrite = map[string]string{}
+var viewerMayWrite = map[string]string{
+	"PUT /storage/v1/object/upload/{projectId}/{bucket}/{uploadId}": whyLinkToken + " (it answers a caller without the token the uniform 404, a viewer included)",
+}
 
 func TestAViewerCannotWriteAnywhereInATenant(t *testing.T) {
 	h := newRegressionHarness(t)
@@ -235,6 +247,10 @@ func TestEveryOrgRouteRefusesTheOtherTenant(t *testing.T) {
 	checked := 0
 	for _, key := range h.routable(t) {
 		if !hasParam(key.Pattern, routepolicy.ParamOrg) || strings.HasPrefix(key.Pattern, adminPrefix) {
+			continue
+		}
+		// A link's own token binds the org: no identity opens it, and the anonymous walk lists it.
+		if anonymousMayReach[key.String()] == whyLinkToken {
 			continue
 		}
 		base := concreteRequestPath(key.Pattern)

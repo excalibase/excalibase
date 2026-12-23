@@ -35,13 +35,14 @@ class Stub(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.send_response(200); self.end_headers(); self.wfile.write(b"provisioning")
+    do_PUT = do_POST
 http.server.ThreadingHTTPServer(("", 24006), Stub).serve_forever()'
 $ENGINE run -d --name "$NET-provisioning" --network "$NET" --network-alias provisioning \
   "$(mirror_ref docker.io/library/python:3.13-alpine)" python -c "$STUB" >/dev/null
 # The real nginx.conf and resolver script, as the Studio image runs them.
 # (copied in, not mounted: the entrypoint script edits the file in place)
-# STORAGE_PUBLIC_ORIGIN is what compose gives Studio: the origin file links are signed for.
-STORAGE_ORIGIN=https://files.example.test:8443
+# STORAGE_PUBLIC_ORIGIN is what compose gives Studio: the platform's own origin, which every file link names.
+STORAGE_ORIGIN=https://api.example.test:8443
 $ENGINE create --name "$NET-studio" --network "$NET" --network-alias studio -e "STORAGE_PUBLIC_ORIGIN=$STORAGE_ORIGIN" "$NGINX_IMAGE" >/dev/null
 $ENGINE cp "$DIR/../../../frontend/nginx.conf" "$NET-studio:/etc/nginx/conf.d/default.conf"
 # The Dockerfile marks the resolver script executable; a checkout may not, so do the same on a copy.
@@ -83,6 +84,26 @@ expect "a 2 MiB upload reaches provisioning" "provisioning 200" $UPLOAD 2
 expect "a 9 MiB upload reaches provisioning" "provisioning 200" $UPLOAD 9
 expect "an 11 MiB upload is refused" " 413" $UPLOAD 11
 
+# put <MiB>: the status and body the api host gives a PUT of that size to an upload link (EXC-1076).
+put_answer() {
+  head -c $(($2 * 1024 * 1024)) /dev/zero | curl -sk --max-time 120 -o - -w ' %{http_code}' \
+    --resolve "api.example.test:$PORT:127.0.0.1" -X PUT --data-binary @- \
+    -H 'Content-Type: application/octet-stream' "https://api.example.test:$PORT$1" | tr -d '\n'
+}
+put_expect() {
+  label=$1 want=$2; shift 2
+  got=$(put_answer "$@")
+  case "$got" in
+    *"$want") echo "   PASS $label: $got" ;;
+    *) echo "   FAIL $label: got '$got', want '$want'"; FAILURES=$((FAILURES + 1)) ;;
+  esac
+}
+LINK=/storage/v1/object/upload/p1/media/upl_1
+put_expect "a 60 MiB body reaches an upload link" "provisioning 200" $LINK 60
+put_expect "a 65 MiB body is refused at an upload link" " 413" $LINK 65
+put_expect "any other path on the api host still takes 10 MiB" " 413" /storage/v1/p1/buckets/media/upload-url 11
+put_expect "a 9 MiB body on another api path still passes" "provisioning 200" /storage/v1/p1/buckets/media/upload-url 9
+
 # header <name>: that response header of GET / on Studio, through the edge (EXC-809).
 PAGE_HEADERS=$(curl -sk --max-time 30 -D - -o /dev/null --resolve "studio.example.test:$PORT:127.0.0.1" "https://studio.example.test:$PORT/")
 has_header() {
@@ -91,7 +112,7 @@ has_header() {
 }
 has_header "content-security-policy: default-src 'self'; script-src 'self'"
 has_header "frame-ancestors 'none'"
-# Studio PUTs file bytes to the signed URL, so the policy must name that origin (EXC-809).
+# Studio PUTs file bytes to the upload link, so the policy must name that origin (EXC-809, EXC-1076).
 has_header "connect-src 'self' $STORAGE_ORIGIN;"
 has_header "x-frame-options: DENY"
 has_header "x-content-type-options: nosniff"

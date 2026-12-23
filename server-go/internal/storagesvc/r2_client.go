@@ -24,7 +24,6 @@ type R2Config struct {
 	Endpoint        string // e.g. https://<account_id>.r2.cloudflarestorage.com
 	Region          string // R2 ignores; SDK requires non-empty. Default "auto".
 	Bucket          string // single platform bucket; per-project namespace via key prefix
-	PublicURL       string // optional CDN/custom domain in front of public objects
 	// InternalEndpoint, when set, takes the platform's own calls (head, list,
 	// copy, delete) while links stay signed for Endpoint, the address browsers
 	// use. A single host's store is reachable from provisioning only by its
@@ -132,75 +131,6 @@ func objectKey(projectID, bucketID, userKey string) (string, error) {
 	return prefix + strings.TrimPrefix(cleaned, "/"), nil
 }
 
-// SignedPutURL returns a presigned URL the client can PUT bytes to
-// directly. Excalibase never streams the file content. ttl bounds how
-// long the URL is valid; default 5 min if ttl == 0.
-//
-// Both Content-Type and Content-Length are part of the signature (they
-// appear in X-Amz-SignedHeaders), so the URL authorises one object of one
-// type at one exact length: a client that sends different headers, or a
-// different number of bytes, gets a signature mismatch from the object store
-// rather than an upload. Size must be positive — an unbound length is the
-// bypass this closes.
-func (r *R2Client) SignedPutURL(ctx context.Context, projectID, bucketID, key, mimeType string, size int64, ttl time.Duration) (string, time.Time, error) {
-	if ttl == 0 {
-		ttl = 5 * time.Minute
-	}
-	if mimeType == "" {
-		return "", time.Time{}, fmt.Errorf("r2: content type required to sign an upload")
-	}
-	if size <= 0 {
-		return "", time.Time{}, fmt.Errorf("r2: content length required to sign an upload")
-	}
-	storeKey, err := objectKey(projectID, bucketID, key)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	signed, err := r.presign.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket:        aws.String(r.cfg.Bucket),
-		Key:           aws.String(storeKey),
-		ContentType:   aws.String(mimeType),
-		ContentLength: aws.Int64(size),
-	}, s3.WithPresignExpires(ttl))
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("presign put: %w", err)
-	}
-	return signed.URL, time.Now().Add(ttl), nil
-}
-
-// SignedGetURL returns a presigned URL the client can GET bytes from.
-// Used for private buckets; public buckets return PublicURL() instead.
-//
-// With download set, the signed request also carries
-// response-content-disposition and response-content-type, which S3/R2 apply
-// to the response it serves. That turns an object the browser would execute
-// — markup, SVG, script — into a download of an inert type, on the one path
-// where the platform still has a say. (A public bucket's URL is not signed at
-// all, so nothing can be pinned there; those types are refused at upload
-// instead.)
-func (r *R2Client) SignedGetURL(ctx context.Context, projectID, bucketID, key string, download bool, ttl time.Duration) (string, time.Time, error) {
-	if ttl == 0 {
-		ttl = 5 * time.Minute
-	}
-	storeKey, err := objectKey(projectID, bucketID, key)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	in := &s3.GetObjectInput{
-		Bucket: aws.String(r.cfg.Bucket),
-		Key:    aws.String(storeKey),
-	}
-	if download {
-		in.ResponseContentDisposition = aws.String("attachment")
-		in.ResponseContentType = aws.String("application/octet-stream")
-	}
-	signed, err := r.presign.PresignGetObject(ctx, in, s3.WithPresignExpires(ttl))
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("presign get: %w", err)
-	}
-	return signed.URL, time.Now().Add(ttl), nil
-}
-
 // InternalSignedGetURL mints a read link for the platform's own network, never
 // for a browser: the S3 gateway streams objects through it without holding the
 // store's credentials.
@@ -243,24 +173,6 @@ func (r *R2Client) InternalSignedPutURL(ctx context.Context, projectID, bucketID
 		return "", fmt.Errorf("presign internal put: %w", err)
 	}
 	return signed.URL, nil
-}
-
-// PublicURL returns the static URL for a public-bucket object. Falls back
-// to the R2 public bucket URL pattern when no custom domain is configured.
-// Caller is responsible for ensuring the bucket is actually public — this
-// function just constructs a URL string.
-func (r *R2Client) PublicURL(projectID, bucketID, key string) (string, error) {
-	storeKey, err := objectKey(projectID, bucketID, key)
-	if err != nil {
-		return "", err
-	}
-	if r.cfg.PublicURL != "" {
-		return strings.TrimRight(r.cfg.PublicURL, "/") + "/" + escapeKeyPath(storeKey), nil
-	}
-	// Fallback: R2's default pub-<hash>.r2.dev requires explicit per-bucket
-	// public access enable in the Cloudflare dashboard. Without that,
-	// callers SHOULD configure PublicURL or use signed URLs.
-	return fmt.Sprintf("%s/%s/%s", strings.TrimRight(r.cfg.Endpoint, "/"), url.PathEscape(r.cfg.Bucket), escapeKeyPath(storeKey)), nil
 }
 
 // escapeKeyPath escapes each /-separated segment once, so a key holding %, ? or # stays one path and is not read as

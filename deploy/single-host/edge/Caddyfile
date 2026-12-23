@@ -49,25 +49,38 @@ studio.{$EXCALIBASE_DOMAIN} {
 api.{$EXCALIBASE_DOMAIN} {
 	import tls_mode
 	import security_headers
-	request_body {
-		max_size 10MiB
-	}
-	# Per-project GraphQL (and its realtime WebSocket) and REST.
-	@project path_regexp ^/[^/]+/(graphql|api/v1)(/|$)
-	handle @project {
-		reverse_proxy graphql:10000
-	}
-	# End-user auth: /auth/{orgSlug}/{projectId}/...
-	handle /auth/* {
-		reverse_proxy auth:24000
-	}
-	# Public function invoke and app-user storage: provisioning's edge listener.
-	@public path /functions/v1/* /storage/v1/*
-	handle @public {
+	# An upload link (EXC-1076) takes one body of up to 64 MiB, the most the
+	# platform streams in one request; a bigger file goes up in small parts
+	# through Studio's resumable route. Its own handle and first, like the
+	# other routes that take a bigger body.
+	@storageUpload path_regexp ^/storage/v1/object/upload/[^/]+/[^/]+/[^/]+$
+	handle @storageUpload {
+		request_body {
+			max_size 64MiB
+		}
 		reverse_proxy provisioning:24006
 	}
 	handle {
-		respond 404
+		request_body {
+			max_size 10MiB
+		}
+		# Per-project GraphQL (and its realtime WebSocket) and REST.
+		@project path_regexp ^/[^/]+/(graphql|api/v1)(/|$)
+		handle @project {
+			reverse_proxy graphql:10000
+		}
+		# End-user auth: /auth/{orgSlug}/{projectId}/...
+		handle /auth/* {
+			reverse_proxy auth:24000
+		}
+		# Public function invoke, app-user storage and the file links: provisioning's edge listener.
+		@public path /functions/v1/* /storage/v1/*
+		handle @public {
+			reverse_proxy provisioning:24006
+		}
+		handle {
+			respond 404
+		}
 	}
 }
 

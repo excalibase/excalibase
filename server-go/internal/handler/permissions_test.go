@@ -147,7 +147,8 @@ type fakeInspector struct {
 	schemaErr error
 }
 
-// LiveSchema serves public.orders (id, owner_id, status) for every project.
+// LiveSchema serves public.orders (id, owner_id, status) and an extension's
+// public.spatial_ref_sys for every project.
 func (f *fakeInspector) LiveSchema(_ context.Context, _, schemaName string) (*permissions.LiveSchema, error) {
 	if f.schemaErr != nil {
 		return nil, f.schemaErr
@@ -157,6 +158,7 @@ func (f *fakeInspector) LiveSchema(_ context.Context, _, schemaName string) (*pe
 	}
 	return permissions.NewLiveSchema("public", "", []permissions.TableShape{
 		{Name: "orders", Columns: []string{"id", "owner_id", "status"}},
+		{Name: "spatial_ref_sys", Columns: []string{"srid"}, ExtensionOwned: true},
 	}, nil), nil
 }
 
@@ -316,6 +318,41 @@ func TestPutPermission_UpdateWithoutCheckIsRefusedAndNothingIsStored(t *testing.
 	withCheck := strings.Replace(body, `"columns"`, `"check":{},"columns"`, 1)
 	if w := f.do(http.MethodPut, path, withCheck); w.Code != http.StatusOK {
 		t.Fatalf("the same rule with check {} must be stored, status %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// EXC-1158: a rule on a table an extension owns was stored, and the engine,
+// which does not serve the table, never applied it.
+func TestPutPermission_ExtensionTableIsRefusedAndNothingIsStored(t *testing.T) {
+	f := newPermissionFixture()
+	path := permBase + "/permissions/tables/public.spatial_ref_sys/roles/anon/select"
+	w := f.do(http.MethodPut, path, `{"filter":{},"columns":"*"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "public.spatial_ref_sys belongs to a database extension") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if len(f.store.perms) != 0 || len(f.published.events) != 0 {
+		t.Fatal("a refused write must store and publish nothing")
+	}
+}
+
+// A rule stored on such a table before the refusal stays removable, and it
+// does not stop the save of another rule.
+func TestDeletePermission_StoredExtensionTableRuleCanBeRemoved(t *testing.T) {
+	f := newPermissionFixture()
+	stored := domain.TablePermission{ProjectID: permProjectID, Table: "public.spatial_ref_sys", Role: "anon",
+		Operation: "select", Definition: json.RawMessage(`{"columns":"*","filter":{}}`)}
+	if _, err := f.store.PutPermission(context.Background(), stored); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.do(http.MethodPut, permSelectPath, `{"filter":{},"columns":"*"}`); w.Code != http.StatusOK {
+		t.Fatalf("another rule must still save, status %d: %s", w.Code, w.Body.String())
+	}
+	path := permBase + "/permissions/tables/public.spatial_ref_sys/roles/anon/select"
+	if w := f.do(http.MethodDelete, path, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("delete status %d: %s", w.Code, w.Body.String())
+	}
+	if _, ok := f.store.perms["public.spatial_ref_sys|anon|select"]; ok {
+		t.Fatal("the stored rule is still there")
 	}
 }
 

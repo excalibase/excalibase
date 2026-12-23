@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 // Audit actions a deletion writes. The audit rows outlive the account.
@@ -520,7 +521,10 @@ func (s *Service) purge(ctx context.Context, userID string) error {
 	}
 	// The address stays in the audit details only: the account row is gone.
 	s.audit(ctx, AuditDeleted, "", userID, map[string]any{"email": purged.Email, "orgsDeleted": purged.Orgs})
-	s.deps.Notifier.AccountDeleted(context.WithoutCancel(ctx), purged.Email)
+	// A deletion that finishes after its address was hashed has only the address's digest left, and no one to mail.
+	if !emailhash.IsHashed(purged.Email) {
+		s.deps.Notifier.AccountDeleted(context.WithoutCancel(ctx), purged.Email)
+	}
 	return nil
 }
 

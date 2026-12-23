@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ var orgScopedPrefix = "/api/orgs/{orgId}"
 
 // notOrgScoped are the writes that need no suspended-org gate, each with why.
 var notOrgScoped = map[string]string{
+	"PUT /storage/v1/object/upload/{projectId}/{bucket}/{uploadId}": "a file link carries its own token and sits behind RequireServableProject like the public reads, which refuses a suspended org (TestFileLinksAreRefusedForASuspendedOrg)",
 	"POST /api/credits/terms":                          "the caller's own acceptance of the credit terms; no org, and a suspended account is refused on every request",
 	"POST /api/auth/login":                             "no org in the request; a suspended account is refused at login",
 	"POST /api/auth/login/mfa":                         "second sign-in step; no org, and a suspended account is refused when the session would open",
@@ -179,4 +181,29 @@ func TestSuspendedOrgIsNotRevealedToANonMemberOnProjectMembers(t *testing.T) {
 // goodStandingGuard is the production guard over a world with no suspension.
 func goodStandingGuard(instances storage.InstanceStore) *orgguard.Guard {
 	return orgguard.New(instances, func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil })
+}
+
+// File links are served only for a project the platform may serve (EXC-1076): an
+// owner that is suspended gets the uniform 404 on every link route, before the
+// token is read, and an owner in good standing reaches the handler.
+func TestFileLinksAreRefusedForASuspendedOrg(t *testing.T) {
+	suspended, _ := suspendedMatrixWho(t, true)
+	active, _ := suspendedMatrixWho(t, false)
+	for _, req := range []struct{ method, path string }{
+		{http.MethodGet, "/storage/v1/object/sign/" + matrixProjectA + "/media/a.png?exp=1&sig=x"},
+		{http.MethodHead, "/storage/v1/object/sign/" + matrixProjectA + "/media/a.png?exp=1&sig=x"},
+		{http.MethodPut, "/storage/v1/object/upload/" + matrixProjectA + "/media/upl_1?exp=1&sig=x&size=1&type=text%2Fplain"},
+		{http.MethodGet, "/storage/v1/object/public/" + matrixProjectA + "/media/a.png"},
+	} {
+		blocked := httptest.NewRecorder()
+		suspended.ServeHTTP(blocked, httptest.NewRequest(req.method, req.path, nil))
+		if blocked.Code != http.StatusNotFound {
+			t.Errorf("%s %s: a suspended org's link answered %d, want the uniform 404", req.method, req.path, blocked.Code)
+		}
+		reached := httptest.NewRecorder()
+		active.ServeHTTP(reached, httptest.NewRequest(req.method, req.path, nil))
+		if reached.Code == http.StatusNotFound && reached.Body.String() == blocked.Body.String() {
+			t.Errorf("%s %s: the gate answered an org in good standing as it does a suspended one", req.method, req.path)
+		}
+	}
 }

@@ -181,10 +181,32 @@ func (refusingInsertStore) Insert(context.Context, domain.MigrationRecord) (bool
 	return false, errors.New("platform database is down")
 }
 
-func TestApplyMigration_AnAppliedMigrationThatCannotBeRecordedIsAnError(t *testing.T) {
+// The RUNNING record is saved before the script runs, so a platform database that is down means nothing ran.
+func TestApplyMigration_ARunningRecordThatCannotBeSavedRunsNothing(t *testing.T) {
 	env := newGuardEnv(t)
 	env.svc.history = NewMigrationHistory(refusingInsertStore{NewMemoryMigrationHistoryStore()}, t.TempDir())
 	env.svc.recordBackoff = time.Millisecond
+	rec, err := env.apply(t, "V1", "CREATE TABLE kept (id int)")
+	if err == nil || errors.Is(err, ErrMigrationNotRecorded) || rec != nil {
+		t.Fatalf("rec=%+v err=%v, want a plain error: nothing ran", rec, err)
+	}
+	if _, qErr := env.app.Exec("SELECT 1 FROM kept"); qErr == nil {
+		t.Error("the script ran without a record to say so")
+	}
+}
+
+type refusingSettleStore struct{ MigrationHistoryStore }
+
+func (refusingSettleStore) Settle(context.Context, domain.MigrationRecord) (bool, error) {
+	return false, errors.New("platform database is down")
+}
+
+func TestApplyMigration_AnAppliedMigrationThatCannotBeRecordedIsAnError(t *testing.T) {
+	env := newGuardEnv(t)
+	env.svc.history = NewMigrationHistory(refusingSettleStore{NewMemoryMigrationHistoryStore()}, t.TempDir())
+	env.svc.recordBackoff = time.Millisecond
+	env.svc.settleGiveUp = 50 * time.Millisecond
+	env.svc.syncWait = 20 * time.Second
 	script := "CREATE TABLE kept (id int)"
 	rec, err := env.apply(t, "V1", script)
 	if !errors.Is(err, ErrMigrationNotRecorded) || rec != nil {

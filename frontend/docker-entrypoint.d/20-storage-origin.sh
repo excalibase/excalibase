@@ -1,10 +1,10 @@
 #!/bin/sh
 # Allow Studio's page to send file bytes to the storage origin (EXC-809).
 #
-# Studio uploads by PUTting straight to a presigned URL, so the page policy's
-# connect-src must name the origin those URLs point at. That origin is
-# STORAGE_PUBLIC_ORIGIN, set from the same value the platform signs for
-# (provisioning's STORAGE_ENDPOINT), so the policy and the links cannot drift.
+# Studio uploads by PUTting to a link on the platform's own address (EXC-1076),
+# so the page policy's connect-src must name the origin those links point at.
+# That origin is STORAGE_PUBLIC_ORIGIN, set from the same value the platform
+# builds its links from, so the policy and the links cannot drift.
 #
 #   unset  -> connect-src stays 'self'; uploads will fail, loudly, not silently open
 #   bare scheme://host[:port] (one trailing slash allowed) -> added to connect-src

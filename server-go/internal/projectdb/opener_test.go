@@ -504,3 +504,25 @@ func TestOpenOwner_RefusesNotServableProject(t *testing.T) {
 		t.Fatal("opened the owner pool of a project under teardown")
 	}
 }
+
+// EXC-1169: an unpromoted read replica has no excalibase_scheduler login and
+// refuses writes, so the function scheduler's sweep must not be handed it. A
+// promotion makes its row a primary, which is swept.
+func TestServableProjectIDs_SkipsUnpromotedReadReplicas(t *testing.T) {
+	o := NewOpener(testStore(t,
+		&domain.DatabaseInstance{ProjectID: "proj_source", Status: "ACTIVE"},
+		&domain.DatabaseInstance{ProjectID: "proj_replica", Status: "ACTIVE",
+			Kind: domain.KindReadReplica, SourceProjectID: "proj_source"},
+		&domain.DatabaseInstance{ProjectID: "proj_promoted", Status: "ACTIVE", Kind: domain.KindPrimary},
+	), fakeVault{data: appCreds()}, Overrides{}, PoolLimits{})
+	defer o.Close()
+
+	ids, err := o.ServableProjectIDs(context.Background())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"proj_promoted", "proj_source"}) {
+		t.Errorf("swept projects: got %v, want [proj_promoted proj_source]", ids)
+	}
+}

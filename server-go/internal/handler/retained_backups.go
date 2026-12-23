@@ -25,12 +25,18 @@ type RetainedBackupsHandler struct {
 	source  storage.RetainedServiceBackupReader
 	members creditMembers
 	actions heldBackupActions
+
+	downloads heldDownloadSlots
+	// downloadStall is how long a silent client or store is waited for; zero is linkReadStall.
+	downloadStall time.Duration
 }
 
 // heldBackupActions is what restoring and downloading a held backup is done by.
 type heldBackupActions interface {
 	Restore(ctx context.Context, req service.HeldRestoreRequest) (*service.HeldRestoreStarted, error)
 	DownloadLink(ctx context.Context, req service.HeldDownloadRequest) (*service.HeldDownloadLink, error)
+	AuthorizeDownload(ctx context.Context, req service.HeldServeRequest) (*service.HeldDownloadTarget, error)
+	RecordDownloadStart(ctx context.Context, target *service.HeldDownloadTarget, clientIP, rangeHeader string)
 }
 
 // SetActions mounts the restore and download routes; without it the handler stays read-only.

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
@@ -44,6 +45,7 @@ type StorageHandler struct {
 	runtimeSecret string                // shared secret for /internal/storage/* (Phase 10)
 	tusd          *tusd.Handler         // resumable/multipart uploads; nil = feature disabled
 	orgGuard      *orgguard.Guard       // refuses a runtime callback for a project that may not run
+	downloadStall time.Duration         // how long a download waits on a silent side; zero is linkReadStall
 }
 
 func NewStorageHandler(svc *storagesvc.Service, store storage.InstanceStore) *StorageHandler {
@@ -126,28 +128,10 @@ func (h *StorageHandler) Routes(r chi.Router) {
 // would otherwise reject anonymous access.
 func (h *StorageHandler) PublicRoutes(r chi.Router) {
 	r.Get("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
+	r.Head("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
 	r.Get("/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
-}
-
-// PublicOriginGetObject is the public origin (STORAGE_PUBLIC_URL is <platform address>/storage/v1/public-origin): public links are that origin plus the store key
-// projects/<project>/buckets/<bucketID>/<key>. It serves only objects of public buckets and answers 404 to everything
-// else, a private bucket's files included, so a known store key reads nothing it should not.
-func (h *StorageHandler) PublicOriginGetObject(w http.ResponseWriter, r *http.Request) {
-	key, ok := publicOriginKey(r)
-	if !ok {
-		httpError(w, errNotFound, http.StatusNotFound)
-		return
-	}
-	target, err := h.svc.PublicOriginURL(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, "bucketId"), key)
-	if errors.Is(err, storagesvc.ErrObjectNotFound) {
-		httpError(w, errNotFound, http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		storageError(w, "public origin object", err)
-		return
-	}
-	http.Redirect(w, r, target, http.StatusFound)
+	r.Head("/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
+	h.LinkRoutes(r)
 }
 
 // publicOriginKey decodes the key exactly once. chi matches on RawPath when Go keeps one (a non-canonical escape),
@@ -335,27 +319,6 @@ func (h *StorageHandler) DeleteObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// PublicGetObject serves anonymous reads from public buckets via a 302
-// redirect to the R2 public URL. We redirect rather than proxying bytes
-// so Excalibase doesn't pay egress on every download. Cloudflare edge
-// caches the redirect target.
-func (h *StorageHandler) PublicGetObject(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	bucketName := chi.URLParam(r, "bucket")
-	key := strings.TrimPrefix(chi.URLParam(r, "*"), "/")
-	out, err := h.svc.SignDownloadURL(r.Context(), projectID, bucketName, key)
-	if err != nil {
-		storageError(w, "public object", err)
-		return
-	}
-	if !out.Public {
-		// Bucket is private — refuse on the public path.
-		httpError(w, "not a public bucket", http.StatusForbidden)
-		return
-	}
-	http.Redirect(w, r, out.URL, http.StatusFound)
 }
 
 // tierFor looks up the project's tier, which decides the storage quota. A

@@ -4,6 +4,7 @@ import { serverErrorMessage } from '../utils/serverError';
 import { AllowList } from './AllowList';
 import { Button } from './Button';
 import { RoleGate } from './shared/RoleGate';
+import { useProjectRead } from '../hooks/useProjectGate';
 
 // CorsOriginsCard lists and edits the browser origins the project's API
 // answers. A page on any other origin gets an opaque CORS failure.
@@ -13,6 +14,8 @@ export function CorsOriginsCard({ projectId }: { readonly projectId: string }) {
   const remove = useRemoveCorsOrigin(projectId);
   const clearWildcard = useClearCorsWildcard(projectId);
   const busy = add.isPending || remove.isPending || clearWildcard.isPending;
+  const read = useProjectRead(projectId, 'developer');
+  if (read.blocked) return null;
 
   return (
     <div className="rounded-lg border border-border-primary bg-surface-card p-4" data-testid="cors-origins-card">

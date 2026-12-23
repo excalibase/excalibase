@@ -202,7 +202,7 @@ echo "== install"
 ./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS $REGISTRY_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || smoke_leave 1 "init refused the install"
 # The disks file needs the variables init.sh --apps just wrote, so it joins the compose arguments only now.
 P="$P ${DISKS_ARGS:-}"
-sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|; s|^STORAGE_PUBLIC_URL=.*|STORAGE_PUBLIC_URL=https://api.localhost:'"$PORT"'/storage/v1/public-origin|' "$W/.env"
+sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|; s|^STORAGE_PUBLIC_URL=.*|STORAGE_PUBLIC_URL=https://api.localhost:'"$PORT"'/storage/v1/public-origin|; s|^API_PUBLIC_ORIGIN=.*|API_PUBLIC_ORIGIN=https://api.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${APP_REGISTRY:-}" ] && [ -n "${SITE_BUILDS:-}" ] && APP_PREVIEWS=1
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
@@ -391,7 +391,8 @@ case "$bq" in *" 200"|*" 201") ok "bucket created" ;; *) ko "bucket: $bq" ;; esa
 printf 'kept on a single host' > "$W/hello.txt"
 U=$(c -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' https://studio.localhost:$PORT/api/projects/$PID/storage/buckets/smoke-files/upload-url -d '{"key":"hello.txt","mimeType":"text/plain","size":21}')
 URL=$(echo "$U" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("url",""))' 2>/dev/null)
-case "$URL" in https://files.localhost:$PORT/*) ok "upload link signed for files.<domain>" ;; *) ko "upload link: ${U:0:300}" ;; esac
+case "$URL" in https://api.localhost:$PORT/storage/v1/object/upload/*) ok "upload link is on the API address (EXC-1076)" ;; *) ko "upload link: ${U:0:300}" ;; esac
+case "$U" in *files.localhost*|*bkt_*|*excalibase-storage*|*X-Amz*) ko "upload answer names the store: ${U:0:300}" ;; *) ok "upload answer names no store" ;; esac
 pre=$(c -i -X OPTIONS "$URL" -H "Origin: https://studio.localhost:$PORT" -H 'Access-Control-Request-Method: PUT' -H 'Access-Control-Request-Headers: content-type' | tr -d '\r' | grep -i '^access-control-allow-origin')
 [ -n "$pre" ] && ok "browser preflight allowed ($pre)" || ko "no CORS on the file bucket"
 put=$(c -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: text/plain' --data-binary @"$W/hello.txt" "$URL")

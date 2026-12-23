@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useProjectRead } from './useProjectGate';
 import type { SqlFinding } from '../types/schema';
 
 export interface MigrationRecord {
@@ -9,8 +10,10 @@ export interface MigrationRecord {
   name: string;
   description?: string;
   sql: string;
-  status: 'APPLIED' | 'FAILED';
-  appliedAt: string;
+  // RUNNING: the migration runs in the background and answers by this record until it ends.
+  status: 'APPLIED' | 'FAILED' | 'RUNNING';
+  appliedAt?: string;
+  startedAt?: string;
   executionTimeMs: number;
   errorMessage?: string;
   checksum: string;
@@ -24,14 +27,25 @@ export interface MigrationRequest {
   sql: string;
 }
 
-export const useMigrations = (projectId: string) => {
+// How often the list is read again while a migration runs in the background.
+export const MIGRATION_POLL_MS = 3000;
+
+// The call waits up to 20 s for a short migration, after taking the database's lock; 30 s is not always enough.
+export const MIGRATION_POST_TIMEOUT_MS = 60000;
+
+const isRunning = (history: MigrationRecord[] | undefined) => history?.some((m) => m.status === 'RUNNING') ?? false;
+
+// useMigrations reads the history, and again every few seconds for as long as one of its migrations is RUNNING.
+export const useMigrations = (projectId: string, pollMs: number = MIGRATION_POLL_MS) => {
+  const { ask } = useProjectRead(projectId, 'developer');
   return useQuery({
     queryKey: ['migrations', projectId],
     queryFn: async () => {
       const response = await api.get<MigrationRecord[]>(`/provision/${projectId}/migrations`);
       return response.data;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && ask,
+    refetchInterval: (query) => (isRunning(query.state.data) ? pollMs : false),
   });
 };
 
@@ -41,7 +55,8 @@ export const useApplyMigration = (projectId: string) => {
     mutationFn: async (request: MigrationRequest) => {
       const response = await api.post<MigrationRecord>(
         `/provision/${projectId}/migrations`,
-        request
+        request,
+        { timeout: MIGRATION_POST_TIMEOUT_MS },
       );
       return response.data;
     },
@@ -73,10 +88,10 @@ export const usePlanMigration = (projectId: string) =>
     },
   });
 
-// nextMigrationVersion is V<n+1> over the highest V<n> an applied migration holds; a failed attempt holds no version.
+// nextMigrationVersion is V<n+1> over the highest V<n> an applied or running migration holds; a failed attempt holds no version.
 export function nextMigrationVersion(history: MigrationRecord[]): string {
   const numbers = history
-    .filter((m) => m.status === 'APPLIED')
+    .filter((m) => m.status === 'APPLIED' || m.status === 'RUNNING')
     .map((m) => /^V(\d+)$/.exec(m.version)?.[1])
     .filter((n): n is string => n !== undefined)
     .map(Number);

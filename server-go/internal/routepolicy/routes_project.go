@@ -67,6 +67,7 @@ var provisionRows = []Row{
 	{Methods: post, Pattern: "/api/provision/{projectId}/audit/enable", Trust: trustNone, Auth: AuthSession, Action: authz.DatabaseEnableAudit, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "restarts the database to preload pgaudit", Database: true},
 	{Methods: get, Pattern: "/api/provision/{projectId}/migrations/", Auth: AuthSession, Action: authz.SchemaListMigrations, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, MySQLRefusal: MySQLNoMigrations, Discloses: NoSecret},
 	{Methods: post, Pattern: "/api/provision/{projectId}/migrations/", Trust: trustNone, Auth: AuthSession, Action: authz.SchemaApplyMigration, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, MySQLRefusal: MySQLNoMigrations},
+	{Methods: get, Pattern: "/api/provision/{projectId}/migrations/{migrationId}", Auth: AuthSession, Action: authz.SchemaListMigrations, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, MySQLRefusal: MySQLNoMigrations, Discloses: NoSecret},
 	{Methods: post, Pattern: "/api/provision/{projectId}/migrations/pending", Trust: trustNone, Auth: AuthSession, Action: authz.SchemaListMigrations, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, MySQLRefusal: MySQLNoMigrations, Discloses: NoSecret},
 
 	{Methods: get, Pattern: "/api/provision/{projectId}/advisors", Auth: AuthSession, Action: authz.DatabaseRunAdvisors, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret, Note: "read-only catalog checks; names permission rules, so the rung that reads them", Database: true, MySQL: true},
@@ -216,10 +217,20 @@ var projectRows = []Row{
 // invocation, the Deno runtime's callbacks, the public object fast-path and
 // the service-only mail relay.
 var runtimeRows = []Row{
-	{Methods: get, Pattern: "/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerBucketVisibility, Discloses: NoSecret, Note: "the public origin: serves only objects of public buckets, 404 for the rest"},
-	{Methods: get, Pattern: "/storage/v1/object/public/{projectId}/{bucket}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerBucketVisibility, Discloses: NoSecret, Note: "serves only buckets the tenant marked public"},
+	{Methods: getHead, Pattern: "/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerBucketVisibility, Discloses: NoSecret, Note: "the public origin: streams only objects of public buckets, 404 for the rest"},
+	{Methods: getHead, Pattern: "/storage/v1/object/public/{projectId}/{bucket}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerBucketVisibility, Discloses: NoSecret, Note: "streams only buckets the tenant marked public, 404 for the rest"},
+	// Links on our own host (EXC-1076): the token in the query is the credential.
+	{Methods: getHead, Pattern: "/storage/v1/object/sign/{projectId}/{bucket}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerSignedLink, Discloses: NoSecret, Note: "a download link: our own short-lived HMAC token names project, bucket id, key and expiry; any failure is the same 404"},
+	{Methods: put, Pattern: "/storage/v1/object/upload/{projectId}/{bucket}/{uploadId}", Trust: trustNone, Auth: AuthPublic, Param: ParamProject, Owner: OwnerSignedLink, Discloses: NoSecret, Note: "an upload link: the token pins the staged upload, type and length; the confirm still applies the bucket's limits and the quota"},
+	{Methods: options, Pattern: "/storage/v1/object/sign/{projectId}/{bucket}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerSignedLink, Discloses: NoSecret, Note: "CORS preflight of a link; answers no data"},
+	{Methods: options, Pattern: "/storage/v1/object/upload/{projectId}/{bucket}/{uploadId}", Auth: AuthPublic, Param: ParamProject, Owner: OwnerSignedLink, Discloses: NoSecret, Note: "CORS preflight of a link; answers no data"},
 	{Methods: anyVerb, Pattern: "/functions/v1/{projectId}/http/*", Trust: trustExempt, TrustWhy: whyInvokeDeployedFunction, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerFunctionAudience, Discloses: NoSecret},
 	{Methods: anyVerb, Pattern: "/functions/v1/{projectId}/{fnId}", Trust: trustExempt, TrustWhy: whyInvokeDeployedFunction, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerFunctionAudience, Discloses: NoSecret},
+	// Resumable upload for apps and the SDK (EXC-1076): the same sign-in and bucket rule as upload-url.
+	{Methods: tusReads, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus", Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess, Discloses: NoSecret},
+	{Methods: tusWrites, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},
+	{Methods: tusReads, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus/*", Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess, Discloses: NoSecret},
+	{Methods: tusWrites, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/tus/*", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},
 	// App users reach a bucket through its access rule (EXC-560).
 	{Methods: post, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/upload-url", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},
 	{Methods: post, Pattern: "/storage/v1/{projectId}/buckets/{bucket}/confirm-upload", Trust: trustNone, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerBucketAccess},

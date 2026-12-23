@@ -15,7 +15,7 @@ func TestBuildStorageService_UsesTheFileStoreOnly(t *testing.T) {
 	if buildStorageService(backupsOnly, nil) != nil {
 		t.Fatal("the backup store's key turned customer file storage on")
 	}
-	files := config.AppConfig{FileStorage: config.FileStorageConfig{
+	files := config.AppConfig{PublicBaseURL: "https://api.example.test", FileStorage: config.FileStorageConfig{
 		AccessKeyID: "k", SecretAccessKey: "s", Endpoint: "https://r2.example", Bucket: "excalibase-files", Region: "auto",
 	}}
 	if buildStorageService(files, nil) == nil {

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { nextMigrationVersion, useApplyMigration, useMigrations, usePlanMigration, type MigrationRecord, type MigrationRequest } from '../../../../hooks/useMigrations';
 import type { HeldQuery } from '../../../../hooks/useSchemaQuery';
@@ -13,6 +13,7 @@ import { MigrationForm } from './MigrationForm';
 import { useAccountNames } from '../app/useAccountNames';
 import type { NameOf } from '../app/deployRows';
 import { RoleGate, RoleReason } from '../../../shared/RoleGate';
+import { useProjectGate, useProjectRead } from '../../../../hooks/useProjectGate';
 
 const DEFAULT_SQL = `-- Example: add a new table
 CREATE TABLE IF NOT EXISTS orders (
@@ -24,6 +25,30 @@ CREATE TABLE IF NOT EXISTS orders (
 
 type Outcome = { readonly ok: boolean; readonly text: string } | null;
 
+function StatusBadge({ status }: { readonly status: MigrationRecord['status'] }) {
+  if (status === 'APPLIED') return <Badge tone="ok">Applied</Badge>;
+  if (status === 'RUNNING') return <Badge tone="warn">Running</Badge>;
+  return <Badge tone="bad">Failed</Badge>;
+}
+
+// A migration still RUNNING has no end time yet: its list row shows when it started, and no duration.
+const whenOf = (m: MigrationRecord) => (m.status === 'RUNNING' ? `Started ${formatInstant(m.startedAt)}` : formatInstant(m.appliedAt));
+const durationOf = (m: MigrationRecord) => (m.status === 'RUNNING' ? '' : `${m.executionTimeMs}ms`);
+
+// Says, once, how each migration that was RUNNING on the previous read ended.
+function useAnnounceEnded(history: readonly MigrationRecord[]) {
+  const running = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const before = running.current;
+    const now = new Map<string, string>();
+    for (const m of history) {
+      if (m.status === 'RUNNING') now.set(m.id, m.version);
+      else if (before.has(m.id)) (m.status === 'APPLIED' ? toast.success : toast.error)(`${m.version} ${m.status === 'APPLIED' ? 'applied' : 'failed'}`);
+    }
+    running.current = now;
+  }, [history]);
+}
+
 function History({ migrations, nameOf }: { readonly migrations: readonly MigrationRecord[]; readonly nameOf: NameOf }) {
   return (
     <div className={tableWrap}>
@@ -34,10 +59,10 @@ function History({ migrations, nameOf }: { readonly migrations: readonly Migrati
             <tr key={m.id}>
               <td className={`${td} font-mono font-semibold text-purple-400`}>{m.version}</td>
               <td className={`${td} text-text-primary`}>{m.name}{m.description && <span className="block text-xs text-text-tertiary">{m.description}</span>}</td>
-              <td className={td}>{m.status === 'APPLIED' ? <Badge tone="ok">Applied</Badge> : <Badge tone="bad">Failed</Badge>}</td>
-              <td className={`${td} text-text-tertiary`}>{formatInstant(m.appliedAt)}</td>
+              <td className={td}><StatusBadge status={m.status} /></td>
+              <td className={`${td} text-text-tertiary`}>{whenOf(m)}</td>
               <td className={`${td} text-text-tertiary`}>{m.appliedBy ? (nameOf(m.appliedBy) ?? 'Another account') : ''}</td>
-              <td className={`${td} text-text-tertiary`}>{m.executionTimeMs}ms</td>
+              <td className={`${td} text-text-tertiary`}>{durationOf(m)}</td>
               <td className={`${td} font-mono text-xs text-text-tertiary`}>{m.checksum?.slice(0, 8)}</td>
             </tr>
           ))}
@@ -51,6 +76,8 @@ function History({ migrations, nameOf }: { readonly migrations: readonly Migrati
 export function MigrationsView({ project }: { readonly project: DatabaseInstance }) {
   const projectId = project.projectId;
   const list = useMigrations(projectId);
+  const read = useProjectRead(projectId, 'developer');
+  const { reason } = useProjectGate(projectId, 'developer', 'seeing migrations');
   const nameOf = useAccountNames(projectId);
   const { mutate: apply, isPending: applying, reset: resetApply } = useApplyMigration(projectId);
   const { mutate: plan, isPending: reviewing, reset: resetPlan } = usePlanMigration(projectId);
@@ -63,6 +90,7 @@ export function MigrationsView({ project }: { readonly project: DatabaseInstance
   const submission = useRef(0);
 
   const history = list.data ?? [];
+  useAnnounceEnded(history);
   const forget = () => { submission.current += 1; resetPlan(); setHeld(null); setReviewed(null); };
   const edit = (changes: Partial<MigrationRequest>) => { submission.current += 1; setForm({ ...form, ...changes }); setHeld(null); setReviewed(null); };
   const openForm = () => { forget(); resetApply(); setRefusal(null); setOutcome(null); setForm({ version: nextMigrationVersion(history), name: '', description: '', sql: DEFAULT_SQL }); setOpen(true); };
@@ -77,6 +105,10 @@ export function MigrationsView({ project }: { readonly project: DatabaseInstance
           const text = `${record.version} applied in ${record.executionTimeMs}ms`;
           setOutcome({ ok: true, text });
           toast.success(text);
+          setOpen(false);
+        } else if (record.status === 'RUNNING') {
+          // 202: the migration goes on in the background, whether or not this page stays open.
+          setOutcome({ ok: true, text: `${record.version} is running. It keeps running if you leave this page; the list below updates when it ends.` });
           setOpen(false);
         } else setOutcome({ ok: false, text: record.errorMessage ?? 'The migration failed' });
       },
@@ -101,6 +133,7 @@ export function MigrationsView({ project }: { readonly project: DatabaseInstance
     });
   };
 
+  if (read.blocked) return <EmptyView testId="migrations-page" title="Migrations are not shown for your role">{reason}</EmptyView>;
   if (list.isPending) return <ListLoading />;
   if (list.isError) return <LoadFailed what="migrations" error={list.error} onRetry={() => { void list.refetch(); }} />;
   return (

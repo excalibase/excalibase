@@ -72,7 +72,8 @@ func projectStateOf(instances storage.InstanceStore) func(context.Context, strin
 			return duework.ProjectGone, nil
 		case inst.NoDatabase || inst.DBType == domain.MySQL:
 			return duework.ProjectNoScheduler, nil
-		case !domain.IsActive(inst.Status):
+		case !domain.IsActive(inst.Status), inst.IsReadReplica():
+			// A read replica's row waits: a promotion makes it a primary.
 			return duework.ProjectPaused, nil
 		}
 		return duework.ProjectServable, nil

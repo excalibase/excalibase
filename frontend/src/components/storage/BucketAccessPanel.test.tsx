@@ -74,7 +74,7 @@ describe('Storage — app access rules', () => {
     vi.mocked(api.put).mockRejectedValue({ message: 'x', response: { status: 403, data: { error: 'insufficient project role' } } });
     renderPanel({ authenticated: { read: 'own' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save access' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('insufficient project role');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your role does not allow this.');
   });
 });
 

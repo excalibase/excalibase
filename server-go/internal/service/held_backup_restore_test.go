@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
 
 const (
@@ -94,9 +95,10 @@ type restoreStore struct {
 	// breaksAfter > 0 makes the stream fail after that many bytes.
 	breaksAfter int
 	openedKeys  []string
-	signedKey   string
-	signedTTL   time.Duration
-	signedName  string
+	// reads lists every Head and Get the download path made, ranges the Range each Get carried.
+	reads   []string
+	ranges  []string
+	headErr error
 }
 
 func (s *restoreStore) Download(_ context.Context, bucket, key string) (io.ReadCloser, error) {
@@ -110,9 +112,18 @@ func (s *restoreStore) Download(_ context.Context, bucket, key string) (io.ReadC
 	return io.NopCloser(strings.NewReader(s.body)), nil
 }
 
-func (s *restoreStore) PresignGet(_ context.Context, bucket, key, filename string, ttl time.Duration) (string, error) {
-	s.signedKey, s.signedTTL, s.signedName = bucket+"/"+key, ttl, filename
-	return "https://store.example/" + key + "?sig=1", nil
+func (s *restoreStore) Head(_ context.Context, bucket, key string) (*storagesvc.StreamedObject, error) {
+	s.reads = append(s.reads, "head "+bucket+"/"+key)
+	if s.headErr != nil {
+		return nil, s.headErr
+	}
+	return &storagesvc.StreamedObject{ContentLength: int64(len(s.body)), ETag: "etag-1", LastModified: time.Unix(1_700_000_000, 0)}, nil
+}
+
+func (s *restoreStore) Get(_ context.Context, bucket, key, rangeHeader string) (*storagesvc.StreamedObject, error) {
+	s.reads = append(s.reads, "get "+bucket+"/"+key)
+	s.ranges = append(s.ranges, rangeHeader)
+	return &storagesvc.StreamedObject{Body: io.NopCloser(strings.NewReader(s.body)), ContentLength: int64(len(s.body)), ETag: "etag-1"}, nil
 }
 
 // restoreLoader plays the database: it reads the whole object from stdin and answers with the mark it was given.
@@ -188,9 +199,9 @@ func newRestoreFixture(t *testing.T, record storage.RetainedServiceBackup) *rest
 	newInst.ProjectID, newInst.OrgID, newInst.DatabaseName = restoreNewDB, restoreOrg, "newdb"
 	f.restorer = NewHeldBackupRestorer(HeldBackupRestorerDeps{
 		Backups: f.backups, Containers: restoreContainers{&domain.Project{ID: restoreContainer, OrgID: restoreOrg, Status: domain.ProjectActive}},
-		Databases: f.databases, Instances: restoreInstances{newInst}, Storage: StaticBackupStorage(&domain.S3Credentials{Bucket: "platform-backups"}),
+		Databases: f.databases, Instances: restoreInstances{newInst}, Storage: StaticBackupStorage(&domain.S3Credentials{Bucket: "platform-backups", SecretAccessKey: "store-secret"}),
 		Open:  func(context.Context, *domain.S3Credentials) (HeldObjectStore, error) { return f.store, nil },
-		Audit: f.audit, Now: func() time.Time { return f.now }})
+		Audit: f.audit, Now: func() time.Time { return f.now }, LinkOrigin: heldTestOrigin})
 	f.restorer.SetLoader(domain.ModeK8s, f.loader)
 	return f
 }
@@ -462,24 +473,6 @@ func TestARestoreNeverReadsAnObjectOutsideTheBackupsOwnPrefixOrBucket(t *testing
 	}
 }
 
-func TestADownloadLinkIsShortLivedNamedAndAudited(t *testing.T) {
-	f := newRestoreFixture(t, heldBackupRecord())
-	link, err := f.restorer.DownloadLink(context.Background(), HeldDownloadRequest{OrgID: restoreOrg, BackupID: restoreBackupID, ActorID: "u1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.store.signedKey != "platform-backups/database/"+restoreContainer+"/olddb/hb-1.dump" || f.store.signedTTL != HeldDownloadLinkTTL ||
-		HeldDownloadLinkTTL > time.Hour || f.store.signedName != "shop-hb-1.dump" || !strings.HasPrefix(link.URL, "https://") {
-		t.Fatalf("signed %s ttl %v name %q link %+v", f.store.signedKey, f.store.signedTTL, f.store.signedName, link)
-	}
-	if !link.ExpiresAt.Equal(f.now.Add(HeldDownloadLinkTTL)) {
-		t.Fatalf("expires %v", link.ExpiresAt)
-	}
-	if got := f.audit.actions(); len(got) != 1 || got[0] != "held_backup.download" || f.audit.rows[0].UserID != "u1" {
-		t.Fatalf("audit %v", got)
-	}
-}
-
 func TestADownloadWorksForAKindRestoreDoesNotKnowAndIsRefusedForFilesOrForeignObjects(t *testing.T) {
 	unknown := heldBackupRecord()
 	unknown.Kind, unknown.Type = "app-volume", "volume_tar"
@@ -497,8 +490,8 @@ func TestADownloadWorksForAKindRestoreDoesNotKnowAndIsRefusedForFilesOrForeignOb
 	foreign := heldBackupRecord()
 	foreign.Location = "s3://platform-backups/database/prj-bbbbbbbbbbbb/olddb/hb-1.dump"
 	h := newRestoreFixture(t, foreign)
-	if _, err := h.restorer.DownloadLink(context.Background(), HeldDownloadRequest{OrgID: restoreOrg, BackupID: restoreBackupID}); err == nil || h.store.signedKey != "" {
-		t.Fatalf("a location outside the backup's prefix is never signed: %v", err)
+	if _, err := h.restorer.DownloadLink(context.Background(), HeldDownloadRequest{OrgID: restoreOrg, BackupID: restoreBackupID}); err == nil {
+		t.Fatalf("a location outside the backup's prefix gets no link: %v", err)
 	}
 	bad := heldBackupRecord()
 	bad.Status = "FAILED"

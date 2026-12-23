@@ -109,6 +109,9 @@ const (
 	OwnerFunctionAudience Owner = "JWT aud names the project"
 	// OwnerBucketVisibility is the bucket's own public flag.
 	OwnerBucketVisibility Owner = "bucket public flag"
+	// OwnerSignedLink is the link's own token: an HMAC over the operation,
+	// project, bucket id, key or upload id and expiry, checked in constant time.
+	OwnerSignedLink Owner = "storagesvc.LinkSigner token"
 	// OwnerBucketAccess is a project JWT plus the bucket's access rule for
 	// the token's role (EXC-560).
 	OwnerBucketAccess Owner = "JWT aud names the project; bucket access rule for its role"

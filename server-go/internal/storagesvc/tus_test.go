@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // memBucketStore is a tiny in-memory BucketStore for exercising the service
@@ -117,7 +118,9 @@ func newTestService(t *testing.T, store BucketStore, tierQuotas map[string]int64
 	if err != nil {
 		t.Fatalf("r2 client: %v", err)
 	}
-	return NewService(store, r2, tierQuotas)
+	svc := NewService(store, r2, tierQuotas)
+	svc.SetLinkSigner(testSigner(t, time.Now()))
+	return svc
 }
 
 // A resumable upload lands in the bucket's staging namespace, under the id it

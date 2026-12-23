@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -13,6 +13,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
+
+	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
 
 // AWSS3Uploader is the production S3Uploader. It uses
@@ -212,17 +215,41 @@ func (u *AWSS3Uploader) List(ctx context.Context, bucket, prefix string) ([]S3Ob
 	return out, nil
 }
 
-// PresignGet signs a read link for one object that expires after ttl and is saved as filename, so a browser
-// downloads it rather than showing it.
-func (u *AWSS3Uploader) PresignGet(ctx context.Context, bucket, key, filename string, ttl time.Duration) (string, error) {
-	signed, err := s3.NewPresignClient(u.client).PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket:                     aws.String(bucket),
-		Key:                        aws.String(key),
-		ResponseContentDisposition: aws.String(`attachment; filename="` + filename + `"`),
-		ResponseContentType:        aws.String("application/octet-stream"),
-	}, s3.WithPresignExpires(ttl))
+// Head says what one object is, with no body.
+func (u *AWSS3Uploader) Head(ctx context.Context, bucket, key string) (*storagesvc.StreamedObject, error) {
+	out, err := u.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
-		return "", fmt.Errorf("s3 presign %s/%s: %w", bucket, key, err)
+		return nil, readError(bucket, key, err)
 	}
-	return signed.URL, nil
+	return &storagesvc.StreamedObject{ContentLength: aws.ToInt64(out.ContentLength),
+		ETag: strings.Trim(aws.ToString(out.ETag), `"`), LastModified: aws.ToTime(out.LastModified)}, nil
+}
+
+// Get opens one object; rangeHeader is the reader's Range value or "".
+func (u *AWSS3Uploader) Get(ctx context.Context, bucket, key, rangeHeader string) (*storagesvc.StreamedObject, error) {
+	in := &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
+	if rangeHeader != "" {
+		in.Range = aws.String(rangeHeader)
+	}
+	out, err := u.client.GetObject(ctx, in)
+	if err != nil {
+		return nil, readError(bucket, key, err)
+	}
+	return &storagesvc.StreamedObject{Body: out.Body, Partial: out.ContentRange != nil,
+		ContentLength: aws.ToInt64(out.ContentLength), ContentRange: aws.ToString(out.ContentRange),
+		ETag: strings.Trim(aws.ToString(out.ETag), `"`), LastModified: aws.ToTime(out.LastModified)}, nil
+}
+
+// readError tells a missing object and an impossible range apart from a store that failed.
+func readError(bucket, key string, err error) error {
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.ErrorCode() {
+		case "NoSuchKey", "NotFound":
+			return storagesvc.ErrObjectNotFound
+		case "InvalidRange":
+			return storagesvc.ErrRangeNotSatisfiable
+		}
+	}
+	return fmt.Errorf("s3 read %s/%s: %w", bucket, key, err)
 }

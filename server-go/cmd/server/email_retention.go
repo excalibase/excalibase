@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/emailhash"
@@ -14,12 +15,11 @@ import (
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
-// A deleted account's address stays readable 20 days (Vietnam Decree 356 Art 5), then a leader-only sweep hashes
-// it everywhere the platform kept it (EXC-1111d).
+// The address of an account asked to be deleted stays readable until accountdelete.HashAddressAfter from the request
+// (Vietnam Decree 356 Art 5), then a leader-only sweep hashes it everywhere the platform kept it, the account gone or not (EXC-1111d, EXC-1139).
 const (
 	emailRetentionLockID   int64 = 0x6572_6574_656d_0c01
 	emailRetentionInterval       = time.Hour
-	emailRetentionDays           = 20
 	emailRetentionBatch          = 200
 	// emailRetentionMaxBatches bounds one tick, so a backlog is worked off over several ticks.
 	emailRetentionMaxBatches = 25
@@ -48,7 +48,7 @@ func (a emailRetentionAlerts) keyMissing(ctx context.Context, missing bool) {
 		return domain.Alert{
 			ID:       fmt.Sprintf("platform.account-email-hash-key-%d", now.UnixNano()),
 			Severity: "CRITICAL",
-			Message: "ACCOUNT_EMAIL_HASH_KEY is not set: the addresses of accounts deleted more than 20 days ago are not being made unreadable. " +
+			Message: "ACCOUNT_EMAIL_HASH_KEY is not set: the addresses of accounts asked to be deleted more than 9 days ago are not being made unreadable. " +
 				"Set the key (openssl rand -hex 32) and keep it with the other platform secrets; losing it later lets a deleted address earn a second sign-up credit",
 			Timestamp: &domain.FlexTime{Time: now},
 		}
@@ -74,7 +74,7 @@ func (p emailRetentionPass) run(ctx context.Context) {
 		return
 	}
 	p.alerts.keyMissing(ctx, false)
-	cutoff := p.now().AddDate(0, 0, -emailRetentionDays)
+	cutoff := p.now().Add(-accountdelete.HashAddressAfter)
 	var accounts, waiting int
 	for range emailRetentionMaxBatches {
 		report, err := p.work.SweepDeletedAccountEmails(ctx, cutoff, emailRetentionBatch)

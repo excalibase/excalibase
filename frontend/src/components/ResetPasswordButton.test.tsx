@@ -7,7 +7,7 @@ import { api } from '../api/client';
 import type { StaleReplica } from '../types';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
-vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false }) }));
+vi.mock('../hooks/useProjectRole', async (original) => ({ ...(await original() as object), useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false, failed: false }) }));
 
 const GENERATED = 'Gen3rated-Pass-9x2Kq';
 const READER = 'Re4der-Pass-7w3Zp';

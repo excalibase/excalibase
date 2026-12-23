@@ -22,13 +22,16 @@ var (
 	ErrMigrationBusy        = errors.New("another migration is running on this database")
 	ErrMigrationInvalid     = errors.New("invalid migration")
 	ErrMigrationNotRecorded = errors.New("migration applied but was not recorded")
+	ErrMigrationNotFound    = errors.New("migration not found")
+	ErrMigrationTooManyRuns = errors.New("too many migrations are running; try again in a moment")
 )
 
 const (
 	maxVersionLength       = 100
-	migrationQueueWait     = 30 * time.Second
+	migrationQueueWait     = 10 * time.Second
 	migrationStatusFailed  = "FAILED"
 	migrationStatusApplied = "APPLIED"
+	migrationStatusRunning = "RUNNING"
 	// migrationLockKey is the advisory lock every migration on one tenant database takes: "exc-mig" as a number.
 	migrationLockKey  = int64(0x6578632d6d6967)
 	lockNotAvailable  = "55P03"
@@ -72,9 +75,13 @@ func refuseRepeat(history []domain.MigrationRecord, req domain.MigrationRequest)
 	}
 }
 
+// migrationLock is the migration lock of one database: a session lock on a connection of its own.
+type migrationLock struct{ conn *sql.Conn }
+
 // lockMigrations holds the database's migration lock until release, so two applies, on any replica, run one after
-// the other and the second reads the history the first wrote. It waits at most queueWait.
-func (s *MigrationService) lockMigrations(ctx context.Context, db *sql.DB) (release func(), err error) {
+// the other and the second reads the history the first wrote. It waits at most queueWait, which is under the wait of
+// a request for its answer, so a busy database is said so within it.
+func (s *MigrationService) lockMigrations(ctx context.Context, db *sql.DB) (*migrationLock, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("open migration lock connection: %w", err)
@@ -92,17 +99,61 @@ func (s *MigrationService) lockMigrations(ctx context.Context, db *sql.DB) (rele
 		}
 		return nil, fmt.Errorf("take migration lock: %w", err)
 	}
-	return func() { releaseMigrationLock(ctx, conn) }, nil
+	return &migrationLock{conn: conn}, nil
 }
 
-// releaseMigrationLock unlocks, and when it cannot, drops the connection so the session lock dies with it.
-func releaseMigrationLock(ctx context.Context, conn *sql.Conn) {
+// tag names the lock's session, so the reaper that ends a dead run ends the lock with it.
+func (l *migrationLock) tag(ctx context.Context, name string) error {
+	_, err := l.conn.ExecContext(ctx, "SELECT /* excalibase:platform */ set_config('application_name', $1, false)", name)
+	return err
+}
+
+// release unlocks, and when it cannot, drops the connection so the session lock dies with it.
+func (l *migrationLock) release(ctx context.Context) {
 	unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseLockBudget)
 	defer cancel()
-	if _, err := conn.ExecContext(unlockCtx, "SELECT /* excalibase:platform */ pg_advisory_unlock($1)", migrationLockKey); err != nil {
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	if _, err := l.conn.ExecContext(unlockCtx, "SELECT /* excalibase:platform */ pg_advisory_unlock($1)", migrationLockKey); err != nil {
+		_ = l.conn.Raw(func(any) error { return driver.ErrBadConn })
 	}
-	_ = conn.Close()
+	_ = l.conn.Close()
+}
+
+// lockFailure is a lock that could not be taken for a reason other than another migration holding it.
+type lockFailure struct{ err error }
+
+func (f *lockFailure) Error() string { return f.err.Error() }
+func (f *lockFailure) Unwrap() error { return f.err }
+
+// attachRunning is the RUNNING record this request asks for again, or nil. A versioned request names its run by
+// version: the same SQL is the same run, other SQL is ErrMigrationDrift. An unversioned one carrying an idempotency
+// key names it by key and SQL. Nothing is opened or run for it.
+func (s *MigrationService) attachRunning(ctx context.Context, projectID string, req domain.MigrationRequest) (*domain.MigrationRecord, error) {
+	if req.Version == "" && req.IdempotencyKey == "" {
+		return nil, nil
+	}
+	history, err := s.history.List(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range history {
+		held := &history[i]
+		if held.Status != migrationStatusRunning || !namesRun(held, req) {
+			continue
+		}
+		if !checksumMatches(held.Checksum, migrationChecksum(req.SQL)) {
+			return nil, fmt.Errorf(namedFormat, ErrMigrationDrift, req.Version)
+		}
+		return held, nil
+	}
+	return nil, nil
+}
+
+// namesRun is whether req asks for the run held: by version, or for an unversioned one by its own key.
+func namesRun(held *domain.MigrationRecord, req domain.MigrationRequest) bool {
+	if req.Version != "" {
+		return held.Version == req.Version
+	}
+	return held.Version == "" && held.IdempotencyKey == req.IdempotencyKey && migrationChecksum(req.SQL) == held.Checksum
 }
 
 // PlanMigrations reads candidate migrations against the history and runs nothing: each is pending, applied, or

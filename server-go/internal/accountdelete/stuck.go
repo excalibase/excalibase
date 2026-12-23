@@ -6,6 +6,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 // The time rules of a deletion that cannot finish (EXC-1127). The platform's own law reading (Vietnam Decree 356
@@ -23,6 +25,12 @@ const (
 	// stuckListLimit bounds what one pass reads; more than this stuck at once is a platform fault the alerts say.
 	stuckListLimit = 500
 )
+
+// HashAddressAfter is how long after the request a deleted account's address is hashed (owner decision
+// 2026-12-23). Platform database backups are kept 10 days (platformDb.backup.retention of the platform-aio
+// chart), so a backup taken before the hashing is gone by about day 20: 9 days, the 10, and one more for the
+// next daily backup. That is inside PersonalDataDeadline; a longer retention needs an earlier day here.
+const HashAddressAfter = 9 * 24 * time.Hour
 
 // AuditStuckNotified records that the holder was told a delete-now could not finish yet.
 const AuditStuckNotified = "studio_account.delete_stuck_notified"
@@ -219,7 +227,7 @@ func (s *Service) tellHolder(ctx context.Context, stuck *Stuck) {
 		log.Printf("account deletion sweep: claim the stuck notice of %s: %v", stuck.UserID, err)
 		return
 	}
-	if !claimed || address == "" {
+	if !claimed || address == "" || emailhash.IsHashed(address) {
 		return
 	}
 	notice := holderNotice(stuck.Blockers)

@@ -8,7 +8,7 @@ import { useAuthStore } from '../../../../stores/auth-store';
 import { StoragePanel } from '../StoragePanel';
 
 export const BUCKET = { id: 'b1', projectId: 'p1', name: 'avatars', public: false, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' };
-export const obj = (key: string, size = 2048) => ({ id: key, bucketId: 'b1', key, size, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z' });
+export const obj = (key: string, size = 2048) => ({ id: key, key, size, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z' });
 
 export const world = {
   buckets: [BUCKET] as unknown[], objects: [] as unknown[], role: 'owner', s3: true,

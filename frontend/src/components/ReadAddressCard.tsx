@@ -5,6 +5,7 @@ import { useHostsApps } from '../hooks/useHostsApps';
 import { useJustOpened } from '../hooks/useJustOpened';
 import { Button } from './Button';
 import { AppsConnectionNote } from './AppsConnectionNote';
+import { useProjectRead } from '../hooks/useProjectGate';
 
 interface ReadAddressCardProps {
   readonly projectId: string;
@@ -33,6 +34,8 @@ const SINGLE_HOST =
 // opens or closes its public port (EXC-666). Hidden while the flag is off.
 export function ReadAddressCard({ projectId, status }: ReadAddressCardProps) {
   const readAddress = useReadAddress(projectId, true);
+  const read = useProjectRead(projectId, 'developer');
+  if (read.blocked) return null;
 
   return (
     <div

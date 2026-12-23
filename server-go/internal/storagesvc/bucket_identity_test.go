@@ -2,10 +2,11 @@ package storagesvc
 
 import (
 	"context"
+	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // EXC-404 follow-up, finding 1 — a presigned PUT stays valid for its whole
@@ -28,16 +29,9 @@ func newEmptyStoreService(t *testing.T, store BucketStore) *Service {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	return NewService(store, r2, nil)
-}
-
-func signedKeyPath(t *testing.T, signedURL string) string {
-	t.Helper()
-	parsed, err := url.Parse(signedURL)
-	if err != nil {
-		t.Fatalf("parse signed url: %v", err)
-	}
-	return parsed.Path
+	svc := newLinkedService(store, r2, nil)
+	svc.SetLinkSigner(testSigner(t, time.Now()))
+	return svc
 }
 
 func TestService_ObjectKeysAreNamespacedByBucketIdentityNotName(t *testing.T) {
@@ -73,16 +67,25 @@ func TestService_ObjectKeysAreNamespacedByBucketIdentityNotName(t *testing.T) {
 		t.Fatalf("SignUploadURL after re-create: %v", err)
 	}
 
-	oldPath := signedKeyPath(t, outstanding.URL)
-	newPath := signedKeyPath(t, reissued.URL)
-	if oldPath == newPath {
-		t.Fatalf("the URL issued for the deleted bucket still addresses the new bucket's key: %s", oldPath)
+	// The link issued for the deleted bucket names the bucket by its name, and
+	// the name now belongs to a new bucket. The link's signature covers the old
+	// bucket's id, so it opens nothing in the new one.
+	oldLink := parseLink(t, outstanding.URL)
+	err = svc.ReceiveUpload(ctx, testProjX, "assets", UploadLinkBody{
+		UploadID: oldLink.last, MimeType: oldLink.query.Get("type"), Size: 10,
+		Exp: oldLink.query.Get("exp"), Sig: oldLink.query.Get("sig"), Body: strings.NewReader("0123456789"),
+	})
+	if !errors.Is(err, ErrObjectNotFound) {
+		t.Fatalf("the link issued for the deleted bucket was accepted by the new one: %v", err)
 	}
-	if !strings.Contains(newPath, second.ID) {
-		t.Errorf("object key should carry the bucket id, got %s", newPath)
+	newLink := parseLink(t, reissued.URL)
+	if oldLink.query.Get("sig") == newLink.query.Get("sig") {
+		t.Fatal("a re-created bucket must sign differently")
 	}
-	if strings.Contains(newPath, first.ID) {
-		t.Errorf("object key must not carry the previous bucket's id, got %s", newPath)
+	for _, link := range []string{outstanding.URL, reissued.URL} {
+		if strings.Contains(link, first.ID) || strings.Contains(link, second.ID) {
+			t.Errorf("a link must not name the internal bucket id: %s", link)
+		}
 	}
 }
 
@@ -101,11 +104,11 @@ func TestService_AllBlobPathsUseBucketIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignDownloadURL: %v", err)
 	}
-	if !strings.Contains(download.URL, bucket.ID) {
-		t.Errorf("public URL should carry the bucket id: %s", download.URL)
+	if strings.Contains(download.URL, bucket.ID) {
+		t.Errorf("public URL must not carry the internal bucket id: %s", download.URL)
 	}
-	if strings.Contains(download.URL, "/buckets/assets/") {
-		t.Errorf("public URL must not be namespaced by the bucket name: %s", download.URL)
+	if !strings.HasSuffix(download.URL, "/storage/v1/object/public/"+testProjX+"/assets/a.png") {
+		t.Errorf("public URL should name the project, the bucket's name and the key: %s", download.URL)
 	}
 
 	storeKey, _, err := svc.StartResumableUpload(ctx, testProjX, "assets", "FREE", UploadURLRequest{

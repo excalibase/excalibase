@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,31 @@ type fakeHeldActions struct {
 	restoreErr, linkErr error
 	restored            []service.HeldRestoreRequest
 	linked              []service.HeldDownloadRequest
+
+	// The served download: what authorizing answers, and what was asked and recorded.
+	authorize func(service.HeldServeRequest) (*service.HeldDownloadTarget, error)
+	mu        sync.Mutex
+	served    []service.HeldServeRequest
+	starts    []string
+}
+
+func (f *fakeHeldActions) AuthorizeDownload(_ context.Context, req service.HeldServeRequest) (*service.HeldDownloadTarget, error) {
+	f.mu.Lock()
+	f.served = append(f.served, req)
+	f.mu.Unlock()
+	return f.authorize(req)
+}
+
+func (f *fakeHeldActions) RecordDownloadStart(_ context.Context, target *service.HeldDownloadTarget, _, rangeHeader string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starts = append(f.starts, target.BackupID+" "+rangeHeader)
+}
+
+func (f *fakeHeldActions) recorded() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.starts...)
 }
 
 func (f *fakeHeldActions) Restore(_ context.Context, req service.HeldRestoreRequest) (*service.HeldRestoreStarted, error) {
