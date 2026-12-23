@@ -299,6 +299,9 @@ func TestAppHostCertificate_ReportsIssuedFailedAndMissing(t *testing.T) {
 		t.Fatalf("failed = %+v", state)
 	}
 	setCertConditions(t, c, AppObjectName("web"), readyCondition)
+	if err := c.AttachIssuedAppHostCertificates(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if state, _ := c.AppHostCertificate(ctx, testNamespace, "web"); !state.Ready {
 		t.Fatalf("ready = %+v", state)
 	}
@@ -370,5 +373,33 @@ func TestApplyAppWorkload_WildcardDropsTheCertificateAnAppHadBefore(t *testing.T
 	assertRedirectsWith308(t, ingress.Annotations)
 	if len(ingress.Spec.TLS) != 0 {
 		t.Errorf("no per-host tls entry: %+v", ingress.Spec.TLS)
+	}
+}
+
+// An issued certificate is not yet a served one: until the Ingress names it, a
+// browser gets the edge's own certificate, so the address is not ready (EXC-1057).
+func TestAppHostCertificate_IsReadyOnlyOnceTheIngressServesIt(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	ctx := context.Background()
+	if err := c.ApplyAppWorkload(ctx, testNamespace, renderWithRoute(t, issuerRoute())); err != nil {
+		t.Fatal(err)
+	}
+	setCertConditions(t, c, AppObjectName("web"), readyCondition)
+	ready := func() bool {
+		t.Helper()
+		state, err := c.AppHostCertificate(ctx, testNamespace, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Ready
+	}
+	if ready() {
+		t.Error("issued but not served yet: the address is not ready")
+	}
+	if err := c.AttachIssuedAppHostCertificates(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !ready() {
+		t.Error("served: the address is ready")
 	}
 }

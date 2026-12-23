@@ -93,11 +93,12 @@ describe('AI activity feed', () => {
     expect(await screen.findByText('token not found')).toBeInTheDocument();
   });
 
-  test('a feed that cannot load says so', async () => {
-    vi.mocked(api.get).mockRejectedValue({ response: { data: { error: 'insufficient project role' } } });
+  test.each(['forbidden', 'insufficient project role'])('a Viewer is told their role does not allow it, not just "%s"', async (word) => {
+    vi.mocked(api.get).mockRejectedValue({ response: { status: 403, data: { error: word } } });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><AiActivityFeed projectId="proj-1" /></QueryClientProvider>);
-    expect(await screen.findByText('insufficient project role')).toBeInTheDocument();
+    expect(await screen.findByText(/your role does not allow this/i)).toBeInTheDocument();
+    expect(screen.queryByText(word)).toBeNull();
   });
 });
 
