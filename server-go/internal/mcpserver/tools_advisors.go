@@ -11,7 +11,7 @@ func advisorTools() []entry {
 	return []entry{
 		tool("get_advisors", "Security and performance checks of the project's database and API permissions, Postgres or MySQL: "+
 			"foreign keys without an index, unused and duplicate indexes, tables without a primary key, large tables read by full scans, "+
-			"tables anon reaches with no row filter, and writes a role cannot read back. Each finding has a level, a fix hint and, where safe, fixSql. "+
+			"tables anon reaches with no row filter, other rules that match every row, and writes a role cannot read back. Each finding has a level, a fix hint and, where safe, fixSql. "+
 			"Read-only: nothing is changed.", readTool, getAdvisors),
 	}
 }

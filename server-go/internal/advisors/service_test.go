@@ -98,7 +98,7 @@ func TestMySQLWithoutPerformanceSchemaGrantReportsUnavailable(t *testing.T) {
 	if status := statusOf(report, CheckFKWithoutIndex); status.Status != StatusNotApplicable {
 		t.Errorf("fk: %+v", status)
 	}
-	for _, check := range []string{CheckNoPrimaryKey, CheckDuplicateIndex, CheckAnonUnfiltered, CheckWriteWithoutSelect} {
+	for _, check := range []string{CheckNoPrimaryKey, CheckDuplicateIndex, CheckAnonUnfiltered, CheckWriteWithoutSelect, CheckEveryRow} {
 		if status := statusOf(report, check); status.Status != StatusRan {
 			t.Errorf("%s: %+v", check, status)
 		}
