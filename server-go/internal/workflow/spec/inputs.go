@@ -1,0 +1,234 @@
+package spec
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Input types.
+const (
+	InputString = "STRING"
+	InputInt    = "INT"
+	InputFloat  = "FLOAT"
+	InputBool   = "BOOL"
+	InputJSON   = "JSON"
+	InputDate   = "DATE"
+	inputFile   = "FILE"
+)
+
+// Bounds on what one run may be started with, in bytes of JSON.
+const (
+	maxInputs          = 100
+	maxInputValueBytes = 64 << 10
+	maxInputBytes      = 1 << 20
+)
+
+const inputsPath = "inputs"
+
+func (r *reader) inputs(n *yaml.Node) []Input {
+	items := r.list(n, inputsPath)
+	if len(items) > maxInputs {
+		r.add(n, inputsPath, "a workflow declares at most %d inputs", maxInputs)
+		return nil
+	}
+	var out []Input
+	seen := map[string]bool{}
+	for i, item := range items {
+		path := index(inputsPath, i)
+		in := r.input(item, path)
+		if in.ID != "" && seen[in.ID] {
+			r.add(item, path, "duplicate input id %q", in.ID)
+		}
+		seen[in.ID] = true
+		out = append(out, in)
+	}
+	return out
+}
+
+func (r *reader) input(n *yaml.Node, path string) Input {
+	f := r.fields(n, path, fieldID, fieldType, fieldRequired, BranchDefault)
+	if f == nil {
+		return Input{}
+	}
+	in := Input{ID: r.text(f[fieldID], join(path, fieldID)), Type: r.text(f[fieldType], join(path, fieldType))}
+	switch {
+	case in.ID == "":
+		r.add(n, join(path, fieldID), idRequired)
+	case !namePattern.MatchString(in.ID):
+		r.add(n, join(path, fieldID), "an input id "+nameRule)
+	}
+	in.Required = r.boolean(f[fieldRequired], join(path, fieldRequired))
+	if in.Type == inputFile {
+		r.add(n, join(path, fieldType), "FILE inputs are not available yet")
+		return in
+	}
+	if _, ok := coercers[in.Type]; !ok {
+		r.add(n, join(path, fieldType), "type must be STRING, INT, FLOAT, BOOL, JSON or DATE")
+		return in
+	}
+	if d := f[BranchDefault]; d != nil {
+		value, problem := resolve(in.Type, r.value(d, join(path, BranchDefault)))
+		if problem != "" {
+			r.add(d, join(path, BranchDefault), "default: %s", problem)
+		}
+		in.Default = value
+	}
+	return in
+}
+
+// InputError is why a run cannot be started with the given inputs.
+type InputError struct{ Problems []Problem }
+
+func (e *InputError) Error() string {
+	lines := make([]string, len(e.Problems))
+	for i, p := range e.Problems {
+		lines[i] = p.String()
+	}
+	return "invalid inputs: " + strings.Join(lines, "; ")
+}
+
+// ResolveInputs checks the given values against the declared ones, converts them
+// to their types and fills in defaults. A nil value counts as not given.
+func ResolveInputs(d *Definition, given map[string]any) (map[string]any, error) {
+	out := make(map[string]any, len(d.Inputs))
+	var problems []Problem
+	refuse := func(id, message string) {
+		problems = append(problems, Problem{Path: join(inputsPath, id), Message: message})
+	}
+	declared := make(map[string]bool, len(d.Inputs))
+	for _, in := range d.Inputs {
+		declared[in.ID] = true
+		value, problem := given[in.ID], ""
+		switch {
+		case value != nil:
+			value, problem = resolve(in.Type, value)
+		case in.Default != nil:
+			// Converted again: a stored definition holds JSON numbers.
+			value, problem = resolve(in.Type, in.Default)
+		case in.Required:
+			problem = fieldRequired
+		default:
+			continue
+		}
+		if problem != "" {
+			refuse(in.ID, problem)
+			continue
+		}
+		out[in.ID] = value
+	}
+	for _, id := range slices.Sorted(maps.Keys(given)) {
+		if !declared[id] && len(problems) < maxProblems {
+			refuse(id, "not declared in the workflow's inputs")
+		}
+	}
+	if len(problems) == 0 && jsonSize(out) > maxInputBytes {
+		problems = append(problems, Problem{Path: inputsPath, Message: fmt.Sprintf("together they are larger than %d KiB", maxInputBytes>>10)})
+	}
+	if len(problems) > 0 {
+		return nil, &InputError{Problems: problems}
+	}
+	return out, nil
+}
+
+// resolve converts one value to its type, or says why it cannot.
+func resolve(kind string, value any) (any, string) {
+	out, ok := coercers[kind](value)
+	if !ok {
+		return nil, "must be a " + kind + " value"
+	}
+	if jsonSize(out) > maxInputValueBytes {
+		return nil, fmt.Sprintf("is larger than %d KiB", maxInputValueBytes>>10)
+	}
+	return out, ""
+}
+
+// jsonSize is the stored size; a value JSON cannot hold counts as too large.
+func jsonSize(v any) int {
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		return math.MaxInt
+	}
+	return len(encoded)
+}
+
+var coercers = map[string]func(any) (any, bool){
+	InputString: toString,
+	InputInt:    toInt,
+	InputFloat:  toFloat,
+	InputBool:   toBool,
+	InputJSON:   toJSON,
+	InputDate:   toDate,
+}
+
+func toString(v any) (any, bool) {
+	s, ok := v.(string)
+	return s, ok
+}
+
+// maxExactInt is the largest whole number a JSON number holds exactly.
+const maxExactInt = 1 << 53
+
+func toInt(v any) (any, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case float64:
+		return int(n), n == math.Trunc(n) && math.Abs(n) <= maxExactInt
+	case string:
+		i, err := strconv.Atoi(strings.TrimSpace(n))
+		return i, err == nil
+	}
+	return nil, false
+}
+
+func toFloat(v any) (any, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+	case int:
+		return float64(n), true
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	}
+	return nil, false
+}
+
+func toBool(v any) (any, bool) {
+	switch b := v.(type) {
+	case bool:
+		return b, true
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(b))
+		return parsed, err == nil
+	}
+	return nil, false
+}
+
+func toDate(v any) (any, bool) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, false
+	}
+	_, err := time.Parse(time.DateOnly, s)
+	return s, err == nil
+}
+
+// toJSON takes a structured value as it is and reads text as JSON.
+func toJSON(v any) (any, bool) {
+	s, ok := v.(string)
+	if !ok {
+		return v, true
+	}
+	var decoded any
+	err := json.Unmarshal([]byte(s), &decoded)
+	return decoded, err == nil
+}
