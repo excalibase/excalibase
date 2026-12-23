@@ -204,6 +204,7 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1"),
 		service.RestoreStoppedReason + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
+		fmt.Sprintf(service.RestoreHeldFormat, "b-1"),
 	}
 	for _, text := range safe {
 		customer := visibleTo(userContext("user"), &domain.DatabaseInstance{ProjectID: "p1", FailureReason: text})

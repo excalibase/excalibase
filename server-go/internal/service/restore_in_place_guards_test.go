@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -83,7 +84,7 @@ func TestInPlaceGuard_ADifferentDatabaseUnderTheSameNameIsRolledBack(t *testing.
 
 func TestInPlaceGuard_AnIdentityThatCannotBeReadStopsTheRollback(t *testing.T) {
 	w, told, said := guardRun(t, inPlaceProject(), broke, original, unread)
-	if restoreSteps(w, "replace") != 1 || said != RestoreUnverified || len(told.raised) != 1 {
+	if restoreSteps(w, "replace") != 1 || !strings.HasPrefix(said, RestoreUnverified) || len(told.raised) != 1 {
 		t.Errorf("replaces %d, said %q, staff %v", restoreSteps(w, "replace"), said, told.raised)
 	}
 }
@@ -118,7 +119,7 @@ func TestInPlaceGuard_AStoppedProjectWhoseDatabaseAnswersIsBackedUpFirst(t *test
 		t.Fatalf("said %q, calls %v", said, w.calls)
 	}
 	row, _ := w.instances.FindByProjectID("proj-a")
-	if row.Status != string(domain.StatusRestoring) || row.FailureReason != RestoreStoppedReason {
+	if row.Status != string(domain.StatusRestoring) || !strings.HasPrefix(row.FailureReason, RestoreStoppedReason) {
 		t.Errorf("project %s (%q)", row.Status, row.FailureReason)
 	}
 }
@@ -126,7 +127,7 @@ func TestInPlaceGuard_AStoppedProjectWhoseDatabaseAnswersIsBackedUpFirst(t *test
 func TestInPlaceGuard_AnUncheckedDatabaseStopsWithoutAdviceToRestore(t *testing.T) {
 	w, told, said := guardRun(t, inPlaceProject(), []error{unverified(errRestoreCut)}, original)
 	row, _ := w.instances.FindByProjectID("proj-a")
-	if said != RestoreUnverified || row.FailureReason != RestoreUnverified || restoreSteps(w, "replace") != 1 || !slices.Equal(told.raised, []string{"proj-a"}) {
+	if !strings.HasPrefix(said, RestoreUnverified) || !strings.Contains(row.FailureReason, "safety-1") || restoreSteps(w, "replace") != 1 || !slices.Equal(told.raised, []string{"proj-a"}) {
 		t.Errorf("said %q, project %q, staff %v, calls %v", said, row.FailureReason, told.raised, w.calls)
 	}
 }

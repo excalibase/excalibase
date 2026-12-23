@@ -200,6 +200,23 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 	return nil
 }
 
+// ReviveDatabase starts a stopped database container before anything else, so
+// that its data can be copied. A container that is gone took its data with it.
+// See DatabaseReviver.
+func (a *DockerBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.DatabaseInstance) error {
+	a.mu.RLock()
+	dc := a.docker
+	a.mu.RUnlock()
+	if dc == nil {
+		return errors.New("docker restore: docker client not configured")
+	}
+	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
+	if err != nil || !state.Found || state.Running {
+		return err
+	}
+	return provisioner.StartHoldingPort(ctx, dc, restoreStartPoller, state.ID)
+}
+
 // DatabaseIdentity names the project's database container. See DatabaseIdentifier.
 func (a *DockerBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (string, bool, error) {
 	a.mu.RLock()
