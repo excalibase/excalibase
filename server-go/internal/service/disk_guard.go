@@ -85,6 +85,7 @@ type DiskReadOnlyNotices interface {
 // two readings in a row (one is enough under half the mark), and a reading it could not take changes
 // nothing in either direction.
 type DiskGuard struct {
+	off      bool
 	projects *ProvisioningService
 	alerts   *AlertingService
 	notices  DiskReadOnlyNotices
@@ -116,6 +117,9 @@ func NewDiskGuard(projects *ProvisioningService, alerts *AlertingService, notice
 
 // SetNotifier mails the platform's admins when a disk filled with backups that could not be uploaded.
 func (g *DiskGuard) SetNotifier(notifier AlertNotifier) { g.notifier = notifier }
+
+// SwitchOff leaves the guard one job: lifting the holds it finds. It is set before Start.
+func (g *DiskGuard) SwitchOff() { g.off = true }
 
 // Guards says which databases are watched: running Postgres databases on Kubernetes. A paused or
 // sleeping database takes no writes, a replica is read-only already.
@@ -275,7 +279,7 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	state, held := k8s.ReadDiskReadOnly(cluster)
 	// Only a Free database is held (owner, 24 Dec 2026). A paid one is looked at for a hold it got as
 	// a Free one, which has to end: the customer is told that a bigger plan is a way out.
-	if inst.Tier != domain.Free {
+	if g.off || inst.Tier != domain.Free {
 		return g.release(ctx, inst, held)
 	}
 	if k8s.ClusterDiskFull(cluster) {

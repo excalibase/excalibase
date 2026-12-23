@@ -136,6 +136,8 @@ spec:
               value: {{ .Values.signingKey.accessTtlSeconds | default 3600 | quote }}
             - name: PROVISIONING_REPLICAS
               value: {{ .Values.replicaCount | quote }}
+            - name: EXCALIBASE_DISK_GUARD_ENABLED
+              value: {{ ne (dig "enabled" true (.Values.diskGuard | default dict)) false | quote }}
             - name: STORAGE_PATH
               value: /data
             - name: DB_PATH

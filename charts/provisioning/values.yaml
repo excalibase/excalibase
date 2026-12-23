@@ -209,6 +209,11 @@ requestMetrics:
 # waker, no warm pool, and every database is always on.
 # Upgrading an install that already has sleeping databases: before the upgrade, wake them and switch each one to
 # always-on (project settings), or keep this true. With it false, nothing can wake a sleeping database.
+# The disk guard turns a full Free database read-only before its disk is full (EXC-1046). Off, it lifts
+# every such hold and does nothing else.
+diskGuard:
+  enabled: true
+
 serverless:
   enabled: false
 

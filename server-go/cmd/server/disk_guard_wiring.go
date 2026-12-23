@@ -36,5 +36,8 @@ func startDiskGuard(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k
 	if notifier := adminAlertNotifier(cfg, sqlStore, mail, alerts); notifier != nil {
 		guard.SetNotifier(notifier)
 	}
+	if !config.DiskGuardEnabled() {
+		guard.SwitchOff()
+	}
 	return guard.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, diskGuardLockID)))
 }
