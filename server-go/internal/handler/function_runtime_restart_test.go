@@ -466,3 +466,68 @@ func TestRuntimeStatus_ARuntimeThisReadStartedAndCannotReachYetIsStarting(t *tes
 		t.Fatalf("first start: %v, want starting", got)
 	}
 }
+
+// A runtime that is gone behind a cached client is not being started: no read creates it (EXC-1192).
+func TestRuntimeStatus_AGoneRuntimeIsUnavailableNotStarting(t *testing.T) {
+	f := setupRestartHandler(t)
+	f.runtime.start(t)
+	if got := runtimeStatusOf(t, f); got["status"] != "healthy" {
+		t.Fatalf("settled runtime: %v", got)
+	}
+	f.runtime.stop()
+	f.k8s.DenoRolloutFunc = func(string) (k8s.DenoRolloutState, error) { return k8s.DenoRuntimeAbsent, nil }
+	if got := runtimeStatusOf(t, f); got["status"] != "unavailable" {
+		t.Fatalf("gone runtime: %v, want unavailable", got)
+	}
+}
+
+// Later reads during a start say the same, until the start is older than a cold start may take.
+func TestRuntimeStatus_AStartStaysStartingUntilItsTimeIsUp(t *testing.T) {
+	f := setupRestartHandler(t)
+	f.handler.runtimeWait.coldStart = 300 * time.Millisecond
+	f.handler.runtimeWait.retry = 10 * time.Millisecond
+	state := k8s.DenoRuntimeReady
+	reads := 0
+	f.k8s.DenoRolloutFunc = func(string) (k8s.DenoRolloutState, error) {
+		reads++
+		if reads == 1 {
+			return k8s.DenoRuntimeAbsent, nil
+		}
+		return state, nil
+	}
+	for _, read := range []string{"first", "second"} {
+		if got := runtimeStatusOf(t, f); got["status"] != "starting" {
+			t.Fatalf("%s read: %v, want starting", read, got)
+		}
+	}
+	state = k8s.DenoRuntimeRollingOut
+	if got := runtimeStatusOf(t, f); got["status"] != "starting" {
+		t.Fatalf("read while the new pod rolls out: %v, want starting", got)
+	}
+	state = k8s.DenoRuntimeReady
+	time.Sleep(f.handler.runtimeWait.coldStart)
+	if got := runtimeStatusOf(t, f); got["status"] != "unavailable" {
+		t.Fatalf("a start that is too old: %v, want unavailable", got)
+	}
+}
+
+// A runtime that answered has started: when it stops answering it is unavailable.
+func TestRuntimeStatus_AStartEndsWhenTheRuntimeAnswers(t *testing.T) {
+	f := setupRestartHandler(t)
+	f.runtime.start(t)
+	reads := 0
+	f.k8s.DenoRolloutFunc = func(string) (k8s.DenoRolloutState, error) {
+		reads++
+		if reads == 1 {
+			return k8s.DenoRuntimeAbsent, nil
+		}
+		return k8s.DenoRuntimeReady, nil
+	}
+	if got := runtimeStatusOf(t, f); got["status"] != "healthy" {
+		t.Fatalf("first start: %v", got)
+	}
+	f.runtime.stop()
+	if got := runtimeStatusOf(t, f); got["status"] != "unavailable" {
+		t.Fatalf("stopped after it answered: %v, want unavailable", got)
+	}
+}

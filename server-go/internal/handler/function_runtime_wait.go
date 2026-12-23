@@ -39,13 +39,14 @@ func defaultRuntimeWait() runtimeWait {
 }
 
 const (
-	msgRuntimeRestarting   = "the function runtime is restarting; try again in a few seconds"
-	msgRuntimeUnavailable  = "the function runtime is unavailable"
-	msgRuntimeDidNotAnswer = "the function runtime did not answer"
-	runtimeRetryAfter      = "5"
-	runtimeStatusRestart   = "restarting"
-	runtimeStatusStarting  = "starting"
-	runtimeHealthyKey      = "healthy"
+	msgRuntimeRestarting     = "the function runtime is restarting; try again in a few seconds"
+	msgRuntimeUnavailable    = "the function runtime is unavailable"
+	msgRuntimeDidNotAnswer   = "the function runtime did not answer"
+	runtimeRetryAfter        = "5"
+	runtimeStatusRestart     = "restarting"
+	runtimeStatusStarting    = "starting"
+	runtimeStatusUnavailable = "unavailable"
+	runtimeHealthyKey        = "healthy"
 )
 
 // errRuntimeNotRolledOut: the runtime did not finish rolling out in time.
@@ -113,6 +114,46 @@ func (h *FunctionHandler) projectBeingSetUp(projectID string) bool {
 	return err == nil && inst != nil && inst.Status == domain.StatusProvisioning
 }
 
+// newProjectClient builds a client for the project's in-namespace runtime
+// service, authenticated with the project-derived secret (SEC-C5).
+func (h *FunctionHandler) newProjectClient(projectID, namespace string) *edgefn.RuntimeClient {
+	client := edgefn.NewRuntimeClient(h.runtimeURL(namespace), edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
+	client.SetRetryBudget(h.runtimeWait.retry)
+	return client
+}
+
+// statusReadStarts reports whether a status read that follows creates the project's runtime: there is none, and
+// this replica holds no client that would be used as it is.
+func (h *FunctionHandler) statusReadStarts(projectID string, state k8s.DenoRolloutState, known bool) bool {
+	h.clientMu.Lock()
+	defer h.clientMu.Unlock()
+	_, cached := h.clients[projectID]
+	return known && state == k8s.DenoRuntimeAbsent && !cached
+}
+
+func (h *FunctionHandler) noteRuntimeStart(projectID string) {
+	h.clientMu.Lock()
+	defer h.clientMu.Unlock()
+	if h.runtimeStarts == nil {
+		h.runtimeStarts = map[string]time.Time{}
+	}
+	h.runtimeStarts[projectID] = time.Now()
+}
+
+func (h *FunctionHandler) endRuntimeStart(projectID string) {
+	h.clientMu.Lock()
+	defer h.clientMu.Unlock()
+	delete(h.runtimeStarts, projectID)
+}
+
+// runtimeStarting reports a runtime that exists, was started less than a cold start ago and has not answered yet.
+func (h *FunctionHandler) runtimeStarting(projectID string, state k8s.DenoRolloutState, known bool) bool {
+	h.clientMu.Lock()
+	defer h.clientMu.Unlock()
+	started, ok := h.runtimeStarts[projectID]
+	return ok && known && state != k8s.DenoRuntimeAbsent && time.Since(started) < h.runtimeWait.coldStart
+}
+
 // RuntimeStatus reports whether the project's runtime is reachable, and
 // "restarting" while its pod is being replaced (EXC-569).
 func (h *FunctionHandler) RuntimeStatus(w http.ResponseWriter, r *http.Request) {
@@ -123,30 +164,44 @@ func (h *FunctionHandler) RuntimeStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	state, known := h.runtimeRollout(r.Context(), projectID)
+	starting := h.runtimeStarting(projectID, state, known)
 	if known && state == k8s.DenoRuntimeRollingOut {
-		writeRuntimeStatus(w, runtimeStatusRestart, false)
-		return
-	}
-	client, err := h.runtimeClientFor(r.Context(), projectID)
-	if err != nil {
-		status := "unavailable"
-		// The next read finds it still rolling out, so this one says the same.
-		if errors.Is(err, errRuntimeNotRolledOut) {
-			status = runtimeStatusRestart
+		status := runtimeStatusRestart
+		if starting {
+			status = runtimeStatusStarting
 		}
 		writeRuntimeStatus(w, status, false)
 		return
 	}
-	healthy, err := client.Health(r.Context())
-	status := "healthy"
-	if err != nil || !healthy {
-		status = "unavailable"
-		// This read created it: a new pod that does not answer yet is still starting.
-		if known && state == k8s.DenoRuntimeAbsent {
-			status = runtimeStatusStarting
-		}
-	}
+	status, healthy := h.probeRuntime(r.Context(), projectID, state, known, starting)
 	writeRuntimeStatus(w, status, healthy)
+}
+
+// probeRuntime asks the runtime for its health, starting it when there is none.
+func (h *FunctionHandler) probeRuntime(ctx context.Context, projectID string, state k8s.DenoRolloutState, known, starting bool) (string, bool) {
+	creates := h.statusReadStarts(projectID, state, known)
+	client, err := h.runtimeClientFor(ctx, projectID)
+	// Created, also when it did not roll out in time.
+	if creates && (err == nil || errors.Is(err, errRuntimeNotRolledOut)) {
+		h.noteRuntimeStart(projectID)
+		starting = true
+	}
+	if err != nil {
+		// The next read finds it still rolling out, so this one says the same.
+		if errors.Is(err, errRuntimeNotRolledOut) {
+			return runtimeStatusRestart, false
+		}
+		return runtimeStatusUnavailable, false
+	}
+	healthy, err := client.Health(ctx)
+	if err == nil && healthy {
+		h.endRuntimeStart(projectID)
+		return "healthy", true
+	}
+	if starting {
+		return runtimeStatusStarting, false
+	}
+	return runtimeStatusUnavailable, false
 }
 
 func writeRuntimeStatus(w http.ResponseWriter, status string, healthy bool) {
