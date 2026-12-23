@@ -91,6 +91,17 @@ func (a *admittedProject) release() {
 	}
 }
 
+// failed counts a build that ends failed and records it on the row.
+func (a *admittedProject) failed(ctx context.Context, inst *domain.DatabaseInstance, req domain.ProvisioningRequest,
+	err error, pc *provisioner.ProvisionContext) *domain.ProvisioningResponse {
+	operation := metrics.OperationCreate
+	if a.opts.AddingDatabase {
+		operation = metrics.OperationAddDatabase
+	}
+	countFailedOperation(operation, inst.ProjectID, err)
+	return a.fail(ctx, inst, req, err, pc)
+}
+
 func (a *admittedProject) build(ctx context.Context) (*domain.ProvisioningResponse, error) {
 	a.opts.Registered = a.release
 	return a.svc.buildDatabase(ctx, a)

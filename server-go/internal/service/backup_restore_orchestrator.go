@@ -281,6 +281,7 @@ func (o *RestoreOrchestrator) SweepAbandoned(ctx context.Context) error {
 	}
 	for _, job := range failed {
 		o.logger.Printf("restore %s: owner stopped responding for %s; marked FAILED", job.ID, o.stale)
+		countFailedRestore(&job, nil)
 		o.markTargetInterrupted(job)
 	}
 	return nil
@@ -382,6 +383,9 @@ func (o *RestoreOrchestrator) settleAbandoned(ctx context.Context, finder storag
 		o.logger.Printf("restore %s: another pod took the settling over", job.ID)
 	default:
 		o.logger.Printf("restore %s: owner stopped responding for %s; ended %s", job.ID, o.stale, status)
+		if status == domain.RestoreStatusFailed {
+			countFailedRestore(&job, nil)
+		}
 		if job.Mode == domain.RestoreModeInPlace {
 			o.markTargetInterrupted(job)
 		}
@@ -500,6 +504,7 @@ func (o *RestoreOrchestrator) drive(ctx context.Context, j *domain.RestoreJob) {
 		cancelCause(nil)
 		j.Status = domain.RestoreStatusFailed
 		j.FailureReason = panicFailureReason
+		countFailedRestore(j, nil)
 		o.write(ctx, j, "record panic")
 	}()
 	o.run(ctx, cancel, j)
@@ -550,7 +555,9 @@ func (o *RestoreOrchestrator) run(ctx context.Context, cancel context.CancelFunc
 			o.logger.Printf("restore %s: step %q failed: %v", j.ID, step.Name, err)
 			j.Status = domain.RestoreStatusFailed
 			j.FailureReason = publicRestoreFailure(err)
-			o.write(ctx, j, "record failure")
+			if o.write(ctx, j, "record failure") != writeLost {
+				countFailedRestore(j, err)
+			}
 			return
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/logsafe"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 )
 
 var (
@@ -219,6 +220,7 @@ func (s *ProvisioningService) markPlanChangeMissed(ctx context.Context, cluster 
 		return
 	}
 	log.Printf("ERROR: planned plan change of %s was not made at its time and is given up", noted.ProjectID)
+	countFailedOperation(metrics.OperationPlanChange, noted.ProjectID, nil)
 }
 
 // StartPlanChanges runs the planned changes every interval while this replica leads.
