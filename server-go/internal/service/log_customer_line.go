@@ -116,7 +116,7 @@ func databaseLogLine(raw string, render func(cnpgRecord) string) (string, bool) 
 	if line.Record == nil || (line.Logger != cnpgPostgresLogger && line.Logger != cnpgAuditLogger) {
 		return "", false
 	}
-	if line.Record.ofThePlatform() {
+	if line.Record.ofThePlatform() || line.Record.ofPlatformJobs() {
 		return "", false
 	}
 	return render(*line.Record), true
