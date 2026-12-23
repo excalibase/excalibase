@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,7 +73,10 @@ func Ensure(ctx context.Context, engine Engine, ref string, attempts int, pause 
 			return nil
 		}
 		previous = last
-		if permanent(last) {
+		wait := pause
+		if throttle := shortThrottle(last); throttle > 0 {
+			wait = max(pause, throttle)
+		} else if permanent(last) {
 			return fmt.Errorf("pull %s: registry refused, not retrying: %w", ref, last)
 		}
 		if attempt == attempts {
@@ -81,14 +85,34 @@ func Ensure(ctx context.Context, engine Engine, ref string, attempts int, pause 
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("pull %s: %w", ref, ctx.Err())
-		case <-time.After(pause):
+		case <-time.After(wait):
 		}
 	}
 	return fmt.Errorf("pull %s after %d attempts: %w", ref, attempts, last)
 }
 
+// shortThrottleLimit is the longest wait a registry can ask for that a pull sits out.
+const shortThrottleLimit = 10 * time.Second
+
+var retryAfter = regexp.MustCompile(`toomanyrequests: retry-after: ([0-9.]+[a-zµ0-9.]*)`)
+
+// shortThrottle is how long a throttling registry asks to wait, or 0 when it does not say or asks for
+// longer than shortThrottleLimit. GHCR answers a burst with a wait of under a millisecond (EXC-1167).
+func shortThrottle(err error) time.Duration {
+	match := retryAfter.FindStringSubmatch(err.Error())
+	if match == nil {
+		return 0
+	}
+	wait, parseErr := time.ParseDuration(match[1])
+	if parseErr != nil || wait > shortThrottleLimit {
+		return 0
+	}
+	return wait
+}
+
 // permanent is a refusal that asking again will not change, or will only make
-// worse: bad credentials, a missing image, and a registry that is throttling.
+// worse: bad credentials, a missing image, and a registry that is throttling
+// for longer than shortThrottle waits.
 func permanent(err error) bool {
 	if errdefs.IsUnauthorized(err) || errdefs.IsPermissionDenied(err) || errdefs.IsInvalidArgument(err) ||
 		errdefs.IsNotFound(err) || errdefs.IsResourceExhausted(err) {

@@ -156,7 +156,7 @@ func TestEnsureLocal_LeavesAMissingDaemonToTheCaller(t *testing.T) {
 func TestEnsure_FailsOnceOnARefusalRetryingCannotChange(t *testing.T) {
 	cases := map[string]*fakeEngine{
 		"http 429":                    {pullErrs: []error{fmt.Errorf("denied: %w", errdefs.ErrResourceExhausted)}},
-		"500 toomanyrequests":         {pullErrs: []error{errors.New("Error response from daemon: toomanyrequests: retry-after: 1ms, allowed: 44000/minute")}},
+		"500 toomanyrequests":         {pullErrs: []error{errors.New("Error response from daemon: toomanyrequests: retry-after: 10m0s, allowed: 44000/minute")}},
 		"in-stream toomanyrequests":   {streams: []string{`{"error":"toomanyrequests: rate exceeded"}`}},
 		"in-stream manifest unknown":  {streams: []string{`{"error":"manifest unknown"}`}},
 		"in-stream too many requests": {streams: []string{`{"errorDetail":{"message":"Too Many Requests"}}`}},
@@ -310,5 +310,48 @@ func TestEnsureLocal_PullsFromTheMirrorAndKeepsTheOriginalName(t *testing.T) {
 	}
 	if len(tagged) == 0 || !strings.HasSuffix(tagged[len(tagged)-1], "/postgres:16") {
 		t.Fatalf("tagged %v, want the original name (docker.io/library/postgres:16) last so code naming it finds it", tagged)
+	}
+}
+
+// EXC-1167: GHCR answers a burst of pulls with a wait far under a second; that throttle is over at once.
+func TestEnsure_WaitsOutAShortThrottle(t *testing.T) {
+	const micro = "toomanyrequests: retry-after: 714.182\u00b5s, allowed: 44000/minute"
+	for name, engine := range map[string]*fakeEngine{
+		"refused at once": {pullErrs: []error{errors.New("Error response from daemon: " + micro)}},
+		"in the stream":   {streams: []string{`{"error":"` + micro + `"}`}},
+	} {
+		if err := Ensure(context.Background(), engine, "ghcr.io/x/y:1", 3, time.Millisecond); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if len(engine.pulls) != 2 {
+			t.Errorf("%s: pulled %d times, want 2", name, len(engine.pulls))
+		}
+	}
+}
+
+func TestEnsure_WaitsAsLongAsTheThrottleAsks(t *testing.T) {
+	engine := &fakeEngine{pullErrs: []error{errors.New("toomanyrequests: retry-after: 60ms")}}
+	start := time.Now()
+	if err := Ensure(context.Background(), engine, "ghcr.io/x/y:1", 3, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(start); waited < 60*time.Millisecond {
+		t.Errorf("asked again after %s, before the registry allowed it", waited)
+	}
+}
+
+func TestShortThrottle(t *testing.T) {
+	for text, want := range map[string]time.Duration{
+		"toomanyrequests: retry-after: 325.62\u00b5s, allowed: 44000/minute": 325620 * time.Nanosecond,
+		"toomanyrequests: retry-after: 10s":                                  10 * time.Second,
+		"toomanyrequests: retry-after: 10.001s":                              0,
+		"toomanyrequests: retry-after: 1m2.5s":                               0,
+		"toomanyrequests: retry-after: soon":                                 0,
+		"toomanyrequests: rate exceeded":                                     0,
+		"unauthorized: retry-after: 1ms":                                     0,
+	} {
+		if got := shortThrottle(errors.New(text)); got != want {
+			t.Errorf("%q: %s, want %s", text, got, want)
+		}
 	}
 }
