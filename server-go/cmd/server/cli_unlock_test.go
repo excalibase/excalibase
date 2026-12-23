@@ -100,3 +100,87 @@ func TestCLIVaultThatWasNeverInitializedIsRefused(t *testing.T) {
 		t.Fatalf("err=%v initialized=%t: a command must never initialize a vault", err, v.Initialized())
 	}
 }
+
+// splitVault is a sealed vault that needs three of five shares, with keyFile holding the given one.
+func splitVault(t *testing.T, keyFile func(shares []string) string) (*vault.Vault, config.AppConfig, []string) {
+	t.Helper()
+	store := vault.NewMemoryStore()
+	first, err := vault.NewWithStore(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := first.Init(5, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "unseal.key"), []byte(keyFile(res.Shares)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := vault.NewWithStore(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed, config.AppConfig{ProvisionerMode: "docker", StoragePath: dir}, res.Shares
+}
+
+// One share of several opens nothing: the command must not go on against a sealed vault (EXC-1188).
+func TestCLIVaultNeedingSeveralSharesAsksForThemAll(t *testing.T) {
+	for name, keyFile := range map[string]func([]string) string{
+		"the key file holds one share": func(shares []string) string { return shares[4] },
+		"the key file is stale":        func([]string) string { return strings.Repeat("ab", 33) },
+	} {
+		v, cfg, shares := splitVault(t, keyFile)
+		asked := 0
+		err := unlockCLIVault(v, cfg, func(string) (string, error) {
+			if asked >= 3 {
+				return "", errors.New("asked too often")
+			}
+			asked++
+			return shares[asked-1], nil
+		})
+		if err != nil || v.Sealed() || asked != 3 {
+			t.Errorf("%s: err=%v sealed=%t asked=%d, want all three shares asked and an open vault", name, err, v.Sealed(), asked)
+		}
+	}
+}
+
+func TestCLIVaultOpensWithTheKeyFromTheEnvironment(t *testing.T) {
+	v, cfg, keyPath := installedVault(t)
+	t.Setenv("VAULT_UNSEAL_KEY", readKeyFile(t, keyPath))
+	removeKeyFile(t, keyPath)
+	if err := unlockCLIVaultAsConfigured(v, cfg, refusePrompt(t)); err != nil || v.Sealed() {
+		t.Fatalf("err=%v sealed=%t", err, v.Sealed())
+	}
+}
+
+// The command reads the unseal settings the server reads: a manual install is asked even with a key file left over.
+func TestCLIVaultFollowsTheConfiguredUnsealProvider(t *testing.T) {
+	v, cfg, _ := installedVault(t)
+	t.Setenv("VAULT_UNSEAL_PROVIDER", config.UnsealProviderManual)
+	asked := 0
+	err := unlockCLIVaultAsConfigured(v, cfg, func(string) (string, error) {
+		asked++
+		return "", errors.New("cancelled")
+	})
+	if err == nil || asked != 1 || !v.Sealed() {
+		t.Fatalf("err=%v asked=%d sealed=%t, want a prompt and a sealed vault", err, asked, v.Sealed())
+	}
+}
+
+// reset-password, recover-instances and trust-backfill open the platform store by one path, so none of them
+// can go on with a sealed vault.
+func TestEveryCommandOpensTheStoreThroughTheUnlock(t *testing.T) {
+	for file, commands := range map[string]int{"cli.go": 2, "trust_backfill_cli.go": 1} {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(source), "sqlStore := openPlatformStoreCLI("); got != commands {
+			t.Errorf("%s opens the store %d times, want %d", file, got, commands)
+		}
+		if file != "cli.go" && strings.Contains(string(source), "pgstore.New(") {
+			t.Errorf("%s opens the database around the unlock", file)
+		}
+	}
+}

@@ -33,12 +33,26 @@ func unlockCLIVault(v *vault.Vault, cfg config.AppConfig, readSecret func(prompt
 	}
 	if localVaultNeedsAutoReady(cfg) {
 		err := vault.EnsureReady(v, cfg.StoragePath+"/unseal.key", os.Getenv("VAULT_UNSEAL_KEY"))
-		if err == nil {
+		if err == nil && !v.Sealed() {
 			return nil
 		}
-		fmt.Fprintln(os.Stderr, err)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		// The server's key was one share of several, or a stale one: the operator's shares start afresh.
+		v.ResetUnseal()
 	}
 	return unsealVaultInteractive(v, readSecret)
+}
+
+// unlockCLIVaultAsConfigured reads the unseal settings the server reads, then opens the vault.
+func unlockCLIVaultAsConfigured(v *vault.Vault, cfg config.AppConfig, readSecret func(prompt string) (string, error)) error {
+	unseal, err := config.LoadVaultUnseal()
+	if err != nil {
+		return fmt.Errorf("unseal configuration: %w", err)
+	}
+	cfg.VaultUnseal = unseal
+	return unlockCLIVault(v, cfg, readSecret)
 }
 
 // unsealVaultInteractive prompts for Shamir shares, never echoed, and unseals the vault.
@@ -88,13 +102,7 @@ func openPlatformStoreCLI(cfg config.AppConfig, dbURL string) *pgstore.Store {
 		sqlStore.Close()
 		log.Fatalf("Open vault: %v", err)
 	}
-	unseal, err := config.LoadVaultUnseal()
-	if err != nil {
-		sqlStore.Close()
-		log.Fatalf("Vault unseal configuration: %v", err)
-	}
-	cfg.VaultUnseal = unseal
-	if err := unlockCLIVault(v, cfg, readSecretFromTerminal(os.Stdin)); err != nil {
+	if err := unlockCLIVaultAsConfigured(v, cfg, readSecretFromTerminal(os.Stdin)); err != nil {
 		sqlStore.Close()
 		log.Fatalf("Vault: %v", err)
 	}
