@@ -93,7 +93,7 @@ test.describe('needs attention columns', () => {
     const row = page.getByText('Lab / relay').locator('xpath=ancestor::li[1]');
     await expect(row.getByText('relay-owner@example.test')).toBeVisible();
     await expect(row.getByText('relay symmetry, sustained egress')).toBeVisible();
-    await expect(page.getByText(/1 running apps are not measured: quiet/)).toBeVisible();
+    await expect(page.getByText(/1 running app is not measured: quiet/)).toBeVisible();
     await row.getByRole('button', { name: 'Dismiss' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
