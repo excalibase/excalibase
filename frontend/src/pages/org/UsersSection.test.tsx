@@ -115,6 +115,32 @@ describe('Users of the Access (IAM) page', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('members unavailable');
   });
 
+  test('cancelling an invite asks first, then removes it and reloads the list', async () => {
+    setup();
+    vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
+    await userEvent.click(within(await rowOf('soon@x.test')).getByRole('button', { name: 'Cancel invite for soon@x.test' }));
+    expect(api.delete).not.toHaveBeenCalled();
+    const reads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/orgs/o1/invites').length;
+    const before = reads();
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/orgs/o1/invites/1'));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  test('a cancel that fails says why', async () => {
+    setup();
+    vi.mocked(api.delete).mockRejectedValue({ response: { status: 404, data: { error: 'invite not found' } } });
+    await userEvent.click(within(await rowOf('soon@x.test')).getByRole('button', { name: 'Cancel invite for soon@x.test' }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByText('invite not found')).toBeInTheDocument();
+  });
+
+  test('someone who cannot invite is offered no cancel', async () => {
+    setup({ can: [] });
+    await rowOf('soon@x.test');
+    expect(screen.queryByRole('button', { name: /Cancel invite/ })).not.toBeInTheDocument();
+  });
+
   test('pending invites show their role and expiry, and mark an expired one', async () => {
     setup();
     const late = await rowOf('late@x.test');
