@@ -1,0 +1,385 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// OperationDiskGuard is the claim the disk guard changes a cluster under.
+const OperationDiskGuard ProjectOperation = "disk space guard"
+
+const (
+	guardGiB = int64(1) << 30
+	// The room kept free on a database disk: 15% of it, between 0.75 and 5 GiB, and never more than a
+	// quarter of a small one. Below it the database is held read-only, which leaves room for the WAL.
+	guardMarkPercent = 15
+	guardMarkMin     = 3 * guardGiB / 4
+	guardMarkMax     = 5 * guardGiB
+	guardMarkQuarter = 4
+	// guardWALCeiling is how large the WAL gets in normal running (CloudNativePG's max_wal_size). What it
+	// has not taken yet is not free room: it goes on growing to this after the writes stop, from the
+	// vacuum of what was just written.
+	guardWALCeiling = guardGiB
+	// guardHold is the least time a database stays read-only, so it cannot flap.
+	guardHold = 10 * time.Minute
+	// DiskGuardInterval is how often the guard looks; a disk far from the mark is read every guardIdle.
+	DiskGuardInterval = 10 * time.Second
+	guardIdle         = time.Minute
+	guardFar          = 4
+	// guardStale is the age from which an earlier reading no longer counts towards two in a row.
+	guardStale    = 45 * time.Second
+	guardReadings = 2
+	guardParallel = 8
+	guardTimeout  = 30 * time.Second
+
+	staffDiskMetric = "database.disk.uploads"
+)
+
+// diskReadCommand prints the database volume's use, the number of WAL files waiting for upload and the
+// KiB the WAL takes.
+var diskReadCommand = []string{"sh", "-c",
+	`df -P -k "$PGDATA" && { ls "$PGDATA/pg_wal/archive_status" 2>/dev/null | grep -c '\.ready$' || true; } && du -sk "$PGDATA/pg_wal" 2>/dev/null | cut -f1`}
+
+const badReadingFormat = "%w: %q"
+
+// diskReadLines is df's header and volume, then the two figures.
+const (
+	diskReadLines = 4
+	kibibyte      = int64(1) << 10
+)
+
+var errDiskReading = errors.New("unreadable disk reading")
+
+// diskSpace is one reading: available is the free room less what the WAL has still to take.
+type diskSpace struct{ size, available, waiting int64 }
+
+func readOnlyMark(size int64) int64 {
+	mark := min(max(size*guardMarkPercent/100, guardMarkMin), guardMarkMax)
+	return min(mark, size/guardMarkQuarter)
+}
+
+// leaveMark is the free room at which a read-only database takes writes again: half as much again as
+// the mark it went under, so a figure hovering at the mark does not switch it back and forth.
+func leaveMark(mark int64) int64 { return mark + mark/2 }
+
+// DiskReadOnlyNotices tells a project's owners that their database is read-only, and that it no longer is.
+type DiskReadOnlyNotices interface {
+	ReadOnly(ctx context.Context, inst *domain.DatabaseInstance, held, uploads bool)
+}
+
+// DiskGuard holds a database read-only before its disk is full (EXC-1046). A full disk stops Postgres,
+// CloudNativePG will not start it again, and the customer can then neither read nor delete. It acts on
+// two readings in a row (one is enough under half the mark), and a reading it could not take changes
+// nothing in either direction.
+type DiskGuard struct {
+	projects *ProvisioningService
+	alerts   *AlertingService
+	notices  DiskReadOnlyNotices
+	notifier AlertNotifier
+	now      func() time.Time
+	mu       sync.Mutex
+	seen     map[string]*guardSeen
+}
+
+// guardSeen is what the earlier readings of one database said.
+type guardSeen struct {
+	low, high  int
+	read, next time.Time
+}
+
+// NewDiskGuard builds the guard. notices, alerts and the notifier may be nil.
+func NewDiskGuard(projects *ProvisioningService, alerts *AlertingService, notices DiskReadOnlyNotices) *DiskGuard {
+	return &DiskGuard{projects: projects, alerts: alerts, notices: notices, now: time.Now, seen: map[string]*guardSeen{}}
+}
+
+// SetNotifier mails the platform's admins when a disk filled with backups that could not be uploaded.
+func (g *DiskGuard) SetNotifier(notifier AlertNotifier) { g.notifier = notifier }
+
+// Guards says which databases are watched: running Free Postgres databases on Kubernetes. A paused or
+// sleeping database takes no writes, a replica is read-only already.
+func (g *DiskGuard) Guards(inst *domain.DatabaseInstance) bool {
+	return hasCluster(inst) && inst.Status == string(domain.StatusActive) && inst.DeploymentMode != domain.ModeDocker &&
+		!inst.IsReadReplica() && inst.Tier == domain.Free
+}
+
+// Sample looks at every database that is due.
+func (g *DiskGuard) Sample(ctx context.Context) {
+	instances, err := g.projects.store.FindAll()
+	if err != nil {
+		log.Printf("disk guard: list projects: %v", err)
+		return
+	}
+	var wait sync.WaitGroup
+	slots := make(chan struct{}, guardParallel)
+	for _, inst := range instances {
+		if !g.Guards(inst) || !g.due(inst.ProjectID) {
+			continue
+		}
+		wait.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer wait.Done()
+			defer func() { <-slots }()
+			g.checkSafely(ctx, inst)
+		}()
+	}
+	wait.Wait()
+}
+
+func (g *DiskGuard) checkSafely(ctx context.Context, inst *domain.DatabaseInstance) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("ERROR: disk guard: project %s panicked: %v", inst.ProjectID, recovered)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, guardTimeout)
+	defer cancel()
+	if err := g.Check(ctx, inst); err != nil {
+		log.Printf("disk guard: project %s: %v", inst.ProjectID, err)
+	}
+}
+
+func (g *DiskGuard) due(projectID string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	seen := g.seen[projectID]
+	return seen == nil || !g.now().Before(seen.next)
+}
+
+func (g *DiskGuard) forget(projectID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.seen, projectID)
+}
+
+// Check looks at one database once and does what its disk asks for.
+func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) error {
+	cluster, err := g.projects.projectCluster(ctx, inst)
+	if err != nil {
+		g.forget(inst.ProjectID)
+		return err
+	}
+	space, err := g.space(ctx, inst, cluster)
+	if err != nil {
+		g.forget(inst.ProjectID)
+		return fmt.Errorf("read the disk: %w", err)
+	}
+	state, held := k8s.ReadDiskReadOnly(cluster)
+	low, high := g.observe(inst.ProjectID, space, held)
+	mark := readOnlyMark(space.size)
+	switch {
+	case !held && space.available < mark && (low >= guardReadings || space.available < mark/2):
+		state = k8s.DiskReadOnly{Since: g.now(), Uploads: space.waiting >= mark}
+		held, err = g.hold(ctx, inst, state)
+	case held && !state.WritersEnded:
+		err = g.endWriters(ctx, inst, state)
+	case held && high >= guardReadings && g.now().Sub(state.Since) >= guardHold:
+		var lifted bool
+		lifted, err = g.lift(ctx, inst)
+		held = !lifted
+	default:
+		err = g.capTempFiles(ctx, inst, cluster)
+	}
+	g.tell(ctx, inst, held, state.Uploads)
+	return err
+}
+
+// observe counts the readings in a row on either side of the marks and sets when to look next.
+func (g *DiskGuard) observe(projectID string, space diskSpace, held bool) (low, high int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	seen := g.seen[projectID]
+	if seen == nil || now.Sub(seen.read) > guardStale {
+		seen = &guardSeen{}
+		g.seen[projectID] = seen
+	}
+	mark := readOnlyMark(space.size)
+	seen.low = countWhile(seen.low, !held && space.available < mark)
+	seen.high = countWhile(seen.high, held && space.available >= leaveMark(mark))
+	seen.read, seen.next = now, now.Add(DiskGuardInterval)
+	if !held && space.available > guardFar*mark {
+		seen.next = now.Add(guardIdle)
+	}
+	return seen.low, seen.high
+}
+
+func countWhile(count int, holds bool) int {
+	if holds {
+		return count + 1
+	}
+	return 0
+}
+
+func primaryOf(inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) string {
+	if primary, _, _ := unstructured.NestedString(cluster.Object, cnpgStatusField, currentPrimaryField); primary != "" {
+		return primary
+	}
+	return inst.Infra.PostgresPrimaryPod()
+}
+
+func (g *DiskGuard) space(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) (diskSpace, error) {
+	output, err := g.projects.k8sClient.ExecInPod(ctx, inst.Namespace, primaryOf(inst, cluster), postgresContainer, diskReadCommand)
+	if err != nil {
+		return diskSpace{}, err
+	}
+	return parseDiskSpace(output)
+}
+
+func unreadableReading(output string) error {
+	return fmt.Errorf(badReadingFormat, errDiskReading, output)
+}
+
+func parseDiskSpace(output string) (diskSpace, error) {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if len(lines) < diskReadLines {
+		return diskSpace{}, unreadableReading(output)
+	}
+	cut := len(lines) - 2
+	waiting, waitingErr := strconv.ParseInt(strings.TrimSpace(lines[cut]), 10, 64)
+	walKiB, walErr := strconv.ParseInt(strings.TrimSpace(lines[cut+1]), 10, 64)
+	if waitingErr != nil || walErr != nil {
+		return diskSpace{}, unreadableReading(output)
+	}
+	usage, err := k8s.ParseDiskFree(strings.Join(lines[:cut], "\n"))
+	if err != nil {
+		return diskSpace{}, err
+	}
+	stillWAL := max(0, min(guardWALCeiling, usage.SizeBytes/guardMarkQuarter)-walKiB*kibibyte)
+	return diskSpace{size: usage.SizeBytes, available: max(0, usage.AvailableBytes-stillWAL), waiting: waiting * walSegmentBytes}, nil
+}
+
+// change rewrites the database's cluster under the project's claim, so no other operation or platform
+// replica writes it meanwhile. done is false when another operation holds the project; the next look retries.
+func (g *DiskGuard) change(ctx context.Context, inst *domain.DatabaseInstance,
+	rewrite func(*domain.DatabaseInstance, *unstructured.Unstructured) (*unstructured.Unstructured, error)) (done bool, err error) {
+	current, release, err := g.projects.holdProject(ctx, inst.ProjectID, OperationDiskGuard, requireActive)
+	if errors.Is(err, ErrProjectOperationRunning) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	cluster, err := g.projects.projectCluster(ctx, current)
+	if err != nil {
+		return false, err
+	}
+	changed, err := rewrite(current, cluster)
+	if err != nil {
+		return false, err
+	}
+	if err := g.projects.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, current.Namespace, changed); err != nil {
+		return false, fmt.Errorf("write the cluster: %w", err)
+	}
+	return true, nil
+}
+
+func (g *DiskGuard) hold(ctx context.Context, inst *domain.DatabaseInstance, state k8s.DiskReadOnly) (bool, error) {
+	return g.change(ctx, inst, func(current *domain.DatabaseInstance, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		// First, while the database still takes writes: the platform's own logins stay writable.
+		_, err := g.projects.k8sClient.ExecInPodStdin(ctx, current.Namespace, primaryOf(current, cluster), postgresContainer,
+			superuserPsqlCommand(defaultPostgresSuperuser, 0), superuserScript(keepPlatformWritableSQL(), reconnectPlatformSQL()))
+		if err != nil {
+			return nil, fmt.Errorf("keep the platform's logins writable: %w", err)
+		}
+		return k8s.WithDiskReadOnly(cluster, state), nil
+	})
+}
+
+// endWriters runs one look after the hold, when the setting has been reloaded.
+func (g *DiskGuard) endWriters(ctx context.Context, inst *domain.DatabaseInstance, state k8s.DiskReadOnly) error {
+	_, err := g.change(ctx, inst, func(current *domain.DatabaseInstance, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		_, err := g.projects.k8sClient.ExecInPodStdin(ctx, current.Namespace, primaryOf(current, cluster), postgresContainer,
+			superuserPsqlCommand(defaultPostgresSuperuser, 0), endWritersSQL())
+		if err != nil {
+			return nil, fmt.Errorf("end the transactions still writing: %w", err)
+		}
+		state.WritersEnded = true
+		return k8s.WithDiskReadOnly(cluster, state), nil
+	})
+	return err
+}
+
+func (g *DiskGuard) lift(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+	return g.change(ctx, inst, func(_ *domain.DatabaseInstance, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return k8s.WithoutDiskReadOnly(cluster), nil
+	})
+}
+
+// capTempFiles gives a database made before the cap its plan's temp_file_limit.
+func (g *DiskGuard) capTempFiles(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+	plan, err := g.projects.tierConfig(ctx, inst.Tier)
+	if err != nil {
+		return err
+	}
+	if _, differs := k8s.WithTempFileLimit(cluster, plan.TempFileLimit); !differs {
+		return nil
+	}
+	_, err = g.change(ctx, inst, func(_ *domain.DatabaseInstance, fresh *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		changed, _ := k8s.WithTempFileLimit(fresh, plan.TempFileLimit)
+		return changed, nil
+	})
+	return err
+}
+
+// tell keeps the owners' warning, and the admins' alert for a disk our own uploads filled, in step
+// with the hold.
+func (g *DiskGuard) tell(ctx context.Context, inst *domain.DatabaseInstance, held, uploads bool) {
+	if g.notices != nil {
+		g.notices.ReadOnly(ctx, inst, held, uploads)
+	}
+	if g.alerts == nil {
+		return
+	}
+	change := g.alerts.Track("", staffDiskMetric+"/"+inst.Namespace, held && uploads, func() domain.Alert {
+		now := g.now()
+		return domain.Alert{
+			ID:       fmt.Sprintf(diskAlertIDFormat, staffDiskMetric, inst.Namespace, now.UnixNano()),
+			Severity: alertSeverityCritical, Timestamp: &domain.FlexTime{Time: now},
+			Message: fmt.Sprintf("Project %s: its database disk filled with WAL that could not be uploaded, and it is now read-only. Fix the upload; it takes writes again by itself", inst.ProjectID),
+		}
+	})
+	if g.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
+		g.notifier.Notify(ctx, change)
+	}
+}
+
+// Start looks every DiskGuardInterval while this replica leads, until the returned stop is called.
+func (g *DiskGuard) Start(ctx context.Context, leader LeaderChecker) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		ticker := time.NewTicker(DiskGuardInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				g.sampleIfLeader(ctx, leader)
+			}
+		}
+	}()
+	return cancel
+}
+
+func (g *DiskGuard) sampleIfLeader(ctx context.Context, leader LeaderChecker) {
+	leading, err := leader.IsLeader(ctx)
+	if err != nil {
+		log.Printf("disk guard: leadership check: %v", err)
+		return
+	}
+	if leading {
+		g.Sample(ctx)
+	}
+}

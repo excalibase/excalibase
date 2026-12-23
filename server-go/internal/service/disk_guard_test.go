@@ -1,0 +1,356 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+)
+
+// guardDisk is the disk the guard reads, in KiB: the Free plan's 5Gi volume with 4.57 GiB usable.
+type guardDisk struct {
+	availableKiB, waiting int64
+	// walKiB is what the WAL takes; zero is its full size, so nothing is held back for it.
+	walKiB  int64
+	readErr error
+	garbled bool
+}
+
+const guardDiskSizeKiB = 4_900_000
+
+// kib turns GiB into KiB.
+func kib(gib float64) int64 { return int64(gib * 1024 * 1024) }
+
+func (d *guardDisk) answer(cmd []string) (string, error) {
+	if cmd[0] != "sh" {
+		return "", nil
+	}
+	if d.readErr != nil {
+		return "", d.readErr
+	}
+	if d.garbled {
+		return "df: nothing", nil
+	}
+	wal := d.walKiB
+	if wal == 0 {
+		wal = kib(1)
+	}
+	return fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x %d %d %d 50%% /var/lib/postgresql/data\n%d\n%d\n",
+		guardDiskSizeKiB, guardDiskSizeKiB-d.availableKiB, d.availableKiB, d.waiting, wal), nil
+}
+
+type heldNotice struct{ held, uploads bool }
+
+type recordedReadOnly struct{ told []heldNotice }
+
+func (r *recordedReadOnly) ReadOnly(_ context.Context, _ *domain.DatabaseInstance, held, uploads bool) {
+	r.told = append(r.told, heldNotice{held, uploads})
+}
+
+func (r *recordedReadOnly) last() heldNotice {
+	if len(r.told) == 0 {
+		return heldNotice{}
+	}
+	return r.told[len(r.told)-1]
+}
+
+type guardLab struct {
+	t       *testing.T
+	guard   *DiskGuard
+	svc     *ProvisioningService
+	mock    *k8s.MockClient
+	disk    *guardDisk
+	notices *recordedReadOnly
+	alerts  *AlertingService
+	clock   time.Time
+}
+
+func newGuardLab(t *testing.T) *guardLab {
+	t.Helper()
+	svc, _, mock := setupClusterChangeTest(t)
+	lab := &guardLab{t: t, svc: svc, mock: mock, disk: &guardDisk{availableKiB: kib(3)}, notices: &recordedReadOnly{},
+		alerts: NewAlertingService(t.TempDir()), clock: time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)}
+	mock.ExecAnswer = lab.disk.answer
+	lab.guard = NewDiskGuard(svc, lab.alerts, lab.notices)
+	lab.guard.now = func() time.Time { return lab.clock }
+	return lab
+}
+
+// look is one tick later.
+func (l *guardLab) look() error {
+	l.t.Helper()
+	l.clock = l.clock.Add(DiskGuardInterval)
+	inst, err := l.svc.store.FindByProjectID(testOpsDB)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return l.guard.Check(context.Background(), inst)
+}
+
+func (l *guardLab) looks(n int) {
+	l.t.Helper()
+	for range n {
+		if err := l.look(); err != nil {
+			l.t.Fatalf("check: %v", err)
+		}
+	}
+}
+
+func (l *guardLab) held() (k8s.DiskReadOnly, bool) {
+	return k8s.ReadDiskReadOnly(opsCluster(l.t, l.mock))
+}
+
+func (l *guardLab) wantHeld(want bool) {
+	l.t.Helper()
+	_, held := l.held()
+	parameter := clusterField(l.t, opsCluster(l.t, l.mock), "postgresql", "parameters", "default_transaction_read_only")
+	if held != want || (parameter == "on") != want {
+		l.t.Fatalf("held %v, parameter %q, want held %v", held, parameter, want)
+	}
+}
+
+const guardLow = 0.5 // GiB free: under the 0.75 GiB mark, over half of it
+
+func TestADatabaseGoesReadOnlyOnTheSecondLowReading(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(guardLow)
+	lab.looks(1)
+	lab.wantHeld(false)
+	lab.looks(1)
+	lab.wantHeld(true)
+	if got := lab.notices.last(); got != (heldNotice{held: true}) {
+		t.Fatalf("owners told %+v", got)
+	}
+	script := strings.Join(lab.mock.ExecStdin, "\n")
+	for _, login := range []string{"'postgres'", "'auth_admin'", "'cdc_watcher'", "'excalibase_scheduler'"} {
+		if !strings.Contains(script, login) {
+			t.Errorf("%s is not kept writable:\n%s", login, script)
+		}
+	}
+	if strings.Contains(script, "'excalibase_app'") {
+		t.Error("the customer's login was kept writable")
+	}
+}
+
+func TestUnderHalfTheMarkOneReadingIsEnough(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	lab.wantHeld(true)
+}
+
+func TestARoomyDiskIsLeftAlone(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.8)
+	lab.looks(3)
+	lab.wantHeld(false)
+}
+
+func TestAMissedReadingChangesNothingAndStartsTheCountAgain(t *testing.T) {
+	for name, miss := range map[string]func(*guardDisk){
+		"exec fails": func(d *guardDisk) { d.readErr = errors.New("pod is gone") },
+		"garbled":    func(d *guardDisk) { d.garbled = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			lab := newGuardLab(t)
+			lab.disk.availableKiB = kib(guardLow)
+			lab.looks(1)
+			miss(lab.disk)
+			if err := lab.look(); err == nil {
+				t.Fatal("no error for a reading that could not be taken")
+			}
+			lab.wantHeld(false)
+			lab.disk.readErr, lab.disk.garbled = nil, false
+			lab.looks(1)
+			lab.wantHeld(false)
+		})
+	}
+}
+
+func TestAnOldReadingDoesNotCountTowardsTwo(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(guardLow)
+	lab.looks(1)
+	lab.clock = lab.clock.Add(5 * time.Minute)
+	lab.looks(1)
+	lab.wantHeld(false)
+}
+
+func TestWritesComeBackOnlyWithRoomTwiceAndAfterTheHold(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+
+	lab.disk.availableKiB = kib(1.0) // over the mark, under 1.5 times it
+	lab.clock = lab.clock.Add(time.Hour)
+	lab.looks(3)
+	lab.wantHeld(true)
+
+	lab.disk.availableKiB = kib(2)
+	lab.looks(1)
+	lab.wantHeld(true)
+	lab.looks(1)
+	lab.wantHeld(false)
+	if got := lab.notices.last(); got.held {
+		t.Fatalf("owners still told read-only: %+v", got)
+	}
+}
+
+func TestTheHoldLastsTenMinutes(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	lab.disk.availableKiB = kib(2)
+	lab.looks(5)
+	lab.wantHeld(true)
+}
+
+func TestAMissedReadingNeverLiftsTheHold(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	lab.clock = lab.clock.Add(time.Hour)
+	lab.disk.availableKiB = kib(2)
+	lab.looks(1)
+	lab.disk.readErr = errors.New("api down")
+	if err := lab.look(); err == nil {
+		t.Fatal("no error")
+	}
+	lab.disk.readErr = nil
+	lab.looks(1)
+	lab.wantHeld(true)
+}
+
+func TestWritingTransactionsAreEndedOnceOnTheNextLook(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	ended := func() int { return strings.Count(strings.Join(lab.mock.ExecStdin, "\n"), "backend_xid IS NOT NULL") }
+	if ended() != 0 {
+		t.Fatal("ended before the setting was reloaded")
+	}
+	lab.looks(3)
+	if ended() != 1 {
+		t.Fatalf("ended %d times", ended())
+	}
+}
+
+func TestADiskFilledByWaitingBackupsIsOurs(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.disk.waiting = 100 // 1.6 GiB of WAL waiting for upload
+	lab.looks(1)
+	if state, _ := lab.held(); !state.Uploads {
+		t.Fatal("not marked as an upload problem")
+	}
+	if got := lab.notices.last(); got != (heldNotice{held: true, uploads: true}) {
+		t.Fatalf("owners told %+v", got)
+	}
+	open := lab.alerts.GetActiveAlertsForProject("")
+	if len(open) != 1 || !strings.HasPrefix(open[0].Metric, staffDiskMetric) {
+		t.Fatalf("staff alerts %+v", open)
+	}
+}
+
+func TestADiskTheCustomerFilledRaisesNoStaffAlert(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.disk.waiting = 3
+	lab.looks(1)
+	if state, _ := lab.held(); state.Uploads {
+		t.Fatal("marked as an upload problem")
+	}
+	if open := lab.alerts.GetActiveAlertsForProject(""); len(open) != 0 {
+		t.Fatalf("staff alerts %+v", open)
+	}
+}
+
+func TestAProjectAnotherOperationHoldsIsLookedAtAgain(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	release, claimed, err := lab.svc.claimer().Claim(context.Background(), testOpsDB, OperationResize)
+	if err != nil || !claimed {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	lab.looks(1)
+	lab.wantHeld(false)
+	release()
+	lab.looks(1)
+	lab.wantHeld(true)
+}
+
+func TestAnExistingFreeDatabaseGetsTheTemporaryFileCap(t *testing.T) {
+	lab := newGuardLab(t)
+	cluster := opsCluster(t, lab.mock)
+	bare, _ := k8s.WithTempFileLimit(cluster, "")
+	if err := lab.mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, bare); err != nil {
+		t.Fatal(err)
+	}
+	lab.looks(1)
+	if got := clusterField(t, opsCluster(t, lab.mock), "postgresql", "parameters", "temp_file_limit"); got != "512MB" {
+		t.Fatalf("temp_file_limit %q", got)
+	}
+}
+
+func TestOnlyRunningFreePostgresDatabasesAreWatched(t *testing.T) {
+	guard := NewDiskGuard(nil, nil, nil)
+	free := func() domain.DatabaseInstance {
+		return domain.DatabaseInstance{ProjectID: "p", Namespace: "n", DBType: domain.PostgreSQL, Tier: domain.Free, Status: string(domain.StatusActive)}
+	}
+	watched := free()
+	if !guard.Guards(&watched) {
+		t.Fatal("a running Free database is not watched")
+	}
+	for name, change := range map[string]func(*domain.DatabaseInstance){
+		"paused":      func(i *domain.DatabaseInstance) { i.Status = string(domain.StatusPaused) },
+		"mysql":       func(i *domain.DatabaseInstance) { i.DBType = domain.MySQL },
+		"single host": func(i *domain.DatabaseInstance) { i.DeploymentMode = domain.ModeDocker },
+		"replica":     func(i *domain.DatabaseInstance) { i.Kind = domain.KindReadReplica },
+		"paid":        func(i *domain.DatabaseInstance) { i.Tier = domain.Standard },
+		"no database": func(i *domain.DatabaseInstance) { i.NoDatabase = true },
+	} {
+		inst := free()
+		change(&inst)
+		if guard.Guards(&inst) {
+			t.Errorf("%s is watched", name)
+		}
+	}
+}
+
+func TestSampleLooksAtTheDueDatabases(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.guard.Sample(context.Background())
+	lab.wantHeld(true)
+	before := len(lab.mock.ExecCommands)
+	lab.guard.Sample(context.Background())
+	if len(lab.mock.ExecCommands) != before {
+		t.Fatal("looked again before it was due")
+	}
+}
+
+// A young database's WAL is small and grows to a gigabyte, also after the writes stop: that room is
+// not the customer's to fill.
+func TestTheRoomTheWALHasStillToTakeIsKept(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB, lab.disk.walKiB = kib(1.5), kib(0.1)
+	lab.looks(2)
+	lab.wantHeld(true)
+}
+
+func TestThePlatformsOpenSessionsAreReconnectedBeforeTheHold(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	script := strings.Join(lab.mock.ExecStdin, "\n")
+	for _, want := range []string{"a.usename = ANY (ARRAY['auth_admin', 'cdc_watcher', 'excalibase_scheduler']::text[])", "'cnpg-instance-manager'"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("missing %q:\n%s", want, script)
+		}
+	}
+}

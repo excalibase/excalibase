@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
 	"github.com/go-sql-driver/mysql"
 	"github.com/lib/pq"
 )
@@ -116,6 +117,9 @@ func (t SQLTarget) Apply(ctx context.Context, last string, hasLast bool, bound s
 	}
 	defer tx.Rollback()
 	if t.Plan.Dialect == Postgres {
+		if err := pgreadonly.Follow(ctx, tx); err != nil {
+			return 0, t.refine(err)
+		}
 		for _, setting := range []string{
 			fmt.Sprintf("SET LOCAL lock_timeout = %d", max(1, t.LockTimeout.Milliseconds())),
 			"SET LOCAL standard_conforming_strings = on",

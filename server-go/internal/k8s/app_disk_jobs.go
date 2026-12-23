@@ -42,6 +42,8 @@ type DiskJobOptions struct {
 type AppDiskUsage struct {
 	UsedBytes int64 `json:"usedBytes"`
 	SizeBytes int64 `json:"sizeBytes"`
+	// AvailableBytes is what an unprivileged writer may still use: less than size minus used on ext4.
+	AvailableBytes int64 `json:"-"`
 }
 
 // ErrAppDiskJob is a probe or copy that did not finish with a readable answer.
@@ -522,7 +524,11 @@ func parseDiskUsage(output string) (AppDiskUsage, error) {
 	if sizeErr != nil || usedErr != nil || size <= 0 || used < 0 {
 		return AppDiskUsage{}, fmt.Errorf("%w: unreadable filesystem usage %q", ErrAppDiskJob, output)
 	}
-	return AppDiskUsage{UsedBytes: used * 1024, SizeBytes: size * 1024}, nil
+	available, availableErr := strconv.ParseInt(fields[3], 10, 64)
+	if availableErr != nil || available < 0 {
+		return AppDiskUsage{}, fmt.Errorf("%w: unreadable filesystem usage %q", ErrAppDiskJob, output)
+	}
+	return AppDiskUsage{UsedBytes: used * 1024, SizeBytes: size * 1024, AvailableBytes: available * 1024}, nil
 }
 
 func pointerTo[T any](value T) *T { return &value }

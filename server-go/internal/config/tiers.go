@@ -44,6 +44,9 @@ type TierConfig struct {
 	// keeps the operator's five minutes. A longer one bounds what an idle
 	// database writes a day, and what a destroyed disk can lose (EXC-784).
 	ArchiveTimeout string
+	// TempFileLimit caps the temporary files one session may write (temp_file_limit), so that one big
+	// sort cannot fill a small disk past the read-only mark (EXC-1046). Empty = no cap.
+	TempFileLimit string
 	// AutoPauseAfterDays pauses an ACTIVE project once nothing has touched it
 	// for this many days (warning one day earlier). 0 = never auto-pause.
 	AutoPauseAfterDays int
@@ -147,6 +150,7 @@ var tiers = map[domain.TierType]TierConfig{
 		BackupEnabled:      true,
 		StatementTimeout:   "15s",
 		ArchiveTimeout:     freeArchiveTimeout,
+		TempFileLimit:      "512MB",
 		AutoPauseAfterDays: 7,
 		Sites:              siteLimits(5, 30, 2, 2, serverSiteLimits{1, 10 * mebibyte, 50, 20}),
 		SiteBuilds:         siteBuildLimits("2Gi", "5Gi", 10*60, 1),

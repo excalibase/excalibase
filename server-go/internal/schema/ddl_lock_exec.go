@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
 	"strconv"
 	"strings"
 	"time"
@@ -174,6 +175,9 @@ func (p LockPolicy) inLockedTx(ctx context.Context, db *sql.DB, write func(*sql.
 		return fmt.Errorf(beginTxFormat, err)
 	}
 	defer tx.Rollback()
+	if err := pgreadonly.Follow(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", p.postgresLockMillis())); err != nil {
 		return fmt.Errorf(setLockTimeoutFormat, err)
 	}
