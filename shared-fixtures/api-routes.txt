@@ -275,6 +275,8 @@ GET /api/schema/{projectId}/connection-test
 GET /api/schema/{projectId}/extensions
 GET /api/schema/{projectId}/functions
 GET /api/schema/{projectId}/import/limits
+GET /api/schema/{projectId}/import/runs
+GET /api/schema/{projectId}/import/runs/{runId}
 GET /api/schema/{projectId}/policies
 GET /api/schema/{projectId}/query
 GET /api/schema/{projectId}/relationships

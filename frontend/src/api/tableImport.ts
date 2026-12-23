@@ -107,7 +107,56 @@ export interface ImportResult {
   schema: string;
   table: string;
   mode: string;
-  rows: number;
+  // Unknown when the server that ran the import restarted before it could count.
+  rows?: number;
+}
+
+// An import that outlasts the server's short wait is answered with its run, which goes on and is read by id.
+export interface ImportRun extends ImportResult {
+  id: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED' | 'UNKNOWN';
+  // Set on a run whose request was answered 202 and left it running.
+  accepted?: boolean;
+  // Set on a run whose answer was lost: until it is settled its rows may already be saved.
+  checking?: boolean;
+  error?: string;
+  rowErrors?: RowError[];
+  finishedAt?: string;
+}
+
+// How often a running import is read again.
+export const IMPORT_POLL_MS = 3000;
+// This many reads in a row that fail (about five minutes) end the wait.
+const IMPORT_READ_FAILURES = 100;
+
+export async function listImportRuns(projectId: string): Promise<ImportRun[]> {
+  return (await api.get<ImportRun[]>(`/schema/${projectId}/import/runs`)).data;
+}
+
+// A refusal of the role or a run that is not there will not change by asking again.
+const isFinalRefusal = (err: unknown) =>
+  [401, 403, 404].includes((err as { response?: { status?: number } }).response?.status ?? 0);
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// followImportRun reads a run until it ends. A failed one throws the same shape a refused request does.
+export async function followImportRun(projectId: string, started: ImportRun, pollMs = IMPORT_POLL_MS): Promise<ImportResult> {
+  let run = started;
+  let failures = 0;
+  while (run.status === 'RUNNING') {
+    await pause(pollMs);
+    try {
+      run = (await api.get<ImportRun>(`/schema/${projectId}/import/runs/${started.id}`)).data;
+      failures = 0;
+    } catch (err) {
+      failures += 1;
+      if (isFinalRefusal(err) || failures >= IMPORT_READ_FAILURES) throw err;
+    }
+  }
+  if (run.status !== 'COMPLETED') {
+    throw Object.assign(new Error(run.error), { response: { data: { error: run.error, rowErrors: run.rowErrors } } });
+  }
+  return { schema: run.schema, table: run.table, mode: run.mode, rows: run.rows };
 }
 
 // An import can stream a large file into COPY; the server's own deadline is 15 minutes.
@@ -154,6 +203,7 @@ export async function importTable(
   source: ImportSource,
   options: ImportOptions,
   onProgress?: (percent: number) => void,
+  background: { onRunning?: () => void; pollMs?: number } = {},
 ): Promise<ImportResult> {
   const url = `/schema/${projectId}/import`;
   const config = {
@@ -167,7 +217,10 @@ export async function importTable(
     source.kind === 'file'
       ? buildImportForm(options, source.file)
       : { sheetsUrl: source.url, options };
-  return (await api.post<ImportResult>(url, body, config)).data;
+  const answer = await api.post<ImportResult | ImportRun>(url, body, config);
+  if (answer.status !== 202) return answer.data;
+  background.onRunning?.();
+  return followImportRun(projectId, answer.data as ImportRun, background.pollMs);
 }
 
 // A select permission with no row filter and every column: the table is

@@ -88,6 +88,7 @@ describe('ImportTablePanel', () => {
         ],
       }),
       expect.any(Function),
+      expect.any(Object),
     );
     expect(importApi.grantSelect).not.toHaveBeenCalled();
     expect(screen.getByTestId('import-result')).toHaveTextContent(/2 rows/);
@@ -240,6 +241,7 @@ describe('ImportTablePanel', () => {
         columns: [{ source: 0, name: 'full_name', type: 'text' }],
       }),
       expect.any(Function),
+      expect.any(Object),
     );
     expect(importApi.grantSelect).not.toHaveBeenCalled();
   });
@@ -263,6 +265,7 @@ describe('ImportTablePanel', () => {
       expect.anything(),
       expect.objectContaining({ primaryKey: 'id' }),
       expect.any(Function),
+      expect.any(Object),
     );
   });
 
@@ -286,10 +289,29 @@ describe('ImportTablePanel', () => {
       expect.anything(),
       expect.objectContaining({ schema: 'sales', primaryKey: 'full_name' }),
       expect.any(Function),
+      expect.any(Object),
     );
     expect(importApi.grantSelect).toHaveBeenCalledWith('p1', 'sales', 'my_people', 'anon');
     expect(screen.getByTestId('import-result')).toHaveTextContent(/anon/);
     await userEvent.click(screen.getByTestId('import-done'));
+  });
+
+  test('says an import that went to the background carries on', async () => {
+    let finish: (value: { schema: string; table: string; mode: string }) => void = () => {};
+    vi.mocked(importApi.importTable).mockImplementation((_project, _source, _options, _progress, background) => {
+      background?.onRunning?.();
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    renderPanel();
+    await uploadAndPreview();
+    await userEvent.click(screen.getByTestId('import-grant-anon'));
+    await userEvent.click(screen.getByTestId('import-submit'));
+
+    expect(await screen.findByTestId('import-background')).toHaveTextContent(/carries on.*only added if this page stays open/);
+    finish({ schema: 'public', table: 'my_people', mode: 'create' });
+    expect(await screen.findByTestId('import-result')).toHaveTextContent('Imported the rows into public.my_people');
   });
 
   test('states the limits before a file is chosen', async () => {

@@ -168,7 +168,8 @@ func (t *MigrationHistoryTable) Heartbeat(ctx context.Context, projectID, id str
 
 // ListRunning is every RUNNING record on every project, for the reaper.
 func (t *MigrationHistoryTable) ListRunning(ctx context.Context) ([]domain.MigrationRecord, error) {
-	rows, err := t.db.QueryContext(ctx, `SELECT record FROM migration_history_records WHERE record->>'status' = 'RUNNING' ORDER BY project_id, id`)
+	// Import runs share the table (EXC-1179) and have their own reaper.
+	rows, err := t.db.QueryContext(ctx, `SELECT record FROM migration_history_records WHERE record->>'status' = 'RUNNING' AND NOT starts_with(project_id, $1) ORDER BY project_id, id`, importRunPrefix)
 	if err != nil {
 		return nil, err
 	}
