@@ -92,6 +92,15 @@ describe('ProjectContainerPage', () => {
     expect(row).not.toHaveTextContent('_');
   });
 
+  test('a project without a database says so and shows no running database', async () => {
+    world.container = { ...base, services: [app, { ...db('NO_DATABASE'), noDatabase: true }] };
+    renderPage();
+    const rows = await screen.findAllByTestId('service-row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('web');
+    expect(screen.getByText('This project has no database.')).toBeInTheDocument();
+  });
+
   test('links a database to the existing database page', async () => {
     renderPage();
     const link = await screen.findByRole('link', { name: 'main' });

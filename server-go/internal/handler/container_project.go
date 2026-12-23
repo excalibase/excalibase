@@ -165,7 +165,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
 				return
 			}
-			views = append(views, containerView(r.Context(), &projects[i], visibleServices(list, org.ID, projects[i].ID, services)))
+			views = append(views, containerView(r.Context(), &projects[i], shownServices(visibleServices(list, org.ID, projects[i].ID, services))))
 		}
 	}
 	writeJSON(w, views)
@@ -186,7 +186,7 @@ func (h *ContainerProjectHandler) Services(w http.ResponseWriter, r *http.Reques
 		writeListError(w, err, http.StatusInternalServerError, errContainerFailed)
 		return
 	}
-	writeJSON(w, visibleServices(list, container.OrgID, container.ID, services))
+	writeJSON(w, shownServices(visibleServices(list, container.OrgID, container.ID, services)))
 }
 
 // servicesList is what the policies say about the services of one org's container for the caller; nil while they

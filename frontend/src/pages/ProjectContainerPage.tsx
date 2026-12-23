@@ -311,6 +311,8 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       />
     );
   }
+  const services = container.services.filter((service) => !service.noDatabase);
+  const withoutDatabase = container.services.length > services.length;
   return (
     <div className="space-y-4" data-testid="project-container-page">
       <Link to="/instances" className="text-sm text-text-secondary hover:text-accent-primary-hover">&larr; Projects</Link>
@@ -324,7 +326,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       {adding && mayAdd && (
         <AddDatabaseForm
           containerId={containerId}
-          holdsDatabase={container.services.some(
+          holdsDatabase={services.some(
             (service) => service.kind === 'database' && !isLeaving(service.status),
           )}
           onCancel={() => setAdding(false)}
@@ -334,11 +336,12 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
           }}
         />
       )}
-      {container.services.length === 0 ? (
+      {withoutDatabase && <p className="text-sm text-text-secondary">This project has no database.</p>}
+      {services.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border-secondary px-4 py-6 text-center text-sm text-text-secondary">This project has no services yet.</p>
       ) : (
         <ul className="space-y-2">
-          {databasesFirst(container.services).map((service) => (
+          {databasesFirst(services).map((service) => (
             <ServiceRow
               key={`${service.kind}-${service.id}`}
               service={service}
