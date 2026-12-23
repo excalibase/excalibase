@@ -100,6 +100,9 @@ type AppConfig struct {
 	// StudioPort serves the Studio pod of an install with no public Studio address; empty serves none. It never
 	// believes X-Forwarded-For.
 	StudioPort string
+	// StudioLocalOrigin is the address the install's printed steps open Studio at, trusted for the session
+	// cookie beside StudioURL; only an install with a Studio listener may name one.
+	StudioLocalOrigin string
 	// TrustedProxyCIDRs are the peers whose X-Forwarded-For the public
 	// listener believes (the edge).
 	TrustedProxyCIDRs []*net.IPNet
@@ -691,6 +694,7 @@ func load() AppConfig {
 		RegistrationMode:         envOr("REGISTRATION_MODE", "open"),
 		PublicPort:               os.Getenv("PUBLIC_PORT"),
 		StudioPort:               os.Getenv("STUDIO_PORT"),
+		StudioLocalOrigin:        os.Getenv("STUDIO_LOCAL_ORIGIN"),
 		TrustedProxyCIDRs:        envTrustedProxyCIDRs("TRUSTED_PROXY_CIDRS"),
 		DBEndpointDomain:         envDBEndpointDomain("EXCALIBASE_DB_ENDPOINT_DOMAIN"),
 		DBEndpointPorts:          envDBEndpointPortRange("EXCALIBASE_DB_ENDPOINT_PORT_RANGE"),

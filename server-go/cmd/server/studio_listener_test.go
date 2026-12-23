@@ -69,3 +69,21 @@ func TestTheStudioListenerIsOpenedWithTheOthers(t *testing.T) {
 		t.Errorf("%d listeners with STUDIO_PORT", len(got))
 	}
 }
+
+// Signed in through a port-forward, a change from that address is Studio's own; from anywhere else it is not.
+func TestOnlyALoopbackStudioOriginCanBeNamed(t *testing.T) {
+	edge, err := clientaddr.ParseTrustedProxies("10.42.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for origin, ok := range map[string]bool{"http://localhost:8080": true, "http://127.0.0.1:8080": true,
+		"http://evil.example:8080": false, "http://localhost.evil.example:80": false, "https://localhost:8080/x": false} {
+		cfg := config.AppConfig{Port: "24005", PublicPort: "24006", StudioPort: "24007", StudioLocalOrigin: origin, TrustedProxyCIDRs: edge}
+		if err := cfg.CheckPublicListener(); (err == nil) != ok {
+			t.Errorf("%s: %v", origin, err)
+		}
+	}
+	if err := (config.AppConfig{Port: "24005", PublicPort: "24006", StudioLocalOrigin: "http://localhost:8080", TrustedProxyCIDRs: edge}).CheckPublicListener(); err == nil {
+		t.Error("an origin was accepted with no Studio listener")
+	}
+}

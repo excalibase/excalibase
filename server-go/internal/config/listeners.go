@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 )
 
@@ -24,8 +25,14 @@ func (c AppConfig) CheckPublicListener() error {
 	return c.checkStudioPort()
 }
 
+// loopbackOrigin is a page served on the machine of whoever forwards the port.
+var loopbackOrigin = regexp.MustCompile(`^http://(localhost|127\.0\.0\.1):[0-9]{1,5}$`)
+
 // checkStudioPort refuses a Studio listener that would share another listener's port.
 func (c AppConfig) checkStudioPort() error {
+	if c.StudioLocalOrigin != "" && (c.StudioPort == "" || !loopbackOrigin.MatchString(c.StudioLocalOrigin)) {
+		return fmt.Errorf("STUDIO_LOCAL_ORIGIN %q: only a Studio listener takes one, as http://localhost:<port>", c.StudioLocalOrigin)
+	}
 	if c.StudioPort == "" {
 		return nil
 	}
