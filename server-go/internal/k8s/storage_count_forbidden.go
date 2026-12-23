@@ -11,6 +11,8 @@ import (
 )
 
 const (
+	errGetNamespaceFmt = "get namespace %s: %w"
+
 	// A project namespace younger than this may still be waiting for provisioning's binding.
 	newNamespaceGrace = 2 * time.Minute
 	// Reads of a namespace that is bound but does not admit the read yet.
@@ -49,7 +51,7 @@ func (c *Client) refusedNamespace(ctx context.Context, name string) (nothing, bo
 		return true, false, nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("get namespace %s: %w", name, err)
+		return false, false, fmt.Errorf(errGetNamespaceFmt, name, err)
 	}
 	if ns.DeletionTimestamp != nil {
 		return true, false, nil

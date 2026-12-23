@@ -11,6 +11,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
 
@@ -46,19 +48,8 @@ func TestStorageAllocated_ARefusedClusterReadIsNothingHeldOnlyWhileNothingCanBeT
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, clientset, dyn := budgetFakeClient(tc.objects...)
-			c = c.WithMySQL(true)
-			refused := 0
-			dyn.PrependReactor("list", tc.resource, func(action clienttesting.Action) (bool, runtime.Object, error) {
-				if refused >= tc.refusals {
-					return false, nil, nil
-				}
-				refused++
-				if tc.gone {
-					_ = clientset.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("namespaces"), "", "p")
-				}
-				return true, nil, apierrors.NewForbidden(action.GetResource().GroupResource(), "", nil)
-			})
-			allocation, err := c.StorageAllocated(context.Background())
+			refuseClusterList(clientset, dyn, tc.resource, tc.refusals, tc.gone)
+			allocation, err := c.WithMySQL(true).StorageAllocated(context.Background())
 			if tc.fails != (err != nil) || allocation.PendingBytes != 0 {
 				t.Fatalf("pending %d, err %v; want failure %v", allocation.PendingBytes, err, tc.fails)
 			}
@@ -67,4 +58,19 @@ func TestStorageAllocated_ARefusedClusterReadIsNothingHeldOnlyWhileNothingCanBeT
 			}
 		})
 	}
+}
+
+// refuseClusterList forbids the first refusals lists of resource; gone removes namespace "p" meanwhile.
+func refuseClusterList(clientset *fake.Clientset, dyn *dynamicfake.FakeDynamicClient, resource string, refusals int, gone bool) {
+	refused := 0
+	dyn.PrependReactor("list", resource, func(action clienttesting.Action) (bool, runtime.Object, error) {
+		if refused >= refusals {
+			return false, nil, nil
+		}
+		refused++
+		if gone {
+			_ = clientset.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("namespaces"), "", "p")
+		}
+		return true, nil, apierrors.NewForbidden(action.GetResource().GroupResource(), "", nil)
+	})
 }

@@ -22,7 +22,7 @@ func writeIfCountFailed(w http.ResponseWriter, err error) bool {
 // writeDiskBudgetRefusal answers an app disk the storage budget did not admit.
 func writeDiskBudgetRefusal(w http.ResponseWriter, err error) {
 	if errors.Is(err, storagebudget.ErrExceeded) {
-		httpError(w, err.Error(), http.StatusConflict)
+		httpError(w, storagebudget.ErrExceeded.Error(), http.StatusConflict)
 		return
 	}
 	if writeIfPoolBusy(w, err) {

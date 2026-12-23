@@ -32,7 +32,7 @@ var ownErrorTextBaseline = map[string]int{
 	"app_deploy.go":                  4,
 	"app_deploy_refusals.go":         10,
 	"app_domains.go":                 2,
-	"app.go":                         7,
+	"app.go":                         6,
 	"app_logs.go":                    1,
 	"app_proxy_guard.go":             2,
 	"app_secret.go":                  3,

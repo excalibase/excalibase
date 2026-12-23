@@ -377,7 +377,7 @@ func (c *Client) NamespaceExists(ctx context.Context, name string) (bool, error)
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("get namespace %s: %w", name, err)
+		return false, fmt.Errorf(errGetNamespaceFmt, name, err)
 	}
 	return true, nil
 }

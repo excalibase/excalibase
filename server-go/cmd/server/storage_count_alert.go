@@ -10,7 +10,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
 
-const storageCountMetric = "platform.storage_count"
+const (
+	storageCountMetric = "platform.storage_count"
+	severityCritical   = "CRITICAL"
+)
 
 // watchStorageCounts alerts staff on a count that fails, then starts the periodic one.
 func watchStorageCounts(budget *storagebudget.Budget, alerts *service.AlertingService, notifier service.AlertNotifier) {
@@ -23,7 +26,7 @@ func storageCountAlerts(alerts *service.AlertingService, notifier service.AlertN
 	return func(failure error) {
 		change := alerts.Track("", storageCountMetric, failure != nil, func() domain.Alert {
 			return domain.Alert{
-				ID: fmt.Sprintf("%s-%d", storageCountMetric, time.Now().UnixNano()), Severity: "CRITICAL",
+				ID: fmt.Sprintf("%s-%d", storageCountMetric, time.Now().UnixNano()), Severity: severityCritical,
 				Message: "The platform's storage could not be counted, so creates and disk growth are refused. The cause is in the server log",
 			}
 		})
