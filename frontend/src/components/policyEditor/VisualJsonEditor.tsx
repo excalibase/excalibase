@@ -60,7 +60,7 @@ export function VisualJsonEditor<T>({ label, text, onTextChange, parse, renderVi
     <div className="space-y-3">
       <TabStrip label={`${label} view`} tabs={TABS} active={active} onSelect={select} />
       {refusal && <p role="alert" className="text-bad-text">{refusal}</p>}
-      {pending && <p role="status" className="text-xs text-bad-text">Some typed text is not in the policy yet. Add or finish it, or clear it, before you save or switch tabs.</p>}
+      {pending && <output className="block text-xs text-bad-text">Some typed text is not in the policy yet. Add or finish it, or clear it, before you save or switch tabs.</output>}
       {active === 'visual' && parsed.ok
         ? <PendingInput.Provider value={report}>{renderVisual(parsed.value, (next) => edit(format(next)))}</PendingInput.Provider>
         : <textarea {...areaProps} aria-label={label} value={text} onChange={(e) => edit(e.target.value)} rows={14} spellCheck={false} className={AREA} />}
