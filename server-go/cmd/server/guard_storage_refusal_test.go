@@ -133,3 +133,39 @@ func assertOneStorageRefusal(t *testing.T, w *guardWorld, method, pattern string
 		}
 	}
 }
+
+// oddNames are bucket and key segments no real bucket or object has, as they arrive in a path.
+var oddNames = []string{"%00", "a%00b", "%ff", "%c0%af", strings.Repeat("a", 64), strings.Repeat("a", 2000), "..", "%2e%2e",
+	"a%2Fb", "..%2F..%2Fx", "a..b", "Ada-Public", "-a-", "a%5Cb", "%20%20%20"}
+
+// A name the database would choke on reads like any other wrong name: nothing about it depends on the project.
+func TestAnOddStorageNameIsRefusedTheSameWhateverExists(t *testing.T) {
+	silenceRecovererStacks(t)
+	w := newGuardWorld(t, "the guard runs offline")
+	theirs, own := w.seedTenant("ada"), w.seedTenant("mallory")
+	public, publicID := w.storageBucket(theirs, `{"name":"ada-public","public":true}`)
+	patterns := w.storagePatterns()
+	stranger := endUserToken(t, policySigningKey(t), own.postgres.key, nil)
+	calls := []storageCall{{name: "signed out"}, {name: "signed link", query: "?size=2&type=application/json&exp=9999999999&sig=x"},
+		{name: "app user of another project", token: stranger}}
+	var names [][2]string
+	for _, odd := range oddNames {
+		names = append(names, [2]string{odd, "file.txt"}, [2]string{public, odd}, [2]string{public, "dir/" + odd})
+	}
+	for pattern, methods := range patterns {
+		for _, method := range methods {
+			for _, call := range calls {
+				for _, name := range names {
+					filled := strings.Replace(pattern, "*", name[1], 1)
+					assertOneStorageRefusal(t, w, method, filled, call, []storageTarget{
+						{"an existing project, " + name[0] + " / " + name[1], theirs.postgres.key, name[0], publicID},
+						{"a missing project", nobodysProject, name[0], publicID},
+					})
+				}
+			}
+			if t.Failed() {
+				break
+			}
+		}
+	}
+}

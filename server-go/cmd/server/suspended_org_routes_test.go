@@ -209,6 +209,15 @@ func TestFileLinksAreRefusedForASuspendedOrg(t *testing.T) {
 		if blocked.Code != http.StatusNotFound {
 			t.Errorf("%s %s: a suspended org's link answered %d, want the uniform 404", req.method, req.path, blocked.Code)
 		}
+		// The same answer as for a project nobody has, byte for byte: any other text would name the project.
+		nobody := httptest.NewRecorder()
+		unknown := ask()
+		unknown.URL.Path = strings.Replace(unknown.URL.Path, matrixProjectA, "proj-nobodyhere", 1)
+		suspended.ServeHTTP(nobody, unknown)
+		if nobody.Code != blocked.Code || nobody.Body.String() != blocked.Body.String() {
+			t.Errorf("%s %s: suspended answered %d %q, an unknown project %d %q", req.method, req.path,
+				blocked.Code, blocked.Body.String(), nobody.Code, nobody.Body.String())
+		}
 		reached := httptest.NewRecorder()
 		active.ServeHTTP(reached, ask())
 		if reached.Code == http.StatusNotFound && reached.Body.String() == blocked.Body.String() {

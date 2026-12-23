@@ -84,6 +84,13 @@ checks web origins at the upgrade itself. Studio's own `/api` is different: it
 authenticates with a session cookie, so it refuses a cookie-authenticated
 write from an untrusted origin on the server.
 
+## What a preflight tells a stranger
+
+Storage link addresses (`/storage/v1/object/...`) give every refusal the same answer whether the project exists or
+not. Their preflight is different: it answers from the project's own list. A project that allows every origin, or one
+that is easy to guess, can therefore be recognised by that answer. This is not closed: it follows from the project's
+own setting, and browsers need the answer.
+
 ## How it reaches the data plane
 
 ```
