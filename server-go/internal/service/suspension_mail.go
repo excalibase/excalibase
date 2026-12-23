@@ -161,13 +161,28 @@ func (m *SuspensionMail) body(rule string, notice adminconsole.SuspensionNotice)
 	if m.cfg.PolicyURL != "" {
 		fmt.Fprintf(&b, "The rule is in our Acceptable Use Policy: %s#%s\n", m.cfg.PolicyURL, notice.Code)
 	}
-	fmt.Fprintf(&b, "\nYour data\nYour databases, files and backups are kept untouched for at least %d days while your account is suspended. "+
-		"The suspension does not delete anything by itself, but we may close the account and delete its data after that, so please contact us within %d days.\n",
-		SuspendedDataKeptDays, SuspendedDataKeptDays)
+	b.WriteString("\nYour data\n" + yourData(notice))
 	b.WriteString("\nHow to get unblocked\n" + supportTicketAsk + m.supportContact())
 	b.WriteString(" Tell us what your apps do. If the use is legitimate, we review it and unblock your account.\n")
 	b.WriteString(mailSignOff)
 	return b.String()
+}
+
+// yourData says what happens to the data. Somebody who asked for the deletion is promised no more than it allows
+// (EXC-1134): a delete-now goes on, and a waiting one is held no longer than the day it names.
+func yourData(notice adminconsole.SuspensionNotice) string {
+	switch {
+	case notice.DeletingNow:
+		return "You asked us to delete your account now, so the account, its projects and their backups are being deleted. The suspension does not stop that.\n"
+	case notice.DeletionOn != nil:
+		return fmt.Sprintf("You asked us to delete this account. While it is suspended your databases, files and backups are kept, but no later than %s, "+
+			"20 days after your request: then the account and its data are permanently deleted, suspended or not. If you want to keep them, contact us before that day.\n"+
+			"The cancel link we mailed you cannot be used to keep the account while it is suspended. It still lets you delete it now.\n",
+			notice.DeletionOn.UTC().Format("2 January 2006"))
+	}
+	return fmt.Sprintf("Your databases, files and backups are kept untouched for at least %d days while your account is suspended. "+
+		"The suspension does not delete anything by itself, but we may close the account and delete its data after that, so please contact us within %d days.\n",
+		SuspendedDataKeptDays, SuspendedDataKeptDays)
 }
 
 func quotedList(names []string) string {

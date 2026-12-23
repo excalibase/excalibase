@@ -13,7 +13,7 @@ import (
 const (
 	saveConfirmSQL = `INSERT INTO account_deletions (user_id, status, requested_by, due_at, confirm_hash, delete_now) VALUES ($1, 'confirming', 'self', $3, $2, $4) ON CONFLICT (user_id) DO UPDATE SET confirm_hash = EXCLUDED.confirm_hash, due_at = EXCLUDED.due_at, delete_now = EXCLUDED.delete_now, requested_at = now() WHERE account_deletions.status = 'confirming'`
 	switchOffSQL   = `UPDATE users SET active = false, updated_at = $2 WHERE id = $1`
-	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects, delete_now) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6, $7) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, now_confirm_by = NULL, delete_now = EXCLUDED.delete_now, scheduled_projects = EXCLUDED.scheduled_projects, queued_projects = '{}', busy_until = NULL, busy_token = NULL, busy_since = NULL WHERE account_deletions.status = 'confirming'`
+	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects, delete_now) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6, $7) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = CASE WHEN account_deletions.status = 'pending' AND account_deletions.requested_by = 'self' THEN account_deletions.requested_at ELSE EXCLUDED.requested_at END, customer_requested = account_deletions.status = 'pending' AND account_deletions.requested_by = 'self', link_owed = false, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, now_confirm_by = NULL, delete_now = EXCLUDED.delete_now, scheduled_projects = CASE WHEN account_deletions.status = 'pending' THEN ARRAY(SELECT DISTINCT unnest(account_deletions.scheduled_projects || EXCLUDED.scheduled_projects)) ELSE EXCLUDED.scheduled_projects END, queued_projects = CASE WHEN account_deletions.status = 'pending' THEN account_deletions.queued_projects ELSE '{}' END, busy_until = NULL, busy_token = NULL, busy_since = NULL WHERE account_deletions.status = 'confirming' OR (account_deletions.status = 'pending' AND account_deletions.requested_by = 'self' AND EXCLUDED.requested_by <> 'self' AND EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = account_deletions.user_id))`
 	lockKeysSQL    = `SELECT 1 FROM service_account_keys WHERE created_by = $1 FOR UPDATE`
 	endTokensSQL   = `DELETE FROM access_tokens WHERE user_id = $1`
 	revokeSSHSQL   = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
@@ -57,6 +57,9 @@ func (s *PostgresStore) RequestDeletion(ctx context.Context, req Request) (*Revo
 	}
 	confirmedNow, err := checkConfirmation(ctx, tx, req)
 	if err != nil {
+		return nil, err
+	}
+	if err := keepDeleteNow(ctx, tx, &req); err != nil {
 		return nil, err
 	}
 	if confirmedNow || req.DeleteNow {
@@ -112,6 +115,8 @@ func checkConfirmation(ctx context.Context, tx *sql.Tx, req Request) (deleteNow 
 
 func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings) (*Revoked, error) {
 	revoked := &Revoked{OrgOwners: map[string][]string{}, OrgNames: map[string]string{}}
+	// A staff deletion of an account that had asked itself: the holder's date stays the one day 20 counts from.
+	revoked.TakenOver = req.RequestedBy != RequestedBySelf && holdings.PendingDue != nil && holdings.PendingSelf
 	recorded := 0
 	// A project already going was the holder's own delete: not this request's to schedule or a cancel's to restore.
 	// A deletion with no grace period takes those too: nothing waits 7 days.
@@ -210,4 +215,21 @@ func nonNil(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+const pendingDeleteNowSQL = `SELECT delete_now FROM account_deletions WHERE user_id = $1 AND status = 'pending'`
+
+// keepDeleteNow carries the holder's "delete now" into a staff deletion that takes theirs over: nothing they asked
+// to have at once starts waiting again (EXC-1134).
+func keepDeleteNow(ctx context.Context, tx *sql.Tx, req *Request) error {
+	if req.RequestedBy == RequestedBySelf {
+		return nil
+	}
+	var chosen bool
+	err := tx.QueryRowContext(ctx, pendingDeleteNowSQL, req.UserID).Scan(&chosen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	req.DeleteNow = req.DeleteNow || chosen
+	return err
 }

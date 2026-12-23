@@ -102,6 +102,11 @@ describe('NeedsAttention', () => {
     });
   });
 
+  test('a deletion waiting for its new cancel link is named as that', async () => {
+    renderCard(empty, { stuckAccounts: [stuckAccount({ deleteNow: false, blockers: [{ kind: 'cancel_link', orgId: '', orgName: '', reason: 'the mail with a new cancel link is not sent yet' }] })] });
+    expect(await screen.findByText(/Blocked by Cancel link: the mail/)).toBeInTheDocument();
+  });
+
   test('lists containers stuck in deletion with the org each one blocks', async () => {
     renderCard(empty, { stuck: [{ containerId: 'prj-aaaaaaaaaaaa', containerName: 'shop', orgId: 'o1', orgName: 'Acme', apps: 2, sites: 1, markedAt: '2026-12-01T01:00:00Z' }] });
     expect(await screen.findByRole('heading', { name: 'Stuck deletions · 1' })).toBeInTheDocument();
@@ -121,6 +126,11 @@ describe('NeedsAttention', () => {
     expect(within(row).getByText('Blocked by Shop: removal failed: namespace stuck terminating')).toBeInTheDocument();
     expect(await screen.findByText('1 open')).toBeInTheDocument();
     expect(screen.queryByText('Nothing needs attention.')).not.toBeInTheDocument();
+  });
+
+  test('a suspension is named as what holds a deletion', async () => {
+    renderCard(empty, { stuckAccounts: [stuckAccount({ blockers: [{ kind: 'suspension', orgId: '', orgName: '', reason: 'the account is suspended' }] })] });
+    expect(await screen.findByText('Blocked by Suspension: the account is suspended')).toBeInTheDocument();
   });
 
   test('a shared org and a passed deadline read in plain words, and a deletion with nothing named says so', async () => {

@@ -17,6 +17,8 @@ type AccountDeletionData struct {
 	CancelURL   string
 	ConfirmURL  string
 	ExpiresMin  int
+	// DeleteNow makes the confirm mail say there is no wait and that the backups go too.
+	DeleteNow bool
 	// OrgName and MemberEmail name the org and the other person in the team and transfer mails.
 	OrgName     string
 	MemberEmail string
@@ -62,13 +64,13 @@ Want it gone now instead of waiting? The same page lets you delete everything no
 If you did not ask for this, use the link now and change your password.
 `
 
-const deletionConfirmHTML = accountDeleteHTMLOpen + `<p>Someone signed in to your {{.ProductName}} account ({{.UserEmail}}) asked to delete it.</p>
+const deletionConfirmHTML = accountDeleteHTMLOpen + `<p>Someone signed in to your {{.ProductName}} account ({{.UserEmail}}) asked to delete it{{if .DeleteNow}} now, without waiting for the 7 days. Your account, your projects and their backups are removed for good and cannot be brought back{{end}}.</p>
 <p><a href="{{.ConfirmURL}}">Confirm the deletion</a> within {{.ExpiresMin}} minutes, in the browser where you are signed in. Until then nothing changes.</p>
 <p style="font-size:12px;word-break:break-all;">{{.ConfirmURL}}</p>
 <p>If you did not ask for this, do not use the link, and check who can sign in to your account.</p>
 ` + accountDeleteHTMLClose
 
-const deletionConfirmText = `Someone signed in to your {{.ProductName}} account ({{.UserEmail}}) asked to delete it.
+const deletionConfirmText = `Someone signed in to your {{.ProductName}} account ({{.UserEmail}}) asked to delete it{{if .DeleteNow}} now, without waiting for the 7 days. Your account, your projects and their backups are removed for good and cannot be brought back{{end}}.
 
 Confirm the deletion within {{.ExpiresMin}} minutes, in the browser where you are signed in. Until then nothing changes:
 {{.ConfirmURL}}
@@ -162,7 +164,11 @@ func BuildAccountDeletionConfirmEmail(d AccountDeletionData) (Message, error) {
 	if siteHost(d.ConfirmURL) == "" || d.ExpiresMin <= 0 {
 		return Message{}, errAccountDeletionLink
 	}
-	return renderSignIn(deletionConfirmHTML, deletionConfirmText, "Confirm the deletion of your "+d.ProductName+accountSuffix, "account_delete_confirm", d.ProductName, d)
+	subject := "Confirm the deletion of your " + d.ProductName + accountSuffix
+	if d.DeleteNow {
+		subject = "Confirm that you want your " + d.ProductName + accountSuffix + " deleted now"
+	}
+	return renderSignIn(deletionConfirmHTML, deletionConfirmText, subject, "account_delete_confirm", d.ProductName, d)
 }
 
 // BuildAccountDeleteNowConfirmEmail renders the link an account with no password deletes itself now with, during its grace.

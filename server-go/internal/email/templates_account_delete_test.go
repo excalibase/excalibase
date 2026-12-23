@@ -67,6 +67,20 @@ func TestBuildAccountDeletionConfirmEmail(t *testing.T) {
 	assertBodies(t, msg, data.ConfirmURL, "30 minutes")
 }
 
+// An account with no password that asked for delete now confirms it from this mail, so it must say what goes.
+func TestBuildAccountDeletionConfirmEmail_DeleteNowSaysBackupsGoForGood(t *testing.T) {
+	data := deletionData()
+	data.ConfirmURL, data.ExpiresMin, data.DeleteNow = "https://studio.example.test/account/delete/confirm#now=1&token=xyz", 30, true
+	msg, err := BuildAccountDeletionConfirmEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg.Subject, "deleted now") {
+		t.Fatalf("subject %q", msg.Subject)
+	}
+	assertBodies(t, msg, "30 minutes", "backups", "cannot be brought back")
+}
+
 func TestBuildAccountDeletedEmail(t *testing.T) {
 	msg, err := BuildAccountDeletedEmail(deletionData())
 	if err != nil {

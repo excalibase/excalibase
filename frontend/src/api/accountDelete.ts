@@ -71,6 +71,10 @@ export const requestAccountDeletion = async (proof: FreshProof & { confirm: stri
 export const deleteAccountNow = async (body: FreshProof & { token: string; confirmNow: string }): Promise<DeleteNowAnswer> =>
   (await api.post<DeleteNowAnswer>('/auth/account/delete/now', filled({ ...body }))).data;
 
+// Asks, before the button, whether this account can still be mailed. It deletes nothing.
+export const checkDeleteNow = async (token: string): Promise<{ noMail: boolean }> =>
+  (await api.post<{ noMail: boolean }>('/auth/account/delete/now', { token, check: true })).data;
+
 export const deleteAccountNowByLink = async (confirmToken: string): Promise<DeleteNowAnswer> =>
   (await api.post<DeleteNowAnswer>('/auth/account/delete/now', { confirmToken })).data;
 

@@ -13,7 +13,7 @@ import (
 func (s *Store) RecordRetainedBackups(r storage.RetainedBackup) error {
 	_, err := s.db.Exec(`
 		INSERT INTO retained_backups (project_id, org_id, deployment_mode, deleted_at, purge_after)
-		VALUES ($1, $2, $3, $4, $5)
+		VALUES ($1, $2, $3, $4, LEAST($5::timestamptz, account_deletion_deadline($2)))
 		ON CONFLICT (project_id) DO UPDATE SET
 			org_id = EXCLUDED.org_id, deployment_mode = EXCLUDED.deployment_mode,
 			deleted_at = EXCLUDED.deleted_at, purge_after = EXCLUDED.purge_after`,

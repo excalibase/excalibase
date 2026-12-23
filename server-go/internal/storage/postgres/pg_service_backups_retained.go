@@ -15,7 +15,7 @@ const moveServiceBackupsSQL = `WITH moved AS (
 	DELETE FROM service_backups WHERE container_id = $1
 	RETURNING id, container_id, kind, service_id, type, status, size_bytes, location, taken_at)
 INSERT INTO retained_service_backups (id, container_id, org_id, container_name, kind, service_id, type, status, size_bytes, location, taken_at, deleted_at, retained_until)
-SELECT m.id, m.container_id, p.org_id, p.name, m.kind, m.service_id, m.type, m.status, m.size_bytes, m.location, m.taken_at, now(), now() + $2 * interval '1 second'
+SELECT m.id, m.container_id, p.org_id, p.name, m.kind, m.service_id, m.type, m.status, m.size_bytes, m.location, m.taken_at, now(), LEAST(now() + $2 * interval '1 second', account_deletion_deadline(p.org_id))
 FROM moved m JOIN projects p ON p.id = m.container_id`
 
 // retainSeconds is how long a choice keeps the moved backups: the retention period, or none at all, which

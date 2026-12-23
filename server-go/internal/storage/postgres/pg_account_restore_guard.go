@@ -9,8 +9,15 @@ import (
 )
 
 // An account deletion holding the project holds its teardown (EXC-989): a cancelled one still bringing it back,
-// or a pending one that can still be cancelled. The share lock orders the claim with writes to the row.
-const restoringProjectSQL = `SELECT 1 FROM account_deletions WHERE $1 = ANY(queued_projects) AND (status = 'restoring' OR (status = 'pending' AND due_at > now())) LIMIT 1 FOR SHARE`
+// or a pending one that can still be cancelled. While the holder's own waiting one is held, by a suspension or
+// because its new cancel link is not sent yet, nothing it names is torn down that has not started (EXC-1134). A
+// delete-now is never held. The share lock orders
+// the claim with writes to the row.
+const restoringProjectSQL = `SELECT 1 FROM account_deletions a WHERE ($1 = ANY(a.queued_projects) AND (a.status = 'restoring' OR (a.status = 'pending' AND a.due_at > now())))
+	OR (a.status = 'pending' AND a.requested_by = 'self' AND ($1 = ANY(a.queued_projects) OR $1 = ANY(a.scheduled_projects))
+		AND NOT a.delete_now AND (a.link_owed OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = a.user_id))
+		AND EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = $1 AND i.status NOT IN ('DELETING', 'BACKUPS_PENDING_DELETE')))
+	LIMIT 1 FOR SHARE`
 
 // refuseDeletionClaim is every guard the deletion claim runs under the org lock and the project's row lock.
 func refuseDeletionClaim(tx *sql.Tx, projectID string) error {

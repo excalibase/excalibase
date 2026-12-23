@@ -224,11 +224,12 @@ func TestDeleteNowDuringGraceWaitsOutARunningSchedule(t *testing.T) {
 	}
 }
 
-func TestDeleteNowDuringGraceRefusedForASuspendedAccount(t *testing.T) {
+// A suspension never takes "delete now" away from the holder (owner decision, EXC-1134).
+func TestDeleteNowDuringGraceIsOpenToASuspendedAccount(t *testing.T) {
 	h, token := duringGrace(t)
 	h.store.holdings.Suspended = true
-	if _, err := h.svc.DeleteNowWithPassword(context.Background(), token); !errors.Is(err, ErrSuspended) {
-		t.Fatalf("got %v", err)
+	if out, err := h.svc.DeleteNowWithPassword(context.Background(), token); err != nil || !out.DeleteNow {
+		t.Fatalf("got %+v %v", out, err)
 	}
 }
 

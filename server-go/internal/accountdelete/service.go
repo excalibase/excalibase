@@ -20,6 +20,9 @@ const (
 	AuditRequested = "studio_account.delete_requested"
 	AuditCancelled = "studio_account.delete_cancelled"
 	AuditDeleted   = "studio_account.deleted"
+	// AuditTakenOver records a staff deletion of an account whose holder had asked: not a new request, so the
+	// holder's own request row stays the one the address retention counts from.
+	AuditTakenOver = "studio_account.delete_taken_over"
 	// AuditDeleteNow records that the holder skipped the grace period, at the request or during the grace.
 	AuditDeleteNow = "studio_account.delete_now"
 	AuditResource  = "user"
@@ -32,7 +35,9 @@ var ErrMailUnavailable = errors.New("deleting an account needs outgoing mail, wh
 type Notifier interface {
 	CanMail() bool
 	DeletionRequested(ctx context.Context, address string, dueAt time.Time, cancelToken string)
-	DeletionConfirm(ctx context.Context, address, token string) error
+	// CancelLinkRenewed sends the same mail with a new link and answers only once it was accepted.
+	CancelLinkRenewed(ctx context.Context, address string, dueAt time.Time, cancelToken string) error
+	DeletionConfirm(ctx context.Context, address, token string, deleteNow bool) error
 	// DeletionNowConfirm mails an account with no password the link that deletes it now during its grace.
 	DeletionNowConfirm(ctx context.Context, address, token string) error
 	AccountDeleted(ctx context.Context, address string)
@@ -124,7 +129,7 @@ func (s *Service) StartConfirm(ctx context.Context, user *domain.User, deleteNow
 	if err := s.deps.Store.SaveDeletionConfirm(ctx, user.ID, hash, s.now().UTC().Add(ConfirmWindow), deleteNow); err != nil {
 		return err
 	}
-	return s.deps.Notifier.DeletionConfirm(ctx, user.Email, token)
+	return s.deps.Notifier.DeletionConfirm(ctx, user.Email, token, deleteNow)
 }
 
 // Confirm records the deletion of an account with no password, with the mailed token.
@@ -201,7 +206,11 @@ func (s *Service) afterRequest(ctx context.Context, actorID, userID string, revo
 			}
 		}
 	}
-	s.audit(ctx, AuditRequested, actorID, userID, map[string]any{
+	action := AuditRequested
+	if revoked.TakenOver {
+		action = AuditTakenOver
+	}
+	s.audit(ctx, action, actorID, userID, map[string]any{
 		"dueAt": dueAt, "sessionsEnded": revoked.Sessions, "sshKeysRevoked": revoked.SSHKeys,
 		"keysRevoked": len(revoked.Keys), "projectsScheduled": revoked.Scheduled,
 	})
@@ -460,6 +469,8 @@ type Report struct {
 func (s *Service) RunDue(ctx context.Context) Report {
 	var report Report
 	s.finishStaleRestores(ctx, &report)
+	s.expireHolds(ctx, &report)
+	s.mailOwedCancelLinks(ctx, &report)
 	pending, err := s.deps.Store.PendingDeletions(ctx)
 	if err != nil {
 		log.Printf("account deletion sweep: list: %v", err)
@@ -506,7 +517,7 @@ func (s *Service) finishStaleRestores(ctx context.Context, report *Report) {
 // purgeWaits says the purge refused for now and the sweep tries again.
 func purgeWaits(err error) bool {
 	return errors.Is(err, ErrProjectsRemain) || errors.Is(err, ErrRestoreRunning) || errors.Is(err, ErrOrgShared) ||
-		errors.Is(err, ErrNotDue)
+		errors.Is(err, ErrNotDue) || errors.Is(err, ErrSuspended)
 }
 
 func (s *Service) purge(ctx context.Context, userID string) error {
@@ -545,7 +556,8 @@ func refuseHoldings(h *Holdings, self bool) error {
 		return ErrRestoring
 	case self && h.Suspended:
 		return ErrSuspended
-	case h.PendingDue != nil:
+	// Staff take over the pending deletion of a suspended holder, which the suspension would otherwise hold.
+	case h.PendingDue != nil && (self || !h.PendingSelf || !h.Suspended):
 		return ErrAlreadyPending
 	case h.LastAdmin:
 		return ErrLastAdmin

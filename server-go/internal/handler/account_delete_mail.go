@@ -43,19 +43,46 @@ func (m *AccountDeletionMailer) link(path, token string) string {
 	return m.studioURL + path + "#" + url.Values{sshKeyTokenParam: {token}}.Encode()
 }
 
+// confirmLink marks a delete-now, so the page it opens says what the person is about to do.
+func (m *AccountDeletionMailer) confirmLink(token string, deleteNow bool) string {
+	values := url.Values{sshKeyTokenParam: {token}}
+	if deleteNow {
+		values.Set("now", "1")
+	}
+	return m.studioURL + accountDeleteConfirmPath + "#" + values.Encode()
+}
+
 // DeletionRequested mails the cancel link.
 func (m *AccountDeletionMailer) DeletionRequested(_ context.Context, address string, dueAt time.Time, cancelToken string) {
 	data := email.AccountDeletionData{UserEmail: address, ProductName: m.productName, DueAt: dueAt, CancelURL: m.link(accountDeleteCancelPath, cancelToken)}
 	m.later("account_delete_requested", address, func() (email.Message, error) { return email.BuildAccountDeletionRequestedEmail(data) })
 }
 
+// CancelLinkRenewed mails that same notice with a new link, in the caller, so the caller knows it went (EXC-1134).
+func (m *AccountDeletionMailer) CancelLinkRenewed(ctx context.Context, address string, dueAt time.Time, cancelToken string) error {
+	if !m.CanMail() {
+		return email.ErrNotConfigured
+	}
+	msg, err := email.BuildAccountDeletionRequestedEmail(email.AccountDeletionData{UserEmail: address, ProductName: m.productName, DueAt: dueAt, CancelURL: m.link(accountDeleteCancelPath, cancelToken)})
+	if err != nil {
+		return err
+	}
+	msg.To = []string{address}
+	messageID, err := m.sender.Send(ctx, msg)
+	if err != nil {
+		return err
+	}
+	logEmailSent("account_delete_requested", address, messageID, "")
+	return nil
+}
+
 // DeletionConfirm mails the link an account with no password confirms with, in the request.
-func (m *AccountDeletionMailer) DeletionConfirm(ctx context.Context, address, token string) error {
+func (m *AccountDeletionMailer) DeletionConfirm(ctx context.Context, address, token string, deleteNow bool) error {
 	if !m.CanMail() {
 		return email.ErrNotConfigured
 	}
 	msg, err := email.BuildAccountDeletionConfirmEmail(email.AccountDeletionData{UserEmail: address, ProductName: m.productName,
-		ConfirmURL: m.link(accountDeleteConfirmPath, token), ExpiresMin: int(accountdelete.ConfirmWindow.Minutes())})
+		ConfirmURL: m.confirmLink(token, deleteNow), DeleteNow: deleteNow, ExpiresMin: int(accountdelete.ConfirmWindow.Minutes())})
 	if err != nil {
 		return err
 	}
