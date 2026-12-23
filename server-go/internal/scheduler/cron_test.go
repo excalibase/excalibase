@@ -234,7 +234,16 @@ func TestCronRunner_FireTimeInsideMinimumWindowEnqueuesOnce(t *testing.T) {
 	cr := NewCronRunner(CronRunnerConfig{DB: db, ProjectID: cronProject(t, db), Functions: allModules{}, Now: clock.now})
 
 	tickEvery(t, cr, clock, 3, 20*time.Second)
-	if got := scheduledCount(t, db, "purge"); got != 1 {
-		t.Errorf("rows for one fire time: got %d, want 1", got)
+
+	// The sweeps at 15:14:50 and 15:15:10 queue nothing more for 15:15. One within a moment of it may queue
+	// the next hour's run.
+	var forFireTime, fireTimes, rows int
+	if err := db.QueryRow(`SELECT count(*) FILTER (WHERE scheduled_for = $1), count(DISTINCT scheduled_for), count(*)
+		FROM excalibase.excalibase_scheduled_functions WHERE module_name = 'jobs' AND export_name IS NOT NULL`,
+		time.Date(2026, 9, 26, 15, 15, 0, 0, time.UTC)).Scan(&forFireTime, &fireTimes, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if forFireTime != 1 || rows != fireTimes {
+		t.Errorf("%d rows for 15:15 (%d rows, %d fire times), want one for each", forFireTime, rows, fireTimes)
 	}
 }

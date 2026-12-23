@@ -96,13 +96,16 @@ func TestACronSweepReportsWhatItEnqueuedAndWhenToLookAgain(t *testing.T) {
 
 // Postgres keeps microseconds. A due time clipped to now + the minimum interval
 // carries the clock's nanoseconds, so the sweep must report the time the row
-// holds. The clock sits inside the minute before the job's 03:00 UTC slot, where
-// the clip applies; with the real clock this failed for a minute every day
+// holds. An interval finer than the minimum is always clipped that way
 // (excalibase #1094).
 func TestACronSweepReportsTheMicrosecondTheRowHolds(t *testing.T) {
 	db, teardown := setupSchedulerPG(t)
 	defer teardown()
-	seedDailyCron(t, db, "digest")
+	if _, err := db.Exec(`INSERT INTO excalibase.excalibase_cron_jobs
+		(name, project_id, module_name, export_name, args, schedule, last_enqueued_at)
+		VALUES ('fast', $1, 'jobs', 'run', '{}', '{"kind":"interval","seconds":1}'::jsonb, NULL)`, sweepProject); err != nil {
+		t.Fatalf("seed cron: %v", err)
+	}
 	now := time.Date(2026, 12, 19, 2, 59, 30, 123456789, time.UTC)
 	cr := NewCronRunner(CronRunnerConfig{DB: db, ProjectID: sweepProject, Functions: allModules{}, Now: func() time.Time { return now }})
 	sweep, err := cr.Sweep(context.Background())
