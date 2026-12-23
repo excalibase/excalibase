@@ -89,7 +89,7 @@ func (p *PostgreSQLProvisioner) SetQueryStats(on bool) { p.queryStats = on }
 // endpoint is dialled, so its server certificate can carry that name.
 func (p *PostgreSQLProvisioner) SetPublicDomainSuffix(suffix string) { p.publicDomainSuffix = suffix }
 
-func (p *PostgreSQLProvisioner) serverAltDNSNames(projectID string) ([]string, error) {
+func (p *PostgreSQLProvisioner) ServerAltDNSNames(projectID string) ([]string, error) {
 	return PublicServerNames(projectID, p.publicDomainSuffix)
 }
 
@@ -191,7 +191,7 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 	if err != nil {
 		return fmt.Errorf("resolve postgres image: %w", err)
 	}
-	altNames, err := p.serverAltDNSNames(projectID)
+	altNames, err := p.ServerAltDNSNames(projectID)
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,7 @@ func (p *PostgreSQLProvisioner) stageCRD(ctx context.Context, req domain.Provisi
 	if err != nil {
 		return pc.Fail(fmt.Errorf("resolve postgres image: %w", err))
 	}
-	altNames, err := p.serverAltDNSNames(projectID)
+	altNames, err := p.ServerAltDNSNames(projectID)
 	if err != nil {
 		return pc.Fail(err)
 	}
