@@ -162,6 +162,10 @@ func (c *Client) GrowAppDisk(ctx context.Context, namespace, appID string, gener
 	}
 	held := claimBytes(claim)
 	return c.reserve(ctx, quantity.Value()-held, "growing the app disk "+name+" to "+size, func() error {
+		// Read while the storage is held: another change may be taking the same room.
+		if err := c.requireClaimGrowth(ctx, claim, *claim.Spec.StorageClassName, quantity.Value()-held); err != nil {
+			return err
+		}
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			current, err := claims.Get(ctx, name, metav1.GetOptions{})
 			if err != nil {

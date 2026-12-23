@@ -18,7 +18,7 @@ import (
 
 // ErrDiskRoomShort refuses a disk change when a server that must hold the volume
 // has no room for it: the volumes are cut on the server their copy runs on (EXC-1056).
-var ErrDiskRoomShort = errors.New(domain.MsgNoRoom)
+var ErrDiskRoomShort = errors.New(domain.MsgNoRoomToGrow)
 
 // diskAsk is the disk one copy needs on a server: Want in all, of which a server
 // already holding a copy has Have.
@@ -161,14 +161,9 @@ func (s *ProvisioningService) requireDiskGrowth(ctx context.Context, namespace, 
 		return err
 	}
 	ask := diskAsk{Class: class, Want: requested.Value(), Have: current.Value()}
-	var short []string
-	for node := range hosts {
-		if why := noDiskBecause(room, node, true, ask); why != "" {
-			short = append(short, node+": "+why)
-		}
-	}
-	if len(short) > 0 {
-		return withDetail(ErrDiskRoomShort, "growing to %s (%s)", requested.String(), strings.Join(short, "; "))
+	need := ask.Want - ask.Have
+	if short := k8s.VolumeShort(room, hosts, need); len(short) > 0 {
+		return withDetail(ErrDiskRoomShort, "growing to %s (no room for %s on %s)", requested.String(), gibibytes(need), strings.Join(short, ", "))
 	}
 	return nil
 }

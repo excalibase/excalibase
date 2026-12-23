@@ -344,6 +344,8 @@ func (h *AppDeployHandler) writeDiskError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, k8s.ErrNoVolumeRoom):
+		httpError(w, k8s.ErrNoVolumeRoom.Error(), http.StatusConflict)
 	case errors.Is(err, apphost.ErrInvalidDisk), errors.Is(err, service.ErrAppDiskSameSize):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, apphost.ErrDiskAbovePlan), errors.Is(err, service.ErrAppHasNoDisk),
