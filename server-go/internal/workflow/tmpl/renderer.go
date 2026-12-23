@@ -305,31 +305,6 @@ func single(src string) (string, bool) {
 	return expressions[0], true
 }
 
-// Check reports what would stop a template from rendering, without the values,
-// so a broken one is refused when the workflow is saved. It only compiles.
-func Check(src string) error {
-	_, expressions, err := blocks(src)
-	if err != nil {
-		return err
-	}
-	opts := newRenderer(Scope{}).options
-	for i, expression := range expressions {
-		if _, err := compile(expression, opts); err != nil {
-			return &ExpressionError{Number: i + 1, Cause: err}
-		}
-	}
-	return nil
-}
-
-// CheckCondition is Check for run_if and if conditions. Without braces the
-// text itself would be the value, and it would always be true.
-func CheckCondition(src string) error {
-	if _, ok := single(src); !ok {
-		return errCondition
-	}
-	return Check(src)
-}
-
 // eval runs one expression and checks its result can be stored.
 func (r *renderer) eval(number int, expression string) (any, int, error) {
 	fail := func(cause error) (any, int, error) {

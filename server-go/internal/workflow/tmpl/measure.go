@@ -2,11 +2,16 @@ package tmpl
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"time"
 )
 
-var errFunction = errors.New("a function cannot be used as a value")
+var (
+	errFunction = errors.New("a function cannot be used as a value")
+	errNumber   = errors.New("the result is not a number that can be stored")
+	errDate     = errors.New("the date is outside the years 0 to 9999")
+)
 
 const (
 	quoteBytes   = 2
@@ -37,7 +42,17 @@ func (m *meter) add(v any, depth int) error {
 		return ErrTooLarge
 	}
 	switch val := v.(type) {
-	case nil, bool, int, int64, float64, time.Time, time.Duration, *time.Location:
+	case nil, bool, int, int64, time.Duration, *time.Location:
+		return m.count(numberBytes)
+	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			return errNumber
+		}
+		return m.count(numberBytes)
+	case time.Time:
+		if year := val.Year(); year < 0 || year > 9999 {
+			return errDate
+		}
 		return m.count(numberBytes)
 	case string:
 		return m.count(encodedLen(val))

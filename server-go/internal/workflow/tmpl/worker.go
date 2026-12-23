@@ -11,7 +11,8 @@ import (
 // Exit codes of the child. 2 is the Go runtime's own, for a fatal error.
 const (
 	exitTooSlow = 3
-	exitSetup   = 4
+	exitSetup   = 4 // the arguments or limits: the platform's fault
+	exitBadJob  = 5 // the job or its answer: the task's fault
 )
 
 // WorkerMain is the child process: it limits itself, reads one job, writes one
@@ -37,14 +38,14 @@ func WorkerMain(args []string, in io.Reader, out io.Writer) int {
 	defer time.AfterFunc(perJob+time.Second, func() { os.Exit(exitTooSlow) }).Stop()
 	job, err := readJob(in)
 	if err != nil {
-		return exitSetup
+		return exitBadJob
 	}
 	reply := evaluate(job, func() func() {
 		timer := time.AfterFunc(perExpression, func() { os.Exit(exitTooSlow) })
 		return func() { timer.Stop() }
 	})
 	if err := json.NewEncoder(out).Encode(reply); err != nil {
-		return exitSetup
+		return exitBadJob
 	}
 	return 0
 }

@@ -3,6 +3,7 @@ package tmpl
 import (
 	"errors"
 	"fmt"
+	"regexp/syntax"
 	"slices"
 
 	"github.com/expr-lang/expr/ast"
@@ -25,7 +26,9 @@ var roots = set(rootInputs, rootOutputs, rootTasks, rootTrigger, rootExecution)
 
 // Operators whose cost is the product of their two sides, or that build data:
 // inside a filter both sides must come from the element or be written out.
-var costlyInLoop = set("in", "contains", "matches", "startsWith", "endsWith", "+")
+var costlyInLoop = set("in", "contains", "startsWith", "endsWith", "+")
+
+const opMatches = "matches" // checked on its own: its pattern is written out
 
 var (
 	errSecretName = errors.New("a secret name must be written as text, like secret('NAME')")
@@ -112,8 +115,13 @@ func checkBinary(n *ast.BinaryNode, inLoop bool) error {
 	switch {
 	case n.Operator == "..":
 		return errors.New("ranges are not allowed")
-	case n.Operator == "matches" && !isText(n.Right):
-		return errors.New("the pattern of matches must be written as text")
+	case n.Operator == opMatches:
+		if err := checkPattern(n.Right); err != nil {
+			return err
+		}
+		if inLoop && !local(n.Left) {
+			return errInLoop
+		}
 	case inLoop && costlyInLoop[n.Operator] && (!local(n.Left) || !local(n.Right)):
 		return errInLoop
 	}
@@ -123,6 +131,38 @@ func checkBinary(n *ast.BinaryNode, inLoop bool) error {
 func isText(n ast.Node) bool {
 	_, ok := n.(*ast.StringNode)
 	return ok
+}
+
+const (
+	maxPatternBytes = 128
+	maxRepeat       = 100
+)
+
+// checkPattern keeps the pattern of matches cheap to compile: the server compiles
+// it when a workflow is saved.
+func checkPattern(n ast.Node) error {
+	text, ok := n.(*ast.StringNode)
+	if !ok {
+		return errors.New("the pattern of matches must be written as text")
+	}
+	if len(text.Value) > maxPatternBytes {
+		return fmt.Errorf("the pattern of matches is longer than %d bytes", maxPatternBytes)
+	}
+	pattern, err := syntax.Parse(text.Value, syntax.Perl)
+	if err != nil {
+		return errors.New("the pattern of matches is not valid")
+	}
+	if repeatsTooMuch(pattern) {
+		return fmt.Errorf("the pattern of matches repeats more than %d times", maxRepeat)
+	}
+	return nil
+}
+
+func repeatsTooMuch(p *syntax.Regexp) bool {
+	if p.Op == syntax.OpRepeat && (p.Min > maxRepeat || p.Max > maxRepeat) {
+		return true
+	}
+	return slices.ContainsFunc(p.Sub, repeatsTooMuch)
 }
 
 // checkCall allows the functions this package adds, and no other call.

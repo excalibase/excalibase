@@ -2,6 +2,7 @@ package tmpl
 
 import (
 	"errors"
+	"time"
 
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
@@ -25,6 +26,9 @@ type Item struct {
 type Job struct {
 	Scope Scope  `json:"scope"`
 	Items []Item `json:"items"`
+	// For the server only: whose turn this is, and the task's own timeout.
+	Project string        `json:"-"`
+	Timeout time.Duration `json:"-"`
 }
 
 // Reply is a job's answer. When Error is set, item Failed could not be

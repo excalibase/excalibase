@@ -248,3 +248,61 @@ func TestRender_ChecksSizeBeforeItGoesOn(t *testing.T) {
 		t.Errorf("toJSON: %v", err)
 	}
 }
+
+// Compiling in the server must never evaluate: folding constants would.
+func TestCheck_DoesNotEvaluate(t *testing.T) {
+	if err := Check("{{ 1 % 0 }}"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMeasure_Depth(t *testing.T) {
+	var deep any = 1
+	for range maxValueDeep + 1 {
+		deep = []any{deep}
+	}
+	if _, err := measure(deep); !errors.Is(err, ErrTooLarge) {
+		t.Fatal(err)
+	}
+}
+
+func TestMasker_EscapedSlashes(t *testing.T) {
+	m := NewMasker(map[string]string{"K": "abc/def/ghij"})
+	if got := m.Mask(`<abc\/def\/ghij>`); got != "<***>" {
+		t.Fatal(got)
+	}
+}
+
+func TestCheck_Patterns_AreSmall(t *testing.T) {
+	for _, pattern := range []string{strings.Repeat("a", maxPatternBytes+1), "a{101}", "(a{2,500}){2}", "x{101,}", "["} {
+		if Check("{{ inputs.a matches '"+pattern+"' }}") == nil {
+			t.Errorf("%s accepted", pattern)
+		}
+	}
+	if err := Check(`{{ inputs.a matches '^[a-z]{1,100}$' }}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What one definition may make the server compile is bounded.
+func TestChecker_BudgetPerDefinition(t *testing.T) {
+	c := NewChecker()
+	for i := range maxDefinitionPatterns {
+		if err := c.Check("{{ inputs.a matches 'x' }}"); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if err := c.CheckCondition("{{ inputs.a matches 'x' }}"); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("patterns: %v", err)
+	}
+	c = NewChecker()
+	hundred := strings.Repeat("{{ 1 }}", maxBlocks)
+	for range maxDefinitionExpressions / maxBlocks {
+		if err := c.Check(hundred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Check("{{ 1 }}"); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("expressions: %v", err)
+	}
+}

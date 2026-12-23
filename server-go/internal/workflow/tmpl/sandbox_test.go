@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -93,17 +96,15 @@ func TestSandbox_HostileExpressionsCostOnlyTheChild(t *testing.T) {
 		t.Errorf("memory: %v", err)
 	}
 
-	for name, src := range map[string]string{
-		"regexp": "{{ inputs.s matches '(a?){1000}b' }}",
-		"loop":   "{{ len(filter(split(inputs.s,''), inputs.s == inputs.u && inputs.u == inputs.s && inputs.s == inputs.u && inputs.u == inputs.s)) }}",
-	} {
-		start := time.Now()
-		_, err := run(t, sandbox(Options{EvalTimeout: 200 * time.Millisecond}), big, value(src))
-		if !errors.Is(err, ErrTooSlow) || time.Since(start) > 3*time.Second {
-			t.Errorf("%s: %v after %v", name, err, time.Since(start))
-		}
+	start := time.Now()
+	_, err = run(t, sandbox(Options{EvalTimeout: 200 * time.Millisecond}), big, value(slowExpression))
+	if !errors.Is(err, ErrTooSlow) || time.Since(start) > 3*time.Second {
+		t.Errorf("loop: %v after %v", err, time.Since(start))
 	}
 }
+
+// slowExpression compares two 255 KiB strings once per character.
+const slowExpression = "{{ len(filter(split(inputs.s,''), inputs.s == inputs.u && inputs.u == inputs.s && inputs.s == inputs.u && inputs.u == inputs.s)) }}"
 
 func TestSandbox_TheWholeTaskHasALimit(t *testing.T) {
 	sc := Scope{Inputs: map[string]any{"s": strings.Repeat("a", 60<<10)}}
@@ -128,13 +129,15 @@ func TestSandbox_AChildThatCannotStartIsNotTheTasksFault(t *testing.T) {
 
 func TestSandbox_RunsOnlySoManyAtOnce(t *testing.T) {
 	s := sandbox(Options{Concurrency: 1})
-	s.slots <- struct{}{} // another task holds the only slot
+	if err := s.turns.acquire(context.Background(), "other"); err != nil { // another task holds the only slot
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := s.Run(ctx, Job{}); !errors.Is(err, ErrSandboxUnavailable) {
 		t.Fatal(err)
 	}
-	<-s.slots
+	s.turns.release("other")
 	var wg sync.WaitGroup
 	for range 3 {
 		wg.Add(1)
@@ -167,7 +170,7 @@ func TestSandbox_SendsOnlyWhatTheTemplatesName(t *testing.T) {
 
 func TestSandbox_ChildHasNoEnvironment(t *testing.T) {
 	t.Setenv("PLATFORM_DB_URL", "postgres://secret")
-	cmd := sandbox(Options{}).command(context.Background())
+	cmd := sandbox(Options{}).command(context.Background(), time.Second)
 	for _, e := range cmd.Env {
 		if !strings.HasPrefix(e, "GOMEMLIMIT=") && !strings.HasPrefix(e, "GOMAXPROCS=") {
 			t.Errorf("env: %s", e)
@@ -236,5 +239,181 @@ func TestSandbox_KeepsWholeNumbers(t *testing.T) {
 	}
 	if fmt.Sprint(got.Values) != "[1000000 1000000 1.5 9007199254740991 1000000 1000001]" {
 		t.Fatal(got.Values)
+	}
+}
+
+// A task's own time starts when its child does, not while it waits for a turn.
+func TestSandbox_TheTasksTimeoutStartsAtItsTurn(t *testing.T) {
+	s := sandbox(Options{EvalTimeout: 5 * time.Second})
+	if err := s.turns.acquire(context.Background(), "other"); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { s.turns.release("other") })
+	got, err := s.Run(context.Background(), Job{Timeout: 200 * time.Millisecond, Items: []Item{textItem("{{ 1 }}")}})
+	if err != nil || got.Error != "" {
+		t.Fatal(err, got.Error)
+	}
+	big := Scope{Inputs: map[string]any{"s": strings.Repeat("a", 255<<10), "u": strings.Repeat("a", 255<<10)}}
+	slow := Job{Scope: big, Timeout: 100 * time.Millisecond, Items: []Item{value(slowExpression)}}
+	start := time.Now()
+	if _, err := s.Run(context.Background(), slow); !errors.Is(err, ErrTimedOut) || time.Since(start) > 900*time.Millisecond {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+}
+
+// fakeWorker is a shell script standing in for the child.
+func fakeWorker(t *testing.T, script string) *Sandbox {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "worker")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return sandbox(Options{Path: path})
+}
+
+// Only a child that could not start or set its limits is the platform's fault:
+// anything else would be tried for ever.
+func TestSandbox_WhoseFaultADeadChildIs(t *testing.T) {
+	for script, want := range map[string]error{
+		"exit 3": ErrTooSlow, "exit 4": ErrSandboxUnavailable, "exit 5": ErrBadJob, "exit 2": ErrTooCostly,
+		"kill -9 $$": ErrTooCostly, "echo nonsense": ErrBadJob, "head -c 9000000 /dev/zero": ErrTooLarge,
+	} {
+		if _, err := run(t, fakeWorker(t, script), Scope{}, textItem("x")); !errors.Is(err, want) {
+			t.Errorf("%s: %v", script, err)
+		}
+	}
+}
+
+func TestSandbox_DoesNotWaitForWhatTheChildLeftBehind(t *testing.T) {
+	start := time.Now()
+	_, err := run(t, fakeWorker(t, "sleep 4 & exit 0"), Scope{}, textItem("x"))
+	if !errors.Is(err, ErrBadJob) || time.Since(start) > 3*time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+}
+
+// Results that cannot be written as JSON fail their expression, by name.
+func TestSandbox_ValuesThatCannotBeStored(t *testing.T) {
+	for _, src := range []string{
+		"{{ 1/0 }}", "{{ -1/0 }}", "{{ float('NaN') }}", "{{ [float('Inf')] }}",
+		"{{ date('9999-12-31') + duration('48h') }}", "{{ {'a': float('NaN')} }}",
+	} {
+		got, err := run(t, sandbox(Options{}), Scope{}, value(src))
+		if err != nil || !strings.HasPrefix(got.Error, "expression 1: ") {
+			t.Errorf("%s: %v %+v", src, err, got)
+		}
+	}
+}
+
+func TestSandbox_AJobTheChildCannotReadFailsTheTask(t *testing.T) {
+	var deep any = 1
+	for range 10001 {
+		deep = []any{deep}
+	}
+	_, err := run(t, sandbox(Options{}), Scope{Inputs: map[string]any{"d": deep}}, textItem("{{ inputs.d }}"))
+	if !errors.Is(err, ErrBadJob) {
+		t.Fatal(err)
+	}
+}
+
+func TestSandbox_Defaults(t *testing.T) {
+	want := Options{Path: "/bin/excalibase-wfeval", EvalTimeout: time.Second, TaskTimeout: 5 * time.Second,
+		MemoryBytes: 64 << 20, Concurrency: 1, MaxWait: 10 * time.Second}
+	if got := NewSandbox(Options{}).options; got != want {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestSandbox_Ready(t *testing.T) {
+	if err := sandbox(Options{}).Ready(); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(t.TempDir(), "not-executable")
+	if err := os.WriteFile(plain, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/nonexistent/wfeval", plain, t.TempDir()} {
+		if err := sandbox(Options{Path: path}).Ready(); err == nil {
+			t.Errorf("%s accepted", path)
+		}
+	}
+}
+
+// The slot is taken for as long as the child runs, and the wait for it ends.
+func TestSandbox_HoldsItsSlotAndBoundsTheWait(t *testing.T) {
+	s := fakeWorker(t, "exec sleep 1")
+	s.options.MaxWait = 100 * time.Millisecond
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.Run(context.Background(), Job{Project: "a"})
+	}()
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	_, err := s.Run(context.Background(), Job{Project: "b"})
+	if !errors.Is(err, ErrSandboxUnavailable) || time.Since(start) > 500*time.Millisecond {
+		t.Errorf("%v after %v", err, time.Since(start))
+	}
+	<-done
+}
+
+func TestSandbox_TemplatesTooLargeAreNotParsed(t *testing.T) {
+	items := []any{strings.Repeat("x", maxJobBytes/2), strings.Repeat("x", maxJobBytes/2+1)}
+	// The value that cannot be encoded shows the job was refused before encoding.
+	sc := Scope{Inputs: map[string]any{"n": math.NaN()}}
+	if _, err := run(t, sandbox(Options{}), sc, value(items)); !errors.Is(err, ErrTooLarge) {
+		t.Fatal(err)
+	}
+	if n := sourceBytes(items); n <= maxJobBytes {
+		t.Fatal(n)
+	}
+}
+
+// startWorker runs the real child with its input held open.
+func startWorker(t *testing.T, perJobMillis string) (*exec.Cmd, io.Closer) {
+	t.Helper()
+	cmd := exec.Command(workerPath, strconv.Itoa(64<<20), "1000", perJobMillis)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd, in
+}
+
+func TestWorker_EndsItselfWhenTheServerDoesNot(t *testing.T) {
+	cmd, in := startWorker(t, "100")
+	defer in.Close()
+	killer := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
+	defer killer.Stop()
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != exitTooSlow {
+		t.Fatal(code)
+	}
+}
+
+func TestWorker_IsFirstForTheKernelToTake(t *testing.T) {
+	cmd, in := startWorker(t, "4000")
+	defer func() {
+		_ = in.Close()
+		_ = cmd.Wait()
+	}()
+	path := fmt.Sprintf("/proc/%d/oom_score_adj", cmd.Process.Pid)
+	var got []byte
+	for range 200 {
+		if got, _ = os.ReadFile(path); strings.TrimSpace(string(got)) == "1000" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("oom_score_adj %q", got)
+}
+
+func TestWorker_ReadsOnlySoMuch(t *testing.T) {
+	big := `{"items":[{"kind":"text","source":"` + strings.Repeat("x", maxJobBytes) + `"}]}`
+	if _, err := readJob(strings.NewReader(big)); err == nil {
+		t.Fatal("read past the limit")
 	}
 }
