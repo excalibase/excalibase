@@ -35,11 +35,10 @@ func ProjectSight(instances storage.InstanceStore, orgs storage.OrgStore) func(h
 			rights := func(projectID string, databaseless bool) (bool, bool) {
 				ctx := r.Context()
 				access := ResolveProjectAccess(ctx, auth.GetUser(ctx), auth.GetToken(ctx), projectID, instances, orgs)
-				if databaseless {
-					return access.May(authz.ProjectGet), access.May(authz.ProjectDelete)
-				}
-				// The name is the database's, so seeing the project alone does not show it.
-				return access.May(authz.ProjectGet) && access.May(authz.DatabaseGet), access.May(authz.DatabaseDelete)
+				// The name is the database's, where there is one, so seeing the project alone does not show it.
+				see := access.May(authz.ProjectGet) && (databaseless || access.May(authz.DatabaseGet))
+				// What DELETE /api/provision/{id}, the way to delete a waiting project now, asks.
+				return see, access.May(authz.DatabaseDelete)
 			}
 			next.ServeHTTP(&sightWriter{ResponseWriter: w, rights: rights}, r)
 		})

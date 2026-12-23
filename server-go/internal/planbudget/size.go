@@ -59,7 +59,7 @@ type Refusal struct {
 type Holding struct {
 	ProjectID string
 	Name      string
-	// Databaseless marks a project of apps only: deleting it takes the right to delete the project, not a database.
+	// Databaseless marks a project of apps only: it has no database name to hide.
 	Databaseless bool
 	DiskBytes    int64
 }
@@ -76,11 +76,17 @@ func (r *Refusal) Error() string {
 }
 
 // Message is Error for one reader: a project waiting for deletion is named only if they may see it, and a
-// reader who may not delete it is told who can.
+// reader who may not delete them all is told once who can. "; " parts the projects, "," the parts of one.
 func (r *Refusal) Message(rights Rights) string {
 	text := r.numbers()
-	for _, held := range r.Waiting[:min(len(r.Waiting), maxNamedWaiting)] {
-		text += "; " + held.sentence(rights)
+	shown := r.Waiting[:min(len(r.Waiting), maxNamedWaiting)]
+	kept := 0
+	for _, held := range shown {
+		entry, removable := held.entry(rights)
+		text += "; " + entry
+		if !removable {
+			kept++
+		}
 	}
 	if len(r.Waiting) > maxNamedWaiting {
 		var rest int64
@@ -89,22 +95,37 @@ func (r *Refusal) Message(rights Rights) string {
 		}
 		text += fmt.Sprintf("; and %d more waiting for deletion, holding %s of disk", len(r.Waiting)-maxNamedWaiting, formatBytes(rest))
 	}
-	return text
+	return text + whoCanDelete(kept, len(shown))
 }
 
-func (h Holding) sentence(rights Rights) string {
+// whoCanDelete is said when the reader may not delete kept of the shown projects.
+func whoCanDelete(kept, shown int) string {
+	which := "them"
+	switch {
+	case kept == 0:
+		return ""
+	case kept < shown:
+		which = "the others"
+	case shown == 1:
+		which = "it"
+	}
+	return ". An admin of the organisation can delete " + which + " now"
+}
+
+// entry is one waiting project as this reader reads it, and whether they may delete it.
+func (h Holding) entry(rights Rights) (string, bool) {
 	var see, remove bool
 	if rights != nil {
 		see, remove = rights(h.ProjectID, h.Databaseless)
 	}
-	name, way := "a deleted project", "; an admin of the organisation can delete it now"
+	name, way := "a deleted project", ""
 	if see {
 		name = h.Name
 	}
 	if remove {
 		way = ", which delete now frees"
 	}
-	return fmt.Sprintf("%s is waiting for deletion and still holds %s of disk%s", name, formatBytes(h.DiskBytes), way)
+	return fmt.Sprintf("%s is waiting for deletion and still holds %s of disk%s", name, formatBytes(h.DiskBytes), way), remove
 }
 
 func (r *Refusal) numbers() string {
