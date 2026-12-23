@@ -35,8 +35,12 @@ type reader struct {
 	problems Problems
 }
 
+// full reports that no more problems are kept: a caller whose path is costly to
+// write asks before writing it.
+func (r *reader) full() bool { return len(r.problems) >= maxProblems }
+
 func (r *reader) add(n *yaml.Node, path, format string, args ...any) {
-	if len(r.problems) >= maxProblems {
+	if r.full() {
 		return
 	}
 	line := 0
@@ -116,15 +120,16 @@ func (r *reader) key(n *yaml.Node) bool {
 // a path per value would cost the key length times the number of items.
 type trail struct {
 	parent *trail
-	key    string // "" for a list item
-	item   int
+	key    string
+	item   int // of a list, when listed
+	listed bool
 }
 
 func (t *trail) String() string {
 	if t.parent == nil {
 		return t.key
 	}
-	if t.key == "" {
+	if t.listed {
 		return index(t.parent.String(), t.item)
 	}
 	return join(t.parent.String(), t.key)
@@ -242,6 +247,13 @@ func (r *reader) duration(n *yaml.Node, path string, low, high time.Duration) ti
 
 // value turns any node into the plain form that JSON can hold. A date stays the
 // text it was written as.
+// report is add for a value inside a task's own data.
+func (r *reader) report(n *yaml.Node, at *trail, format string, args ...any) {
+	if !r.full() {
+		r.add(n, at.String(), format, args...)
+	}
+}
+
 func (r *reader) value(n *yaml.Node, path string) any {
 	return r.plain(n, &trail{key: path})
 }
@@ -253,7 +265,7 @@ func (r *reader) plain(n *yaml.Node, at *trail) any {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			key := n.Content[i].Value
 			if _, seen := out[key]; seen {
-				r.add(n.Content[i], at.String(), "key %q appears twice", key)
+				r.report(n.Content[i], at, "key %q appears twice", key)
 				continue
 			}
 			out[key] = r.plain(n.Content[i+1], &trail{parent: at, key: key})
@@ -262,7 +274,7 @@ func (r *reader) plain(n *yaml.Node, at *trail) any {
 	case yaml.SequenceNode:
 		out := make([]any, len(n.Content))
 		for i, item := range n.Content {
-			out[i] = r.plain(item, &trail{parent: at, item: i})
+			out[i] = r.plain(item, &trail{parent: at, item: i, listed: true})
 		}
 		return out
 	}
@@ -279,12 +291,12 @@ func (r *reader) scalar(n *yaml.Node, at *trail) any {
 		var out any
 		err := n.Decode(&out)
 		if f, isFloat := out.(float64); err != nil || (isFloat && (math.IsNaN(f) || math.IsInf(f, 0))) {
-			r.add(n, at.String(), "%q is not a number that can be stored", n.Value)
+			r.report(n, at, "%q is not a number that can be stored", n.Value)
 			return nil
 		}
 		// YAML reads a whole number too large for an integer as a float.
 		if wholeNumberText.MatchString(n.Value) && !exact(out) {
-			r.add(n, at.String(), "%s cannot be kept exactly: write it as text", n.Value)
+			r.report(n, at, "%s cannot be kept exactly: write it as text", n.Value)
 			return nil
 		}
 		return out

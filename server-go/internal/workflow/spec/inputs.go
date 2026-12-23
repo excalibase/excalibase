@@ -113,8 +113,7 @@ func ResolveInputs(d *Definition, given map[string]any) (map[string]any, error) 
 		case value != nil:
 			value, problem = resolve(in.Type, value)
 		case in.Default != nil:
-			// Converted again: a stored definition holds JSON numbers.
-			value, problem = resolve(in.Type, in.Default)
+			value, problem = resolveDefault(in)
 		case in.Required:
 			problem = fieldRequired
 		default:
@@ -140,16 +139,36 @@ func ResolveInputs(d *Definition, given map[string]any) (map[string]any, error) 
 	return out, nil
 }
 
+// resolveDefault converts a stored default again: it holds JSON numbers. A JSON
+// default is already the value itself; reading a string as JSON a second time
+// would change it.
+func resolveDefault(in Input) (any, string) {
+	if in.Type == InputJSON {
+		return in.Default, ""
+	}
+	return resolve(in.Type, in.Default)
+}
+
 // resolve converts one value to its type, or says why it cannot.
 func resolve(kind string, value any) (any, string) {
 	out, ok := coercers[kind](value)
 	if !ok {
+		if kind == InputJSON && holdsValue(value) {
+			return nil, "holds a number that cannot be kept exactly: write it as text"
+		}
 		return nil, "must be a " + kind + " value"
 	}
 	if jsonSize(out) > maxInputValueBytes {
 		return nil, fmt.Sprintf("is larger than %d KiB", maxInputValueBytes>>10)
 	}
 	return out, ""
+}
+
+// holdsValue reports a JSON input that reads as a value, so only a number in it
+// can have refused it.
+func holdsValue(v any) bool {
+	text, isText := v.(string)
+	return !isText || (json.Valid([]byte(text)) && strings.TrimSpace(text) != "null")
 }
 
 // jsonSize is the stored size; a value JSON cannot hold counts as too large.

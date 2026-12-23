@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"fmt"
 	"runtime"
 	"strings"
@@ -177,5 +178,77 @@ func TestParse_Boundaries(t *testing.T) {
 	mustParse(t, task(retry+"constant}"))
 	if got := problemsOf(t, task(retry+"exponential}")).Error(); !strings.Contains(got, "total retry delay") {
 		t.Errorf("doubling: %s", got)
+	}
+}
+
+// Once the problem list is full, no more paths are written out.
+func TestParse_ManyBadValuesStayCheap(t *testing.T) {
+	open, closing := "", ""
+	for i := range 25 {
+		open += fmt.Sprintf("{k%0126d: ", i)
+		closing += "}"
+	}
+	for name, bad := range map[string]string{"not a number": ".nan", "too large": "9007199254740993", "repeated key": "{a: 1, a: 1}"} {
+		src := task("id: a\ntype: set\nvalues: " + open + "[" + strings.Repeat(bad+",", 15000) + "1]" + closing)
+		if got := allocatedBy(func() { _, _ = Parse([]byte(src)) }); got > 150<<20 {
+			t.Errorf("%s: allocated %d MiB", name, got>>20)
+		}
+	}
+}
+
+// A default that is a JSON string is stored as that string, not parsed again.
+func TestInputs_JSONDefaultIsParsedOnce(t *testing.T) {
+	for given, want := range map[string]string{`'"abc"'`: `"abc"`, `'"123"'`: `"123"`, `'"null"'`: `"null"`, `'{"a": 1}'`: `{"a":1}`, `'[1]'`: `[1]`} {
+		def, err := Parse([]byte(oneTask + "inputs:\n  - {id: j, type: JSON, default: " + given + "}\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", given, err)
+		}
+		compiled, err := json.Marshal(def)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored Definition
+		if err := json.Unmarshal(compiled, &stored); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ResolveInputs(&stored, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", given, err)
+		}
+		if encoded, _ := json.Marshal(got["j"]); string(encoded) != want {
+			t.Errorf("%s: got %s", given, encoded)
+		}
+	}
+}
+
+func TestInputs_ALargeNumberInJSONSaysSo(t *testing.T) {
+	def := &Definition{Inputs: []Input{{ID: "j", Type: InputJSON}}}
+	for _, given := range []any{`{"a": 1e20}`, map[string]any{"a": 1e20}} {
+		_, err := ResolveInputs(def, map[string]any{"j": given})
+		if err == nil || !strings.Contains(err.Error(), "cannot be kept exactly") {
+			t.Errorf("%v: %v", given, err)
+		}
+	}
+	for _, given := range []any{"{", "null"} {
+		if _, err := ResolveInputs(def, map[string]any{"j": given}); err == nil || !strings.Contains(err.Error(), "must be a JSON value") {
+			t.Errorf("%v: %v", given, err)
+		}
+	}
+}
+
+func TestParse_AnEmptyKeyIsNotAListIndex(t *testing.T) {
+	got := problemsOf(t, task(`id: a
+type: set
+values: {"": .nan}`))
+	if strings.HasSuffix(got[0].Path, "[0]") || !strings.HasSuffix(got[0].Path, "values.") {
+		t.Errorf("path %q", got[0].Path)
+	}
+}
+
+func TestParse_ALongPathIsCut(t *testing.T) {
+	key := strings.Repeat("k", maxKeyBytes)
+	got := problemsOf(t, task("id: a\ntype: set\nvalues: {"+key+": {"+key+": {"+key+": .nan}}}"))
+	if n := len(got[0].Path); n > maxProblemText+3 || !strings.HasSuffix(got[0].Path, "...") {
+		t.Errorf("path of %d bytes", n)
 	}
 }
