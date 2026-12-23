@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/helpbot"
 	"github.com/excalibase/provisioning-poc/internal/helpdocs"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -50,7 +51,7 @@ func helpBotOrgs(store any) func(context.Context, string) ([]string, error) {
 		return nil
 	}
 	return func(ctx context.Context, userID string) ([]string, error) {
-		found, err := orgs.FindOrgsByUser(ctx, userID)
+		found, err := membership.OrgsOf(ctx, orgs, userID)
 		if err != nil {
 			return nil, err
 		}
