@@ -166,6 +166,12 @@ func (s *Store) CreateStudioMFAChallenge(ctx context.Context, tokenHash, userID 
 	return tx.Commit()
 }
 
+// DropStudioMFAChallenges ends every two-step sign-in the account has half done.
+func (s *Store) DropStudioMFAChallenges(ctx context.Context, userID string) error {
+	_, err := s.db.ExecContext(ctx, dropMFAChallengesSQL, userID)
+	return err
+}
+
 func (s *Store) StudioMFAChallengeUser(ctx context.Context, tokenHash string, now time.Time) (string, error) {
 	var userID string
 	err := s.db.QueryRowContext(ctx,
