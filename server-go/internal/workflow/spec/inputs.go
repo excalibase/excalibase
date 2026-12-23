@@ -2,7 +2,9 @@ package spec
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"slices"
@@ -173,18 +175,34 @@ func toString(v any) (any, bool) {
 	return s, ok
 }
 
-// maxExactInt is the largest whole number a JSON number holds exactly.
-const maxExactInt = 1 << 53
+// maxExactInt is the largest whole number that survives being stored as JSON
+// and read back. 2^53 itself may be a rounded 2^53+1, so it is refused too.
+const maxExactInt = 1<<53 - 1
+
+// exact reports a number that will read back as it is.
+func exact(v any) bool {
+	switch n := v.(type) {
+	case int:
+		return n >= -maxExactInt && n <= maxExactInt
+	case int64:
+		return n >= -maxExactInt && n <= maxExactInt
+	case uint64:
+		return n <= maxExactInt
+	case float64:
+		return !math.IsNaN(n) && (math.Abs(n) <= maxExactInt || (n != math.Trunc(n) && !math.IsInf(n, 0)))
+	}
+	return false
+}
 
 func toInt(v any) (any, bool) {
 	switch n := v.(type) {
 	case int:
-		return n, true
+		return n, exact(n)
 	case float64:
-		return int(n), n == math.Trunc(n) && math.Abs(n) <= maxExactInt
+		return int(n), n == math.Trunc(n) && exact(n)
 	case string:
 		i, err := strconv.Atoi(strings.TrimSpace(n))
-		return i, err == nil
+		return i, err == nil && exact(i)
 	}
 	return nil, false
 }
@@ -194,7 +212,7 @@ func toFloat(v any) (any, bool) {
 	case float64:
 		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 	case int:
-		return float64(n), true
+		return float64(n), exact(n)
 	case string:
 		f, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
 		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
@@ -222,13 +240,62 @@ func toDate(v any) (any, bool) {
 	return s, err == nil
 }
 
-// toJSON takes a structured value as it is and reads text as JSON.
+// toJSON takes a structured value as it is and reads text as JSON. A null is
+// no value, and a whole number that would be rounded is refused.
 func toJSON(v any) (any, bool) {
-	s, ok := v.(string)
-	if !ok {
-		return v, true
+	text, isText := v.(string)
+	if isText {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if err := decoder.Decode(&v); err != nil {
+			return nil, false
+		}
+		if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+			return nil, false
+		}
 	}
-	var decoded any
-	err := json.Unmarshal([]byte(s), &decoded)
-	return decoded, err == nil
+	out, ok := keepable(v)
+	return out, ok && out != nil
+}
+
+// keepable copies a decoded value with its numbers as they will be read back.
+func keepable(v any) (any, bool) {
+	switch val := v.(type) {
+	case nil, bool, string:
+		return val, true
+	case json.Number:
+		return number(val.String())
+	case int, int64, uint64, float64:
+		return val, exact(val)
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			kept, ok := keepable(item)
+			if !ok {
+				return nil, false
+			}
+			out[i] = kept
+		}
+		return out, true
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for key, item := range val {
+			kept, ok := keepable(item)
+			if !ok {
+				return nil, false
+			}
+			out[key] = kept
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func number(text string) (any, bool) {
+	if wholeNumberText.MatchString(text) {
+		i, err := strconv.Atoi(text)
+		return i, err == nil && exact(i)
+	}
+	f, err := strconv.ParseFloat(text, 64)
+	return f, err == nil && exact(f)
 }

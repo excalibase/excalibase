@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ import (
 const (
 	MaxSourceBytes = 256 << 10
 	maxDepth       = 32
+	maxKeyBytes    = 128
+	maxProblemText = 300
+	maxTriggers    = 20
 )
 
 const (
@@ -39,7 +43,7 @@ func (r *reader) add(n *yaml.Node, path, format string, args ...any) {
 	if n != nil {
 		line = n.Line
 	}
-	r.problems = append(r.problems, Problem{Line: line, Path: path, Message: fmt.Sprintf(format, args...)})
+	r.problems = append(r.problems, Problem{Line: line, Path: cut(path), Message: cut(fmt.Sprintf(format, args...))})
 }
 
 // document reads the one YAML document of src and returns its top mapping.
@@ -84,12 +88,46 @@ func (r *reader) shape(n *yaml.Node, depth int) bool {
 		r.add(n, "", "values are nested more than %d levels", maxDepth)
 		return false
 	}
-	for _, child := range n.Content {
+	for i, child := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 && !r.key(child) {
+			return false
+		}
 		if !r.shape(child, depth+1) {
 			return false
 		}
 	}
 	return true
+}
+
+// key refuses a mapping key that is not text, or too long to be a name.
+func (r *reader) key(n *yaml.Node) bool {
+	switch {
+	case n.Kind != yaml.ScalarNode || n.Tag == tagNull:
+		r.add(n, "", "a key must be text")
+	case len(n.Value) > maxKeyBytes:
+		r.add(n, "", "a key is longer than %d bytes", maxKeyBytes)
+	default:
+		return true
+	}
+	return false
+}
+
+// trail is where a value sits. It is written out only when a problem needs it:
+// a path per value would cost the key length times the number of items.
+type trail struct {
+	parent *trail
+	key    string // "" for a list item
+	item   int
+}
+
+func (t *trail) String() string {
+	if t.parent == nil {
+		return t.key
+	}
+	if t.key == "" {
+		return index(t.parent.String(), t.item)
+	}
+	return join(t.parent.String(), t.key)
 }
 
 // pairs returns a mapping's entries by key, reporting a key that repeats.
@@ -205,25 +243,35 @@ func (r *reader) duration(n *yaml.Node, path string, low, high time.Duration) ti
 // value turns any node into the plain form that JSON can hold. A date stays the
 // text it was written as.
 func (r *reader) value(n *yaml.Node, path string) any {
+	return r.plain(n, &trail{key: path})
+}
+
+func (r *reader) plain(n *yaml.Node, at *trail) any {
 	switch n.Kind {
 	case yaml.MappingNode:
-		nodes, keys := r.pairs(n, path)
-		out := make(map[string]any, len(keys))
-		for _, key := range keys {
-			out[key] = r.value(nodes[key], join(path, key))
+		out := make(map[string]any, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key := n.Content[i].Value
+			if _, seen := out[key]; seen {
+				r.add(n.Content[i], at.String(), "key %q appears twice", key)
+				continue
+			}
+			out[key] = r.plain(n.Content[i+1], &trail{parent: at, key: key})
 		}
 		return out
 	case yaml.SequenceNode:
 		out := make([]any, len(n.Content))
 		for i, item := range n.Content {
-			out[i] = r.value(item, index(path, i))
+			out[i] = r.plain(item, &trail{parent: at, item: i})
 		}
 		return out
 	}
-	return r.scalar(n, path)
+	return r.scalar(n, at)
 }
 
-func (r *reader) scalar(n *yaml.Node, path string) any {
+var wholeNumberText = regexp.MustCompile(`^[-+]?[0-9_]+$`)
+
+func (r *reader) scalar(n *yaml.Node, at *trail) any {
 	switch n.Tag {
 	case tagNull:
 		return nil
@@ -231,12 +279,25 @@ func (r *reader) scalar(n *yaml.Node, path string) any {
 		var out any
 		err := n.Decode(&out)
 		if f, isFloat := out.(float64); err != nil || (isFloat && (math.IsNaN(f) || math.IsInf(f, 0))) {
-			r.add(n, path, "%q is not a number that can be stored", n.Value)
+			r.add(n, at.String(), "%q is not a number that can be stored", n.Value)
+			return nil
+		}
+		// YAML reads a whole number too large for an integer as a float.
+		if wholeNumberText.MatchString(n.Value) && !exact(out) {
+			r.add(n, at.String(), "%s cannot be kept exactly: write it as text", n.Value)
 			return nil
 		}
 		return out
 	}
 	return n.Value
+}
+
+// cut keeps one problem from echoing a whole document back.
+func cut(s string) string {
+	if len(s) <= maxProblemText {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxProblemText], "") + "..."
 }
 
 func join(path, key string) string {

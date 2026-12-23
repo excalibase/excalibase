@@ -28,9 +28,14 @@ const (
 var endStates = []string{"SUCCESS", "WARNING", "FAILED", "KILLED"}
 
 func (r *reader) triggers(n *yaml.Node) []Trigger {
+	items := r.list(n, fieldTriggers)
+	if len(items) > maxTriggers {
+		r.add(n, fieldTriggers, "a workflow has at most %d triggers", maxTriggers)
+		return nil
+	}
 	var out []Trigger
 	seen := map[string]bool{}
-	for i, item := range r.list(n, fieldTriggers) {
+	for i, item := range items {
 		path := index(fieldTriggers, i)
 		t := r.trigger(item, path)
 		if t.ID != "" && seen[t.ID] {
@@ -56,6 +61,11 @@ func (r *reader) trigger(n *yaml.Node, path string) Trigger {
 	}
 	if t.Type != TriggerSchedule && (f[fieldCron] != nil || f[fieldTimezone] != nil || f[fieldRecover] != nil) {
 		r.add(n, path, "cron, timezone and recover_missed apply to schedule triggers only")
+	}
+	for _, key := range []string{fieldConditions, inputsPath} {
+		if t.Type != TriggerFlow && f[key] != nil {
+			r.add(f[key], join(path, key), "%s apply to flow triggers only", key)
+		}
 	}
 	switch t.Type {
 	case TriggerManual, TriggerWebhook:
@@ -121,7 +131,7 @@ func (r *reader) flow(n *yaml.Node, path string, f map[string]*yaml.Node, t *Tri
 func CheckRunnable(d *Definition) error {
 	var problems Problems
 	for i, t := range d.Triggers {
-		if t.Type != TriggerManual {
+		if t.Type != TriggerManual && len(problems) < maxProblems {
 			problems = append(problems, Problem{Path: index(fieldTriggers, i), Message: t.Type + " triggers are not available yet"})
 		}
 	}
