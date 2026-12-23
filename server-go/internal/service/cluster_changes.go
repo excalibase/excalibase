@@ -66,6 +66,8 @@ type ClusterSettings struct {
 	// CopiesWaitingForRoom counts the copies whose pod is Pending because no server has the disk room for
 	// its volume: the copies change was taken but that copy has not joined (EXC-1056). 0 is none.
 	CopiesWaitingForRoom int64 `json:"copiesWaitingForRoom"`
+	// DiskGrowFailed is true while a bigger disk could not be added to a copy (EXC-1191).
+	DiskGrowFailed bool `json:"diskGrowFailed"`
 	// MaxCopies is the most copies one database may run on the organization's
 	// plan; 0 while per-database copies are off, when Studio offers no choice.
 	MaxCopies int `json:"maxCopies"`
@@ -139,6 +141,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		Instances:        instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, instancePodSelector(cluster.GetName())), MaxCopies: maxCopies, GrowRestartsPrimary: instances <= 1 && !k8s.SpreadsFromTheFirstCopy(cluster), ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
+		DiskGrowFailed:    s.diskGrowFailed(ctx, inst, "cnpg.io/cluster="+cluster.GetName()),
 	}, nil
 }
 

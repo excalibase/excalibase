@@ -42,6 +42,9 @@ type KubeClient interface {
 	// holds the volume, and a Terminating pod still holds its CPU request,
 	// which is what cluster capacity admission plans against.
 	ListPVCs(ctx context.Context, namespace string) ([]string, error)
+	// DiskGrowthFailed reports whether any claim the selector matches carries a
+	// failed volume expansion.
+	DiskGrowthFailed(ctx context.Context, namespace, selector string) (bool, error)
 	ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error
 	GetCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error)
 	// UpdateCRD replaces an existing resource. Use it for objects fetched
