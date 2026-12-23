@@ -12,6 +12,14 @@ export function SnapshotsView({ project }: { readonly project: DatabaseInstance 
   const [format, setFormat] = useState<Format>('custom');
   const [schemaOnly, setSchemaOnly] = useState(false);
   const [dataOnly, setDataOnly] = useState(false);
+  // A single host has no document export, and a dump without the documents would leave the data out (EXC-1201).
+  if (project.documentDb === true && project.deploymentMode === 'docker') {
+    return (
+      <div data-testid="snapshots-page">
+        <ViewHead title="Snapshots" description="Snapshot export is not available for DocumentDB projects on this install. To restore a database, use Backups." />
+      </div>
+    );
+  }
   return (
     <div data-testid="snapshots-page">
       <ViewHead title="Snapshots" description="Download a dump of this database. The platform keeps no copy." />
