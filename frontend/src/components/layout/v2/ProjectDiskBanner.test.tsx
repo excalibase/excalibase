@@ -110,6 +110,7 @@ describe('ProjectDiskBanner', () => {
       renderBanner([alert({}), disk90, { ...readOnly, metric }]);
       expect(await bannerLines()).toEqual([readOnly.message]);
       expect(screen.getByText('SET TRANSACTION READ WRITE;')).toBeInTheDocument();
+      expect(screen.getByTestId('project-disk-banner')).toHaveTextContent('after some minutes, once there is room');
       expect(screen.getByRole('link', { name: 'SQL Editor' })).toHaveAttribute('href', '/project/p1/sql');
     });
 

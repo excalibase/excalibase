@@ -69,13 +69,17 @@ var volumeGrowers = map[string]string{
 	"service/ResizeStorage":    "requireDiskGrowth",
 	"service/checkTierChange":  "requireRoomForPlan",
 	"service/reserveMySQLPlan": "requireMySQLDiskGrowth",
+	// The extra gigabyte of a full Free database (EXC-1046): the first ask, and asking again.
+	"service/grow":   "requireDiskGrowth",
+	"service/regrow": "requireDiskGrowth",
 }
 
 // growCalls write a bigger size; the builders among them are only as safe as their callers, which are listed.
-var growCalls = []string{"WithStorageSize", "retieredCluster", "WithTier", "WithTierReady", "WithMySQLTier", "SetPlan", "ApplyPlan"}
+var growCalls = []string{"WithStorageSize", "retieredCluster", "WithTier", "WithTierReady", "WithMySQLTier", "SetPlan", "ApplyPlan",
+	"WithDiskRescue", "GrowClusterVolumes"}
 
 // growBuilders compose those calls and write nothing themselves.
-var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "WithMySQLTier", "WithStorageSize", "WithTier", "WithTierReady",
+var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "WithMySQLTier", "WithStorageSize", "WithTier", "WithTierReady", "WithDiskRescue",
 	// It renders a plan only to compare it with the running one.
 	"planChangeRestarts"}
 
