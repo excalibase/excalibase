@@ -37,6 +37,7 @@ const (
 	RestoreFirewallDownFormat = "the restore did not complete and the host firewall is still not healthy, so the database could not be put back; once it is healthy, restore backup %s into this project"
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
 	RestorePutBackFormat      = "the restore did not complete, so the project was put back as it was just before it (backup %s)"
+	RestoreNotStarted         = "The restore did not start. Nothing was changed."
 )
 
 // InPlaceRestoreError is how an in-place restore that did not complete ends:
@@ -67,6 +68,14 @@ type InPlaceCluster interface {
 	// target under the same name, certificates and credentials, returning
 	// once it is up.
 	ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error
+}
+
+// DatabaseIdentifier tells a project's database apart from one rebuilt under
+// its name, so a rollback never deletes a database nothing replaced.
+type DatabaseIdentifier interface {
+	// DatabaseIdentity names the database in the cluster. found is false only
+	// when the cluster answers that there is none, or that it is going.
+	DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (id string, found bool, err error)
 }
 
 // HostFirewallWaiter is a cluster whose database starts only behind a host
@@ -132,9 +141,16 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	if err != nil {
 		return err
 	}
-	rollback, err := r.safetyPoint(ctx, cluster, inst)
+	before, err := databaseBefore(ctx, cluster, inst)
 	if err != nil {
-		return err
+		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+	}
+	var rollback *safetyBackup
+	// With no database left there is nothing to back up or to roll back to.
+	if !before.gone {
+		if rollback, err = r.safetyPoint(ctx, cluster, inst); err != nil {
+			return err
+		}
 	}
 
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
@@ -150,7 +166,38 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	if rollback != nil && errors.Is(cause, ErrDatabaseNotReplaced) {
 		return r.resumeUnchanged(ctx, inst, cause)
 	}
-	return r.rollBack(ctx, cluster, inst, rollback, cause)
+	return r.rollBack(ctx, cluster, inst, rollback, before, cause)
+}
+
+// databaseState is the database as it was before a restore changed anything.
+type databaseState struct {
+	id   string
+	gone bool
+}
+
+func databaseBefore(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, error) {
+	identifier, ok := cluster.(DatabaseIdentifier)
+	if !ok {
+		return databaseState{}, nil
+	}
+	id, found, err := identifier.DatabaseIdentity(ctx, inst)
+	if err != nil {
+		return databaseState{}, fmt.Errorf("identify the database: %w", err)
+	}
+	return databaseState{id: id, gone: !found}, nil
+}
+
+// stillThere reports that before is the database in the cluster now: the
+// replace that failed never removed it.
+func stillThere(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, before databaseState) (bool, error) {
+	if _, ok := cluster.(DatabaseIdentifier); !ok {
+		return false, nil
+	}
+	now, err := databaseBefore(ctx, cluster, inst)
+	if err != nil {
+		return false, err
+	}
+	return !now.gone && now.id == before.id, nil
 }
 
 // returnUntouched covers a first write that landed with only its answer lost:
@@ -176,7 +223,7 @@ func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.Datab
 	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
 		return err
 	}
-	return &InPlaceRestoreError{Public: "the restore could not start, so nothing was changed; try again", Cause: cause}
+	return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
 }
 
 // safetyPoint is the backup a failed replace is rolled back to. A project
@@ -241,17 +288,15 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 // rollBack puts the safety backup back after a replace that failed. Without
 // one, or when that fails too, the project stays stopped and says how to get
 // its data back.
-func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
+func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, safety *safetyBackup, before databaseState, cause error) error {
 	if safety == nil {
-		reason := RestoreStoppedReason
-		// The backup an earlier failure named is still the way back.
-		if inst.CurrentStep == domain.RestoreStepRestoreStopped && inst.FailureReason != "" {
-			reason = inst.FailureReason
-		}
-		if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
-			log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
-		}
-		return &InPlaceRestoreError{Public: reason, Cause: cause}
+		return r.stopAsItWas(inst, cause)
+	}
+	// Asked of the cluster again, whatever the failure said about itself.
+	if untouched, err := stillThere(ctx, cluster, inst, before); untouched {
+		return r.resumeUnchanged(ctx, inst, cause)
+	} else if err != nil {
+		return r.stopNotPutBack(inst, safety, errors.Join(cause, err))
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
 	if errors.Is(cause, provisioner.ErrHostFirewallDown) {
@@ -268,11 +313,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		}
 	}
 	if err := r.replace(ctx, cluster, inst, safety.target); err != nil {
-		reason := fmt.Sprintf(RestoreNotPutBackFormat, safety.id)
-		if statusErr := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); statusErr != nil {
-			log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, statusErr)
-		}
-		return &InPlaceRestoreError{Public: reason, Cause: errors.Join(cause, err)}
+		return r.stopNotPutBack(inst, safety, errors.Join(cause, err))
 	}
 	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
 		return err
@@ -281,6 +322,29 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		Public: fmt.Sprintf(RestorePutBackFormat, safety.id),
 		Cause:  cause,
 	}
+}
+
+// stopAsItWas leaves stopped a project that had no database to back up.
+func (r *InPlaceRestore) stopAsItWas(inst *domain.DatabaseInstance, cause error) error {
+	reason := RestoreStoppedReason
+	// The backup an earlier failure named is still the way back.
+	if inst.CurrentStep == domain.RestoreStepRestoreStopped && inst.FailureReason != "" {
+		reason = inst.FailureReason
+	}
+	if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
+		log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
+	}
+	return &InPlaceRestoreError{Public: reason, Cause: cause}
+}
+
+// stopNotPutBack leaves the project stopped, naming the backup that holds its
+// data from before the restore.
+func (r *InPlaceRestore) stopNotPutBack(inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
+	reason := fmt.Sprintf(RestoreNotPutBackFormat, safety.id)
+	if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
+		log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
+	}
+	return &InPlaceRestoreError{Public: reason, Cause: cause}
 }
 
 // setStatus writes the project's status from its current row, leaving its
