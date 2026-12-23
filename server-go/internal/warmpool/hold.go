@@ -16,6 +16,11 @@ import (
 // ErrHeld is a sleep refused because an operation holds the database awake.
 var ErrHeld = errors.New("warmpool: an operation holds the database awake")
 
+const (
+	forProject          = "%w: %s"
+	readProjectsCluster = "read %s's cluster: %w"
+)
+
 // refuseHeld is asked under the disk's lease, before a sleep touches anything.
 // A hold that cannot be read refuses too.
 func (p *Pool) refuseHeld(ctx context.Context, db Database) error {
@@ -27,7 +32,7 @@ func (p *Pool) refuseHeld(ctx context.Context, db Database) error {
 		return fmt.Errorf("read the holds of project %s: %w", db.ProjectID, err)
 	}
 	if held {
-		return fmt.Errorf("%w: %s", ErrHeld, db.ProjectID)
+		return fmt.Errorf(forProject, ErrHeld, db.ProjectID)
 	}
 	return nil
 }
@@ -121,7 +126,7 @@ func (k *Keeper) pooled(ctx context.Context, namespace, name, projectID string) 
 	}
 	db, err := serverlessDatabase(ServerlessProject{ProjectID: projectID, Namespace: namespace, Cluster: name}, cluster)
 	if err != nil {
-		return Database{}, false, fmt.Errorf("read %s's cluster: %w", projectID, err)
+		return Database{}, false, fmt.Errorf(readProjectsCluster, projectID, err)
 	}
 	return db, true, nil
 }

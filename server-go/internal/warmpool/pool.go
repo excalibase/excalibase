@@ -287,7 +287,7 @@ func (p *Pool) stopServing(ctx context.Context, db Database, lease Lease) error 
 // failed sleep; a stop that failed part-way may have removed some of them.
 func (p *Pool) restartWatchers(ctx context.Context, db Database, lease Lease, cause error) error {
 	if p.cfg.AfterWake == nil {
-		return errors.Join(cause, fmt.Errorf("%w: %s", ErrWatchersStopped, db.ProjectID))
+		return errors.Join(cause, fmt.Errorf(forProject, ErrWatchersStopped, db.ProjectID))
 	}
 	if err := p.afterWake(context.WithoutCancel(ctx), db, lease); err != nil {
 		return errors.Join(cause, watchersStopped(db, err))

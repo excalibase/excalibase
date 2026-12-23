@@ -144,11 +144,11 @@ func (s *WakeService) RecordWake(ctx context.Context, db Database) error {
 func (s *WakeService) database(ctx context.Context, route storage.WakerRoute) (Database, error) {
 	cluster, err := s.clusters.GetCRD(ctx, k8s.CNPGClusterGVR, route.Namespace, route.Cluster)
 	if err != nil {
-		return Database{}, fmt.Errorf("read %s's cluster: %w", route.ProjectID, err)
+		return Database{}, fmt.Errorf(readProjectsCluster, route.ProjectID, err)
 	}
 	db, err := databaseOf(cluster)
 	if err != nil {
-		return Database{}, fmt.Errorf("read %s's cluster: %w", route.ProjectID, err)
+		return Database{}, fmt.Errorf(readProjectsCluster, route.ProjectID, err)
 	}
 	if db.ProjectID != route.ProjectID {
 		return Database{}, fmt.Errorf("the route of %s names a cluster of %s", route.ProjectID, db.ProjectID)
