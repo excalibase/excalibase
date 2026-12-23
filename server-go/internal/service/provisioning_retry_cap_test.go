@@ -170,9 +170,9 @@ type rowMovesFirst struct {
 	move func()
 }
 
-func (r rowMovesFirst) ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error {
+func (r rowMovesFirst) StartDatabaseAdd(inst *domain.DatabaseInstance, from string, maxProjects int) error {
 	r.move()
-	return r.FileSystemStore.ReopenFailedForDatabase(projectID, tier, maxProjects)
+	return r.FileSystemStore.StartDatabaseAdd(inst, from, maxProjects)
 }
 
 func TestARetryDoesNotBuildOntoAProjectThatChangedUnderIt(t *testing.T) {

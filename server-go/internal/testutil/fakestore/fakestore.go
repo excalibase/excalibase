@@ -614,14 +614,9 @@ func (s *RetainedBackups) DeleteRetainedBackups(projectID string) error {
 	return nil
 }
 
-// RecordDatabaseChoices writes a new database's create-time choices onto a
-// project that has none yet.
-func (s *Instances) RecordDatabaseChoices(inst *domain.DatabaseInstance, expected string) error {
-	existing, ok := s.Items[inst.ProjectID]
-	if !ok {
-		return storage.ErrProjectNotFound
-	}
-	updated, err := storage.ApplyDatabaseChoices(existing, inst, expected)
+// StartDatabaseAdd records the project as building its database.
+func (s *Instances) StartDatabaseAdd(inst *domain.DatabaseInstance, from string, maxProjects int) error {
+	updated, err := storage.ApplyStartDatabaseAdd(s.Items, inst, from, maxProjects)
 	if err != nil {
 		return err
 	}
@@ -634,25 +629,6 @@ func (s *Instances) ActivateAddedDatabase(inst *domain.DatabaseInstance, expecte
 	return s.applyToRow(inst.ProjectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
 		return storage.ApplyDatabaseActivated(stored, inst, expected)
 	})
-}
-
-// ReopenFailedForDatabase turns a failed project into one without a database.
-func (s *Instances) ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error {
-	return s.applyToRow(projectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
-		updated, err := storage.ApplyReopenFailed(stored, tier)
-		if err != nil {
-			return nil, err
-		}
-		if err := storage.AdmitReopenedFailed(s.Items, stored, maxProjects); err != nil {
-			return nil, err
-		}
-		return updated, nil
-	})
-}
-
-// ReturnReopenedToFailed undoes ReopenFailedForDatabase.
-func (s *Instances) ReturnReopenedToFailed(projectID string) error {
-	return s.applyToRow(projectID, storage.ApplyReturnReopened)
 }
 
 func (s *Instances) applyToRow(projectID string, apply func(*domain.DatabaseInstance) (*domain.DatabaseInstance, error)) error {

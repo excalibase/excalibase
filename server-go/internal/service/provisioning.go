@@ -960,6 +960,9 @@ func (s *ProvisioningService) finalizeProvisioning(ctx context.Context, inst *do
 	opts.Context = pc
 	opts.RowAlreadyCreated = true
 	if err := s.RegisterProject(ctx, inst, opts); err != nil {
+		if errors.Is(err, errActivationUnknown) {
+			return nil, err
+		}
 		return fail(ctx, inst, req, err, pc), nil
 	}
 
@@ -1020,13 +1023,6 @@ var (
 	// recovered database answers, so they must not be handed out.
 	ErrProjectRestoring = errors.New("project is being restored")
 )
-
-// isProjectGone reports whether an error means the project stopped being the
-// caller's to work on — a teardown claimed it, or its record is already gone.
-// Every in-flight pipeline treats it as a stop signal.
-func isProjectGone(err error) bool {
-	return errors.Is(err, storage.ErrProjectDeleting) || errors.Is(err, storage.ErrProjectNotFound)
-}
 
 // DeleteBackupsOption builds the explicit form of the option.
 func DeleteBackupsOption(delete bool) *bool { return &delete }

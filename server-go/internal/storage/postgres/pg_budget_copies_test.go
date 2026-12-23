@@ -57,7 +57,7 @@ func TestAddingADatabaseRecordsAndReservesItsCopies(t *testing.T) {
 	if err := store.Create(empty); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordDatabaseChoices(withCopies(instanceRow("proj-cp-add", org), 2), string(domain.StatusActive)); err != nil {
+	if err := store.StartDatabaseAdd(addingRow(withCopies(instanceRow("proj-cp-add", org), 2)), string(domain.StatusActive), 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, held := reservedOf(t, store, "proj-cp-add"); held != 2 {

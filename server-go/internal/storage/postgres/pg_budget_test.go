@@ -157,7 +157,7 @@ func TestConcurrentAddsOfADatabaseFillTheBudgetOnce(t *testing.T) {
 		}
 		steps[i] = func() error {
 			adding := instanceRow(project, org)
-			return store.RecordDatabaseChoices(adding, string(domain.StatusActive))
+			return store.StartDatabaseAdd(addingRow(adding), string(domain.StatusActive), 0)
 		}
 	}
 	exactlyOne(t, race(steps))
@@ -170,7 +170,7 @@ func TestAFailedAddGivesItsReservationBack(t *testing.T) {
 	if err := store.Create(empty); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordDatabaseChoices(instanceRow("proj-f-empty", org), string(domain.StatusActive)); err != nil {
+	if err := store.StartDatabaseAdd(addingRow(instanceRow("proj-f-empty", org)), string(domain.StatusActive), 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Create(instanceRow("proj-f-other", org)); !isRefusal(err) {
@@ -574,7 +574,7 @@ func TestFlagOffAddingADatabaseIsNeverRefusedAndRecordsTheSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty.StorageSize = "5Gi"
-	if err := store.RecordDatabaseChoices(empty, "ACTIVE"); err != nil {
+	if err := store.StartDatabaseAdd(addingRow(empty), "ACTIVE", 0); err != nil {
 		t.Fatalf("flag off: %v", err)
 	}
 	if _, copies := reservedOf(t, store, "proj-off-add"); copies != 1 {

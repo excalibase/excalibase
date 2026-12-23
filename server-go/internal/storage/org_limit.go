@@ -143,7 +143,7 @@ func AdmitOrgProjectUpdate(instances map[string]*domain.DatabaseInstance, inst *
 	return CheckOrgProjectSlot(CountOrgProjectSlots(instances, stored.OrgID), maxProjects)
 }
 
-// AdmitReopenedFailed is the slot check of ReopenFailedForDatabase for the
+// AdmitReopenedFailed is the slot check of a retried project's StartDatabaseAdd for the
 // in-memory stores: a FAILED project holds no slot and the reopened one does,
 // so it needs a free one. These stores keep one row per database and count
 // each as a project; Postgres counts a project container once, however many

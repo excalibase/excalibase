@@ -153,7 +153,7 @@ func TestRetryOfAFailedDatabaseOfAProjectInUseTakesNoNewSlot(t *testing.T) {
 }
 
 // The reopen a k8s retry starts with takes the same slot, with the same refusal, and the same exemption.
-func TestReopenFailedForDatabaseNeedsAFreeSlotInPostgres(t *testing.T) {
+func TestAK8sRetryNeedsAFreeSlotInPostgres(t *testing.T) {
 	store := testStore(t)
 	const org = "org-reopen-slot"
 	for _, row := range []*domain.DatabaseInstance{slotFailedRow("proj-reopen-failed", org), instanceRow("proj-reopen-live", org)} {
@@ -162,13 +162,13 @@ func TestReopenFailedForDatabaseNeedsAFreeSlotInPostgres(t *testing.T) {
 		}
 	}
 
-	if err := store.ReopenFailedForDatabase("proj-reopen-failed", domain.Free, 1); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
+	if err := retryStart(store, "proj-reopen-failed", domain.Free, 1); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
 		t.Fatalf("a reopen in a full org must be refused, got %v", err)
 	}
 	if got, _ := store.FindByProjectID("proj-reopen-failed"); got.Status != string(domain.StageFailed) || got.NoDatabase {
 		t.Fatalf("a refused reopen must leave the project as it was: %+v", got)
 	}
-	if err := store.ReopenFailedForDatabase("proj-reopen-failed", domain.Free, 2); err != nil {
+	if err := retryStart(store, "proj-reopen-failed", domain.Free, 2); err != nil {
 		t.Fatalf("a reopen with a free slot must be admitted: %v", err)
 	}
 }
@@ -195,7 +195,7 @@ func TestReopenOfAFailedSecondDatabaseTakesNoNewSlot(t *testing.T) {
 		t.Fatalf("seed the second database: %v", err)
 	}
 
-	if err := store.ReopenFailedForDatabase("proj-second-failed", domain.Free, 1); err != nil {
+	if err := retryStart(store, "proj-second-failed", domain.Free, 1); err != nil {
 		t.Fatalf("the project already holds its slot through its live database: %v", err)
 	}
 }

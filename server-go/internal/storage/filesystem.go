@@ -543,16 +543,12 @@ func derefInt(p *int) int {
 	return *p
 }
 
-// RecordDatabaseChoices writes a new database's create-time choices. See
+// StartDatabaseAdd records the project as building its database. See
 // ProjectDatabaseStore.
-func (s *FileSystemStore) RecordDatabaseChoices(inst *domain.DatabaseInstance, expected string) error {
+func (s *FileSystemStore) StartDatabaseAdd(inst *domain.DatabaseInstance, from string, maxProjects int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stored, ok := s.cache[inst.ProjectID]
-	if !ok {
-		return ErrProjectNotFound
-	}
-	updated, err := ApplyDatabaseChoices(stored, inst, expected)
+	updated, err := ApplyStartDatabaseAdd(s.cache, inst, from, maxProjects)
 	if err != nil {
 		return err
 	}
@@ -565,26 +561,6 @@ func (s *FileSystemStore) ActivateAddedDatabase(inst *domain.DatabaseInstance, e
 	return s.applyToRow(inst.ProjectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
 		return ApplyDatabaseActivated(stored, inst, expected)
 	})
-}
-
-// ReopenFailedForDatabase turns a failed project into one without a database.
-// See ProjectDatabaseStore.
-func (s *FileSystemStore) ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error {
-	return s.applyToRow(projectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
-		updated, err := ApplyReopenFailed(stored, tier)
-		if err != nil {
-			return nil, err
-		}
-		if err := AdmitReopenedFailed(s.cache, stored, maxProjects); err != nil {
-			return nil, err
-		}
-		return updated, nil
-	})
-}
-
-// ReturnReopenedToFailed undoes ReopenFailedForDatabase. See ProjectDatabaseStore.
-func (s *FileSystemStore) ReturnReopenedToFailed(projectID string) error {
-	return s.applyToRow(projectID, ApplyReturnReopened)
 }
 
 func (s *FileSystemStore) applyToRow(projectID string, apply func(*domain.DatabaseInstance) (*domain.DatabaseInstance, error)) error {
