@@ -61,6 +61,9 @@ func (e *DomainLimitError) Is(target error) bool {
 	return ok
 }
 
+// OurFaultReason is what a customer reads about a domain that fails through no fault of theirs.
+const OurFaultReason = "the fault is on our side"
+
 type Domain struct {
 	ID                  string     `json:"id"`
 	ProjectID           string     `json:"projectId"`

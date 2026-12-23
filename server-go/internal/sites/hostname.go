@@ -192,21 +192,5 @@ func dnsInstructions(hostname *CustomHostname, target string, answer cfworkers.C
 	return records
 }
 
-// hostnameErrors are what Cloudflare and the certificate authority last said was wrong.
-func hostnameErrors(answer cfworkers.CustomHostname) []string {
-	out := []string{}
-	for _, message := range answer.VerificationErrors {
-		if message != "" {
-			out = append(out, message)
-		}
-	}
-	for _, failure := range answer.SSL.ValidationErrors {
-		if failure.Message != "" {
-			out = append(out, failure.Message)
-		}
-	}
-	return out
-}
-
 // HostnameCorsOwner is the key the project's CORS list records a custom hostname's origin under.
 func HostnameCorsOwner(hostname *CustomHostname) string { return "sitehost-" + hostname.ID }

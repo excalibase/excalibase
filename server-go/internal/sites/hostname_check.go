@@ -30,6 +30,11 @@ func assumeServing(context.Context, string) (bool, error) { return true, nil }
 // RefreshHostname checks the owner's proof and Cloudflare's state, under the
 // project's lifecycle lease so a deletion's unroute cannot interleave.
 func (s *Service) RefreshHostname(ctx context.Context, projectID, siteID, id string) (*CustomHostname, error) {
+	hostname, err := s.refreshHostname(ctx, projectID, siteID, id)
+	return shown(hostname), err
+}
+
+func (s *Service) refreshHostname(ctx context.Context, projectID, siteID, id string) (*CustomHostname, error) {
 	if !s.CustomDomainsAvailable() {
 		return nil, ErrCustomDomainsUnavailable
 	}
@@ -112,7 +117,11 @@ func (s *Service) verify(ctx context.Context, hostname *CustomHostname) (*Custom
 	next.VerifiedAt, next.UpdatedAt = &now, now
 	err := s.options.Hostnames.VerifyHostname(ctx, &next, s.maxOnZone())
 	if errors.Is(err, ErrHostnameTaken) || errors.Is(err, ErrCustomDomainsFull) {
-		if _, recordErr := s.recordCheck(ctx, hostname, err.Error()); recordErr != nil {
+		reason := ErrHostnameTaken
+		if errors.Is(err, ErrCustomDomainsFull) {
+			reason = ErrCustomDomainsFull
+		}
+		if _, recordErr := s.recordCheck(ctx, hostname, reason.Error()); recordErr != nil {
 			log.Printf("site %s: record why %s was not proven: %v", hostname.SiteID, hostname.Hostname, recordErr)
 		}
 		return nil, err
@@ -148,7 +157,8 @@ func (s *Service) recordZoneFailure(ctx context.Context, site *Site, hostname *C
 	var refused *createRefused
 	var apiErr *cfworkers.APIError
 	if errors.As(zoneErr, &refused) && errors.As(zoneErr, &apiErr) {
-		if _, err := s.withdraw(ctx, site, hostname, "the CDN refused this domain: "+apiErr.Message); err != nil {
+		s.NoteProvider(hostname.Hostname, apiErr.Error())
+		if _, err := s.withdraw(ctx, site, hostname, refusalReason(apiErr)); err != nil {
 			log.Printf("site %s: take off %s, which the CDN refused: %v", site.ID, hostname.Hostname, err)
 		}
 		return publishFailure(site, stepCheckHostname, zoneErr)
@@ -156,7 +166,7 @@ func (s *Service) recordZoneFailure(ctx context.Context, site *Site, hostname *C
 	now := s.now().UTC()
 	next := *hostname
 	next.CheckedAt, next.UpdatedAt = now, now
-	next.Errors = []string{"the CDN could not be asked about this domain; it is checked again in a few minutes"}
+	next.Errors = []string{notAskedReason}
 	if err := s.options.Hostnames.UpdateHostname(ctx, &next); err != nil {
 		log.Printf("site %s: record the failed check of %s: %v", site.ID, hostname.Hostname, err)
 	}
@@ -226,6 +236,7 @@ func definiteRefusal(err error) bool {
 // deployed site. One that stops being active leaves the zone and must be proven again.
 func (s *Service) applyAnswer(ctx context.Context, site *Site, hostname *CustomHostname, answer cfworkers.CustomHostname, route routing) (*CustomHostname, error) {
 	status := hostnameStatus(answer)
+	s.NoteProvider(hostname.Hostname, strings.Join(providerMessages(answer), " | "))
 	if hostname.Status == HostnameActive && status != HostnameActive {
 		reason := fmt.Sprintf("the CDN stopped serving this domain (%s, certificate %s); it is proven and added again on the next check",
 			answer.Status, answer.SSL.Status)

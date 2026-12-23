@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/cfworkers"
@@ -197,6 +198,8 @@ type Service struct {
 	admission *admission
 	now       func() time.Time
 	outbound  outboundCheck
+	// loggedProvider is the last provider message logged for each custom hostname.
+	loggedProvider sync.Map
 }
 
 func NewService(store Store, publisher Publisher, origins CorsOrigins, options Options) (*Service, error) {

@@ -160,7 +160,14 @@ func (s *Service) ListHostnames(ctx context.Context, projectID, siteID string) (
 	if s.options.Hostnames == nil {
 		return []*CustomHostname{}, nil
 	}
-	return s.options.Hostnames.ListHostnames(ctx, projectID, siteID)
+	stored, err := s.options.Hostnames.ListHostnames(ctx, projectID, siteID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range stored {
+		stored[i] = shown(stored[i])
+	}
+	return stored, nil
 }
 
 // RemoveHostname stops routing the hostname, then deletes it and its certificate from the zone.
