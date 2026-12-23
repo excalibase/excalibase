@@ -26,13 +26,14 @@ func (n *fakeRenewMail) CancelLinkRenewed(_ context.Context, _ string, due time.
 // fakeOwedLinks are the cancel links a lifted suspension left owed.
 type fakeOwedLinks struct {
 	expired   []string
+	expireErr error
 	owedLinks []OwedLink
 	linkHash  string
 	linkDue   time.Time
 }
 
 func (f *fakeStore) ExpireHolds(context.Context, time.Duration) ([]string, error) {
-	return f.expired, nil
+	return f.expired, f.expireErr
 }
 
 func (f *fakeStore) OwedCancelLinks(context.Context) ([]OwedLink, error) { return f.owedLinks, nil }

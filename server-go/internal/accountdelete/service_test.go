@@ -85,6 +85,7 @@ func (f *fakeStore) RequestDeletion(_ context.Context, req Request) (*Revoked, e
 		scheduled = append(scheduled, p.ID)
 	}
 	return &Revoked{Email: testEmail, Sessions: 2, Keys: f.holdings.Keys, Scheduled: scheduled, DeleteNow: deleteNow,
+		TakenOver: req.RequestedBy != RequestedBySelf && h.PendingDue != nil && h.PendingSelf,
 		OrgOwners: map[string][]string{"org-team": {"owner@example.test"}}, OrgNames: map[string]string{"org-team": "Team"}}, nil
 }
 
@@ -524,6 +525,30 @@ func TestAdminDelete_NoProjectsDeletesNow(t *testing.T) {
 	}
 	if h.mail.cancelToken != "" {
 		t.Fatal("an admin delete mailed a cancel link")
+	}
+}
+
+// A takeover is audited apart, so the customer's request row stays the one the 9 days are counted from.
+func TestAdminDelete_TakingOverTheHoldersDeletionIsNotRecordedAsANewRequest(t *testing.T) {
+	due, holdings := testNow, soloHoldings()
+	holdings.Suspended, holdings.PendingDue, holdings.PendingSelf = true, &due, true
+	h := newHarness(holdings)
+	if _, err := h.svc.AdminDelete(context.Background(), testUser, testAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.audit.actions) == 0 || h.audit.actions[0] != AuditTakenOver {
+		t.Fatalf("audit %v", h.audit.actions)
+	}
+}
+
+// Those that ended are recorded, and each that did not is counted.
+func TestRunDue_CountsEveryHoldThatCouldNotBeEnded(t *testing.T) {
+	h := newHarness(soloHoldings())
+	h.store.expired = []string{"u-ended"}
+	h.store.expireErr = errors.Join(errors.New("one"), errors.New("two"))
+	report := h.svc.RunDue(context.Background())
+	if report.Failed != 2 || !slices.Contains(h.audit.actions, AuditHeldExpired) {
+		t.Fatalf("report %+v audit %v", report, h.audit.actions)
 	}
 }
 

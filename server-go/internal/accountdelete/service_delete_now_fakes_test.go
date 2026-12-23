@@ -64,9 +64,6 @@ func (f *fakeStore) ExpediteDeletion(_ context.Context, key ExpediteKey) (*Exped
 	if f.busy {
 		return nil, ErrBusy
 	}
-	if f.holdings.Suspended {
-		return nil, ErrSuspended
-	}
 	projects := []string{}
 	for _, p := range f.holdings.Projects {
 		projects = append(projects, p.ID)

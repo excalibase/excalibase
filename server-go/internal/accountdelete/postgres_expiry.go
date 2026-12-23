@@ -2,6 +2,7 @@ package accountdelete
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,12 +10,13 @@ import (
 )
 
 const (
-	// pastHoldWhere is a holder's waiting deletion still held that long after the request.
-	pastHoldWhere = `status = 'pending' AND requested_by = 'self' AND NOT delete_now AND requested_at <= now() - make_interval(secs => $1)
-		AND (cancel_hash IS NULL OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = account_deletions.user_id))`
+	// pastHoldWhere is a deletion the holder asked for that is still not done that long after the request: held by a
+	// suspension or an unsent link, or taken over by staff, which never moves the holder's date.
+	pastHoldWhere = `status = 'pending' AND NOT delete_now AND requested_at <= now() - make_interval(secs => $1)
+		AND (customer_requested OR (requested_by = 'self' AND (link_owed OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = account_deletions.user_id))))`
 	pastHoldSQL = `SELECT user_id FROM account_deletions WHERE ` + pastHoldWhere + ` ORDER BY user_id`
 	// endHoldSQL records a delete-now, as the holder's own does (postgres_expedite.go).
-	endHoldSQL = `UPDATE account_deletions SET delete_now = true, due_at = now(), cancel_hash = NULL, confirm_hash = NULL, now_confirm_by = NULL,
+	endHoldSQL = `UPDATE account_deletions SET delete_now = true, due_at = now(), cancel_hash = NULL, confirm_hash = NULL, now_confirm_by = NULL, link_owed = false,
 		scheduled_projects = ARRAY(SELECT unnest(scheduled_projects) UNION SELECT unnest($3::text[])) WHERE user_id = $2 AND ` + pastHoldWhere
 )
 
@@ -27,16 +29,18 @@ func (s *PostgresStore) ExpireHolds(ctx context.Context, after time.Duration) ([
 		return nil, err
 	}
 	var expired []string
+	var failed []error
 	for _, userID := range held {
+		// One account that fails must not keep the others past the deadline.
 		ended, err := s.endHold(ctx, userID, after)
 		if err != nil {
-			return expired, fmt.Errorf("end the held deletion of %s: %w", userID, err)
+			failed = append(failed, fmt.Errorf("end the held deletion of %s: %w", userID, err))
 		}
-		if ended {
+		if err == nil && ended {
 			expired = append(expired, userID)
 		}
 	}
-	return expired, nil
+	return expired, errors.Join(failed...)
 }
 
 func (s *PostgresStore) pastHold(ctx context.Context, after time.Duration) ([]string, error) {

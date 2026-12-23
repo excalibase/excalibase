@@ -42,4 +42,11 @@ func TestAwaitingDeletionSaysWhetherTheAccountCanStillBeKept(t *testing.T) {
 			t.Errorf("%s: got %v, %v; want %v", name, got, err, tc.want)
 		}
 	}
+	// A lifted suspension owes a new link: the old one still works, however old the date (EXC-1134).
+	w.user("u-pending-owed", "user")
+	w.exec(pendingRowSQL, "u-pending-owed", "self", "-1 second", "hash-owed", false)
+	w.exec(`UPDATE account_deletions SET link_owed = true WHERE user_id = 'u-pending-owed'`)
+	if got, err := w.store.AwaitingDeletion(context.Background(), "u-pending-owed"); err != nil || got != accountdelete.PendingCancellable {
+		t.Errorf("link owed: got %v, %v", got, err)
+	}
 }

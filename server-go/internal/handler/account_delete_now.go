@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 // The delete-now choice of an account's own deletion (EXC-1111c). At the start it rides on the signed-in request;
@@ -68,7 +69,8 @@ func (h *AccountDeleteHandler) deleteNowDuringGrace(w http.ResponseWriter, r *ht
 		h.fresh.RefuseReauth(w, err)
 		return
 	}
-	if byEmail {
+	// An address already made unreadable (day 9) takes no second link; the holder's own link is the proof left.
+	if byEmail && !emailhash.IsHashed(user.Email) {
 		if err := h.svc.StartDeleteNowConfirm(r.Context(), body.Token); err != nil {
 			writeAccountDeletionError(w, "start delete now", err)
 			return

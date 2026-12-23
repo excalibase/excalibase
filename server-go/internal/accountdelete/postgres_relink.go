@@ -7,12 +7,13 @@ import (
 )
 
 const (
-	// linkOwedSQL is a holder's own waiting deletion with no cancel link: there is no countdown until one is sent.
-	linkOwedSQL = `status = 'pending' AND requested_by = 'self' AND NOT delete_now AND cancel_hash IS NULL`
+	// linkOwedSQL is a holder's own waiting deletion owed a new cancel link: there is no countdown until one is sent,
+	// and the old link works until then.
+	linkOwedSQL = `status = 'pending' AND requested_by = 'self' AND NOT delete_now AND link_owed`
 	// owedLinkWhere leaves out a suspended account: it is mailed once the suspension is lifted.
 	owedLinkWhere     = linkOwedSQL + ` AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = account_deletions.user_id)`
 	owedLinksSQL      = `SELECT user_id, (SELECT COALESCE(email, '') FROM users u WHERE u.id = account_deletions.user_id), requested_at FROM account_deletions WHERE ` + owedLinkWhere + ` ORDER BY user_id`
-	recordOwedLinkSQL = `UPDATE account_deletions SET cancel_hash = $2, due_at = LEAST(GREATEST(due_at, $3), requested_at + make_interval(secs => $4)) WHERE user_id = $1 AND ` + owedLinkWhere
+	recordOwedLinkSQL = `UPDATE account_deletions SET cancel_hash = $2, link_owed = false, due_at = LEAST(GREATEST(due_at, $3), requested_at + make_interval(secs => $4)) WHERE user_id = $1 AND ` + owedLinkWhere
 )
 
 func (s *PostgresStore) OwedCancelLinks(ctx context.Context) ([]OwedLink, error) {

@@ -20,6 +20,9 @@ const (
 	AuditRequested = "studio_account.delete_requested"
 	AuditCancelled = "studio_account.delete_cancelled"
 	AuditDeleted   = "studio_account.deleted"
+	// AuditTakenOver records a staff deletion of an account whose holder had asked: not a new request, so the
+	// holder's own request row stays the one the address retention counts from.
+	AuditTakenOver = "studio_account.delete_taken_over"
 	// AuditDeleteNow records that the holder skipped the grace period, at the request or during the grace.
 	AuditDeleteNow = "studio_account.delete_now"
 	AuditResource  = "user"
@@ -203,7 +206,11 @@ func (s *Service) afterRequest(ctx context.Context, actorID, userID string, revo
 			}
 		}
 	}
-	s.audit(ctx, AuditRequested, actorID, userID, map[string]any{
+	action := AuditRequested
+	if revoked.TakenOver {
+		action = AuditTakenOver
+	}
+	s.audit(ctx, action, actorID, userID, map[string]any{
 		"dueAt": dueAt, "sessionsEnded": revoked.Sessions, "sshKeysRevoked": revoked.SSHKeys,
 		"keysRevoked": len(revoked.Keys), "projectsScheduled": revoked.Scheduled,
 	})

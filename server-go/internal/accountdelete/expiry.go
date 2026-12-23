@@ -15,10 +15,17 @@ func (s *Service) expireHolds(ctx context.Context, report *Report) {
 	expired, err := s.deps.Store.ExpireHolds(ctx, PersonalDataDeadline)
 	if err != nil {
 		log.Printf("account deletion sweep: end the holds past the deadline: %v", err)
-		report.Failed++
-		return
+		report.Failed += failures(err)
 	}
 	for _, userID := range expired {
 		s.audit(ctx, AuditHeldExpired, "", userID, nil)
 	}
+}
+
+// failures counts the errors joined into one.
+func failures(err error) int {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return len(joined.Unwrap())
+	}
+	return 1
 }

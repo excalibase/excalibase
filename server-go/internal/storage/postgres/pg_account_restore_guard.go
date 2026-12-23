@@ -15,7 +15,7 @@ import (
 // the claim with writes to the row.
 const restoringProjectSQL = `SELECT 1 FROM account_deletions a WHERE ($1 = ANY(a.queued_projects) AND (a.status = 'restoring' OR (a.status = 'pending' AND a.due_at > now())))
 	OR (a.status = 'pending' AND a.requested_by = 'self' AND ($1 = ANY(a.queued_projects) OR $1 = ANY(a.scheduled_projects))
-		AND NOT a.delete_now AND (a.cancel_hash IS NULL OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = a.user_id))
+		AND NOT a.delete_now AND (a.link_owed OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = a.user_id))
 		AND EXISTS (SELECT 1 FROM database_instances i WHERE i.project_id = $1 AND i.status NOT IN ('DELETING', 'BACKUPS_PENDING_DELETE')))
 	LIMIT 1 FOR SHARE`
 

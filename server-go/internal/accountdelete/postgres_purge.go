@@ -17,12 +17,12 @@ const (
 	cancelLockTimeoutSQL = `SET LOCAL lock_timeout = '5s'`
 	// busy is whether a project of the deletion is being scheduled under an unexpired lease.
 	// The database's clock ends the grace, the clock the project sweep's claim reads (pg_account_restore_guard.go).
-	cancelClaimSQL = `SELECT d.user_id, d.queued_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id), COALESCE(d.busy_until > now(), false) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND d.due_at > now() FOR UPDATE OF d`
+	cancelClaimSQL = `SELECT d.user_id, d.queued_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id), COALESCE(d.busy_until > now(), false) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND (d.due_at > now() OR d.link_owed) FOR UPDATE OF d`
 	switchOnSQL    = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
 	// The token is spent and the row kept, restoring, under a lease, until the projects are back. A queued project
 	// pending deletion now, with no date its schedule recorded, keeps today's date: the account was off since the
 	// request, so only the deletion set it. The last value bounds the deletions a schedule that died could have set.
-	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, restored_at = now(), busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due, GREATEST(d.restored_at, d.busy_since + make_interval(secs => 2 * $2))`
+	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, link_owed = false, restored_at = now(), busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due, GREATEST(d.restored_at, d.busy_since + make_interval(secs => 2 * $2))`
 	// free is false while a schedule of the cancelled deletion may still run: its lease token is set and it
 	// was taken less than two leases ago.
 	lockRestoreSQL   = `SELECT queued_projects, busy_token IS NULL OR busy_since < now() - make_interval(secs => 2 * $2) FROM account_deletions WHERE user_id = $1 AND status = 'restoring' FOR UPDATE`
@@ -33,7 +33,7 @@ const (
 	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	// The database's clock ends the grace, as it does for the cancel.
 	// An admin delete has no grace, so a host clock ahead of the database never holds it back.
-	purgeClaimSQL = `SELECT u.email, d.requested_by, d.delete_now FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.requested_by <> 'self' OR d.delete_now OR (d.due_at <= now() AND d.cancel_hash IS NOT NULL)) FOR UPDATE`
+	purgeClaimSQL = `SELECT u.email, d.requested_by, d.delete_now FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.requested_by <> 'self' OR d.delete_now OR (d.due_at <= now() AND d.cancel_hash IS NOT NULL AND NOT d.link_owed)) FOR UPDATE`
 	// Asked in its own statement once the account row is locked: a suspension that committed while the claim waited
 	// for that lock is seen only by a new statement.
 	heldSQL = `SELECT EXISTS (SELECT 1 FROM abuse_suspensions WHERE user_id = $1)`

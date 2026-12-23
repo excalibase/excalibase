@@ -102,6 +102,11 @@ describe('NeedsAttention', () => {
     });
   });
 
+  test('a deletion waiting for its new cancel link is named as that', async () => {
+    renderCard(empty, { stuckAccounts: [stuckAccount({ deleteNow: false, blockers: [{ kind: 'cancel_link', orgId: '', orgName: '', reason: 'the mail with a new cancel link is not sent yet' }] })] });
+    expect(await screen.findByText(/Blocked by Cancel link: the mail/)).toBeInTheDocument();
+  });
+
   test('lists containers stuck in deletion with the org each one blocks', async () => {
     renderCard(empty, { stuck: [{ containerId: 'prj-aaaaaaaaaaaa', containerName: 'shop', orgId: 'o1', orgName: 'Acme', apps: 2, sites: 1, markedAt: '2026-12-01T01:00:00Z' }] });
     expect(await screen.findByRole('heading', { name: 'Stuck deletions · 1' })).toBeInTheDocument();

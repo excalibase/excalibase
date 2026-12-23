@@ -97,8 +97,8 @@ func TestHeld_LiftingAPassedDateGivesSevenDaysToCancel(t *testing.T) {
 	w := askedThenSuspended(t)
 	ctx := context.Background()
 	w.lift()
-	if w.count(sevenDaysAhead+` AND cancel_hash IS NULL`) != 1 {
-		t.Fatal("the date did not move, or the old link stayed")
+	if w.count(sevenDaysAhead+` AND link_owed`) != 1 {
+		t.Fatal("the date did not move, or no new link is owed")
 	}
 	// Until the mail with the new link is accepted there is no countdown: not even a passed date removes anything.
 	w.exec(`UPDATE account_deletions SET due_at = now() - interval '1 minute'`)
@@ -230,7 +230,7 @@ func TestHeld_LiftingOnDay15GivesWhatIsLeft(t *testing.T) {
 	w := askedThenSuspended(t)
 	w.askedDaysAgo(15)
 	w.lift()
-	if w.count(`SELECT count(*) FROM account_deletions WHERE due_at BETWEEN now() + interval '4 days 23 hours' AND now() + interval '5 days 1 minute' AND cancel_hash IS NULL`) != 1 {
+	if w.count(`SELECT count(*) FROM account_deletions WHERE due_at BETWEEN now() + interval '4 days 23 hours' AND now() + interval '5 days 1 minute' AND link_owed`) != 1 {
 		t.Fatal("not the five days left")
 	}
 	if recorded, err := w.store.RecordCancelLink(context.Background(), alice, "h", time.Now().Add(accountdelete.GracePeriod)); err != nil || !recorded {

@@ -218,17 +218,17 @@ func TestDeleteNow_ADeletionDatedAheadByTheHostClockIsStillPurged(t *testing.T) 
 	}
 }
 
-func TestDeleteNow_DuringGraceRefusedForASuspendedAccount(t *testing.T) {
+func TestDeleteNow_DuringGraceIsOpenToASuspendedAccount(t *testing.T) {
 	sw := newServiceWorld(t, projOne)
 	ctx := context.Background()
 	if _, err := sw.svc.Request(ctx, alice, false); err != nil {
 		t.Fatal(err)
 	}
 	sw.exec(`INSERT INTO abuse_suspensions (user_id, email, reason) VALUES ($1, $2, 'abuse')`, alice, alice+"@example.test")
-	if _, err := sw.svc.DeleteNowWithPassword(ctx, sw.mail.cancelToken); !errors.Is(err, accountdelete.ErrSuspended) {
+	if _, err := sw.svc.DeleteNowWithPassword(ctx, sw.mail.cancelToken); err != nil {
 		t.Fatalf("got %v", err)
 	}
-	if deleteNow, _, _ := sw.deletionRow(); deleteNow || len(sw.projects.deletedNow) != 0 {
-		t.Fatal("a suspended account's delete now changed the deletion")
+	if len(sw.projects.deletedNow) != 1 || sw.count(`SELECT count(*) FROM users WHERE id = $1`, alice) != 0 {
+		t.Fatalf("deleted now %v; the account should be gone", sw.projects.deletedNow)
 	}
 }

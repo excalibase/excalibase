@@ -202,10 +202,12 @@ type Request struct {
 
 // Revoked is what a request switched off at once.
 type Revoked struct {
-	Email    string
-	Sessions int
-	SSHKeys  int
-	Keys     []Key
+	// TakenOver is set by a staff deletion of an account whose holder had asked for one.
+	TakenOver bool
+	Email     string
+	Sessions  int
+	SSHKeys   int
+	Keys      []Key
 	// Scheduled are the projects of the orgs owned alone, to be given the project grace period.
 	Scheduled []string
 	// OrgOwners maps an org one of the revoked keys acted in to its other owners' addresses.

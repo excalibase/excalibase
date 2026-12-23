@@ -183,9 +183,10 @@ func (a *AdminConsole) Unsuspend(ctx context.Context, userID string) error {
 }
 
 // renewGraceSQL gives a held waiting deletion its grace again, never past the deadline counted from the request.
-// An address already made unreadable cannot be mailed, so its holder keeps the first cancel link.
+// A new link is owed, and the old one works until that is recorded. An address already made unreadable cannot be
+// mailed, so its holder keeps the first link and is owed none.
 const renewGraceSQL = `UPDATE account_deletions d SET due_at = LEAST(now() + make_interval(secs => $2), d.requested_at + make_interval(secs => $3)),
-	cancel_hash = CASE WHEN EXISTS (SELECT 1 FROM users u WHERE u.id = d.user_id AND starts_with(u.email, $4)) THEN d.cancel_hash END
+	link_owed = NOT EXISTS (SELECT 1 FROM users u WHERE u.id = d.user_id AND starts_with(u.email, $4))
 	WHERE d.user_id = $1 AND d.status = 'pending' AND d.requested_by = 'self' AND NOT d.delete_now AND EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = $1)`
 
 // UnsuspendInTx is Unsuspend's writes, for a caller that holds the transaction.
@@ -197,8 +198,8 @@ func UnsuspendInTx(ctx context.Context, tx *sql.Tx, userID string) error {
 		return fmt.Errorf("reactivate: %w", err)
 	}
 	// A waiting deletion gets its full grace again however close the date is, in the same transaction, so no sweep
-	// sees the account both unsuspended and due. The old link goes; the sweep mails a new one, and until that mail is
-	// accepted nothing is removed (EXC-1134).
+	// sees the account both unsuspended and due. The sweep mails a new link, and until that mail is accepted nothing is
+	// removed and the old link still works (EXC-1134).
 	if _, err := tx.ExecContext(ctx, renewGraceSQL, userID, accountdelete.GracePeriod.Seconds(), accountdelete.PersonalDataDeadline.Seconds(), emailhash.Prefix); err != nil {
 		return fmt.Errorf("renew the deletion's grace: %w", err)
 	}

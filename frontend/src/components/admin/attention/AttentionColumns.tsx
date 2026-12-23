@@ -120,6 +120,7 @@ export function StuckColumn({ query }: { readonly query: PagedQuery<StuckContain
 
 const blockerName = (blocker: StuckBlockerBrief) => {
   if (blocker.kind === 'suspension') return 'Suspension';
+  if (blocker.kind === 'cancel_link') return 'Cancel link';
   return blocker.kind === 'shared_org' ? `Org ${blocker.orgName}` : blocker.projectName || blocker.projectId || blocker.orgName;
 };
 

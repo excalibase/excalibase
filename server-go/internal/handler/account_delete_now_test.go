@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 const (
@@ -178,6 +179,17 @@ func TestAccountDelete_DeleteNowRouteForAnAccountWithNoPasswordMailsTheSecondLin
 	}
 	if len(h.svc.nowMailed) != 1 || h.svc.nowMailed[0] != "tok-c" || len(h.svc.nowByToken) != 1 {
 		t.Fatalf("mailed %v, deleted %v: the cancel token alone must delete nothing", h.svc.nowMailed, h.svc.nowByToken)
+	}
+}
+
+// After day 9 the address is unreadable, so no second link can be mailed: the holder's own link is enough.
+func TestAccountDelete_DeleteNowRouteWithAnUnreadableAddressDeletesWithoutASecondLink(t *testing.T) {
+	h := newDeleteNowHarness()
+	h.handler.SetUsers(fakeDeletionUsers{user: &domain.User{ID: deleteNowUserID, Email: emailhash.Prefix + "abc"}})
+	h.fresh.byEmail = true
+	rec := h.do(http.MethodPost, deleteNowPath, `{"token":"tok-c","confirmNow":"delete now"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "deleting") || len(h.svc.nowMailed) != 0 {
+		t.Fatalf("status %d %s, mailed %v", rec.Code, rec.Body, h.svc.nowMailed)
 	}
 }
 
