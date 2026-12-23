@@ -116,3 +116,11 @@ func (t *ImportRunTable) changed(ctx context.Context, query string, args ...any)
 	rows, err := res.RowsAffected()
 	return rows == 1, err
 }
+
+// deleteImportRuns removes a deleted project's import records, which its own key holds apart from the migrations.
+func deleteImportRuns(tx *sql.Tx, projectID string) error {
+	if _, err := tx.Exec(`DELETE FROM migration_history_records WHERE project_id = 'table-import/' || $1`, projectID); err != nil {
+		return fmt.Errorf("delete import records: %w", err)
+	}
+	return nil
+}
