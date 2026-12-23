@@ -46,7 +46,7 @@ func (c *WorkflowCaller) Call(ctx context.Context, r engine.CallRequest) (engine
 	req := edgefn.InvokeRequest{
 		Method:  "POST",
 		URL:     "/invoke/" + fn.RuntimeID(),
-		Headers: map[string]string{"content-type": mimeJSON, "idempotency-key": r.IdempotencyKey},
+		Headers: map[string]string{hdrContentType: mimeJSON, "idempotency-key": r.IdempotencyKey},
 		Body:    string(body),
 	}
 	resp, err := c.invoke(ctx, client, fn, req)
