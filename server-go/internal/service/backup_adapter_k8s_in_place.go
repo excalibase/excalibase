@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -88,14 +87,14 @@ func (a *K8sBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.Dat
 	name := inst.Infra.PostgresCluster()
 	template, err := a.clusterTemplate(ctx, inst, name)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	replacement, err := k8s.BuildInPlaceRecovery(template, target)
 	if err != nil {
-		return err
+		return notReplaced(err)
 	}
 	if err := a.k8sClient.KeepSecretsPastOwner(ctx, inst.Namespace, keptClusterSecrets(name)); err != nil {
-		return fmt.Errorf("keep the cluster's certificates: %w", err)
+		return notReplaced(fmt.Errorf("keep the cluster's certificates: %w", err))
 	}
 	if err := a.removeCluster(ctx, inst.Namespace, name); err != nil {
 		return err
@@ -115,36 +114,15 @@ func (a *K8sBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.Dat
 	return nil
 }
 
-// clusterTemplate is the definition the replacement is built from: the one an
-// earlier, interrupted replace saved, or else the live cluster, saved now.
+// clusterTemplate is the definition the replacement is built from. See
+// replacementTemplate.
 func (a *K8sBackupAdapter) clusterTemplate(ctx context.Context, inst *domain.DatabaseInstance, name string) (*unstructured.Unstructured, error) {
-	secretName := inPlaceTemplateSecret(inst.Infra)
-	if saved, err := a.k8sClient.GetSecret(ctx, inst.Namespace, secretName); err == nil && len(saved[inPlaceTemplateKey]) > 0 {
-		template := &unstructured.Unstructured{}
-		if err := template.UnmarshalJSON(saved[inPlaceTemplateKey]); err != nil {
-			return nil, fmt.Errorf("read the saved cluster definition: %w", err)
-		}
-		return template, nil
-	}
-	exists, err := a.k8sClient.CRDExists(ctx, k8s.CNPGClusterGVR, inst.Namespace, name)
-	if err != nil {
-		return nil, fmt.Errorf("read the project's cluster: %w", err)
-	}
-	if !exists {
-		return nil, ErrInPlaceNothingToRebuild
-	}
-	live, err := a.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, name)
-	if err != nil {
-		return nil, fmt.Errorf("read the project's cluster: %w", err)
-	}
-	raw, err := json.Marshal(live.Object)
-	if err != nil {
-		return nil, fmt.Errorf("save the cluster definition: %w", err)
-	}
-	if err := a.k8sClient.CreateSecret(ctx, inst.Namespace, secretName, map[string][]byte{inPlaceTemplateKey: raw}); err != nil {
-		return nil, fmt.Errorf("save the cluster definition: %w", err)
-	}
-	return live, nil
+	return replacementTemplate(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst, name)
+}
+
+// DatabaseIdentity names the project's cluster. See DatabaseIdentifier.
+func (a *K8sBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain.DatabaseInstance) (string, bool, error) {
+	return clusterIdentityOf(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 }
 
 // removeCluster deletes the cluster and waits until it, its pods and its
@@ -152,11 +130,11 @@ func (a *K8sBackupAdapter) clusterTemplate(ctx context.Context, inst *domain.Dat
 func (a *K8sBackupAdapter) removeCluster(ctx context.Context, namespace, name string) error {
 	exists, err := a.k8sClient.CRDExists(ctx, k8s.CNPGClusterGVR, namespace, name)
 	if err != nil {
-		return fmt.Errorf("read the project's cluster: %w", err)
+		return notReplaced(fmt.Errorf("read the project's cluster: %w", err))
 	}
 	if exists {
-		if err := a.k8sClient.DeleteCRD(ctx, k8s.CNPGClusterGVR, namespace, name); err != nil {
-			return fmt.Errorf("delete the project's cluster: %w", err)
+		if err := deleteCluster(ctx, a.k8sClient, a.poller, k8s.CNPGClusterGVR, namespace, name); err != nil {
+			return err
 		}
 	}
 	return a.poller.WaitUntilClear(ctx, "cluster "+name+" removed", func(ctx context.Context) ([]string, error) {

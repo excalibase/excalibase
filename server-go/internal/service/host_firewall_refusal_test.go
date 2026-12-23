@@ -182,7 +182,7 @@ func TestInPlaceRestoreNotStartedLeavesTheProjectActive(t *testing.T) {
 	w.replaceErrs = []error{ErrDatabaseNotReplaced}
 	err := restorer.Restore(context.Background(), w, "proj-a", restoreAt())
 	var public *InPlaceRestoreError
-	if !errors.As(err, &public) || !strings.Contains(public.Public, "nothing was changed") {
+	if !errors.As(err, &public) || public.Public != RestoreNotStarted {
 		t.Fatalf("got %v", err)
 	}
 	if len(w.targets) != 1 {
