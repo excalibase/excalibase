@@ -19,6 +19,8 @@ type guardDisk struct {
 	walKiB  int64
 	readErr error
 	garbled bool
+	// sizeKiB is the volume's size as df reads it; zero is a Free database's own disk.
+	sizeKiB int64
 }
 
 const guardDiskSizeKiB = 4_900_000
@@ -41,15 +43,22 @@ func (d *guardDisk) answer(cmd []string) (string, error) {
 		wal = kib(1)
 	}
 	return fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x %d %d %d 50%% /var/lib/postgresql/data\n%d\n%d\n",
-		guardDiskSizeKiB, guardDiskSizeKiB-d.availableKiB, d.availableKiB, d.waiting, wal), nil
+		d.size(), d.size()-d.availableKiB, d.availableKiB, d.waiting, wal), nil
 }
 
-type heldNotice struct{ held, uploads bool }
+func (d *guardDisk) size() int64 {
+	if d.sizeKiB != 0 {
+		return d.sizeKiB
+	}
+	return guardDiskSizeKiB
+}
+
+type heldNotice struct{ held, uploads, rescued bool }
 
 type recordedReadOnly struct{ told []heldNotice }
 
-func (r *recordedReadOnly) ReadOnly(_ context.Context, _ *domain.DatabaseInstance, held, uploads bool) {
-	r.told = append(r.told, heldNotice{held, uploads})
+func (r *recordedReadOnly) ReadOnly(_ context.Context, _ *domain.DatabaseInstance, held, uploads, rescued bool) {
+	r.told = append(r.told, heldNotice{held, uploads, rescued})
 }
 
 func (r *recordedReadOnly) last() heldNotice {
@@ -114,7 +123,7 @@ func (l *guardLab) wantHeld(want bool) {
 	}
 }
 
-const guardLow = 0.5 // GiB free: under the 0.75 GiB mark, over half of it
+const guardLow = 0.45 // GiB free: under the 0.5 GiB reserve, over three quarters of it
 
 func TestADatabaseGoesReadOnlyOnTheSecondLowReading(t *testing.T) {
 	lab := newGuardLab(t)
@@ -123,7 +132,7 @@ func TestADatabaseGoesReadOnlyOnTheSecondLowReading(t *testing.T) {
 	lab.wantHeld(false)
 	lab.looks(1)
 	lab.wantHeld(true)
-	if got := lab.notices.last(); got != (heldNotice{held: true}) {
+	if got := lab.notices.last(); got != (heldNotice{held: true, rescued: true}) {
 		t.Fatalf("owners told %+v", got)
 	}
 	script := strings.Join(lab.mock.ExecStdin, "\n")
@@ -151,7 +160,7 @@ func TestARoomyDiskIsLeftAlone(t *testing.T) {
 	lab.wantHeld(false)
 }
 
-func TestAMissedReadingChangesNothingAndStartsTheCountAgain(t *testing.T) {
+func TestAMissedReadingChangesNothingAndKeepsTheCount(t *testing.T) {
 	for name, miss := range map[string]func(*guardDisk){
 		"exec fails": func(d *guardDisk) { d.readErr = errors.New("pod is gone") },
 		"garbled":    func(d *guardDisk) { d.garbled = true },
@@ -167,7 +176,7 @@ func TestAMissedReadingChangesNothingAndStartsTheCountAgain(t *testing.T) {
 			lab.wantHeld(false)
 			lab.disk.readErr, lab.disk.garbled = nil, false
 			lab.looks(1)
-			lab.wantHeld(false)
+			lab.wantHeld(true) // the reading before the miss still counts
 		})
 	}
 }
@@ -186,7 +195,7 @@ func TestWritesComeBackOnlyWithRoomTwiceAndAfterTheHold(t *testing.T) {
 	lab.disk.availableKiB = kib(0.3)
 	lab.looks(1)
 
-	lab.disk.availableKiB = kib(1.0) // over the mark, under 1.5 times it
+	lab.disk.availableKiB = kib(0.6) // over the mark, under 1.5 times it
 	lab.clock = lab.clock.Add(time.Hour)
 	lab.looks(3)
 	lab.wantHeld(true)
@@ -325,9 +334,11 @@ func TestSampleLooksAtTheDueDatabases(t *testing.T) {
 	lab := newGuardLab(t)
 	lab.disk.availableKiB = kib(0.3)
 	lab.guard.Sample(context.Background())
+	lab.guard.passes.Wait()
 	lab.wantHeld(true)
 	before := len(lab.mock.ExecCommands)
 	lab.guard.Sample(context.Background())
+	lab.guard.passes.Wait()
 	if len(lab.mock.ExecCommands) != before {
 		t.Fatal("looked again before it was due")
 	}
@@ -337,7 +348,7 @@ func TestSampleLooksAtTheDueDatabases(t *testing.T) {
 // not the customer's to fill.
 func TestTheRoomTheWALHasStillToTakeIsKept(t *testing.T) {
 	lab := newGuardLab(t)
-	lab.disk.availableKiB, lab.disk.walKiB = kib(1.5), kib(0.1)
+	lab.disk.availableKiB, lab.disk.walKiB = kib(0.8), kib(0.1)
 	lab.looks(2)
 	lab.wantHeld(true)
 }
@@ -462,4 +473,57 @@ func TestBackOnFreeOverTheLimitItIsHeldAgainAndGivenNothingMore(t *testing.T) {
 	lab.looks(2)
 	lab.wantHeld(true)
 	lab.wantDisks("6Gi")
+}
+
+func TestAHungReadDoesNotHoldUpTheOthersOrTheNextPass(t *testing.T) {
+	lab := newGuardLab(t)
+	release := make(chan struct{})
+	defer close(release)
+	lab.mock.ExecAnswer = func(cmd []string) (string, error) {
+		<-release
+		return lab.disk.answer(cmd)
+	}
+	done := make(chan struct{})
+	go func() {
+		lab.guard.Sample(context.Background())
+		lab.guard.Sample(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pass waited for a read that does not return")
+	}
+}
+
+func TestEachReadHasItsOwnDeadline(t *testing.T) {
+	ctx, cancel := readContext(context.Background())
+	defer cancel()
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 10*time.Second {
+		t.Fatalf("deadline %v %v", deadline, ok)
+	}
+}
+
+// The platform's logins are set writable again while a hold lasts: hold and logins go together.
+func TestAHeldDatabaseHasItsPlatformLoginsSetAgain(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	writes := func() int {
+		return strings.Count(strings.Join(lab.mock.ExecStdin, "\n"), "SET default_transaction_read_only = off")
+	}
+	before := writes()
+	lab.clock = lab.clock.Add(2 * time.Minute)
+	lab.looks(2)
+	if writes() != before+1 {
+		t.Fatalf("set %d times more", writes()-before)
+	}
+}
+
+// The customer is warned at 80 % and held only when the volume is about to run out.
+func TestADiskAtEightyPercentIsNotHeld(t *testing.T) {
+	lab := newGuardLab(t)
+	lab.disk.availableKiB = guardDiskSizeKiB * 18 / 100
+	lab.looks(3)
+	lab.wantHeld(false)
 }

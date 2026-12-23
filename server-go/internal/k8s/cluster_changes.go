@@ -207,7 +207,7 @@ func (c *Client) ClusterVolumesExpandable(ctx context.Context, namespace, cluste
 	claims, err := c.clientset.CoreV1().PersistentVolumeClaims(namespace).List(ctx,
 		metav1.ListOptions{LabelSelector: clusterVolumeSelector(clusterName)})
 	if err != nil {
-		return fmt.Errorf("list the database's volumes: %w", err)
+		return fmt.Errorf(listVolumesFormat, err)
 	}
 	if len(claims.Items) == 0 {
 		return fmt.Errorf("%w: no volumes found for %s", ErrVolumeExpansionUnsupported, clusterName)

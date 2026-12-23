@@ -23,7 +23,7 @@ const (
 	readOnlyMessage       = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
 	readOnlyUploadsReason = "The database is read-only because backup files could not be uploaded and filled its disk. " +
 		"This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything"
-	rescueSentence = "We added 1 GB to its disk, once and free of charge, so that you have room to delete data. " +
+	rescueSentence = "We are adding 1 GB to its disk, once and free of charge, so that you have room to delete data. " +
 		"Your plan is not bigger: the extra room is not for more data"
 	// memoryRestartHold is how long that alert stays open after the last such restart.
 	memoryRestartHold = 30 * time.Minute
@@ -53,7 +53,7 @@ func noticeKindOf(metric string) noticeKind {
 	case strings.HasPrefix(metric, "disk.usage."):
 		return noticeKind{tag: "database-disk", sampled: true}
 	case isReadOnlyMetric(metric):
-		return noticeKind{tag: "database-read-only", closeWhenDeleted: true}
+		return noticeKind{tag: "database-read-only", closeWhenDeleted: true, daily: true}
 	case strings.HasPrefix(metric, uploadsMetric):
 		return noticeKind{tag: "database-disk"}
 	case metric == connectionsMetric:
@@ -74,7 +74,7 @@ func isReadOnlyMetric(metric string) bool {
 
 // ReadOnly keeps the project's read-only warning in step with the hold: one alert, so one mail, for as
 // long as the database is held.
-func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.DatabaseInstance, held, uploads bool) {
+func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.DatabaseInstance, held, uploads, rescued bool) {
 	readCtx, cancel := context.WithTimeout(ctx, diskReadBudget)
 	open, err := n.alerts.OpenForProject(readCtx, inst.ProjectID)
 	cancel()
@@ -82,7 +82,7 @@ func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.Databas
 		log.Printf("customer disk notice: project %s: read its open alerts: %v", inst.ProjectID, err)
 		return
 	}
-	metric, message := readOnlyKind(inst, uploads)
+	metric, message := readOnlyKind(uploads, rescued)
 	for _, other := range []string{readOnlyMetric, readOnlyRescuedMetric, readOnlyUploadsMetric} {
 		// The kind a hold started as stays its kind, so that one hold is one mail.
 		if other != metric && held && findAlert(open, other) != nil {
@@ -100,13 +100,12 @@ func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.Databas
 	})
 }
 
-// readOnlyKind is which warning a hold raises. The project's recorded disk says whether it was given the
-// extra gigabyte.
-func readOnlyKind(inst *domain.DatabaseInstance, uploads bool) (metric, message string) {
+// readOnlyKind is which warning a hold raises; rescued says the database was given its extra gigabyte.
+func readOnlyKind(uploads, rescued bool) (metric, message string) {
 	switch {
 	case uploads:
 		return readOnlyUploadsMetric, readOnlyUploadsReason
-	case rescued(inst):
+	case rescued:
 		return readOnlyRescuedMetric, readOnlyMessage + ". " + rescueSentence
 	}
 	return readOnlyMetric, readOnlyMessage
@@ -125,7 +124,16 @@ func (n *CustomerDiskNotices) claimID(alert domain.Alert) string {
 	if !noticeKindOf(alert.Metric).daily {
 		return alert.ID
 	}
-	return fmt.Sprintf("%s%s/%s/%s", dailyClaimPrefix, alert.Metric, alert.ProjectID, n.now().UTC().Format(time.DateOnly))
+	return fmt.Sprintf("%s%s/%s/%s", dailyClaimPrefix, claimedState(alert.Metric), alert.ProjectID, n.now().UTC().Format(time.DateOnly))
+}
+
+// claimedState is what a daily mail is about. Every kind of read-only hold is the same news to the owner,
+// but for the one that asks nothing of them.
+func claimedState(metric string) string {
+	if metric == readOnlyRescuedMetric {
+		return readOnlyMetric
+	}
+	return metric
 }
 
 func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool) string {
@@ -160,7 +168,7 @@ const (
 		"The database takes writes again by itself once there is room.\n"
 	readOnlyUploadsAdvice = readOnlyStillWorks + "What to do\nNothing. This is a problem on our side: we have been told and are " +
 		"working on it. You do not need to delete anything.\n"
-	onceForThisHold = "We send this once, not on every check."
+	onceForThisHold = "We send at most one of these a day for each database."
 	diskAdvice      = "What to do\nDelete data you no longer need, or move the database to a plan with a bigger disk. " +
 		"Deleting only helps while the database is running: on a full disk it stops.\n"
 )

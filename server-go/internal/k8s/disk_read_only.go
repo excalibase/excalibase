@@ -97,7 +97,10 @@ func withParameter(cluster *unstructured.Unstructured, name, value string) *unst
 // ClusterNotEnoughDisk is CloudNativePG's phase for a cluster it will not start because the disk is full.
 const ClusterNotEnoughDisk = "Not enough disk space"
 
-const phaseField = "phase"
+const (
+	phaseField        = "phase"
+	listVolumesFormat = "list the database's volumes: %w"
+)
 
 // ClusterDiskFull says the operator holds the cluster down for want of disk room. It does not grow the
 // claims of such a cluster (cloudnative-pg#11341), so the platform has to.
@@ -115,7 +118,7 @@ func (c *Client) GrowClusterVolumes(ctx context.Context, namespace, clusterName,
 	api := c.clientset.CoreV1().PersistentVolumeClaims(namespace)
 	claims, err := api.List(ctx, metav1.ListOptions{LabelSelector: clusterVolumeSelector(clusterName)})
 	if err != nil {
-		return fmt.Errorf("list the database's volumes: %w", err)
+		return fmt.Errorf(listVolumesFormat, err)
 	}
 	if len(claims.Items) == 0 {
 		return fmt.Errorf("no volumes found for %s", clusterName)

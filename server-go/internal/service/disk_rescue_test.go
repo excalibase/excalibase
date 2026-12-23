@@ -66,16 +66,20 @@ func TestAFullFreeDatabaseGetsOneGigabyteOnce(t *testing.T) {
 	lab.wantDisks("6Gi")
 }
 
+// grown is what df reads once the volume has its extra gigabyte.
+func (l *guardLab) grown() { l.disk.sizeKiB = guardDiskSizeKiB + kib(0.97) }
+
 func TestTheExtraGigabyteIsNotRoomForData(t *testing.T) {
 	lab := newRescueLab(t)
 	lab.disk.availableKiB = kib(0.3)
 	lab.looks(1)
-	// 2 GiB free on the grown disk is 1 GiB free of the plan's: under the 1.125 GiB it takes to write again.
-	lab.disk.availableKiB = kib(2)
+	lab.grown()
+	// 1.6 GiB free on the grown disk is 0.6 GiB free of the plan's: under the 0.75 GiB it takes to write again.
+	lab.disk.availableKiB = kib(1.6)
 	lab.clock = lab.clock.Add(time.Hour)
 	lab.looks(3)
 	lab.wantHeld(true)
-	lab.disk.availableKiB = kib(2.3)
+	lab.disk.availableKiB = kib(2)
 	lab.looks(2)
 	lab.wantHeld(false)
 }
@@ -138,13 +142,11 @@ func TestADatabaseDownOnAFullDiskGetsItsGigabyteAndItsVolumesGrown(t *testing.T)
 
 func TestAPaidPlanOrADiskAlreadyLargerGetsNothing(t *testing.T) {
 	lab := newRescueLab(t)
-	for _, inst := range []*domain.DatabaseInstance{
-		{Tier: domain.Standard, StorageSize: "50Gi"},
-		{Tier: domain.Free, StorageSize: "50Gi"},
-	} {
-		state, err := lab.guard.rescueOf(context.Background(), inst)
+	large := k8s.WithStorageSize(opsCluster(t, lab.mock), "50Gi")
+	for _, tier := range []domain.TierType{domain.Standard, domain.Free} {
+		state, err := lab.guard.rescueOf(context.Background(), &domain.DatabaseInstance{Tier: tier}, large, 0)
 		if err != nil || state.due || state.given {
-			t.Fatalf("%s %s: %+v %v", inst.Tier, inst.StorageSize, state, err)
+			t.Fatalf("%s: %+v %v", tier, state, err)
 		}
 	}
 }
@@ -168,8 +170,58 @@ func TestTheGrownDiskStillFitsThePlanForARestoreAndAPlanChange(t *testing.T) {
 
 func TestAProjectWithNoRecordedDiskStillHasItsGigabyteComing(t *testing.T) {
 	lab := newRescueLab(t)
-	state, err := lab.guard.rescueOf(context.Background(), &domain.DatabaseInstance{Tier: domain.Free})
+	state, err := lab.guard.rescueOf(context.Background(), &domain.DatabaseInstance{Tier: domain.Free}, opsCluster(t, lab.mock), 0)
 	if err != nil || !state.due || state.given {
 		t.Fatalf("%+v %v", state, err)
 	}
+}
+
+// Recorded 6Gi on a 5Gi volume: a crash between the two writes. It gets its gigabyte on the next hold.
+func TestARecordedButNeverWrittenGigabyteIsGiven(t *testing.T) {
+	lab := newRescueLab(t)
+	if err := lab.svc.store.(interface {
+		UpdateStorageSizeIfStatus(string, string, string) error
+	}).UpdateStorageSizeIfStatus(testOpsDB, "6Gi", "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(2)
+	lab.wantDisks("6Gi")
+}
+
+// Asked for and not there: the volume decides, and the growth is asked again.
+func TestAVolumeThatDidNotGrowIsReadAsItIsAndAskedAgain(t *testing.T) {
+	lab := newRescueLab(t)
+	lab.disk.availableKiB = kib(0.3)
+	lab.looks(1)
+	lab.wantDisks("6Gi")
+	lab.disk.availableKiB = kib(2) // room freed; the volume is still 5Gi
+	lab.clock = lab.clock.Add(time.Hour)
+	lab.looks(3)
+	lab.wantHeld(false)
+	asked := "GrowClusterVolumes:" + testOpsDBNS + "/" + testOpsDBPostgres + "=6Gi"
+	if !slices.Contains(lab.mock.Calls, asked) {
+		t.Fatalf("not asked again: %v", lab.mock.Calls)
+	}
+}
+
+// A smaller Free disk in the plan settings changes nothing for a database that has more.
+func TestALowerPlanDiskDoesNotTakeAGigabyteFromAnExistingDatabase(t *testing.T) {
+	lab := newRescueLab(t)
+	free, _ := config.GetTierConfig(domain.Free)
+	free.StorageSize, free.MaxStorageSize = "4Gi", "4Gi"
+	lab.svc.SetTierStore(fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Free: free}})
+	lab.disk.availableKiB = kib(1.5)
+	lab.looks(3)
+	lab.wantHeld(false)
+	lab.wantDisks("5Gi")
+}
+
+// Our own uploads filling the disk must not use up the customer's one gigabyte.
+func TestAFailedUploadDoesNotSpendTheExtraGigabyte(t *testing.T) {
+	lab := newRescueLab(t)
+	lab.disk.availableKiB, lab.disk.waiting = kib(0.3), 100
+	lab.looks(2)
+	lab.wantHeld(true)
+	lab.wantDisks("5Gi")
 }
