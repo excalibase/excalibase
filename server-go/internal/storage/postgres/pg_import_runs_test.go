@@ -76,3 +76,28 @@ func assertSettledOnce(t *testing.T, runs *ImportRunTable) {
 		t.Fatalf("get = %+v %v", got, err)
 	}
 }
+
+// An import's record goes with its project, and only with its project (EXC-1179).
+func TestImportRunsGoWithTheirProject(t *testing.T) {
+	store := testStore(t)
+	runs := NewImportRunTable(store)
+	ctx := context.Background()
+	now := &domain.UTCTime{Time: time.Now().UTC().Truncate(time.Second)}
+	for _, project := range []string{"gone", "kept"} {
+		if err := store.Create(&domain.DatabaseInstance{ProjectID: project, Status: "ACTIVE"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := runs.Insert(ctx, importrun.Run{ID: "imp-1", ProjectID: project, Status: importrun.Completed, StartedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Delete("gone"); err != nil {
+		t.Fatal(err)
+	}
+	for project, want := range map[string]int{"gone": 0, "kept": 1} {
+		got, err := runs.Recent(ctx, project, 10)
+		if err != nil || len(got) != want {
+			t.Errorf("%s: %d import records (%v), want %d", project, len(got), err, want)
+		}
+	}
+}

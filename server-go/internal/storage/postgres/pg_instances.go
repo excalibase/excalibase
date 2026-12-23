@@ -670,6 +670,10 @@ func (s *Store) Delete(projectID string) error {
 			return fmt.Errorf("delete %s rows: %w", table.name, err)
 		}
 	}
+	// Import runs sit in the migration job table under a key of their own (EXC-1179).
+	if _, err := tx.Exec(`DELETE FROM migration_history_records WHERE project_id = 'table-import/' || $1`, projectID); err != nil {
+		return fmt.Errorf("delete import records: %w", err)
+	}
 	if err := deleteMembersOfLastDatabase(tx, projectID); err != nil {
 		return err
 	}
