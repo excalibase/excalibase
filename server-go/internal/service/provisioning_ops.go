@@ -167,7 +167,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		lokiAnswered = err == nil
 	}
 
-	out, err := s.primaryPodLog(ctx, inst, int64(logFetchLines(search)), search.Since)
+	out, err := s.primaryPodLog(ctx, inst, int64(tailLines(search, inst)), search.Since)
 	if err != nil {
 		log.Printf("logs of %s: pod log: %v", projectID, err)
 		if lokiAnswered {
@@ -211,7 +211,7 @@ func (s *ProvisioningService) readEngineLog(ctx context.Context, inst *domain.Da
 	if search.Since > 0 {
 		since = time.Now().Add(-search.Since)
 	}
-	out, err := s.singleHostLogs.Logs(ctx, inst.Namespace, logFetchLines(search), since)
+	out, err := s.singleHostLogs.Logs(ctx, inst.Namespace, tailLines(search, inst), since)
 	if err != nil {
 		log.Printf("logs of %s: engine log: %v", inst.ProjectID, err)
 		return LogPage{}, ErrLogsUnavailable
@@ -254,7 +254,7 @@ func databaseLogSelector(inst *domain.DatabaseInstance) string {
 	if inst.DBType == domain.MySQL {
 		return mysqlLogSelector(inst.Namespace, inst.ProjectID)
 	}
-	return postgresLogSelector(inst.Namespace, inst.Infra)
+	return withoutPlatformJobs(postgresLogSelector(inst.Namespace, inst.Infra), inst)
 }
 
 func postgresLogSelector(namespace string, names domain.InfraNames) string {

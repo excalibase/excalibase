@@ -118,7 +118,8 @@ func TestDocumentDBLogsAreTheDatabaseContainersOnly(t *testing.T) {
 		DocumentDB: true, Infra: domain.NewInfraNames("p1")}
 	want := `{namespace="n",cnpg_io_cluster="p1-postgres",container="postgres"}`
 	for _, selector := range []func(*domain.DatabaseInstance) string{databaseLogSelector, drainLogSelector} {
-		if got := selector(inst); got != want {
+		// The platform's own job lines are then left out of what the container printed (EXC-1192).
+		if got := selector(inst); got != withoutPlatformJobs(want, inst) || !strings.HasPrefix(got, want) {
 			t.Errorf("selector = %s", got)
 		}
 	}
