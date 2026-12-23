@@ -41,7 +41,13 @@ func (s *ProvisioningService) writeRegisteredRow(ctx context.Context, inst *doma
 }
 
 func (s *ProvisioningService) persistRow(ctx context.Context, inst *domain.DatabaseInstance, opts RegistrationOptions) error {
-	if err := s.persistProjectRow(ctx, inst, opts); err != nil {
+	err := s.persistProjectRow(ctx, inst, opts)
+	if err != nil && opts.RowAlreadyCreated && !opts.Unverified {
+		if err = s.confirmActivation(inst, err, false); err == nil {
+			inst.NoDatabase = false // the write that landed recorded the database too
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("persist project row: %w", err)
 	}
 	return nil

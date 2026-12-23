@@ -88,76 +88,62 @@ func failedRow(id string) *domain.DatabaseInstance {
 	}
 }
 
-func TestReopenFailedForDatabaseAndBack(t *testing.T) {
+// retryStart is the one write a retry makes on a failed project.
+func retryStart(store *Store, projectID string, tier domain.TierType, maxProjects int) error {
+	row := failedRow(projectID)
+	row.Tier, row.FailureReason, row.RollbackLog = tier, "", ""
+	row.Host, row.Port, row.DatabaseName, row.Username = "", nil, "", ""
+	return store.StartDatabaseAdd(addingRow(row), string(domain.StageFailed), maxProjects)
+}
+
+func TestARetryStartsFromAFailedProjectInOneWrite(t *testing.T) {
 	store := testStore(t)
 	if err := store.Create(failedRow("p-1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReopenFailedForDatabase("p-1", domain.Standard, 0); err != nil {
-		t.Fatalf("reopen: %v", err)
+	if err := retryStart(store, "p-1", domain.Standard, 0); err != nil {
+		t.Fatalf("retry: %v", err)
 	}
 	got, _ := store.FindByProjectID("p-1")
-	if got.Status != "ACTIVE" || !got.NoDatabase || got.Tier != domain.Standard || got.Host != "" || got.Port != nil || got.FailureReason != "boom" || got.RollbackLog == "" {
-		t.Fatalf("reopened %+v", got)
+	if got.Status != "PROVISIONING" || !got.NoDatabase || got.Tier != domain.Standard || got.Host != "" || got.Port != nil || got.FailureReason != "" {
+		t.Fatalf("row %+v", got)
 	}
-	if err := store.ReopenFailedForDatabase("p-1", domain.Free, 0); !errors.Is(err, storage.ErrProjectStatusChanged) {
-		t.Fatalf("reopen twice: %v, want ErrProjectStatusChanged", err)
-	}
-	if err := store.ReturnReopenedToFailed("p-1"); err != nil {
-		t.Fatalf("return: %v", err)
-	}
-	got, _ = store.FindByProjectID("p-1")
-	if got.Status != "FAILED" || got.CurrentStage != domain.StageFailed || got.NoDatabase || got.FailureReason != "boom" {
-		t.Fatalf("returned %+v", got)
+	if err := retryStart(store, "p-1", domain.Free, 0); !errors.Is(err, storage.ErrProjectStatusChanged) {
+		t.Fatalf("retry twice: %v, want ErrProjectStatusChanged", err)
 	}
 }
 
-func TestReopenFailedForDatabaseRefusesALiveProjectAndAMissingOne(t *testing.T) {
+func TestARetryRefusesALiveProjectAndAMissingOne(t *testing.T) {
 	store := testStore(t)
 	live := failedRow("p-live")
 	live.Status, live.CurrentStage = "ACTIVE", domain.StageCompleted
 	if err := store.Create(live); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReopenFailedForDatabase("p-live", domain.Free, 0); !errors.Is(err, storage.ErrProjectStatusChanged) {
+	if err := retryStart(store, "p-live", domain.Free, 0); !errors.Is(err, storage.ErrProjectStatusChanged) {
 		t.Fatalf("live: %v", err)
 	}
-	if err := store.ReturnReopenedToFailed("p-live"); !errors.Is(err, storage.ErrProjectStatusChanged) {
-		t.Fatalf("a live project with a database goes nowhere: %v", err)
-	}
-	if err := store.ReopenFailedForDatabase("nope", domain.Free, 0); !errors.Is(err, storage.ErrProjectNotFound) {
+	if err := retryStart(store, "nope", domain.Free, 0); !errors.Is(err, storage.ErrProjectNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
 }
 
-// A reopened project is admitted again as a new database: the reservation the
-// failed one held is cleared, so the plan budget cannot be skipped by a retry.
-func TestReopenFailedForDatabaseClearsTheReservation(t *testing.T) {
+// A retried project is admitted again as a new database: the reservation the failed one held is replaced by the
+// add's own, so the plan budget cannot be skipped by a retry.
+func TestARetryReplacesTheFailedProjectsReservation(t *testing.T) {
 	store := testStore(t)
 	if err := store.Create(failedRow("p-res")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 1 WHERE project_id = 'p-res'`); err != nil {
+	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 5 WHERE project_id = 'p-res'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReopenFailedForDatabase("p-res", domain.Free, 0); err != nil {
+	if err := retryStart(store, "p-res", domain.Free, 0); err != nil {
 		t.Fatal(err)
 	}
 	var copies int
-	if err := store.db.QueryRow(`SELECT reserved_copies FROM database_instances WHERE project_id = 'p-res'`).Scan(&copies); err != nil || copies != 0 {
-		t.Fatalf("reserved copies %d, %v; want 0", copies, err)
-	}
-}
-
-func TestReturnReopenedRefusesAProjectWithNoFailureOnRecord(t *testing.T) {
-	store := testStore(t)
-	bare := failedRow("p-bare")
-	bare.Status, bare.CurrentStage, bare.NoDatabase, bare.FailureReason = "ACTIVE", domain.StageCompleted, true, ""
-	if err := store.Create(bare); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ReturnReopenedToFailed("p-bare"); !errors.Is(err, storage.ErrProjectStatusChanged) {
-		t.Fatalf("a project with no failure on record: %v, want ErrProjectStatusChanged", err)
+	if err := store.db.QueryRow(`SELECT reserved_copies FROM database_instances WHERE project_id = 'p-res'`).Scan(&copies); err != nil || copies != 1 {
+		t.Fatalf("reserved copies %d, %v; want the new database's 1", copies, err)
 	}
 }
 

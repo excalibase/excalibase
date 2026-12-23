@@ -23,25 +23,25 @@ func TestTheFileStoreAddsADatabaseOnlyToAProjectWithoutOne(t *testing.T) {
 	if got, _ := store.FindByProjectID("p1"); !got.NoDatabase {
 		t.Fatal("a plain update gave the project a database")
 	}
-	if err := store.RecordDatabaseChoices(&domain.DatabaseInstance{ProjectID: "p1", DocumentDB: true, StorageSize: "5Gi"}, "PAUSED"); !errors.Is(err, ErrProjectStatusChanged) {
+	if err := store.StartDatabaseAdd(&domain.DatabaseInstance{ProjectID: "p1", DocumentDB: true, StorageSize: "5Gi", Status: "PROVISIONING"}, "PAUSED", 0); !errors.Is(err, ErrProjectStatusChanged) {
 		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
 	}
-	if err := store.RecordDatabaseChoices(&domain.DatabaseInstance{ProjectID: "p1", DocumentDB: true, StorageSize: "5Gi"}, "ACTIVE"); err != nil {
+	if err := store.StartDatabaseAdd(&domain.DatabaseInstance{ProjectID: "p1", DocumentDB: true, StorageSize: "5Gi", Status: "PROVISIONING"}, "ACTIVE", 0); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := store.FindByProjectID("p1"); !got.DocumentDB || got.StorageSize != "5Gi" {
 		t.Fatalf("choices not recorded: %+v", got)
 	}
-	if err := store.ActivateAddedDatabase(activated(store), "PROVISIONING"); !errors.Is(err, ErrProjectStatusChanged) {
+	if err := store.ActivateAddedDatabase(activated(store), "ACTIVE"); !errors.Is(err, ErrProjectStatusChanged) {
 		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
 	}
-	if err := store.ActivateAddedDatabase(activated(store), "ACTIVE"); err != nil {
+	if err := store.ActivateAddedDatabase(activated(store), "PROVISIONING"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := store.FindByProjectID("p1"); got.NoDatabase {
 		t.Fatal("still no database after adding one")
 	}
-	if err := store.ActivateAddedDatabase(activated(store), "ACTIVE"); !errors.Is(err, ErrProjectHasDatabase) {
+	if err := store.ActivateAddedDatabase(activated(store), "PROVISIONING"); !errors.Is(err, ErrProjectHasDatabase) {
 		t.Fatalf("got %v, want ErrProjectHasDatabase", err)
 	}
 }
@@ -53,17 +53,18 @@ func activated(store InstanceStore) *domain.DatabaseInstance {
 }
 
 // The copies an added database is created with are recorded on its row, and a request that names none leaves the row's own.
-func TestApplyDatabaseChoices_RecordsTheCopiesChosen(t *testing.T) {
+func TestApplyStartDatabaseAdd_RecordsTheCopiesChosen(t *testing.T) {
 	two, one := 2, 1
 	stored := &domain.DatabaseInstance{ProjectID: "p1", NoDatabase: true, Status: "ACTIVE", Copies: &one}
-	updated, err := ApplyDatabaseChoices(stored, &domain.DatabaseInstance{Copies: &two}, "ACTIVE")
+	rows := map[string]*domain.DatabaseInstance{"p1": stored}
+	updated, err := ApplyStartDatabaseAdd(rows, &domain.DatabaseInstance{ProjectID: "p1", Copies: &two}, "ACTIVE", 0)
 	if err != nil || updated.Copies == nil || *updated.Copies != 2 {
 		t.Fatalf("copies %v err %v, want 2", updated.Copies, err)
 	}
 	if *stored.Copies != 1 {
 		t.Error("the stored row was changed in place")
 	}
-	if kept, err := ApplyDatabaseChoices(stored, &domain.DatabaseInstance{}, "ACTIVE"); err != nil || kept.Copies == nil || *kept.Copies != 1 {
+	if kept, err := ApplyStartDatabaseAdd(rows, &domain.DatabaseInstance{ProjectID: "p1"}, "ACTIVE", 0); err != nil || kept.Copies == nil || *kept.Copies != 1 {
 		t.Errorf("a request with no copies changed the row's: %v %v", kept.Copies, err)
 	}
 }

@@ -51,6 +51,13 @@ func TestInstances_UpdateLeavesTheDatabaseFlagAlone(t *testing.T) {
 	}
 }
 
+// addingRow is the row an add's one write records: the project building its database.
+func addingRow(inst *domain.DatabaseInstance) *domain.DatabaseInstance {
+	row := inst.Clone()
+	row.Status, row.CurrentStage, row.NoDatabase = string(domain.StatusProvisioning), domain.StageValidating, true
+	return row
+}
+
 func TestInstances_RecordingTheDatabaseChoicesNeedsAProjectWithoutOne(t *testing.T) {
 	store := testStore(t)
 	inst := databaseLessRow("proj-nodb0004", "org-nodb")
@@ -61,8 +68,8 @@ func TestInstances_RecordingTheDatabaseChoicesNeedsAProjectWithoutOne(t *testing
 	inst.StorageClass = "fast"
 	inst.StorageSize = "5Gi"
 	inst.Parameters = map[string]string{"work_mem": "8MB"}
-	if err := store.RecordDatabaseChoices(inst, "ACTIVE"); err != nil {
-		t.Fatalf("RecordDatabaseChoices: %v", err)
+	if err := store.StartDatabaseAdd(addingRow(inst), "ACTIVE", 0); err != nil {
+		t.Fatalf("StartDatabaseAdd: %v", err)
 	}
 	got, _ := store.FindByProjectID(inst.ProjectID)
 	if !got.DocumentDB || got.StorageClass != "fast" || got.StorageSize != "5Gi" || got.Parameters["work_mem"] != "8MB" {
@@ -71,13 +78,13 @@ func TestInstances_RecordingTheDatabaseChoicesNeedsAProjectWithoutOne(t *testing
 
 	// Refused on the status, so neither half of the write lands.
 	inst.Host = "db-host"
-	if err := store.ActivateAddedDatabase(inst, "PROVISIONING"); !errors.Is(err, storage.ErrProjectStatusChanged) {
+	if err := store.ActivateAddedDatabase(inst, "ACTIVE"); !errors.Is(err, storage.ErrProjectStatusChanged) {
 		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
 	}
 	if got, _ := store.FindByProjectID(inst.ProjectID); !got.NoDatabase || got.Host != "" {
 		t.Fatalf("a refused activation wrote part of itself: %+v", got)
 	}
-	if err := store.ActivateAddedDatabase(inst, "ACTIVE"); err != nil {
+	if err := store.ActivateAddedDatabase(inst, "PROVISIONING"); err != nil {
 		t.Fatalf("ActivateAddedDatabase: %v", err)
 	}
 	if got, _ := store.FindByProjectID(inst.ProjectID); got.NoDatabase || got.Host != "db-host" {
@@ -86,7 +93,7 @@ func TestInstances_RecordingTheDatabaseChoicesNeedsAProjectWithoutOne(t *testing
 
 	// Once the database exists its create-time choices are fixed again.
 	inst.DocumentDB = false
-	if err := store.RecordDatabaseChoices(inst, "ACTIVE"); !errors.Is(err, storage.ErrProjectHasDatabase) {
+	if err := store.StartDatabaseAdd(addingRow(inst), "PROVISIONING", 0); !errors.Is(err, storage.ErrProjectHasDatabase) {
 		t.Fatalf("rewriting a live database's choices: got %v, want ErrProjectHasDatabase", err)
 	}
 	if err := store.ActivateAddedDatabase(inst, "ACTIVE"); !errors.Is(err, storage.ErrProjectHasDatabase) {
@@ -100,7 +107,7 @@ func TestInstances_RecordingTheDatabaseChoicesIsPinnedToTheExpectedStatus(t *tes
 	if err := store.Create(inst); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := store.RecordDatabaseChoices(inst, "PAUSED"); !errors.Is(err, storage.ErrProjectStatusChanged) {
+	if err := store.StartDatabaseAdd(addingRow(inst), "PAUSED", 0); !errors.Is(err, storage.ErrProjectStatusChanged) {
 		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
 	}
 }

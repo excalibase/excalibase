@@ -156,28 +156,23 @@ type FunctionsRuntimeStore interface {
 // created without one (EXC-426). The database's create-time choices are fixed
 // once it exists, so both writes refuse a project that already has one.
 type ProjectDatabaseStore interface {
-	// RecordDatabaseChoices writes what the new database is created with —
-	// DocumentDB, storage class, parameters and disk — while the row holds
-	// expected and still has no database. ErrProjectHasDatabase otherwise.
-	RecordDatabaseChoices(inst *domain.DatabaseInstance, expected string) error
+	// StartDatabaseAdd records, in one write, the row as inst has it (PROVISIONING)
+	// with what the new database is created with: DocumentDB, storage class,
+	// parameters, disk, copies and the plan room it reserves. from is the status
+	// the stored row must still hold: ACTIVE and without a database for an add,
+	// FAILED with its database row for a retry (EXC-762), which keeps the
+	// project's settings and is admitted on inst.Tier. A FAILED project holds no
+	// project slot (EXC-1096) and the one being built does, so with maxProjects
+	// above zero a retry is refused with ErrOrgProjectLimitReached while the
+	// organisation has none free; zero or less means unlimited.
+	// ErrProjectStatusChanged when the row moved, ErrProjectHasDatabase when an
+	// add finds a database there.
+	StartDatabaseAdd(inst *domain.DatabaseInstance, from string, maxProjects int) error
 	// ActivateAddedDatabase is UpdateIfStatus that records, in the same write,
 	// that the project now has its database, so no reader sees one without the
 	// other (EXC-1166). It is one-way: ErrProjectHasDatabase when the project
 	// already has one.
 	ActivateAddedDatabase(inst *domain.DatabaseInstance, expected string) error
-	// ReopenFailedForDatabase turns a FAILED project that has a database row
-	// into an ACTIVE one without a database, on the given plan, in one write:
-	// the state the add path builds from (EXC-762). The failure, its rollback
-	// log and the project's settings are kept; the details of the failed build
-	// and any plan reservation are cleared. ErrProjectStatusChanged when the
-	// project is not FAILED or has no database row. A FAILED project holds no
-	// project slot (EXC-1096) and the reopened one does, so with maxProjects
-	// above zero the write is refused with ErrOrgProjectLimitReached while the
-	// organisation has none free; zero or less means unlimited.
-	ReopenFailedForDatabase(projectID string, tier domain.TierType, maxProjects int) error
-	// ReturnReopenedToFailed undoes ReopenFailedForDatabase while the project
-	// is still ACTIVE without a database and carries the failure.
-	ReturnReopenedToFailed(projectID string) error
 }
 
 // ErrProjectHasDatabase refuses adding a database to a project that has one.

@@ -102,7 +102,12 @@ func (s *ProvisioningService) provisionWithoutDatabase(ctx context.Context, req 
 	}
 	markProjectActive(inst)
 	if err := s.store.Update(inst); err != nil {
-		return s.failProjectWithoutDatabase(ctx, inst, "record project", err, true), nil
+		switch err = s.confirmActivation(inst, err, true); {
+		case errors.Is(err, errActivationUnknown):
+			return nil, err
+		case err != nil:
+			return s.failProjectWithoutDatabase(ctx, inst, "record project", err, true), nil
+		}
 	}
 	s.announceProject(ctx, inst)
 	return projectResponse(inst), nil
@@ -232,7 +237,7 @@ func (s *ProvisioningService) admitDatabaseAdd(ctx context.Context, projectID st
 	if err != nil {
 		return nil, nil, err
 	}
-	add, err := s.startDatabaseAdd(ctx, inst, req)
+	add, err := s.startDatabaseAdd(ctx, inst, req, addAsItStands)
 	if err != nil {
 		release()
 		return nil, nil, err
@@ -240,9 +245,19 @@ func (s *ProvisioningService) admitDatabaseAdd(ctx context.Context, projectID st
 	return add, add.holdUntilRegistered(release), nil
 }
 
+// addStart is the state the add's one write takes the row from.
+type addStart struct {
+	from        string
+	maxProjects int // the plan's project limit, which only a failed project coming back is held to
+}
+
+// addAsItStands starts the add of a running project without a database.
+var addAsItStands = addStart{from: string(domain.StatusActive)}
+
 // startDatabaseAdd admits the database onto a held project and records it
 // PROVISIONING, the failure of any earlier attempt cleared.
-func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain.DatabaseInstance, req domain.ProvisioningRequest) (*admittedProject, error) {
+func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain.DatabaseInstance, req domain.ProvisioningRequest,
+	start addStart) (*admittedProject, error) {
 	if !inst.NoDatabase {
 		return nil, fmt.Errorf("%w: %s", storage.ErrProjectHasDatabase, inst.ProjectID)
 	}
@@ -262,7 +277,7 @@ func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain
 			return nil, fmt.Errorf("%w: the logins of an earlier failed add cannot be removed yet (%s)", ErrProjectOperationRunning, inst.ProjectID)
 		}
 	}
-	start := time.Now()
+	begun := time.Now()
 	if err := s.refuseAddBackupLimits(req, inst.Tier); err != nil {
 		return nil, err
 	}
@@ -278,21 +293,18 @@ func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain
 		return nil, err
 	}
 	applyDatabaseChoices(inst, req, tier, major)
-	if err := s.store.(storage.ProjectDatabaseStore).RecordDatabaseChoices(inst, string(domain.StatusActive)); err != nil {
-		return nil, err
-	}
 	inst.Status = string(domain.StatusProvisioning)
 	inst.CurrentStage = domain.StageValidating
 	inst.CurrentStep = ""
 	inst.FailureReason, inst.FailureStage, inst.FailureStep, inst.RollbackLog = "", "", "", ""
-	if err := s.store.UpdateIfStatus(inst, string(domain.StatusActive)); err != nil {
+	if err := s.store.(storage.ProjectDatabaseStore).StartDatabaseAdd(inst, start.from, start.maxProjects); err != nil {
 		return nil, err
 	}
 
 	req.ProjectName = inst.ProjectID
 	req.OrgID = inst.OrgID
 	req.IntoExistingNamespace = true
-	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
+	return &admittedProject{svc: s, start: begun, inst: inst, req: req, prov: prov, tier: tier,
 		fail: s.handleAddDatabaseFailure, opts: RegistrationOptions{AddingDatabase: true}}, nil
 }
 
