@@ -121,10 +121,14 @@ func (a *AccountDeletionAlerts) build(kind, severity string, item accountdelete.
 	if item.DeleteNow {
 		how = "delete-now"
 	}
+	due := fmt.Sprintf("due %s) is still not deleted, %s past due", item.DueAt.UTC().Format(time.RFC3339), shortDuration(item.PastDue))
+	if item.LinkOwed {
+		due = "no countdown until its cancel link is mailed) is still not deleted"
+	}
 	return domain.Alert{
 		ID: fmt.Sprintf("account-deletion-%s-%d", item.UserID, now.UnixNano()), Severity: severity, Timestamp: &domain.FlexTime{Time: now},
-		Message: fmt.Sprintf("%s. The account %s asked %s ago (%s, due %s) is still not deleted, %s past due. Blocked by: %s. Personal-data deadline %s.",
-			headline(kind, item), item.UserID, shortDuration(item.Age), how, item.DueAt.UTC().Format(time.RFC3339), shortDuration(item.PastDue),
+		Message: fmt.Sprintf("%s. The account %s asked %s ago (%s, %s. Blocked by: %s. Personal-data deadline %s.",
+			headline(kind, item), item.UserID, shortDuration(item.Age), how, due,
 			item.BlockerLabels(), item.DeadlineAt().UTC().Format(time.DateOnly)),
 	}
 }

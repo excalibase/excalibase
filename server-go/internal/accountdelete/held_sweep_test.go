@@ -2,30 +2,49 @@ package accountdelete
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
 
 // EXC-1134: a held deletion mails nothing, and one whose date a lifted suspension moved gets a new cancel link.
 
-// fakeOwedLinks are the cancel links a lifted suspension left owed.
-type fakeOwedLinks struct {
-	owedLinks []string
-	linkEmail string
-	linkDue   time.Time
-	linkHash  string
+// fakeRenewMail is the mail with a new cancel link.
+type fakeRenewMail struct {
+	renewed    string
+	renewedDue time.Time
+	renewErr   error
 }
 
-func (f *fakeStore) OwedCancelLinks(context.Context) ([]string, error) { return f.owedLinks, nil }
+func (n *fakeRenewMail) CancelLinkRenewed(_ context.Context, _ string, due time.Time, token string) error {
+	if n.renewErr == nil {
+		n.renewed, n.renewedDue = token, due
+	}
+	return n.renewErr
+}
 
-func (f *fakeStore) ClaimCancelLink(_ context.Context, _, hash string) (string, time.Time, bool, error) {
-	f.linkHash, f.owedLinks = hash, nil
-	return f.linkEmail, f.linkDue, true, nil
+// fakeOwedLinks are the cancel links a lifted suspension left owed.
+type fakeOwedLinks struct {
+	expired   []string
+	owedLinks []OwedLink
+	linkHash  string
+	linkDue   time.Time
+}
+
+func (f *fakeStore) ExpireHolds(context.Context, time.Duration) ([]string, error) {
+	return f.expired, nil
+}
+
+func (f *fakeStore) OwedCancelLinks(context.Context) ([]OwedLink, error) { return f.owedLinks, nil }
+
+func (f *fakeStore) RecordCancelLink(_ context.Context, _, hash string, due time.Time) (bool, error) {
+	f.linkHash, f.linkDue, f.owedLinks = hash, due, nil
+	return true, nil
 }
 
 func TestStuckHolder_ASuspendedHolderIsNotMailed(t *testing.T) {
 	held := deleteNowStuck()
-	held.Blockers = append(held.Blockers, Blocker{Kind: BlockerSuspension})
+	held.Suspended = true
 	w := newStuckWorld(held)
 	w.svc.RunDue(context.Background())
 	if len(w.stuck.claimed) != 0 || len(w.mail.sent) != 0 {
@@ -33,26 +52,53 @@ func TestStuckHolder_ASuspendedHolderIsNotMailed(t *testing.T) {
 	}
 }
 
-func TestRunDue_MailsTheNewCancelLinkOnce(t *testing.T) {
+func owedHarness() *harness {
 	h := newHarness(soloHoldings())
-	h.store.owedLinks, h.store.linkEmail, h.store.linkDue = []string{testUser}, testEmail, testNow.Add(GracePeriod)
+	h.store.owedLinks = []OwedLink{{UserID: testUser, Email: testEmail, RequestedAt: testNow}}
+	return h
+}
+
+func TestRunDue_MailsTheNewCancelLinkOnceAndStartsTheSevenDaysThen(t *testing.T) {
+	h := owedHarness()
 	h.svc.RunDue(context.Background())
-	if h.mail.cancelToken == "" || h.store.linkHash != HashToken(h.mail.cancelToken) {
-		t.Fatalf("mailed %q, stored %q", h.mail.cancelToken, h.store.linkHash)
+	if h.mail.renewed == "" || h.store.linkHash != HashToken(h.mail.renewed) || !h.store.linkDue.Equal(testNow.Add(GracePeriod)) {
+		t.Fatalf("mailed %q, stored %q due %v", h.mail.renewed, h.store.linkHash, h.store.linkDue)
 	}
-	h.mail.cancelToken = ""
+	h.mail.renewed = ""
 	h.svc.RunDue(context.Background())
-	if h.mail.cancelToken != "" {
+	if h.mail.renewed != "" {
 		t.Fatal("mailed again")
 	}
 }
 
+func TestRunDue_AMailThatFailsRecordsNothingAndIsTriedAgain(t *testing.T) {
+	h := owedHarness()
+	h.mail.renewErr = errors.New("mail server down")
+	if report := h.svc.RunDue(context.Background()); report.Failed != 1 || h.store.linkHash != "" {
+		t.Fatalf("report %+v recorded %q", report, h.store.linkHash)
+	}
+	h.mail.renewErr = nil
+	h.svc.RunDue(context.Background())
+	if h.store.linkHash == "" {
+		t.Fatal("not tried again")
+	}
+}
+
 func TestRunDue_WithoutMailTheNewLinkStaysOwed(t *testing.T) {
-	h := newHarness(soloHoldings())
-	h.store.owedLinks, h.store.linkEmail, h.store.linkDue = []string{testUser}, testEmail, testNow.Add(GracePeriod)
+	h := owedHarness()
 	h.mail.canMail = false
 	h.svc.RunDue(context.Background())
-	if h.store.linkHash != "" || h.mail.cancelToken != "" {
-		t.Fatal("the link was claimed with no way to send it")
+	if h.store.linkHash != "" || h.mail.renewed != "" {
+		t.Fatal("recorded with no way to send it")
+	}
+}
+
+// Lifted on day 15, five days are left, and the mail says that date.
+func TestRunDue_ANewLinkNeverReachesPastTheDeadline(t *testing.T) {
+	h := owedHarness()
+	h.store.owedLinks[0].RequestedAt = testNow.Add(-15 * 24 * time.Hour)
+	h.svc.RunDue(context.Background())
+	if want := testNow.Add(5 * 24 * time.Hour); !h.store.linkDue.Equal(want) || !h.mail.renewedDue.Equal(want) {
+		t.Fatalf("recorded %v mailed %v, want %v", h.store.linkDue, h.mail.renewedDue, want)
 	}
 }

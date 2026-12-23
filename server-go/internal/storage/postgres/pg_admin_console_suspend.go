@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
@@ -78,8 +79,13 @@ func (a *AdminConsole) OwnedProjects(ctx context.Context, userID string) ([]stri
 // about to stop, all or nothing.
 func (a *AdminConsole) Suspend(ctx context.Context, suspension adminconsole.Suspension, apps []adminconsole.SuspendedApp) error {
 	return a.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = FALSE, updated_at = NOW() WHERE id = $1`, suspension.UserID); err != nil {
+		// A deletion that removed the account first leaves nothing to suspend.
+		deactivated, err := tx.ExecContext(ctx, `UPDATE users SET active = FALSE, updated_at = NOW() WHERE id = $1`, suspension.UserID)
+		if err != nil {
 			return fmt.Errorf("deactivate: %w", err)
+		}
+		if n, err := deactivated.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(adminconsole.ErrUserNotFound, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO abuse_suspensions (user_id, email, reason, reason_code, suspended_at) VALUES ($1, $2, $3, $4, $5)
@@ -174,7 +180,11 @@ func (a *AdminConsole) Unsuspend(ctx context.Context, userID string) error {
 	return a.inTx(ctx, func(tx *sql.Tx) error { return UnsuspendInTx(ctx, tx, userID) })
 }
 
-const renewGraceSQL = `UPDATE account_deletions SET due_at = now() + make_interval(secs => $2), cancel_hash = NULL WHERE user_id = $1 AND status = 'pending' AND requested_by = 'self' AND NOT delete_now AND due_at <= now() AND EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = $1)`
+// renewGraceSQL gives a held waiting deletion its grace again, never past the deadline counted from the request.
+// An address already made unreadable cannot be mailed, so its holder keeps the first cancel link.
+const renewGraceSQL = `UPDATE account_deletions d SET due_at = LEAST(now() + make_interval(secs => $2), d.requested_at + make_interval(secs => $3)),
+	cancel_hash = CASE WHEN EXISTS (SELECT 1 FROM users u WHERE u.id = d.user_id AND starts_with(u.email, $4)) THEN d.cancel_hash END
+	WHERE d.user_id = $1 AND d.status = 'pending' AND d.requested_by = 'self' AND NOT d.delete_now AND EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = $1)`
 
 // UnsuspendInTx is Unsuspend's writes, for a caller that holds the transaction.
 func UnsuspendInTx(ctx context.Context, tx *sql.Tx, userID string) error {
@@ -184,9 +194,10 @@ func UnsuspendInTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET active = NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = users.id AND d.status = 'pending'), updated_at = NOW() WHERE id = $1`, userID); err != nil {
 		return fmt.Errorf("reactivate: %w", err)
 	}
-	// A date that passed while the suspension held the deletion moves a full grace on, in the same transaction, so
-	// no sweep sees the account both unsuspended and due. The old link goes; the sweep mails a new one (EXC-1134).
-	if _, err := tx.ExecContext(ctx, renewGraceSQL, userID, accountdelete.GracePeriod.Seconds()); err != nil {
+	// A waiting deletion gets its full grace again however close the date is, in the same transaction, so no sweep
+	// sees the account both unsuspended and due. The old link goes; the sweep mails a new one, and until that mail is
+	// accepted nothing is removed (EXC-1134).
+	if _, err := tx.ExecContext(ctx, renewGraceSQL, userID, accountdelete.GracePeriod.Seconds(), accountdelete.PersonalDataDeadline.Seconds(), emailhash.Prefix); err != nil {
 		return fmt.Errorf("renew the deletion's grace: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspensions WHERE user_id = $1`, userID); err != nil {

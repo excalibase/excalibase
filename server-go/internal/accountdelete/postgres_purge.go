@@ -33,7 +33,7 @@ const (
 	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	// The database's clock ends the grace, as it does for the cancel.
 	// An admin delete has no grace, so a host clock ahead of the database never holds it back.
-	purgeClaimSQL = `SELECT u.email, d.requested_by FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.due_at <= now() OR d.requested_by <> 'self' OR d.delete_now) FOR UPDATE`
+	purgeClaimSQL = `SELECT u.email, d.requested_by, d.delete_now FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.requested_by <> 'self' OR d.delete_now OR (d.due_at <= now() AND d.cancel_hash IS NOT NULL)) FOR UPDATE`
 	// Asked in its own statement once the account row is locked: a suspension that committed while the claim waited
 	// for that lock is seen only by a new statement.
 	heldSQL = `SELECT EXISTS (SELECT 1 FROM abuse_suspensions WHERE user_id = $1)`
@@ -206,18 +206,20 @@ func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string) (*Purge
 	return purged, nil
 }
 
-// claimPurge locks a due deletion. The holder's own waits while the account is suspended (EXC-1134), so waiting
-// out the grace is no way back in under the same address; an admin's delete is a staff choice and goes on.
+// claimPurge locks a due deletion. The holder's own waiting one is held while the account is suspended (EXC-1134),
+// so waiting out the grace is no way back in under the same address. A delete-now is carried out all the same, as is
+// an admin's delete; a hold still there at the deadline becomes a delete-now (ExpireHolds).
 func claimPurge(ctx context.Context, tx *sql.Tx, purged *Purged) error {
 	var requestedBy string
-	err := tx.QueryRowContext(ctx, purgeClaimSQL, purged.UserID).Scan(&purged.Email, &requestedBy)
+	var deleteNow bool
+	err := tx.QueryRowContext(ctx, purgeClaimSQL, purged.UserID).Scan(&purged.Email, &requestedBy, &deleteNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotDue
 	}
 	if err != nil {
 		return fmt.Errorf("read deletion: %w", err)
 	}
-	if requestedBy != RequestedBySelf {
+	if requestedBy != RequestedBySelf || deleteNow {
 		return nil
 	}
 	var held bool

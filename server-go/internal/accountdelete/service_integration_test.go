@@ -119,7 +119,8 @@ func (p *dbProjects) wasRestored(projectID string) bool {
 
 type tokenMail struct{ cancelToken, nowToken string }
 
-func (m *tokenMail) CanMail() bool { return true }
+func (m *tokenMail) CanMail() bool                                                      { return true }
+func (m *tokenMail) CancelLinkRenewed(context.Context, string, time.Time, string) error { return nil }
 func (m *tokenMail) DeletionRequested(_ context.Context, _ string, _ time.Time, token string) {
 	m.cancelToken = token
 }

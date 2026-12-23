@@ -278,6 +278,7 @@ type fakeNotifier struct {
 	cancelToken string
 	confirmTok  string
 	fakeDeleteNowMail
+	fakeRenewMail
 	deleted []string
 	teams   []string
 }

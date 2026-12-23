@@ -53,6 +53,8 @@ type PostgresStore struct {
 	db         *sql.DB
 	lease      time.Duration
 	grantOwner OwnerGrant
+	// stuckLimit overrides stuckListLimit in tests.
+	stuckLimit int
 }
 
 // NewPostgresStore returns the store over the platform database.

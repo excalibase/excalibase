@@ -49,6 +49,24 @@ func (m *AccountDeletionMailer) DeletionRequested(_ context.Context, address str
 	m.later("account_delete_requested", address, func() (email.Message, error) { return email.BuildAccountDeletionRequestedEmail(data) })
 }
 
+// CancelLinkRenewed mails that same notice with a new link, in the caller, so the caller knows it went (EXC-1134).
+func (m *AccountDeletionMailer) CancelLinkRenewed(ctx context.Context, address string, dueAt time.Time, cancelToken string) error {
+	if !m.CanMail() {
+		return email.ErrNotConfigured
+	}
+	msg, err := email.BuildAccountDeletionRequestedEmail(email.AccountDeletionData{UserEmail: address, ProductName: m.productName, DueAt: dueAt, CancelURL: m.link(accountDeleteCancelPath, cancelToken)})
+	if err != nil {
+		return err
+	}
+	msg.To = []string{address}
+	messageID, err := m.sender.Send(ctx, msg)
+	if err != nil {
+		return err
+	}
+	logEmailSent("account_delete_requested", address, messageID, "")
+	return nil
+}
+
 // DeletionConfirm mails the link an account with no password confirms with, in the request.
 func (m *AccountDeletionMailer) DeletionConfirm(ctx context.Context, address, token string) error {
 	if !m.CanMail() {

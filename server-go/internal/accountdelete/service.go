@@ -32,6 +32,8 @@ var ErrMailUnavailable = errors.New("deleting an account needs outgoing mail, wh
 type Notifier interface {
 	CanMail() bool
 	DeletionRequested(ctx context.Context, address string, dueAt time.Time, cancelToken string)
+	// CancelLinkRenewed sends the same mail with a new link and answers only once it was accepted.
+	CancelLinkRenewed(ctx context.Context, address string, dueAt time.Time, cancelToken string) error
 	DeletionConfirm(ctx context.Context, address, token string) error
 	// DeletionNowConfirm mails an account with no password the link that deletes it now during its grace.
 	DeletionNowConfirm(ctx context.Context, address, token string) error
@@ -460,6 +462,7 @@ type Report struct {
 func (s *Service) RunDue(ctx context.Context) Report {
 	var report Report
 	s.finishStaleRestores(ctx, &report)
+	s.expireHolds(ctx, &report)
 	s.mailOwedCancelLinks(ctx, &report)
 	pending, err := s.deps.Store.PendingDeletions(ctx)
 	if err != nil {
@@ -546,8 +549,8 @@ func refuseHoldings(h *Holdings, self bool) error {
 		return ErrRestoring
 	case self && h.Suspended:
 		return ErrSuspended
-	// Staff take over the holder's pending deletion, so a suspension that holds it does not hold them.
-	case h.PendingDue != nil && (self || !h.PendingSelf):
+	// Staff take over the pending deletion of a suspended holder, which the suspension would otherwise hold.
+	case h.PendingDue != nil && (self || !h.PendingSelf || !h.Suspended):
 		return ErrAlreadyPending
 	case h.LastAdmin:
 		return ErrLastAdmin

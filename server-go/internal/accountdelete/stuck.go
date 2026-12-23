@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +45,8 @@ const (
 	BlockerSharedOrg = "shared_org"
 	// BlockerSuspension is a suspension of an account that asked for its own deletion (EXC-1134).
 	BlockerSuspension = "suspension"
+	// BlockerCancelLink is a new cancel link that is not sent yet: the wait starts with the mail (EXC-1134).
+	BlockerCancelLink = "cancel_link"
 )
 
 // maxReasonLength cuts a failure text an admin reads in a list.
@@ -67,7 +68,9 @@ type Blocker struct {
 func (b Blocker) Reason() string {
 	switch {
 	case b.Kind == BlockerSuspension:
-		return "the account is suspended; it is removed once the suspension is lifted"
+		return "the account is suspended; it is removed once the suspension is lifted, and on day 20 after the request by itself"
+	case b.Kind == BlockerCancelLink:
+		return "the mail with a new cancel link is not sent yet; the 7 days start when it is"
 	case b.Kind == BlockerSharedOrg:
 		return "the org has other members now; ownership must move before the account can go"
 	case b.Failure != "":
@@ -90,6 +93,9 @@ func (b Blocker) Reason() string {
 func (b Blocker) Label() string {
 	if b.Kind == BlockerSuspension {
 		return "the account's suspension"
+	}
+	if b.Kind == BlockerCancelLink {
+		return "the holder's cancel link"
 	}
 	if b.Kind == BlockerSharedOrg {
 		return fmt.Sprintf("org %s (%s)", b.OrgName, b.OrgID)
@@ -122,7 +128,11 @@ type Stuck struct {
 	Age     time.Duration
 	// Notified is true once the holder was told (delete-now only).
 	Notified bool
-	Blockers []Blocker
+	// LinkOwed is a waiting deletion whose new cancel link is not sent: it has no due date yet.
+	LinkOwed bool
+	// Suspended is an account a suspension stands on: it is sent no notice.
+	Suspended bool
+	Blockers  []Blocker
 }
 
 // Phase says how close the 20-day deadline is.
@@ -227,7 +237,7 @@ func (s *Service) reportStuck(ctx context.Context, report *Report) {
 // tellHolder mails the holder of a delete-now once. The mail is claimed before it is sent, so two replicas send
 // one, and given back when the send fails so the next pass tries again. Without outgoing mail nothing is claimed.
 func (s *Service) tellHolder(ctx context.Context, stuck *Stuck) {
-	if !stuck.DeleteNow || stuck.Notified || stuck.held() || s.deps.StuckMail == nil || !s.deps.StuckMail.CanMail() {
+	if !stuck.DeleteNow || stuck.Notified || stuck.Suspended || s.deps.StuckMail == nil || !s.deps.StuckMail.CanMail() {
 		return
 	}
 	address, claimed, err := s.deps.Stuck.ClaimStuckNotice(ctx, stuck.UserID, StuckAfter)
@@ -249,16 +259,11 @@ func (s *Service) tellHolder(ctx context.Context, stuck *Stuck) {
 	s.audit(ctx, AuditStuckNotified, "", stuck.UserID, map[string]any{"blockers": len(stuck.Blockers)})
 }
 
-// held says the account's suspension is what keeps it: nothing to mail the holder about, they were told.
-func (s Stuck) held() bool {
-	return slices.ContainsFunc(s.Blockers, func(b Blocker) bool { return b.Kind == BlockerSuspension })
-}
-
 // holderNotice names what blocks the deletion as the holder knows it.
 func holderNotice(blockers []Blocker) StuckNotice {
 	var notice StuckNotice
 	for _, b := range blockers {
-		if b.Kind == BlockerSuspension {
+		if b.Kind == BlockerSuspension || b.Kind == BlockerCancelLink {
 			continue
 		}
 		if b.Kind == BlockerSharedOrg {
