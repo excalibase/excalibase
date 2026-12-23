@@ -97,6 +97,7 @@ POST	/api/auth/users/{userId}/verify-email	platform:ManageUsers	platform:manage_
 GET	/api/capacity	platform:ReadOperations	platform:view_any
 POST	/api/credits/terms	self:AcceptTerms	any
 POST	/api/email/verify/send	self:VerifyEmail	any
+POST	/api/help/ask	self:AskHelp	any
 GET	/api/mysql/catalog	catalog:Get	any
 GET	/api/notices/active	catalog:Get	any
 GET	/api/orgs/	self:ListOrgs	any

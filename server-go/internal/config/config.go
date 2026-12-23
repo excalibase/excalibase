@@ -133,6 +133,7 @@ type AppConfig struct {
 	// SupportEmail is where a suspended account holder appeals; AcceptableUseURL
 	// is the policy page their mail links to, one anchor per rule (EXC-841).
 	SupportEmail     string
+	HelpBot          HelpBot
 	AcceptableUseURL string
 	EmailProductName string
 	EmailReplyTo     string
@@ -734,6 +735,7 @@ func load() AppConfig {
 		ProvisioningServiceAccount:     os.Getenv("PROVISIONING_SERVICE_ACCOUNT"),
 		PodNamespace:                   os.Getenv("POD_NAMESPACE"),
 		SupportEmail:                   envOr("SUPPORT_EMAIL", "support@excalibase.io"),
+		HelpBot:                        loadHelpBot(),
 		AcceptableUseURL:               envOr("ACCEPTABLE_USE_URL", "https://excalibase.io/acceptable-use"),
 		EmailProductName:               envOr("EMAIL_PRODUCT_NAME", "Excalibase"),
 		EmailReplyTo:                   envOr("EMAIL_REPLY_TO", ""),
@@ -1120,17 +1122,6 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 		log.Fatalf("%s: %v", key, err)
 	}
 	return d
-}
-
-// mcpDataPlaneURL is an address an operator set: MCP_DATA_PLANE_URL, else an
-// explicit PUBLIC_BASE_URL, never PublicBaseURL's built-in default.
-func mcpDataPlaneURL() string {
-	for _, key := range []string{"MCP_DATA_PLANE_URL", "PUBLIC_BASE_URL"} {
-		if value := strings.TrimRight(strings.TrimSpace(os.Getenv(key)), "/"); value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func envOr(key, fallback string) string {

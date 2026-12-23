@@ -55,6 +55,8 @@ interface ConfigResponse {
   singleHost?: boolean;
   // Whether new databases may be serverless here: the server's answer, from its warm pool and a waker clients can reach (EXC-996).
   serverless?: boolean;
+  // Whether the operator set up the help assistant (EXC-1190).
+  helpBot?: boolean;
   // False when this install runs no function runtime (a single host without one, EXC-965).
   functions?: boolean;
   // False when this install has no file storage: its routes are not mounted.
@@ -171,6 +173,12 @@ export function useCreditTerms(): { termsVersion: string; termsUrl?: string } | 
 export function useBillingStart(): { startsAt: string | undefined; termsUrl: string | undefined } {
   const { data } = useStudioConfig();
   return { startsAt: data?.credits?.billingStartsAt || undefined, termsUrl: data?.credits?.termsUrl || undefined };
+}
+
+// Off until the server says it has the help assistant.
+export function useHelpBotOffered(): boolean {
+  const { data } = useStudioConfig();
+  return data?.helpBot === true;
 }
 
 // Undefined until the server answers or when it names no address.
