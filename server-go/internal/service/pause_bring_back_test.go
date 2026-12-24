@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -135,5 +136,27 @@ func TestTheStuckResumeSweepEndsAResumeOfARemovedDatabase(t *testing.T) {
 		if got, _ := store.FindByProjectID("shop-1a2b"); got.Status != want {
 			t.Errorf("status %q reason %q, want %s", got.Status, got.FailureReason, want)
 		}
+	}
+}
+
+// EXC-1288: a refused resume changes nothing about a deletion the customer asked for, and does not tell them
+// it was dropped.
+func TestARefusedResumeKeepsARecordedDeletion(t *testing.T) {
+	log := []string{}
+	svc, store := pausedSingleHostProject(t, &goneDataPauser{}, &log)
+	told := 0
+	svc.OnDeletionDropped(func(context.Context, string) { told++ })
+	row, _ := store.FindByProjectID("shop-1a2b")
+	asked := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	row.PauseReason, row.DeletionScheduledAt, row.DeletionDeleteBackups = PauseReasonDeletion, &asked, true
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Resume(context.Background(), "shop-1a2b"); !errors.Is(err, domain.ErrDatabaseDataGone) {
+		t.Fatalf("Resume: %v", err)
+	}
+	got, _ := store.FindByProjectID("shop-1a2b")
+	if !deletionRecorded(got) || !got.DeletionDeleteBackups || told != 0 {
+		t.Fatalf("status %q reason %q scheduled %v backups %v told %d", got.Status, got.PauseReason, got.DeletionScheduledAt, got.DeletionDeleteBackups, told)
 	}
 }

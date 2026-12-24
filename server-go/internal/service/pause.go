@@ -689,6 +689,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		return nil, err
 	}
 
+	asked := *inst
 	kept := takeDeletionBack(inst)
 	inst.Status = string(domain.StatusResuming)
 	inst.CurrentStep = resumeStepStartWorkload
@@ -696,13 +697,14 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 	if err := s.persist(inst); err != nil {
 		return nil, err
 	}
-	if kept {
-		s.tellDeletionDropped(ctx, projectID)
-	}
 	return func() error {
 		brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
 		if errors.Is(err, domain.ErrDatabaseDataGone) {
-			return s.refuseResume(inst, domain.ErrDatabaseDataGone)
+			return s.refuseResume(inst, &asked, domain.ErrDatabaseDataGone)
+		}
+		// Told once the resume is known to go on: a refused one gives the deletion back.
+		if kept {
+			s.tellDeletionDropped(ctx, projectID)
 		}
 		if err != nil {
 			return s.failResume(inst, step, err)

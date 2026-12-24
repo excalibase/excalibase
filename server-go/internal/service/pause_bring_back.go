@@ -12,9 +12,11 @@ import (
 
 // refuseResume leaves a project whose database has no data to start from paused, saying why; a retry
 // would find the same.
-func (s *PauseService) refuseResume(inst *domain.DatabaseInstance, why error) error {
+func (s *PauseService) refuseResume(inst, before *domain.DatabaseInstance, why error) error {
 	log.Printf("resume %s refused: %v", inst.ProjectID, why)
 	inst.Status, inst.CurrentStep, inst.FailureReason = "PAUSED", "", why.Error()
+	// A deletion the resume took back stands: nothing was resumed (takeDeletionBack).
+	inst.PauseReason, inst.DeletionScheduledAt, inst.DeletionDeleteBackups = before.PauseReason, before.DeletionScheduledAt, before.DeletionDeleteBackups
 	if err := s.persistFrom(inst, string(domain.StatusResuming)); err != nil {
 		return err
 	}
