@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/logdrain"
+	"github.com/excalibase/provisioning-poc/internal/publicaddr"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
@@ -65,6 +68,8 @@ type LogDrainDeps struct {
 	// labels the single-host shipper sets (EXC-672).
 	SingleHost bool
 	Now        func() time.Time
+	// Resolver looks up an endpoint's name when it is saved; nil is the system one.
+	Resolver publicaddr.Resolver
 }
 
 type LogDrainService struct {
@@ -78,6 +83,7 @@ type LogDrainService struct {
 	now         func() time.Time
 	// pullTime is how long one pull keeps reading before it answers.
 	pullTime time.Duration
+	resolver publicaddr.Resolver
 }
 
 func NewLogDrainService(deps LogDrainDeps) *LogDrainService {
@@ -89,7 +95,11 @@ func NewLogDrainService(deps LogDrainDeps) *LogDrainService {
 	if deps.SingleHost {
 		ingestDelay = singleHostIngestDelay
 	}
-	return &LogDrainService{store: deps.Store, vault: deps.Vault, instances: deps.Instances, logs: deps.Logs,
+	resolver := deps.Resolver
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
+	return &LogDrainService{resolver: resolver, store: deps.Store, vault: deps.Vault, instances: deps.Instances, logs: deps.Logs,
 		singleHost: deps.SingleHost, ingestDelay: ingestDelay, now: now, pullTime: logPullTime}
 }
 
@@ -146,6 +156,9 @@ func (s *LogDrainService) Create(ctx context.Context, projectID, actor string, i
 		if err != nil {
 			return nil, err
 		}
+		if err := s.checkLeadsOutside(ctx, endpoint); err != nil {
+			return nil, err
+		}
 		entry.Endpoint, drain.URL = endpoint, logdrain.DisplayURL(endpoint)
 	}
 	if err := validateDrain(drain, entry); err != nil {
@@ -179,6 +192,11 @@ func (s *LogDrainService) Update(ctx context.Context, projectID, id string, inpu
 	updated, entry, err := applyDrainChange(current, stored, input)
 	if err != nil {
 		return nil, err
+	}
+	if entry.Endpoint != stored.Endpoint {
+		if err := s.checkLeadsOutside(ctx, entry.Endpoint); err != nil {
+			return nil, err
+		}
 	}
 	if entry != stored {
 		if err := s.writeEntry(updated, entry); err != nil {
@@ -410,3 +428,26 @@ func (s *LogDrainService) deleteEntry(drain *domain.LogDrain) error {
 	}
 	return nil
 }
+
+// checkLeadsOutside refuses an endpoint whose name answers with an address that is not public. A name
+// that does not answer now is kept: the forwarder checks every address again before it connects.
+func (s *LogDrainService) checkLeadsOutside(ctx context.Context, endpoint string) error {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return fmt.Errorf("%w: the endpoint must be an https:// URL", logdrain.ErrInvalidDrain)
+	}
+	ctx, cancel := context.WithTimeout(ctx, endpointLookupTime)
+	defer cancel()
+	found, err := s.resolver.LookupNetIP(ctx, "ip", parsed.Hostname())
+	if err != nil {
+		return nil
+	}
+	for _, addr := range found {
+		if publicaddr.ClassifyAddr(addr) != nil {
+			return fmt.Errorf("%w: the endpoint must be a public address", logdrain.ErrInvalidDrain)
+		}
+	}
+	return nil
+}
+
+const endpointLookupTime = 5 * time.Second
