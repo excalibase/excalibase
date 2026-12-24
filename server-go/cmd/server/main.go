@@ -772,7 +772,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
-	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store)
 	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
@@ -793,6 +792,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		go shipper.Run(context.Background())
 	}
 	stopMetricsHistory := withDiskGuard(wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender), cfg, sqlStore, k8sClient, provSvc, alertSvc, emailSender)
+	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)

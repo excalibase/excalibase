@@ -62,7 +62,7 @@ func TestMySQLShipFailuresWriteNoMark(t *testing.T) {
 			lab.adapter.openStore = func(context.Context, *domain.S3Credentials) (ObjectDeleter, error) { return lab.objects, nil }
 		},
 		"purged binlog":    func(lab *mysqlShipLab) { lab.pods.oldest = 5 },
-		"exec fails":       func(lab *mysqlShipLab) { lab.pods.failOn = "cat" },
+		"exec fails":       func(lab *mysqlShipLab) { lab.pods.failOn = "tail -c" },
 		"strange gtid set": func(lab *mysqlShipLab) { lab.pods.gtid = "x'; DROP TABLE t; --" },
 		"strange binlog dir": func(lab *mysqlShipLab) {
 			lab.pods.basename = "/var/lib/mysql/$(reboot)/binlog"

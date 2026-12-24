@@ -173,10 +173,17 @@ type MySQLBinlogSweep struct {
 	adapter   *MySQLBackupAdapter
 	instances storage.InstanceStore
 	leader    *Leadership
+	// turn bounds one project's pass, so one that hangs cannot stop the others.
+	turn     time.Duration
+	alerts   *AlertingService
+	notifier AlertNotifier
+	now      func() time.Time
+	started  map[string]time.Time
 }
 
 func NewMySQLBinlogSweep(adapter *MySQLBackupAdapter, instances storage.InstanceStore, leader *Leadership) *MySQLBinlogSweep {
-	return &MySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader}
+	return &MySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader,
+		turn: mysqlShipTurn, now: time.Now, started: map[string]time.Time{}}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -212,8 +219,6 @@ func (s *MySQLBinlogSweep) Sweep(ctx context.Context) {
 		if !runningKubeMySQLWithBackups(inst) {
 			continue
 		}
-		if err := s.adapter.ShipBinlogs(ctx, inst); err != nil {
-			log.Printf("ERROR: mysql binlog sweep %s: %v", inst.ProjectID, err)
-		}
+		s.tend(ctx, inst)
 	}
 }

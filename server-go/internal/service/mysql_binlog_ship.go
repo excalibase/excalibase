@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,7 +68,13 @@ type mysqlShipMark struct {
 	NextBinlog  string    `json:"nextBinlog"`
 	Through     time.Time `json:"through"`
 	GTIDs       string    `json:"gtidExecuted"`
+	// Checked is the first file not yet read back from the store (EXC-1283); a mark written
+	// before files were read back has none.
+	Checked string `json:"checkedTo,omitempty"`
 }
+
+// errBinlogLost is a run whose logs can no longer be saved: only a new backup goes further.
+var errBinlogLost = errors.New("the change log after the last upload cannot be saved")
 
 // mysqlBackupSource is MOCO's record of the newest run.
 type mysqlBackupSource struct {
@@ -100,12 +105,13 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	if err != nil {
 		return err
 	}
+	objects = a.bounded(objects)
 	held, err := storeHoldsRun(ctx, objects, store.Bucket, inst, source.Run)
 	if err != nil || !held {
 		return err
 	}
 	dir := mysqlShippedPrefix(inst, source.Run)
-	shipped, mark, err := a.shippedSoFar(ctx, objects, store.Bucket, dir)
+	mark, err := a.shipMarkOf(ctx, objects, store.Bucket, dir)
 	if err != nil {
 		return err
 	}
@@ -123,13 +129,20 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	if err != nil {
 		return err
 	}
-	if err := a.shipClosed(ctx, target, source, next, shipped); err != nil {
-		return err
+	return a.shipClosed(ctx, target, source, next, state, shipProgress(mark, source, state))
+}
+
+// shipProgress is the mark as it stands before this pass: what the earlier ones counted.
+func shipProgress(mark *mysqlShipMark, source mysqlBackupSource, state hostMySQLCommitState) mysqlShipMark {
+	if mark != nil {
+		return *mark
 	}
-	return writeMySQLShipMark(ctx, objects, store.Bucket, dir, mysqlShipMark{
-		Run: source.Run, Server: source.Server, FirstBinlog: source.Binlog, NextBinlog: next.file,
-		Through: state.At, GTIDs: state.GTIDs,
-	})
+	at, err := time.Parse(k8s.MOCOBackupTimeFormat, source.Run)
+	if err != nil {
+		at = state.At
+	}
+	return mysqlShipMark{Run: source.Run, Server: source.Server, FirstBinlog: source.Binlog,
+		NextBinlog: source.Binlog, Through: at, Checked: source.Binlog}
 }
 
 // mysqlBackupSourceOf reads status.backup; an offline cluster or one never
@@ -186,33 +199,20 @@ type mysqlObjectStore interface {
 	objectReadWriter
 }
 
-// shippedSoFar is the files already under dir and the run's ship mark.
-func (a *MySQLBackupAdapter) shippedSoFar(ctx context.Context, objects mysqlObjectStore, bucket, dir string) (map[string]bool, *mysqlShipMark, error) {
-	shipped := map[string]bool{}
-	var mark *mysqlShipMark
-	token := ""
-	for {
-		keys, next, err := objects.ListKeys(ctx, bucket, dir, token, maxDeleteBatch)
-		if err != nil {
-			return nil, nil, fmt.Errorf("list the shipped binlogs: %w", err)
-		}
-		for _, key := range keys {
-			file := strings.TrimPrefix(key, dir)
-			if file != mysqlShipMarkFile {
-				shipped[file] = true
-				continue
-			}
-			read, err := readMySQLShipMark(ctx, objects, bucket, key)
-			if err != nil {
-				return nil, nil, err
-			}
-			mark = &read
-		}
-		if next == "" {
-			return shipped, mark, nil
-		}
-		token = next
+// shipMarkOf is the ship mark under dir, nil before the first.
+func (a *MySQLBackupAdapter) shipMarkOf(ctx context.Context, objects mysqlObjectStore, bucket, dir string) (*mysqlShipMark, error) {
+	keys, _, err := objects.ListKeys(ctx, bucket, dir+mysqlShipMarkFile, "", 1)
+	if err != nil {
+		return nil, fmt.Errorf("look for the ship mark: %w", err)
 	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	mark, err := readMySQLShipMark(ctx, objects, bucket, keys[0])
+	if err != nil {
+		return nil, err
+	}
+	return &mark, nil
 }
 
 // commitStateOn reads the server, its UTC clock and what it committed.
@@ -260,7 +260,7 @@ func (a *MySQLBackupAdapter) flushSource(ctx context.Context, namespace, pod str
 	case len(fields) != 2:
 		return flushedSource{}, fmt.Errorf("unexpected answer from %s: %q", pod, strings.TrimSpace(out))
 	case fields[0] != source.Server:
-		return flushedSource{}, fmt.Errorf("%s is no longer the server backup %s was taken from; shipping resumes after the next backup", pod, source.Run)
+		return flushedSource{}, fmt.Errorf("%w: %s is no longer the server backup %s was taken from", errBinlogLost, pod, source.Run)
 	case fields[1] != "0":
 		return flushedSource{}, fmt.Errorf("%s did not apply the committed transactions within %ds", pod, mysqlSourceCatchUp)
 	}
@@ -279,57 +279,46 @@ func (a *MySQLBackupAdapter) flushSource(ctx context.Context, namespace, pod str
 	return flushedSource{dir: path.Dir(fields[0]), file: fields[1]}, nil
 }
 
-// shipClosed uploads, gzipped, the source's files from the run's binlog up
-// to the one the flush opened that are not shipped yet.
+// shipClosed uploads the source's files from the first one mark does not count up to the one the
+// flush opened. The mark moves file by file, so a failure loses none of what was read back.
 func (a *MySQLBackupAdapter) shipClosed(ctx context.Context, target mysqlShipTarget, source mysqlBackupSource, flushed flushedSource,
-	shipped map[string]bool) error {
+	state hostMySQLCommitState, mark mysqlShipMark) error {
 	out, err := a.mysqlBatch(ctx, target.namespace, target.pod, "SHOW BINARY LOGS;\n")
 	if err != nil {
 		return fmt.Errorf("list the binlogs on %s: %w", target.pod, err)
 	}
-	present := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		file, _, _ := strings.Cut(line, "\t")
-		present[file] = true
-	}
-	files, err := binlogRange(source.Binlog, flushed.file)
+	sizes := binlogSizes(out)
+	files, err := binlogRange(mark.NextBinlog, flushed.file)
 	if err != nil {
 		return err
 	}
+	allChecked := mark.Checked == mark.NextBinlog
 	for _, file := range files {
-		if shipped[file+".gz"] {
-			continue
+		size, present := sizes[file]
+		if !present {
+			return fmt.Errorf("%w: %s no longer holds %s", errBinlogLost, target.pod, file)
 		}
-		if !present[file] {
-			return fmt.Errorf("%s no longer holds %s; shipping resumes after the next backup", target.pod, file)
+		if err := a.shipFile(ctx, target, podFile{path: flushed.dir + "/" + file, size: size}, target.dir+file+".gz"); err != nil {
+			return err
 		}
-		if err := a.shipFile(ctx, target, flushed.dir+"/"+file, target.dir+file+".gz"); err != nil {
+		index, err := binlogIndex(file)
+		if err != nil {
+			return err
+		}
+		mark.NextBinlog = binlogName(index + 1)
+		if allChecked {
+			mark.Checked = mark.NextBinlog
+		}
+		if err := writeMySQLShipMark(ctx, target.objects, target.bucket, target.dir, mark); err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-// shipFile streams one file out of the pod, gzipped, into key.
-func (a *MySQLBackupAdapter) shipFile(ctx context.Context, target mysqlShipTarget, file, key string) error {
-	reader, writer := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		compressed := gzip.NewWriter(writer)
-		err := a.streamer.StreamExecInPod(ctx, target.namespace, target.pod, provisioner.MOCOMySQLContainer, []string{"cat", file}, nil, compressed)
-		err = errors.Join(err, compressed.Close())
-		writer.CloseWithError(err)
-		done <- err
-	}()
-	_, uploadErr := target.objects.Upload(ctx, target.bucket, key, reader)
-	_ = reader.CloseWithError(uploadErr)
-	if err := <-done; err != nil {
-		return fmt.Errorf("read %s on %s: %w", file, target.pod, err)
+	// Only with every file in does the mark reach the moment the commit state was read.
+	mark.NextBinlog, mark.Through, mark.GTIDs = flushed.file, state.At, state.GTIDs
+	if allChecked {
+		mark.Checked = flushed.file
 	}
-	if uploadErr != nil {
-		return fmt.Errorf("upload %s: %w", key, uploadErr)
-	}
-	return nil
+	return writeMySQLShipMark(ctx, target.objects, target.bucket, target.dir, mark)
 }
 
 // mysqlBatch runs statements on a pod's mysqld as MOCO's admin over the socket.
