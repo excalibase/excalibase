@@ -234,3 +234,17 @@ func TestRestoreSubmittedCopy_LatestRechecksTheSource(t *testing.T) {
 		t.Fatalf("RestoreSubmittedCopy = %v, restores %d; want ErrCopyNeedsBackups and nothing restored", err, len(adapter.restored))
 	}
 }
+
+// The way out of a project whose database cannot be replaced (EXC-1228): a
+// copy into a new project is read from its backups, whatever state it is in.
+func TestRestoreSubmittedCopy_AProjectARestoreLeftStoppedCanBeCopied(t *testing.T) {
+	adapter := &copyAdapter{configured: true}
+	svc, _ := copyService(t, adapter, func(i *domain.DatabaseInstance) {
+		i.Status, i.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
+	})
+	req := domain.RestoreRequest{NewProjectName: "copy", TargetProjectID: "dst", BackupID: "b-1"}
+
+	if err := svc.RestoreSubmittedCopy(context.Background(), "src", req); err != nil || len(adapter.restored) != 1 {
+		t.Fatalf("RestoreSubmittedCopy = %v, restores %d", err, len(adapter.restored))
+	}
+}
