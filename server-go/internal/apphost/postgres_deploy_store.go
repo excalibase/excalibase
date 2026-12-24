@@ -619,6 +619,7 @@ func scanDeploy(row rowScanner) (*Deploy, error) {
 	if err := json.Unmarshal(config, &d.Config); err != nil {
 		return nil, fmt.Errorf("unmarshal deploy config: %w", err)
 	}
+	d.Spec.Report.nameCopies()
 	d.RedeployOf = redeployOf.String
 	d.Source, d.CommitSHA, d.ImageRef, d.Digest = source.String, commitSHA.String, imageRef.String, digest.String
 	d.FailureReason = failureReason.String
