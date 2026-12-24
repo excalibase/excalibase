@@ -42,6 +42,8 @@ type serverlessParts struct {
 	serverless ServerlessSwitch
 	// restartWatchers replaces RestartReplication after a wake; tests set it, nil uses the real one.
 	restartWatchers func(context.Context, *domain.DatabaseInstance) error
+	// awakeHolder keeps a serverless database awake for an operation (EXC-1164).
+	awakeHolder AwakeHolder
 }
 
 // sizeDatabase fixes a new database's copies, then whether it is serverless.

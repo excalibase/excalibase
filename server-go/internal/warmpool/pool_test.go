@@ -220,6 +220,7 @@ func newPoolWorld(t *testing.T, steps *fakeSteps) *poolWorld {
 			w.woken = append(w.woken, db.ProjectID)
 			return nil
 		},
+		Held: nothingHeld,
 		Active: func(context.Context, string) (bool, error) {
 			w.activeAsked++
 			if w.leases.taken == w.leases.released {
@@ -486,7 +487,7 @@ func TestNewPoolNeedsItsParts(t *testing.T) {
 	steps := warmSteps()
 	good := PoolConfig{Leases: &fakeLeases{}, Attacher: &fakeAttacher{steps: steps}, Steps: steps, Record: &memRecorder{}, Holder: "h", Warm: warmSize,
 		Timeouts: Timeouts{Poll: 1, Stop: 1, Start: 1, Resize: 1, Ready: 1},
-		Active:   func(context.Context, string) (bool, error) { return true, nil }}
+		Active:   func(context.Context, string) (bool, error) { return true, nil }, Held: nothingHeld}
 	if _, err := NewPool(good); err != nil {
 		t.Fatal(err)
 	}
@@ -496,6 +497,7 @@ func TestNewPoolNeedsItsParts(t *testing.T) {
 		"warm":    func(c *PoolConfig) { c.Warm = Size{} },
 		"timeout": func(c *PoolConfig) { c.Timeouts.Ready = 0 },
 		"active":  func(c *PoolConfig) { c.Active = nil },
+		"holds":   func(c *PoolConfig) { c.Held = nil },
 	}
 	for name, mutate := range breaks {
 		cfg := good
@@ -591,3 +593,5 @@ func TestPoolReportsBothErrorsWhenTheStepAndTheReleaseFail(t *testing.T) {
 		t.Fatalf("records %+v", w.record.records)
 	}
 }
+
+func nothingHeld(context.Context, string) (bool, error) { return false, nil }

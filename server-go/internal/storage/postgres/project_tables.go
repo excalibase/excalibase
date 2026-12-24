@@ -60,6 +60,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"request_metrics":                   ScopeDatabase,
 	"retained_backups":                  ScopeDatabase,
 	"serverless_waker_routes":           ScopeDatabase,
+	"serverless_holds":                  ScopeDatabase,
 	"sign_in_mail_sends":                ScopeDatabase,
 	"storage_buckets":                   ScopeDatabase,
 	"storage_quota":                     ScopeDatabase,

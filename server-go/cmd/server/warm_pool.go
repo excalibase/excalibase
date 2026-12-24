@@ -49,7 +49,19 @@ const (
 	// operation on the project before it reports the watchers stopped.
 	afterWakeProjectWait = 30 * time.Second
 	afterWakeProjectPoll = time.Second
+	// holdTTL is how long an operation's hold lasts unless renewed; holdWait
+	// bounds its wait for a sleep or wake under way, a watcher restart included.
+	holdTTL  = 2 * time.Minute
+	holdWait = 3 * time.Minute
+	holdPoll = time.Second
 )
+
+// newAwakeKeeper holds databases awake for operations on them (EXC-1164).
+func newAwakeKeeper(store warmPoolStore, kube k8s.KubeClient, pool warmpool.AwakeKeeper, woken func(context.Context, warmpool.Database) error) (*warmpool.Keeper, error) {
+	return warmpool.NewKeeper(warmpool.KeeperConfig{
+		Holds: store, Pool: pool, Clusters: kube, TTL: holdTTL, Wait: holdWait, Poll: holdPoll, Woken: woken,
+	})
+}
 
 // afterWakeRestart restarts the woken project's watchers by its id.
 func afterWakeRestart(restart func(ctx context.Context, projectID string) error) func(context.Context, warmpool.Database) error {
@@ -83,6 +95,7 @@ type warmPoolStore interface {
 	storage.WarmDiskLeaseStore
 	storage.InstanceStore
 	storage.WakerRouteStore
+	storage.ServerlessHoldStore
 	warmpool.AuditLog
 }
 
@@ -173,7 +186,7 @@ func buildPool(deps poolDeps) (*warmpool.Pool, error) {
 		Leases: deps.fence, Attacher: deps.attacher, Steps: steps,
 		Record: warmpool.NewAuditRecorder(deps.store, metrics.WarmPool{}, time.Now),
 		Holder: deps.holder, Warm: warmPodSize, Timeouts: warmPoolTimeouts,
-		Active: service.ProjectActive(deps.store), AfterWake: deps.afterWake, Room: deps.room,
+		Active: service.ProjectActive(deps.store), Held: deps.store.ServerlessHeld, AfterWake: deps.afterWake, Room: deps.room,
 	})
 }
 
@@ -216,6 +229,9 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 		log.Fatal(err)
 	}
 	offerServerless(provSvc, parts.hibernation, waker != nil)
+	if err := wireAwakeKeeper(provSvc, store, kube, parts.pool, waker); err != nil {
+		log.Fatal(err)
+	}
 	parts.loop.Start(context.Background(), warmPoolInterval)
 	if waker == nil {
 		log.Print("serverless warm pool: on; the planner runs on the leading replica, the idle sleep is off")
@@ -234,4 +250,20 @@ func offerServerless(provSvc *service.ProvisioningService, sw service.Serverless
 	if provSvc != nil && wakerReachable {
 		provSvc.SetServerlessSwitch(sw)
 	}
+}
+
+// wireAwakeKeeper gives the service its holds; with no waker there is no route to record a wake on.
+func wireAwakeKeeper(provSvc *service.ProvisioningService, store warmPoolStore, kube k8s.KubeClient, pool warmpool.AwakeKeeper, waker *serverlessWaker) error {
+	var woken func(context.Context, warmpool.Database) error
+	if waker != nil {
+		woken = waker.wake.RecordWake
+	}
+	keeper, err := newAwakeKeeper(store, kube, pool, woken)
+	if err != nil {
+		return err
+	}
+	if provSvc != nil {
+		provSvc.SetAwakeHolder(keeper)
+	}
+	return nil
 }

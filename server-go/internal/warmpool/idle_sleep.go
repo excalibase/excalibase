@@ -64,6 +64,8 @@ type SleepLoopConfig struct {
 	Clusters ClusterReader
 	Disks    DiskInspector
 	Leader   Leader
+	// Held reports whether an operation holds the database awake.
+	Held func(ctx context.Context, projectID string) (bool, error)
 	// IdleAfter is how long a database goes without client work before it sleeps.
 	IdleAfter time.Duration
 	// ListenWait bounds the wait for the waker to listen on a port.
@@ -75,6 +77,9 @@ type SleepLoopConfig struct {
 	// and the watchers, so the pass must not drop the route under it.
 	WakeGrace time.Duration
 	Now       func() time.Time
+	// PassGap is the longest pause between two passes that still counts as
+	// watching; zero means defaultPassGap.
+	PassGap time.Duration
 }
 
 // defaultWakeGrace outlasts the waker's 90 s hold and a wake's own waits.
@@ -88,7 +93,12 @@ type SleepLoop struct {
 	// wakingSince is when the pass first found a database awake behind a route
 	// that says asleep. Only the pass reads and writes it.
 	wakingSince map[string]time.Time
+	// lookedAt is when the last pass that could look ended.
+	lookedAt time.Time
 }
+
+// defaultPassGap is two of the server's one-minute passes.
+const defaultPassGap = 2 * time.Minute
 
 // SleepReport is what one pass did.
 type SleepReport struct {
@@ -100,7 +110,7 @@ type SleepReport struct {
 // NewSleepLoop returns the sleep loop.
 func NewSleepLoop(cfg SleepLoopConfig) (*SleepLoop, error) {
 	if cfg.Source == nil || cfg.Activity == nil || cfg.Tracker == nil || cfg.Pool == nil || cfg.Routes == nil ||
-		cfg.Public == nil || cfg.Clusters == nil || cfg.Disks == nil || cfg.Leader == nil {
+		cfg.Public == nil || cfg.Clusters == nil || cfg.Disks == nil || cfg.Leader == nil || cfg.Held == nil {
 		return nil, errors.New("warmpool: the sleep loop needs every collaborator")
 	}
 	if cfg.IdleAfter <= 0 || cfg.ListenWait <= 0 || cfg.ListenPoll <= 0 {
@@ -111,6 +121,9 @@ func NewSleepLoop(cfg SleepLoopConfig) (*SleepLoop, error) {
 	}
 	if cfg.WakeGrace <= 0 {
 		cfg.WakeGrace = defaultWakeGrace
+	}
+	if cfg.PassGap <= 0 {
+		cfg.PassGap = defaultPassGap
 	}
 	return &SleepLoop{cfg: cfg, wakingSince: map[string]time.Time{}}, nil
 }
@@ -147,14 +160,21 @@ func (l *SleepLoop) Pass(ctx context.Context) SleepReport {
 		if err != nil {
 			report.Failed = append(report.Failed, fmt.Errorf("leadership: %w", err))
 		}
+		l.forgetIdle()
 		return report
 	}
 	report.Led = true
 	list, err := l.cfg.Source.Serverless(ctx)
 	if err != nil {
 		report.Failed = append(report.Failed, err)
+		l.forgetIdle()
 		return report
 	}
+	// After a pause (the store hung, the pass did not run) nothing was seen.
+	if !l.lookedAt.IsZero() && l.cfg.Now().Sub(l.lookedAt) >= l.cfg.PassGap {
+		l.forgetIdle()
+	}
+	defer func() { l.lookedAt = l.cfg.Now() }()
 	if err := l.dropUnlisted(ctx, list); err != nil {
 		report.Failed = append(report.Failed, err)
 	}
@@ -174,6 +194,10 @@ func (l *SleepLoop) Pass(ctx context.Context) SleepReport {
 	l.cfg.Tracker.Retain(awake)
 	return report
 }
+
+// forgetIdle starts every database's idle time again: what happened while the
+// pass could not look is unknown, and a hold may not be renewed yet.
+func (l *SleepLoop) forgetIdle() { l.cfg.Tracker.Retain(nil) }
 
 // dropUnlisted gives back the port of a route whose project is no longer a
 // listed serverless database (deleted, paused, made always-on) and drops the
@@ -225,10 +249,22 @@ func (l *SleepLoop) look(ctx context.Context, db ServerlessDB) (bool, error) {
 		return false, l.settleAwake(ctx, db, route)
 	}
 	delete(l.wakingSince, db.DB.ProjectID)
+	if held, err := l.held(ctx, db.DB.ProjectID); held || err != nil {
+		return false, err
+	}
 	if !l.idle(ctx, db) {
 		return false, nil
 	}
 	return l.sleep(ctx, db)
+}
+
+// held: an operation keeps the database awake, and its idle time starts again after.
+func (l *SleepLoop) held(ctx context.Context, projectID string) (bool, error) {
+	held, err := l.cfg.Held(ctx, projectID)
+	if held || err != nil {
+		l.cfg.Tracker.Unreadable(projectID, l.cfg.Now())
+	}
+	return held, err
 }
 
 // settleAwake gives the port back of an awake database that still has a route,
@@ -277,6 +313,9 @@ func (l *SleepLoop) sleep(ctx context.Context, db ServerlessDB) (bool, error) {
 		return false, l.giveBack(ctx, db)
 	}
 	sleepErr := l.cfg.Pool.SleepWarm(ctx, db.DB)
+	if errors.Is(sleepErr, ErrHeld) {
+		return false, l.giveBack(ctx, db)
+	}
 	if sleepErr != nil && !l.fenced(ctx, db) {
 		return false, errors.Join(sleepErr, l.giveBack(ctx, db))
 	}
