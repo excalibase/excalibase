@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 export function SitesUnavailable({ projectId }: { readonly projectId: string }) {
   return (
     <p className="text-xs text-text-tertiary" data-testid="sites-unavailable">
-      Static frontend hosting isn&apos;t available on this install; deploy your frontend as a{' '}
+      Static frontend hosting isn&apos;t available here; deploy your frontend as a{' '}
       <Link to={`/project/${projectId}/containers`} className="text-purple-400 hover:underline">
         container
       </Link>

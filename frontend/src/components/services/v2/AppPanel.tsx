@@ -18,7 +18,7 @@ function MetricsTab({ projectId }: { readonly projectId: string }) {
   if (enabled) return <ProjectContainersSection projectId={projectId} />;
   return (
     <p className="text-sm text-text-secondary">
-      Per-app metrics are not available on this installation. The project&apos;s resource use is on the{' '}
+      Per-app metrics are not available here. The project&apos;s resource use is on the{' '}
       <Link to={`/project/${projectId}/monitoring/metrics`} className="text-purple-400 hover:underline">Metrics</Link> tab.
     </p>
   );

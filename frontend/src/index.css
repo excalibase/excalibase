@@ -16,6 +16,17 @@
   --text-secondary:   #4b5563;  /* gray-600  */
   --text-tertiary:    #5f6675;  /* 5:1 on the light surfaces */
   --bg-input:         #ffffff;
+  /* State colours: the text is at least 4.5:1 on the light surfaces */
+  --ok-text:          #146c34;
+  --ok-surface:       #ecfdf3;
+  --ok-border:        #a6dfbb;
+  --warn-text:        #854d0e;
+  --warn-surface:     #fef7e6;
+  --warn-header:      #fdf0d0;
+  --warn-border:      #efd08f;
+  --bad-text:         #a81b1b;
+  --bad-surface:      #fef2f2;
+  --bad-border:       #f3bcbc;
   color-scheme: light;
   /* Accent — RGB channels so bg-accent-primary/10 etc. work */
   --accent-primary:       147 51 234;   /* purple-600 */
@@ -36,6 +47,16 @@
   --text-primary:     #e7e9ef;
   --text-secondary:   #c7ccd8;
   --text-tertiary:    #9aa1b2;  /* 7.3:1 on the canvas */
+  --ok-text:          #7ee2a8;
+  --ok-surface:       #12211a;
+  --ok-border:        #2f5a43;
+  --warn-text:        #f0c674;
+  --warn-surface:     #2a1f12;
+  --warn-header:      #1d1710;
+  --warn-border:      #5c4320;
+  --bad-text:         #ffb4b4;
+  --bad-surface:      #241416;
+  --bad-border:       #5c2a2a;
   --accent-primary:       105 70 230;   /* #6946e6, white text 5.8:1 */
   --accent-primary-hover: 185 164 255;  /* #b9a4ff link and focus */
   color-scheme: dark;
@@ -52,6 +73,11 @@
     color: var(--text-tertiary);
     opacity: 1;
   }
+}
+
+/* A page's vertical spacing must not push a dim layer written inside it below the top. */
+.fixed.inset-0 {
+  margin: 0 !important;
 }
 
 /* ── Controls: one look on every page ───────────────── */

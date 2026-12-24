@@ -103,7 +103,7 @@ describe('PublicPortCard', () => {
   test('says so, with no control, when the endpoint reports public ports are not offered', async () => {
     renderCard({ ...closed, publicOffered: false });
     expect(await screen.findByTestId('public-port-unavailable')).toHaveTextContent(
-      /does not offer public database ports/i,
+      /public database ports are not offered here/i,
     );
     expect(screen.queryByTestId('public-port-toggle')).toBeNull();
     expect(screen.queryByTestId('public-port-state')).toBeNull();

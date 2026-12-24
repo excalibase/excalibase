@@ -46,7 +46,7 @@ function Body({ projectId, tunnel, change }: { readonly projectId: string; reado
         A tunnel lets tools on your computer reach this database through SSH, without a public port. It goes to the database only: it is not a shell, and it does not log you in to a server or to your apps.
       </p>
       {change.isError && <Alert>{serverErrorMessage(change.error, 'Could not change the switch')}</Alert>}
-      {access?.status === 'not_configured' && <p role="status" className="text-warn-text">SSH is not set up on this installation yet.</p>}
+      {access?.status === 'not_configured' && <p role="status" className="text-warn-text">SSH is not set up here yet.</p>}
       {access?.status === 'unavailable' && <p role="status" className="text-warn-text">The SSH details cannot be read right now. Try again in a moment.</p>}
       {tunnel.canChange
         ? <Switch tunnel={tunnel} change={change} />

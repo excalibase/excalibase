@@ -16,7 +16,7 @@ export function SnapshotsView({ project }: { readonly project: DatabaseInstance 
   if (project.documentDb === true && project.deploymentMode === 'docker') {
     return (
       <div data-testid="snapshots-page">
-        <ViewHead title="Snapshots" description="Snapshot export is not available for DocumentDB projects on this install. To restore a database, use Backups." />
+        <ViewHead title="Snapshots" description="Snapshot export is not available for DocumentDB projects. To restore a database, use Backups." />
       </div>
     );
   }

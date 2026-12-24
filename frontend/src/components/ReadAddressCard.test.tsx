@@ -188,7 +188,7 @@ describe('ReadAddressCard', () => {
   test('an installation without public ports keeps the apps note', async () => {
     renderCard({ ...replicas, publicOffered: false, publicOpen: false });
     expect(await screen.findByTestId('apps-database-url-note')).toBeInTheDocument();
-    expect(screen.getByText(/does not offer public database ports/)).toBeInTheDocument();
+    expect(screen.getByText(/Public database ports are not offered here/)).toBeInTheDocument();
   });
 
   test('a refusal is shown', async () => {

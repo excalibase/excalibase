@@ -32,8 +32,10 @@ export function ProviderRefusal({ reason }: { readonly reason: string | null }) 
 
 // ProviderButtons shows one link per provider the platform has configured.
 // The whole exchange happens on the server; the browser only follows links.
-export function ProviderButtons({ invite, creditTerms, note }: {
+export function ProviderButtons({ invite, creditTerms, note, onShown }: {
   readonly invite?: string; readonly creditTerms?: string; readonly note?: ReactNode;
+  // Told whether there are provider buttons, and so whether the note is on the page.
+  readonly onShown?: (shown: boolean) => void;
 }) {
   const [providers, setProviders] = useState<string[]>([]);
 
@@ -45,7 +47,10 @@ export function ProviderButtons({ invite, creditTerms, note }: {
     return () => { cancelled = true; };
   }, []);
 
-  if (providers.length === 0) return null;
+  const shown = providers.length > 0;
+  useEffect(() => { onShown?.(shown); }, [shown, onShown]);
+
+  if (!shown) return null;
   const params = new URLSearchParams();
   if (invite) params.set('invite', invite);
   if (creditTerms) params.set('creditTerms', creditTerms);

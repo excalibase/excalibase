@@ -10,7 +10,7 @@ import { DeployForm } from './DeployForm';
 import { ExistingFunctions } from './ExistingFunctions';
 
 // What every surface says when this install runs no function runtime (EXC-965).
-const FUNCTIONS_UNAVAILABLE = 'functions are not available on this install';
+const FUNCTIONS_UNAVAILABLE = 'functions are not available here';
 
 function runtimeTone(status: string | undefined, healthy: boolean | undefined): BadgeTone {
   if (healthy) return 'ok';
@@ -65,7 +65,7 @@ export function DeployFunctionV2() {
     return (
       <div data-testid="functions-unavailable" className="mx-auto max-w-2xl rounded-lg border border-dashed border-border-secondary p-6 text-sm text-text-secondary">
         <p className="font-medium text-text-primary">{FUNCTIONS_UNAVAILABLE}</p>
-        <p className="mt-1">This install ships no function runtime, so functions cannot be deployed or called here.</p>
+        <p className="mt-1">No function runtime is set up, so functions cannot be deployed or called.</p>
       </div>
     );
   }

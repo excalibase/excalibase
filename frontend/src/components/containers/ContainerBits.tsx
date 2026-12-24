@@ -60,7 +60,7 @@ export function HostingGate({ children }: { readonly children: React.ReactNode }
     return (
       <div className="rounded-lg border border-dashed border-border-secondary px-4 py-8 text-center" data-testid="containers-unavailable">
         <p className="text-sm text-text-primary">
-          Containers are not available on this installation.
+          Containers are not available here.
         </p>
         <p className="text-xs text-text-tertiary mt-1">An administrator can turn app hosting on.</p>
       </div>

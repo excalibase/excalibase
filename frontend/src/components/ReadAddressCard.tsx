@@ -132,7 +132,7 @@ function PublicReadPort({
   if (!view.publicOffered) {
     return (
       <p className="text-xs text-text-tertiary">
-        This installation does not offer public database ports.
+        Public database ports are not offered here.
       </p>
     );
   }

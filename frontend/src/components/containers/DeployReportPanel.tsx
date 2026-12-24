@@ -1,6 +1,7 @@
 import type { Deploy, PreDeployRun, RollbackOutcome, StrategyReport } from '../../api/apps';
 import { restartableDeployId, SwitchBackButton, warmDeployId } from './SwitchBackButton';
 import { CanaryBanner } from './CanaryBanner';
+import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { countOf } from '../../utils/plural';
 
 const ROLLBACK_HEADLINE: Record<RollbackOutcome, string> = {
@@ -76,13 +77,22 @@ function strategyLine(strategy: StrategyReport): string {
       if (strategy.switchedBackAt) {
         return `Blue-green: traffic was switched back to this version. The version before it stays warm${until}, so you can switch again.`;
       }
-      return `Blue-green: all traffic moved to the new version at once. The old version stays warm${until}; it will be billed while it runs once surge billing is on.`;
+      return `Blue-green: all traffic moved to the new version at once. The old version stays warm${until}.`;
     }
     case 'preparing':
       return 'Blue-green: the new version is starting beside the old one, which keeps serving.';
     default:
       return 'Blue-green: all traffic moved to the new version at once.';
   }
+}
+
+const keepsWarmVersion = (strategy: StrategyReport | undefined): boolean =>
+  strategy?.kind === 'blue-green' && strategy.phase === 'standby' && !strategy.switchedBackAt;
+
+// Said only where usage is metered: there the warm copies are billed like any other.
+function WarmBilled() {
+  const { enabled: metered } = useFeatureEnabled('creditburn');
+  return metered ? <> Its CPU and memory are billed to your credit while it runs.</> : null;
 }
 
 function minutesOrSeconds(seconds: number): string {
@@ -158,6 +168,7 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
       {strategy && (
         <p className="text-sm text-text-secondary" data-testid="strategy-line">
           {strategy}
+          {keepsWarmVersion(report.strategy) && <WarmBilled />}
         </p>
       )}
       {deploy.status === 'canary' && <CanaryBanner deploy={deploy} />}

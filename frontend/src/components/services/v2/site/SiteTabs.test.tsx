@@ -29,6 +29,13 @@ describe('site Deploys & access tab', () => {
     expect(within(card).getByText(/The newer deploy failed, so visitors still see this one/)).toBeInTheDocument();
   });
 
+  test('a site with nothing live offers no link to open', async () => {
+    world.deploys = [deploy('d1', 'FAILED')];
+    renderSite('deploys');
+    const card = (await screen.findByText('Nothing is live yet. Publish a version to put the site online.')).closest('section') as HTMLElement;
+    expect(within(card).queryByRole('link', { name: /Open site/ })).not.toBeInTheDocument();
+  });
+
   test('the table lists status, files, who, when, with Roll back only for a replaced deploy', async () => {
     renderSite('deploys');
     const table = await screen.findByRole('table', { name: 'Deploys' });

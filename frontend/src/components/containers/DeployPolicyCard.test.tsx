@@ -204,12 +204,21 @@ describe('DeployPolicyCard', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(/between 1 and 60 minutes/i);
     });
 
-    test('the old copies are said to be billed only once surge billing lands', async () => {
-      withFeature(true);
+    test.each([
+      [true, true],
+      [false, false],
+    ])('with credit metering %s the help says the old copies are billed: %s', async (metered, billed) => {
+      vi.mocked(api.get).mockImplementation((url: string) =>
+        url === '/config'
+          ? Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { app_blue_green: true, creditburn: metered } } } as never)
+          : Promise.reject(new Error(`unexpected GET ${url}`)),
+      );
       mount();
       await screen.findByTestId('deploy-strategy');
-      expect(screen.getByTestId('strategy-help')).toHaveTextContent(/will be billed/i);
-      expect(screen.getByTestId('strategy-help')).not.toHaveTextContent(/you pay/i);
+      const help = screen.getByTestId('strategy-help');
+      if (billed) await waitFor(() => expect(help).toHaveTextContent(/billed to your credit/i));
+      else expect(help).not.toHaveTextContent(/billed/i);
+      expect(help).not.toHaveTextContent(/surge billing/i);
     });
   });
 

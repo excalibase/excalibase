@@ -68,7 +68,7 @@ describe('DeployFunctionV2', () => {
   test('an install with no function runtime says so and asks for nothing', async () => {
     world.offered = false;
     mount();
-    expect(await screen.findByTestId('functions-unavailable')).toHaveTextContent('functions are not available on this install');
+    expect(await screen.findByTestId('functions-unavailable')).toHaveTextContent('functions are not available here');
     expect(vi.mocked(api.get).mock.calls.map(([u]) => u)).not.toContain('/projects/p1/functions');
   });
 

@@ -1,7 +1,14 @@
-import { describe, test, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, test, expect, vi } from 'vitest';
+import { render as mount, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
+import { api } from '../../api/client';
 import { DeployReportPanel } from './DeployReportPanel';
 import type { Deploy, DeployReport } from '../../api/apps';
+
+vi.mock('../../api/client', () => ({ api: { get: vi.fn(async () => ({ data: {} })), post: vi.fn() } }));
+
+const render = (ui: ReactElement) => mount(ui, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> });
 
 function deploy(status: Deploy['status'], report?: DeployReport): Deploy {
   return {
@@ -163,6 +170,18 @@ describe('DeployReportPanel strategy (EXC-918)', () => {
     );
     expect(screen.getByTestId('strategy-line')).toHaveTextContent(/blue-green/i);
     expect(screen.getByTestId('strategy-line')).toHaveTextContent(/old version.*warm until/i);
+  });
+
+  test.each([
+    [true, true],
+    [false, false],
+  ])('with credit metering %s the warm version is said to be billed: %s', async (metered, billed) => {
+    vi.mocked(api.get).mockResolvedValue({ data: { features: { creditburn: metered } } } as never);
+    render(<DeployReportPanel deploy={deploy('succeeded', { strategy: { kind: 'blue-green', phase: 'standby' } })} />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    const line = screen.getByTestId('strategy-line');
+    if (billed) await waitFor(() => expect(line).toHaveTextContent(/billed to your credit/));
+    else expect(line).not.toHaveTextContent(/billed/);
   });
 
   test('a strategy that could not be used says why the deploy rolled', () => {

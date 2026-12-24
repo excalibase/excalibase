@@ -19,6 +19,10 @@ const parsers: Record<QueryPart, (text: string) => unknown> = {
   projection: parseProject,
 };
 
+const examples: Record<QueryPart, string> = { filter: '{ name: "Ada" }', sort: '{ name: 1 }', projection: '{ name: 1 }' };
+
+const CHECK = 'check its braces, quotes and commas. Example:';
+
 function isDocument(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -33,8 +37,8 @@ export function toServerQuery(text: QueryText): ServerQueryResult {
     let parsed: unknown;
     try {
       parsed = parsers[part](source);
-    } catch (err) {
-      return { ok: false, part, error: `The ${part} does not parse: ${(err as Error).message.split('\n')[0]}` };
+    } catch {
+      return { ok: false, part, error: `The ${part} cannot be read: ${CHECK} ${examples[part]}` };
     }
     if (parsed === null || parsed === undefined) continue;
     if (!isDocument(parsed)) {
@@ -107,8 +111,8 @@ export function parseDocumentText(text: string): DocumentTextResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (err) {
-    return { ok: false, error: `Not valid JSON: ${(err as Error).message}` };
+  } catch {
+    return { ok: false, error: `This is not valid JSON: ${CHECK} { "name": "Ada" }` };
   }
   return isDocument(parsed) ? { ok: true } : { ok: false, error: 'A document must be a JSON object' };
 }

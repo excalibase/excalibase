@@ -85,7 +85,7 @@ export function QueryBar({ fields, onApply }: QueryBarProps) {
           <RotateCcw className="w-3.5 h-3.5" /> Reset
         </button>
         {error && (
-          <span role="alert" className="text-sm text-red-400">
+          <span role="alert" className="text-sm text-bad-text">
             {error}
           </span>
         )}

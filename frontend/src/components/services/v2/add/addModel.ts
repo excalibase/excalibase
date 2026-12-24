@@ -86,6 +86,6 @@ export function unavailableReason(kind: AddKind, services: ProjectServices): Una
   if (kind === 'sibling') return { testId: 'add-another-database-not-offered', text: 'Only an org admin or owner can add another database.' };
   const installed = { app: services.appHosting, site: services.sitesOn, functions: services.functionsOffered, storage: services.storageOffered };
   if (installed[kind] && !services.canDevelop) return { testId: 'add-service-not-allowed', text: 'Adding a service needs the Developer role or above on this project.' };
-  if (kind === 'app') return { testId: 'containers-unavailable', text: 'Containers are not available on this installation. An administrator can turn app hosting on.' };
-  return { testId: 'add-service-unavailable', text: 'This installation does not offer that service.' };
+  if (kind === 'app') return { testId: 'containers-unavailable', text: 'Containers are not available here. An administrator can turn app hosting on.' };
+  return { testId: 'add-service-unavailable', text: 'That service is not available here.' };
 }

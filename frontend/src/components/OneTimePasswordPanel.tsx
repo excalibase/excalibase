@@ -32,7 +32,7 @@ function shownAddress(address: ConnectAddress): Shown {
 
 const NOT_REACHABLE_TEXT = 'Not reachable from the internet';
 const NOT_READY = 'Shown when the database is ready';
-const COULD_NOT_LOAD = 'Couldn\u2019t load the login name \u2014 see the project\u2019s Connection Credentials';
+const COULD_NOT_LOAD = 'Couldn\u2019t load the login name \u2014 see Database, then Connect';
 
 function Field({ testId, label, value }: { readonly testId: string; readonly label: string; readonly value: string }) {
   return (
@@ -77,7 +77,7 @@ export function OneTimePasswordPanel({ projectId, password, address, database, u
       </div>
       {address.kind === 'none' && (
         <p className="text-xs text-text-tertiary" data-testid="otp-address-hint">
-          The host and port appear under Connection Credentials on the project&apos;s page once public access is turned on.
+          The host and port appear under Database, then Connect, once public access is turned on.
         </p>
       )}
       <div className="flex items-center gap-2">
@@ -101,7 +101,7 @@ export function OneTimePasswordPanel({ projectId, password, address, database, u
               <Download className="w-4 h-4" /> Download CSV
             </button>
             <span className="text-xs text-text-tertiary" data-testid="otp-csv-reason">
-              {gaveUp ? 'Unavailable: see Connection Credentials on the project page' : 'Available when the database is ready'}
+              {gaveUp ? 'Unavailable: see Database, then Connect' : 'Available when the database is ready'}
             </span>
           </span>
         ) : (

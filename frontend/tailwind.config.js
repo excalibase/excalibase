@@ -39,9 +39,9 @@ export default {
           500: '#6946e6', 600: '#6946e6', 700: '#5a3bd0', 800: '#4a30ad', 900: '#3a2688', 950: '#1f1a33',
         },
         // Semantic surfaces, borders and text of the board (badges, notices, toasts)
-        'ok-surface': '#12211a', 'ok-border': '#2f5a43', 'ok-text': '#7ee2a8',
-        'warn-surface': '#2a1f12', 'warn-header': '#1d1710', 'warn-border': '#5c4320', 'warn-text': '#f0c674',
-        'bad-surface': '#241416', 'bad-border': '#5c2a2a', 'bad-text': '#ffb4b4',
+        'ok-surface': 'var(--ok-surface)', 'ok-border': 'var(--ok-border)', 'ok-text': 'var(--ok-text)',
+        'warn-surface': 'var(--warn-surface)', 'warn-header': 'var(--warn-header)', 'warn-border': 'var(--warn-border)', 'warn-text': 'var(--warn-text)',
+        'bad-surface': 'var(--bad-surface)', 'bad-border': 'var(--bad-border)', 'bad-text': 'var(--bad-text)',
         'bg-input': 'var(--bg-input)',
         // Semantic — fixed
         'color-success': '#22c55e',

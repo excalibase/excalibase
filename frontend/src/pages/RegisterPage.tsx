@@ -35,6 +35,7 @@ function SignUpForm() {
   const [loading, setLoading] = useState(false);
   const creditTerms = useCreditTerms();
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [social, setSocial] = useState(false);
   const acceptedTerms = creditTerms && termsAccepted ? creditTerms.termsVersion : undefined;
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [usernameTouched, setUsernameTouched] = useState(false);
@@ -106,7 +107,7 @@ function SignUpForm() {
 
       <CreditTermsBox accepted={termsAccepted} onChange={setTermsAccepted} disabled={loading} />
 
-      <ProviderButtons invite={inviteToken || undefined} creditTerms={acceptedTerms} note={<LegalConsent />} />
+      <ProviderButtons invite={inviteToken || undefined} creditTerms={acceptedTerms} note={<LegalConsent />} onShown={setSocial} />
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
         <div className="flex flex-col gap-4">
@@ -133,7 +134,8 @@ function SignUpForm() {
         {error && <AuthAlert>{error}</AuthAlert>}
 
         <AuthButton type="submit" disabled={loading || !newPasswordReady(password, confirm)} busy={loading} label="Create account" busyLabel="Creating account..." />
-        <LegalConsent />
+        {/* Said once: under the provider buttons when there are any, else here. */}
+        {!social && <LegalConsent />}
       </form>
 
       <p className="m-0 text-center text-text-tertiary">

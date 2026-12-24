@@ -48,7 +48,7 @@ function stub(world: World) {
     if (url.endsWith('/storage/buckets') && world.bucketsMissing) return Promise.reject(Object.assign(new Error('Request failed with status code 404'), { response: { status: 404, data: {} } }));
     if (url.endsWith('/storage/buckets')) return world.bucketsError ? Promise.reject(new Error('buckets down')) : data(world.buckets ?? []);
     if (url.endsWith('/functions') && world.functionsMissing) return Promise.reject(Object.assign(new Error('Request failed with status code 404'), { response: { status: 404, data: {} } }));
-    if (url.endsWith('/functions') && world.functionsUnavailable) return Promise.reject(Object.assign(new Error('Request failed with status code 503'), { response: { status: 503, data: { error: 'functions are not available on this install', code: 'functions_unavailable' } } }));
+    if (url.endsWith('/functions') && world.functionsUnavailable) return Promise.reject(Object.assign(new Error('Request failed with status code 503'), { response: { status: 503, data: { error: 'functions are not available here', code: 'functions_unavailable' } } }));
     if (url.endsWith('/functions') && world.functionsError) return Promise.reject(new Error('functions down'));
     if (url.endsWith('/functions/runtime/status')) return data({ status: 'healthy', healthy: true });
     if (url.endsWith('/functions')) return data(world.functions ?? []);
@@ -360,7 +360,7 @@ describe('ProjectServicesPage', () => {
       stub({ config: { sites: false }, apps: [app] });
       renderAt('/project/p1');
       const hint = await screen.findByTestId('sites-unavailable');
-      expect(hint).toHaveTextContent("Static frontend hosting isn't available on this install; deploy your frontend as a container.");
+      expect(hint).toHaveTextContent("Static frontend hosting isn't available here; deploy your frontend as a container.");
       expect(within(hint).getByRole('link', { name: 'container' })).toHaveAttribute('href', '/project/p1/containers');
     });
 

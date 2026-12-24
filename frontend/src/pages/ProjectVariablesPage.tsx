@@ -109,7 +109,7 @@ export function ProjectVariablesPage() {
         </p>
       ))}
       {!isLoading && !appHosting && !sitesOffered && (
-        <p className="text-sm text-text-secondary" data-testid="variables-not-offered">App hosting is not offered on this install, so there are no services with variables.</p>
+        <p className="text-sm text-text-secondary" data-testid="variables-not-offered">App hosting is not offered here, so there are no services with variables.</p>
       )}
       {!isLoading && (appHosting || sitesOffered) && !hasProblem && services.length === 0 && (
         <p className="text-sm text-text-secondary">No services with variables yet.</p>

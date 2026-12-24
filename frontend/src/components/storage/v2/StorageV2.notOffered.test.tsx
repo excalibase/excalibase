@@ -18,7 +18,7 @@ describe('the storage page typed by hand on an install with no file storage', ()
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('File storage is not offered on this install.')).toBeInTheDocument();
+    expect(await screen.findByText('File storage is not offered here.')).toBeInTheDocument();
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).not.toContain('/projects/p1/storage/buckets');
     expect(screen.queryByRole('button', { name: 'New bucket' })).not.toBeInTheDocument();
   });

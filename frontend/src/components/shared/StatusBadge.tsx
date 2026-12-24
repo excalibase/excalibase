@@ -19,10 +19,10 @@ interface StatusBadgeProps {
 type Tone = 'red' | 'green' | 'amber' | 'blue' | 'neutral';
 
 const TONES: Record<Tone, string> = {
-  red: 'bg-red-500/10 text-red-400 border-red-500/30',
-  green: 'bg-green-500/10 text-green-400 border-green-500/30',
-  amber: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
-  blue: 'bg-blue-500/10 text-blue-400 border-blue-500/30',
+  red: 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/30',
+  green: 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/30',
+  amber: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30',
+  blue: 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/30',
   neutral: 'bg-bg-tertiary text-text-tertiary border-border-secondary',
 };
 
