@@ -34,6 +34,13 @@ func (a *rolloutAlerts) seen() (stuck, resolved []string) {
 	return append([]string{}, a.stuck...), append([]string{}, a.resolved...)
 }
 
+// servingCluster is a cluster whose ready pod has all that must be in force.
+type servingCluster struct{ *k8s.MockClient }
+
+func (servingCluster) DenoRuntimeServable(context.Context, string, k8s.DenoRuntimeSpec) (bool, error) {
+	return true, nil
+}
+
 // updatedPlatform is a provisioning that has just restarted over a runtime with one function, whose new pod
 // does not become ready until finish is closed.
 func updatedPlatform(t *testing.T, servable bool) (restartFixture, *rolloutAlerts, chan struct{}) {
@@ -52,15 +59,17 @@ func updatedPlatform(t *testing.T, servable bool) (restartFixture, *rolloutAlert
 			return k8s.DenoRuntimeRollingOut, nil
 		}
 	}
-	f.k8s.DenoServable = servable
+	if servable {
+		f.handler.k8sClient = servingCluster{f.k8s}
+	}
 	f.handler.clients = map[string]*edgefn.RuntimeClient{}
 	f.handler.runtimeWait.coldStart = 200 * time.Millisecond
 	f.handler.rolloutPoll = 10 * time.Millisecond
 	alerts := &rolloutAlerts{}
 	f.handler.SetRolloutAlerter(alerts)
-	ctx, stop := context.WithCancel(context.Background())
-	f.handler.rolloutContext = ctx
-	t.Cleanup(func() { stop(); f.handler.rolloutWatches.Wait() })
+	stop := make(chan struct{})
+	f.handler.stopWatches = stop
+	t.Cleanup(func() { close(stop); f.handler.rolloutWatches.Wait() })
 	return f, alerts, finish
 }
 

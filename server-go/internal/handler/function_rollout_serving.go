@@ -22,6 +22,8 @@ const (
 	forCall
 )
 
+const logRolloutUnread = "WARN: read function runtime rollout in %s: %v"
+
 // defaultRolloutPoll is how often a watched rollout is looked at.
 const defaultRolloutPoll = 10 * time.Second
 
@@ -35,8 +37,8 @@ type RolloutAlerter interface {
 type rollouts struct {
 	release        k8s.ReleaseStamp
 	rolloutAlerter RolloutAlerter
-	// rolloutContext ends the watches; nil means the process's life.
-	rolloutContext context.Context
+	// stopWatches ends the watches when closed; nil means they live as long as the process.
+	stopWatches    <-chan struct{}
 	rolloutPoll    time.Duration
 	rolloutWatches sync.WaitGroup
 	watched        sync.Map
@@ -79,15 +81,11 @@ func (h *FunctionHandler) watchRollout(projectID, namespace string) {
 	if _, watching := h.watched.LoadOrStore(projectID, true); watching {
 		return
 	}
-	ctx := h.rolloutContext
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	h.rolloutWatches.Add(1)
 	go func() {
 		defer h.rolloutWatches.Done()
 		defer h.watched.Delete(projectID)
-		h.followRollout(ctx, projectID, namespace)
+		h.followRollout(context.Background(), projectID, namespace)
 	}()
 }
 
@@ -101,7 +99,7 @@ func (h *FunctionHandler) followRollout(ctx context.Context, projectID, namespac
 		state, err := h.host().Rollout(ctx, namespace)
 		switch {
 		case err != nil:
-			log.Printf("WARN: read function runtime rollout in %s: %v", namespace, err)
+			log.Printf(logRolloutUnread, namespace, err)
 		case state != k8s.DenoRuntimeRollingOut:
 			h.rolloutAlerter.RuntimeRolledOut(ctx, projectID)
 			return
@@ -112,7 +110,7 @@ func (h *FunctionHandler) followRollout(ctx context.Context, projectID, namespac
 			told = true
 		}
 		select {
-		case <-ctx.Done():
+		case <-h.stopWatches:
 			return
 		case <-time.After(poll):
 		}

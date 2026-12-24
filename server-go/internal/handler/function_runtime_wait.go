@@ -66,7 +66,7 @@ func (h *FunctionHandler) waitForRollout(ctx context.Context, namespace string, 
 			return nil
 		}
 		if err != nil {
-			log.Printf("WARN: read function runtime rollout in %s: %v", namespace, err)
+			log.Printf(logRolloutUnread, namespace, err)
 		}
 		if time.Now().Add(h.runtimeWait.poll).After(deadline) {
 			return fmt.Errorf("%w: %s still %v after %s", errRuntimeNotRolledOut, namespace, state, budget)
@@ -92,7 +92,7 @@ func (h *FunctionHandler) runtimeRollout(ctx context.Context, projectID string) 
 	}
 	state, err := host.Rollout(ctx, namespace)
 	if err != nil {
-		log.Printf("WARN: read function runtime rollout in %s: %v", namespace, err)
+		log.Printf(logRolloutUnread, namespace, err)
 		return 0, false
 	}
 	return state, true

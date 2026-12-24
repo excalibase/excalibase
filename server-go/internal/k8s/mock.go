@@ -97,8 +97,6 @@ type MockClient struct {
 	EnsureDenoError error
 	// DenoRolloutFunc answers DenoRuntimeRollout; nil reports an ensured
 	// runtime ready and any other absent.
-	// DenoServable is what DenoRuntimeServable answers.
-	DenoServable    bool
 	DenoRolloutFunc func(namespace string) (DenoRolloutState, error)
 
 	// PublicDBServices — the spec of each project's public database
@@ -1040,13 +1038,6 @@ func (m *MockClient) DenoRuntimeRollout(ctx context.Context, namespace string) (
 		return DenoRuntimeReady, nil
 	}
 	return DenoRuntimeAbsent, nil
-}
-
-func (m *MockClient) DenoRuntimeServable(_ context.Context, namespace string, _ DenoRuntimeSpec) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.Calls = append(m.Calls, "DenoRuntimeServable:"+namespace)
-	return m.DenoServable, nil
 }
 
 func (m *MockClient) GetClusterCapacity(ctx context.Context) (ClusterCapacity, error) {

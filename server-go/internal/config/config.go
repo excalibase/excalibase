@@ -52,12 +52,8 @@ type AppConfig struct {
 	// DenoRuntimeURLEnv is what the operator named as the runtime, empty when nothing; a single host has none unless it does (EXC-965).
 	DenoRuntimeURLEnv string
 	DenoRuntimeSecret string
-	// ReleaseInstall and ReleaseRevision are which install and which update of it this process is, as the
-	// chart names them; empty and 0 when it does not (EXC-1290).
-	ReleaseInstall   string
-	ReleaseRevision  int
-	DenoNamespace    string
-	DenoRuntimeImage string
+	DenoNamespace     string
+	DenoRuntimeImage  string
 	// DenoProvisioningURL is provisioning's in-cluster address a project's
 	// function runtime calls for ctx.storage (EXC-518).
 	DenoProvisioningURL string
@@ -716,8 +712,6 @@ func load() AppConfig {
 		DenoRuntimeURL:                 envOr("DENO_RUNTIME_URL", "http://deno-runtime.serverless.svc.cluster.local:8000"),
 		DenoRuntimeURLEnv:              os.Getenv("DENO_RUNTIME_URL"),
 		DenoRuntimeSecret:              envOr("DENO_RUNTIME_SECRET", ""),
-		ReleaseInstall:                 os.Getenv("EXCALIBASE_RELEASE_ID"),
-		ReleaseRevision:                releaseRevision(os.Getenv("EXCALIBASE_RELEASE_REVISION")),
 		DenoNamespace:                  envOr("DENO_NAMESPACE", "serverless"),
 		DenoRuntimeImage:               os.Getenv("DENO_RUNTIME_IMAGE"),
 		DenoProvisioningURL:            os.Getenv("DENO_PROVISIONING_URL"),

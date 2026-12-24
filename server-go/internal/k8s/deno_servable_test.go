@@ -54,16 +54,22 @@ func TestDenoRuntimeServable(t *testing.T) {
 		"one of two is stale": {[]*corev1.Pod{pod(nil, nil), readyRuntimePod("stale", DenoRuntimeSpec{Image: oldRuntime, RuntimeSecret: "s"})}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := newFakeClient()
-			for _, p := range tc.pods {
-				if _, err := c.clientset.CoreV1().Pods(egressNS).Create(context.Background(), p, metav1.CreateOptions{}); err != nil {
-					t.Fatal(err)
-				}
-			}
+			c := clusterWithPods(t, tc.pods)
 			got, err := c.DenoRuntimeServable(context.Background(), egressNS, wanted)
 			if err != nil || got != tc.want {
 				t.Fatalf("servable %v (%v), want %v", got, err, tc.want)
 			}
 		})
 	}
+}
+
+func clusterWithPods(t *testing.T, pods []*corev1.Pod) *Client {
+	t.Helper()
+	c := newFakeClient()
+	for _, p := range pods {
+		if _, err := c.clientset.CoreV1().Pods(egressNS).Create(context.Background(), p, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
 }

@@ -298,11 +298,7 @@ func runServer(cfg config.AppConfig) {
 	defer schedulerStop()
 	wireBackupScheduler(deps.backupHandler, provSvc, scheduler)
 
-	// A retry that keeps failing is handed to the platform admins (EXC-873), and so is a function runtime
-	// that does not finish rolling out. Wired before anything can call a function.
-	retryEscalator := newRetryEscalator(cfg, deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
-	provSvc.SetRetryEscalator(retryEscalator)
-	fnHandler.SetRolloutAlerter(retryEscalator)
+	retryEscalator := wireRetryEscalator(cfg, sqlStore, deps, provSvc, fnHandler)
 
 	fnSchedHandles := startFunctionScheduler(cfg, sqlStore, fnHandler, projectDB)
 	defer fnSchedHandles.Stop()
