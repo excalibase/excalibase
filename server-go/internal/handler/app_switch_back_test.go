@@ -272,3 +272,11 @@ func TestSwitchBackHandler_WithoutAllowRestartTheServiceIsToldNo(t *testing.T) {
 		t.Error("a restart was allowed by a request that did not ask")
 	}
 }
+
+func TestSwitchBack_AWrongDeployIdSaysWhatIsWrong(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeSwitchBackError(w, apphost.ErrDeployNotFound)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "no deploy of this app has that id") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
