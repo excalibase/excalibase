@@ -99,16 +99,6 @@ func TestAStoppedProjectsBackupsAreKeptUntilARestoreSucceeds(t *testing.T) {
 	lab.wantRetention(t, "7d")
 }
 
-// Whatever status the row has, a sentence naming a copy keeps it.
-func TestBackupsStayKeptWhileTheRowStillNamesACopy(t *testing.T) {
-	lab := newRetentionLab(t)
-	lab.store.pass(domain.StatusRestoring, namedCopy)
-	for _, status := range []domain.ProvisioningStage{"PAUSED", domain.StatusActive} {
-		lab.store.pass(status, namedCopy)
-		lab.wantRetention(t, "")
-	}
-}
-
 func TestAHealthyProjectsStoreIsNotWritten(t *testing.T) {
 	lab := newRetentionLab(t)
 	report := lab.store.pass(domain.StatusActive, "")

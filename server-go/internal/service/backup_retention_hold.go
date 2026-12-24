@@ -43,18 +43,17 @@ func (a *K8sBackupAdapter) KeepBackups(ctx context.Context, inst *domain.Databas
 	return nil
 }
 
-// keepNamedBackups holds retention while the project is being restored, stopped by a restore, or its row
-// still names a copy, and releases it once the project is back in service with none named. A resume clears the
-// row's sentence, so a resumed project is released.
-func keepNamedBackups(ctx context.Context, adapter BackupAdapter, inst *domain.DatabaseInstance) error {
+// holdWhileRestoring holds retention from the start of a restore and gives it back once the project is in
+// service again. A stopped project cannot be paused or resumed, so only a restore that succeeded does that.
+func holdWhileRestoring(ctx context.Context, adapter BackupAdapter, inst *domain.DatabaseInstance) error {
 	keeper, ok := adapter.(BackupKeeper)
 	if !ok {
 		return nil
 	}
-	if inst.Status == string(domain.StatusRestoring) || firstNamedBackup(inst.FailureReason) != "" {
+	switch inst.Status {
+	case string(domain.StatusRestoring):
 		return keeper.KeepBackups(ctx, inst, true)
-	}
-	if inst.Status == string(domain.StatusActive) {
+	case string(domain.StatusActive):
 		return keeper.KeepBackups(ctx, inst, false)
 	}
 	return nil

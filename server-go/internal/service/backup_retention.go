@@ -43,7 +43,7 @@ func (s *BackupService) PurgeExpiredBackups(ctx context.Context) BackupRetention
 		if err != nil {
 			continue
 		}
-		if err := keepNamedBackups(ctx, adapter, inst); err != nil {
+		if err := holdWhileRestoring(ctx, adapter, inst); err != nil {
 			log.Printf("backup retention: %s: %v", inst.ProjectID, err)
 			report.Failed = append(report.Failed, inst.ProjectID)
 			continue
