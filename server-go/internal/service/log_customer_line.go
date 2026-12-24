@@ -76,7 +76,7 @@ type pgauditPart struct {
 // (EXC-1080). The platform's own records and statements are not theirs. singleHost is the project's mode.
 func customerLogLine(raw string, singleHost bool) (string, bool) {
 	text, keep := databaseLogLine(raw, cnpgRecord.text)
-	if !keep || (singleHost && markedPlainLine(raw)) {
+	if !keep || (singleHost && ofThePlatformPlain(raw)) {
 		return "", false
 	}
 	return text, true
@@ -85,17 +85,28 @@ func customerLogLine(raw string, singleHost bool) (string, bool) {
 // auditLogLine is customerLogLine for the audit trail, whose records also say who ran them and where (EXC-1138).
 func auditLogLine(raw string, singleHost bool) (string, bool) {
 	text, keep := databaseLogLine(raw, cnpgRecord.auditText)
-	if !keep || (singleHost && markedPlainLine(raw)) {
+	if !keep || (singleHost && ofThePlatformPlain(raw)) {
 		return "", false
 	}
 	return text, true
 }
 
-// markedPlainLine is a plain line of the platform's statement. It names no login, so the marker tells it apart
-// only on a single host, whose operator is the customer. On Kubernetes (MOCO's mysqld, PostgreSQL's stderr)
-// anyone can write the marker: there only a record's login hides a line.
-func markedPlainLine(raw string) bool {
-	return !strings.HasPrefix(raw, cnpgStart) && strings.Contains(raw, platformsql.Marker)
+// singleHostLine is a single host's plain line: PostgreSQL's time and process number, the login where the
+// process has one (provisioner.SingleHostLogLinePrefix), and the severity.
+var singleHostLine = regexp.MustCompile(`^\d{4}-\d\d-\d\d [0-9:.]+ \S+ \[\d+\] (?:(.*?) )??` +
+	`(?:DEBUG[1-5]?|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC|STATEMENT|DETAIL|HINT|CONTEXT|QUERY|LOCATION):  `)
+
+// ofThePlatformPlain is a single host's plain line of the platform's own. A line that names its login is judged
+// by it, as a Kubernetes record is. A line that names none, from a database not yet reloaded or from MySQL, is
+// told apart by the marker; a statement's later lines start with a tab and are whoever's the first one was.
+func ofThePlatformPlain(raw string) bool {
+	if strings.HasPrefix(raw, cnpgStart) || strings.HasPrefix(raw, "\t") {
+		return false
+	}
+	if line := singleHostLine.FindStringSubmatch(raw); line != nil && line[1] != "" {
+		return cnpgRecord{UserName: line[1]}.ofThePlatform()
+	}
+	return strings.Contains(raw, platformsql.Marker)
 }
 
 // mysqlPlatformAccount is a connection of one of MOCO's own logins, as MySQL's error log names it; the customer's

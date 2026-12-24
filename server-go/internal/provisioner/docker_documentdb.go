@@ -104,6 +104,7 @@ exec postgres -D "$PGDATA" ` + strings.Join(documentDBServerArgs(), " ")
 func documentDBServerArgs() []string {
 	settings := [][2]string{
 		{"listen_addresses", "*"},
+		{"log_line_prefix", SingleHostLogLinePrefix},
 		{"hba_file", documentDBHBAFile},
 		{"shared_preload_libraries", strings.Join(config.DocumentDBPreloadLibraries(), ",")},
 		{config.DocumentDBCronDatabaseSetting, config.DocumentDBDatabase},

@@ -22,7 +22,7 @@ const (
 	ownCronMessage  = `cron job [1-4] (starting: (CALL|SELECT) documentdb_api_internal\.|COMMAND completed: CALL |completed: 1 row\b)`
 	cronBookkeeping = `(insert into|update) cron\.job_run_details `
 	// ownCronPlainLine is the same in a single host's plain log. It counts only where PostgreSQL starts a line
-	// (log_line_prefix '%m [%p] '): a customer's text is further along it, or on a line that starts with a tab.
+	// (provisioner.SingleHostLogLinePrefix; the scheduling process has no login): a customer's text is further along it, or on a line that starts with a tab.
 	ownCronPlainLine = `^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+ [^ ]+ \[[0-9]+\] LOG:  ` + ownCronMessage
 )
 
