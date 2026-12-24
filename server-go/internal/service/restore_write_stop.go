@@ -185,6 +185,8 @@ func (r *InPlaceRestore) forgetStoppedWrites(projectID, run string) error {
 type restoreWriteParts struct {
 	// resumeWrites opens a database a restore stopped writes on (EXC-1219).
 	resumeWrites atomic.Pointer[func(context.Context, *domain.DatabaseInstance) error]
+	// restoreAlerts is told what the recovery pass finds and opens.
+	restoreAlerts atomic.Pointer[RestoreAlerter]
 }
 
 // AddDeletionObserver registers an observer of teardown claims.
@@ -196,6 +198,17 @@ func (s *ProvisioningService) AddDeletionObserver(o DeletionObserver) {
 // pass is already running when the backups are wired.
 func (s *ProvisioningService) SetRestoreWriteResumer(resume func(context.Context, *domain.DatabaseInstance) error) {
 	s.resumeWrites.Store(&resume)
+}
+
+// SetRestoreAlerter wires staff alerts into the recovery pass.
+func (s *ProvisioningService) SetRestoreAlerter(alerter RestoreAlerter) {
+	s.restoreAlerts.Store(&alerter)
+}
+
+func (s *ProvisioningService) restoreAlert(tell func(RestoreAlerter)) {
+	if alerter := s.restoreAlerts.Load(); alerter != nil && *alerter != nil {
+		tell(*alerter)
+	}
 }
 
 // resumeAbandonedWrites lets writes in again on a project whose restore ended,
@@ -222,7 +235,7 @@ func (s *ProvisioningService) resumeAbandonedWrites(ctx context.Context, project
 	defer cancel()
 	if err := (*resume)(resumeCtx, inst); err != nil {
 		log.Printf("ERROR: resume writes of %s: %v", projectID, err)
-		s.stopUnopened(inst)
+		s.stopUnopened(ctx, inst)
 		return
 	}
 	if err := s.recordWritesResumed(ctx, inst); err != nil {
@@ -240,13 +253,14 @@ func leftStopped(inst *domain.DatabaseInstance) bool { return writesStoppedOn(in
 // stopUnopened makes a project whose database cannot be opened one the
 // customer can restore into: a database that does not answer is when they need
 // to. The pass goes on trying to open it.
-func (s *ProvisioningService) stopUnopened(inst *domain.DatabaseInstance) {
+func (s *ProvisioningService) stopUnopened(ctx context.Context, inst *domain.DatabaseInstance) {
 	if !closing(inst) {
 		return
 	}
 	if err := s.store.RecordRestoreInterrupted(inst.ProjectID, domain.RestoreStepRestoreStopped, RestoreWritesStillStopped); err != nil {
 		log.Printf("recover interrupted restore of %s: mark it stopped: %v", inst.ProjectID, err)
 	}
+	s.restoreAlert(func(a RestoreAlerter) { a.DatabaseUnopened(ctx, inst.ProjectID) })
 }
 
 // recordWritesResumed takes the record away.
@@ -266,5 +280,9 @@ func (s *ProvisioningService) recordWritesResumed(ctx context.Context, inst *dom
 			log.Printf("restart replication of %s: %v", inst.ProjectID, err)
 		}
 	}
-	return s.store.UpdateIfStatus(inst, status)
+	if err := s.store.UpdateIfStatus(inst, status); err != nil || !untouched {
+		return err
+	}
+	s.restoreAlert(func(a RestoreAlerter) { a.DatabaseVerified(ctx, inst.ProjectID) })
+	return nil
 }
