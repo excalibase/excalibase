@@ -310,11 +310,12 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		r.returnUntouched(ctx, inst)
 		return err
 	}
-	// From here the row's sentence is the one that names this try's copy.
-	row := *inst
-	row.FailureReason = held
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
 	cause := r.replace(ctx, cluster, inst, target)
+	// Read after the replace, which records where the database stands now; the
+	// row's sentence is from here the one that names this try's copy.
+	row := *inst
+	row.FailureReason = held
 	if cause == nil || errors.Is(cause, errCaptureNotRestarted) {
 		return r.finishedRepairingCapture(ctx, &row, rollback, cause)
 	}
