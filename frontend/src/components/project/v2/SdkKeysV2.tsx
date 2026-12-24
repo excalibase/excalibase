@@ -91,11 +91,11 @@ export function SdkKeysV2() {
   );
 }
 
-// A secret key may itself create keys (the SDK offers it), so revoking a leaked one can leave others behind.
+// A secret key could once create keys, so a leaked one may have left others behind.
 function revokeMessage(key: SdkKey): string {
   const message = `Revoke "${key.name || displayPrefix(key)}"? No new sign-ins with this key from now on. Apps that already hold a token keep working until it expires, up to an hour. What anon may read or write in your tables stays open to anyone, with or without a key.`;
   if (key.keyType !== 'secret') return message;
-  return `${message} If this key leaked, also check the list for keys you do not know: a secret key can create other keys.`;
+  return `${message} If this key leaked, also check the list for keys you do not know.`;
 }
 
 function KeyList({ keys, onRevoke }: { readonly keys: ReturnType<typeof useSdkKeys>; readonly onRevoke: (key: SdkKey) => void }) {
