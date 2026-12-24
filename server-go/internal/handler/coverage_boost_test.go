@@ -1088,13 +1088,13 @@ func newBadDBSchemaRouter(t *testing.T) chi.Router {
 	return r
 }
 
-func TestSchemaHandleDBError_GenericPingError_Returns500(t *testing.T) {
+func TestSchemaHandleDBError_ConnectionRefused_SaysUnreachable(t *testing.T) {
 	r := newBadDBSchemaRouter(t)
 	// getDB will succeed getting creds from vault, but sql.Open + Ping will fail
-	// with a connection-refused error — not ErrSealed/ErrNotFound → returns 500
+	// with a connection-refused error: the database cannot be reached, in the platform's words
 	w := doRequest(r, "GET", "/schema/proj-bad/tables", "")
-	if w.Code != 500 {
-		t.Errorf("handleDBError generic: got %d, want 500", w.Code)
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "cannot be reached") {
+		t.Errorf("connection refused: got %d %s", w.Code, w.Body)
 	}
 }
 

@@ -293,6 +293,10 @@ func schemaError(w http.ResponseWriter, err error, code int) {
 		httpError(w, truncate(err.Error(), 200), http.StatusBadRequest)
 		return
 	}
+	if sentence, ok := databaseUnable(err); ok {
+		httpError(w, sentence, http.StatusServiceUnavailable)
+		return
+	}
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && pqErr.Message != "" {
 		if code == http.StatusInternalServerError {
