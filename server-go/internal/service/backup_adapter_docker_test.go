@@ -357,6 +357,8 @@ func TestDockerAdapter_List_FiltersByProjectID_NotByRequest(t *testing.T) {
 // fakeDockerClientForAdapter is a tiny mock for the Phase 1 docker
 // restore path. Records the lifecycle calls + the bytes copied in.
 type fakeDockerClientForAdapter struct {
+	// onRemove runs while a container is being removed.
+	onRemove     func()
 	firewallMu   sync.Mutex
 	firewallDown bool
 	createdName  string
@@ -417,6 +419,9 @@ func (f *fakeDockerClientForAdapter) StartContainer(_ context.Context, _ string)
 }
 func (f *fakeDockerClientForAdapter) StopContainer(_ context.Context, _ string) error { return nil }
 func (f *fakeDockerClientForAdapter) RemoveContainer(_ context.Context, id string) error {
+	if f.onRemove != nil {
+		f.onRemove()
+	}
 	if f.failOn == "remove" {
 		return errors.New("removal failed")
 	}

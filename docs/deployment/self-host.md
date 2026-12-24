@@ -282,5 +282,10 @@ is `True` once the platform database archives to the bundled store.
 
 ## Upgrading a single host
 
+If a project's database was restored in place before this version, take one
+backup of it after the upgrade (Operations → Backups → Trigger Backup). Until
+then a restore to a later point in time can pick a backup from before that
+restore and fail.
+
 After an upgrade, an app built on Alpine may need its project paused and resumed
 once: see [Upgrading: Alpine apps and their database](./docker-local.md#upgrading-alpine-apps-and-their-database).

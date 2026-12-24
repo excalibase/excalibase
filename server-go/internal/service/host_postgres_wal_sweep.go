@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -74,7 +75,12 @@ func (s *HostPostgresWALSweep) Sweep(ctx context.Context) {
 		if !hostPostgresArchived(inst) {
 			continue
 		}
-		if err := s.adapter.ShipWAL(ctx, inst); err != nil {
+		err := s.adapter.ShipWAL(ctx, inst)
+		// Held by a backup or a restore: neither a failure nor a success of this pass.
+		if errors.Is(err, errShippingBusy) {
+			continue
+		}
+		if err != nil {
 			log.Printf("ERROR: WAL sweep %s: %v", inst.ProjectID, err)
 			failures[inst.ProjectID] = err
 			continue

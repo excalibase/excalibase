@@ -191,3 +191,38 @@ func TestARebuildThatDidNotHappenIsNotKeptOnRecord(t *testing.T) {
 		t.Errorf("noted %v %v, want the one rebuild", noted, err)
 	}
 }
+
+// No pass ships a project's WAL between the record of its rebuild and the removal of its old database, and
+// no other project waits for it.
+func TestNoWALShipsWhileARebuiltDatabaseIsRemoved(t *testing.T) {
+	f := newInPlaceFixture(t)
+	ctx := context.Background()
+	target, err := f.adapter.InPlaceRecoveryTarget(ctx, f.inst, domain.RestoreRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *f.inst
+	other.ProjectID = "other"
+	looks := 0
+	f.dc.onRemove = func() {
+		looks++
+		if noted, err := f.adapter.replacements(ctx, f.inst.ProjectID); err != nil || len(noted) != 1 {
+			t.Errorf("removing before the rebuild is on record: %v %v", noted, err)
+		}
+		if err := f.adapter.ShipWAL(ctx, f.inst); !errors.Is(err, errShippingBusy) {
+			t.Errorf("a sweep shipped during the removal: %v", err)
+		}
+		if err := f.adapter.ShipWAL(ctx, &other); errors.Is(err, errShippingBusy) {
+			t.Error("another project's WAL waits for this removal")
+		}
+	}
+	if err := f.adapter.ReplaceDatabase(ctx, f.inst, target); err != nil {
+		t.Fatalf("replace = %v", err)
+	}
+	if looks == 0 {
+		t.Fatal("nothing was removed")
+	}
+	if err := f.adapter.ShipWAL(ctx, f.inst); errors.Is(err, errShippingBusy) {
+		t.Error("the lock was not let go")
+	}
+}

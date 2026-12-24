@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -93,6 +94,11 @@ func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.
 	if err := provisioner.RequireHostFirewall(ctx, dc); err != nil {
 		return notReplaced(err)
 	}
+	// No sweep may ship the old database's WAL once the rebuild is on record: it would land among the new one's.
+	held := a.shippingLock(inst.ProjectID)
+	held.Lock()
+	release := sync.OnceFunc(held.Unlock)
+	defer release()
 	forget, err := a.retireContainer(ctx, dc, inst)
 	if err != nil {
 		kept := keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
@@ -103,6 +109,7 @@ func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.
 		}
 		return kept
 	}
+	release()
 	seeded, err := a.recoverContainer(ctx, dc, inst, req, recoveryTarget{
 		projectID:     inst.ProjectID,
 		containerName: provisioner.DatabaseContainerName(inst.ProjectID),
@@ -182,14 +189,15 @@ func startGateway(ctx context.Context, dc provisioner.DockerClient, projectID st
 
 // retireContainer ships what the running database archived since the safety
 // backup, records the rebuild, then removes its container and data. forget
-// takes the record back, and is nil where none was made.
+// takes the record back, and is nil where none was made. The caller holds the
+// project's shipping lock.
 func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) (forget func() error, err error) {
 	state, err := dc.ContainerState(ctx, inst.Namespace)
 	if err != nil {
 		return nil, fmt.Errorf("inspect the project's database: %w", err)
 	}
 	if state.Running && backupsOn(inst) {
-		if err := a.RefreshWALArchive(ctx, inst); err != nil {
+		if err := a.shipHeld(ctx, inst, true); err != nil {
 			return nil, fmt.Errorf("ship the database's last WAL before replacing it: %w", err)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -47,18 +48,36 @@ func (a *DockerBackupAdapter) SetStreamer(streamer ContainerStreamer) {
 	a.streamer = streamer
 }
 
+// errShippingBusy is a project whose WAL another pass, or a restore, holds.
+var errShippingBusy = errors.New("the project's WAL is being handled already")
+
+func (a *DockerBackupAdapter) shippingLock(projectID string) *sync.Mutex {
+	lock, _ := a.shipping.LoadOrStore(projectID, &sync.Mutex{})
+	return lock.(*sync.Mutex)
+}
+
 // ShipWAL moves the project's closed WAL segments into the backup store and
-// removes them from its container (EXC-593).
+// removes them from its container (EXC-593). It does not wait for a project
+// that is held, so that one slow removal holds up no other project's WAL.
 func (a *DockerBackupAdapter) ShipWAL(ctx context.Context, inst *domain.DatabaseInstance) error {
-	return a.shipWAL(ctx, inst, false)
+	lock := a.shippingLock(inst.ProjectID)
+	if !lock.TryLock() {
+		return errShippingBusy
+	}
+	defer lock.Unlock()
+	return a.shipHeld(ctx, inst, false)
 }
 
 // RefreshWALArchive closes the current segment and ships it with the rest.
 func (a *DockerBackupAdapter) RefreshWALArchive(ctx context.Context, inst *domain.DatabaseInstance) error {
-	return a.shipWAL(ctx, inst, true)
+	lock := a.shippingLock(inst.ProjectID)
+	lock.Lock()
+	defer lock.Unlock()
+	return a.shipHeld(ctx, inst, true)
 }
 
-func (a *DockerBackupAdapter) shipWAL(ctx context.Context, inst *domain.DatabaseInstance, closeCurrent bool) error {
+// shipHeld ships with the project's shipping lock already held.
+func (a *DockerBackupAdapter) shipHeld(ctx context.Context, inst *domain.DatabaseInstance, closeCurrent bool) error {
 	a.mu.RLock()
 	dc := a.docker
 	a.mu.RUnlock()
@@ -68,8 +87,6 @@ func (a *DockerBackupAdapter) shipWAL(ctx context.Context, inst *domain.Database
 	if inst.Namespace == "" {
 		return fmt.Errorf("no container id on instance")
 	}
-	a.shipping.Lock()
-	defer a.shipping.Unlock()
 	if closeCurrent {
 		switchWAL(ctx, dc, inst)
 	}

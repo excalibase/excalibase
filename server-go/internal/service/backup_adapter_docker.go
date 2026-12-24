@@ -62,9 +62,9 @@ type DockerBackupAdapter struct {
 	records   storage.BackupRecordStore
 	bucket    string
 	keyPrefix string
-	// shipping serialises WAL shipping, so a segment is never shipped and
-	// cleared by two passes at once.
-	shipping sync.Mutex
+	// shipping holds a lock a project: its WAL is shipped by one pass at a time,
+	// and by none while its database is being removed.
+	shipping sync.Map
 
 	mu sync.RWMutex
 	// hostPorts holds each project's host port (EXC-593); nil publishes on
@@ -359,7 +359,7 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 
 	// The segment the backup ended in is closed and shipped with it; the
 	// sweep ships the rest as they close.
-	if err := a.shipWAL(ctx, inst, true); err != nil {
+	if err := a.RefreshWALArchive(ctx, inst); err != nil {
 		log.Printf("WARN: WAL shipping after backup %s of %s: %v", id, inst.ProjectID, err)
 	}
 
