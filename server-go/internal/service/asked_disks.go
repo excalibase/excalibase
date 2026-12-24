@@ -50,19 +50,29 @@ func askedDisksOf(s *ProvisioningService, instances []*domain.DatabaseInstance) 
 	return disks
 }
 
-// newVolume is the volume a database not yet made gets for its recorded disk: a Postgres one has room
-// above the plan's disk (EXC-1260). Which of the running ones have it their claims say, so no cluster is
-// read here.
-func newVolume(inst *domain.DatabaseInstance, disk resource.Quantity) int64 {
-	if inst.DBType == domain.MySQL {
-		return disk.Value()
+// volumeSize is the volume a new database gets for a plan disk: a Postgres one has room above it
+// (EXC-1260). A size nothing can read is left for the check that parses it to refuse.
+func volumeSize(dbType domain.DatabaseType, planDisk string) string {
+	if dbType == domain.MySQL {
+		return planDisk
 	}
-	room, err := config.DiskRoom(inst.StorageSize)
+	room, err := config.DiskRoom(planDisk)
+	if err != nil {
+		return planDisk
+	}
+	volume := resource.MustParse(planDisk)
+	volume.Add(room)
+	return volume.String()
+}
+
+// newVolume is the volume a database not yet made gets for its recorded disk. Which of the running ones
+// have the room their claims say, so no cluster is read here.
+func newVolume(inst *domain.DatabaseInstance, disk resource.Quantity) int64 {
+	volume, err := resource.ParseQuantity(volumeSize(inst.DBType, inst.StorageSize))
 	if err != nil {
 		return disk.Value()
 	}
-	disk.Add(room)
-	return disk.Value()
+	return volume.Value()
 }
 
 // mayAwaitVolumes is whether copies of the database may still be without a volume. A restore that stopped

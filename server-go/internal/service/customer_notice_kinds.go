@@ -20,6 +20,8 @@ const (
 	readOnlyUploadsMetric = "database.readOnly.uploads"
 	// readOnlyRescuedMetric is the hold of a database that was given its one extra gigabyte.
 	readOnlyRescuedMetric = "database.readOnly.rescued"
+	documentSecondOpening = "After it was opened once this way, it opens again after deleting documents only when your " +
+		"data takes less room than at the last opening."
 	// secondOpening is the honest limit of opening a database again after a DELETE.
 	secondOpening = "After it was opened once this way, it opens again after a DELETE only when your data takes less room " +
 		"than at the last opening; dropping or emptying tables and a bigger disk always work."
@@ -209,6 +211,8 @@ func rescueSentenceFor(documentDB bool) string {
 const (
 	dataDiskAdvice = "What to do\nDrop or empty what you no longer need, or " + biggerPlanWayOut +
 		". Rows removed with DELETE leave their room inside the table, which new rows use again.\n"
+	documentDataDiskAdvice = "What to do\nDrop a collection you no longer need, or " + biggerPlanWayOut +
+		". Deleted documents leave their room inside the collection, which new documents use again.\n"
 	biggerPlanWayOut = "move the database to a plan with a bigger disk"
 	largerDiskWayOut = "make the disk larger"
 )
@@ -288,7 +292,11 @@ func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeW
 	// A database with room is warned of its own data (EXC-1260): it turns read-only long before its
 	// volume fills, and nothing that needs room for a second copy of a table is advised there.
 	if strings.HasPrefix(alert.Message, dataDiskPrefix) {
-		return noticeWords{now: diskNow, advice: dataDiskAdvice, footer: onceAtTheLevel}
+		advice := dataDiskAdvice
+		if documentDB {
+			advice = documentDataDiskAdvice
+		}
+		return noticeWords{now: diskNow, advice: advice, footer: onceAtTheLevel}
 	}
 	return noticeWords{now: diskNow, advice: diskWarningAdvice(inst), footer: onceAtTheLevel}
 }

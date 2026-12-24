@@ -143,3 +143,31 @@ func TestTheDataWarningAdvisesNothingThatNeedsRoomForASecondCopy(t *testing.T) {
 		}
 	}
 }
+
+func TestTheDataWarningPromisesNoReadOnlyWithTheGuardOff(t *testing.T) {
+	t.Setenv("EXCALIBASE_DISK_GUARD_ENABLED", "false")
+	if text := dataDiskMessage(&domain.DatabaseInstance{}, 90); strings.Contains(text, "read-only") {
+		t.Errorf("%s", text)
+	}
+}
+
+func TestADocumentDatabaseIsToldOfDocumentsAndCollections(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.DocumentDB = true
+	if err := lab.instances.Update(lab.inst); err != nil {
+		t.Fatal(err)
+	}
+	lab.notices.DataDisk(context.Background(), lab.inst, 85, 0)
+	lab.notices.Flush(context.Background())
+	lab.notices.DataDisk(context.Background(), lab.inst, 105, 6<<30)
+	lab.notices.Flush(context.Background())
+	if len(lab.sender.sent) != 2 {
+		t.Fatalf("sent %d", len(lab.sender.sent))
+	}
+	for _, mail := range lab.sender.sent {
+		body := mail.TextBody
+		if strings.Contains(body, "DELETE") || strings.Contains(body, "Rows") || !strings.Contains(body, "collection") {
+			t.Errorf("speaks of SQL:\n%s", body)
+		}
+	}
+}

@@ -45,7 +45,7 @@ func (s *ProvisioningService) askRestoreRoom(ctx context.Context, source *domain
 	if err := s.RequireNodeSpread(ctx, tierType, tier); err != nil {
 		return err
 	}
-	if err := s.requireStorageRoom(ctx, s.databaseClass(source, nil), tier); err != nil {
+	if err := s.requireStorageRoom(ctx, s.databaseClass(source, nil), source.DBType, tier); err != nil {
 		return err
 	}
 	if s.k8sClient == nil {

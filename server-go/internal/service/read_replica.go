@@ -147,7 +147,7 @@ func (s *ProvisioningService) requireReplicaRoom(ctx context.Context, source *do
 	if source.StorageSize != "" {
 		plan.StorageSize = source.StorageSize
 	}
-	return s.requireStorageRoom(ctx, source.StorageClass, plan)
+	return s.requireStorageRoom(ctx, source.StorageClass, source.DBType, plan)
 }
 
 // replicasOf lists the replicas of a project. A store that cannot say is an error: a delete guard that reads

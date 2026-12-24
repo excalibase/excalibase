@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -164,8 +165,12 @@ func overPlanMessage(line int64) diskWords {
 		if inst.Tier == domain.Standard || inst.Tier == domain.Enterprise {
 			wayOut = largerDiskWayOut
 		}
+		remove, again := "Delete or drop what you do not need", secondOpening
+		if inst.DocumentDB {
+			remove, again = "Delete documents or drop collections you do not need", documentSecondOpening
+		}
 		return fmt.Sprintf("Your database is over your plan's disk size. Writing works as long as its files do not grow past %.1f GB. "+
-			"Delete or drop what you do not need, or %s. "+secondOpening, float64(line)/float64(bytesPerGiB), wayOut)
+			"%s, or %s. "+again, float64(line)/float64(bytesPerGiB), remove, wayOut)
 	}
 }
 
@@ -243,8 +248,11 @@ const dataDiskPrefix = "Your database has used over"
 
 // dataDiskMessage warns of a database measured as its own data: the platform's files have their own room.
 func dataDiskMessage(_ *domain.DatabaseInstance, at float64) string {
-	return fmt.Sprintf(dataDiskPrefix+" %.0f%% of its plan's disk with your own data. "+
-		"At 100%% it becomes read-only: reading still works", at)
+	message := fmt.Sprintf(dataDiskPrefix+" %.0f%% of its plan's disk with your own data", at)
+	if !config.DiskGuardEnabled() {
+		return message
+	}
+	return message + ". At 100% it becomes read-only: reading still works"
 }
 
 // diskMessage is the warning at a level. What a full Postgres disk does depends on the plan; a full MySQL one

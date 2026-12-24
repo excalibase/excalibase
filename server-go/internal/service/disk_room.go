@@ -94,8 +94,9 @@ func gibibytes(bytes int64) string {
 }
 
 // requireStorageRoom admits a new database's disks: within the platform's storage budget, then on servers
-// that each have room for a volume (EXC-1056).
-func (s *ProvisioningService) requireStorageRoom(ctx context.Context, class string, tier config.TierConfig) error {
+// that each have room for a volume (EXC-1056). tier's disk is the plan's; what is asked for is the volume.
+func (s *ProvisioningService) requireStorageRoom(ctx context.Context, class string, dbType domain.DatabaseType, tier config.TierConfig) error {
+	tier.StorageSize = volumeSize(dbType, tier.StorageSize)
 	if err := s.RequireStorageForDatabase(ctx, tier.Instances, tier.StorageSize); err != nil {
 		return err
 	}
