@@ -33,6 +33,19 @@ describe('Home', () => {
     expect(health.getByText('Paused').nextSibling).toHaveTextContent('1');
   });
 
+  // EXC-1267: a project with no database and nothing running is not "Running".
+  test('health counts a project with no database only when an app runs or a site is live in it', async () => {
+    const bare = (id: string) => project(id, { noDatabase: true });
+    mountWith({
+      projects: [bare('empty'), bare('app'), bare('stopped'), bare('site')],
+      apps: { app: [{ id: 'a1', name: 'web', status: 'ACTIVE' }], stopped: [{ id: 'a2', name: 'old', status: 'PAUSED' }] },
+      sites: { site: [{ id: 's1', name: 'docs', liveDeployId: 'd1' }] },
+    }, <HomePage />);
+    const health = within(await screen.findByRole('region', { name: 'Health' }));
+    await waitFor(() => expect(health.getByText('Running').nextSibling).toHaveTextContent('2'));
+    expect(health.getByText('2 with no database')).toBeInTheDocument();
+  });
+
   test('the attention bar shows a paused project with Resume and Delete, and hides when there is nothing', async () => {
     mountWith({ projects: [project('p2', { projectName: 'mcp-test', status: 'PAUSED', pauseReason: 'idle_7d', lastActiveAt: iso(-5) })] }, <HomePage />);
     const bar = await screen.findByRole('region', { name: 'Needs your attention' });
