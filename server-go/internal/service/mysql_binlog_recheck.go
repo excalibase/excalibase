@@ -164,6 +164,10 @@ func (a *MySQLBackupAdapter) checkFile(ctx context.Context, run *storedRun, file
 		return nil
 	}
 	size, held := server.sizes[file]
+	// A file listed again starts over: the two lists that miss it follow each other.
+	if held {
+		a.absent.Delete(key)
+	}
 	switch {
 	case held && readErr == nil && stored.bytes == size:
 		run.settle(file)
@@ -181,7 +185,8 @@ func (a *MySQLBackupAdapter) checkFile(ctx context.Context, run *storedRun, file
 		}
 		a.cutBefore(ctx, run, file)
 	default:
-		a.failedCheck(ctx, run, file, readErr, true)
+		// Gone only counts once an earlier list missed it too.
+		a.failedCheck(ctx, run, file, readErr, a.missingTwice(key))
 	}
 	return nil
 }

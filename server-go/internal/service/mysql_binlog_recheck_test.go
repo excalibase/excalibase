@@ -425,3 +425,42 @@ func (lab *mysqlShipLab) firstLook(t *testing.T) {
 	}
 	lab.now = lab.now.Add(time.Minute)
 }
+
+// Two lists with the file between them listed again are not two misses of it.
+func TestMySQLCheckStoredForgetsAMissOnceTheFileIsListedAgain(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.storeOldRun(t, map[string][]byte{"binlog.000004": []byte("events of"), "binlog.000005": testBinlog(binlogClosedAt, true)})
+	lab.pods.oldest = 6
+	lab.firstLook(t)
+	lab.pods.oldest, lab.pods.failOn = 2, "/var/lib/mysql/data/binlog.000004"
+	lab.checkStored(t)
+	lab.pods.oldest, lab.pods.failOn = 6, ""
+	lab.now = lab.now.Add(time.Hour)
+	if report, err := lab.adapter.CheckStoredBinlogs(context.Background(), lab.source); err == nil || report.Lost {
+		t.Fatalf("one list without the file: %+v %v", report, err)
+	}
+	if mark := lab.mark(t); mark.Gap {
+		t.Fatalf("cut on one list: %+v", mark)
+	}
+}
+
+// An unreadable file is not given up on the only list that ever missed it.
+func TestMySQLCheckStoredGivesUpAnUnreadableFileOnlyAfterTwoListsMissIt(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.storeOldRun(t, map[string][]byte{"binlog.000004": testBinlog(binlogClosedAt, true), "binlog.000005": testBinlog(binlogClosedAt, true)})
+	lab.trouble().unreadable = "binlog.000005"
+	lab.checkStored(t)
+	lab.now = lab.now.Add(16 * time.Minute)
+	lab.checkStored(t)
+	lab.pods.oldest = 6
+	lab.now = lab.now.Add(3 * time.Hour)
+	lab.checkStored(t)
+	if mark := lab.mark(t); mark.Gap {
+		t.Fatalf("cut on one list: %+v", mark)
+	}
+	lab.now = lab.now.Add(3 * time.Hour)
+	lab.checkStored(t)
+	if mark := lab.mark(t); !mark.Gap || mark.NextBinlog != "binlog.000005" {
+		t.Fatalf("a second list without it: %+v", mark)
+	}
+}
