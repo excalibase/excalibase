@@ -99,6 +99,9 @@ func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.Databas
 		n.alerts.TrackAmong(open, inst.ProjectID, diskOverPlanMetric, false, nil)
 	}
 	metric, message := readOnlyKind(uploads, rescued, inst.DocumentDB)
+	if inst.DBType == domain.MySQL && metric == readOnlyMetric {
+		message += mysqlReadOnlyWayOut
+	}
 	for _, other := range []string{readOnlyMetric, readOnlyRescuedMetric, readOnlyUploadsMetric} {
 		// One hold is one mail: the kind it started as stays, unless whose doing it is changes.
 		sameCause := (other == readOnlyUploadsMetric) == (metric == readOnlyUploadsMetric)
@@ -174,9 +177,10 @@ func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool
 type noticeWords struct{ now, advice, footer string }
 
 const (
-	onceAtTheLevel     = "We send each of these once when the level is crossed, not on every check."
-	oneADay            = "We send at most one of these a day for each database, not on every check."
-	readOnlyStillWorks = "What still works\nReading your data, exporting it and signing in to your application. " +
+	mysqlReadOnlyWayOut = ". Deleting, truncating and dropping what you no longer need still work"
+	onceAtTheLevel      = "We send each of these once when the level is crossed, not on every check."
+	oneADay             = "We send at most one of these a day for each database, not on every check."
+	readOnlyStillWorks  = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Writing is refused until there is room again.\n\n"
 	// needsYou follows what still works where the room is the customer's to make, not on a failure of ours.
 	needsYou = "This needs you: nothing is deleted for you. If the disk fills up completely, the database can stop " +
@@ -191,6 +195,12 @@ const (
 		"that room is looked for about every 10 minutes, and not every delete frees enough. Do not run VACUUM FULL, " +
 		"which needs room for a second copy of the table. The database takes writes again by itself. If it stays " +
 		"read-only, drop or empty tables, move to a bigger disk or write to support. " + secondOpening + " " + backupFilesNote
+	// A MySQL database is held by its logins' rights: DELETE and DROP need no setting.
+	mysqlReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
+		"Adding and changing data is refused until there is room again.\n\nWhat to do\nDelete, truncate or drop what you " +
+		"no longer need, or move the database to a plan with a bigger disk. These work as they are, with no setting to " +
+		"change. If a table has a trigger that writes on delete, drop the trigger first. The database takes writes again " +
+		"by itself after some minutes, once there is room.\n"
 	// A MongoDB client cannot switch the hold off, and Studio has no SQL editor that would help with documents.
 	documentReadOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nWrites and deletes through your MongoDB client are refused " +
 		"while the database is read-only. Contact us and we will help you free space, or move the database to a plan " +
@@ -234,6 +244,9 @@ func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeW
 	readOnly := readOnlyAdvice
 	if documentDB {
 		readOnly = documentReadOnlyAdvice
+	}
+	if inst.DBType == domain.MySQL {
+		readOnly = mysqlReadOnlyAdvice
 	}
 	value := func(format string) string {
 		if alert.Value == nil {

@@ -582,7 +582,10 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 	if _, err := k8s.WithMySQLTier(cluster, plan, disk); err != nil {
 		return err
 	}
-	settings, err := k8s.BuildMySQLConfig(k8s.MySQLClusterOpts{ProjectID: projectID, Namespace: namespace, Tier: plan})
+	sized := plan
+	sized.StorageSize = disk
+	settings, err := k8s.BuildMySQLConfig(k8s.MySQLClusterOpts{ProjectID: projectID, Namespace: namespace, Tier: sized,
+		KeepServerExpiry: !k8s.HasDiskRoom(cluster)})
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,392 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+)
+
+const (
+	// mysqlGuardFree is the room on the volume under which the database is held: MySQL aborts on a
+	// full binary log disk, so the hold comes with room to spare.
+	mysqlGuardFree = int64(1) << 30
+	// mysqlGuardTellFree is the room under which staff hear of logs of ours filling a disk.
+	mysqlGuardTellFree = 2 * mysqlGuardFree
+	mysqlOursMetric    = "database.disk.mysql-logs"
+	mysqlOursMessage   = "Project %s: its MySQL disk is nearly full of the platform's own logs, not of data; " +
+		"check the upload and every copy"
+	// Under mysqlGuardSure one reading is enough: after an outage there may be no time for a second.
+	mysqlGuardSure = mysqlGuardFree * 3 / 4
+	// A held database takes writes again only clearly under both marks, so it cannot flap.
+	mysqlGuardLiftFree = mysqlGuardFree * 3 / 2
+	mysqlGuardLiftPart = 0.95
+	// mysqlHeldRights are taken from the customer's logins. SELECT, DELETE, DROP (and TRUNCATE) stay.
+	mysqlHeldRights = "INSERT, UPDATE, CREATE, CREATE TEMPORARY TABLES, ALTER, INDEX"
+)
+
+var mysqlDiskCommand = []string{"sh", "-c", "df -P -k /var/lib/mysql && " + mysqlDataSize}
+
+// mysqlCustomerLogins are the logins whose writes are the customer's.
+func mysqlCustomerLogins() []string {
+	return []string{provisioner.MySQLUserAdmin, provisioner.MySQLUserApp, provisioner.MySQLUserRuntime}
+}
+
+// MySQLDiskGuard holds a MySQL database read-only before its data passes the plan's disk or its
+// volume fills (EXC-1260), and lifts the hold when there is room again. Only databases made with
+// disk room are watched.
+type MySQLDiskGuard struct {
+	projects *ProvisioningService
+	adapter  *MySQLBackupAdapter
+	notices  DiskReadOnlyNotices
+	now      func() time.Time
+	mu       sync.Mutex
+	seen     map[string]*guardSeen
+	off      bool
+	// alerts and notifier tell staff; both may be nil.
+	alerts      *AlertingService
+	staffNotify AlertNotifier
+}
+
+// SetAlerts wires the staff alert for a disk the platform's logs are filling.
+func (g *MySQLDiskGuard) SetAlerts(alerts *AlertingService, notifier AlertNotifier) {
+	g.alerts, g.staffNotify = alerts, notifier
+}
+
+// SwitchOff leaves the guard one job: lifting the holds it finds. It is set before Start.
+func (g *MySQLDiskGuard) SwitchOff() { g.off = true }
+
+// NewMySQLDiskGuard builds the guard; notices may be nil.
+func NewMySQLDiskGuard(projects *ProvisioningService, adapter *MySQLBackupAdapter, notices DiskReadOnlyNotices) *MySQLDiskGuard {
+	return &MySQLDiskGuard{projects: projects, adapter: adapter, notices: notices, now: time.Now, seen: map[string]*guardSeen{}}
+}
+
+// Start looks every DiskGuardInterval while this replica leads, until the returned stop is called.
+func (g *MySQLDiskGuard) Start(ctx context.Context, leader LeaderChecker) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		ticker := time.NewTicker(DiskGuardInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if isLeader(ctx, leader) {
+					g.sample(ctx)
+				}
+			}
+		}
+	}()
+	return cancel
+}
+
+func (g *MySQLDiskGuard) sample(ctx context.Context) {
+	instances, err := g.projects.store.FindAll()
+	if err != nil {
+		log.Printf("mysql disk guard: list projects: %v", err)
+		return
+	}
+	for _, inst := range instances {
+		if !kubeMySQLWithNamespace(inst) || !domain.IsActive(inst.Status) || !g.due(inst.ProjectID) {
+			continue
+		}
+		lookCtx, cancel := context.WithTimeout(ctx, guardReadBudget)
+		if err := g.Check(lookCtx, inst); err != nil {
+			log.Printf("mysql disk guard: project %s: %v", inst.ProjectID, err)
+		}
+		cancel()
+	}
+}
+
+func (g *MySQLDiskGuard) due(projectID string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	seen := g.seen[projectID]
+	return seen == nil || !g.now().Before(seen.next)
+}
+
+// mysqlDiskSpace is one reading: the customer's data against the plan's disk, and the volume's room.
+type mysqlDiskSpace struct {
+	data, plan, free int64
+	// files is what the data files take, deleted room and all.
+	files int64
+}
+
+// ours says the disk is short of room though the customer's files are within the plan.
+func (s mysqlDiskSpace) ours(under int64) bool { return s.files < s.plan && s.free < under }
+
+func (s mysqlDiskSpace) full() bool { return s.data >= s.plan || s.free < mysqlGuardFree }
+
+func (s mysqlDiskSpace) roomy() bool {
+	return float64(s.data) < mysqlGuardLiftPart*float64(s.plan) && s.free >= mysqlGuardLiftFree
+}
+
+// Check looks at one database once and does what its disk asks for.
+func (g *MySQLDiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) error {
+	cluster, err := g.adapter.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil {
+		return fmt.Errorf("read MySQL cluster: %w", err)
+	}
+	if offline, _, _ := unstructured.NestedBool(cluster.Object, "spec", mocoOfflineField); offline || !k8s.HasDiskRoom(cluster) {
+		return nil
+	}
+	if g.off {
+		return g.switchedOff(ctx, inst, cluster)
+	}
+	space, err := g.space(ctx, inst, cluster)
+	if err != nil {
+		return fmt.Errorf("read the disk: %w", err)
+	}
+	state, held := k8s.ReadDiskReadOnly(cluster)
+	low, high := g.observe(inst.ProjectID, space, held)
+	switch {
+	case !held && (low >= guardReadings || space.free < mysqlGuardSure):
+		state = k8s.DiskReadOnly{Since: g.now(), Uploads: space.ours(mysqlGuardFree)}
+		held, err = g.hold(ctx, inst, state)
+	case held && high >= guardReadings && g.now().Sub(state.Since) >= guardHold:
+		held, err = g.lift(ctx, inst)
+	case held:
+		err = g.revoke(ctx, inst, cluster)
+	}
+	if g.notices != nil {
+		g.notices.ReadOnly(ctx, inst, held, held && state.Uploads, false)
+	}
+	g.tellStaff(ctx, inst, space.ours(mysqlGuardTellFree))
+	return err
+}
+
+func (g *MySQLDiskGuard) tellStaff(ctx context.Context, inst *domain.DatabaseInstance, breached bool) {
+	if g.alerts == nil {
+		return
+	}
+	change := g.alerts.Track("", mysqlOursMetric+"/"+inst.Namespace, breached, func() domain.Alert {
+		now := g.now()
+		return domain.Alert{
+			ID:       fmt.Sprintf(diskAlertIDFormat, mysqlOursMetric, inst.Namespace, now.UnixNano()),
+			Severity: alertSeverityCritical, Timestamp: &domain.FlexTime{Time: now},
+			Message: fmt.Sprintf(mysqlOursMessage, inst.ProjectID),
+		}
+	})
+	if g.staffNotify != nil && (change.Raised != nil || change.Resolved != nil) {
+		g.staffNotify.Notify(ctx, change)
+	}
+}
+
+func (g *MySQLDiskGuard) switchedOff(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+	_, held := k8s.ReadDiskReadOnly(cluster)
+	var err error
+	if held {
+		held, err = g.lift(ctx, inst)
+	}
+	if g.notices != nil {
+		g.notices.ReadOnly(ctx, inst, held, false, false)
+	}
+	return err
+}
+
+func (g *MySQLDiskGuard) observe(projectID string, space mysqlDiskSpace, held bool) (low, high int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	seen := g.seen[projectID]
+	if seen == nil || now.Sub(seen.read) > guardStale {
+		seen = &guardSeen{}
+		g.seen[projectID] = seen
+	}
+	seen.low = countWhile(seen.low, !held && space.full())
+	seen.high = countWhile(seen.high, held && space.roomy())
+	seen.read, seen.next = now, now.Add(DiskGuardInterval)
+	far := space.data < space.plan/2 && space.free > 2*mysqlGuardFree
+	if held || far {
+		seen.next = now.Add(guardIdle)
+	}
+	return seen.low, seen.high
+}
+
+func (g *MySQLDiskGuard) space(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) (mysqlDiskSpace, error) {
+	plan, err := k8s.MySQLPlanDisk(cluster)
+	if err != nil {
+		return mysqlDiskSpace{}, err
+	}
+	pod := k8s.MySQLPrimaryPod(cluster)
+	var out strings.Builder
+	if err := g.adapter.streamer.StreamExecInPod(ctx, inst.Namespace, pod, provisioner.MOCOMySQLContainer, mysqlDiskCommand, nil, &out); err != nil {
+		return mysqlDiskSpace{}, err
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) < 4 {
+		return mysqlDiskSpace{}, unreadableReading(out.String())
+	}
+	data, err := parseMySQLData(strings.Join(lines[len(lines)-2:], "\n"))
+	if err != nil {
+		return mysqlDiskSpace{}, err
+	}
+	volume, err := k8s.ParseDiskFree(strings.Join(lines[:len(lines)-2], "\n"))
+	if err != nil {
+		return mysqlDiskSpace{}, err
+	}
+	files, err := strconv.ParseInt(strings.TrimSpace(lines[len(lines)-2]), 10, 64)
+	if err != nil {
+		return mysqlDiskSpace{}, unreadableReading(out.String())
+	}
+	return mysqlDiskSpace{data: data, plan: plan.Value(), free: volume.AvailableBytes, files: files * kibibyte}, nil
+}
+
+// hold takes the writing rights away, ends the sessions that still have them, and records the hold.
+// The note comes first: a platform stopped halfway carries on from it.
+func (g *MySQLDiskGuard) hold(ctx context.Context, inst *domain.DatabaseInstance, state k8s.DiskReadOnly) (bool, error) {
+	cluster, done, err := g.note(ctx, inst, func(c *unstructured.Unstructured) *unstructured.Unstructured {
+		return k8s.WithMySQLDiskReadOnly(c, state)
+	})
+	if err != nil || !done {
+		return false, err
+	}
+	return true, g.revoke(ctx, inst, cluster)
+}
+
+// revoke takes the writing rights from the customer's logins, again on every look while held: a
+// password reset or a reconcile grants everything afresh.
+func (g *MySQLDiskGuard) revoke(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+	pod := k8s.MySQLPrimaryPod(cluster)
+	users, err := g.logins(ctx, inst.Namespace, pod)
+	if err != nil {
+		return err
+	}
+	database := mysqlHeldDatabase(inst)
+	var sql strings.Builder
+	for _, user := range users {
+		fmt.Fprintf(&sql, "REVOKE IF EXISTS %s ON %s.* FROM %s;\n", mysqlHeldRights, database, user.account)
+	}
+	if _, err := g.adapter.mysqlBatch(ctx, inst.Namespace, pod, sql.String()); err != nil {
+		return fmt.Errorf("take the writing rights away: %w", err)
+	}
+	state, _ := k8s.ReadDiskReadOnly(cluster)
+	if state.WritersEnded {
+		return nil
+	}
+	// An open session keeps the rights it began with until it is ended.
+	if err := g.endSessions(ctx, inst.Namespace, pod, users); err != nil {
+		return err
+	}
+	state.WritersEnded = true
+	_, _, err = g.note(ctx, inst, func(c *unstructured.Unstructured) *unstructured.Unstructured {
+		return k8s.WithMySQLDiskReadOnly(c, state)
+	})
+	return err
+}
+
+type mysqlLogin struct{ name, account string }
+
+// logins are the customer's logins the database holds: a restored copy may lack one.
+func (g *MySQLDiskGuard) logins(ctx context.Context, namespace, pod string) ([]mysqlLogin, error) {
+	out, err := g.adapter.mysqlBatch(ctx, namespace, pod,
+		"SELECT User FROM mysql.user WHERE User IN ('"+strings.Join(mysqlCustomerLogins(), "', '")+"');\n")
+	if err != nil {
+		return nil, fmt.Errorf("list the logins: %w", err)
+	}
+	found := map[string]bool{}
+	for _, line := range strings.Fields(out) {
+		found[line] = true
+	}
+	var users []mysqlLogin
+	for _, name := range mysqlCustomerLogins() {
+		if found[name] {
+			users = append(users, mysqlLogin{name: name, account: provisioner.MySQLAccount(name)})
+		}
+	}
+	if len(users) == 0 {
+		return nil, errors.New("the database holds none of the customer's logins")
+	}
+	return users, nil
+}
+
+func (g *MySQLDiskGuard) endSessions(ctx context.Context, namespace, pod string, users []mysqlLogin) error {
+	names := make([]string, len(users))
+	for i, user := range users {
+		names[i] = user.name
+	}
+	out, err := g.adapter.mysqlBatch(ctx, namespace, pod,
+		"SELECT ID FROM information_schema.processlist WHERE USER IN ('"+strings.Join(names, "', '")+"');\n")
+	if err != nil {
+		return fmt.Errorf("list the open sessions: %w", err)
+	}
+	var kills strings.Builder
+	for _, id := range strings.Fields(out) {
+		if _, err := strconv.ParseUint(id, 10, 64); err != nil {
+			return fmt.Errorf("unexpected session id %q", id)
+		}
+		fmt.Fprintf(&kills, "KILL %s;\n", id)
+	}
+	if kills.Len() == 0 {
+		return nil
+	}
+	// A session that ended meanwhile is what was wanted.
+	if _, err := g.adapter.mysqlBatch(ctx, namespace, pod, kills.String()); err != nil && !strings.Contains(err.Error(), "Unknown thread") {
+		return fmt.Errorf("end the open sessions: %w", err)
+	}
+	return nil
+}
+
+// lift gives the rights back and then drops the note, so a platform stopped halfway lifts again.
+func (g *MySQLDiskGuard) lift(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+	cluster, err := g.adapter.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil {
+		return true, err
+	}
+	pod := k8s.MySQLPrimaryPod(cluster)
+	users, err := g.logins(ctx, inst.Namespace, pod)
+	if err != nil {
+		return true, err
+	}
+	database := mysqlHeldDatabase(inst)
+	var sql strings.Builder
+	for _, user := range users {
+		fmt.Fprintf(&sql, "GRANT ALL PRIVILEGES ON %s.* TO %s;\n", database, user.account)
+	}
+	if _, err := g.adapter.mysqlBatch(ctx, inst.Namespace, pod, sql.String()); err != nil {
+		return true, fmt.Errorf("give the writing rights back: %w", err)
+	}
+	_, done, err := g.note(ctx, inst, k8s.WithoutMySQLDiskReadOnly)
+	return err != nil || !done, err
+}
+
+func mysqlHeldDatabase(inst *domain.DatabaseInstance) string {
+	name := inst.DatabaseName
+	if name == "" {
+		name = defaultRestoreDatabase
+	}
+	return provisioner.MySQLGrantIdent(name)
+}
+
+// note rewrites the cluster under the project's claim; done is false when another operation holds it.
+func (g *MySQLDiskGuard) note(ctx context.Context, inst *domain.DatabaseInstance,
+	rewrite func(*unstructured.Unstructured) *unstructured.Unstructured) (*unstructured.Unstructured, bool, error) {
+	current, release, err := g.projects.holdProject(ctx, inst.ProjectID, OperationDiskGuard, requireActive)
+	if errors.Is(err, ErrProjectOperationRunning) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+	cluster, err := g.adapter.kube.GetCRD(ctx, k8s.MOCOClusterGVR, current.Namespace, k8s.MySQLClusterName(current.Infra))
+	if err != nil {
+		return nil, false, err
+	}
+	changed := rewrite(cluster)
+	if err := g.adapter.kube.UpdateCRD(ctx, k8s.MOCOClusterGVR, current.Namespace, changed); err != nil {
+		return nil, false, fmt.Errorf(writeClusterFailed, err)
+	}
+	return changed, true, nil
+}

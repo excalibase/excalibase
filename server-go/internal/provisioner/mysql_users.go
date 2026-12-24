@@ -163,3 +163,7 @@ func mysqlString(value string) string {
 }
 
 func mysqlIdent(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
+
+// MySQLAccount and MySQLGrantIdent quote a platform login and a database name for a GRANT or REVOKE.
+func MySQLAccount(name string) string    { return mysqlAccount(name) }
+func MySQLGrantIdent(name string) string { return mysqlGrantIdent(name) }

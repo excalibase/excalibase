@@ -84,14 +84,20 @@ type mocoLab struct {
 	namespace string
 	plan      config.TierConfig
 	store     *domain.S3Credentials
+	// count is the query a restore is checked with; empty counts app.notes.
+	count string
 }
 
 func newMOCOLab(t *testing.T, client *k8s.Client, instances int) *mocoLab {
 	t.Helper()
+	return newMOCOLabNamed(t, client, fmt.Sprintf("it587-%d", time.Now().UnixNano()%1_000_000),
+		config.TierConfig{Instances: instances, StorageSize: "2Gi", CPU: "0.5", Memory: "1Gi"})
+}
+
+func newMOCOLabNamed(t *testing.T, client *k8s.Client, project string, plan config.TierConfig) *mocoLab {
+	t.Helper()
 	ctx := context.Background()
-	suffix := time.Now().UnixNano() % 1_000_000
-	lab := &mocoLab{client: client, mysql: provisioner.NewMySQLProvisioner(client), project: fmt.Sprintf("it587-%d", suffix),
-		plan: config.TierConfig{Instances: instances, StorageSize: "2Gi", CPU: "0.5", Memory: "1Gi"}}
+	lab := &mocoLab{client: client, mysql: provisioner.NewMySQLProvisioner(client), project: project, plan: plan}
 	lab.namespace = "org1-" + lab.project
 	lab.mysql.SetBackupPathStyle(true)
 	lab.store = &domain.S3Credentials{Bucket: os.Getenv("MOCO_IT_BUCKET"), Endpoint: os.Getenv("MOCO_IT_S3_CLUSTER"),
@@ -241,7 +247,11 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	if err := lab.adapter.replayTail(ctx, namespace, project, tail); err != nil {
 		t.Fatalf("replayTail: %v", err)
 	}
-	if got := lab.sql(ctx, t, namespace, project, "SELECT COUNT(*) FROM app.notes"); got != strconv.Itoa(want) {
+	count := lab.count
+	if count == "" {
+		count = "SELECT COUNT(*) FROM app.notes"
+	}
+	if got := lab.sql(ctx, t, namespace, project, count); got != strconv.Itoa(want) {
 		t.Fatalf("restored to %s: %s rows, want %d", point, got, want)
 	}
 	t.Logf("restored to %s: %d rows", point.Format(time.RFC3339), want)

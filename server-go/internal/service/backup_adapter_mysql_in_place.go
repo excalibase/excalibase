@@ -163,6 +163,10 @@ func freshMySQLCluster(template *unstructured.Unstructured) *unstructured.Unstru
 	fresh.SetName(template.GetName())
 	fresh.SetNamespace(template.GetNamespace())
 	fresh.SetLabels(template.GetLabels())
+	// The volumes come back at their size, so the room they were made with stays recorded (EXC-1260).
+	if room := template.GetAnnotations()[k8s.DiskRoomAnnotation]; room != "" {
+		fresh.SetAnnotations(map[string]string{k8s.DiskRoomAnnotation: room})
+	}
 	return fresh
 }
 

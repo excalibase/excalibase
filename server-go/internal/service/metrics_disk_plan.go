@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 // The customer's own data on each engine: its database files, never the logs, which the volume's room is for.
@@ -17,13 +18,36 @@ const (
 	// Temporary files are taken off. Written for a BusyBox du too, which has no --exclude.
 	postgresDataSize = `{ du -sk "$PGDATA/base"; du -sk "$PGDATA/base/pgsql_tmp" 2>/dev/null; } | ` +
 		`awk 'NR==1{b=$1} NR==2{t=$1} END{if (NR) print b-t}'`
-	mysqlDataSize = `du -sk --exclude='binlog.*' --exclude='#innodb_redo' --exclude='#innodb_temp' --exclude='undo_*' /var/lib/mysql/data | cut -f1`
+	// mysqlDataSize prints the KiB the data files take, then the bytes deleted rows left free inside them,
+	// which new rows take first: a MySQL file does not shrink on DELETE.
+	mysqlDataSize = `du -sk --exclude='binlog.*' --exclude='#innodb_redo' --exclude='#innodb_temp' --exclude='undo_*' /var/lib/mysql/data | cut -f1 && ` +
+		`mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + ` --batch --skip-column-names -e "SET SESSION information_schema_stats_expiry = 0; ` +
+		`SELECT COALESCE(SUM(DATA_FREE), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema')"`
 )
 
 // planDisk is what a database with room is measured against, and where it stands.
 type planDisk struct {
 	size, line int64
 	held       bool
+}
+
+// parseMySQLData is the customer's data in bytes from mysqlDataSize's two lines.
+func parseMySQLData(output string) (int64, error) {
+	lines := strings.Fields(output)
+	if len(lines) != 2 {
+		return 0, unreadableReading(output)
+	}
+	kib, kibErr := strconv.ParseInt(lines[0], 10, 64)
+	free, freeErr := strconv.ParseInt(lines[1], 10, 64)
+	if kibErr != nil || freeErr != nil {
+		return 0, unreadableReading(output)
+	}
+	return max(0, kib*kibibyte-free), nil
+}
+
+func parseKiB(output string) (int64, error) {
+	kib, err := strconv.ParseInt(strings.TrimSpace(output), 10, 64)
+	return kib * kibibyte, err
 }
 
 // planDiskBytes is the plan disk of a database whose volume was made with room (EXC-1260). roomed is
@@ -60,9 +84,9 @@ func (s *MetricsService) planDiskBytes(ctx context.Context, inst *domain.Databas
 
 // dataUsage is the customer's data on the primary against a plan disk of size bytes.
 func (s *MetricsService) dataUsage(ctx context.Context, inst *domain.DatabaseInstance, volume databaseVolume, size int64) (k8s.AppDiskUsage, error) {
-	command := postgresDataSize
+	command, parse := postgresDataSize, parseKiB
 	if inst.DBType == domain.MySQL {
-		command = mysqlDataSize
+		command, parse = mysqlDataSize, parseMySQLData
 	}
 	var largest int64
 	read := false
@@ -73,12 +97,12 @@ func (s *MetricsService) dataUsage(ctx context.Context, inst *domain.DatabaseIns
 			failed = err
 			continue
 		}
-		kib, err := strconv.ParseInt(strings.TrimSpace(output), 10, 64)
+		bytes, err := parse(output)
 		if err != nil {
 			failed = err
 			continue
 		}
-		largest, read = max(largest, kib*kibibyte), true
+		largest, read = max(largest, bytes), true
 	}
 	if !read {
 		return k8s.AppDiskUsage{}, fmt.Errorf("no instance's data could be sized: %w", failed)

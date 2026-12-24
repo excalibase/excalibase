@@ -215,8 +215,9 @@ func (p *fakeMOCOPods) replay(pod, script string, stdin io.Reader) error {
 
 type mysqlShipLab struct {
 	*mysqlAdapterLab
-	store *fakeShipStore
-	pods  *fakeMOCOPods
+	store         *fakeShipStore
+	pods          *fakeMOCOPods
+	flushesBefore int
 }
 
 // newMySQLShipLab is a Standard project backed up at 00:00, 06:00 and 12:00

@@ -791,8 +791,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if shipper := wireHostLogs(hostLogDeps{cfg: cfg, sqlStore: sqlStore, instances: store, provisioning: provSvc}); shipper != nil {
 		go shipper.Run(context.Background())
 	}
+	startMySQLLogCare(cfg, sqlStore, mysqlLogCare{mysqlBackups, hostMySQLBackups, store, provSvc, alertSvc, emailSender})
 	stopMetricsHistory := withDiskGuard(wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender), cfg, sqlStore, k8sClient, provSvc, alertSvc, emailSender)
-	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)

@@ -191,12 +191,18 @@ type MySQLBinlogSweep struct {
 	tries   map[string]backupTries
 	owed    map[string]bool
 	checked map[string]bool
+	// firstTried and stuckSince are by project, under mu: the first backup asked for, and since
+	// when the logs could not be removed.
+	firstTried map[string]time.Time
+	stuckSince map[string]time.Time
+	holder     DiskHolder
 }
 
 func NewMySQLBinlogSweep(adapter *MySQLBackupAdapter, instances storage.InstanceStore, leader *Leadership) *MySQLBinlogSweep {
 	return &MySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader,
 		patience: mysqlShipPatience, now: time.Now, busy: map[string]bool{},
-		started: map[string]time.Time{}, failing: map[string]fileFailures{}, tries: map[string]backupTries{}, owed: map[string]bool{}, checked: map[string]bool{}}
+		started: map[string]time.Time{}, failing: map[string]fileFailures{}, tries: map[string]backupTries{}, owed: map[string]bool{}, checked: map[string]bool{},
+		firstTried: map[string]time.Time{}, stuckSince: map[string]time.Time{}}
 }
 
 // Run sweeps every interval until ctx ends.

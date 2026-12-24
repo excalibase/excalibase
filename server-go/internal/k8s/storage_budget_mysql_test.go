@@ -88,7 +88,7 @@ func TestStorageAllocated_CountsMySQLClustersInFlight(t *testing.T) {
 		t.Fatalf("StorageAllocated: %v", err)
 	}
 	gi := int64(1) << 30
-	if got.TenantBytes != 50*gi || got.PendingBytes != 100*gi {
+	if got.TenantBytes != 50*gi || got.PendingBytes != 130*gi {
 		t.Fatalf("allocation = %+v", got)
 	}
 }
@@ -100,17 +100,17 @@ func TestApplyCRDReservesAMySQLClustersVolumes(t *testing.T) {
 	ctx := context.Background()
 	standard, _ := BuildMySQLCluster(mysqlOpts(standardPlan))
 	if err := c.ApplyCRD(ctx, MOCOClusterGVR, "org-proj-abc", standard); !errors.Is(err, errNoRoom) {
-		t.Fatalf("err = %v, want the 150Gi reservation refused", err)
+		t.Fatalf("err = %v, want the 180Gi reservation refused", err)
 	}
 	if _, err := dyn.Resource(MOCOClusterGVR).Namespace("org-proj-abc").Get(ctx, "proj-abc-mysql", metav1.GetOptions{}); err == nil {
 		t.Fatal("a refused cluster was created")
 	}
 	free, _ := BuildMySQLCluster(mysqlOpts(freePlan))
 	if err := c.ApplyCRD(ctx, MOCOClusterGVR, "org-proj-abc", free); err != nil {
-		t.Fatalf("a 5Gi cluster within the room: %v", err)
+		t.Fatalf("an 8Gi volume within the room: %v", err)
 	}
 	gi := int64(1) << 30
-	if len(reserver.asked) != 2 || reserver.asked[1] != 5*gi {
+	if len(reserver.asked) != 2 || reserver.asked[1] != 8*gi {
 		t.Fatalf("asked = %v", reserver.asked)
 	}
 }

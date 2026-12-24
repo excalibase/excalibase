@@ -40,6 +40,12 @@ const (
 	// mysqlMaxConnections replaces MOCO's 100000 with what a tenant gets on
 	// Postgres by default.
 	mysqlMaxConnections = "100"
+	// The logs MySQL writes for itself sit on the customer's disk (EXC-1244). MOCO keeps 1.6GiB of redo, so a
+	// small disk gets less. Binary logs are removed by the platform once uploaded (EXC-1260), in files small
+	// enough for a small disk.
+	smallDisk      = "10Gi"
+	smallDiskRedo  = "268435456"
+	mysqlMaxBinlog = "134217728"
 	// mocoClusteringStopped is MOCO's switch for its cluster manager.
 	mocoClusteringStopped = "moco.cybozu.com/clustering-stopped"
 )
@@ -69,6 +75,9 @@ type MySQLClusterOpts struct {
 	// PublicNames are the public endpoint names the server certificate also
 	// carries; empty where the platform offers no public endpoints.
 	PublicNames []string
+	// KeepServerExpiry is a cluster made before disk room: nothing purges it, so
+	// MySQL goes on expiring its own binary logs.
+	KeepServerExpiry bool
 }
 
 // MySQLClusterName is the project's MySQLCluster.
@@ -145,6 +154,8 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 		return nil, err
 	}
 	mountMySQLTLS(podSpec, mysqld, opts.ProjectID)
+	// A new database's volume has room above the plan's disk (EXC-1260).
+	volumeForPlanDisk(cluster, opts.Tier.StorageSize)
 	sized, err := applyMySQLPlan(cluster, opts.Tier, opts.Tier.StorageSize, opts.StorageClass)
 	if err != nil {
 		return nil, err
@@ -254,6 +265,9 @@ func MySQLSettings(tier config.TierConfig) (map[string]string, error) {
 	// Binary logging is on and the customer's admin has no SUPER, so triggers
 	// and stored functions need this (error 1419). Each project has its own server.
 	settings := map[string]string{"max_connections": mysqlMaxConnections, "log_bin_trust_function_creators": "1"}
+	if disk, err := resource.ParseQuantity(plan.StorageSize); err == nil && disk.Cmp(resource.MustParse(smallDisk)) <= 0 {
+		settings["innodb_redo_log_capacity"] = smallDiskRedo
+	}
 	small, err := smallMySQLPlan(plan)
 	if err != nil {
 		return nil, err
@@ -285,6 +299,9 @@ func BuildMySQLConfig(opts MySQLClusterOpts) (*unstructured.Unstructured, error)
 	settings, err := MySQLSettings(opts.Tier)
 	if err != nil {
 		return nil, err
+	}
+	if !opts.KeepServerExpiry {
+		settings["binlog_expire_logs_seconds"], settings["max_binlog_size"] = "0", mysqlMaxBinlog
 	}
 	data := make(map[string]interface{}, len(settings)+2)
 	for key, value := range settings {
