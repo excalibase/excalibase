@@ -60,6 +60,7 @@ var neverGrowWriters = map[string]string{
 	"apphost/postgres_deploy_store.go:FinishCanary":                         "records how a canary ended; its copies were admitted when it started and at its promote",
 	"apphost/postgres_suspension.go:RecordSuspension":                       "writes the suspension note; a suspension stops the app",
 	"apphost/postgres_store.go:RecordImageWatch":                            "writes what the image watcher saw",
+	"apphost/postgres_deletion_stop.go:RecordStoppedByDeletion":             "marks an app a deletion stopped; starting it again goes through Transition, which admits it",
 }
 
 // writerCalls are the functions that hold the SQL: a function that calls one is a writer too,
