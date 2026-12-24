@@ -260,7 +260,7 @@ the unseal key. After a restart, run
 and give it this token and then the key. Once the vault is open you can sign in
 with your authenticator again, and make new recovery codes on your account's
 security page. To take the token back, delete its service account
-(`DELETE /api/admin/service-accounts/<id>`). Unseals made with it are in the
+(`DELETE /api/admin/service-accounts/unlock-vault`). Unseals made with it are in the
 audit log under the service account's name.
 
 **Lost the key before you saved it** (the page was closed or reloaded)? While
