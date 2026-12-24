@@ -87,8 +87,9 @@ func newDrainFixture(t *testing.T) *drainFixture {
 			}
 			return nil, ErrProjectNotFound
 		},
-		Logs: f.reader,
-		Now:  func() time.Time { return f.now },
+		Logs:     f.reader,
+		Now:      func() time.Time { return f.now },
+		Resolver: fakeNames{"inside.example.com": "10.0.0.7", "half.example.com": "203.0.113.9,192.168.1.2"},
 	})
 	return f
 }
