@@ -91,4 +91,27 @@ func verifiedUser(t *testing.T, h *oauthHarness) {
 	at := time.Now()
 	h.users.users["u-dev"] = &domain.User{ID: "u-dev", Username: "dev", Email: "dev@example.com", Active: true,
 		Kind: domain.UserKindHuman, PasswordHash: "x", EmailVerifiedAt: &at}
+	h.links.users["u-dev"] = "dev@example.com"
+}
+
+func TestTheLinkedMailSaysWhenTheOldPasswordWasRemoved(t *testing.T) {
+	for name, confirmed := range map[string]bool{"confirmed": true, "never confirmed": false} {
+		h, sender := linkedMailHarness(t)
+		if !confirmed {
+			h.users.users["u-dev"].EmailVerifiedAt = nil
+		}
+		signsIn(t, h)
+		if len(sender.sent) != 1 {
+			t.Fatalf("%s: %d mails", name, len(sender.sent))
+		}
+		msg := sender.sent[0]
+		for _, body := range []string{msg.TextBody, msg.HTMLBody} {
+			if got := strings.Contains(body, "old password was removed"); got == confirmed {
+				t.Errorf("%s: says the password was removed = %v", name, got)
+			}
+			if strings.Contains(body, "we can remove") {
+				t.Errorf("%s: promises a removal the product has no action for", name)
+			}
+		}
+	}
 }
