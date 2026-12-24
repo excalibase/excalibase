@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -49,12 +50,24 @@ func (h *ProvisioningHandler) deleteNow(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, h.deleteResponse(shownID, inst))
 		return
 	}
-	if err := h.svc.DeleteNow(r.Context(), projectID, opts); err != nil {
-		log.Printf("tenant=%s action=delete_now status=failed err=%v", safeLog(tenant), err)
+	// The audit entry is written after the answer when the teardown outlasts it, so it keeps its own request.
+	asked := r.Clone(context.WithoutCancel(r.Context()))
+	_, ended, err := withinAnswerLimit(r, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+		if err := h.svc.DeleteNow(ctx, projectID, opts); err != nil {
+			log.Printf("tenant=%s action=delete_now status=failed err=%v", safeLog(tenant), err)
+			return nil, err
+		}
+		h.auditDeleteNow(asked, projectID)
+		return nil, nil
+	})
+	if !ended {
+		h.answerDeletionStillRunning(w, projectID, shownID, true)
+		return
+	}
+	if err != nil {
 		writeDeprovisionError(w, err)
 		return
 	}
-	h.auditDeleteNow(r, projectID)
 	if inst != nil {
 		inst.DeletionDeleteBackups = true
 	}

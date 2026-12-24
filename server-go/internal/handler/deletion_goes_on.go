@@ -30,7 +30,7 @@ func (h *ProvisioningHandler) answeredDeletionContinues(w http.ResponseWriter, p
 		statusKey:           inst.Status,
 		"deletionContinues": true,
 		deleteBackupsKey:    inst.DeletionDeleteBackups,
-		"message":           service.DeletionContinuesNotice,
+		keyMessage:          service.DeletionContinuesNotice,
 	})
 	return true
 }

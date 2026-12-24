@@ -25,6 +25,7 @@ type deleteNowRig struct {
 	audit  *captureAudit
 	runs   *[]func()
 	bucket *recordingDeleter
+	svc    *service.ProvisioningService
 }
 
 func newDeleteNowRig(t *testing.T) *deleteNowRig {
@@ -54,7 +55,7 @@ func newDeleteNowRig(t *testing.T) *deleteNowRig {
 	h.SetAuditLog(audit)
 	r := chi.NewRouter()
 	r.Route("/api/provision", h.Routes)
-	return &deleteNowRig{router: r, store: store, audit: audit, runs: runs, bucket: bucket}
+	return &deleteNowRig{router: r, store: store, audit: audit, runs: runs, bucket: bucket, svc: svc}
 }
 
 func (g *deleteNowRig) delete(body string, headers ...string) *httptest.ResponseRecorder {
