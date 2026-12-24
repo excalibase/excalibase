@@ -6,6 +6,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
+	"github.com/excalibase/provisioning-poc/internal/testutil/helmchart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"maps"
@@ -18,8 +19,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/k3s"
 	"github.com/testcontainers/testcontainers-go/wait"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -125,11 +124,7 @@ func (lab *egressLab) installCilium(t *testing.T, apiServerHost string) {
 	if lab.ciliumChart != "" {
 		version = lab.ciliumChart
 	}
-	locate := action.ChartPathOptions{RepoURL: ciliumChartRepo, Version: version}
-	chartPath, err := locate.LocateChart("cilium", cli.New())
-	if err != nil {
-		t.Fatalf("fetch cilium chart %s: %v", version, err)
-	}
+	chartPath := helmchart.Fetch(t, ciliumChartRepo, "cilium", version)
 	values := map[string]interface{}{
 		"ipam":           map[string]interface{}{"mode": "kubernetes"},
 		"k8sServiceHost": apiServerHost,
