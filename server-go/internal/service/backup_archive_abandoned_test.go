@@ -21,7 +21,8 @@ func (h restoreHistory) ListInPlaceRestoreJobs(context.Context, string) ([]domai
 
 func inPlaceJob(status, reason string, from, to time.Time) domain.RestoreJob {
 	return domain.RestoreJob{Mode: domain.RestoreModeInPlace, Status: status, FailureReason: reason,
-		CreatedAt: from.Format(time.RFC3339), UpdatedAt: to.Format(time.RFC3339)}
+		CurrentStep: domain.RestoreStepReplacing,
+		CreatedAt:   from.Format(time.RFC3339), UpdatedAt: to.Format(time.RFC3339)}
 }
 
 // forkedAt is an archive with one backup on timeline 1 and a branch born at each time given, all off timeline 1.
@@ -85,6 +86,16 @@ func TestATimeOnAFailedRestoresBranchIsRefused(t *testing.T) {
 			inPlaceJob(domain.RestoreStatusFailed, putBackReason, decDay(15, 0), decDay(15, 12))}, decDay(18, 0), false},
 		"left stopped, a retry failed, then one succeeded": {[]time.Time{decDay(12, 2), decDay(15, 0)}, []domain.RestoreJob{stopped[0],
 			inPlaceJob(domain.RestoreStatusFailed, "refused", decDay(13, 0), decDay(13, 1)), stopped[1]}, decDay(16, 0), false},
+		// A switchover or a failover makes a branch too, and is nobody's failed restore.
+		"a failover days after a failure that replaced nothing": {[]time.Time{decDay(72, 0)},
+			[]domain.RestoreJob{reached(domain.RestoreStepSafetyBackup, stopped[0])}, decDay(80, 0), false},
+		"a failover just after a failure that replaced nothing": {[]time.Time{decDay(12, 30)},
+			[]domain.RestoreJob{reached(domain.RestoreStepSafetyBackup, stopped[0])}, decDay(20, 0), false},
+		"a failover days after a replace that made no branch": {[]time.Time{decDay(72, 0)}, stopped[:1], decDay(80, 0), false},
+		"failed while checking": {[]time.Time{decDay(12, 2)},
+			[]domain.RestoreJob{reached(domain.RestoreStepChecking, stopped[0])}, decDay(20, 0), true},
+		"failed while rolling back": {[]time.Time{decDay(12, 2)},
+			[]domain.RestoreJob{reached(domain.RestoreStepRollingBack, stopped[0])}, decDay(20, 0), true},
 		"a restore that succeeded": {[]time.Time{decDay(12, 2)}, []domain.RestoreJob{inPlaceJob(domain.RestoreStatusCompleted, "", decDay(12, 0), decDay(12, 12))}, decDay(12, 5), false},
 	}
 	for name, c := range cases {
@@ -128,4 +139,9 @@ func TestTheRefusalNamesTheTimesThatWork(t *testing.T) {
 	if err == nil || !strings.HasSuffix(err.Error(), "choose a time before 2026-12-17T12:02:00Z, or restore a backup") {
 		t.Fatalf("got %v", err)
 	}
+}
+
+func reached(step string, job domain.RestoreJob) domain.RestoreJob {
+	job.CurrentStep = step
+	return job
 }

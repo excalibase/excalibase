@@ -52,7 +52,7 @@ func (a *K8sBackupAdapter) refuseAbandonedTime(ctx context.Context, projectID st
 		return fmt.Errorf("read the project's earlier restores: %w", err)
 	}
 	for i, job := range jobs {
-		if job.Status == domain.RestoreStatusCompleted {
+		if job.Status == domain.RestoreStatusCompleted || !replacedTheDatabase(job) {
 			continue
 		}
 		from, until := abandonedSpan(job, jobs[i+1:], files)
@@ -63,39 +63,58 @@ func (a *K8sBackupAdapter) refuseAbandonedTime(ctx context.Context, projectID st
 	return nil
 }
 
+// replacedTheDatabase says the job got as far as replacing: one that stopped earlier made no branch, whatever
+// the archive gained afterwards.
+func replacedTheDatabase(job domain.RestoreJob) bool {
+	switch job.CurrentStep {
+	case domain.RestoreStepReplacing, domain.RestoreStepChecking, domain.RestoreStepRollingBack:
+		return true
+	}
+	return false
+}
+
+// latePromotion is how long after a job was failed its replacement may still promote. A branch made later is a
+// switchover's or a failover's.
+const latePromotion = 6 * time.Hour
+
 // restoreClockMargin covers the store's clock, which dates the branches, against the database's, which dates
 // the jobs.
 const restoreClockMargin = 2 * time.Minute
 
 // abandonedSpan is the times that only job's branches hold: from the first of them until the branch the project
-// went on with. from is zero for a job that made none, which replaced nothing. later are the jobs after it.
+// went on with. from is zero for a job that made none. later are the jobs after it.
 //
 // A job that put the database back went on with its own last branch. One that did not may still promote after it
-// was failed (its server died, or it timed out), so its branches run until the next job starts, and the project
-// goes on only with the next restore that succeeded.
+// was failed (its server died, or it timed out), and the project goes on only with the next restore that succeeded.
 func abandonedSpan(job domain.RestoreJob, later []domain.RestoreJob, files []timelineFile) (from, until time.Time) {
 	started, ended := jobTimes(job)
-	var next time.Time
-	if len(later) > 0 {
-		next, _ = jobTimes(later[0])
-	}
 	putBack := strings.HasPrefix(job.FailureReason, restorePutBackStart)
-	to := next
-	if putBack && (next.IsZero() || ended.Add(restoreClockMargin).Before(next)) {
+	to := ended.Add(latePromotion)
+	if putBack {
 		to = ended.Add(restoreClockMargin)
+	}
+	if len(later) > 0 {
+		if next, _ := jobTimes(later[0]); next.Before(to) {
+			to = next
+		}
 	}
 	from, last := branchesBetween(files, started.Add(-restoreClockMargin), to)
 	if from.IsZero() || putBack {
 		return from, last
 	}
-	for _, other := range later {
-		if other.Status == domain.RestoreStatusCompleted {
-			began, done := jobTimes(other)
-			_, until = branchesBetween(files, began.Add(-restoreClockMargin), done.Add(restoreClockMargin))
-			return from, until
+	return from, nextRestoredBranch(later, files)
+}
+
+// nextRestoredBranch is the branch of the first of jobs that succeeded, zero where none did.
+func nextRestoredBranch(jobs []domain.RestoreJob, files []timelineFile) time.Time {
+	for _, job := range jobs {
+		if job.Status == domain.RestoreStatusCompleted {
+			began, done := jobTimes(job)
+			_, branch := branchesBetween(files, began.Add(-restoreClockMargin), done.Add(restoreClockMargin))
+			return branch
 		}
 	}
-	return from, time.Time{}
+	return time.Time{}
 }
 
 // jobTimes are when the job began and last changed; zero, which no branch is near, where unreadable.
@@ -105,12 +124,11 @@ func jobTimes(job domain.RestoreJob) (started, ended time.Time) {
 	return started, ended
 }
 
-// branchesBetween is the first and last branch made from from and before to; a zero to is no end, and zero
-// answers are no branch.
+// branchesBetween is the first and last branch made from from and before to; zero answers are no branch.
 func branchesBetween(files []timelineFile, from, to time.Time) (first, last time.Time) {
 	for _, file := range files {
 		born := file.written
-		if born.Before(from) || (!to.IsZero() && !born.Before(to)) {
+		if born.Before(from) || !born.Before(to) {
 			continue
 		}
 		if first.IsZero() || born.Before(first) {
