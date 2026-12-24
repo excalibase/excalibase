@@ -53,7 +53,7 @@ All three accept a signed-in session only, and revocations are audited (`studio_
 
 ## Sealed vault
 
-A sealed vault cannot decrypt secrets, so TOTP codes are refused (`503`, "use a recovery code") until it is unsealed. Recovery codes need no vault, so an admin with two-step on can still sign in to unseal it. Keep the recovery codes.
+A sealed vault cannot decrypt secrets, so TOTP codes are refused (`503`, "use a recovery code") until it is unsealed. Recovery codes need no vault, so an admin with two-step on can still sign in to unseal it. Keep the recovery codes. Also make [a token that only unlocks](deployment/docker-local.md#a-token-that-only-unlocks) before you need it; once the vault is open, new recovery codes can be made on the Account security page.
 
 ## Audit
 

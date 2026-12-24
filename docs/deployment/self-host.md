@@ -188,6 +188,10 @@ Single host (`deploy/single-host`): `./init.sh ... --manual-unseal`, then
 `docker exec -it excalibase-provisioning excalibase-provisioning vault unseal`;
 see [docker-local.md](./docker-local.md#manual-vault-unseal).
 
+Before you need it, make [a token that only unlocks](./docker-local.md#a-token-that-only-unlocks)
+and keep it apart from the key: it unseals with the command above when no admin
+can sign in because authenticator codes cannot be checked on a sealed vault.
+
 Unseal, init, seal and rekey are allowed to platform admins only, limited to
 10 calls per minute per address, and written to the platform audit log
 (`audit_log`, actions `vault.*`) with the outcome and progress, never the key.

@@ -238,6 +238,31 @@ sign-in gives 10, each works once, and every unseal after a restart that needs a
 new sign-in uses one. Keep them at hand, and make new ones on your account's security page
 (**Regenerate recovery codes**) before they run out.
 
+### A token that only unlocks
+
+Make this **before you need it**: a sealed vault cannot check an authenticator
+code, and without a recovery code an admin with two-step sign-in cannot sign in
+to unseal. A token holding `vault:unseal` does the unseal call and nothing else.
+Only a platform admin can make one. With `$STUDIO` and a session token `$TOKEN`
+from a fresh sign-in (the commands below show both):
+
+```bash
+ID=$(curl -s -X POST $STUDIO/api/admin/service-accounts -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"unlock-vault"}' | jq -r .id)
+curl -s -X POST $STUDIO/api/auth/tokens -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"name\":\"unlock-vault\",\"expiresIn\":\"never\",\"userId\":\"$ID\",\"permissions\":[\"vault:unseal\"]}" | jq -r .token
+```
+
+It is shown once. Keep it in a password manager, off the server and apart from
+the unseal key. After a restart, run
+`docker exec -it excalibase-provisioning excalibase-provisioning vault unseal`
+and give it this token and then the key. Once the vault is open you can sign in
+with your authenticator again, and make new recovery codes on your account's
+security page. To take the token back, delete its service account
+(`DELETE /api/admin/service-accounts/<id>`). Unseals made with it are in the
+audit log under the service account's name.
+
 **Lost the key before you saved it** (the page was closed or reloaded)? While
 the vault is still open, that is before provisioning restarts, an admin who has
 finished setting up two-step sign-in can make a new one; the old one stops
