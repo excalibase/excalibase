@@ -74,7 +74,16 @@ func TestATimeOnAFailedRestoresBranchIsRefused(t *testing.T) {
 		"left stopped, after the next one":  {[]time.Time{decDay(12, 2), decDay(15, 0)}, stopped, decDay(16, 0), false},
 		"a failure that replaced nothing":   {nil, stopped[:1], decDay(12, 5), false},
 		"branched within the last second":   {[]time.Time{decDay(12, 12).Add(500 * time.Millisecond)}, stopped[:1], decDay(20, 0), true},
-		"a restore that succeeded":          {[]time.Time{decDay(12, 2)}, []domain.RestoreJob{inPlaceJob(domain.RestoreStatusCompleted, "", decDay(12, 0), decDay(12, 12))}, decDay(12, 5), false},
+		// The server died, or the job timed out, and the replacement promoted after the job was failed.
+		"promoted after the job was failed": {[]time.Time{decDay(12, 30)}, stopped[:1], decDay(20, 0), true},
+		"promoted late, restored again":     {[]time.Time{decDay(12, 30), decDay(15, 0)}, stopped, decDay(13, 0), true},
+		// The store's clock runs ahead of, or behind, the database's.
+		"put back, the store's clock ahead":  {[]time.Time{decDay(12, 2).Add(40 * time.Second), decDay(12, 12).Add(40 * time.Second)}, putBack, decDay(12, 5), true},
+		"put back, the store's clock behind": {[]time.Time{decDay(11, 59).Add(30 * time.Second), decDay(12, 10)}, putBack, decDay(12, 5), true},
+		"a later restore's branch is not a refused one's": {[]time.Time{decDay(15, 2), decDay(15, 10)}, []domain.RestoreJob{
+			inPlaceJob(domain.RestoreStatusFailed, "refused", decDay(12, 0), decDay(12, 0)),
+			inPlaceJob(domain.RestoreStatusFailed, putBackReason, decDay(15, 0), decDay(15, 12))}, decDay(18, 0), false},
+		"a restore that succeeded": {[]time.Time{decDay(12, 2)}, []domain.RestoreJob{inPlaceJob(domain.RestoreStatusCompleted, "", decDay(12, 0), decDay(12, 12))}, decDay(12, 5), false},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -82,7 +91,7 @@ func TestATimeOnAFailedRestoresBranchIsRefused(t *testing.T) {
 			if errors.Is(err, ErrRestoreTimeInFailedRestore) != c.refused {
 				t.Fatalf("refused=%v, got %v", c.refused, err)
 			}
-			if c.refused && publicRestoreFailure(err) != ErrRestoreTimeInFailedRestore.Error() {
+			if c.refused && (publicRestoreFailure(err) != err.Error() || !strings.Contains(err.Error(), "choose a time before 2026-12-17T")) {
 				t.Errorf("the user reads the refusal: %q", publicRestoreFailure(err))
 			}
 		})
@@ -102,5 +111,19 @@ func TestBothPutBackSentencesAreRecognised(t *testing.T) {
 		if !strings.HasPrefix(format, restorePutBackStart) {
 			t.Errorf("not recognised: %s", format)
 		}
+	}
+}
+
+// The sentence names the times that can be restored.
+func TestTheRefusalNamesTheTimesThatWork(t *testing.T) {
+	jobs := []domain.RestoreJob{inPlaceJob(domain.RestoreStatusFailed, putBackReason, decDay(12, 0), decDay(12, 12))}
+	_, err := restoreAtTime(t, forkedAt(decDay(12, 2), decDay(12, 10)), restoreHistory{jobs: jobs}, decDay(12, 5))
+	if err == nil || !strings.HasSuffix(err.Error(), "choose a time before 2026-12-17T12:02:00Z or after 2026-12-17T12:10:00Z, or restore a backup") {
+		t.Fatalf("got %v", err)
+	}
+	_, err = restoreAtTime(t, forkedAt(decDay(12, 2)), restoreHistory{jobs: []domain.RestoreJob{
+		inPlaceJob(domain.RestoreStatusFailed, notPutBackReason, decDay(12, 0), decDay(12, 12))}}, decDay(20, 0))
+	if err == nil || !strings.HasSuffix(err.Error(), "choose a time before 2026-12-17T12:02:00Z, or restore a backup") {
+		t.Fatalf("got %v", err)
 	}
 }

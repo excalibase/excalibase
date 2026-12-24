@@ -675,7 +675,7 @@ var publicRestoreFailures = []error{
 	ErrCopyBackupFailed,
 	ErrRestoreNotObserved, ErrRestoreTargetDeleting, ErrRestoreTargetInFuture,
 	ErrRestoreTargetNotArchived, ErrRestoreTargetNotReached, ErrRestoreBackupUnusable,
-	ErrRestoreTargetNoBackup, ErrRestoreBackupOffHistory, ErrRestoreTimeInFailedRestore,
+	ErrRestoreTargetNoBackup, ErrRestoreBackupOffHistory,
 	ErrRestoreDiskAbovePlan, ErrBackupStorageNotConfigured, ErrNotEnoughCapacity, storagebudget.ErrCountFailed,
 	ErrInPlaceRestoreUnsupported, ErrInPlaceNoBackups, ErrProjectOperationRunning,
 	ErrCopyNeedsBackups, ErrCopyNoBackupStore, ErrCopyNowUnsupported, ErrCopyNowNeedsRunning,
@@ -693,6 +693,11 @@ func publicRestoreFailure(err error) string {
 	}
 	if errors.Is(err, ErrNoRoomToRestore) {
 		return ErrNoRoomToRestore.Error()
+	}
+	// The refusal of a time carries the times that work.
+	var refused *refusedTime
+	if errors.As(err, &refused) {
+		return refused.Error()
 	}
 	// A refusal for lack of the platform's room reads as the one sentence; its figures are in the log.
 	var exceeded *storagebudget.ExceededError

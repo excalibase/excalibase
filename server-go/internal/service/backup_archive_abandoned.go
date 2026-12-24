@@ -11,7 +11,7 @@ import (
 )
 
 // ErrRestoreTimeInFailedRestore refuses a point in time that only a failed restore's branch holds.
-var ErrRestoreTimeInFailedRestore = errors.New("that time falls within an earlier restore of this project that did not succeed, so the database as it was then cannot be told apart from the failed attempt; choose another time, or restore a backup")
+var ErrRestoreTimeInFailedRestore = errors.New("that time falls within an earlier restore of this project that did not succeed, so the database as it was then cannot be told apart from the failed attempt")
 
 // InPlaceRestoreHistory is the record of a project's in-place restores, oldest first.
 type InPlaceRestoreHistory interface {
@@ -27,6 +27,20 @@ func (a *K8sBackupAdapter) SetRestoreHistory(history InPlaceRestoreHistory) {
 // restorePutBackStart begins both sentences of a restore that put the database back.
 const restorePutBackStart = "the restore did not complete. The database is back"
 
+// refusedTime is the refusal with the times around the branch: until is zero where the project has not gone on.
+type refusedTime struct{ from, until time.Time }
+
+func (r *refusedTime) Error() string {
+	after := ""
+	if !r.until.IsZero() {
+		after = " or after " + r.until.UTC().Format(time.RFC3339)
+	}
+	return ErrRestoreTimeInFailedRestore.Error() + "; choose a time before " +
+		r.from.UTC().Format(time.RFC3339) + after + ", or restore a backup"
+}
+
+func (r *refusedTime) Unwrap() error { return ErrRestoreTimeInFailedRestore }
+
 // refuseAbandonedTime is EXC-1268: recovery to a time follows the newest branch that existed then, and a
 // restore that failed leaves a branch the project never kept.
 func (a *K8sBackupAdapter) refuseAbandonedTime(ctx context.Context, projectID string, files []timelineFile, at time.Time) error {
@@ -37,57 +51,74 @@ func (a *K8sBackupAdapter) refuseAbandonedTime(ctx context.Context, projectID st
 	if err != nil {
 		return fmt.Errorf("read the project's earlier restores: %w", err)
 	}
-	for _, job := range jobs {
-		if job.Status != domain.RestoreStatusCompleted && onAbandonedBranch(job, files, at) {
-			return ErrRestoreTimeInFailedRestore
+	for i, job := range jobs {
+		if job.Status == domain.RestoreStatusCompleted {
+			continue
+		}
+		from, until := abandonedSpan(job, jobs[i+1:], files)
+		if !from.IsZero() && !at.Before(from) && (until.IsZero() || at.Before(until)) {
+			return &refusedTime{from: from, until: until}
 		}
 	}
 	return nil
 }
 
-// onAbandonedBranch says at lies between the first branch job made and the one the project went on with. A job
-// that put the database back went on with its own last branch; one that left the project stopped, with the next
-// branch made after it, if any. A job that made no branch replaced nothing.
-func onAbandonedBranch(job domain.RestoreJob, files []timelineFile, at time.Time) bool {
-	started, startErr := time.Parse(time.RFC3339, job.CreatedAt)
-	ended, endErr := time.Parse(time.RFC3339, job.UpdatedAt)
-	if startErr != nil || endErr != nil {
-		return false
-	}
-	// The job's times are cut to the second.
-	first, last, next := branchesAround(files, started, ended.Add(time.Second))
-	if first.IsZero() || at.Before(first) {
-		return false
-	}
-	if strings.HasPrefix(job.FailureReason, restorePutBackStart) {
-		return at.Before(last)
-	}
-	return next.IsZero() || at.Before(next)
-}
+// restoreClockMargin covers the store's clock, which dates the branches, against the database's, which dates
+// the jobs.
+const restoreClockMargin = 2 * time.Minute
 
-// branchesAround is the first and last branch made between from and to, and the first one made after to; zero
-// where there is none.
-func branchesAround(files []timelineFile, from, to time.Time) (first, last, next time.Time) {
-	for _, file := range files {
-		born := file.written
-		switch {
-		case born.Before(from):
-		case born.After(to):
-			next = earliest(next, born)
-		default:
-			first = earliest(first, born)
-			if born.After(last) {
-				last = born
-			}
+// abandonedSpan is the times that only job's branches hold: from the first of them until the branch the project
+// went on with. from is zero for a job that made none, which replaced nothing. later are the jobs after it.
+//
+// A job that put the database back went on with its own last branch. One that did not may still promote after it
+// was failed (its server died, or it timed out), so its branches run until the next job starts, and the project
+// goes on only with the next restore that succeeded.
+func abandonedSpan(job domain.RestoreJob, later []domain.RestoreJob, files []timelineFile) (from, until time.Time) {
+	started, ended := jobTimes(job)
+	var next time.Time
+	if len(later) > 0 {
+		next, _ = jobTimes(later[0])
+	}
+	putBack := strings.HasPrefix(job.FailureReason, restorePutBackStart)
+	to := next
+	if putBack && (next.IsZero() || ended.Add(restoreClockMargin).Before(next)) {
+		to = ended.Add(restoreClockMargin)
+	}
+	from, last := branchesBetween(files, started.Add(-restoreClockMargin), to)
+	if from.IsZero() || putBack {
+		return from, last
+	}
+	for _, other := range later {
+		if other.Status == domain.RestoreStatusCompleted {
+			began, done := jobTimes(other)
+			_, until = branchesBetween(files, began.Add(-restoreClockMargin), done.Add(restoreClockMargin))
+			return from, until
 		}
 	}
-	return first, last, next
+	return from, time.Time{}
 }
 
-// earliest is the earlier of the two times; a zero a is no time yet.
-func earliest(a, b time.Time) time.Time {
-	if a.IsZero() || b.Before(a) {
-		return b
+// jobTimes are when the job began and last changed; zero, which no branch is near, where unreadable.
+func jobTimes(job domain.RestoreJob) (started, ended time.Time) {
+	started, _ = time.Parse(time.RFC3339, job.CreatedAt)
+	ended, _ = time.Parse(time.RFC3339, job.UpdatedAt)
+	return started, ended
+}
+
+// branchesBetween is the first and last branch made from from and before to; a zero to is no end, and zero
+// answers are no branch.
+func branchesBetween(files []timelineFile, from, to time.Time) (first, last time.Time) {
+	for _, file := range files {
+		born := file.written
+		if born.Before(from) || (!to.IsZero() && !born.Before(to)) {
+			continue
+		}
+		if first.IsZero() || born.Before(first) {
+			first = born
+		}
+		if born.After(last) {
+			last = born
+		}
 	}
-	return a
+	return first, last
 }
