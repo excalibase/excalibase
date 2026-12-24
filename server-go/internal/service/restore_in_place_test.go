@@ -475,7 +475,7 @@ func TestInPlaceRestore_ARecoveryThatNeverFoundThePointSaysSo(t *testing.T) {
 	w, restorer := newInPlaceWorld(t, inPlaceProject())
 	// As a single host answers it: the recovery stopped, and the database that never opened cannot be closed or
 	// copied any more.
-	w.replaceErrs = []error{fmt.Errorf("%w: the restored database stopped during recovery", ErrRestoreTargetNotReached)}
+	w.replaceErrs = []error{fmt.Errorf("%w: %w", ErrNeverOpened, ErrRestoreTargetNotReached)}
 	stops := 0
 	w.onStop = func(context.Context) {
 		if stops++; stops > 1 {
@@ -491,5 +491,25 @@ func TestInPlaceRestore_ARecoveryThatNeverFoundThePointSaysSo(t *testing.T) {
 		`at \S+ \(safety backup safety-1\)\. The point you asked for was not found in the backup that was used$`)
 	if !said.MatchString(public.Public) {
 		t.Fatalf("says %q", public.Public)
+	}
+}
+
+// Without that proof a database that can no longer be closed is kept: it is neither copied nor replaced (EXC-1228).
+func TestInPlaceRestore_ADatabaseNotProvenUnopenedIsKept(t *testing.T) {
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.replaceErrs = []error{fmt.Errorf("%w: the restored database stopped during recovery", ErrRestoreTargetNotReached)}
+	stops := 0
+	w.onStop = func(context.Context) {
+		if stops++; stops > 1 {
+			w.stopErr = errors.New("exit code 137")
+		}
+	}
+
+	var public *InPlaceRestoreError
+	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); !errors.As(err, &public) {
+		t.Fatalf("got %v", err)
+	}
+	if !strings.Contains(public.Public, "could not be copied, so it was kept") || len(w.targets) != 1 {
+		t.Errorf("says %q after replacing %d times", public.Public, len(w.targets))
 	}
 }

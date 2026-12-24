@@ -31,8 +31,8 @@ var errCaptureNotRestarted = errors.New("change capture did not restart")
 // the copy, "" when there is nothing an application could have written to. The
 // project's page names it before the database is touched again.
 func (r *InPlaceRestore) keepRebuilt(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, cause error) (string, error) {
-	// A recovery that never reached its target never opened the database: nothing was written that a copy would keep.
-	if errors.Is(cause, ErrRestoreTargetNotReached) {
+	// Proven never to have opened: nothing was written that a copy would keep. Anything less keeps the rules below.
+	if errors.Is(cause, ErrNeverOpened) {
 		return "", nil
 	}
 	neverReady := errors.Is(cause, ErrNeverReady)
