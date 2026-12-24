@@ -83,6 +83,10 @@ func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld,
 	if len(record.recorded) != 1 || record.recorded[0].KeyID != 1 {
 		t.Errorf("listed from the restore: %+v", record.recorded)
 	}
+	// The restore may have replaced the container the row names.
+	if project, err = world.instances.FindByProjectID(db.projectID); err != nil {
+		t.Fatal(err)
+	}
 	laterKeysSurvive(ctx, t, svc, project, record, db)
 }
 

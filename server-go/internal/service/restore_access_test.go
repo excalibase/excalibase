@@ -176,3 +176,49 @@ func TestReapplyAccessAppliesTheKeysWhenAPreviewLoginCouldNotBeDropped(t *testin
 		t.Errorf("keys not applied: %+v", source.recorded)
 	}
 }
+
+// The record is read before anything is touched: one that cannot be read refuses the restore there.
+func TestHoldForInPlaceRestoreRefusesWhenTheRecordCannotBeRead(t *testing.T) {
+	source := &fakeRevocations{readErr: errors.New("down")}
+	h, _ := accessHarness(t, source, "")
+	_, _, err := h.svc.HoldForInPlaceRestore(context.Background(), rotProject)
+	var public *InPlaceRestoreError
+	if !errors.As(err, &public) || public.Public != RestoreNotStarted {
+		t.Fatalf("got %v", err)
+	}
+	source.readErr = nil
+	_, release, err := h.svc.HoldForInPlaceRestore(context.Background(), rotProject)
+	if err != nil {
+		t.Fatalf("the refused try kept the project: %v", err)
+	}
+	release()
+}
+
+func TestReapplyAccessUsesWhatWasReadBeforeTheDatabaseWasReplaced(t *testing.T) {
+	source := oneRevoked()
+	h, inst := accessHarness(t, source, "")
+	_, release, err := h.svc.HoldForInPlaceRestore(context.Background(), rotProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A revoke made while the restore runs is picked up as well.
+	source.rows = append(source.rows, domain.RevokedAPIKey{ProjectID: rotProject, KeyID: 9, RevokedAt: revokedOn})
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if batch := keyBatch(h); !strings.Contains(batch, "(3::bigint") || !strings.Contains(batch, "(9::bigint") {
+		t.Errorf("batch %s", batch)
+	}
+	// The record stops answering after the database is gone: what was read is applied.
+	source.readErr, source.rows, h.kube.ExecStdin = errors.New("down"), nil, nil
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {
+		t.Fatalf("with the record down: %v", err)
+	}
+	if batch := keyBatch(h); !strings.Contains(batch, "(3::bigint") || !strings.Contains(batch, "GREATEST(7,") {
+		t.Errorf("batch %s", batch)
+	}
+	release()
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err == nil {
+		t.Fatal("what one restore read served after it ended")
+	}
+}

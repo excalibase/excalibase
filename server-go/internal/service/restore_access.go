@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,6 +35,8 @@ const revokedLinePrefix = "revoked:"
 
 type keyRevocationsHolder struct {
 	keyRevocations atomic.Pointer[KeyRevocations]
+	// readAhead is each held restore's record, by project, read before its database was replaced.
+	readAhead sync.Map
 }
 
 // SetKeyRevocations wires the record a restore applies. A restore fails without it.
@@ -57,6 +61,56 @@ func (s *ProvisioningService) ReapplyAccess(ctx context.Context, inst *domain.Da
 	return passwords
 }
 
+// readRevocationsAhead reads the record while the database is still there, so one that cannot be read refuses
+// the restore with nothing touched. What was read is kept until the returned release.
+func (s *ProvisioningService) readRevocationsAhead(ctx context.Context, projectID string, release func()) (func(), error) {
+	source := s.keyRevocations.Load()
+	err := errNoKeyRevocations
+	if source != nil {
+		var read keyRevokes
+		if read, err = readRevocations(ctx, *source, projectID); err == nil {
+			s.readAhead.Store(projectID, read)
+			return func() { s.readAhead.Delete(projectID); release() }, nil
+		}
+	}
+	release()
+	return nil, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+}
+
+// revocationsNow is what was read before the database was replaced, with whatever was revoked since. A record
+// that stopped answering in between leaves what was read ahead.
+func (s *ProvisioningService) revocationsNow(ctx context.Context, source KeyRevocations, projectID string) (keyRevokes, error) {
+	now, err := readRevocations(ctx, source, projectID)
+	held, ahead := s.readAhead.Load(projectID)
+	if !ahead {
+		return now, err
+	}
+	before := held.(keyRevokes)
+	if err != nil {
+		log.Printf("WARN: restore of %s: applying the revokes read before it, the record stopped answering: %v", projectID, err)
+		return before, nil
+	}
+	listed := make(map[int64]bool, len(now.revoked))
+	for _, key := range now.revoked {
+		listed[key.KeyID] = true
+	}
+	for _, key := range before.revoked {
+		if !listed[key.KeyID] {
+			now.revoked = append(now.revoked, key)
+		}
+	}
+	now.highest = max(now.highest, before.highest)
+	return now, nil
+}
+
+func readRevocations(ctx context.Context, source KeyRevocations, projectID string) (keyRevokes, error) {
+	revoked, highest, err := source.APIKeyRevocations(ctx, projectID)
+	if err != nil {
+		return keyRevokes{}, fmt.Errorf("read the record of revoked keys: %w", err)
+	}
+	return keyRevokes{revoked: revoked, highest: highest}, nil
+}
+
 // keyRevokes is what one restored database has to be given.
 type keyRevokes struct {
 	revoked []domain.RevokedAPIKey
@@ -72,11 +126,10 @@ func (s *ProvisioningService) reapplyKeyRevokes(ctx context.Context, inst *domai
 	if source == nil {
 		return errNoKeyRevocations
 	}
-	revoked, highest, err := (*source).APIKeyRevocations(ctx, inst.ProjectID)
+	wanted, err := s.revocationsNow(ctx, *source, inst.ProjectID)
 	if err != nil {
-		return fmt.Errorf("read the record: %w", err)
+		return err
 	}
-	wanted := keyRevokes{revoked: revoked, highest: highest}
 	if inst.RestoredFromProjectID != "" && inst.CreatedAt != nil {
 		wanted.copiedAt = inst.CreatedAt.UTC()
 	}
