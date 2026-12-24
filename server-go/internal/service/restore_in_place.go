@@ -110,6 +110,9 @@ type InPlaceProjects interface {
 	// HoldForInPlaceRestore takes the project's lifecycle lease and admits
 	// a project that is running, or one an earlier restore left stopped.
 	HoldForInPlaceRestore(ctx context.Context, projectID string) (*domain.DatabaseInstance, func(), error)
+	// Claim tries the project's lifecycle lease once, for a run that may
+	// have lost the one it held.
+	Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error)
 	StopReplication(ctx context.Context, inst *domain.DatabaseInstance) error
 	RestartReplication(ctx context.Context, inst *domain.DatabaseInstance) error
 	// ReapplyCredentials sets the recovered roles' passwords back to the
@@ -344,7 +347,9 @@ func (r *InPlaceRestore) finished(ctx context.Context, inst *domain.DatabaseInst
 	if run == "" {
 		return r.closeAs(inst.ProjectID, domain.StatusActive, "", "")
 	}
-	err := r.retried(inst.ProjectID, func() error { return r.tryCloseRun(inst.ProjectID, run) })
+	ctx = context.WithoutCancel(ctx)
+	tried := false
+	err := r.retried(inst.ProjectID, func() error { return r.tryCloseRun(ctx, inst, run, &tried) })
 	if errors.Is(err, errRunLost) {
 		return unfinished(safety, err)
 	}
@@ -361,27 +366,46 @@ func unfinished(safety *safetyBackup, cause error) error {
 	return &InPlaceRestoreError{Public: public, Cause: cause}
 }
 
-// tryCloseRun marks the project running only while its row is the one this
-// run replaced the database under.
-func (r *InPlaceRestore) tryCloseRun(projectID, run string) error {
-	row, err := r.projectRow(projectID)
+// leaseTryLimit bounds the one try for the lease before the last write.
+const leaseTryLimit = 10 * time.Second
+
+// tryCloseRun marks the project running only while its row is as this run
+// left it. A dropped lease, a switchover of the platform database among its
+// causes, lets the recovery pass mark the row stopped under a restore that
+// then succeeds: that mark is taken back, under a lease taken again. tried
+// records that a write was sent, whose answer may have been lost.
+func (r *InPlaceRestore) tryCloseRun(ctx context.Context, inst *domain.DatabaseInstance, run string, tried *bool) error {
+	claimCtx, cancel := context.WithTimeout(ctx, leaseTryLimit)
+	defer cancel()
+	release, claimed, err := r.projects.Claim(claimCtx, inst.ProjectID, OperationRestore)
+	if err != nil {
+		return fmt.Errorf("take the lease of %s again: %w", inst.ProjectID, err)
+	}
+	if claimed {
+		defer release()
+	}
+	row, err := r.projectRow(inst.ProjectID)
 	if err != nil {
 		return err
 	}
-	ours := stopOwner(row.RollbackLog) == run
-	// An earlier try landed and only its answer was lost.
-	if ours && row.Status == string(domain.StatusActive) {
-		return r.recorded(projectID, domain.StatusActive, nil)
+	owner := stopOwner(row.RollbackLog)
+	if *tried && row.Status == string(domain.StatusActive) {
+		return r.recorded(inst.ProjectID, domain.StatusActive, nil)
 	}
-	if !ours || row.Status != string(domain.StatusRestoring) || row.CurrentStep != domain.RestoreStepReplacing {
+	// The recovery pass takes the stop's record away, never another one in its place.
+	ours := (owner == run || owner == "") && row.FailureReason == inst.FailureReason
+	step := row.CurrentStep == domain.RestoreStepReplacing || claimed && row.CurrentStep == domain.RestoreStepRestoreStopped
+	if !ours || !step || row.Status != string(domain.StatusRestoring) {
 		return errors.Join(errRunLost, storage.ErrProjectStatusChanged)
 	}
+	from := row.CurrentStep
 	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusActive), "", ""
-	err = r.instances.UpdateRestoreRun(row, domain.RestoreStepReplacing, row.RollbackLog)
+	*tried = true
+	err = r.instances.UpdateRestoreRun(row, from, row.RollbackLog)
 	if errors.Is(err, storage.ErrProjectStatusChanged) {
 		return errors.Join(errRunLost, err)
 	}
-	return r.recorded(projectID, domain.StatusActive, err)
+	return r.recorded(inst.ProjectID, domain.StatusActive, err)
 }
 
 // stopUnverified leaves stopped a project whose database could not be read,

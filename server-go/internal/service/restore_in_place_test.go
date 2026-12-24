@@ -43,6 +43,8 @@ type inPlaceWorld struct {
 	onStop     func(context.Context)
 	// Run as the safety backup is taken and as replication is stopped.
 	onBackup, onStopReplication, onRestartReplication func()
+	// leaseHeld is another run holding the project's lease.
+	leaseHeld bool
 }
 
 func (w *inPlaceWorld) StopWrites(ctx context.Context, _ *domain.DatabaseInstance) error {
@@ -53,6 +55,10 @@ func (w *inPlaceWorld) StopWrites(ctx context.Context, _ *domain.DatabaseInstanc
 	// A stop that fails half way may already have stopped them.
 	w.stopped = true
 	return w.stopErr
+}
+
+func (w *inPlaceWorld) Claim(context.Context, string, ProjectOperation) (func(), bool, error) {
+	return func() {}, !w.leaseHeld, nil
 }
 
 func (w *inPlaceWorld) ResumeWrites(context.Context, *domain.DatabaseInstance) error {

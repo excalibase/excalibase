@@ -117,7 +117,6 @@ func TestWriteStop_ARunLostAfterTheReplaceSaysWhatIsTrue(t *testing.T) {
 				}
 			}
 		},
-		"before the project is marked running": func(w *inPlaceWorld) { w.onRestartReplication = lostLease(w) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, restorer := newInPlaceWorld(t, inPlaceProject())
@@ -131,6 +130,67 @@ func TestWriteStop_ARunLostAfterTheReplaceSaysWhatIsTrue(t *testing.T) {
 			}
 			if row := stopRowOf(t, w); row.Status == string(domain.StatusActive) {
 				t.Errorf("a run that lost the project marked it running: %q", row.FailureReason)
+			}
+		})
+	}
+}
+
+// A switchover of the platform database drops the lease of a restore that then
+// goes on to pass its check: a good restore must not end as stopped.
+func interruptedAtTheEnd(t *testing.T, then func(*inPlaceWorld)) (*inPlaceWorld, error) {
+	t.Helper()
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.onRestartReplication = func() {
+		lostLease(w)()
+		if row := stopRowOf(t, w); row.CurrentStep != domain.RestoreStepRestoreStopped {
+			t.Fatalf("recovery left the row at %s", row.CurrentStep)
+		}
+		then(w)
+	}
+	return w, restorer.Restore(context.Background(), w, "proj-a", restoreAt())
+}
+
+func TestWriteStop_ARestoreInterruptedByTheRecoveryPassStillEndsActive(t *testing.T) {
+	w, err := interruptedAtTheEnd(t, func(*inPlaceWorld) {})
+
+	if row := stopRowOf(t, w); err != nil || row.Status != string(domain.StatusActive) || row.FailureReason != "" {
+		t.Fatalf("%v: %s %s %q", err, row.Status, row.CurrentStep, row.FailureReason)
+	}
+}
+
+func TestWriteStop_ARowSomeoneElseTouchedIsLeftAlone(t *testing.T) {
+	rewrite := func(change func(*domain.DatabaseInstance)) func(*inPlaceWorld) {
+		return func(w *inPlaceWorld) {
+			row := stopRowOf(t, w)
+			change(row)
+			if err := w.instances.Update(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// What a second restore writes once it has its own copy.
+	second := rewrite(func(row *domain.DatabaseInstance) {
+		row.CurrentStep = domain.RestoreStepReplacing
+		row.FailureReason += fmt.Sprintf(RestoreAlsoCopiedFormat, "safety-2")
+	})
+	for name, then := range map[string]func(*inPlaceWorld){
+		"a second restore holds the project": func(w *inPlaceWorld) { w.leaseHeld = true },
+		"a second restore is replacing":      func(w *inPlaceWorld) { w.leaseHeld = true; second(w) },
+		"a second restore came and went":     rewrite(func(row *domain.DatabaseInstance) { row.FailureReason += " also safety-2" }),
+		"deleted":                            rewrite(func(row *domain.DatabaseInstance) { row.Status = string(domain.StatusDeleting) }),
+		"paused":                             rewrite(func(row *domain.DatabaseInstance) { row.Status = string(domain.StatusPaused) }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var left domain.DatabaseInstance
+			w, err := interruptedAtTheEnd(t, func(w *inPlaceWorld) {
+				then(w)
+				left = *stopRowOf(t, w)
+			})
+
+			row := stopRowOf(t, w)
+			if err == nil || row.Status != left.Status || row.CurrentStep != left.CurrentStep || row.FailureReason != left.FailureReason {
+				t.Fatalf("%v: %s %s %q, was %s %s %q", err, row.Status, row.CurrentStep, row.FailureReason,
+					left.Status, left.CurrentStep, left.FailureReason)
 			}
 		})
 	}
