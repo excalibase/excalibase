@@ -33,7 +33,7 @@ func TestRestorePlanRefusesWhenTheClusterHasNoRoom(t *testing.T) {
 			if !errors.Is(err, ErrNotEnoughCapacity) {
 				t.Fatalf("err: got %v, want ErrNotEnoughCapacity", err)
 			}
-			if got := publicRestoreFailure(err); got != ErrNotEnoughCapacity.Error() {
+			if got := publicRestoreFailure(err); got != ErrNoRoomToRestore.Error() {
 				t.Errorf("the user reads %q", got)
 			}
 		})
@@ -85,8 +85,8 @@ func TestRestorePlanRefusesWhenTheStorageBudgetHasNoRoom(t *testing.T) {
 	if !errors.Is(err, storagebudget.ErrExceeded) {
 		t.Fatalf("a 50Gi restore into 10Gi of storage: got %v, want the storage budget refusal", err)
 	}
-	if got := publicRestoreFailure(err); got != storagebudget.ErrExceeded.Error() {
-		t.Errorf("the user reads %q, want the one sentence with no figure", got)
+	if got := publicRestoreFailure(err); got != ErrNoRoomToRestore.Error() {
+		t.Errorf("the user reads %q, want the restore's sentence with no figure", got)
 	}
 	// Control: the same restore with room for it is planned.
 	if err := restore(t, 1<<40); err != nil {

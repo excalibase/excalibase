@@ -63,7 +63,6 @@ var ownErrorTextBaseline = map[string]int{
 	"major_upgrade.go":               2,
 	"metrics_keys.go":                1,
 	"migration.go":                   2,
-	"node_placement.go":              1,
 	"notice.go":                      2,
 	"permissions.go":                 9,
 	"project_auth_guest.go":          1,

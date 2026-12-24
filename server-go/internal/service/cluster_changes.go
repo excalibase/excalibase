@@ -47,7 +47,7 @@ var (
 	ErrTierParametersOutOfBounds = errors.New("the project's Postgres settings are outside the plan's bounds; lower them first")
 	// ErrPlanDoesNotFit refuses a plan whose instances would not all find a
 	// node with room: a restarted instance left Pending is a database down.
-	ErrPlanDoesNotFit = errors.New(domain.MsgNoRoom)
+	ErrPlanDoesNotFit = errors.New(domain.MsgNoRoomForChange)
 )
 
 // ClusterSettings is what an admin sees before resizing, re-tiering or tuning.

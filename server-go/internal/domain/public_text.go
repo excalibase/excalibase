@@ -10,6 +10,11 @@ import "strings"
 const (
 	// MsgNoRoom answers a refusal for lack of the platform's room, for a create or a resize.
 	MsgNoRoom = "We can't create this right now. Please try again in a few minutes or contact support."
+	// MsgNoRoomForCopies, MsgNoRoomForChange and MsgNoRoomToRestore answer refusals that waiting a few
+	// minutes does not lift, so they do not ask the customer to.
+	MsgNoRoomForCopies = "There is no room to run this many copies of the database. Nothing was changed. Contact support if you need them."
+	MsgNoRoomForChange = "There is no room to make this change. Nothing was changed. Contact support if you need it."
+	MsgNoRoomToRestore = "There is no room to restore or copy this database. Nothing was changed. Contact support."
 	// MsgNoRoomForDatabase is why an accepted database failed for lack of room (EXC-1198).
 	MsgNoRoomForDatabase = "There is no room for this database right now. Retry later, or contact support."
 	// MsgSpaceUncheckedForDatabase is why an accepted database failed where the room could not be counted.

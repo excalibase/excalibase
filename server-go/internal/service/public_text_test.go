@@ -23,6 +23,7 @@ func TestRefusalsACustomerReadsNameNothingOfThePlatform(t *testing.T) {
 		"ErrOwnerCredentialUnavailable": ErrOwnerCredentialUnavailable,
 		"ErrNodePlacementUnknown":       ErrNodePlacementUnknown,
 		"ErrPlanDoesNotFit":             ErrPlanDoesNotFit,
+		"ErrNoRoomToRestore":            ErrNoRoomToRestore,
 		"ErrDiskRoomShort":              ErrDiskRoomShort,
 		"ErrProjectStoreUnavailable":    ErrProjectStoreUnavailable,
 		"ErrOrgTierUnresolved":          ErrOrgTierUnresolved,

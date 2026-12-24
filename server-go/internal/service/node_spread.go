@@ -22,7 +22,7 @@ type NotEnoughNodesError struct {
 }
 
 // Error is what a customer reads: how many machines the platform has is not theirs to know.
-func (e *NotEnoughNodesError) Error() string { return domain.MsgNoRoom }
+func (e *NotEnoughNodesError) Error() string { return domain.MsgNoRoomForCopies }
 
 // Detail is what the log and the staff read.
 func (e *NotEnoughNodesError) Detail() string {

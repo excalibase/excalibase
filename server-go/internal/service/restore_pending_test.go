@@ -51,7 +51,7 @@ func restoreWithPods(t *testing.T, pod corev1.Pod, readyAfter time.Duration) (*k
 func TestRestoreFailsWhenItsPodsCannotBeScheduled(t *testing.T) {
 	mock, reg, waited, err := restoreWithPods(t, pendingPod(corev1.PodReasonUnschedulable), time.Hour)
 
-	if !errors.Is(err, ErrNotEnoughCapacity) || publicRestoreFailure(err) != ErrNotEnoughCapacity.Error() {
+	if !errors.Is(err, ErrNotEnoughCapacity) || publicRestoreFailure(err) != ErrNoRoomToRestore.Error() {
 		t.Fatalf("got %v", err)
 	}
 	if waited < unschedulableRestoreLimit-10*time.Second || waited > unschedulableRestoreLimit+10*time.Second {

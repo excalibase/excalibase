@@ -38,7 +38,7 @@ func writeNodePlacementError(w http.ResponseWriter, err error) bool {
 	var tooFew *service.NotEnoughNodesError
 	switch {
 	case errors.As(err, &tooFew):
-		httpError(w, tooFew.Error(), http.StatusConflict)
+		httpError(w, roomText(err, tooFew), http.StatusConflict)
 	case errors.Is(err, service.ErrNodePlacementUnknown):
 		log.Printf("node placement refused: %v", err)
 		httpError(w, service.ErrNodePlacementUnknown.Error(), http.StatusServiceUnavailable)
