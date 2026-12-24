@@ -35,7 +35,9 @@ const (
 	auditResourceTable     = "table"
 	// importSlots bounds concurrent imports per replica: a workbook is
 	// parsed in memory, and the control plane runs in 512 MiB.
-	importSlots    = 2
+	importSlots = 2
+	// uploadSlots bounds the uploads arriving at once per replica: each is a file on its disk.
+	uploadSlots    = 8
 	importDeadline = 15 * time.Minute
 	// uploadDeadline is how long the whole request body may take to arrive.
 	uploadDeadline = 10 * time.Minute
@@ -49,6 +51,7 @@ const (
 	sourceSheets     = "google_sheets"
 	formFieldFile    = "file"
 	formFieldOptions = "options"
+	importBusy       = "another import is running; try again in a moment"
 )
 
 // TableLoader loads rows into a project's database.
@@ -70,6 +73,8 @@ type TableImportHandler struct {
 	sheets SheetFetcher
 	audit  auditWriter
 	slots  chan struct{}
+	// uploads is held while a request body arrives, slots only once it is here.
+	uploads chan struct{}
 	// busy holds the projects with an import or preview running, so one
 	// project cannot hold every slot of the replica.
 	mu   sync.Mutex
@@ -92,7 +97,7 @@ const importRunning = "an import into this project is already running; try again
 
 func NewTableImportHandler(target TableLoader, limits ImportLimits, sheets SheetFetcher, audit auditWriter) *TableImportHandler {
 	h := &TableImportHandler{target: target, limits: limits, sheets: sheets, audit: audit,
-		slots: make(chan struct{}, importSlots), busy: map[string]bool{}}
+		slots: make(chan struct{}, importSlots), uploads: make(chan struct{}, uploadSlots), busy: map[string]bool{}}
 	h.SetRuns(importrun.NewMemoryStore(), nil)
 	return h
 }
@@ -161,28 +166,59 @@ type previewResponse struct {
 	Limits    tableimport.Limits `json:"limits"`
 }
 
-// acquire takes a replica slot and the project's own claim, and bounds how
-// long the upload may take to arrive, so a trickled body cannot hold them. It
-// returns what gives them back, nil when the request was refused.
-func (h *TableImportHandler) acquire(w http.ResponseWriter, r *http.Request) func() {
+// acquire takes the project's claim, waits for the request body to be on disk and only then takes one
+// of the replica's import slots, so a slow upload holds up its own project alone (EXC-1255). The body
+// may take uploadDeadline to arrive. r.Body becomes the received file. It returns what gives everything
+// back, nil when the request was refused.
+func (h *TableImportHandler) acquire(w http.ResponseWriter, r *http.Request, maxBody int64) func() {
 	projectID := chi.URLParam(r, "projectId")
 	if !h.claimProject(projectID) {
 		httpError(w, importRunning, http.StatusTooManyRequests)
 		return nil
 	}
+	body := h.receive(w, r, maxBody)
+	if body == nil {
+		h.releaseProject(projectID)
+		return nil
+	}
 	select {
 	case h.slots <- struct{}{}:
 	default:
+		_ = body.Close()
 		h.releaseProject(projectID)
-		httpError(w, "another import is running; try again in a moment", http.StatusTooManyRequests)
+		httpError(w, importBusy, http.StatusTooManyRequests)
 		return nil
 	}
-	// Not every writer supports deadlines (tests' recorders); the edge's own timeout still applies then.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadDeadline))
+	r.Body = body
 	return func() {
+		_ = body.Close()
 		<-h.slots
 		h.releaseProject(projectID)
 	}
+}
+
+// receive spools the request body, nil after answering the request when it cannot.
+func (h *TableImportHandler) receive(w http.ResponseWriter, r *http.Request, maxBody int64) *os.File {
+	select {
+	case h.uploads <- struct{}{}:
+	default:
+		httpError(w, importBusy, http.StatusTooManyRequests)
+		return nil
+	}
+	defer func() { <-h.uploads }()
+	// Not every writer supports deadlines (tests' recorders); the edge's own timeout still applies then.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadDeadline))
+	body, _, err := spool(http.MaxBytesReader(w, r.Body, maxBody), maxBody)
+	if err == nil {
+		_, err = body.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		writeImportError(w, err)
+		return nil
+	}
+	// The open handle keeps the content; without a name nothing is left to clean up.
+	_ = os.Remove(body.Name())
+	return body
 }
 
 // lockAcrossReplicas returns what releases the project's shared lock, nil after
@@ -249,13 +285,12 @@ func (h *TableImportHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	release := h.acquire(w, r)
+	lim = limitsFor(r, lim)
+	release := h.acquire(w, r, lim.MaxBytes+multipartSlack)
 	if release == nil {
 		return
 	}
 	defer release()
-	lim = limitsFor(r, lim)
-	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxBytes+multipartSlack)
 	opened, settings, _, err := h.openRequest(r, lim, false)
 	if err != nil {
 		writeImportError(w, err)

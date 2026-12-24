@@ -64,20 +64,21 @@ func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	release := h.acquire(w, r)
+	lim = limitsFor(r, lim)
+	release := h.acquire(w, r, lim.MaxBytes+multipartSlack)
 	if release == nil {
 		return
 	}
 	// done gives everything back; once the run has started it is the run's to call.
 	done := release
 	defer func() { done() }()
-	lim = limitsFor(r, lim)
-	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxBytes+multipartSlack)
 	opened, _, opts, err := h.openRequest(r, lim, true)
 	if err != nil {
 		writeImportError(w, err)
 		return
 	}
+	// An import has its file in a spool of its own, so the received body goes before the load.
+	_ = r.Body.Close()
 	done = func() { opened.close(); release() }
 	projectID := chi.URLParam(r, projectParam)
 	unlock := h.lockAcrossReplicas(w, r, projectID)
