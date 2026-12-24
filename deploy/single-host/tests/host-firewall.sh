@@ -92,6 +92,8 @@ run() {
     HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants sh "$DIR/../host-firewall.sh" "$@" >"$WORK/out" 2>&1
 }
 
+# Waits until it is gone: one still writing would put old rules over the next step's.
+guard_stop() { kill "$guard_pid"; wait "$guard_pid" 2>/dev/null || true; }
 has() { grep -qxF -- "$2" "$WORK/$1.rules" || fail "$1 lacks: $2
 $(cat "$WORK/$1.rules")"; }
 lacks() { ! grep -qxF -- "$2" "$WORK/$1.rules" || fail "$1 has: $2"; }
@@ -520,7 +522,7 @@ rm "$WORK/bridges"
 grep -vE '^(INPUT|FORWARD|DOCKER-USER) -i exnet\+' "$WORK/v4.rules" >"$WORK/v4.n"; mv "$WORK/v4.n" "$WORK/v4.rules"
 sleep 8
 kill -0 "$guard_pid" 2>/dev/null || fail "the guard died on a failed restore: $(cat "$WORK/out")"
-kill "$guard_pid"
+guard_stop
 has v4 "INPUT -i exnet+ -j EXCALIBASE-HOST"
 has v4 "DOCKER-USER -i exnet+ -j EXCALIBASE-APP"
 has v4 "INPUT -i br-3f1c9a2b7d4e -j EXCALIBASE-HOST"
@@ -714,7 +716,6 @@ guard_start() {
   guard_pid=$!
   within 30 grep -q 'are dropped' "$WORK/out" || fail "the guard did not come up: $(cat "$WORK/out")"
 }
-guard_stop() { kill "$guard_pid"; wait "$guard_pid" 2>/dev/null || true; }
 # within <seconds> <command>: it succeeds by then.
 within() {
   tries=$(($1 * 10)); shift
