@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { useInstance } from '../../hooks/useProvisioning';
+import { isDeletionProtected } from '../../utils/deletionProtection';
 import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../../utils/restoreState';
 import type { DatabaseInstance } from '../../types';
 
@@ -15,6 +16,7 @@ export function RestoreInterruptedNotice({ project, name }: { readonly project: 
       <div className="min-w-0 space-y-1">
         <p className="font-semibold text-red-400">{name ? `${name}: the restore was interrupted` : 'The restore was interrupted'}</p>
         <p className="break-words text-text-primary">{restoreInterruptedSentence(project)}</p>
+        {isDeletionProtected(project) && <p className="text-text-primary">To delete it, turn off deletion protection in Project settings first.</p>}
         <p className="flex flex-wrap gap-x-4 gap-y-1">
           <Link to={backupsPath(project.projectId)} className={LINK}>Open Backups</Link>
           <Link to={`/project/${project.projectId}/settings`} className={LINK}>Project settings</Link>

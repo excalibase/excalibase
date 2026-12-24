@@ -1688,20 +1688,6 @@ func withReader(creds *domain.CredentialsResponse, readerPassword string) *domai
 	return creds
 }
 
-func (s *ProvisioningService) SetDeletionProtection(projectID string, enabled bool) error {
-	inst, err := s.GetInstance(projectID)
-	if err != nil {
-		return err
-	}
-	if inst.Status == string(domain.StatusPendingDeletion) {
-		return fmt.Errorf("%w: %s", ErrScheduledForDeletion, projectID)
-	}
-	inst.DeletionProtection = &enabled
-	// Pinned to the status read, so a DELETE that scheduled the project in
-	// between is not written back over.
-	return s.store.UpdateIfStatus(inst, inst.Status)
-}
-
 // execRoleSQL executes a psql command in the appropriate container (Docker or K8s).
 func (s *ProvisioningService) execRoleSQL(ctx context.Context, namespace, primaryPod string, cmd []string) error {
 	if s.dockerClient != nil {

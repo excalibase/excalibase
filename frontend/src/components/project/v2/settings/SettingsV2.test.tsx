@@ -78,6 +78,36 @@ describe('project Settings page', () => {
   });
 });
 
+// EXC-1278: a project whose restore stopped is unprotected, then deleted at once.
+describe('a restore that stopped', () => {
+  const stopped = { status: 'RESTORING', currentStep: 'RESTORE_INTERRUPTED', failureMessage: 'the restore was interrupted' };
+
+  test('the protection switch is offered and delete stays off until it is used', async () => {
+    await open({ ...stopped, deletionProtection: true });
+    expect(screen.getByTestId('delete-project-btn')).toBeDisabled();
+    expect(screen.getByTestId('deletion-protection-state')).toHaveTextContent('turn it off');
+    await userEvent.click(screen.getByTestId('deletion-protection-btn'));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/provision/p1/deletion-protection', { enabled: false }));
+  });
+
+  test('neither the page nor the window promises the 7-day wait', async () => {
+    await open(stopped);
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('there is no 7-day wait and it cannot be undone');
+    expect(screen.getByTestId('deletion-grace-note')).not.toHaveTextContent('7 days later');
+    await userEvent.click(screen.getByTestId('delete-project-btn'));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText(/deletes "p1" now/);
+    expect(dialog).not.toHaveTextContent('after 7 days');
+    expect(within(dialog).queryByTestId('delete-timing-wait')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox')).not.toBeChecked();
+  });
+
+  test('a restore still running keeps the usual words', async () => {
+    await open({ status: 'RESTORING', currentStep: 'REPLACING' });
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('7 days later');
+  });
+});
+
 describe('Lifecycle', () => {
   test('an active project can be paused', async () => {
     await open();
