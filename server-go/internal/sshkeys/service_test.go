@@ -49,19 +49,35 @@ func (f *fakeStore) StorePending(_ context.Context, record PendingRecord) error 
 	return nil
 }
 
-// BurnPending is single-use and scoped to the user, as the SQL is.
-func (f *fakeStore) BurnPending(_ context.Context, userID, hash string, _ time.Time) (*PendingRecord, error) {
+// ConfirmPending is single-use, scoped to the user and spends nothing when the
+// key cannot be saved, as the transaction does.
+func (f *fakeStore) ConfirmPending(ctx context.Context, userID, hash string, now time.Time) (*Key, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.pendingErr != nil {
-		return nil, f.pendingErr
+	record, pendingErr := f.pending[hash], f.pendingErr
+	f.mu.Unlock()
+	if pendingErr != nil {
+		return nil, pendingErr
 	}
-	record := f.pending[hash]
 	if record == nil || record.Key.UserID != userID {
 		return nil, ErrNoPending
 	}
+	if now.Before(record.ConfirmBy) {
+		key := record.Key
+		key.CreatedAt = now
+		if err := f.Create(ctx, &key, now); err != nil {
+			return nil, err
+		}
+		f.forgetPending(hash)
+		return &key, nil
+	}
+	f.forgetPending(hash)
+	return nil, ErrCannotAdd
+}
+
+func (f *fakeStore) forgetPending(hash string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	delete(f.pending, hash)
-	return record, nil
 }
 
 func (f *fakeStore) PurgePending(_ context.Context, before time.Time) (int64, error) {

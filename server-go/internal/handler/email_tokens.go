@@ -43,7 +43,6 @@ type EmailTokensHandler struct {
 	studioURL   string          // Studio origin the click links open
 	productName string
 	verifier    *EmailVerifier
-	sessions    sessionTokens // ended on a password reset
 	publicLimit func(http.Handler) http.Handler
 	// confirmLimit bounds attempts at the emailed links per client.
 	confirmLimit func(http.Handler) http.Handler
@@ -69,19 +68,9 @@ const (
 type emailTokenUsers interface {
 	FindUserByEmail(ctx context.Context, email string) (*domain.User, error)
 	FindUserByID(ctx context.Context, id string) (*domain.User, error)
-	UpdateUserPassword(ctx context.Context, username, passwordHash string) error
+	// ResetPasswordByLink spends the link and makes the change in one transaction.
+	ResetPasswordByLink(ctx context.Context, reset storage.PasswordResetByLink) (int, error)
 }
-
-// sessionTokens is the slice of the token store a reset needs to end every
-// session and revoke every access token the account holds.
-type sessionTokens interface {
-	ListTokensByUser(ctx context.Context, userID string) ([]*domain.AccessToken, error)
-	DeleteToken(ctx context.Context, tokenHash string) error
-}
-
-// SetSessionStore wires where a reset ends the account's sessions and access
-// tokens. A reset is refused without it.
-func (h *EmailTokensHandler) SetSessionStore(s sessionTokens) { h.sessions = s }
 
 // SetVerifier wires the Studio email verification the verify routes use.
 func (h *EmailTokensHandler) SetVerifier(v *EmailVerifier) { h.verifier = v }
@@ -125,11 +114,6 @@ func (h *EmailTokensHandler) SetRateCounter(counter ratelimit.Counter) {
 const (
 	insertPasswordResetSQL = `INSERT INTO password_resets (user_id, token_hash, expires_at, requested_from) VALUES ($1, $2, $3, $4)`
 	findPasswordResetSQL   = `SELECT user_id, expires_at, consumed_at FROM password_resets WHERE token_hash = $1`
-	// Claiming one link consumes every open link of its account.
-	claimPasswordResetSQL = `UPDATE password_resets SET consumed_at = $1
-		WHERE consumed_at IS NULL
-		  AND user_id = (SELECT user_id FROM password_resets WHERE token_hash = $2 AND consumed_at IS NULL)
-		RETURNING token_hash`
 )
 
 func NewEmailTokensHandler(db *sql.DB, sender email.Sender, store emailTokenUsers, studioURL, productName string) *EmailTokensHandler {
@@ -370,19 +354,12 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 		httpError(w, "token expired", http.StatusBadRequest)
 		return
 	}
-	// Look up the user so we can call UpdateUserPassword (which keys on
-	// username — the existing UserStore convention).
 	user, err := h.store.FindUserByID(r.Context(), userID)
 	if err != nil || user == nil {
 		httpError(w, "user not found", http.StatusBadRequest)
 		return
 	}
-	if h.sessions == nil {
-		log.Printf("ERROR: password reset refused: no session store to end existing sessions")
-		httpError(w, "password reset is unavailable", http.StatusInternalServerError)
-		return
-	}
-	// Hashed before the link is spent: a refusal for load leaves it usable.
+	// Hashed before the transaction: it is slow, and a refusal for load changes nothing.
 	hashed, err := auth.HashPassword(body.NewPassword)
 	if err != nil {
 		if errors.Is(err, auth.ErrBusy) {
@@ -392,58 +369,21 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 		resetFailure(w, "hash password", err)
 		return
 	}
-	claimed, err := h.claimReset(r.Context(), hash)
-	if err != nil {
-		resetFailure(w, "consume token", err)
-		return
-	}
-	if !claimed {
+	revoked, err := h.store.ResetPasswordByLink(r.Context(), storage.PasswordResetByLink{
+		TokenHash: hash, UserID: user.ID, PasswordHash: hashed, Now: time.Now(),
+	})
+	if errors.Is(err, storage.ErrResetLinkSpent) {
 		httpError(w, "token already used", http.StatusBadRequest)
 		return
 	}
-	if err := h.store.UpdateUserPassword(r.Context(), user.Username, hashed); err != nil {
-		resetFailure(w, "update password", err)
-		return
-	}
-	// After the update, so a sign-in with the old password in between is
-	// ended too.
-	revoked, err := auth.EndCredentials(r.Context(), h.sessions, user.ID, auth.CredentialSweep{AccessKeys: true})
 	if err != nil {
-		log.Printf("ERROR: revoke credentials for %s after reset: %v", user.ID, err)
-		msg := "password changed, but existing sessions could not be signed out; reset again"
-		if errors.Is(err, auth.ErrAccessTokensNotEnded) {
-			msg = "password changed and sessions signed out, but some access tokens could not be revoked; reset again"
-		}
-		httpError(w, msg, http.StatusInternalServerError)
+		resetFailure(w, "reset password", err)
 		return
 	}
-	// The reset link reached the account's mailbox, which proves the address.
-	if err := h.verifier.MarkVerified(r.Context(), user.ID); err != nil {
-		log.Printf("ERROR: mark %s verified after reset: %v", user.ID, err)
+	if h.verifier != nil {
+		h.verifier.granted(r.Context(), user.ID)
 	}
 	writeJSON(w, map[string]any{"status": "reset", "accessTokensRevoked": revoked, "username": user.Username})
-}
-
-// claimReset consumes a reset link, and every other open link of its account,
-// before the password changes. Of two confirms racing on one link only one
-// claims it.
-func (h *EmailTokensHandler) claimReset(ctx context.Context, tokenHash string) (bool, error) {
-	rows, err := h.db.QueryContext(ctx,
-		claimPasswordResetSQL,
-		time.Now().UTC().Format(time.RFC3339), tokenHash)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	claimed := false
-	for rows.Next() {
-		var consumed string
-		if err := rows.Scan(&consumed); err != nil {
-			return false, err
-		}
-		claimed = claimed || consumed == tokenHash
-	}
-	return claimed, rows.Err()
 }
 
 // --- helpers ---

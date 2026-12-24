@@ -77,6 +77,14 @@ func (s *PostgresStore) Create(ctx context.Context, key *Key, now time.Time) err
 	if err := credgen.Hold(ctx, tx, key.UserID); err != nil {
 		return err
 	}
+	if err := s.insertKey(ctx, tx, key, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// insertKey inserts an active key in tx, which already holds the owner's account.
+func (s *PostgresStore) insertKey(ctx context.Context, tx *sql.Tx, key *Key, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, lockUserSQL, keyLockSpace, key.UserID); err != nil {
 		return fmt.Errorf("lock the user's ssh key count: %w", err)
 	}
@@ -91,7 +99,7 @@ func (s *PostgresStore) Create(ctx context.Context, key *Key, now time.Time) err
 		key.Fingerprint, key.CreatedAt, key.ExpiresAt); err != nil {
 		return insertError(err)
 	}
-	return tx.Commit()
+	return nil
 }
 
 func insertError(err error) error {

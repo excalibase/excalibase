@@ -12,6 +12,7 @@ import (
 // PlatformStore is the combined interface implemented by both SQLite and Postgres stores.
 // It provides all storage capabilities needed by the platform.
 type PlatformStore interface {
+	PasswordResetStore
 	InstanceStore
 	UserStore
 	SetupTokenStore

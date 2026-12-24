@@ -40,18 +40,23 @@ func TestPending_BurnsOnceForItsUserAndNeverCountsAsAKey(t *testing.T) {
 	if err := store.Create(ctx, newKey(t, "pend-b", fingerprint(1)), baseTime); err != nil {
 		t.Fatalf("a pending key held the fingerprint against someone who registered it: %v", err)
 	}
-	if _, err := store.BurnPending(ctx, "pend-b", record.Hash, baseTime); !errors.Is(err, sshkeys.ErrNoPending) {
+	// That key is now another account's, so the race below uses a second one.
+	record = pendingRecord(t, "pend-a", 4)
+	if err := store.StorePending(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ConfirmPending(ctx, "pend-b", record.Hash, baseTime); !errors.Is(err, sshkeys.ErrNoPending) {
 		t.Fatalf("another user used the link: %v", err)
 	}
 
 	const parallel = 8
 	var wg sync.WaitGroup
-	won := make(chan *sshkeys.PendingRecord, parallel)
+	won := make(chan *sshkeys.Key, parallel)
 	for n := 0; n < parallel; n++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if got, err := store.BurnPending(ctx, "pend-a", record.Hash, baseTime.Add(time.Minute)); err == nil {
+			if got, err := store.ConfirmPending(ctx, "pend-a", record.Hash, baseTime.Add(time.Minute)); err == nil {
 				won <- got
 			} else if !errors.Is(err, sshkeys.ErrNoPending) {
 				t.Errorf("unexpected error %v", err)
@@ -64,10 +69,10 @@ func TestPending_BurnsOnceForItsUserAndNeverCountsAsAKey(t *testing.T) {
 		t.Fatalf("%d requests used one link; exactly one may", len(won))
 	}
 	got := <-won
-	if got.Key.ID != record.Key.ID || got.Key.UserID != "pend-a" || got.Key.Name != record.Key.Name || got.Key.Algorithm != record.Key.Algorithm ||
-		got.Key.PublicKey != record.Key.PublicKey || got.Key.Fingerprint != record.Key.Fingerprint ||
-		got.Key.ExpiresAt == nil || !got.Key.ExpiresAt.Equal(*record.Key.ExpiresAt) || !got.ConfirmBy.Equal(record.ConfirmBy) {
-		t.Fatalf("burned = %+v", got)
+	if got.ID != record.Key.ID || got.UserID != "pend-a" || got.Name != record.Key.Name || got.Algorithm != record.Key.Algorithm ||
+		got.PublicKey != record.Key.PublicKey || got.Fingerprint != record.Key.Fingerprint ||
+		got.ExpiresAt == nil || !got.ExpiresAt.Equal(*record.Key.ExpiresAt) {
+		t.Fatalf("confirmed = %+v", got)
 	}
 }
 
@@ -88,11 +93,11 @@ func TestPending_KeepsNoExpiryAndPurgesOldRows(t *testing.T) {
 	if err != nil || purged != 1 {
 		t.Fatalf("purged %d, %v", purged, err)
 	}
-	if _, err := store.BurnPending(ctx, "pend-c", old.Hash, baseTime); !errors.Is(err, sshkeys.ErrNoPending) {
+	if _, err := store.ConfirmPending(ctx, "pend-c", old.Hash, baseTime); !errors.Is(err, sshkeys.ErrNoPending) {
 		t.Fatalf("the old row survived: %v", err)
 	}
-	got, err := store.BurnPending(ctx, "pend-c", forever.Hash, baseTime)
-	if err != nil || got.Key.ExpiresAt != nil {
+	got, err := store.ConfirmPending(ctx, "pend-c", forever.Hash, baseTime)
+	if err != nil || got.ExpiresAt != nil {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
