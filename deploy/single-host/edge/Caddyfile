@@ -38,6 +38,14 @@ studio.{$EXCALIBASE_DOMAIN} {
 		}
 		reverse_proxy provisioning:24006
 	}
+	# A table import carries the file: 50 MiB and the form around it (EXC-1255).
+	@tableImport path_regexp ^/api/schema/[^/]+/import(/preview)?$
+	handle @tableImport {
+		request_body {
+			max_size 51MiB
+		}
+		reverse_proxy studio:80
+	}
 	handle {
 		request_body {
 			max_size 10MiB

@@ -231,7 +231,16 @@ func (h *TableImportHandler) Limits(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, lim)
+	writeJSON(w, lim.ForUpload())
+}
+
+// limitsFor narrows the plan's allowance for a request that carries the file
+// itself; a JSON request only names a Google Sheet.
+func limitsFor(r *http.Request, plan tableimport.Limits) tableimport.Limits {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get(hdrContentType)); err == nil && mediaType == mimeJSON {
+		return plan
+	}
+	return plan.ForUpload()
 }
 
 // Preview answers the first rows with suggested names and types.
@@ -245,6 +254,7 @@ func (h *TableImportHandler) Preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	lim = limitsFor(r, lim)
 	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxBytes+multipartSlack)
 	opened, settings, _, err := h.openRequest(r, lim, false)
 	if err != nil {

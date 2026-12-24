@@ -56,12 +56,14 @@ func (f *fakeImportTarget) Load(_ context.Context, projectID string, opts tablei
 
 type fakeSheets struct {
 	calls int
+	asked int64
 	body  string
 	err   error
 }
 
-func (f *fakeSheets) Fetch(_ context.Context, _ tableimport.SheetRef, _ int64) (io.ReadCloser, error) {
+func (f *fakeSheets) Fetch(_ context.Context, _ tableimport.SheetRef, maxBytes int64) (io.ReadCloser, error) {
 	f.calls++
+	f.asked = maxBytes
 	if f.err != nil {
 		return nil, f.err
 	}

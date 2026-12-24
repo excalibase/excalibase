@@ -71,6 +71,7 @@ func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 	// done gives everything back; once the run has started it is the run's to call.
 	done := release
 	defer func() { done() }()
+	lim = limitsFor(r, lim)
 	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxBytes+multipartSlack)
 	opened, _, opts, err := h.openRequest(r, lim, true)
 	if err != nil {
