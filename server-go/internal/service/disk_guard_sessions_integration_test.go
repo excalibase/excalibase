@@ -8,9 +8,8 @@ import (
 	"net/url"
 	"testing"
 
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 )
 
 // Ending the sessions still writing must end the customer's and spare the platform's own logins.
@@ -20,10 +19,7 @@ func TestEndingWritersSparesThePlatformsLogins(t *testing.T) {
 	password := testutil.FixturePassword("diskguard-auth")
 	psql := func(statement string) {
 		t.Helper()
-		code, _, err := pg.Exec(ctx, []string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", statement}, tcexec.Multiplexed())
-		if err != nil || code != 0 {
-			t.Fatalf("%s: %d %v", statement, code, err)
-		}
+		containerexec.Must(ctx, t, pg, []string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", statement})
 	}
 	psql("CREATE ROLE auth_admin LOGIN PASSWORD '" + password + "'")
 	psql("CREATE TABLE written (x int); GRANT ALL ON written TO auth_admin, excalibase_app")
