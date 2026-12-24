@@ -111,11 +111,11 @@ func TestSetCreationSettings_ReportsAFailedStartAndAFailedExec(t *testing.T) {
 	docker := newMockDocker()
 	docker.containers["c1"] = "running"
 	docker.failOn = "start"
-	if err := NewDockerPostgreSQLProvisioner(docker).setCreationSettings(context.Background(), "c1", "app", small, 0); err == nil || !strings.Contains(err.Error(), "start with the plan") {
+	if err := NewDockerPostgreSQLProvisioner(docker).setCreationSettings(context.Background(), "c1", "app", small); err == nil || !strings.Contains(err.Error(), "start with the plan") {
 		t.Errorf("a failed start: %v", err)
 	}
 	execFails := &execFailing{mockDockerClient: newMockDocker()}
-	if err := NewDockerPostgreSQLProvisioner(execFails).setCreationSettings(context.Background(), "c1", "app", small, 0); err == nil || !strings.Contains(err.Error(), "plan's settings") {
+	if err := NewDockerPostgreSQLProvisioner(execFails).setCreationSettings(context.Background(), "c1", "app", small); err == nil || !strings.Contains(err.Error(), "plan's settings") {
 		t.Errorf("a failed exec: %v", err)
 	}
 }

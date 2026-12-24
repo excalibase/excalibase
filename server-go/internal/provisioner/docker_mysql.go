@@ -18,10 +18,12 @@ import (
 // container's state alone.
 type DockerMySQLProvisioner struct {
 	docker DockerClient
-	// readyPoller bounds a wait for mysqld to answer; stopPoller a wait for
+	// readyPoller bounds a wait for a held host port; stopPoller a wait for
 	// the container to stop or go.
 	readyPoller Poller
 	stopPoller  Poller
+	// watch bounds a wait for mysqld to answer (EXC-1288).
+	watch StartWatch
 	// hostPorts holds each project's host port; nil lets the engine pick one
 	// on every start.
 	hostPorts HostPortAllocator
@@ -58,14 +60,11 @@ func (p *DockerMySQLProvisioner) volumes() (VolumeClient, error) {
 // SetHostPorts publishes every container on its project's own host port.
 func (p *DockerMySQLProvisioner) SetHostPorts(ports HostPortAllocator) { p.hostPorts = ports }
 
-// defaultDockerMySQLReady covers an image pull and datadir initialisation on
-// a slow disk.
-const defaultDockerMySQLReady = 3 * time.Minute
-
 func NewDockerMySQLProvisioner(docker DockerClient) *DockerMySQLProvisioner {
 	return &DockerMySQLProvisioner{
 		docker:      docker,
-		readyPoller: NewPoller(time.Second, defaultDockerMySQLReady),
+		readyPoller: NewPoller(time.Second, startTotalLimit),
+		watch:       newStartWatch(),
 		stopPoller:  NewPoller(defaultDeletionPoll, defaultDeletionTimeout),
 	}
 }
@@ -74,6 +73,7 @@ func NewDockerMySQLProvisioner(docker DockerClient) *DockerMySQLProvisioner {
 // and for the container to stop or go.
 func (p *DockerMySQLProvisioner) SetPollers(ready, stop Poller) {
 	p.readyPoller, p.stopPoller = ready, stop
+	p.watch.Poller = ready
 }
 
 func (p *DockerMySQLProvisioner) SupportedType() domain.DatabaseType { return domain.MySQL }
@@ -169,7 +169,7 @@ func (p *DockerMySQLProvisioner) start(ctx context.Context, container string) er
 
 // AwaitServing returns once a query answers over the socket.
 func (p *DockerMySQLProvisioner) AwaitServing(ctx context.Context, container string) error {
-	if err := p.readyPoller.WaitUntilReady(ctx, "MySQL in "+container, func(ctx context.Context) (bool, error) {
+	if err := AwaitStart(ctx, p.docker, container, p.watch, func(ctx context.Context) (bool, error) {
 		return p.serving(ctx, container), nil
 	}); err != nil {
 		return fmt.Errorf("wait for mysql to answer: %w", err)
@@ -261,9 +261,9 @@ func (p *DockerMySQLProvisioner) WorkloadStopped(ctx context.Context, namespace,
 	return len(running) == 0, nil
 }
 
-// BringBack starts the project's database again over the data volume it has.
+// StartOverData starts the project's database again over the data volume it has.
 // found is false when there is no volume any more, so no data to bring back.
-func (p *DockerMySQLProvisioner) BringBack(ctx context.Context, projectID, image string, plan config.TierConfig) (bool, error) {
+func (p *DockerMySQLProvisioner) StartOverData(ctx context.Context, projectID, image string, plan config.TierConfig) (bool, error) {
 	volumes, err := p.volumes()
 	if err != nil {
 		return false, err

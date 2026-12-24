@@ -30,12 +30,14 @@ func (m *initServerDocker) ExecInContainer(ctx context.Context, id string, cmd [
 // then is lost when it stops (psql ALTER SYSTEM exited 2).
 func TestWaitForPostgresReady_IgnoresTheInitServer(t *testing.T) {
 	docker := &initServerDocker{mockDockerClient: newMockDocker()}
+	docker.containers["c1"] = containerRunning
 	p := NewDockerPostgreSQLProvisioner(docker)
-	if err := p.waitForPostgresReady(context.Background(), "c1", "app", 700*time.Millisecond); err == nil {
+	p.SetStartPoller(NewPoller(time.Millisecond, 100*time.Millisecond))
+	if err := p.waitForPostgresReady(context.Background(), "c1", "app"); err == nil {
 		t.Fatal("ready while only the init server answered on the socket")
 	}
 	docker.tcpUp = true
-	if err := p.waitForPostgresReady(context.Background(), "c1", "app", time.Second); err != nil {
+	if err := p.waitForPostgresReady(context.Background(), "c1", "app"); err != nil {
 		t.Fatalf("not ready once the real server listens: %v", err)
 	}
 }

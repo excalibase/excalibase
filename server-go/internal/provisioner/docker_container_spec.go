@@ -58,7 +58,9 @@ type ContainerState struct {
 	Found   bool
 	Running bool
 	// NoExec is a container that counts as running and takes no exec: paused, or between two restarts.
-	NoExec    bool
+	NoExec bool
+	// Restarts is how often the engine has started the container again by itself.
+	Restarts  int
 	StartedAt time.Time
 	// Image is the image reference the container was created from.
 	Image string
@@ -76,7 +78,7 @@ func (r *RealDockerClient) ContainerState(ctx context.Context, id string) (Conta
 	if err != nil {
 		return ContainerState{}, fmt.Errorf("inspect container %s: %w", id, err)
 	}
-	state := ContainerState{ID: insp.ID, Found: true, HostPorts: map[string]int{}}
+	state := ContainerState{ID: insp.ID, Found: true, HostPorts: map[string]int{}, Restarts: insp.RestartCount}
 	if insp.Config != nil {
 		state.Image = insp.Config.Image
 	}

@@ -30,10 +30,10 @@ var failureRules = []struct {
 	{regexp.MustCompile(`(?i)OOMKilled|out of memory`), FailureOutOfMemory},
 	{regexp.MustCompile(`(?i)persistentvolumeclaim|\bPVC\b|FailedAttachVolume|FailedMount|Multi-Attach`), FailureStorage},
 	{regexp.MustCompile(`(?i)ImagePullBackOff|ErrImagePull|InvalidImageName`), FailureImage},
-	{regexp.MustCompile(`(?i)CrashLoopBackOff`), FailureCrashing},
+	{regexp.MustCompile(`(?i)CrashLoopBackOff|database did not start: it (?:stopped while starting|kept restarting)`), FailureCrashing},
 	{regexp.MustCompile(`(?i)Unschedulable|Insufficient (?:cpu|memory)|nodes? are available|no room for this database`), FailureNoCapacity},
 	// Anchored to start-up wording, so a database's own "lock timeout" stays unknown.
-	{regexp.MustCompile(`(?i)did not become ready|timed out waiting for|(?:provision\w*|readiness)\W.*?(?:timed out|timeout|deadline exceeded)`), FailureTimeout},
+	{regexp.MustCompile(`(?i)did not become ready|database was not ready after|showed no progress|timed out waiting for|(?:provision\w*|readiness)\W.*?(?:timed out|timeout|deadline exceeded)`), FailureTimeout},
 }
 
 // ClassifyFailure maps raw failure text to a kind. Empty text has no kind;

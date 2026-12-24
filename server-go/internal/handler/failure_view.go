@@ -20,6 +20,7 @@ var customerSafeFailures = []string{
 	service.ErrResumeNotObserved.Error(),
 	service.ErrPauseRetrying.Error(),
 	service.ErrResumeRetrying.Error(),
+	domain.ErrDatabaseDataGone.Error(),
 	service.AddInterruptedReason,
 	service.CreateInterruptedReason,
 	service.InPlaceInterruptedReason,
@@ -80,6 +81,11 @@ func publicFailureMessage(text string) string {
 			return ""
 		}
 		return text
+	}
+	for _, why := range domain.DatabaseStartFailures {
+		if text == why.Error() {
+			return text
+		}
 	}
 	for _, sentence := range customerSafeFailures {
 		if text == sentence {

@@ -6,7 +6,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -160,9 +159,6 @@ func psqlScript(database string) []string {
 	return []string{"psql", "-U", defaultPostgresSuperuser, "-d", database, "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}
 }
 
-// documentDBReadyTimeout covers initdb on a slow disk before postgres listens.
-const documentDBReadyTimeout = 3 * time.Minute
-
 // provisionDocumentDB builds a DocumentDB project: the database, the objects
 // the gateway needs, then the gateway. A failure leaves the containers for the
 // provision's failure handling, as a Postgres project's is left.
@@ -191,14 +187,14 @@ func (p *DockerPostgreSQLProvisioner) provisionDocumentDB(ctx context.Context, r
 		return nil, fmt.Errorf("start container: %w", err)
 	}
 	cb(domain.StageWaitingForReady)
-	if err := p.startDatabase(ctx, containerID, dbName, documentDBReadyTimeout); err != nil {
+	if err := p.startDatabase(ctx, containerID, dbName); err != nil {
 		return nil, err
 	}
-	if err := p.setCreationSettings(ctx, containerID, dbName, tier, documentDBReadyTimeout); err != nil {
+	if err := p.setCreationSettings(ctx, containerID, dbName, tier); err != nil {
 		return nil, err
 	}
 	cb(domain.StageCredentialGeneration)
-	if err := p.enableArchive(ctx, req, containerID, dbName, DocumentDBImageOwner, documentDBReadyTimeout, tier); err != nil {
+	if err := p.enableArchive(ctx, req, containerID, dbName, DocumentDBImageOwner, tier); err != nil {
 		return nil, err
 	}
 	if p.documentDBRealtime {

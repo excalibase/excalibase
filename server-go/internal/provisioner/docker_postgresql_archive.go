@@ -39,14 +39,14 @@ var PostgresImageOwner = FileOwner{UID: 999, GID: 999}
 
 // enableArchive turns WAL archiving on for a project that has backups; one
 // that must have them and cannot archive is not handed out.
-func (p *DockerPostgreSQLProvisioner) enableArchive(ctx context.Context, req domain.ProvisioningRequest, containerID, dbName string, owner FileOwner, timeout time.Duration, tier config.TierConfig) error {
+func (p *DockerPostgreSQLProvisioner) enableArchive(ctx context.Context, req domain.ProvisioningRequest, containerID, dbName string, owner FileOwner, tier config.TierConfig) error {
 	if req.Backup == nil || !req.Backup.Enabled {
 		return nil
 	}
 	if err := p.EnableWALArchive(ctx, containerID, owner, ArchiveTimeoutOf(tier)); err != nil {
 		return fmt.Errorf("enable WAL archiving: %w", err)
 	}
-	if err := p.waitForPostgresReady(ctx, containerID, dbName, timeout); err != nil {
+	if err := p.waitForPostgresReady(ctx, containerID, dbName); err != nil {
 		return fmt.Errorf("wait for postgres after enabling WAL archiving: %w", err)
 	}
 	return nil
