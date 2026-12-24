@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 )
 
 var (
@@ -17,6 +18,7 @@ var (
 	ErrNotServable      = errors.New("the project's database is not running")
 	ErrUnavailable      = errors.New("the document database did not answer")
 	ErrTimeout          = errors.New("the document database did not answer in time")
+	ErrOutcomeUnknown   = errors.New("The change may or may not have been applied. Reload and check before doing it again.") //nolint:staticcheck // shown to the user as written
 )
 
 // QueryError is the gateway refusing what was asked of it. Its message is
@@ -45,8 +47,12 @@ func classify(err error) error {
 	if lostConnection(err) {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
+	if unconfirmed(err) {
+		return fmt.Errorf("%w %w: %v", ErrOutcomeUnknown, ErrUnavailable, err)
+	}
 	if mongo.IsDuplicateKeyError(err) {
-		return &QueryError{Message: serverMessage(err), Conflict: true}
+		// Its words are about the caller's own values, which stay readable.
+		return &QueryError{Message: rawServerMessage(err), Conflict: true}
 	}
 	var serverErr mongo.ServerError
 	if errors.As(err, &serverErr) {
@@ -62,9 +68,22 @@ func lostConnection(err error) bool {
 	return errors.As(err, &cmd) && (cmd.Code == 0 || cmd.HasErrorLabel("NetworkError"))
 }
 
-// addresses are what a gateway's message may name of the inside: IPv4 and
-// cluster service names, with their ports.
-var addresses = regexp.MustCompile(`(\b(\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F:]+\]|\b[\w.-]+\.svc(\.cluster\.local)?|\blocalhost)(:\d+)?`)
+// unconfirmed is a write the gateway made and could not confirm. Its words are
+// about the database's own members, not about what was asked.
+func unconfirmed(err error) bool {
+	var write mongo.WriteException
+	if errors.As(err, &write) {
+		return write.WriteConcernError != nil && len(write.WriteErrors) == 0
+	}
+	var command driver.WriteCommandError
+	return errors.As(err, &command) && command.WriteConcernError != nil && len(command.WriteErrors) == 0
+}
+
+// addresses are what a gateway's message may name of the inside: IPv4,
+// bracketed IPv6 and cluster service names, with their ports. An array position
+// such as items[0] is none of these.
+var addresses = regexp.MustCompile(`(\b(\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F]*:[0-9a-fA-F:.]*\]|` +
+	`\b[\w-]+\.[\w-]+\.svc(\.cluster\.local)?\b|\blocalhost\b)(:\d+)?`)
 
 func serverMessage(err error) string {
 	return addresses.ReplaceAllString(rawServerMessage(err), "(address)")
@@ -88,7 +107,7 @@ func PublicMessage(err error) string {
 	if errors.As(err, &queryErr) {
 		return queryErr.Message
 	}
-	for _, known := range []error{ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
+	for _, known := range []error{ErrOutcomeUnknown, ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

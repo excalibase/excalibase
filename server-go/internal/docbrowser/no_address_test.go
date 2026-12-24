@@ -2,6 +2,7 @@ package docbrowser
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -108,6 +109,69 @@ func TestNoMessageNamesTheGatewaysAddress(t *testing.T) {
 			if c.want != "" && message != c.want {
 				t.Errorf("%s, %s: %q, want %q", name, call, message, c.want)
 			}
+		}
+	}
+}
+
+// A write the gateway could not confirm is not described in its own words,
+// which can name a host.
+func TestAWriteConcernErrorSaysTheChangeMayHaveBeenApplied(t *testing.T) {
+	address := gatewayThat(t, func(string, bson.Raw) bson.D {
+		return bson.D{{Key: "ok", Value: 1.0}, {Key: "n", Value: int32(1)}, {Key: "writeConcernError", Value: bson.D{
+			{Key: "code", Value: int32(64)}, {Key: "errmsg", Value: "waiting for replication from proj-x-db:5432"}}}}
+	})
+	svc := realService(t, address, false)
+	ctx := context.Background()
+	ns := Namespace{Database: "shop", Collection: "orders"}
+	changes := map[string]func() error{
+		"insert":            func() error { _, err := svc.Insert(ctx, "p", ns, []byte(`{"a":1}`)); return err },
+		"replace":           func() error { return svc.Replace(ctx, "p", ns, `"x"`, []byte(`{"a":1}`)) },
+		"update":            func() error { return svc.Update(ctx, "p", ns, `"x"`, []byte(`{"$set":{"a":1}}`)) },
+		"delete":            func() error { return svc.Delete(ctx, "p", ns, `"x"`) },
+		"create collection": func() error { return svc.CreateCollection(ctx, "p", ns) },
+		"drop collection":   func() error { return svc.DropCollection(ctx, "p", ns) },
+		"create index": func() error {
+			_, err := svc.CreateIndex(ctx, "p", ns, []byte(`{"keys":{"a":1}}`))
+			return err
+		},
+		"drop index": func() error { return svc.DropIndex(ctx, "p", ns, "a_1") },
+	}
+	for name, change := range changes {
+		err := change()
+		// A command whose result the driver does not read for it reports success.
+		if err == nil {
+			t.Logf("%s: no error reported by the driver", name)
+			continue
+		}
+		if got := PublicMessage(err); got != ErrOutcomeUnknown.Error() || !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: %q (%#v)", name, got, err)
+		}
+		if !strings.Contains(err.Error(), "proj-x-db:5432") {
+			t.Errorf("%s: the log must keep the detail: %v", name, err)
+		}
+	}
+}
+
+func TestAGatewaysWordsKeepArrayPositionsAndTheCallersOwnValues(t *testing.T) {
+	cases := []struct {
+		code    int32
+		message string
+		want    string
+	}{
+		{121, "failed validation at items[0].qty", "failed validation at items[0].qty"},
+		{121, "path a[0][12].b and field config.svc are bad", "path a[0][12].b and field config.svc are bad"},
+		{2, "peer [fd00::12]:9712 and 10.0.0.1:5432", "peer (address) and (address)"},
+		{2, "no route to db.ns.svc:5432", "no route to (address)"},
+		{11000, `E11000 duplicate key { ip: "10.1.2.3" }`, `E11000 duplicate key { ip: "10.1.2.3" }`},
+	}
+	for _, c := range cases {
+		address := gatewayThat(t, func(string, bson.Raw) bson.D {
+			return bson.D{{Key: "ok", Value: 1.0}, {Key: "n", Value: int32(0)}, {Key: "writeErrors", Value: bson.A{bson.D{
+				{Key: "index", Value: int32(0)}, {Key: "code", Value: c.code}, {Key: "errmsg", Value: c.message}}}}}
+		})
+		_, err := realService(t, address, false).Insert(context.Background(), "p", Namespace{Database: "shop", Collection: "orders"}, []byte(`{"a":1}`))
+		if got := PublicMessage(err); got != c.want {
+			t.Errorf("%q became %q", c.message, got)
 		}
 	}
 }
