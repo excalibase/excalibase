@@ -30,11 +30,17 @@ var ErrStreamIncomplete = errors.New("the command's output did not arrive whole"
 // slower than this gets an error, never a short file.
 const streamHoldLimit = 30 * time.Minute
 
+// streamStallLimit ends a stream that is still short after its command ended, once nothing has arrived for this
+// long while the caller was waiting for more. A caller busy writing what it has is not counted.
+const streamStallLimit = 30 * time.Second
+
 // streamScript runs "$@" as given, with no input, and reports "<token> rc=<exit> out=<bytes>" on stderr. The token
 // and the limit in seconds are its first two arguments. It needs sh, tee, wc, cat and timeout, and /dev/fd; the only
 // path tee opens is a pipe the script made itself (fd 6, to wc), so it works whoever the container runs as.
 const streamScript = `t=$1; limit=$2; shift 2
-command -v tee wc cat timeout >/dev/null 2>&1 || { echo "this image cannot stream: it needs tee, wc, cat and timeout" >&2; exit 126; }
+for tool in tee wc cat timeout; do
+command -v "$tool" >/dev/null 2>&1 || { echo "this image cannot stream: it has no $tool" >&2; exit 126; }
+done
 exec 5>&1
 report=$( { { { "$@" </dev/null 4>&- 5>&- 6>&-; echo "rc=$?" >&4; } | { tee /dev/fd/6 >&5 4>&-; echo "tee=$?" >&4; }; } 6>&1 | { echo "out=$(wc -c)" >&4; }; } 4>&1 )
 printf '\n%s %s\n' "$t" "$(echo $report)" >&2
@@ -68,8 +74,12 @@ func (c *Client) StreamExecInPod(ctx context.Context, namespace, pod, container 
 	}
 	ackReader, ackWriter := io.Pipe()
 	defer ackReader.Close()
-	check := &streamCheck{dst: stdout, token: token, release: func() { _ = ackWriter.Close() }}
-	defer check.release()
+	stall := c.streamStall
+	if stall == 0 {
+		stall = streamStallLimit
+	}
+	check := &streamCheck{dst: stdout, token: token, release: func() { _ = ackWriter.Close() }, stall: stall}
+	defer check.finish()
 	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: ackReader, Stdout: checkedStdout{check}, Stderr: checkedStderr{check}})
 	if ctx.Err() != nil {
 		// The stream's copies may still be writing: what they counted is not ours to read.
@@ -123,13 +133,16 @@ type streamCheck struct {
 	dst     io.Writer
 	token   string
 	release func()
+	stall   time.Duration
 
 	mu       sync.Mutex
 	received int64
 	writeErr error
-	stderr   []byte // what the command itself said, capped
+	stderr   []byte // the last part of what the command itself said
 	line     []byte // the unfinished tail of stderr, in which the report is looked for
 	report   *streamReport
+	writing  bool        // dst is being written: no data can arrive meanwhile
+	idle     *time.Timer // runs while the stream is short and nothing is being written
 }
 
 type streamReport struct {
@@ -141,12 +154,14 @@ type streamReport struct {
 type checkedStdout struct{ *streamCheck }
 
 func (c checkedStdout) Write(p []byte) (int, error) {
+	c.setWriting(true)
 	n, err := c.dst.Write(p)
 	if err == nil && n < len(p) {
 		err = io.ErrShortWrite
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.writing = false
 	c.received += int64(n)
 	if err != nil {
 		if c.writeErr == nil {
@@ -210,16 +225,41 @@ func (c *streamCheck) takeLine(line string) {
 }
 
 func (c *streamCheck) keep(p []byte) {
-	if room := stderrKept - len(c.stderr); room > 0 {
-		c.stderr = append(c.stderr, p[:min(room, len(p))]...)
+	c.stderr = append(c.stderr, p...)
+	if over := len(c.stderr) - stderrKept; over > 0 {
+		c.stderr = c.stderr[over:]
 	}
 }
 
-// releaseWhenWhole closes the pod's stdin once everything it wrote is here. Callers hold mu.
+// releaseWhenWhole closes the pod's stdin once everything it wrote is here, or starts the stall clock while some
+// is missing. Callers hold mu.
 func (c *streamCheck) releaseWhenWhole() {
-	if c.report != nil && c.received >= c.report.bytes {
-		c.release()
+	if c.report == nil || c.writing {
+		return
 	}
+	switch {
+	case c.received >= c.report.bytes || c.report.copier != 0:
+		c.release()
+	case c.idle == nil:
+		c.idle = time.AfterFunc(c.stall, c.release)
+	default:
+		c.idle.Reset(c.stall)
+	}
+}
+
+func (c *streamCheck) setWriting(writing bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writing = writing
+	if c.idle != nil {
+		c.idle.Stop()
+	}
+}
+
+// finish ends the exec's stdin and the stall clock.
+func (c *streamCheck) finish() {
+	c.setWriting(true)
+	c.release()
 }
 
 // result is the call's answer once the exec has ended with streamErr.

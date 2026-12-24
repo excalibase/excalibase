@@ -294,3 +294,74 @@ func TestAStreamWithNoWriterIsStillRun(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// pathWith is a PATH that holds only the named tools.
+func pathWith(t *testing.T, tools ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range tools {
+		found, err := osexec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(found, filepath.Join(dir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestAnImageMissingOneToolSaysWhichAndDoesNotRun(t *testing.T) {
+	all := []string{"tee", "wc", "cat", "timeout"}
+	for i, missing := range all {
+		t.Run(missing, func(t *testing.T) {
+			path := pathWith(t, append(append([]string{"echo", "sh"}, all[:i]...), all[i+1:]...)...)
+			c := localClient(t, func(e *localExec) { e.cmd = append([]string{"env", "PATH=" + path, "/bin/sh"}, e.cmd[1:]...) })
+			err := streamOut(t, c, io.Discard, "echo x")
+			if err == nil || !strings.Contains(err.Error(), "it has no "+missing) {
+				t.Fatalf("%v", err)
+			}
+		})
+	}
+}
+
+// Bytes lost while everything is still running: the command ended, nothing more is coming, so the pod is let go.
+func TestAShortStreamFailsSoonAfterNothingMoreArrives(t *testing.T) {
+	c := localClient(t, func(e *localExec) { e.cutStdoutAfter = 2 })
+	c.streamHold, c.streamStall = 30*time.Second, 500*time.Millisecond
+	started := time.Now()
+	err := streamOut(t, c, io.Discard, "echo more than two bytes")
+	if took := time.Since(started); !errors.Is(err, ErrStreamIncomplete) || took > 5*time.Second {
+		t.Fatalf("after %s: %v", took, err)
+	}
+}
+
+type slowFirstWrite struct {
+	bytes.Buffer
+	pause time.Duration
+}
+
+func (s *slowFirstWrite) Write(p []byte) (int, error) {
+	time.Sleep(s.pause)
+	s.pause = 0
+	return s.Buffer.Write(p)
+}
+
+// A reader that sits on one write for longer than the stall limit is slow, not stalled.
+func TestAReaderSlowerThanTheStallLimitStillGetsEverything(t *testing.T) {
+	c := localClient(t, nil)
+	c.streamStall = 200 * time.Millisecond
+	got := &slowFirstWrite{pause: time.Second}
+	if err := streamOut(t, c, got, "head -c 300000 /dev/zero"); err != nil || got.Len() != 300000 {
+		t.Fatalf("%d bytes, %v", got.Len(), err)
+	}
+}
+
+// The reason a long build step failed is the last thing it said.
+func TestStderrKeepsItsLastPart(t *testing.T) {
+	err := streamOut(t, localClient(t, nil), io.Discard,
+		"echo first-line >&2; head -c 20000 /dev/zero | tr '\\0' x >&2; echo; echo the-reason >&2; exit 1")
+	if err == nil || !strings.Contains(err.Error(), "the-reason") || strings.Contains(err.Error(), "first-line") || len(err.Error()) > 4500 {
+		t.Fatalf("%.200v", err)
+	}
+}
