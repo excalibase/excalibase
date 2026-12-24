@@ -528,8 +528,13 @@ type UserStore interface {
 	HasHumanUser(ctx context.Context) (bool, error)
 	DeleteUser(ctx context.Context, id string) error
 	// UpdateUserPassword writes the already-hashed password to the user
-	// record by username. Hashing is the caller's responsibility.
+	// record by username. Hashing is the caller's responsibility. Like every new
+	// password it moves the credential generation on and ends half done sign-ins.
 	UpdateUserPassword(ctx context.Context, username, passwordHash string) error
+	// ChangeUserPassword is UpdateUserPassword for the account's own request: it
+	// writes only while the generation the request read is current, else
+	// credgen.ErrStale. It returns the new generation.
+	ChangeUserPassword(ctx context.Context, userID, passwordHash string, generation int64) (int64, error)
 }
 
 // ErrEmailVerificationInvalid is returned when a verification link is unknown,

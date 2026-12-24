@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
@@ -43,28 +44,48 @@ func (s *Store) CreateUser(ctx context.Context, u *domain.User) error {
 	return err
 }
 
+// A new password moves the credential generation on, so what a sign-in or a
+// request read before it can no longer save a session or a credential.
+const (
+	setUserPasswordSQL = `UPDATE users SET password_hash = $2, updated_at = $3, credential_generation = credential_generation + 1
+		WHERE lower(username) = lower($1) RETURNING id, credential_generation`
+	changeUserPasswordSQL = `UPDATE users SET password_hash = $2, updated_at = $3, credential_generation = credential_generation + 1
+		WHERE id = $1 AND credential_generation = $4 RETURNING id, credential_generation`
+)
+
 // UpdateUserPassword sets the password and, in the same transaction, removes
 // the account's no-password mark: an account that has a password is asked for it.
 func (s *Store) UpdateUserPassword(ctx context.Context, username, passwordHash string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var userID string
-	err = tx.QueryRowContext(ctx,
-		`UPDATE users SET password_hash = $1, updated_at = $2 WHERE lower(username) = lower($3) RETURNING id`,
-		passwordHash, time.Now().UTC(), username).Scan(&userID)
+	_, err := s.setPassword(ctx, setUserPasswordSQL, username, passwordHash, time.Now().UTC())
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("user %q not found", username)
 	}
-	if err != nil {
-		return err
+	return err
+}
+
+// ChangeUserPassword is UpdateUserPassword while the account is still at generation.
+func (s *Store) ChangeUserPassword(ctx context.Context, userID, passwordHash string, generation int64) (int64, error) {
+	next, err := s.setPassword(ctx, changeUserPasswordSQL, userID, passwordHash, time.Now().UTC(), generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, credgen.ErrStale
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM studio_passwordless_users WHERE user_id = $1`, userID); err != nil {
+	return next, err
+}
+
+func (s *Store) setPassword(ctx context.Context, update string, args ...any) (int64, error) {
+	var generation int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var userID string
+		if err := tx.QueryRowContext(ctx, update, args...).Scan(&userID, &generation); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, dropPasswordlessSQL, userID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, dropMFAChallengesSQL, userID)
 		return err
-	}
-	return tx.Commit()
+	})
+	return generation, err
 }
 
 func (s *Store) FindUserByID(ctx context.Context, id string) (*domain.User, error) {

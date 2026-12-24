@@ -589,6 +589,10 @@ func (s *Users) DeleteUser(_ context.Context, id string) error {
 	return nil
 }
 func (s *Users) UpdateUserPassword(context.Context, string, string) error { return nil }
+
+func (s *Users) ChangeUserPassword(context.Context, string, string, int64) (int64, error) {
+	return 0, nil
+}
 func (s *Users) ResetPasswordByLink(context.Context, storage.PasswordResetByLink) (int, error) {
 	return 0, nil
 }

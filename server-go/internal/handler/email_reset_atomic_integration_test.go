@@ -4,12 +4,14 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -48,13 +50,27 @@ func (m mailedReset) confirm() *httptest.ResponseRecorder {
 	return w
 }
 
-func (m mailedReset) passwordHash(t *testing.T) string {
+func (m mailedReset) account(t *testing.T) *domain.User {
 	t.Helper()
 	user, err := m.store.FindUserByID(context.Background(), m.user.ID)
 	if err != nil || user == nil {
 		t.Fatalf("find the user: %v", err)
 	}
-	return user.PasswordHash
+	return user
+}
+
+func (m mailedReset) passwordHash(t *testing.T) string {
+	t.Helper()
+	return m.account(t).PasswordHash
+}
+
+func (m mailedReset) tokens(t *testing.T) int {
+	t.Helper()
+	tokens, err := m.store.ListTokensByUser(context.Background(), m.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(tokens)
 }
 
 func (m mailedReset) exec(t *testing.T, sql string) {
@@ -131,20 +147,29 @@ func TestEmailTokens_ASecondUseWaitsForTheFirstAndGetsNothing(t *testing.T) {
 }
 
 // A sign-in with the old password can be waiting on the account while the reset
-// commits; the session it then saves does not stay.
+// commits; it then saves no session.
 func TestEmailTokens_ASessionSavedWhileTheResetRanDoesNotStay(t *testing.T) {
 	m := newMailedReset(t)
+	before := m.account(t)
 	m.exec(t, `CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$`)
 	m.exec(t, `CREATE TRIGGER slow BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION slow()`)
 	done := make(chan int, 1)
 	go func() { done <- m.confirm().Code }()
 	waitForSleep(t, m.store)
-	seedToken(t, m.store, m.user.ID, "hash-late-session", "session")
+	now := time.Now()
+	later := now.Add(time.Hour)
+	err := m.store.CreateSessionToken(auth.Stamp(context.Background(), before), &domain.AccessToken{
+		TokenHash: "hash-late-session", TokenPrefix: "hash-lat", UserID: m.user.ID, Name: "login",
+		Scopes: auth.ScopeSession, CreatedAt: &now, ExpiresAt: &later,
+	}, domain.StudioSessionOrigin{Method: "login"})
 	if code := <-done; code != http.StatusOK {
 		t.Fatalf("reset: %d", code)
 	}
-	if token, _ := m.store.FindByTokenHash(credgen.Unchecked(context.Background()), "hash-late-session"); token != nil {
-		t.Fatal("the session saved during the reset is still there")
+	if !errors.Is(err, credgen.ErrStale) {
+		t.Fatalf("saving the session: %v, want it refused", err)
+	}
+	if n := m.tokens(t); n != 0 {
+		t.Fatalf("%d sessions left", n)
 	}
 }
 

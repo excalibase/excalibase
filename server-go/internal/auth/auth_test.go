@@ -362,6 +362,10 @@ func (m *mockUserStore) DeleteUser(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *mockUserStore) ChangeUserPassword(context.Context, string, string, int64) (int64, error) {
+	return 0, nil
+}
+
 func (m *mockUserStore) UpdateUserPassword(ctx context.Context, username, passwordHash string) error {
 	return nil
 }
