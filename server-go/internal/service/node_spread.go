@@ -134,7 +134,7 @@ func requireSlotsAndOneServer(capacity k8s.ClusterCapacity, tier config.TierConf
 	}
 	cpu, memory, err := quantities(tier.CPU, tier.Memory)
 	if err != nil {
-		log.Printf("WARN: tier resource parse failed (proceeding anyway): %v", err)
+		log.Printf(warnTierParse, err)
 		return nil
 	}
 	sized := false

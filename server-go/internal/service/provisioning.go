@@ -1769,7 +1769,7 @@ func (s *ProvisioningService) checkClusterCapacity(tier config.TierConfig, docum
 
 	cpu, mem, err := TierResourceFootprint(tier)
 	if err != nil {
-		log.Printf("WARN: tier resource parse failed (proceeding anyway): %v", err)
+		log.Printf(warnTierParse, err)
 		return nil
 	}
 	if documentWatcher {
