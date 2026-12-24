@@ -167,6 +167,6 @@
   .btn { background: var(--bg-tertiary); border: 1px solid var(--border-secondary); color: var(--text-primary); }
   .pri { background: #6946e6; border: 1px solid #6946e6; color: #fff; font-weight: 600; padding: 8px 14px; }
   .ghost { background: transparent; border: 1px solid transparent; color: var(--text-secondary); }
-  .dng { background: #241416; border: 1px solid #5c2a2a; color: #ffb4b4; font-weight: 600; padding: 8px 14px; }
+  .dng { background: var(--bad-surface); border: 1px solid var(--bad-border); color: var(--bad-text); font-weight: 600; padding: 8px 14px; }
   .inp { background: var(--bg-input); border: 1px solid var(--border-secondary); color: var(--text-primary); padding: 0 10px; }
 }

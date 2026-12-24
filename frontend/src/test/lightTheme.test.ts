@@ -49,3 +49,9 @@ describe('a dim layer', () => {
     expect(css).toMatch(/\.fixed\.inset-0\s*\{\s*margin:\s*0\s*!important;/);
   });
 });
+
+describe('the danger button', () => {
+  test('takes the shared colour, so it follows the theme', () => {
+    expect(css).toMatch(/\.dng \{ background: var\(--bad-surface\); border: 1px solid var\(--bad-border\); color: var\(--bad-text\);/);
+  });
+});
