@@ -70,7 +70,7 @@ func emptyMOCOBinlogs(t *testing.T, keys []string) map[string][]byte {
 	data := map[string][]byte{}
 	for _, key := range keys {
 		if strings.HasSuffix(key, k8s.MOCOBinlogFile) {
-			data[key] = mocoBinlogs(t)
+			data[key] = mocoBinlogs(t, []byte(binlogContent("binlog.000001")))
 		}
 	}
 	return data
@@ -197,6 +197,19 @@ func TestMySQLRestoreRefusesAChangeLogItCannotMeasure(t *testing.T) {
 	}
 	if lab.mock.Namespaces[restoredNS] {
 		t.Error("a namespace was created for a refused restore")
+	}
+}
+
+// MOCO never writes an archive without a log: one that holds none we know was not measured.
+func TestMySQLRestoreRefusesAnArchiveWithNoBinlogInIt(t *testing.T) {
+	lab := newMySQLAdapterLab(t, sourceKeys()...)
+	lab.restoreReady(t)
+	lab.files.put(k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))+bigRunKey, mocoBinlogs(t))
+
+	_, err := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(7, 30))}))
+
+	if !errors.Is(err, ErrRestoreTargetInvalid) || !strings.Contains(err.Error(), "could not be checked") {
+		t.Fatalf("err %v", err)
 	}
 }
 

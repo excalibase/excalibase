@@ -199,8 +199,12 @@ func scanBinlogArchive(body io.Reader, visit func(mysqlbinlog.Statement)) error 
 	}
 	defer unpacked.Close()
 	archive := tar.NewReader(unpacked)
+	logs := 0
 	for {
 		header, err := archive.Next()
+		if errors.Is(err, io.EOF) && logs == 0 {
+			return errors.New("the archive holds no binary log this platform knows")
+		}
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -214,6 +218,7 @@ func scanBinlogArchive(body io.Reader, visit func(mysqlbinlog.Statement)) error 
 		if err := mysqlbinlog.Scan(archive, visit); err != nil {
 			return fmt.Errorf(whatFailedFormat, header.Name, err)
 		}
+		logs++
 	}
 }
 
