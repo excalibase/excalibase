@@ -82,6 +82,27 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
 
+	if err := s.writeWithinOrgLimit(context.Background(), tx, inst, expected, maxProjects); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+var _ storage.OrgSlotWriteChecker = (*Store)(nil)
+
+// CheckUpdateWithinOrgLimit runs UpdateIfStatusWithinOrgLimit and rolls it back, so the early answer and the
+// write follow one rule. See storage.OrgSlotWriteChecker.
+func (s *Store) CheckUpdateWithinOrgLimit(ctx context.Context, inst *domain.DatabaseInstance, expected string, maxProjects int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("check the org project slot: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // nothing is kept
+	return s.writeWithinOrgLimit(ctx, tx, inst.Clone(), expected, maxProjects)
+}
+
+// writeWithinOrgLimit is the write of UpdateIfStatusWithinOrgLimit inside the caller's transaction.
+func (s *Store) writeWithinOrgLimit(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance, expected string, maxProjects int) error {
 	orgID, err := projectOrg(tx, inst.ProjectID)
 	if err != nil {
 		return err
@@ -90,14 +111,14 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 		orgProjectLimitLockSpace, orgID); err != nil {
 		return fmt.Errorf("lock org project slots: %w", err)
 	}
-	if err := guardDeletionWrite(context.Background(), tx, inst); err != nil {
+	if err := guardDeletionWrite(ctx, tx, inst); err != nil {
 		return err
 	}
 	before, err := countOrgProjectSlots(tx, orgID, inst.ProjectID)
 	if err != nil {
 		return err
 	}
-	if err := s.admitStatusChange(context.Background(), tx, orgID, inst); err != nil {
+	if err := s.admitStatusChange(ctx, tx, orgID, inst); err != nil {
 		return err
 	}
 	if err := updateInstance(tx, inst, expected); err != nil {
@@ -106,10 +127,7 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 	if err := mirrorContainer(tx, inst.ProjectID); err != nil {
 		return err
 	}
-	if err := admitSlotRaise(tx, orgID, inst.ProjectID, before, maxProjects); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return admitSlotRaise(tx, orgID, inst.ProjectID, before, maxProjects)
 }
 
 // projectOrg reads the organisation a stored project belongs to.

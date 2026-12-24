@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -128,8 +129,8 @@ func (s *ProvisioningService) slotRefusal(err error, orgID string, limit int, ti
 }
 
 // restoreLimitError is limitError for getting a deleted project back.
-func (s *ProvisioningService) restoreLimitError(orgID string, limit int) *RestoreProjectLimitError {
-	return &RestoreProjectLimitError{Limit: limit, Holders: s.slotHolders(orgID)}
+func (s *ProvisioningService) restoreLimitError(orgID string, limit int, due *time.Time) *RestoreProjectLimitError {
+	return &RestoreProjectLimitError{Limit: limit, Holders: s.slotHolders(orgID), DueAt: due}
 }
 
 // ProjectLimitSentence is the refusal's sentence for a path that builds no error of its own (the empty

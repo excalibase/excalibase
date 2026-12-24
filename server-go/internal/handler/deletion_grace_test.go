@@ -148,7 +148,9 @@ func TestCancelDeletionAtThePlanLimitIsAConflict(t *testing.T) {
 	}
 	var body map[string]string
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	want := `Your plan allows 1 project and it is in use by "replacement" (running); delete one to free a slot, or move to a larger plan`
+	row, _ := store.FindByProjectID(graceHandlerProject)
+	want := `Your plan allows 1 project and it is in use by "replacement" (running); delete one to free a slot, or move to a larger plan` +
+		", then cancel the deletion again before " + row.DeletionDueAt.UTC().Format("2 January 2006 15:04 UTC")
 	if body["error"] != want {
 		t.Fatalf("error = %q, want %q", body["error"], want)
 	}

@@ -61,7 +61,7 @@ func TestLimitRefusalSentenceIsTheSameOnEveryPath(t *testing.T) {
 
 	provision := provisionAt(svc, "org1")
 	early := svc.EnsureOrgCanTakeProject(ctx, "org1")
-	_, restore := svc.restoreSlotLimit(ctx, "org1")
+	_, restore := svc.restoreSlotLimit(ctx, &domain.DatabaseInstance{ProjectID: "proj-other-id002", OrgID: "org1"})
 	limit, _, _ := svc.OrgProjectLimit(ctx, "org1")
 	empty := svc.ProjectLimitSentence(ctx, "org1", limit)
 

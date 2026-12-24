@@ -438,7 +438,8 @@ func TestCancelDeletionIsRefusedWhenThePlanIsFull(t *testing.T) {
 	if !errors.As(err, &limitErr) || !errors.Is(err, storage.ErrOrgProjectLimitReached) {
 		t.Fatalf("CancelDeletion = %v, want *RestoreProjectLimitError", err)
 	}
-	want := `Your plan allows 1 project and it is in use by "replacement" (running); delete one to free a slot, or move to a larger plan`
+	want := `Your plan allows 1 project and it is in use by "replacement" (running); delete one to free a slot, or move to a larger plan` +
+		", then cancel the deletion again before 5 October 2026 10:00 UTC"
 	if err.Error() != want {
 		t.Fatalf("message = %q, want %q", err.Error(), want)
 	}
