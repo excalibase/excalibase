@@ -11,11 +11,10 @@ SMOKE_ORG_NAME, SMOKE_API_URL (default: apiUrl of /api/config), SMOKE_READY_TIME
 SMOKE_DELETE_TIMEOUT (seconds). Exit 0 on success; otherwise 1 with one FAIL line on stderr
 (2 when the settings are wrong).
 
-A delete of an ACTIVE database starts the server's 7-day grace period (PENDING_DELETION: stopped, disk
-kept); no call ends it sooner, so the run counts that as deleted and sends confirmDeleteBackups. Each run
-leaves one such row for 7 days: on a Free org (6 services, disk ceiling) run it about daily at most.
-With project containers on, the run's container stays too (the server refuses to delete a container that still has a database row);
-the next run removes empty containers named like its own (smoke-<8 hex>) in its own org, and nothing else.
+The run deletes what it made at once (deleteNow with the id typed), so nothing waits out the 7-day
+grace period and holds the org's project limit. A row an earlier delete left in that period counts as
+gone. With project containers on, it also removes empty containers named like its own (smoke-<8 hex>)
+in its own org, and nothing else.
 """
 import http.client
 import json
@@ -34,7 +33,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 CONTAINERS_FEATURE = "projectcontainers"
 JSON = "application/json"
 # A database that was deleted stays in its 7-day grace period (PENDING_DELETION, stopped, its disk kept):
-# for this script that is gone. No call finishes it sooner. DELETING is a teardown still running.
+# for this script that is gone. Its own deletes ask not to wait. DELETING is a teardown still running.
 GONE_STATUSES = ("DELETED", "PENDING_DELETION", "BACKUPS_PENDING_DELETE")
 # BACKUPS_PENDING_DELETE is what a failed backup purge leaves: the backups are still stored, so a cleanup
 # that finds it has not finished. It does not hold the org's slot, so for "holds" it still counts as gone.
@@ -52,6 +51,11 @@ def parse_time(text):
     zone = "+00:00" if match.group(3) == "Z" else match.group(3)
     return datetime.fromisoformat(match.group(1) + zone)
 DELETE_BODY = {"confirmDeleteBackups": True}
+
+
+def at_once(ident, body=None):
+    """A delete that does not wait out the grace period, which would hold the org's project limit: the id typed."""
+    return dict(body or {}, deleteNow=True, confirm=ident)
 MAX_FAILURE = 300
 
 
@@ -232,7 +236,8 @@ class Smoke:
         """A leftover of a killed run holds the slot; say so, never delete what this run did not make."""
         status, listed = self.api("GET", "/api/provision/")
         self.expect(status, listed, (200,), "GET /api/provision/")
-        held = [p.get("projectId") for p in listed if self.holds(p)]
+        # With containers on, the row of a project that has no database is judged with its container below.
+        held = [p.get("projectId") for p in listed if self.holds(p) and not (self.containers and p.get("noDatabase"))]
         if self.containers:
             held += [box.get("id") for box in self.list_boxes() if self.box_holds(box)]
         if held:
@@ -248,9 +253,13 @@ class Smoke:
         return [box for box in boxes if isinstance(box, dict) and box.get("orgId") == self.org_id]
 
     @staticmethod
-    def live_services(box):
+    def held_services(box):
+        """What a container holds. The row that stands for "no database yet" is not something it holds."""
+        return [svc for svc in box.get("services") or [] if not svc.get("noDatabase")]
+
+    def live_services(self, box):
         """A native container's own status never follows its databases, so what it holds is read from its services."""
-        return [svc for svc in box.get("services") or [] if svc.get("status") not in GONE_STATUSES]
+        return [svc for svc in self.held_services(box) if svc.get("status") not in GONE_STATUSES]
 
     def box_holds(self, box):
         """In use, or not ours to remove: a container of this run's naming with nothing live in it holds nothing."""
@@ -261,7 +270,7 @@ class Smoke:
         if not SMOKE_NAME.fullmatch(str(box.get("name"))):
             return True
         # Only gone services: a finished run's. None at all: maybe a run still adding its database, unless old.
-        return not box.get("services") and not self.sweepable(box)
+        return not self.held_services(box) and not self.sweepable(box)
 
     def sweepable(self, box):
         """This script's naming and old enough that no run still running can own it; an undated one is never swept."""
@@ -272,9 +281,9 @@ class Smoke:
         """Remove the containers earlier runs left empty: this org, this script's own name, no service at all."""
         swept = []
         for box in self.list_boxes():
-            if self.sweepable(box) and not box.get("services") and box.get("status") not in GONE_STATUSES:
+            if self.sweepable(box) and not self.held_services(box) and box.get("status") not in GONE_STATUSES:
                 self.created[box["id"]] = "container"
-                self.delete_owned(box["id"], f"/api/projects/{box['id']}?keep_backups=false")
+                self.delete_owned(box["id"], f"/api/projects/{box['id']}?keep_backups=false", at_once(box["id"]))
                 swept.append(box["id"])
         return "removed " + (", ".join(swept) if swept else "none")
 
@@ -359,7 +368,7 @@ class Smoke:
             return
         status, listed = self.api("GET", "/api/provision/")
         for item in listed if status == 200 and isinstance(listed, list) else []:
-            if item.get("orgId") == self.org_id and item.get("projectName") == self.run_id:
+            if item.get("orgId") == self.org_id and item.get("projectName") == self.run_id and not item.get("noDatabase"):
                 self.database_id = item["projectId"]
                 self.created[self.database_id] = "database"
 
@@ -370,7 +379,7 @@ class Smoke:
         except Exception as err:  # noqa: BLE001 - whatever failed, the cleanup still runs
             left.append(f"lookup: {self.explain(err)}")
         if self.database_id:
-            self.try_delete(left, self.database_id, f"/api/provision/{self.database_id}/", DELETE_BODY)
+            self.try_delete(left, self.database_id, f"/api/provision/{self.database_id}/", at_once(self.database_id, DELETE_BODY))
         if self.container_id and not left:
             self.clean_up_container(left)
         elif self.container_id:
@@ -378,18 +387,19 @@ class Smoke:
         return left
 
     def clean_up_container(self, left):
-        """The container goes only while it is empty. The server refuses one whose database is in its grace period
-        (409, any database row counts), so that is expected: it is left for the next run's sweep."""
+        """The container goes only while it is empty. One that still has a database row in a grace period (an
+        earlier delete that waited) is refused by the server, so it is left for the next run's sweep."""
         try:
             box = self.box_of(self.container_id)
             if box is None:
                 return
             if self.live_services(box):
                 left.append(f"{self.container_id} (still holds a live service)")
-            elif box.get("services"):
+            elif self.held_services(box):
                 self.out(f"INFO container {self.container_id} stays until its database leaves its grace period (expected); the next run removes it")
             else:
-                self.try_delete(left, self.container_id, f"/api/projects/{self.container_id}?keep_backups=false")
+                self.try_delete(left, self.container_id, f"/api/projects/{self.container_id}?keep_backups=false",
+                                at_once(self.container_id))
         except Exception as err:  # noqa: BLE001 - whatever failed, the cleanup still runs
             left.append(f"{self.container_id} ({self.explain(err)})")
 
