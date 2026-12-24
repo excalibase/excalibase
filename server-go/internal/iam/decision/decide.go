@@ -122,7 +122,7 @@ func Decide(in Input) Decision {
 
 func decideCapability(in Input) Decision {
 	switch {
-	case in.Row.Bootstrap && in.Caller.holdsBootstrapCapability():
+	case in.Row.Bootstrap && in.Caller.holdsBootstrapCapability(), in.Caller.mayUnseal(in):
 		return allow(in, ReasonCapability)
 	case in.Row.Bootstrap || in.Row.Capability == "":
 		return deny(in, http.StatusForbidden, ReasonCapability)

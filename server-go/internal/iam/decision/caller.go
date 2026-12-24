@@ -1,6 +1,10 @@
 package decision
 
-import "strings"
+import (
+	"net/http"
+	"slices"
+	"strings"
+)
 
 // Caller is what the credential in front of the router says about itself.
 type Caller struct {
@@ -36,6 +40,17 @@ func (c Caller) hasKeyPolicy() bool { return c.KeyPolicyOrgID != "" }
 
 // bootstrapCapabilityPrefix is held by the platform-bootstrap token alone.
 const bootstrapCapabilityPrefix = "service-tokens:manage:"
+
+// unsealRoute and unsealCapability let a platform admin's token for unlocking the vault do that one call
+// (EXC-1216). The capability is the whole string: nothing that only resembles it opens the route.
+const (
+	unsealRoute      = "/api/vault/unseal"
+	unsealCapability = "vault:unseal"
+)
+
+func (c Caller) mayUnseal(in Input) bool {
+	return in.Method == http.MethodPost && in.Row.Pattern == unsealRoute && slices.Contains(c.Capabilities, unsealCapability)
+}
 
 func (c Caller) isCapabilityToken() bool { return len(c.Capabilities) > 0 }
 

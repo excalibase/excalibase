@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
@@ -144,5 +145,24 @@ func TestVaultStatus_ReportsTheUnsealProvider(t *testing.T) {
 	}
 	if status["unsealProvider"] != "manual" {
 		t.Fatalf("status = %v, want unsealProvider manual", status)
+	}
+}
+
+// EXC-1216: a service account's unseal is recorded under its name.
+func TestVaultUnseal_NamesTheServiceAccount(t *testing.T) {
+	_, v, audit := manualVaultRouter(t, 100)
+	result, err := v.Init(1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Seal()
+	h := NewVaultHandler(v)
+	h.SetAuditLog(audit)
+	req := httptest.NewRequest(http.MethodPost, testVaultUnsealPath, strings.NewReader(`{"share":"`+result.Shares[0]+`"}`))
+	account := &domain.User{ID: "usr-unlock", Username: "unlock-vault", Kind: domain.UserKindService}
+	h.Unseal(httptest.NewRecorder(), req.WithContext(auth.SetUser(req.Context(), account)))
+	entries := audit.actions()
+	if len(entries) != 1 || entries[0].UserID != account.ID || !strings.Contains(entries[0].Details, `"account":"unlock-vault"`) {
+		t.Fatalf("audit = %+v", entries)
 	}
 }
