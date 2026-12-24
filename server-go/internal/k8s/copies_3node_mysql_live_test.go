@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // EXC-953: MySQL on MOCO grows from one copy to three while a writer keeps inserting
@@ -40,7 +41,7 @@ done
 
 func mysqlHAReplicas(t *testing.T, client *Client) (int, bool) {
 	t.Helper()
-	got, err := client.GetCRD(context.Background(), MOCOClusterGVR, mysqlHANamespace, MySQLClusterName(mysqlHAProject))
+	got, err := client.GetCRD(context.Background(), MOCOClusterGVR, mysqlHANamespace, MySQLClusterName(domain.NewInfraNames(mysqlHAProject)))
 	if err != nil {
 		return 0, false
 	}
@@ -117,7 +118,7 @@ spec:
     env:
     - {name: HOST, value: %s}
     - {name: WRITABLE_PASSWORD, valueFrom: {secretKeyRef: {name: moco-%s, key: WRITABLE_PASSWORD}}}
-`, mysqlHANamespace, mysqlHAImage, mysqlHAWriter, MySQLPrimaryHost(mysqlHAProject, mysqlHANamespace), MySQLClusterName(mysqlHAProject))
+`, mysqlHANamespace, mysqlHAImage, mysqlHAWriter, MySQLPrimaryHost(domain.NewInfraNames(mysqlHAProject), mysqlHANamespace), MySQLClusterName(domain.NewInfraNames(mysqlHAProject)))
 	if out, err := kubectlApply(manifest); err != nil {
 		t.Fatalf("writer: %v: %s", err, out)
 	}
@@ -131,7 +132,7 @@ spec:
 func mysqlHAGrowToThree(t *testing.T, client *Client) {
 	t.Helper()
 	ctx := context.Background()
-	current, err := client.GetCRD(ctx, MOCOClusterGVR, mysqlHANamespace, MySQLClusterName(mysqlHAProject))
+	current, err := client.GetCRD(ctx, MOCOClusterGVR, mysqlHANamespace, MySQLClusterName(domain.NewInfraNames(mysqlHAProject)))
 	if err != nil {
 		t.Fatal(err)
 	}
