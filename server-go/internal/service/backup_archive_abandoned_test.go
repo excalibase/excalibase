@@ -83,6 +83,8 @@ func TestATimeOnAFailedRestoresBranchIsRefused(t *testing.T) {
 		"a later restore's branch is not a refused one's": {[]time.Time{decDay(15, 2), decDay(15, 10)}, []domain.RestoreJob{
 			inPlaceJob(domain.RestoreStatusFailed, "refused", decDay(12, 0), decDay(12, 0)),
 			inPlaceJob(domain.RestoreStatusFailed, putBackReason, decDay(15, 0), decDay(15, 12))}, decDay(18, 0), false},
+		"left stopped, a retry failed, then one succeeded": {[]time.Time{decDay(12, 2), decDay(15, 0)}, []domain.RestoreJob{stopped[0],
+			inPlaceJob(domain.RestoreStatusFailed, "refused", decDay(13, 0), decDay(13, 1)), stopped[1]}, decDay(16, 0), false},
 		"a restore that succeeded": {[]time.Time{decDay(12, 2)}, []domain.RestoreJob{inPlaceJob(domain.RestoreStatusCompleted, "", decDay(12, 0), decDay(12, 12))}, decDay(12, 5), false},
 	}
 	for name, c := range cases {
