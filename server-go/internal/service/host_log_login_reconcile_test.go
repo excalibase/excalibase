@@ -15,7 +15,13 @@ type prefixDocker struct {
 	err   error
 }
 
-func (d *prefixDocker) ExecInContainerStdin(_ context.Context, id string, _ []string, _ string) (string, error) {
+// ExecInContainerStdin answers, and a script that ran prints its end marker.
+func (d *prefixDocker) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+	out, err := d.answer(ctx, id, cmd, stdin)
+	return ranToTheEnd(stdin, out, err)
+}
+
+func (d *prefixDocker) answer(_ context.Context, id string, _ []string, _ string) (string, error) {
 	d.asked = append(d.asked, id)
 	return "%m [%p] \n", d.err
 }

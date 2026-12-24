@@ -109,7 +109,13 @@ type guardDocker struct {
 	err     error
 }
 
-func (d *guardDocker) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+// ExecInContainerStdin answers, and a script that ran prints its end marker.
+func (d *guardDocker) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+	out, err := d.answer(ctx, id, cmd, stdin)
+	return ranToTheEnd(stdin, out, err)
+}
+
+func (d *guardDocker) answer(_ context.Context, id string, cmd []string, stdin string) (string, error) {
 	proxyexec.Check(cmd)
 	if d.err != nil {
 		return "", d.err
