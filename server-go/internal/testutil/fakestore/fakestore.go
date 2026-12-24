@@ -134,6 +134,15 @@ func (s *Instances) UpdateIfStatus(inst *domain.DatabaseInstance, expected strin
 	return nil
 }
 
+// UpdateRestoreRun is UpdateIfStatus for a row the run still owns.
+func (s *Instances) UpdateRestoreRun(inst *domain.DatabaseInstance, step, rollbackLog string) error {
+	existing, ok := s.Items[inst.ProjectID]
+	if ok && (existing.CurrentStep != step || existing.RollbackLog != rollbackLog) {
+		return storage.ErrProjectStatusChanged
+	}
+	return s.UpdateIfStatus(inst, string(domain.StatusRestoring))
+}
+
 // UpdateIfStatusWithinOrgLimit persists only while the row holds expected
 // and, when the write takes a slot back, the org has one free.
 func (s *Instances) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expected string, maxProjects int) error {

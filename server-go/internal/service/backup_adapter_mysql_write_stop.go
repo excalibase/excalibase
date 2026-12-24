@@ -22,6 +22,7 @@ const (
 		"WHERE USER NOT LIKE 'moco-%' AND USER NOT LIKE 'mysql.%' AND USER NOT IN ('root', 'system user', 'event_scheduler');\n"
 	// The server gives up too: a switch left waiting must not land after the release.
 	mysqlStopWritesSQL   = "SET SESSION lock_wait_timeout = 20;\nSET GLOBAL super_read_only = ON;\nSELECT @@GLOBAL.super_read_only;\n"
+	mysqlAnswersSQL      = "SELECT 1;\n"
 	mysqlResumeWritesSQL = "SET GLOBAL read_only = OFF;\nSELECT @@GLOBAL.super_read_only;\n"
 
 	// MOCO's backup dumps a replica when there is one, so each must hold what
@@ -69,12 +70,19 @@ func resumeMySQLWrites(ctx context.Context, run mysqlRunner, resume string) erro
 // StopWrites stops MOCO's clustering, which would undo the switch, and turns
 // the primary read-only. See DatabaseWriteStopper.
 func (a *MySQLBackupAdapter) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
+	before, err := a.primaryBatch(ctx, inst)
+	if err == nil {
+		_, err = before(ctx, mysqlAnswersSQL)
+	}
+	if err != nil {
+		return errors.Join(ErrNothingClosed, err)
+	}
 	if err := a.rewriteMySQLCluster(ctx, inst, func(c *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
 		return k8s.WithClusteringStopped(c), true
 	}); err != nil {
 		return err
 	}
-	err := writeStopPoller().WaitUntilReady(ctx, "MySQL clustering stopped", func(ctx context.Context) (bool, error) {
+	err = writeStopPoller().WaitUntilReady(ctx, "MySQL clustering stopped", func(ctx context.Context) (bool, error) {
 		cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 		return err == nil && cluster != nil && k8s.ClusteringIsStopped(cluster), err
 	})

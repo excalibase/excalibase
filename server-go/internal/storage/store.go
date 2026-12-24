@@ -239,6 +239,10 @@ type InstanceStore interface {
 	// whatever moved the project. Like Update, it refuses a row a teardown
 	// owns.
 	UpdateIfStatus(instance *domain.DatabaseInstance, expected string) error
+	// UpdateRestoreRun is UpdateIfStatus for a RESTORING row that also holds
+	// still at step with rollbackLog, which names the run that owns it
+	// (EXC-1219): a run that lost its lease writes nothing.
+	UpdateRestoreRun(instance *domain.DatabaseInstance, step, rollbackLog string) error
 	// RecordPauseAttempt counts a pause that is about to be tried and stamps
 	// when, returning the new count. It refuses any project the platform may
 	// not serve, so a retry counter can never revive or disturb a row a

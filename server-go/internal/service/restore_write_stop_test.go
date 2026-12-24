@@ -189,7 +189,7 @@ func deadWithWritesStopped(t *testing.T) *inPlaceWorld {
 	t.Helper()
 	project := inPlaceProject()
 	project.Status, project.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepReplacing
-	log, err := withWritesStopped(project.RollbackLog, true)
+	log, err := withWritesStopped(project.RollbackLog, "dead-run")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,11 +242,11 @@ func TestWriteStop_ASecondTryHoldsAndReleasesAgain(t *testing.T) {
 }
 
 func TestWriteStop_TheRecordKeepsOtherNotes(t *testing.T) {
-	log, err := withWritesStopped(`[{"name":"other","ok":false}]`, true)
+	log, err := withWritesStopped(`[{"name":"other","ok":false}]`, "a-run")
 	if err != nil || !strings.Contains(log, "other") {
 		t.Fatalf("log = %s, %v", log, err)
 	}
-	cleared, err := withWritesStopped(log, false)
+	cleared, err := withWritesStopped(log, "")
 	if err != nil || !strings.Contains(cleared, "other") || writesStoppedOn(&domain.DatabaseInstance{RollbackLog: cleared}) {
 		t.Fatalf("cleared = %s, %v", cleared, err)
 	}

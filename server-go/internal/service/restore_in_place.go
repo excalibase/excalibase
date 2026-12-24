@@ -39,12 +39,14 @@ const (
 	RestoreFirewallDownFormat = "the restore did not complete and the host firewall is still not healthy, so the database could not be put back; once it is healthy, restore backup %s into this project"
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
 	RestorePutBackFormat      = "the restore did not complete. The database is back as it was when writes were stopped for the restore, at %s (safety backup %s)"
-	RestoreNotStarted         = "The restore did not start. Nothing was changed."
-	RestoreHeldFormat         = "this restore has not succeeded; the data from just before it is in backup %s"
-	RestoreUncopied           = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
-	RestoreAlsoCopiedFormat   = restoreAlsoCopiedMark + " is in backup %s"
-	RestoreUnverified         = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
-	RestoreWritesStillStopped = "the restore did not start and nothing was changed, but the database is not open yet. Opening it is tried again every minute"
+	// restoreJobs written before EXC-1219 still hold this sentence.
+	RestorePutBackFormatBefore = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
+	RestoreNotStarted          = "The restore did not start. Nothing was changed."
+	RestoreHeldFormat          = "this restore has not succeeded; the data from just before it is in backup %s"
+	RestoreUncopied            = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
+	RestoreAlsoCopiedFormat    = restoreAlsoCopiedMark + " is in backup %s"
+	RestoreUnverified          = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
+	RestoreWritesStillStopped  = "the restore did not start and nothing was changed, but the database is not open yet. Opening it is tried again every minute"
 )
 
 // restoreAlsoCopiedMark starts what a failed retry adds about its own copy.
@@ -229,7 +231,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	running := !before.gone && inst.Status == string(domain.StatusActive)
 	if running {
 		// Out of service before anything is closed, and on record that it may be.
-		if err := r.closeProject(inst.ProjectID); err != nil {
+		if err := r.closeProject(inst); err != nil {
 			r.returnUntouched(ctx, inst)
 			return err
 		}
@@ -261,7 +263,12 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	if rollback != nil {
 		held = holding(inst, rollback.id)
 	}
-	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, held); err != nil {
+	err = r.toReplacing(inst, running, held)
+	if errors.Is(err, errRunLost) {
+		log.Printf(restoreLogLine, inst.ProjectID, err)
+		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+	}
+	if err != nil {
 		if release() != nil && running {
 			return r.stop(inst, RestoreWritesStillStopped, err)
 		}
@@ -275,6 +282,10 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	cause := r.replace(ctx, cluster, inst, target)
 	if cause == nil {
 		return r.finished(ctx, inst.ProjectID)
+	}
+	if errors.Is(cause, errRunLost) {
+		log.Printf(restoreLogLine, inst.ProjectID, cause)
+		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
 	}
 	log.Printf(restoreLogLine, inst.ProjectID, cause)
 	// What follows a failure does not stop with whoever asked.
@@ -474,6 +485,10 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := r.projects.StopReplication(ctx, inst); err != nil {
 		log.Printf("in-place restore %s: stop replication: %v", inst.ProjectID, err)
 	}
+	// The last look before the database is removed.
+	if err := r.stillOurs(inst); err != nil {
+		return err
+	}
 	if err := cluster.ReplaceDatabase(ctx, inst, target); err != nil {
 		return fmt.Errorf("replace database: %w", err)
 	}
@@ -519,6 +534,8 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	}
 	if err := r.replace(ctx, cluster, inst, safety.target); errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
+	} else if errors.Is(err, errRunLost) {
+		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: errors.Join(cause, err)}
 	} else if err != nil {
 		return r.stopNotPutBack(inst, safety, errors.Join(cause, err))
 	}
@@ -575,6 +592,25 @@ func (r *InPlaceRestore) setStatus(projectID string, status domain.ProvisioningS
 	}
 	row.Status, row.CurrentStep, row.FailureReason = string(status), step, reason
 	return r.recorded(projectID, status, r.instances.Update(row))
+}
+
+// toReplacing records that the database is about to be replaced. A run that
+// closed it may only go on while the row is still the one it closed.
+func (r *InPlaceRestore) toReplacing(inst *domain.DatabaseInstance, running bool, reason string) error {
+	if !running {
+		return r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, reason)
+	}
+	row, err := r.projectRow(inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusRestoring), domain.RestoreStepReplacing, reason
+	row.RollbackLog = inst.RollbackLog
+	err = r.instances.UpdateRestoreRun(row, domain.RestoreStepStoppingWrites, inst.RollbackLog)
+	if errors.Is(err, storage.ErrProjectStatusChanged) {
+		return errors.Join(errRunLost, err)
+	}
+	return r.recorded(inst.ProjectID, domain.StatusRestoring, err)
 }
 
 // recordStatusFailed names the status that could not be written on a project.

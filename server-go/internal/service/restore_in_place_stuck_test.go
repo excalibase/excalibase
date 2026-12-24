@@ -51,6 +51,10 @@ func (s *flakyStatusStore) UpdateIfStatus(inst *domain.DatabaseInstance, expecte
 	return s.write(inst, func() error { return s.InstanceStore.UpdateIfStatus(inst, expected) })
 }
 
+func (s *flakyStatusStore) UpdateRestoreRun(inst *domain.DatabaseInstance, step, rollbackLog string) error {
+	return s.write(inst, func() error { return s.InstanceStore.UpdateRestoreRun(inst, step, rollbackLog) })
+}
+
 func activeWrite(i *domain.DatabaseInstance) bool { return i.Status == string(domain.StatusActive) }
 func stoppedWrite(i *domain.DatabaseInstance) bool {
 	return i.CurrentStep == domain.RestoreStepRestoreStopped

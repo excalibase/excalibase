@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +25,12 @@ type DatabaseWriteStopper interface {
 	// gone or was replaced needs nothing.
 	ResumeWrites(ctx context.Context, inst *domain.DatabaseInstance) error
 }
+
+// ErrNothingClosed marks a stop that failed before it changed anything.
+var ErrNothingClosed = errors.New("nothing was closed")
+
+// errRunLost is a restore that no longer owns its project's row.
+var errRunLost = errors.New("another server took the project over; nothing was replaced")
 
 // How long stopping writes may take before a restore gives up, nothing
 // replaced, and how long one try to open them again may take.
@@ -43,11 +51,23 @@ func writesStoppedOn(inst *domain.DatabaseInstance) bool {
 
 func isWritesStopped(r provisioner.CleanupResult) bool { return r.Name == writesStopped }
 
-// withWritesStopped is rollbackLog with the record added or taken out.
-func withWritesStopped(rollbackLog string, stopped bool) (string, error) {
+// stopOwner is the run whose stop rollbackLog records, or "".
+func stopOwner(rollbackLog string) string {
+	records := parseRollbackLog(rollbackLog)
+	if i := slices.IndexFunc(records, isWritesStopped); i >= 0 {
+		return records[i].ForFailure
+	}
+	return ""
+}
+
+func newStopRun() string { return strconv.FormatInt(time.Now().UnixNano(), 36) }
+
+// withWritesStopped is rollbackLog with run's record added, or with no record
+// when run is "".
+func withWritesStopped(rollbackLog, run string) (string, error) {
 	records := slices.DeleteFunc(parseRollbackLog(rollbackLog), isWritesStopped)
-	if stopped {
-		records = append(records, provisioner.CleanupResult{Name: writesStopped, OK: true})
+	if run != "" {
+		records = append(records, provisioner.CleanupResult{Name: writesStopped, OK: true, ForFailure: run})
 	}
 	if len(records) == 0 {
 		return "", nil
@@ -77,32 +97,62 @@ func (s *BackupService) ResumeWrites(ctx context.Context, inst *domain.DatabaseI
 // the first time it is called, and answers how that went.
 func (r *InPlaceRestore) holdWrites(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (func() error, error) {
 	ReportRestoreProgress(ctx, domain.RestoreStepStoppingWrites)
-	release := sync.OnceValue(func() error { return r.releaseWrites(context.WithoutCancel(ctx), cluster, inst) })
+	run := stopOwner(inst.RollbackLog)
+	release := sync.OnceValue(func() error { return r.releaseWrites(context.WithoutCancel(ctx), cluster, inst, run) })
 	stopCtx, cancel := context.WithTimeout(ctx, writeStopLimit)
 	defer cancel()
-	if err := cluster.StopWrites(stopCtx, inst); err != nil {
+	if err := cluster.StopWrites(stopCtx, inst); errors.Is(err, ErrNothingClosed) {
+		if ferr := r.forgetStoppedWrites(inst.ProjectID, run); ferr != nil {
+			log.Printf(restoreLogLine, inst.ProjectID, ferr)
+		}
+		return func() error { return nil }, fmt.Errorf("stop writes: %w", err)
+	} else if err != nil {
 		return release, fmt.Errorf("stop writes: %w", err)
 	}
 	return release, nil
 }
 
+// stillOurs reads the row again before something that cannot be taken back.
+// A run that stopped nothing holds no record to compare.
+func (r *InPlaceRestore) stillOurs(inst *domain.DatabaseInstance) error {
+	if stopOwner(inst.RollbackLog) == "" {
+		return nil
+	}
+	row, err := r.projectRow(inst.ProjectID)
+	if err != nil {
+		return errors.Join(errRunLost, err)
+	}
+	if row.Status != string(domain.StatusRestoring) || row.CurrentStep != domain.RestoreStepReplacing || row.RollbackLog != inst.RollbackLog {
+		return errRunLost
+	}
+	return nil
+}
+
 // closeProject records, in one write and before anything is stopped, that the
-// project is out of service and that its writes may be stopped.
-func (r *InPlaceRestore) closeProject(projectID string) error {
+// project is out of service and that its writes may be stopped. inst then
+// carries the record, which names this run.
+func (r *InPlaceRestore) closeProject(inst *domain.DatabaseInstance) error {
+	projectID := inst.ProjectID
 	row, err := r.projectRow(projectID)
 	if err != nil {
 		return err
 	}
-	if row.RollbackLog, err = withWritesStopped(row.RollbackLog, true); err != nil {
+	if row.RollbackLog, err = withWritesStopped(row.RollbackLog, newStopRun()); err != nil {
 		return err
 	}
 	row.Status, row.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepStoppingWrites
+	inst.RollbackLog = row.RollbackLog
 	return r.recorded(projectID, domain.StatusRestoring, r.instances.UpdateIfStatus(row, string(domain.StatusActive)))
 }
 
 // releaseWrites lets writes in again. What fails stays on record, and the
-// recovery pass tries it again.
-func (r *InPlaceRestore) releaseWrites(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) error {
+// recovery pass tries it again. A stop another run has made since is its own.
+func (r *InPlaceRestore) releaseWrites(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, run string) error {
+	if row, err := r.projectRow(inst.ProjectID); err == nil {
+		if owner := stopOwner(row.RollbackLog); owner != "" && owner != run {
+			return nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, writeResumeLimit)
 	defer cancel()
 	err := cluster.ResumeWrites(ctx, inst)
@@ -111,18 +161,18 @@ func (r *InPlaceRestore) releaseWrites(ctx context.Context, cluster InPlaceClust
 		return err
 	}
 	// Writes are open: a record that stays only makes the recovery pass look again.
-	if err := r.forgetStoppedWrites(inst.ProjectID); err != nil {
+	if err := r.forgetStoppedWrites(inst.ProjectID, run); err != nil {
 		log.Printf(restoreLogLine, inst.ProjectID, err)
 	}
 	return nil
 }
 
-func (r *InPlaceRestore) forgetStoppedWrites(projectID string) error {
+func (r *InPlaceRestore) forgetStoppedWrites(projectID, run string) error {
 	row, err := r.projectRow(projectID)
-	if err != nil {
+	if err != nil || stopOwner(row.RollbackLog) != run {
 		return err
 	}
-	if row.RollbackLog, err = withWritesStopped(row.RollbackLog, false); err != nil {
+	if row.RollbackLog, err = withWritesStopped(row.RollbackLog, ""); err != nil {
 		return err
 	}
 	if err := r.instances.UpdateIfStatus(row, row.Status); err != nil {
@@ -172,6 +222,7 @@ func (s *ProvisioningService) resumeAbandonedWrites(ctx context.Context, project
 	defer cancel()
 	if err := (*resume)(resumeCtx, inst); err != nil {
 		log.Printf("ERROR: resume writes of %s: %v", projectID, err)
+		s.stopUnopened(inst)
 		return
 	}
 	if err := s.recordWritesResumed(ctx, inst); err != nil {
@@ -186,9 +237,21 @@ func closing(inst *domain.DatabaseInstance) bool {
 
 func leftStopped(inst *domain.DatabaseInstance) bool { return writesStoppedOn(inst) || closing(inst) }
 
+// stopUnopened makes a project whose database cannot be opened one the
+// customer can restore into: a database that does not answer is when they need
+// to. The pass goes on trying to open it.
+func (s *ProvisioningService) stopUnopened(inst *domain.DatabaseInstance) {
+	if !closing(inst) {
+		return
+	}
+	if err := s.store.RecordRestoreInterrupted(inst.ProjectID, domain.RestoreStepRestoreStopped, RestoreWritesStillStopped); err != nil {
+		log.Printf("recover interrupted restore of %s: mark it stopped: %v", inst.ProjectID, err)
+	}
+}
+
 // recordWritesResumed takes the record away.
 func (s *ProvisioningService) recordWritesResumed(ctx context.Context, inst *domain.DatabaseInstance) error {
-	records, err := withWritesStopped(inst.RollbackLog, false)
+	records, err := withWritesStopped(inst.RollbackLog, "")
 	if err != nil {
 		return err
 	}

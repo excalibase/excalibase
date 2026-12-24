@@ -22,7 +22,8 @@ var superuserScriptCommand = []string{"psql", "-U", defaultPostgresSuperuser, "-
 const writeStopPollEvery = 500 * time.Millisecond
 
 const (
-	reloadSQL = "SELECT pg_reload_conf();\n"
+	reloadSQL  = "SELECT pg_reload_conf();\n"
+	answersSQL = "SELECT 1;\n"
 	// Whether the restore's line is in, or out of, the pg_hba the instance holds.
 	hbaClosedSQL = "SELECT count(*) > 0 FROM pg_hba_file_rules WHERE type = 'host' AND database = '{all}' " +
 		"AND user_name = '{all}' AND address = 'all' AND auth_method = 'reject';\n"

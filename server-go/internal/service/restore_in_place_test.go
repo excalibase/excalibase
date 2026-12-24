@@ -41,6 +41,8 @@ type inPlaceWorld struct {
 	resumeErrs []error
 	stopped    bool
 	onStop     func(context.Context)
+	// Run as the safety backup is taken and as replication is stopped.
+	onBackup, onStopReplication func()
 }
 
 func (w *inPlaceWorld) StopWrites(ctx context.Context, _ *domain.DatabaseInstance) error {
@@ -94,6 +96,9 @@ func (w *inPlaceWorld) step(name string) error {
 }
 
 func (w *inPlaceWorld) StopReplication(context.Context, *domain.DatabaseInstance) error {
+	if w.onStopReplication != nil {
+		w.onStopReplication()
+	}
 	return w.step("stop-replication")
 }
 
@@ -124,6 +129,9 @@ func (w *inPlaceWorld) InPlaceRecoveryTarget(_ context.Context, _ *domain.Databa
 
 func (w *inPlaceWorld) TakeSafetyBackup(context.Context, *domain.DatabaseInstance) (string, error) {
 	w.record("safety-backup")
+	if w.onBackup != nil {
+		w.onBackup()
+	}
 	if w.backupErr != nil {
 		return "", w.backupErr
 	}

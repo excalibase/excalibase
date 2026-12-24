@@ -23,6 +23,7 @@ var customerSafeFailures = []string{
 	service.AddInterruptedReason,
 	service.CreateInterruptedReason,
 	service.InPlaceInterruptedReason,
+	service.InPlaceInterruptedReasonBefore,
 	service.RestoreUnverified,
 	service.RestoreUncopied,
 	service.RestoreWritesStillStopped,
@@ -49,6 +50,7 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestoreFirewallDownFormat),
 	exactSentence(service.RestoreNotPutBackFormat),
 	exactSentence(service.RestorePutBackFormat),
+	exactSentence(service.RestorePutBackFormatBefore),
 	exactSentence(service.RestoreHeldFormat),
 	exactSentence(service.MySQLUpgradeUnfinishedFormat),
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -10,7 +11,11 @@ import (
 // StopWrites turns the server read-only. See DatabaseWriteStopper and
 // stopMySQLWrites.
 func (a *HostMySQLBackupAdapter) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
-	return stopMySQLWrites(ctx, a.rootBatch(inst.Namespace), mysqlHostStopWritesSQL)
+	run := a.rootBatch(inst.Namespace)
+	if _, err := run(ctx, mysqlAnswersSQL); err != nil {
+		return errors.Join(ErrNothingClosed, err)
+	}
+	return stopMySQLWrites(ctx, run, mysqlHostStopWritesSQL)
 }
 
 func (a *HostMySQLBackupAdapter) rootBatch(container string) mysqlRunner {

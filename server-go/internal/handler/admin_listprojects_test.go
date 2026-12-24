@@ -104,6 +104,10 @@ func (errInstanceStore) UpdateIfStatusWithinOrgLimit(*domain.DatabaseInstance, s
 	return nil
 }
 
+func (errInstanceStore) UpdateRestoreRun(*domain.DatabaseInstance, string, string) error {
+	return nil
+}
+
 func (errInstanceStore) UpdateIfStatus(*domain.DatabaseInstance, string) error {
 	return nil
 }

@@ -26,8 +26,11 @@ var errNoRunningCluster = errors.New("the project's database cluster is not ther
 // were open. See DatabaseWriteStopper.
 func (a *K8sBackupAdapter) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
 	run, err := a.primarySQL(ctx, inst)
+	if err == nil {
+		_, err = run(ctx, answersSQL)
+	}
 	if err != nil {
-		return err
+		return errors.Join(ErrNothingClosed, err)
 	}
 	if err := a.rewriteCluster(ctx, inst, func(c *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
 		return k8s.WithRestoreClosed(c), true

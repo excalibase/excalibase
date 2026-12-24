@@ -234,9 +234,7 @@ func (s *Store) UpdateStorageSizeIfStatus(projectID, size, expected string) erro
 	return tx.Commit()
 }
 
-// updateInstance is the general update on either the store's pool or an open
-// transaction, so a write admitted under the org lock lands inside it.
-func updateInstance(q execQuerier, inst *domain.DatabaseInstance, expectedStatus string) error {
+func updateInstanceHeld(q execQuerier, inst *domain.DatabaseInstance, expectedStatus string, held restoreHold) error {
 	mode := inst.DeploymentMode
 	if mode == "" {
 		mode = domain.ModeK8s
@@ -295,7 +293,7 @@ func updateInstance(q execQuerier, inst *domain.DatabaseInstance, expectedStatus
 			deletion_due_at = $53,
 			mysql_version = $54, deletion_held_by = $55
 		WHERE project_id = $1 AND status <> ALL($45)
-		  AND ($48 = '' OR status = $48)`,
+		  AND ($48 = '' OR status = $48) AND ($56 = '' OR (current_step = $56 AND rollback_log = $57))`,
 		inst.ProjectID, inst.ProjectName, inst.OwnerID, inst.DBType, inst.Tier, inst.Namespace,
 		mode,
 		inst.Host, inst.ReadOnlyHost, inst.Port, inst.DatabaseName, inst.Username,
@@ -315,7 +313,7 @@ func updateInstance(q execQuerier, inst *domain.DatabaseInstance, expectedStatus
 		expectedStatus,
 		inst.PauseBackupID, flexTimePtr(inst.PauseBackupAt),
 		inst.DeletionDeleteBackups, inst.DeletionScheduledAt, inst.DeletionDueAt,
-		inst.MySQLVersion, inst.DeletionHeldBy,
+		inst.MySQLVersion, inst.DeletionHeldBy, held.step, held.rollbackLog,
 	)
 	if err != nil {
 		return err

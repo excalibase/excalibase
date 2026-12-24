@@ -261,6 +261,9 @@ const (
 	// that was being replaced, and its data from before is in the backup the
 	// restore took first.
 	InPlaceInterruptedReason = "the restore replacing this project's database was interrupted; restore again from Backups — the backup the restore took before replacing anything holds the data as it was then"
+	// InPlaceInterruptedReasonBefore is how it read before EXC-1219; rows
+	// written then still hold it.
+	InPlaceInterruptedReasonBefore = "the restore replacing this project's database was interrupted; restore again from Backups — the backup taken just before the restore holds the data as it was"
 )
 
 // SweepAbandoned fails every RUNNING job whose owner has gone silent. It runs

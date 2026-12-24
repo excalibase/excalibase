@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -49,6 +50,9 @@ func (a *DockerBackupAdapter) StopWrites(ctx context.Context, inst *domain.Datab
 		return err
 	}
 	run := containerSQL(dc, inst.Namespace)
+	if _, err := run(ctx, answersSQL); err != nil {
+		return errors.Join(ErrNothingClosed, err)
+	}
 	if _, err := run(ctx, closeHBASQL); err != nil {
 		return fmt.Errorf("close pg_hba: %w", err)
 	}
@@ -67,11 +71,25 @@ func (a *DockerBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.Dat
 		return err
 	}
 	// One that is not running fails here, and is tried again once it runs.
-	if _, err := containerSQL(dc, state.ID)(ctx, reopenHBASQL); err != nil {
+	run := containerSQL(dc, state.ID)
+	if _, err := run(ctx, reopenHBASQL); err != nil {
+		// A full or broken disk refuses the edit of a file that was never closed.
+		if open, rerr := isOpen(ctx, run); rerr == nil && open {
+			return nil
+		}
 		return fmt.Errorf("open the database again: %w", err)
 	}
-	if err := waitForHBA(ctx, containerSQL(dc, state.ID), "open pg_hba written", hbaOpenSQL); err != nil {
+	if err := waitForHBA(ctx, run, "open pg_hba written", hbaOpenSQL); err != nil {
 		return fmt.Errorf("see the database open again: %w", err)
 	}
 	return nil
+}
+
+// isOpen loads pg_hba and reports whether it lets the network in.
+func isOpen(ctx context.Context, run superuserSQL) (bool, error) {
+	if _, err := run(ctx, reloadSQL); err != nil {
+		return false, err
+	}
+	out, err := run(ctx, hbaOpenSQL)
+	return strings.TrimSpace(out) == "t", err
 }

@@ -265,6 +265,29 @@ func (s *FileSystemStore) UpdateIfStatus(instance *domain.DatabaseInstance, expe
 	return s.write(updated)
 }
 
+// UpdateRestoreRun persists only while the run still owns the row. See
+// InstanceStore.
+func (s *FileSystemStore) UpdateRestoreRun(instance *domain.DatabaseInstance, step, rollbackLog string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	stored, ok := s.cache[instance.ProjectID]
+	if !ok {
+		return ErrProjectNotFound
+	}
+	if err := CheckUpdatable(stored); err != nil {
+		return err
+	}
+	if stored.Status != string(domain.StatusRestoring) || stored.CurrentStep != step || stored.RollbackLog != rollbackLog {
+		return fmt.Errorf("%w: %s is no longer this restore's", ErrProjectStatusChanged, instance.ProjectID)
+	}
+	updated := instance.Clone()
+	updated.OrgID = stored.OrgID
+	updated.StorageSize = stored.StorageSize
+	updated.NoDatabase = stored.NoDatabase
+	return s.write(updated)
+}
+
 // UpdateParametersIfStatus rewrites the recorded tenant parameters. See
 // ProjectParametersStore.
 func (s *FileSystemStore) UpdateParametersIfStatus(projectID string, parameters map[string]string, expected string) error {
