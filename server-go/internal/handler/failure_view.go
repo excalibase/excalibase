@@ -49,6 +49,7 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestoreNotPutBackFormat),
 	exactSentence(service.RestorePutBackFormat),
 	exactSentence(service.RestoreHeldFormat),
+	exactSentence(service.MySQLUpgradeUnfinishedFormat),
 }
 
 // alsoCopiedPattern splits what a failed retry added from the sentence before it.

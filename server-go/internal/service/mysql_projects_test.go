@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"slices"
 	"strings"
@@ -511,4 +512,35 @@ func runMySQLVersion(t *testing.T, mock *k8s.MockClient, namespace, version stri
 		mock.Pods = map[string][]corev1.Pod{}
 	}
 	mock.Pods[namespace] = []corev1.Pod{{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "mysqld", Image: image}}}}}
+}
+
+// EXC-1241: a rollout that never completes is said on the project, not only in the log, and the sentence goes
+// once the upgrade is asked for again or the servers run it.
+func TestAMySQLUpgradeThatDoesNotFinishIsSaidOnTheProject(t *testing.T) {
+	svc, store, mock := setupMySQLTest(t)
+	inst := provisionMySQL(t, svc, store, "8.4.9")
+	newest := config.DefaultMySQLVersion()
+	said := func() string {
+		row, err := store.FindByProjectID(inst.ProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.FailureReason
+	}
+
+	runMySQLVersion(t, mock, inst.Namespace, "8.4.9")
+	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, newest); err != nil {
+		t.Fatalf("UpgradeVersion: %v", err)
+	}
+	if want := fmt.Sprintf(MySQLUpgradeUnfinishedFormat, newest); said() != want {
+		t.Fatalf("project says %q, want %q", said(), want)
+	}
+
+	runMySQLVersion(t, mock, inst.Namespace, newest)
+	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, newest); err != nil {
+		t.Fatalf("asking again: %v", err)
+	}
+	if said() != "" {
+		t.Errorf("project still says %q once the servers run %s", said(), newest)
+	}
 }

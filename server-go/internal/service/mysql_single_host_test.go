@@ -366,6 +366,9 @@ func TestSingleHostMySQLFailedUpgradeKeepsTheRecordedVersion(t *testing.T) {
 	if got.MySQLVersion != "8.4.9" || engine.specs[container].Image != older || !engine.containers[container] {
 		t.Fatalf("recorded %q, running %v on %q after a failed upgrade", got.MySQLVersion, engine.containers[container], engine.specs[container].Image)
 	}
+	if want := fmt.Sprintf(MySQLUpgradeUnfinishedFormat, config.DefaultMySQLVersion()); got.FailureReason != want {
+		t.Fatalf("project says %q, want %q", got.FailureReason, want)
+	}
 	engine.refuseImage = ""
 	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, config.DefaultMySQLVersion()); err != nil {
 		t.Fatalf("the project stayed held: %v", err)
