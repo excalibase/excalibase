@@ -646,8 +646,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
 		return
 	}
-	fn.ProjectID = projectID
-	fn.Active = true
+	fn.ProjectID, fn.Active, fn.CronJobs = projectID, true, nil // the jobs are read from the code, never from the caller
 
 	if err := edgefn.ValidateID(fn.ID); err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
@@ -712,26 +711,27 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, msg, code)
 		return
 	}
+	sync := &cronSync{tx: cronTx, commit: cronCommit}
 
 	env, envErr := h.deployEnv(r.Context(), projectID)
 	if envErr != nil {
-		_ = rollbackCronSync(cronTx)
+		sync.drop()
 		writeSecretsUnavailable(w, envErr)
 		return
 	}
 
 	client, err := h.runtimeClientFor(r.Context(), projectID)
 	if err != nil {
-		_ = rollbackCronSync(cronTx)
+		sync.drop()
 		writeRuntimeUnavailable(w, "deploy "+fn.RuntimeID(), err)
 		return
 	}
-	if !h.deployThenStore(w, r, client, &fn, deployRequestFor(&fn, code, env, h.workerEgressHosts(projectID)), previous, cronTx) {
+	if !h.deployThenStore(w, r, client, &fn, deployRequestFor(&fn, code, env, h.workerEgressHosts(projectID)), previous, sync) {
 		return
 	}
 	// Phase 8.5: deploy succeeded — commit the cron sync so the cron
 	// registry table reflects the latest bundle.
-	if commitErr := cronCommit(); commitErr != nil {
+	if commitErr := sync.commit(); commitErr != nil {
 		log.Printf("WARN: commit cron sync for %s/%s: %v", projectID, fn.ID, commitErr)
 	}
 
