@@ -8,6 +8,7 @@ import { NewPasswordFields, newPasswordReady } from '../components/auth/NewPassw
 import { ResendVerification } from '../components/auth/ResendVerification';
 import { ProviderButtons } from '../components/auth/ProviderSignIn';
 import { CreditTermsBox } from '../components/auth/CreditTermsBox';
+import { LegalConsent } from '../components/auth/LegalConsent';
 import { useCreditTerms } from '../hooks/useDeploymentMode';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { USERNAME_RULE, usernameError } from '../utils/names';
@@ -105,7 +106,7 @@ function SignUpForm() {
 
       <CreditTermsBox accepted={termsAccepted} onChange={setTermsAccepted} disabled={loading} />
 
-      <ProviderButtons invite={inviteToken || undefined} creditTerms={acceptedTerms} />
+      <ProviderButtons invite={inviteToken || undefined} creditTerms={acceptedTerms} note={<LegalConsent />} />
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
         <div className="flex flex-col gap-4">
@@ -132,6 +133,7 @@ function SignUpForm() {
         {error && <AuthAlert>{error}</AuthAlert>}
 
         <AuthButton type="submit" disabled={loading || !newPasswordReady(password, confirm)} busy={loading} label="Create account" busyLabel="Creating account..." />
+        <LegalConsent />
       </form>
 
       <p className="m-0 text-center text-text-tertiary">
