@@ -246,6 +246,12 @@ func (a *DockerBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain
 		return "", false, errDockerRestoreNotConfigured
 	}
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
+	if err != nil || state.Found {
+		return state.ID, state.Found, err
+	}
+	// A recreate that stopped half way left the data in the container the row
+	// names, under another name: there is a database, and it is not replaced uncopied.
+	state, err = dc.ContainerState(ctx, inst.Namespace)
 	return state.ID, state.Found, err
 }
 

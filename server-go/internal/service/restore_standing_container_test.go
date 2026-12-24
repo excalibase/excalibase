@@ -40,3 +40,26 @@ func TestDockerReviveDatabasePointsTheRowAtTheStandingContainer(t *testing.T) {
 		t.Fatalf("copy would be taken of %q (row %q)", f.inst.Namespace, row.Namespace)
 	}
 }
+
+// A recreate of the container that stopped half way leaves the data in the one
+// the row names, under another name: the database is not gone (EXC-1228).
+func TestDockerDatabaseSetAsideUnderAnotherNameIsNotGone(t *testing.T) {
+	f := newInPlaceFixture(t)
+	f.adapter.SetDockerClient(&setAsideDocker{f.dc})
+	f.inst.Namespace = "set-aside"
+
+	id, found, err := f.adapter.DatabaseIdentity(context.Background(), f.inst)
+
+	if err != nil || !found || id != "set-aside" {
+		t.Fatalf("identity = %q %v %v", id, found, err)
+	}
+}
+
+type setAsideDocker struct{ *fakeDockerClientForAdapter }
+
+func (setAsideDocker) ContainerState(_ context.Context, id string) (provisioner.ContainerState, error) {
+	if id != "set-aside" {
+		return provisioner.ContainerState{}, nil
+	}
+	return provisioner.ContainerState{ID: "set-aside", Found: true}, nil
+}
