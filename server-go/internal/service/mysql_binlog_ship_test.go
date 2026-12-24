@@ -121,6 +121,18 @@ func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container strin
 		return errors.New("command terminated with exit code 1")
 	}
 	switch {
+	case input == mysqlSchedulerSQL:
+		_, err := io.WriteString(stdout, "ON\n")
+		return err
+	case strings.Contains(input, "offline_mode = ON"):
+		_, err := io.WriteString(stdout, "1\tOFF\t0\t2\n")
+		return err
+	case strings.Contains(input, "innodb_trx"):
+		_, err := io.WriteString(stdout, "0\n")
+		return err
+	case strings.Contains(input, "offline_mode = OFF"):
+		_, err := io.WriteString(stdout, "0\t0\n")
+		return err
 	case strings.Contains(input, "read_only = OFF"):
 		_, err := io.WriteString(stdout, "0\n")
 		return err

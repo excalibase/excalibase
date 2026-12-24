@@ -68,16 +68,17 @@ func resumeMySQLWrites(ctx context.Context, run mysqlRunner, resume string) erro
 }
 
 // StopWrites stops MOCO's clustering, which would undo the switch, and turns
-// the primary read-only. See DatabaseWriteStopper.
+// the primary read-only, or takes an only copy offline. See DatabaseWriteStopper.
 func (a *MySQLBackupAdapter) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
-	before, err := a.primaryBatch(ctx, inst)
-	if err == nil {
-		_, err = before(ctx, mysqlAnswersSQL)
-	}
+	onlyCopy, events, err := a.primaryToClose(ctx, inst)
 	if err != nil {
 		return errors.Join(ErrNothingClosed, err)
 	}
+	// Noted on the cluster before the database is touched, for whoever opens it.
 	if err := a.rewriteMySQLCluster(ctx, inst, func(c *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
+		if onlyCopy {
+			c = k8s.WithOfflineNoted(c, events)
+		}
 		return k8s.WithClusteringStopped(c), true
 	}); err != nil {
 		return err
@@ -92,6 +93,9 @@ func (a *MySQLBackupAdapter) StopWrites(ctx context.Context, inst *domain.Databa
 	run, err := a.primaryBatch(ctx, inst)
 	if err != nil {
 		return err
+	}
+	if onlyCopy {
+		return closeOffline(ctx, run)
 	}
 	if err := stopMySQLWrites(ctx, run, mysqlStopWritesSQL); err != nil {
 		return err
@@ -131,8 +135,8 @@ func (a *MySQLBackupAdapter) waitForReplicas(ctx context.Context, inst *domain.D
 	return nil
 }
 
-// ResumeWrites turns the primary writable, reads that back, and hands the
-// cluster back to MOCO. A cluster that is gone, or the rebuilt one, needs
+// ResumeWrites opens the primary the way it was closed, reads that back, and
+// hands the cluster back to MOCO. A cluster that is gone, or the rebuilt one, needs
 // nothing. When the primary cannot be asked, MOCO gets the cluster back anyway,
 // so that it can fail over, and the next try reads again.
 func (a *MySQLBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
@@ -145,7 +149,11 @@ func (a *MySQLBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.Data
 	}
 	run, err := a.primaryBatch(ctx, inst)
 	if err == nil {
-		err = resumeMySQLWrites(ctx, run, mysqlResumeWritesSQL)
+		if events, offline := k8s.OfflineNoted(cluster); offline {
+			err = reopenOffline(ctx, run, events)
+		} else {
+			err = resumeMySQLWrites(ctx, run, mysqlResumeWritesSQL)
+		}
 	}
 	rewrite := k8s.WithoutClusteringStop
 	if err != nil {

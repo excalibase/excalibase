@@ -7,7 +7,9 @@ import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 // (docs/usage.md, "Set to Read Only"). The restore notes its stop, and
 // whether clustering was stopped by someone else already (EXC-1219).
 const (
-	restoreStoppedWrites   = "excalibase.io/restore-writes-stopped"
+	restoreStoppedWrites = "excalibase.io/restore-writes-stopped"
+	// An only copy is held offline; the value is its event scheduler before.
+	restoreOffline         = "excalibase.io/restore-offline"
 	clusteringWasRunning   = "resume-clustering"
 	clusteringWasStopped   = "keep-clustering-stopped"
 	mocoClusteringActive   = "ClusteringActive"
@@ -35,6 +37,27 @@ func WithClusteringStopped(cluster *unstructured.Unstructured) *unstructured.Uns
 	return changed
 }
 
+// WithOfflineNoted is a copy of the cluster noting that a restore takes its
+// database offline, and how its event scheduler was. The first note stands.
+func WithOfflineNoted(cluster *unstructured.Unstructured, events string) *unstructured.Unstructured {
+	changed := cluster.DeepCopy()
+	annotations := changed.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	if annotations[restoreOffline] == "" {
+		annotations[restoreOffline] = events
+	}
+	changed.SetAnnotations(annotations)
+	return changed
+}
+
+// OfflineNoted says a restore noted that it took the database offline.
+func OfflineNoted(cluster *unstructured.Unstructured) (string, bool) {
+	events := cluster.GetAnnotations()[restoreOffline]
+	return events, events != ""
+}
+
 // RestoreStoppedWrites says a restore noted a stop on the cluster.
 func RestoreStoppedWrites(cluster *unstructured.Unstructured) bool {
 	return cluster.GetAnnotations()[restoreStoppedWrites] != ""
@@ -54,6 +77,7 @@ func WithoutClusteringStop(cluster *unstructured.Unstructured) (*unstructured.Un
 		delete(annotations, mocoClusteringStopped)
 	}
 	delete(annotations, restoreStoppedWrites)
+	delete(annotations, restoreOffline)
 	changed.SetAnnotations(annotations)
 	return changed, true
 }
