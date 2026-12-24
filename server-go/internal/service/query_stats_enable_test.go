@@ -93,6 +93,21 @@ func TestEnableQueryStatsReportsAFailedExtensionCreate(t *testing.T) {
 	}
 }
 
+// Without the schema there is nowhere to put the extension: the answer says what to do.
+func TestEnableQueryStatsWithoutAPublicSchemaSaysToCreateIt(t *testing.T) {
+	svc, _, mock := setupClusterChangeTest(t)
+	if err := svc.EnableQueryStats(context.Background(), testOpsDB); err != nil {
+		t.Fatal(err)
+	}
+	reportPrimary(t, mock)
+	svc.k8sClient = statsPrimary{MockClient: mock, run: func(context.Context, []string, string) (string, error) {
+		return "", errors.New(`exec: command terminated with exit code 1 (stderr: ERROR:  schema "public" does not exist)`)
+	}}
+	if err := svc.EnableQueryStats(context.Background(), testOpsDB); !errors.Is(err, ErrQueryStatsNoPublicSchema) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // A second call does not touch the cluster, so it cannot restart it again.
 func TestEnableQueryStatsOnAClusterThatHasThemChangesNothing(t *testing.T) {
 	svc, _, mock := setupClusterChangeTest(t)

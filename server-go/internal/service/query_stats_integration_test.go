@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
@@ -251,6 +252,26 @@ func TestIntegration_SlowQueriesWithstandTheOwnersDatabaseSettings(t *testing.T)
 	}
 }
 
+// assertStatisticsComeBack turns them on twice: the second call finds the extension.
+func assertStatisticsComeBack(t *testing.T, pg *rolePostgres, svc *ProvisioningService, stats *QueryStatsService) {
+	t.Helper()
+	for range 2 {
+		if err := svc.EnableQueryStats(context.Background(), testOpsDB); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	report, err := stats.List(context.Background(), "p1", "total", 10)
+	if err != nil || !report.Enabled {
+		t.Fatalf("statistics still off: %+v, %v", report, err)
+	}
+	pg.psql(t, `DO $$ BEGIN
+  IF NOT has_table_privilege('excalibase_app', 'public.pg_stat_statements', 'SELECT') THEN
+    RAISE EXCEPTION 'the grant a new project has is missing';
+  END IF;
+END $$`)
+}
+
 // EXC-1254: the owner drops the public schema and makes it again, which takes
 // the extension with it; turning statistics on brings it back with no restart.
 func TestIntegration_EnableQueryStatsAfterThePublicSchemaWasRemade(t *testing.T) {
@@ -261,7 +282,7 @@ func TestIntegration_EnableQueryStatsAfterThePublicSchemaWasRemade(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			pg := start(t)
 			statsWorkload(t, pg)
-			pg.psql(t, "DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+			pg.psql(t, "DROP SCHEMA public CASCADE")
 			stats := statsService(pg)
 			assertReportedOff(t, stats)
 
@@ -271,21 +292,11 @@ func TestIntegration_EnableQueryStatsAfterThePublicSchemaWasRemade(t *testing.T)
 			}
 			reportPrimary(t, mock)
 			svc.k8sClient = statsPrimary{MockClient: mock, run: pg.execer()}
-			for range 2 {
-				if err := svc.EnableQueryStats(context.Background(), testOpsDB); err != nil {
-					t.Fatal(err)
-				}
+			if err := svc.EnableQueryStats(context.Background(), testOpsDB); !errors.Is(err, ErrQueryStatsNoPublicSchema) {
+				t.Fatalf("without a public schema: %v", err)
 			}
-
-			report, err := stats.List(context.Background(), "p1", "total", 10)
-			if err != nil || !report.Enabled {
-				t.Fatalf("statistics still off: %+v, %v", report, err)
-			}
-			pg.psql(t, `DO $$ BEGIN
-  IF NOT has_table_privilege('excalibase_app', 'public.pg_stat_statements', 'SELECT') THEN
-    RAISE EXCEPTION 'the grant a new project has is missing';
-  END IF;
-END $$`)
+			pg.psql(t, "CREATE SCHEMA public")
+			assertStatisticsComeBack(t, pg, svc, stats)
 		})
 	}
 }

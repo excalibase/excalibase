@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -15,6 +16,13 @@ const OperationQueryStats ProjectOperation = "query statistics"
 // ErrQueryStatsDocumentDB refuses statistics for a single-host DocumentDB
 // project, whose documents share the maintenance database the read runs in.
 var ErrQueryStatsDocumentDB = errors.New("query statistics are not available for DocumentDB projects on a single host")
+
+// ErrQueryStatsNoPublicSchema is a database whose public schema was dropped
+// and not made again: the extension has nowhere to go.
+var ErrQueryStatsNoPublicSchema = errors.New("create the schema public first, then turn query statistics on again")
+
+// noPublicSchema is what Postgres says of it.
+const noPublicSchema = `schema "public" does not exist`
 
 // dockerQueryStats turns statistics on in a single host's project container (EXC-673).
 type dockerQueryStats interface {
@@ -75,6 +83,9 @@ func (s *ProvisioningService) ensureQueryStatsExtension(ctx context.Context, ins
 		return fmt.Errorf("turn on query statistics: %w", err)
 	}
 	if _, err := runStatsScript(ctx, psql, inst, createQueryStatsExtensionSQL); err != nil {
+		if strings.Contains(err.Error(), noPublicSchema) {
+			return ErrQueryStatsNoPublicSchema
+		}
 		return fmt.Errorf("turn on query statistics: %w", err)
 	}
 	return nil
