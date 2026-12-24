@@ -9,6 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
+	"github.com/excalibase/provisioning-poc/internal/testutil/download"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
@@ -140,7 +141,7 @@ func startMOCOLab(t *testing.T) *mocoLab {
 
 func (lab *mocoLab) installMOCO(t *testing.T) {
 	t.Helper()
-	lab.kubectlApply(t, mocoLabCertManager)
+	lab.kubectlApply(t, download.ManifestInto(lab.ctx, t, lab.container, mocoLabCertManager))
 	lab.waitDeployments(t, "cert-manager", "cert-manager", "cert-manager-webhook", "cert-manager-cainjector")
 	eventually(t, "MOCO installed", 3*time.Minute, func() bool { return lab.tryKubectlApply(mocoLabMOCO) == nil })
 	lab.waitDeployments(t, "moco-system", "moco-controller")
