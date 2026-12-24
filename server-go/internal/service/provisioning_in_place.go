@@ -66,7 +66,8 @@ func (s *ProvisioningService) StopReplication(ctx context.Context, inst *domain.
 }
 
 // AnnounceDatabaseReplaced publishes a schema change for the project, which
-// evicts every cache the data plane keeps of its tables. See InPlaceProjects.
+// evicts every cache the engine keeps of its tables, and a project change for
+// auth. See InPlaceProjects.
 func (s *ProvisioningService) AnnounceDatabaseReplaced(ctx context.Context, projectID string) {
 	if s.projectEvents == nil {
 		return
@@ -76,6 +77,8 @@ func (s *ProvisioningService) AnnounceDatabaseReplaced(ctx context.Context, proj
 		Kind:      domain.SchemaChangeKind,
 		Op:        domain.OpChangeUpdate,
 	})
+	// Auth ignores schema changes; this makes it open the database anew, which makes its tables again.
+	s.AnnounceAuthInfoChanged(ctx, projectID)
 }
 
 // ErrPreviewLoginPurge is a restore that set the passwords back but could not drop the preview logins it brought

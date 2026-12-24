@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -102,8 +103,12 @@ func TestCarryingRestoredSettingsEvictsWhatTheDataPlaneCached(t *testing.T) {
 	if err := svc.CarryRestoredSettings(context.Background(), nil, "src", "dst"); err != nil {
 		t.Fatal(err)
 	}
-	want := domain.PolicyChangeEvent{ProjectID: "dst", Kind: domain.SchemaChangeKind, Op: domain.OpChangeUpdate}
-	if len(events.events) != 1 || events.events[0] != want {
+	// The engine reloads the schema on the first; auth drops what it holds only on the second (EXC-1295).
+	want := []domain.PolicyChangeEvent{
+		{ProjectID: "dst", Kind: domain.SchemaChangeKind, Op: domain.OpChangeUpdate},
+		announcedAuthChange("dst"),
+	}
+	if !slices.Equal(events.events, want) {
 		t.Fatalf("events = %+v, want %+v", events.events, want)
 	}
 }
