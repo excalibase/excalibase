@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // EXC-1271: the rebuilt database is open to applications while it is checked.
@@ -49,19 +50,40 @@ func (r *InPlaceRestore) keepRebuilt(ctx context.Context, cluster InPlaceCluster
 		}
 		return "", fmt.Errorf("close the restored database: %w", err)
 	}
-	ReportRestoreProgress(ctx, domain.RestoreStepSafetyBackup)
+	// Not SAFETY_BACKUP: the database has been replaced, and a job left there
+	// by this copy would say it had not (EXC-1268).
+	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
 	id, err := cluster.TakeSafetyBackup(ctx, inst)
 	if err != nil {
 		return "", fmt.Errorf("copy the restored database: %w", err)
 	}
+	// Proven restorable like the first copy, before the database is removed.
+	if _, err := cluster.InPlaceRecoveryTarget(ctx, inst, domain.RestoreRequest{BackupID: id}); err != nil {
+		return "", fmt.Errorf("the copy of the restored database cannot be restored: %w", err)
+	}
 	inst.FailureReason = withCheckedCopy(inst.FailureReason, id)
+	return id, r.nameCheckedCopy(inst)
+}
+
+// nameCheckedCopy puts the copy on the project's page, only while the row is
+// still this run's: a copy takes long enough for a deletion or the recovery
+// pass to have taken it.
+func (r *InPlaceRestore) nameCheckedCopy(inst *domain.DatabaseInstance) error {
+	row, err := r.projectRow(inst.ProjectID)
+	if err == nil {
+		row.FailureReason = inst.FailureReason
+		err = r.instances.UpdateRestoreRun(row, domain.RestoreStepReplacing, inst.RollbackLog)
+	}
+	if errors.Is(err, storage.ErrProjectStatusChanged) {
+		return errors.Join(errRunLost, err)
+	}
+	if err == nil {
+		return nil
+	}
 	// The copy exists and the answer names it: a page that cannot be written
 	// does not keep the customer's data from being put back.
-	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, inst.FailureReason); err != nil {
-		log.Printf("in-place restore %s: name the copy of the restored database: %v", inst.ProjectID, err)
-	}
-	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
-	return id, nil
+	log.Printf("in-place restore %s: name the copy of the restored database: %v", inst.ProjectID, err)
+	return r.stillOurs(inst)
 }
 
 // withCheckedCopy is reason naming the copy of the database that was removed.

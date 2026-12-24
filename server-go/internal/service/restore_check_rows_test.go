@@ -74,7 +74,7 @@ func TestInPlaceRestore_RowsSavedDuringAFailedCheckAreCopiedAndNamed(t *testing.
 	said := restoreOf(w, restorer)
 
 	calls := strings.Join(w.calls, ",")
-	if !strings.Contains(calls, "probe,stop-writes,safety-backup,observed:RESTORING,stop-replication,replace") {
+	if !strings.Contains(calls, "probe,stop-writes,safety-backup,target:checked-1,stop-replication,replace") {
 		t.Errorf("closed and copied before it is removed: %v", w.calls)
 	}
 	if !strings.Contains(said, "safety backup safety-1") || !strings.Contains(said, "in backup checked-1") {
