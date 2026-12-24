@@ -47,6 +47,27 @@ func (w linkedWriter) InsertContainerDatabase(ctx context.Context, inst *domain.
 type LinkedInstances struct {
 	*storage.FileSystemStore
 	Containers *Projects
+	// Mirror, when set and true, makes a container for every new row, as the platform store does.
+	Mirror *bool
+}
+
+// CreateWithinOrgLimit makes the row and, where Mirror says so, its container.
+func (l LinkedInstances) CreateWithinOrgLimit(inst *domain.DatabaseInstance, maxProjects int) error {
+	if err := l.FileSystemStore.CreateWithinOrgLimit(inst, maxProjects); err != nil {
+		return err
+	}
+	if l.Mirror == nil || !*l.Mirror {
+		return nil
+	}
+	ctx := context.Background()
+	container := &domain.Project{OrgID: inst.OrgID, OwnerID: inst.OwnerID, Name: inst.ProjectName,
+		Namespace: inst.Namespace, LegacyID: inst.ProjectID, Status: domain.ProjectActive}
+	err := l.Containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, container) })
+	if err != nil {
+		return err
+	}
+	l.Containers.Hold(inst.ProjectID, container.ID, inst.NoDatabase)
+	return nil
 }
 
 func (l LinkedInstances) Delete(projectID string) error {

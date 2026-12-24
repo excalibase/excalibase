@@ -33,6 +33,9 @@ type containerAddFixture struct {
 	flags    *switchedFlags
 	adder    *ProvisioningHandler
 	orgs     *fakestore.Orgs
+	handler  *ContainerProjectHandler
+	// mirror has the instance store make a container for a new row.
+	mirror *bool
 }
 
 // switchedFlags is a feature set a test turns on part-way.
@@ -56,7 +59,8 @@ func newContainerAddFixture(t *testing.T, role string) *containerAddFixture {
 	orgs.AddMember(containerOrg, containerUser, role)
 	projects := fakestore.NewProjects()
 	linked := fakestore.LinkedContainers{Projects: projects, Instances: store}
-	svc := service.NewProvisioningService(fakestore.LinkedInstances{FileSystemStore: store, Containers: projects}, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(mock, "")), mock)
+	mirror := new(bool)
+	svc := service.NewProvisioningService(fakestore.LinkedInstances{FileSystemStore: store, Containers: projects, Mirror: mirror}, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(mock, "")), mock)
 	withBackupTarget(t, svc)
 	svc.SetVault(newFakeVault())
 	svc.SetOrgStore(orgs)
@@ -66,13 +70,14 @@ func newContainerAddFixture(t *testing.T, role string) *containerAddFixture {
 		func(context.Context, *domain.S3Credentials) (service.ObjectDeleter, error) { return emptyStore{}, nil }))
 	flags := &switchedFlags{}
 	svc.SetFeatures(flags)
-	f := &containerAddFixture{projects: projects, store: store, mock: mock, role: role, flags: flags}
+	f := &containerAddFixture{projects: projects, store: store, mock: mock, role: role, flags: flags, mirror: mirror}
 	svc.SetBackgroundRunner(func(build func()) { f.builds = append(f.builds, build) })
 	databases := NewProvisioningHandler(svc, &adminOrgStore{})
 	h := NewContainerProjectHandler(linked, orgs, func(context.Context, string) (int, error) { return 0, nil })
 	h.SetDatabaseAdder(databases)
 	f.adder = databases
 	f.orgs = orgs
+	f.handler = h
 	f.router = chi.NewRouter()
 	f.router.Post("/api/projects/{projectId}/databases", h.AddDatabase)
 	f.router.Get("/api/projects", h.List)
