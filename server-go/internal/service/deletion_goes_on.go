@@ -23,6 +23,7 @@ const DeletionContinuesNotice = "The deletion has started and goes on by itself.
 
 // deletionAppRestorer is the part of the workload stopper that remembers which apps a deletion paused.
 type deletionAppRestorer interface {
+	MarkAppsForDeletion(ctx context.Context, projectID string) error
 	ResumeAppsStoppedForDeletion(ctx context.Context, projectID string) error
 	ForgetAppsStoppedForDeletion(ctx context.Context, projectID string) error
 }
@@ -153,6 +154,16 @@ func (s *ProvisioningService) restoreServing(ctx context.Context, projectID stri
 			log.Printf("ERROR: start the apps of %s again: %v", projectID, err)
 		}
 	}
+}
+
+// stopForDeletion is stopWorkloads for a deletion that may yet be given up: it records which apps ran first.
+func (s *ProvisioningService) stopForDeletion(ctx context.Context, projectID string) error {
+	if apps, ok := s.workloads.(deletionAppRestorer); ok {
+		if err := apps.MarkAppsForDeletion(ctx, projectID); err != nil {
+			return fmt.Errorf("%w: record the running apps: %w", ErrDeletionStopFailed, err)
+		}
+	}
+	return s.stopWorkloads(ctx, projectID)
 }
 
 // forgetStoppedApps keeps a scheduled deletion's apps paused for good: a cancel does not start them.

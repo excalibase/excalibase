@@ -287,6 +287,12 @@ type keptServing struct {
 	stops, restarts int
 	stopErr         error
 	resumed, forgot int
+	order           []string
+}
+
+func (k *keptServing) MarkAppsForDeletion(context.Context, string) error {
+	k.order = append(k.order, "mark")
+	return nil
 }
 
 func (k *keptServing) ResumeAppsStoppedForDeletion(context.Context, string) error {
@@ -300,6 +306,7 @@ func (k *keptServing) ForgetAppsStoppedForDeletion(context.Context, string) erro
 
 func (k *keptServing) StopProjectWorkloads(context.Context, string) error {
 	k.stops++
+	k.order = append(k.order, "stop")
 	return k.stopErr
 }
 func (k *keptServing) RestartFunctionRuntime(context.Context, string) error {
@@ -336,6 +343,9 @@ func TestADeletionRefusedByItsBackupBringsSitesAndFunctionsBack(t *testing.T) {
 	_, _ = l.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{})
 
 	kept.requireBack(t)
+	if len(kept.order) < 2 || kept.order[0] != "mark" || kept.order[1] != "stop" {
+		t.Fatalf("order = %v, want the running apps recorded before anything stops", kept.order)
+	}
 	row := l.row(t)
 	if row.FailureReason != DeletionDroppedReason || row.DeletionScheduledAt != nil {
 		t.Fatalf("row says %q, recorded %v", row.FailureReason, row.DeletionScheduledAt)
