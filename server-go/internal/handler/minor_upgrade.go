@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -135,10 +136,11 @@ func minorUpgradable(inst *domain.DatabaseInstance) bool {
 // maxUpgradeBody is far more than an empty or `{}` body needs.
 const maxUpgradeBody = 4 * 1024
 
-// readOptionalJSONObject accepts no body or one JSON object, which the upgrade
-// ignores (the major is never taken from the request). Anything else is
-// answered 400 here, so a mistyped call is not read as "upgrade with nothing
-// asked" (EXC-1055). It reports whether the request may go on.
+// readOptionalJSONObject accepts no body or one JSON object, whose fields the
+// upgrade ignores, except one naming a version: the version is never taken from
+// the request, and answering 200 would report an upgrade nobody did. Anything
+// else is answered 400 here, so a mistyped call is not read as "upgrade with
+// nothing asked" (EXC-1055). It reports whether the request may go on.
 func readOptionalJSONObject(w http.ResponseWriter, r *http.Request) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpgradeBody))
 	if err != nil {
@@ -154,7 +156,16 @@ func readOptionalJSONObject(w http.ResponseWriter, r *http.Request) bool {
 		httpError(w, errUpgradeBody, http.StatusBadRequest)
 		return false
 	}
+	for field := range object {
+		if strings.Contains(strings.ToLower(field), "version") {
+			httpError(w, errUpgradeVersionAsked, http.StatusBadRequest)
+			return false
+		}
+	}
 	return true
 }
 
-const errUpgradeBody = "the request body must be empty or a JSON object"
+const (
+	errUpgradeBody         = "the request body must be empty or a JSON object"
+	errUpgradeVersionAsked = "the version cannot be chosen here: this call moves the database to the newest patch of the version it runs, so send no version; a new major version is a separate upgrade"
+)
