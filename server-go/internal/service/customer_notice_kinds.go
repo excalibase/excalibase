@@ -34,7 +34,7 @@ const (
 	outOfMemoryMessage = "Your database ran out of memory and restarted; your data is kept. " +
 		"Run fewer connections or heavy queries at once, or move to a bigger size"
 	databaseDiskMessage = "The database disk is over %.0f%% full, counting your data and the files waiting " +
-		"to be uploaded as backups. At 100%% the database stops"
+		"to be uploaded as backups. %s"
 	mysqlDiskMessage = "Your MySQL database disk is over %.0f%% full (data and change logs). When it is full, " +
 		"writes fail; reading still works. To avoid this, delete data you do not need, or move to a bigger plan. " +
 		"Need help? Contact support"
@@ -169,23 +169,24 @@ const (
 	oneADay            = "We send at most one of these a day for each database, not on every check."
 	readOnlyStillWorks = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Writing is refused until there is room again.\n\n"
+	// needsYou follows what still works where the room is the customer's to make, not on a failure of ours.
+	needsYou = "This needs you: nothing is deleted for you. If the disk fills up completely, the database can stop " +
+		"and stay stopped: contact us then.\n\n"
 	// backupFilesNote keeps the advice right when part of the disk is backup files on their way out.
 	backupFilesNote = "Backup files waiting to be uploaded can take part of the disk too; that room comes back by " +
 		"itself as they upload.\n"
-	readOnlyAdvice = readOnlyStillWorks + "What to do\nFree space, or move the database to a plan with a bigger disk. " +
+	readOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nFree space, or move the database to a plan with a bigger disk. " +
 		"To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
 		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
 		"DROP and TRUNCATE give the space back at once. After DELETE, run VACUUM FULL on the table from your own client. " +
 		"The database takes writes again by itself after some minutes, once there is room. " + backupFilesNote
 	// A MongoDB client cannot switch the hold off, and Studio has no SQL editor that would help with documents.
-	documentReadOnlyAdvice = readOnlyStillWorks + "What to do\nWrites and deletes through your MongoDB client are refused " +
+	documentReadOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nWrites and deletes through your MongoDB client are refused " +
 		"while the database is read-only. Contact us and we will help you free space, or move the database to a plan " +
 		"with a bigger disk. " + backupFilesNote
 	readOnlyUploadsAdvice = readOnlyStillWorks + "What to do\nNothing. This is a problem on our side: we have been told and are " +
 		"working on it. You do not need to delete anything.\n"
 	onceForThisHold = "We send at most one of these a day for each database."
-	diskAdvice      = "What to do\nDelete data you no longer need, or move the database to a plan with a bigger disk. " +
-		"Deleting only helps while the database is running: on a full disk it stops.\n"
 )
 
 func rescueSentenceFor(documentDB bool) string {
@@ -251,7 +252,7 @@ func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	if inst.DBType == domain.MySQL {
 		return noticeWords{now: diskNow, footer: onceAtTheLevel}
 	}
-	return noticeWords{now: diskNow, advice: diskAdvice, footer: onceAtTheLevel}
+	return noticeWords{now: diskNow, advice: diskWarningAdvice(inst), footer: onceAtTheLevel}
 }
 
 // DatabaseRestartSource reads how a project's database containers have been running.

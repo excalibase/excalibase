@@ -46,7 +46,7 @@ func TestReadOnlyNotice_OurUploadFailureNeverAsksTheCustomerToDelete(t *testing.
 	if !strings.Contains(body, "problem on our side") || !strings.Contains(body, "do not need to delete") {
 		t.Errorf("the mail does not say it is ours:\n%s", body)
 	}
-	for _, advice := range []string{"DROP", "Delete data", "Free space", "bigger disk", "VACUUM"} {
+	for _, advice := range []string{"DROP", "Delete data", "Free space", "bigger disk", "VACUUM", "needs you"} {
 		if strings.Contains(body, advice) {
 			t.Errorf("the mail asks the customer to act (%q):\n%s", advice, body)
 		}

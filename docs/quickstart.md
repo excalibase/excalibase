@@ -126,6 +126,15 @@ Empty array on the first call is fine. The user has no rows yet.
   subscribe to a table.
 * **Backups**: nightly automatic. On-demand from the **Backups** tab.
 
+## Disk space
+
+Keep an eye on your database's disk: it is yours to look after. Before a big import, check how much room is
+free. You get a mail at 80% and at 90%. A Free database turns read-only when its disk is nearly full; if it
+fills very fast it can stop first; if it does not come back, contact us. A session that switches read-only off to delete data can
+also write again, and then only fills the disk of its own database. Deleting rows alone frees no disk: drop or
+truncate a table, or run `VACUUM FULL` after deleting. A document database makes room by dropping a collection
+before it turns read-only (deleting single documents does not free disk space); once read-only, contact us.
+
 ## When things break
 
 * **Project stuck in Provisioning.** Check
