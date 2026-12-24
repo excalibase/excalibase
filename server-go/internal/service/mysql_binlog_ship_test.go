@@ -128,12 +128,7 @@ func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container strin
 		_, err := io.WriteString(stdout, "1\n")
 		return err
 	case input == mysqlIdentitySQL:
-		uuid := serverA
-		if strings.HasSuffix(pod, "-1") {
-			uuid = serverB
-		}
-		_, err := fmt.Fprintf(stdout, "%s\t/var/lib/mysql/data/binlog\n", uuid)
-		return err
+		return p.identity(pod, stdout)
 	case input == mysqlAnswersSQL:
 		return nil
 	case strings.Contains(input, "PROCESSLIST") || strings.Contains(input, "read_only"):
@@ -477,5 +472,14 @@ func answerWithEndRow(cmd []string, stdin io.Reader, stdout io.Writer, answer fu
 		return err
 	}
 	_, err = io.WriteString(stdout, mysqlEndRow)
+	return err
+}
+
+func (p *fakeMOCOPods) identity(pod string, stdout io.Writer) error {
+	uuid := serverA
+	if strings.HasSuffix(pod, "-1") {
+		uuid = serverB
+	}
+	_, err := fmt.Fprintf(stdout, "%s\t/var/lib/mysql/data/binlog\n", uuid)
 	return err
 }

@@ -175,6 +175,10 @@ func (a *MySQLBackupAdapter) checkFile(ctx context.Context, run *storedRun, file
 		}
 		run.settle(file)
 	case readErr == nil || !run.stored(file):
+		// One list without the file is not enough to give up what follows it.
+		if !a.missingTwice(key) {
+			return fmt.Errorf("%s is not on the database; looking again on the next pass before its range is given up", file)
+		}
 		a.cutBefore(ctx, run, file)
 	default:
 		a.failedCheck(ctx, run, file, readErr, true)

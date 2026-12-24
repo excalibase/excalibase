@@ -86,6 +86,7 @@ func TestMySQLShipCutsTheWindowAtAShortFileTheServerNoLongerHas(t *testing.T) {
 	whole := testBinlog(binlogClosedAt, true)
 	lab.storeOldRun(t, map[string][]byte{"binlog.000004": whole, "binlog.000005": testBinlog(binlogClosedAt, true)[:40]})
 	lab.pods.oldest = 6
+	lab.firstLook(t)
 	if !lab.checkStored(t) {
 		t.Fatal("the loss was not reported")
 	}
@@ -217,6 +218,7 @@ func TestMySQLSweepTellsStaffAndBacksUpAfterACut(t *testing.T) {
 	sweep := lab.sweep(t)
 	sweep.SetAlerts(alerts, nil)
 	before := lab.backupsAsked(t)
+	lab.firstLook(t)
 	sweep.Sweep(context.Background())
 	sweep.Sweep(context.Background())
 	if raised := alerts.GetActiveAlerts(); len(raised) == 0 {
@@ -247,6 +249,7 @@ func TestMySQLSweepOwesTheBackupAfterACutUntilOneStarts(t *testing.T) {
 	lab.storeOldRun(t, map[string][]byte{"binlog.000004": testBinlog(binlogClosedAt, true), "binlog.000005": testBinlog(binlogClosedAt, true)[:40]})
 	lab.pods.oldest = 6
 	sweep := lab.sweep(t)
+	lab.firstLook(t)
 	before := lab.backupsAsked(t)
 	// No backup schedule yet: the try fails. An older run's cut does not show in shipping again.
 	sweep.checkStored(context.Background(), lab.source)
@@ -409,4 +412,16 @@ func requireNoSecondRead(t *testing.T, lab *mysqlShipLab, store *downloads, poin
 			t.Fatalf("read %s again", key)
 		}
 	}
+}
+
+// firstLook is the pass that misses a file for the first time, and the pass's time after it.
+func (lab *mysqlShipLab) firstLook(t *testing.T) {
+	t.Helper()
+	if report, err := lab.adapter.CheckStoredBinlogs(context.Background(), lab.source); err == nil || report.Lost {
+		t.Fatalf("one list without the file: %+v %v", report, err)
+	}
+	if mark := lab.mark(t); mark.Gap {
+		t.Fatalf("cut on one list: %+v", mark)
+	}
+	lab.now = lab.now.Add(time.Minute)
 }
