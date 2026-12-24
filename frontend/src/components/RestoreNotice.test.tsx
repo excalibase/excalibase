@@ -21,6 +21,14 @@ describe('RestoreNotice', () => {
     expect(notice).toHaveTextContent('2026-12-25T01:00:00Z');
   });
 
+  test('a saved backup says how long it is kept and claims no replace', () => {
+    render(<RestoreNotice project={project({ backupRetentionDays: 7, savedCopies: [{ backupId: 'b-2', writtenUntil: '2026-12-25T01:00:00Z' }] })} />);
+    const notice = screen.getByTestId('restore-notice');
+    expect(notice).toHaveTextContent('Saved before a restore of this project: backup b-2');
+    expect(notice).toHaveTextContent('kept as long as your other backups, 7 days');
+    expect(notice).not.toHaveTextContent('replaced');
+  });
+
   test('a running project with nothing saved shows nothing', () => {
     const { container } = render(<RestoreNotice project={project({ failureMessage: STOPPED })} />);
     expect(container).toBeEmptyDOMElement();
