@@ -103,6 +103,8 @@ export interface DatabaseInstance {
   failureKind?: string;
   // The failure when it is one of the server's own sentences, which a customer may read as it is.
   failureMessage?: string;
+  // The backups restores took of a stopped project's database before replacing it.
+  savedCopies?: { backupId: string; writtenUntil: string }[];
   // A teardown that stopped: the step it stopped at and why.
   deletionStep?: string;
   deletionError?: string;

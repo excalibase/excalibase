@@ -122,7 +122,7 @@ func failedPostgresRestoreKeepsRows(t *testing.T, documentDB, beforeItsArchive b
 	}
 	jobs()
 	run.openCopy = func(ctx context.Context, source *domain.DatabaseInstance, backupID string) string {
-		copyID := project + "-copy"
+		copyID := fmt.Sprintf("%s-copy%d", project, time.Now().UnixNano()%100_000)
 		t.Cleanup(func() {
 			_ = docker.RemoveContainer(context.Background(), provisioner.DocumentDBGatewayName(copyID))
 			_ = prov.Deprovision(context.Background(), provisioner.DatabaseContainerName(copyID), copyID)
@@ -306,7 +306,7 @@ func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
 	}
 	run.whileStopped = readOnlyMySQLCheck(t, customer, asBoss)
 	run.openCopy = func(ctx context.Context, source *domain.DatabaseInstance, backupID string) string {
-		copyID := project + "-copy"
+		copyID := fmt.Sprintf("%s-copy%d", project, time.Now().UnixNano()%100_000)
 		t.Cleanup(func() { _ = mysqlProv.RemoveData(context.Background(), copyID) })
 		adapter.SetProjectRegistrar(&fakeRegistrar{store: world.instances})
 		adapter.SetDatabaseProbe(alwaysAnswers{})

@@ -304,7 +304,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	if rollback != nil {
 		held = holding(inst, rollback.id)
 	}
-	err = r.toReplacing(inst, running, held)
+	err = r.toReplacing(inst, running, held, rollback)
 	if errors.Is(err, errRunLost) {
 		log.Printf(restoreLogLine, inst.ProjectID, err)
 		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
@@ -425,7 +425,9 @@ func (r *InPlaceRestore) tryCloseRun(ctx context.Context, inst *domain.DatabaseI
 		return r.recorded(inst.ProjectID, domain.StatusActive, nil)
 	}
 	// The recovery pass takes the stop's record away, never another one in its place.
-	ours := (owner == run || claimed && owner == "") && row.FailureReason == inst.FailureReason
+	// The pass may also have added what it says of later rows (EXC-1286).
+	ours := (owner == run || claimed && owner == "") &&
+		(row.FailureReason == inst.FailureReason || claimed && row.FailureReason == withLaterRows(inst.FailureReason))
 	step := row.CurrentStep == domain.RestoreStepReplacing || claimed && row.CurrentStep == domain.RestoreStepRestoreStopped
 	if !ours || !step || row.Status != string(domain.StatusRestoring) {
 		return errors.Join(errRunLost, storage.ErrProjectStatusChanged)
@@ -716,9 +718,11 @@ func (r *InPlaceRestore) setStatus(projectID string, status domain.ProvisioningS
 
 // toReplacing records that the database is about to be replaced. A run that
 // closed it may only go on while the row is still the one it closed.
-func (r *InPlaceRestore) toReplacing(inst *domain.DatabaseInstance, running bool, reason string) error {
+func (r *InPlaceRestore) toReplacing(inst *domain.DatabaseInstance, running bool, reason string, kept *safetyBackup) error {
+	// A database that was not closed may be newer than any backup the page
+	// names, and success clears the page: the copy's name is kept beside it.
 	if !running {
-		return r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, reason)
+		return r.stoppedToReplacing(inst, reason, kept)
 	}
 	row, err := r.projectRow(inst.ProjectID)
 	if err != nil {

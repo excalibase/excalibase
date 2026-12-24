@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -161,6 +162,7 @@ func shownFailureReason(inst *domain.DatabaseInstance) string {
 // reaches the database through its public endpoint (EXC-759).
 func visibleTo(ctx context.Context, inst *domain.DatabaseInstance) *domain.DatabaseInstance {
 	shown := *inst
+	shown.SavedCopies = service.SavedCopies(inst.RollbackLog)
 	failure := failureForCaller(ctx, shownFailureReason(inst), inst.RollbackLog)
 	shown.FailureKind, shown.FailureMessage, shown.FailureReason, shown.RollbackLog = failure.Kind, failure.Message, failure.Reason, failure.RollbackLog
 	if user := auth.GetUser(ctx); user != nil && auth.HasPermission(user.Role, auth.PermManageUsers) {

@@ -417,6 +417,9 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 		if read && firstNamedBackup(row.FailureReason) != "" {
 			reason = row.FailureReason
 		}
+		if read && replacingDatabase(row) {
+			reason = withLaterRows(reason)
+		}
 	}
 	err := o.instances.RecordRestoreInterrupted(job.NewProjectID, restoreInterruptedStep, reason)
 	switch {

@@ -7,6 +7,7 @@ import { Loader2, Server, Database, Shield, Clock, Trash2, Check, AlertTriangle,
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useCancelDeletion, useDeprovisionDatabase, usePauseProject, useResumeProject, useSetDeletionProtection } from '../hooks/useProvisioning';
+import { RestoreNotice } from '../components/RestoreNotice';
 import { useKnownSiblings } from '../api/projectDatabases';
 import { DeleteDatabaseModal } from '../components/containers/DeleteDatabaseModal';
 import { ConnectionStrings } from '../components/ConnectionStrings';
@@ -104,6 +105,7 @@ export function SettingsPage() {
       <div className="mb-6"><PageHeader title="Settings" description="Connection, backups, upgrades and deleting this project." /></div>
 
       {project.status === 'FAILED' && <ProvisionFailedBanner project={project} />}
+      <RestoreNotice project={project} />
 
       {noDatabase && (
         <div className="rounded-lg border border-border-primary bg-surface-card p-4 mb-8" data-testid="settings-no-database">

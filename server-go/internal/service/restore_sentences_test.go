@@ -48,6 +48,7 @@ func restoreSentences() map[string]struct{ sentence, then string } {
 		"RestoreNotStarted":          {RestoreNotStarted, waitsOnCustomer},
 		"RestoreKeptFormat":          {fmt.Sprintf(RestoreKeptFormat, "b-1"), waitsOnStaff},
 		"RestoreCheckedCopyFormat":   {RestoreStoppedReason + fmt.Sprintf(RestoreCheckedCopyFormat, "b-2"), waitsOnCustomer},
+		"RestoreLaterRowsReason":     {fmt.Sprintf(RestoreHeldFormat, "b-1") + RestoreLaterRowsReason, waitsOnCustomer},
 	}
 }
 

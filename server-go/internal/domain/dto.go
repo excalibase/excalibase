@@ -357,6 +357,13 @@ type RestoreJob struct {
 	UpdatedAt   string `json:"updatedAt"`
 }
 
+// SavedCopy is a backup a restore took of a stopped project's database before
+// replacing it: it holds what was written until WrittenUntil.
+type SavedCopy struct {
+	BackupID     string `json:"backupId"`
+	WrittenUntil string `json:"writtenUntil"`
+}
+
 // RestoreTargetKind extracts the canonical target kind from a
 // RestoreRequest. Used by the orchestrator when persisting RestoreJob.
 func (r RestoreRequest) RestoreTargetKind() (kind, value string) {

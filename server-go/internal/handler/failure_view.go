@@ -65,6 +65,9 @@ var alsoCopiedPattern = regexp.MustCompile(`^(.+)` + strings.Replace(regexp.Quot
 // checkedCopyPattern splits what a rollback added about the database it removed.
 var checkedCopyPattern = regexp.MustCompile(`^(.+)` + strings.Replace(regexp.QuoteMeta(service.RestoreCheckedCopyFormat), "%s", backupIDPattern, 1) + `$`)
 
+// laterRowsPattern splits what an interrupted restore says of newer rows from the sentence before it.
+var laterRowsPattern = regexp.MustCompile(`^(.+)` + regexp.QuoteMeta(service.RestoreLaterRowsReason) + `$`)
+
 // exactSentence anchors format, with each %s as a backup id or a time.
 func exactSentence(format string) *regexp.Regexp {
 	quoted := regexp.QuoteMeta(format)
@@ -73,7 +76,7 @@ func exactSentence(format string) *regexp.Regexp {
 
 // publicFailureMessage is text when it is one of our own sentences, else "".
 func publicFailureMessage(text string) string {
-	for _, added := range []*regexp.Regexp{alsoCopiedPattern, checkedCopyPattern} {
+	for _, added := range []*regexp.Regexp{alsoCopiedPattern, checkedCopyPattern, laterRowsPattern} {
 		also := added.FindStringSubmatch(text)
 		if also == nil {
 			continue

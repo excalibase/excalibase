@@ -283,6 +283,7 @@ func runFailedRestore(ctx context.Context, t *testing.T, world *inPlaceWorld, re
 	if run.openCopy != nil {
 		requireLateRowsKept(ctx, t, world, run, outcome.Public,
 			lateRows{ids: after(allAcked, beforeReplace), rebuilt: len(after(atRollback, beforeReplace)), log: acked})
+		requireSavedCopyHoldsLaterRows(ctx, t, world, restorer, run)
 	}
 }
 
