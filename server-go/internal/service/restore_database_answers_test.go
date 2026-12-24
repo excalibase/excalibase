@@ -5,7 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // EXC-1228: a failed restore can leave the row naming a container it removed,
@@ -72,3 +75,30 @@ func TestDockerReviveDatabasePointsTheRowAtTheStandingContainer(t *testing.T) {
 	}
 }
 
+// unreadableCluster is an API server that answers nothing about clusters.
+type unreadableCluster struct{ *k8s.MockClient }
+
+func (unreadableCluster) CRDExists(context.Context, schema.GroupVersionResource, string, string) (bool, error) {
+	return false, errors.New("api server gone")
+}
+
+func TestClusterDatabaseAnswersIsOnlySilentWhenThatIsKnown(t *testing.T) {
+	ctx := context.Background()
+	inst := inPlaceProject()
+	inst.Infra = domain.NewInfraNames(inst.ProjectID)
+	for name, adapter := range map[string]func(k8s.KubeClient) DatabaseWriteStopper{
+		"postgres": func(kube k8s.KubeClient) DatabaseWriteStopper { return NewK8sBackupAdapter(kube, nil) },
+		"mysql": func(kube k8s.KubeClient) DatabaseWriteStopper {
+			mysql := NewMySQLBackupAdapter(MySQLBackupAdapterConfig{Kube: kube})
+			mysql.SetPodStreamer(&replicaPods{})
+			return mysql
+		},
+	} {
+		if !adapter(unreadableCluster{k8s.NewMockClient()}).DatabaseAnswers(ctx, inst) {
+			t.Errorf("%s: a cluster that cannot be read proves no silence", name)
+		}
+		if adapter(k8s.NewMockClient()).DatabaseAnswers(ctx, inst) {
+			t.Errorf("%s: no cluster answers nothing", name)
+		}
+	}
+}
