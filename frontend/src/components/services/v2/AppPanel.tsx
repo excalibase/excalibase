@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { apiErrorMessage, useApp, useDeploys, type App, type Deploy } from '../../../api/apps';
+import { apiErrorMessage, useApp, useAppFollowsDeploys, useDeploys, type App, type Deploy } from '../../../api/apps';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { AppLogs } from '../../containers/AppLogs';
 import { Spinner } from '../../containers/ContainerBits';
@@ -58,6 +58,7 @@ interface AppPanelProps {
 export function AppPanel({ projectId, appId, tab, onTab, onClose }: AppPanelProps) {
   const { data: app, error } = useApp(projectId, appId);
   const { data: deploys = [] } = useDeploys(projectId, appId, POLL_MS);
+  useAppFollowsDeploys(projectId, appId, deploys[0]);
   if (error || !app) {
     return (
       <PanelFrame title="App" onClose={onClose} idPrefix="app">

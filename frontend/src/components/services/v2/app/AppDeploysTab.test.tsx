@@ -48,6 +48,17 @@ describe('app Deploys tab', () => {
     expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/api/deploys/d1/redeploy');
   });
 
+  test('Pause appears by itself when the first deploy has finished', async () => {
+    world.app = { ...world.app, status: 'CREATED' };
+    world.deploys = [deploy(1, 'rolling')];
+    renderApp('deploys');
+    await screen.findByTestId('app-live-state');
+    expect(screen.queryByTestId('pause-button')).not.toBeInTheDocument();
+    world.app = { ...world.app, status: 'ACTIVE' };
+    world.deploys = [deploy(1, 'succeeded')];
+    expect(await screen.findByTestId('pause-button', {}, { timeout: 5000 })).toBeInTheDocument();
+  }, 10_000);
+
   test('cancelling the confirmation sends nothing', async () => {
     renderApp('deploys');
     await userEvent.click(await screen.findByRole('button', { name: 'Roll back revision 1' }));
