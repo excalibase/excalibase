@@ -290,6 +290,12 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
         )}
       </div>
 
+      {inPlace && (
+        <p className="text-sm text-text-secondary">
+          Visitors may see &quot;not found&quot; or &quot;being restored&quot; from the API until the restore is finished.
+        </p>
+      )}
+
       {refusal && <RefusalPanel refusal={refusal} onReplaceInstead={() => chooseMode('in_place')} />}
       {result && <RestoreResultPanel result={result} />}
 

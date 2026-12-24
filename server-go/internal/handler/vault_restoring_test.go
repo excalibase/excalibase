@@ -137,3 +137,36 @@ func (*errorInstanceStore) FindByProjectID(string) (*domain.DatabaseInstance, er
 }
 
 var errUnreadableStore = errors.New("platform db unreachable")
+
+// EXC-1252: the answer stays the 404 an older engine acts on; a header tells a newer one that the project is
+// there and being restored, so it can say "try again" instead of "not found".
+func TestARestoringProjectsDatabaseLoginSaysItIsBeingRestored(t *testing.T) {
+	restoring, _ := vaultHandlerWithProject(t, "proj-1", string(domain.StatusRestoring))
+	w := getVaultSecret(t, restoring, "projects/proj-1/credentials/excalibase_app")
+	if w.Code != http.StatusNotFound || w.Header().Get("X-Excalibase-Project-State") != "restoring" {
+		t.Errorf("restoring: %d, state %q", w.Code, w.Header().Get("X-Excalibase-Project-State"))
+	}
+
+	for path, status := range map[string]string{
+		"projects/proj-1/credentials/excalibase_app":      string(domain.StatusDeleting),
+		"projects/proj-1/credentials/jwt_keys/anon_token": string(domain.StatusRestoring),
+		"projects/proj-other/credentials/excalibase_app":  string(domain.StatusRestoring),
+	} {
+		h, _ := vaultHandlerWithProject(t, "proj-1", status)
+		if got := getVaultSecret(t, h, path).Header().Get("X-Excalibase-Project-State"); got != "" {
+			t.Errorf("%s while %s: state %q, want none", path, status, got)
+		}
+	}
+}
+
+// A restore that failed and stopped stays RESTORING until someone acts: "retry shortly" would be said for ever.
+func TestAStoppedRestoreIsNotSaidToBeRunning(t *testing.T) {
+	h, instances := vaultHandlerWithProject(t, "proj-1", string(domain.StatusRestoring))
+	instances.Items["proj-1"].CurrentStep = domain.RestoreStepRestoreStopped
+
+	w := getVaultSecret(t, h, "projects/proj-1/credentials/excalibase_app")
+
+	if w.Code != http.StatusNotFound || w.Header().Get("X-Excalibase-Project-State") != "" {
+		t.Errorf("stopped restore: %d, state %q", w.Code, w.Header().Get("X-Excalibase-Project-State"))
+	}
+}
