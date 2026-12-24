@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"regexp"
 	"strconv"
@@ -54,7 +55,7 @@ type mysqlQuery func(ctx context.Context, statements string) (string, error)
 
 // endMySQLSessions ends the user's sessions on one server.
 func endMySQLSessions(ctx context.Context, query mysqlQuery, user string) error {
-	out, err := query(ctx, MySQLUserSessionsSQL(user))
+	out, err := dbscript.MySQL(ctx, MySQLUserSessionsSQL(user), dbscript.Run(query))
 	if err != nil {
 		return fmt.Errorf("list the %s sessions: %w", user, err)
 	}
@@ -69,7 +70,7 @@ func endMySQLSessions(ctx context.Context, query mysqlQuery, user string) error 
 	if len(ids) == 0 {
 		return nil
 	}
-	if _, err := query(ctx, MySQLKillSessionsSQL(ids)); err != nil {
+	if _, err := dbscript.MySQL(ctx, MySQLKillSessionsSQL(ids), dbscript.Run(query)); err != nil {
 		return fmt.Errorf("end the %s sessions: %w", user, err)
 	}
 	return nil

@@ -99,7 +99,7 @@ func (s *ProvisioningService) endRoleSessions(ctx context.Context, inst *domain.
 		if s.dockerClient == nil {
 			return sessionEndOutcome{}, errors.New("no container engine to reach the database")
 		}
-		_, err := s.dockerClient.ExecInContainerStdin(ctx, inst.Namespace, sessionPsql, terminateRoleSessionsSQL(usernames...))
+		_, err := s.containerPsql(ctx, inst.Namespace, sessionPsql, terminateRoleSessionsSQL(usernames...))
 		return sessionEndOutcome{}, err
 	}
 	return s.endClusterRoleSessions(ctx, inst, usernames)
@@ -147,8 +147,7 @@ func (s *ProvisioningService) endClusterRoleSessions(ctx context.Context, inst *
 			outcome.catchingUp++
 			continue
 		}
-		if _, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, pod, postgresContainer, sessionPsql,
-			awaitReplaySQL(position)+terminate); err != nil {
+		if _, err := s.podPsql(ctx, inst.Namespace, pod, sessionPsql, awaitReplaySQL(position)+terminate); err != nil {
 			errs = append(errs, fmt.Errorf("end sessions on replica %s: %w", pod, err))
 		}
 	}

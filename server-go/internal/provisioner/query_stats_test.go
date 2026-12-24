@@ -50,7 +50,7 @@ func TestMySQLGrantQueryStatsRunsTheGrantOnThePrimary(t *testing.T) {
 	if err := prov.GrantQueryStats(context.Background(), mysqlTestNS, mysqlTestProject); err != nil {
 		t.Fatal(err)
 	}
-	if len(mock.ExecStdin) != 1 || mock.ExecStdin[0] != MySQLQueryStatsGrantSQL {
+	if len(mock.ExecStdin) != 1 || !strings.HasPrefix(mock.ExecStdin[0], MySQLQueryStatsGrantSQL) {
 		t.Fatalf("stdin %v", mock.ExecStdin)
 	}
 }

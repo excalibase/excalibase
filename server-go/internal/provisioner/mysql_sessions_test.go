@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strings"
 	"testing"
 
@@ -113,9 +114,9 @@ func TestEndMySQLSessionsListsThenKills(t *testing.T) {
 	query := func(_ context.Context, statements string) (string, error) {
 		sent = append(sent, statements)
 		if strings.Contains(statements, "PROCESSLIST WHERE USER") {
-			return "7\n", nil
+			return "7\n" + dbscript.Done + "\n", nil
 		}
-		return "", nil
+		return dbscript.Done + "\n", nil
 	}
 	if err := endMySQLSessions(context.Background(), query, "it's"); err != nil {
 		t.Fatalf("endMySQLSessions: %v", err)
@@ -130,14 +131,14 @@ func TestEndMySQLSessionsListsThenKills(t *testing.T) {
 
 func TestEndMySQLSessionsWithNoneOpenKillsNothing(t *testing.T) {
 	calls := 0
-	query := func(context.Context, string) (string, error) { calls++; return "\n", nil }
+	query := func(context.Context, string) (string, error) { calls++; return dbscript.Done + "\n", nil }
 	if err := endMySQLSessions(context.Background(), query, MySQLUserApp); err != nil || calls != 1 {
 		t.Fatalf("err = %v, calls = %d", err, calls)
 	}
 }
 
 func TestEndMySQLSessionsRefusesAnIDThatIsNotANumber(t *testing.T) {
-	query := func(context.Context, string) (string, error) { return "7; DROP\n", nil }
+	query := func(context.Context, string) (string, error) { return "7; DROP\n" + dbscript.Done + "\n", nil }
 	if err := endMySQLSessions(context.Background(), query, MySQLUserApp); err == nil {
 		t.Fatal("a non-numeric id was accepted")
 	}

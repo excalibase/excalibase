@@ -826,10 +826,6 @@ func (m *MockClient) UpdateSecret(ctx context.Context, namespace, name string, d
 	return nil
 }
 
-func (m *MockClient) ExecInPod(ctx context.Context, namespace, pod, container string, cmd []string) (string, error) {
-	return m.exec(namespace, pod, cmd, "")
-}
-
 // ExecInPodStdin records the argv and the stdin payload separately, mirroring
 // the real client: argv becomes URL query parameters the API server audits,
 // stdin stays in the request body.

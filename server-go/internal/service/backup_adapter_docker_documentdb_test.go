@@ -112,9 +112,10 @@ func (r *recordingDocker) ExecInContainerStdin(_ context.Context, id string, cmd
 		return answer, nil
 	}
 	if r.answer != nil {
-		return r.answer(id, cmd)
+		out, err := r.answer(id, cmd)
+		return ranToTheEnd(stdin, out, err)
 	}
-	return "", nil
+	return ranToTheEnd(stdin, "", nil)
 }
 func (r *recordingDocker) CopyToContainer(_ context.Context, id, dst string, content io.Reader) error {
 	body, err := io.ReadAll(content)

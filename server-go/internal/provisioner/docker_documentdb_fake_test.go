@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"path"
 	"strings"
@@ -175,10 +176,16 @@ func (f *fakeEngine) ExecInContainerStdin(_ context.Context, id string, cmd []st
 		return "", err
 	}
 	f.stdin = append(f.stdin, stdin)
+	var out string
+	var err error
 	if f.stdinAnswer != nil {
-		return f.stdinAnswer(id, cmd, stdin)
+		out, err = f.stdinAnswer(id, cmd, stdin)
 	}
-	return "", nil
+	// A script that ran prints its end marker.
+	if err == nil && strings.Contains(stdin, dbscript.Done) {
+		out += dbscript.Done + "\n"
+	}
+	return out, err
 }
 
 func (f *fakeEngine) CopyToContainer(_ context.Context, id, dst string, content io.Reader) error {

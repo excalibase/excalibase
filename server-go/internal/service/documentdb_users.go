@@ -373,13 +373,13 @@ func (s *ProvisioningService) execMongoUserSQL(ctx context.Context, inst *domain
 		if s.dockerClient == nil {
 			return ErrMongoUsersUnavailable
 		}
-		_, err := s.dockerClient.ExecInContainerStdin(ctx, primary, psql, input)
+		_, err := s.containerPsql(ctx, primary, psql, input)
 		return withoutVerifiers(err)
 	}
 	if s.k8sClient == nil {
 		return ErrMongoUsersUnavailable
 	}
-	_, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, primary, "postgres", psql, input)
+	_, err := s.podPsql(ctx, inst.Namespace, primary, psql, input)
 	return withoutVerifiers(err)
 }
 

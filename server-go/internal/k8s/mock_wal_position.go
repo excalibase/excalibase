@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"context"
 	"regexp"
 	"strings"
 
@@ -38,8 +39,18 @@ func withWALPosition(err error, stdin, out string) string {
 // withEndMarkers: a role script that ran prints its end marker, and a primary asked for its position answers with
 // one, whatever else they were told to say.
 func withEndMarkers(err error, stdin, out string) string {
+	out = withWALPosition(err, stdin, out)
 	if err == nil && strings.Contains(stdin, pgroles.RoleSQLDoneMarker) {
+		if out != "" && !strings.HasSuffix(out, "\n") {
+			out += "\n"
+		}
 		out += pgroles.RoleSQLDoneMarker + "\n"
 	}
-	return withWALPosition(err, stdin, out)
+	return out
+}
+
+func (m *MockClient) ExecInPod(ctx context.Context, namespace, pod, container string, cmd []string) (string, error) {
+	out, err := m.exec(namespace, pod, cmd, "")
+	// A script handed to the shell as an argument prints its end marker too.
+	return withEndMarkers(err, strings.Join(cmd, " "), out), err
 }
