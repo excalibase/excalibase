@@ -59,7 +59,7 @@ func (c *RuntimeClient) SetRetryBudget(budget time.Duration) {
 func (c *RuntimeClient) send(ctx context.Context, method, path string, body []byte, policy retryPolicy) (*http.Response, error) {
 	deadline := time.Now().Add(c.retryBudget)
 	wait := c.retryBase
-	for {
+	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
 		if err != nil {
 			return nil, fmt.Errorf(errCreateRequest, err)
@@ -71,6 +71,9 @@ func (c *RuntimeClient) send(ctx context.Context, method, path string, body []by
 		}
 		if ctx.Err() != nil || !retryable(err, policy) {
 			return nil, fmt.Errorf("%w: %w", ErrRuntimeTransport, err)
+		}
+		if attempt == 0 && NotReached(err) && c.gone != nil && c.gone(ctx) {
+			return nil, fmt.Errorf("%w: %w", ErrRuntimeUnreachable, err)
 		}
 		if time.Now().Add(wait).After(deadline) {
 			return nil, fmt.Errorf("%w: %w", ErrRuntimeUnreachable, err)
