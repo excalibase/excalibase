@@ -102,3 +102,14 @@ func TestDBEndpointRolesAreDistinct(t *testing.T) {
 		t.Error("an unknown role was accepted")
 	}
 }
+
+// EXC-1264: a driver resends a write after a lost connection and the gateway
+// does not notice the repeat, so the string turns automatic retries off.
+func TestMongoConnectionStringTurnsAutomaticWriteRetriesOff(t *testing.T) {
+	for _, tls := range []bool{true, false} {
+		uri := MongoConnectionString("proj-a.db.example.com", 30111, "documentdb_admin", tls)
+		if !strings.Contains(uri, "retryWrites=false") {
+			t.Errorf("tls=%v: %s", tls, uri)
+		}
+	}
+}

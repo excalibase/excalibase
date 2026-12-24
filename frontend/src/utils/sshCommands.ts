@@ -72,7 +72,7 @@ export function clientCommand(engine: SshEngine, username?: string, database?: s
   if (engine === 'documentdb') {
     // The gateway's certificate names the service inside the platform, not 127.0.0.1: the chain is still
     // checked against the database's own CA, and the tunnel already proves which server is at the other end.
-    return `mongosh "mongodb://${user}@127.0.0.1:${port}/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true" --tlsCAFile ${plain(caFile, 'CA_FILE')} --tlsAllowInvalidHostnames`;
+    return `mongosh "mongodb://${user}@127.0.0.1:${port}/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false" --tlsCAFile ${plain(caFile, 'CA_FILE')} --tlsAllowInvalidHostnames`;
   }
   return `psql "host=127.0.0.1 port=${port} user=${user} dbname=${db} sslmode=require"`;
 }

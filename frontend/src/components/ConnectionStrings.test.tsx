@@ -185,7 +185,7 @@ describe('ConnectionStrings — DocumentDB', () => {
   test('authenticates the way the gateway was proven to accept', async () => {
     renderStrings({ documentDb: true, endpoint: WITH_MONGO });
     const uri = await screen.findByTestId('conn-mongo-public');
-    expect(uri).toHaveTextContent('@p-1.db.excalibase.io:27018/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true');
+    expect(uri).toHaveTextContent('@p-1.db.excalibase.io:27018/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false');
     expect(uri).not.toHaveTextContent('authSource');
   });
 

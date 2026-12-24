@@ -27,10 +27,12 @@ interface ConnectionStringsProps {
 
 // The shape the control plane renders and the gateway was proven to accept.
 // TLS is spelled the way a driver reads it — `tls`, never libpq's `sslmode`.
+// retryWrites=false: a driver sends a write again after a lost connection and
+// the gateway does not notice the repeat.
 // directConnection: the gateway is one server, and topology discovery would
 // follow a member address only the cluster can reach.
 function mongoUri(credentials: CredentialsResponse, target: Target, tls: boolean): string {
-  return `mongodb://${userinfo(credentials.username)}@${target.host}:${target.port}/?tls=${tls}&authMechanism=SCRAM-SHA-256&directConnection=true`;
+  return `mongodb://${userinfo(credentials.username)}@${target.host}:${target.port}/?tls=${tls}&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false`;
 }
 
 // mongoPublicTarget is the public Mongo port. The gateway waits for the

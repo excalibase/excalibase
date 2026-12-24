@@ -79,7 +79,7 @@ test.describe('Project connection strings and minor upgrade', () => {
     await expect(page.getByTestId('connection-strings')).toBeVisible({ timeout: FIRST_RENDER });
     await expect(page.getByTestId('conn-postgres-public')).toContainText('@test-project.db.example.com:30100/app');
     await expect(page.getByTestId('conn-mongo-public')).toContainText('@test-project.db.example.com:30101/?tls=true');
-    await expect(page.getByTestId('conn-mongo-public')).toContainText('directConnection=true');
+    await expect(page.getByTestId('conn-mongo-public')).toContainText('directConnection=true&retryWrites=false');
     await expect(page.getByTestId('apps-database-url-note').first()).toContainText('DATABASE_URL injected automatically');
     await expect(page.getByTestId('conn-mongo-internal')).toHaveCount(0);
     await expect(page.getByTestId('connection-strings')).not.toContainText('svc.cluster.local');
