@@ -701,6 +701,9 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 	}
 	return func() error {
 		brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
+		if errors.Is(err, domain.ErrDatabaseDataGone) {
+			return s.refuseResume(inst, domain.ErrDatabaseDataGone)
+		}
 		if err != nil {
 			return s.failResume(inst, step, err)
 		}

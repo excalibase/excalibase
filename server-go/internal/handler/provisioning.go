@@ -145,6 +145,7 @@ func (h *ProvisioningHandler) writeLifecycleError(ctx context.Context, w http.Re
 		errors.Is(err, service.ErrPauseBackupNotCompleted) ||
 		errors.Is(err, service.ErrResumeNotObserved) ||
 		errors.Is(err, service.ErrDeletionUnderWay) ||
+		errors.Is(err, domain.ErrDatabaseDataGone) ||
 		errors.Is(err, storage.ErrProjectBusy) ||
 		errors.Is(err, storage.ErrProjectStatusChanged) {
 		status = http.StatusConflict
@@ -771,7 +772,7 @@ const lifecycleUnexpected = "the operation could not be completed; try again, an
 // meant for the caller.
 var lifecycleSentinels = []error{
 	service.ErrProjectOperationRunning, service.ErrPauseRetrying, service.ErrResumeRetrying, service.ErrPauseNotObserved, service.ErrPauseBackupNotCompleted, service.ErrResumeNotObserved, service.ErrDeletionUnderWay,
-	storage.ErrProjectBusy, storage.ErrProjectStatusChanged,
+	storage.ErrProjectBusy, storage.ErrProjectStatusChanged, domain.ErrDatabaseDataGone,
 }
 
 // lifecycleMessage is the caller's sentence for a pause or resume error:

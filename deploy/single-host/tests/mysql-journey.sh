@@ -161,6 +161,16 @@ out=$(mysql_on "$MPID" host REQUIRED "SELECT COUNT(*) FROM notes")
 case "$st $out" in ACTIVE*" 3") ok "resumed with its rows" ;; *) ko "resume: $st ${out:0:200}" ;; esac
 same_port "pause and resume"
 
+echo "== mysql resume after the paused container is removed"
+mapi -X POST "$MAPI/provision/$MPID/pause" -o /dev/null
+st=$(mwait "$MPID" PAUSED)
+$DOCKER rm "excalibase-$MPID-mysql" >/dev/null 2>&1 || ko "remove the paused container: $st"
+mapi -X POST "$MAPI/provision/$MPID/resume" -o /dev/null
+st=$(mwait "$MPID" ACTIVE)
+out=$(mysql_on "$MPID" host REQUIRED "SELECT COUNT(*) FROM notes")
+case "$st $out" in ACTIVE*" 3") ok "set up again over its volume with its rows" ;; *) ko "resume without the container: $st ${out:0:200}" ;; esac
+same_port "the container set up again"
+
 echo "== mysql minor upgrade"
 up=$(mapi -X POST "$MAPI/provision/$MPID/upgrade" -w ' %{http_code}')
 case "$up" in *" 200") ok "minor upgrade accepted" ;; *) ko "upgrade: ${up:0:300}" ;; esac

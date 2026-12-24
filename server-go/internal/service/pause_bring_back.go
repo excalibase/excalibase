@@ -10,6 +10,17 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
+// refuseResume leaves a project whose database has no data to start from paused, saying why; a retry
+// would find the same.
+func (s *PauseService) refuseResume(inst *domain.DatabaseInstance, why error) error {
+	log.Printf("resume %s refused: %v", inst.ProjectID, why)
+	inst.Status, inst.CurrentStep, inst.FailureReason = "PAUSED", "", why.Error()
+	if err := s.persistFrom(inst, string(domain.StatusResuming)); err != nil {
+		return err
+	}
+	return why
+}
+
 // databaseReturner is a pauser that can set a removed database up again over its data (EXC-1273). It
 // answers the new container, or "" when there was nothing to bring back.
 type databaseReturner interface {
@@ -22,7 +33,7 @@ func (s *PauseService) SetDatabaseReturnPlans(plans RestorePlanSource) { s.retur
 // bringBack records the database the pauser set up again in place of a removed one.
 func (s *PauseService) bringBack(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (bool, error) {
 	returner, ok := pauser.(databaseReturner)
-	if !ok || s.returnPlans == nil || inst.DBType != domain.PostgreSQL {
+	if !ok || s.returnPlans == nil {
 		return false, nil
 	}
 	plan, err := s.returnPlans.RestorePlan(ctx, inst)

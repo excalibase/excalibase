@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -72,5 +73,48 @@ func TestResumeFollowsTheDatabaseItBroughtBack(t *testing.T) {
 				t.Fatalf("backups %v", log)
 			}
 		})
+	}
+}
+
+type goneDataPauser struct{ returningPauser }
+
+func (*goneDataPauser) BringBack(context.Context, *domain.DatabaseInstance, config.TierConfig) (string, error) {
+	return "", domain.ErrDatabaseDataGone
+}
+
+// EXC-1288: with no data to start from, the project stays paused and says so, instead of being retried.
+func TestResumeOfADatabaseWithNoDataStaysPaused(t *testing.T) {
+	log := []string{}
+	pauser := &goneDataPauser{}
+	svc, store := pausedSingleHostProject(t, pauser, &log)
+	err := svc.Resume(context.Background(), "shop-1a2b")
+	if !errors.Is(err, domain.ErrDatabaseDataGone) {
+		t.Fatalf("Resume: %v", err)
+	}
+	row, _ := store.FindByProjectID("shop-1a2b")
+	if row.Status != "PAUSED" || row.FailureReason != domain.ErrDatabaseDataGone.Error() || pauser.resumedAs != "" {
+		t.Fatalf("status %q reason %q resumed %q", row.Status, row.FailureReason, pauser.resumedAs)
+	}
+}
+
+// EXC-1288: MySQL projects are brought back too.
+func TestResumeBringsAMySQLDatabaseBack(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	log := []string{}
+	pauser := &returningPauser{brought: "excalibase-shop-1a2b-mysql"}
+	svc := NewPauseService(PauseServiceConfig{
+		Instances: store, Backups: &scriptedBackups{configured: true, statuses: []string{"COMPLETED"}, log: &log},
+		EnginePausers: map[domain.DatabaseType]provisioner.Pauser{domain.MySQL: pauser},
+	})
+	svc.SetDatabaseReturnPlans(returnPlan{})
+	if err := store.Create(&domain.DatabaseInstance{ProjectID: "shop-1a2b", OrgID: "org1", DBType: domain.MySQL,
+		DeploymentMode: domain.ModeDocker, Namespace: "excalibase-shop-1a2b-mysql", Status: "PAUSED"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Resume(context.Background(), "shop-1a2b"); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if !slices.Contains(log, "backup") {
+		t.Fatalf("not brought back: %v", log)
 	}
 }

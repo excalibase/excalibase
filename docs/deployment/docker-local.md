@@ -1223,8 +1223,10 @@ What happens to the data then depends on when the database was made:
   container is gone nothing refers to that volume, and `--volumes` or `docker volume prune` deletes it
   with the data. It moves to a named volume the next time it is restored in place or upgraded to a new
   major version.
-- MySQL data is in a named volume and these commands leave it, but the platform cannot yet resume a
-  MySQL project whose container is gone; it can restore it from its backups.
+- MySQL data is in a named volume and these commands leave it: resuming a MySQL project whose container
+  is gone sets the container up again over the volume.
+- A project whose container and data volume are both gone cannot be resumed; the platform says so and
+  keeps it paused. Restore it from its backups into a new project.
 
 **To free disk instead:**
 
