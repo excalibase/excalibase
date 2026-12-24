@@ -40,7 +40,9 @@ const (
 	RestoreFirewallDownFormat = "the restore did not complete and the host firewall is still not healthy, so the database could not be put back; once it is healthy, restore backup %s into this project"
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
 	RestorePutBackFormat      = "the restore did not complete. The database is back as it was when writes were stopped for the restore, at %s (safety backup %s)"
-	RestoreUnfinishedFormat   = "the restore replaced the database but could not be finished, so the result is not confirmed. The data from just before the restore is in backup %s"
+	// RestorePointNotFoundFormat is RestorePutBackFormat where the recovery ran out before the point asked for.
+	RestorePointNotFoundFormat = RestorePutBackFormat + ". The point you asked for was not found in the backup that was used"
+	RestoreUnfinishedFormat    = "the restore replaced the database but could not be finished, so the result is not confirmed. The data from just before the restore is in backup %s"
 	// restoreJobs written before EXC-1219 still hold this sentence.
 	RestorePutBackFormatBefore = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted          = "The restore did not start. Nothing was changed."
@@ -647,8 +649,12 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	if err := r.finishedRepairingCapture(ctx, inst, safety, err); err != nil {
 		return err
 	}
+	answer := RestorePutBackFormat
+	if errors.Is(cause, ErrRestoreTargetNotReached) {
+		answer = RestorePointNotFoundFormat
+	}
 	return &InPlaceRestoreError{
-		Public: withCheckedCopy(fmt.Sprintf(RestorePutBackFormat, safety.takenAt.Format(time.RFC3339), safety.id), kept),
+		Public: withCheckedCopy(fmt.Sprintf(answer, safety.takenAt.Format(time.RFC3339), safety.id), kept),
 		Cause:  cause,
 	}
 }

@@ -207,6 +207,7 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		fmt.Sprintf(service.RestoreHeldFormat, "b-1"),
 		fmt.Sprintf(service.RestoreKeptFormat, "b-1"),
 		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
+		fmt.Sprintf(service.RestorePointNotFoundFormat, "2026-12-23T20:43:53Z", "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2") + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-3"),
 	}
 	for _, text := range safe {

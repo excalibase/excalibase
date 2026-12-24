@@ -468,3 +468,20 @@ func TestInPlaceRestore_ARollbackSaysWhichCopyTheDatabaseIsBackTo(t *testing.T) 
 		t.Errorf("stop time %q (%v)", said[1], err)
 	}
 }
+
+// EXC-1284: a transaction id or a restore point name the backup used does not hold is learned only from the
+// recovery, so the answer says it, and that the database is back.
+func TestInPlaceRestore_ARecoveryThatNeverFoundThePointSaysSo(t *testing.T) {
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.replaceErrs = []error{fmt.Errorf("%w: %w", ErrNeverReady, ErrRestoreTargetNotReached)}
+
+	var public *InPlaceRestoreError
+	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); !errors.As(err, &public) {
+		t.Fatalf("got %v", err)
+	}
+	said := regexp.MustCompile(`^the restore did not complete\. The database is back as it was when writes were stopped for the restore, ` +
+		`at \S+ \(safety backup safety-1\)\. The point you asked for was not found in the backup that was used\.`)
+	if !said.MatchString(public.Public) {
+		t.Fatalf("says %q", public.Public)
+	}
+}
