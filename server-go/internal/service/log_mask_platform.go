@@ -31,8 +31,8 @@ var platformPatterns = []struct {
 	{regexp.MustCompile(`\bstreaming_replica\b`), "[platform role]"},
 	// A private address is hidden only where PostgreSQL names a connection's end, not in the customer's data.
 	{regexp.MustCompile(`(\bhost(?:addr)?=|\bclient=|\bhost "|server at ")` + privateAddress), "${1}" + addressMark},
-	// MySQL names a connection's end as 'user'@'address' or host: 'address'.
-	{regexp.MustCompile(`('@'|\bhost: ')` + privateAddress), "${1}" + addressMark},
+	// MySQL names a connection's end as 'user'@'address', host: 'address' or IP address 'address'.
+	{regexp.MustCompile(`('@'|\bhost: '|\bIP address ')` + privateAddress), "${1}" + addressMark},
 	{regexp.MustCompile(`\(` + privateAddress + `\)(, port)`), "(" + addressMark + ")${1}"},
 }
 

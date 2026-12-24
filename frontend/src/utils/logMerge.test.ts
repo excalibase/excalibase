@@ -135,3 +135,19 @@ describe('mergeLogText (EXC-1266)', () => {
     expect(newestLogTime('plain\n')).toBeNull();
   });
 });
+
+describe('mergeLogText repeated and odd lines (EXC-1266)', () => {
+  const at = (s: number, text: string) => `2026-12-24 09:00:${String(s).padStart(2, '0')}.000 UTC [1] LOG: ${text}`;
+  const all = Date.parse('2026-12-24T08:00:00Z');
+
+  test('a statement run again keeps every one of its continuation lines', () => {
+    const held = `${at(0, 'started')}\n${at(1, 'statement: select *')}\n\tfrom t\n`;
+    const again = `${at(5, 'statement: select *')}\n\tfrom t\n`;
+    expect(mergeLogText(held, again, 10, all)).toBe(`${held}${again}`);
+    expect(mergeLogText(held, held, 10, all)).toBe(held);
+  });
+
+  test('a line stating a time still to come does not move where the next poll asks from', () => {
+    expect(newestLogTime(`${at(2, 'b')}\n2999-01-01 00:00:00 UTC continued\n`)).toBe(Date.parse('2026-12-24T09:00:02Z'));
+  });
+});

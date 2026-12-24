@@ -144,8 +144,13 @@ function stamped(logs: string): StampedLine[] {
   });
 }
 
+// How far ahead of this browser's clock a line's time may be and still say where a poll asks from.
+const CLOCK_SKEW_MS = 60_000;
+
+// A continuation line may start with any date the database was given: one still to come is not the log's.
 export function newestLogTime(logs: string): number | null {
-  const times = stamped(logs).flatMap((line) => (line.timeMs === null ? [] : [line.timeMs]));
+  const latest = Date.now() + CLOCK_SKEW_MS;
+  const times = stamped(logs).flatMap((line) => (line.timeMs === null || line.timeMs > latest ? [] : [line.timeMs]));
   return times.length > 0 ? Math.max(...times) : null;
 }
 
@@ -159,8 +164,10 @@ function newestFirst(lines: readonly StampedLine[]): boolean | null {
 export function mergeLogText(held: string, incoming: string, cap: number, sinceMs: number): string {
   const before = stamped(held);
   const after = stamped(incoming);
-  const known = new Set(before.map((line) => line.text));
-  const fresh = after.filter((line) => !known.has(line.text));
+  // With its time: a statement run again writes the same continuation lines.
+  const key = (line: StampedLine) => `${line.timeMs ?? ''}|${line.text}`;
+  const known = new Set(before.map(key));
+  const fresh = after.filter((line) => !known.has(key(line)));
   const descending = newestFirst(before) ?? newestFirst(after) ?? true;
   const all = descending ? [...fresh, ...before] : [...before, ...fresh];
   const sorted = all

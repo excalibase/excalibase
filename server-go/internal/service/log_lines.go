@@ -47,8 +47,9 @@ func storedLine(line string) string {
 	return strings.TrimRight(line, "\r\n")
 }
 
-// logPollOverlap has a poll read its last line again, so rounding to whole seconds loses none; the caller drops it.
-const logPollOverlap = 2 * time.Second
+// logPollOverlap has a poll read the last seconds again, so a line a slower stream delivers late is not missed;
+// the caller drops what it already holds.
+const logPollOverlap = 30 * time.Second
 
 // fromLastLine narrows a poll's window to what is new since its last line, never widening the range asked for.
 func (s LogSearch) fromLastLine(now time.Time) LogSearch {

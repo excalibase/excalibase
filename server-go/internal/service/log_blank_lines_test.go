@@ -99,7 +99,7 @@ func TestAPollReadsOnceAndOnlyFromTheLastLine(t *testing.T) {
 	if len(loki.limits) != 1 || loki.limits[0] != 10 {
 		t.Fatalf("limits = %v, want one read of 10", loki.limits)
 	}
-	if early := after.Sub(loki.starts[0]); early < 0 || early > 5*time.Second {
+	if early := after.Sub(loki.starts[0]); early < 25*time.Second || early > 35*time.Second {
 		t.Fatalf("read started %v before the last line", early)
 	}
 }
@@ -205,6 +205,7 @@ func TestMySQLLogShowsNoPlatformLoginOrInternalAddress(t *testing.T) {
 		`2026-12-24T09:00:02Z 10 [Warning] [MY-010055] [Server] Access denied for user 'moco-admin'@'10.42.1.9'`,
 		`2026-12-24T09:00:03Z 11 [Note] [MY-010914] [Server] Aborted connection 11 to db: 'app' user: 'shop' host: '10.42.3.4' (Got timeout reading communication packets).`,
 		`2026-12-24T09:00:04Z 12 [Warning] [MY-010926] [Server] Access denied for user 'root'@'192.168.4.2' (using password: YES)`,
+		`2026-12-24T09:00:06Z 14 [Warning] [MY-010055] [Server] IP address '10.42.5.6' could not be resolved: Name or service not known`,
 		`2026-12-24T09:00:05Z 13 [Warning] [MY-010926] [Server] Access denied for user 'root'@'198.51.100.4' (using password: YES)`,
 	}, 100)
 	for _, hidden := range []string{"moco-agent", "moco-repl", "moco-admin", "10.42.", "192.168."} {
@@ -212,7 +213,7 @@ func TestMySQLLogShowsNoPlatformLoginOrInternalAddress(t *testing.T) {
 			t.Fatalf("%q is shown: %q", hidden, logs)
 		}
 	}
-	for _, kept := range []string{"user: 'shop' host: '[internal address]'", "'root'@'[internal address]'", "'root'@'198.51.100.4'"} {
+	for _, kept := range []string{"user: 'shop' host: '[internal address]'", "'root'@'[internal address]'", "'root'@'198.51.100.4'", "IP address '[internal address]' could not be resolved"} {
 		if !strings.Contains(logs, kept) {
 			t.Fatalf("missing %q: %q", kept, logs)
 		}
