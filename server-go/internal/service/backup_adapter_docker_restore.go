@@ -60,6 +60,14 @@ func (a *DockerBackupAdapter) Restore(ctx context.Context, inst *domain.Database
 	if probe == nil {
 		return nil, ErrDatabaseProbeNotConfigured
 	}
+	// Before anything is made: the backup is chosen, or the position refused.
+	if byPosition(req) {
+		base, err := a.positionBase(ctx, inst, req)
+		if err != nil {
+			return nil, err
+		}
+		req.BackupID = base.ID
+	}
 	plan, limits, err := restorePlanOf(ctx, plans, inst)
 	if err != nil {
 		return nil, err
@@ -245,7 +253,7 @@ func (a *DockerBackupAdapter) bringUp(ctx context.Context, dc provisioner.Docker
 // seen healthy, when the WAL ends short of the point, so its stops are counted rather than the first taken.
 func (a *DockerBackupAdapter) waitForRecovery(ctx context.Context, dc provisioner.DockerClient, seeded recovered) error {
 	req := seeded.spec.req
-	asked := req.TargetTime != nil || req.TargetXID != "" || req.TargetLSN != "" || req.TargetName != ""
+	asked := req.TargetTime != nil || byPosition(req)
 	unhealthy := dc.WaitForHealthy(ctx, seeded.containerID)
 	if unhealthy != nil {
 		unhealthy = fmt.Errorf("restored container did not become healthy: %w: %w", ErrNeverReady, unhealthy)

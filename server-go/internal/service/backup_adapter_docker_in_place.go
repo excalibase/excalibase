@@ -36,7 +36,7 @@ func (a *DockerBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *d
 			return nil, err
 		}
 	}
-	base, err := a.resolveSourceBackup(ctx, inst, req)
+	base, err := a.resolveForRequest(ctx, inst, req)
 	if err != nil {
 		return nil, err
 	}
@@ -346,6 +346,10 @@ var _ RestoreTargetChecker = (*DockerBackupAdapter)(nil)
 // CheckRestoreTarget refuses a point no backup precedes, or one that has not
 // happened yet. See RestoreTargetChecker.
 func (a *DockerBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) error {
+	if byPosition(req) {
+		_, err := a.positionBase(ctx, inst, req)
+		return err
+	}
 	if req.TargetTime == nil {
 		return nil
 	}

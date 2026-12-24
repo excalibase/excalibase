@@ -68,6 +68,9 @@ func backupRefOf(projectID string, obj *unstructured.Unstructured) BackupRef {
 // a later target is also asked for, stops as soon as it is consistent — the
 // state the backup captured, not whatever the WAL archive holds after it.
 func (a *K8sBackupAdapter) recoveryTarget(ctx context.Context, src *domain.DatabaseInstance, req domain.RestoreRequest) (map[string]interface{}, error) {
+	if err := a.refusePositionAfterRebuild(ctx, src.ProjectID, req); err != nil {
+		return nil, err
+	}
 	target := req.RecoveryTarget()
 	if req.BackupID == "" {
 		return target, nil
