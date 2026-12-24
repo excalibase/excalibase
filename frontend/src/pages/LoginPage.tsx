@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
 import { ResendVerification } from '../components/auth/ResendVerification';
 import { ProviderButtons, ProviderRefusal } from '../components/auth/ProviderSignIn';
+import { LegalConsent } from '../components/auth/LegalConsent';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
 import { isMfaChallenge, type MfaChallenge } from '../api/studioMfa';
 import { AuthAlert, AuthButton, AuthHeading, AuthLink, AuthNotice, AUTH_INPUT, AUTH_LABEL } from '../components/auth/v2/AuthParts';
@@ -89,7 +90,7 @@ export function LoginPage() {
 
   if (mfaToken !== null) return <SecondStepForm mfaToken={mfaToken} onSignedIn={({ user }) => enter(user)} />;
 
-  const providers = <ProviderButtons invite={inviteToken || undefined} />;
+  const providers = <ProviderButtons invite={inviteToken || undefined} note={<LegalConsent />} />;
   const registerPath = inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : '/register';
   return (
     <div className="flex flex-col gap-4">
