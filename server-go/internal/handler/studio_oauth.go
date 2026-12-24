@@ -67,10 +67,18 @@ type StudioOAuthHandler struct {
 	// verifyCallback finishes a GitHub verification (EXC-899): GitHub has one
 	// registered callback, so it hands such a round trip over; nil when off.
 	verifyCallback http.HandlerFunc
+	// linkedMail tells an account a provider sign-in was added to it; supportEmail is where to write.
+	linkedMail   *StudioAccountMailer
+	supportEmail string
 }
 
 // SetVerifyCallback routes the callbacks of GitHub verifications to fn.
 func (h *StudioOAuthHandler) SetVerifyCallback(fn http.HandlerFunc) { h.verifyCallback = fn }
+
+// SetLinkedSignInMail mails an existing account when a provider sign-in is added to it.
+func (h *StudioOAuthHandler) SetLinkedSignInMail(mailer *StudioAccountMailer, supportEmail string) {
+	h.linkedMail, h.supportEmail = mailer, supportEmail
+}
 
 // SetAdminHost lets sign-in start and finish on the admin host as well as on Studio's.
 func (h *StudioOAuthHandler) SetAdminHost(host string) {
@@ -368,6 +376,10 @@ func (h *StudioOAuthHandler) linkExisting(ctx context.Context, user *domain.User
 	}
 	if err := h.identities.LinkStudioIdentity(auth.Stamp(ctx, user), identity.Provider, identity.Subject, user.ID, identity.Email); err != nil {
 		return nil, false, err
+	}
+	// Mailed as soon as the link exists, whatever becomes of the rest of this sign-in.
+	if h.linkedMail != nil {
+		h.linkedMail.SignInLinked(user, identity.Provider, h.supportEmail)
 	}
 	if user.EmailVerifiedAt == nil {
 		if err := h.auth.verifier.MarkVerified(ctx, user.ID); err != nil {

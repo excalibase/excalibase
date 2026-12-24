@@ -166,3 +166,29 @@ func TestBuildStudioEmailRevertedEmail_ListsWhatWasNotUndone(t *testing.T) {
 	}
 	bodiesContain(t, msg, "not undone; review them on", "https://studio.example.test/account/security", "2 role or access changes, 1 policy edit.")
 }
+
+func TestStudioSignInLinkedMail_NamesProviderTimeAndSupport(t *testing.T) {
+	msg, err := BuildStudioSignInLinkedEmail(StudioAccountMailData{UserEmail: studioOld, Provider: "google",
+		LinkedAt: "24 December 2026, 15:04 UTC", SupportEmail: "support@example.test", ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{msg.TextBody, msg.HTMLBody} {
+		for _, want := range []string{"Google sign-in", studioOld, "24 December 2026, 15:04 UTC", "support@example.test"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing %q in %s", want, body)
+			}
+		}
+	}
+	if msg.Subject != "Google sign-in was added to your "+studioProduct+" account" {
+		t.Errorf("subject %q", msg.Subject)
+	}
+}
+
+func TestStudioSignInLinkedMail_RefusesAnUnknownProvider(t *testing.T) {
+	for _, provider := range []string{"", "email", "gitlab"} {
+		if _, err := BuildStudioSignInLinkedEmail(StudioAccountMailData{UserEmail: studioOld, Provider: provider}); err == nil {
+			t.Errorf("built a mail for provider %q", provider)
+		}
+	}
+}
