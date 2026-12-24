@@ -33,6 +33,8 @@ type StudioAccountMailData struct {
 	LinkedAt      string
 	SupportEmail  string
 	ProviderLabel string
+	// PasswordRemoved says linking also discarded the password of a never-confirmed account.
+	PasswordRemoved bool
 }
 
 var errStudioAccountMail = errors.New("studio account mail needs plain addresses and an http(s) link")
@@ -105,12 +107,15 @@ If a two-step sign-in you do not recognise asks for a code when you sign in, con
 `
 
 const studioSignInLinkedHTML = studioAccountHTMLOpen + `<p>{{.ProviderLabel}} sign-in was added to your {{.ProductName}} account ({{.UserEmail}}) on {{.LinkedAt}}. That {{.ProviderLabel}} account can now sign in to it.</p>
-<p>If this was not you, secure your email and your {{.ProviderLabel}} account, then contact {{if .SupportEmail}}{{.SupportEmail}}{{else}}support{{end}} so we can remove the sign-in.</p>
+{{if .PasswordRemoved}}<p>Your address had not been confirmed, so the old password was removed and every session was signed out. Use "Forgot password" on the sign-in page to set a new one.</p>
+{{end}}<p>If this was not you, secure your email and your {{.ProviderLabel}} account, sign out your other sessions and turn on two-step sign-in, then contact {{if .SupportEmail}}{{.SupportEmail}}{{else}}support{{end}}. Changing your password does not remove this sign-in.</p>
 ` + studioAccountHTMLClose
 
 const studioSignInLinkedText = `{{.ProviderLabel}} sign-in was added to your {{.ProductName}} account ({{.UserEmail}}) on {{.LinkedAt}}. That {{.ProviderLabel}} account can now sign in to it.
-
-If this was not you, secure your email and your {{.ProviderLabel}} account, then contact {{if .SupportEmail}}{{.SupportEmail}}{{else}}support{{end}} so we can remove the sign-in.
+{{if .PasswordRemoved}}
+Your address had not been confirmed, so the old password was removed and every session was signed out. Use "Forgot password" on the sign-in page to set a new one.
+{{end}}
+If this was not you, secure your email and your {{.ProviderLabel}} account, sign out your other sessions and turn on two-step sign-in, then contact {{if .SupportEmail}}{{.SupportEmail}}{{else}}support{{end}}. Changing your password does not remove this sign-in.
 `
 
 // prepareStudioAccountMail checks the recipient, the other address when one is

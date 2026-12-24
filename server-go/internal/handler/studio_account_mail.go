@@ -58,8 +58,8 @@ func (m *StudioAccountMailer) PasswordChanged(user *domain.User, ip string) {
 }
 
 // SignInLinked tells an existing account that a provider can now sign in to it.
-func (m *StudioAccountMailer) SignInLinked(user *domain.User, provider, supportEmail string) {
-	data := email.StudioAccountMailData{UserEmail: user.Email, Provider: provider, SupportEmail: supportEmail,
+func (m *StudioAccountMailer) SignInLinked(user *domain.User, provider, supportEmail string, passwordRemoved bool) {
+	data := email.StudioAccountMailData{UserEmail: user.Email, Provider: provider, SupportEmail: supportEmail, PasswordRemoved: passwordRemoved,
 		LinkedAt: time.Now().UTC().Format("2 January 2006, 15:04 UTC")}
 	m.send("studio_sign_in_linked", user.ID, data, email.BuildStudioSignInLinkedEmail)
 }

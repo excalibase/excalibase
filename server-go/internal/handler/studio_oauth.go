@@ -379,7 +379,7 @@ func (h *StudioOAuthHandler) linkExisting(ctx context.Context, user *domain.User
 	}
 	// Mailed as soon as the link exists, whatever becomes of the rest of this sign-in.
 	if h.linkedMail != nil {
-		h.linkedMail.SignInLinked(user, identity.Provider, h.supportEmail)
+		h.linkedMail.SignInLinked(user, identity.Provider, h.supportEmail, user.EmailVerifiedAt == nil)
 	}
 	if user.EmailVerifiedAt == nil {
 		if err := h.auth.verifier.MarkVerified(ctx, user.ID); err != nil {
