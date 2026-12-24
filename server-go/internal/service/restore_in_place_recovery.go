@@ -35,6 +35,9 @@ func (s *ProvisioningService) RecoverInterruptedInPlaceRestores(ctx context.Cont
 		if open {
 			s.resumeAbandonedWrites(ctx, inst.ProjectID)
 		}
+		if captureLeftDown(inst) {
+			s.repairCapture(ctx, inst.ProjectID)
+		}
 	}
 	return recovered
 }

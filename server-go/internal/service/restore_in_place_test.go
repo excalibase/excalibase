@@ -416,7 +416,7 @@ func hasEntry(list []string, want string) bool {
 // A failure after the swap is rolled back like a failed swap; a watcher that
 // cannot be stopped does not stop the restore.
 func TestInPlaceRestore_AFailedCheckAfterTheSwapIsRolledBack(t *testing.T) {
-	for _, failing := range []string{"reapply-credentials", "probe", "restart-replication"} {
+	for _, failing := range []string{"reapply-credentials", "probe"} {
 		t.Run(failing, func(t *testing.T) {
 			w, restorer := newInPlaceWorld(t, inPlaceProject())
 			w.failOnce = map[string]error{failing: errors.New("boom"), "stop-replication": errors.New("not running")}

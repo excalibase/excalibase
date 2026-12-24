@@ -69,6 +69,18 @@ func withWritesStopped(rollbackLog, run string) (string, error) {
 	if run != "" {
 		records = append(records, provisioner.CleanupResult{Name: writesStopped, OK: true, ForFailure: run})
 	}
+	return encodeRecords(records)
+}
+
+func withCaptureDown(rollbackLog string, down bool) (string, error) {
+	records := slices.DeleteFunc(parseRollbackLog(rollbackLog), isCaptureDown)
+	if down {
+		records = append(records, provisioner.CleanupResult{Name: captureDown, OK: true})
+	}
+	return encodeRecords(records)
+}
+
+func encodeRecords(records []provisioner.CleanupResult) (string, error) {
 	if len(records) == 0 {
 		return "", nil
 	}
@@ -187,6 +199,8 @@ type restoreWriteParts struct {
 	resumeWrites atomic.Pointer[func(context.Context, *domain.DatabaseInstance) error]
 	// restoreAlerts is told what the recovery pass finds and opens.
 	restoreAlerts atomic.Pointer[RestoreAlerter]
+	// restartCapture replaces RestartReplication in tests.
+	restartCapture func(context.Context, *domain.DatabaseInstance) error
 }
 
 // AddDeletionObserver registers an observer of teardown claims.

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 // EXC-1271: the rebuilt database is open to applications while it is checked.
@@ -18,6 +20,10 @@ import (
 // ErrNeverReady marks a replace whose new database was never seen ready: no
 // application logged in to it.
 var ErrNeverReady = errors.New("the new database never became ready")
+
+// errCaptureNotRestarted is a replaced database that passed its check but whose
+// change capture did not start. It says nothing against the database.
+var errCaptureNotRestarted = errors.New("change capture did not restart")
 
 // keepRebuilt closes and copies the database a failed restore built and names
 // the copy, "" when there is nothing an application could have written to. The
@@ -73,6 +79,71 @@ func (r *InPlaceRestore) stopKept(ctx context.Context, inst *domain.DatabaseInst
 		r.alerter.DatabaseUncopiable(ctx, inst.ProjectID)
 	}
 	return r.stop(inst, fmt.Sprintf(RestoreKeptFormat, safety.id), cause)
+}
+
+// captureDown names the record, kept with the project's cleanup results, that
+// says a restored project's change capture still has to be started.
+const captureDown = "restore-capture-down"
+
+func isCaptureDown(r provisioner.CleanupResult) bool { return r.Name == captureDown }
+
+// finishedRepairingCapture closes a restore that replaced the database, and
+// leaves a change capture that did not start to the recovery pass.
+func (r *InPlaceRestore) finishedRepairingCapture(ctx context.Context, inst *domain.DatabaseInstance, safety *safetyBackup, captureErr error) error {
+	if err := r.finished(ctx, inst, safety); err != nil || captureErr == nil {
+		return err
+	}
+	log.Printf("ERROR: in-place restore %s: %v; it is tried again", inst.ProjectID, captureErr)
+	row, err := r.projectRow(inst.ProjectID)
+	if err == nil {
+		row.RollbackLog, err = withCaptureDown(row.RollbackLog, true)
+	}
+	if err == nil {
+		err = r.instances.UpdateIfStatus(row, row.Status)
+	}
+	if err != nil {
+		log.Printf("ERROR: in-place restore %s: record the change capture to start: %v", inst.ProjectID, err)
+	}
+	return nil
+}
+
+// SetRestoreCaptureRestarter wires how the recovery pass starts change capture.
+func (s *ProvisioningService) SetRestoreCaptureRestarter(restart func(context.Context, *domain.DatabaseInstance) error) {
+	s.restartCapture = restart
+}
+
+func captureLeftDown(inst *domain.DatabaseInstance) bool {
+	return inst.Status == string(domain.StatusActive) && slices.ContainsFunc(parseRollbackLog(inst.RollbackLog), isCaptureDown)
+}
+
+// repairCapture starts the change capture a restore could not.
+func (s *ProvisioningService) repairCapture(ctx context.Context, projectID string) {
+	release, claimed, err := s.claimer().Claim(ctx, projectID, OperationRestore)
+	if err != nil || !claimed {
+		if err != nil {
+			log.Printf("restart change capture of %s: claim the project: %v", projectID, err)
+		}
+		return
+	}
+	defer release()
+	inst, err := s.store.FindByProjectID(projectID)
+	if err != nil || inst == nil || !captureLeftDown(inst) {
+		return
+	}
+	restart := s.restartCapture
+	if restart == nil {
+		restart = s.RestartReplication
+	}
+	if err := restart(ctx, inst); err != nil {
+		log.Printf("ERROR: restart change capture of %s: %v", projectID, err)
+		return
+	}
+	if inst.RollbackLog, err = withCaptureDown(inst.RollbackLog, false); err == nil {
+		err = s.store.UpdateIfStatus(inst, inst.Status)
+	}
+	if err != nil {
+		log.Printf("ERROR: record the restarted change capture of %s: %v", projectID, err)
+	}
 }
 
 // dropRestoreOrder rewrites a sentence that may tell to restore, which is now

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -142,6 +143,29 @@ func TestInPlaceRestore_APutBackThatFailsNamesBothCopies(t *testing.T) {
 		if !strings.Contains(said, backup) || !strings.Contains(row.FailureReason, backup) {
 			t.Errorf("%s: answer %q, page %q", backup, said, row.FailureReason)
 		}
+	}
+}
+
+// Change capture that cannot be restarted says nothing against the database:
+// the restore is finished, and the capture is repaired afterwards.
+func TestInPlaceRestore_AFailedCaptureRestartDoesNotRollBack(t *testing.T) {
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.failOnce = map[string]error{"restart-replication": errInjectedStop}
+
+	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err != nil {
+		t.Fatalf("Restore = %v", err)
+	}
+
+	row := stopRowOf(t, w)
+	if restoreSteps(w, "replace") != 1 || row.Status != string(domain.StatusActive) || !slices.Contains(w.calls, "announce") {
+		t.Fatalf("row %s, calls %v", row.Status, w.calls)
+	}
+	recovery := recoveryOf(w, nil)
+	recovery.SetRestoreCaptureRestarter(w.RestartReplication)
+	recovery.RecoverInterruptedInPlaceRestores(context.Background())
+	recovery.RecoverInterruptedInPlaceRestores(context.Background())
+	if n := restoreSteps(w, "restart-replication"); n != 2 {
+		t.Errorf("capture restarted %d times, want once more by the pass", n)
 	}
 }
 

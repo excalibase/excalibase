@@ -310,8 +310,8 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	row.FailureReason = held
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
 	cause := r.replace(ctx, cluster, inst, target)
-	if cause == nil {
-		return r.finished(ctx, &row, rollback)
+	if cause == nil || errors.Is(cause, errCaptureNotRestarted) {
+		return r.finishedRepairingCapture(ctx, &row, rollback, cause)
 	}
 	if errors.Is(cause, errRunLost) {
 		log.Printf(restoreLogLine, inst.ProjectID, cause)
@@ -588,10 +588,11 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {
 		return fmt.Errorf("probe replaced database: %w", err)
 	}
-	if err := r.projects.RestartReplication(ctx, inst); err != nil {
-		return fmt.Errorf("restart replication: %w", err)
-	}
+	captureErr := r.projects.RestartReplication(ctx, inst)
 	r.projects.AnnounceDatabaseReplaced(ctx, inst.ProjectID)
+	if captureErr != nil {
+		return fmt.Errorf(wrappedPair, errCaptureNotRestarted, captureErr)
+	}
 	return nil
 }
 
@@ -630,10 +631,10 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	} else if errors.Is(err, errRunLost) {
 		return unfinished(safety, errors.Join(cause, err))
-	} else if err != nil {
+	} else if err != nil && !errors.Is(err, errCaptureNotRestarted) {
 		return r.stopNotPutBack(inst, safety, kept, errors.Join(cause, err))
 	}
-	if err := r.finished(ctx, inst, safety); err != nil {
+	if err := r.finishedRepairingCapture(ctx, inst, safety, err); err != nil {
 		return err
 	}
 	return &InPlaceRestoreError{
