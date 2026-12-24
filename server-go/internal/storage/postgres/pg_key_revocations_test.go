@@ -52,3 +52,37 @@ func TestAPIKeyRevocationsGatherTheListAndTheAuditLog(t *testing.T) {
 		t.Fatal("an entry that cannot be read was passed over")
 	}
 }
+
+// A restore refuses a key's tokens to a later time without moving the time of the revoke, which is what the next
+// restore compares a key's age with.
+func TestStampingARevokedKeyKeepsTheTimeOfTheRevoke(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	later := time.Now().UTC().Truncate(time.Second)
+	const project = "proj-stamp"
+	listed := domain.RevokedAPIKey{ProjectID: project, KeyID: 1, RevokedAt: at}
+	if _, err := s.RecordRevokedAPIKey(ctx, listed); err != nil {
+		t.Fatal(err)
+	}
+	// One already on the list, and one only the audit log knew.
+	unlisted := domain.RevokedAPIKey{ProjectID: project, KeyID: 2, RevokedAt: at}
+	for _, row := range []domain.RevokedAPIKey{listed, unlisted} {
+		for _, to := range []time.Time{later, later.Add(-time.Hour)} {
+			if err := s.StampRevokedAPIKey(ctx, row, to); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	record, _, err := s.APIKeyRevocations(ctx, project)
+	if err != nil || len(record) != 2 || record[0] != listed || record[1] != unlisted {
+		t.Fatalf("the record moved: %+v %v", record, err)
+	}
+	refusing := revokedRowsOf(t, s, project, later.Add(-time.Minute))
+	if len(refusing) != 2 || !refusing[0].RevokedAt.Equal(later) || !refusing[1].RevokedAt.Equal(later) {
+		t.Fatalf("the list: %+v", refusing)
+	}
+	if err := s.StampRevokedAPIKey(ctx, domain.RevokedAPIKey{ProjectID: project}, later); err == nil {
+		t.Fatal("a row without a key was written")
+	}
+}

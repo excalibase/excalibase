@@ -264,3 +264,15 @@ func TestNoAuthServiceStaysNoManager(t *testing.T) {
 		t.Fatal("a manager out of nothing")
 	}
 }
+
+// A key given a revoked number after a restore works at once.
+func TestAKeyMadeAfterARevokeOfItsNumberWorksAtOnce(t *testing.T) {
+	now := revokedAt.Add(10 * time.Minute)
+	list := newList(&memoryStore{rows: []domain.RevokedAPIKey{{ProjectID: "p1", KeyID: 1, RevokedAt: revokedAt}}}, &now)
+	if err := list.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if list.Revoked("p1", 1, now) || !list.Revoked("p1", 1, oldToken()) {
+		t.Fatal("the new key's token is refused, or the old one's is not")
+	}
+}

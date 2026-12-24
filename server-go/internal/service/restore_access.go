@@ -22,8 +22,8 @@ type KeyRevocations interface {
 	// APIKeyRevocations is every revoke on record for the project, one per key with its latest time, and the
 	// highest key number the platform has seen there.
 	APIKeyRevocations(ctx context.Context, projectID string) ([]domain.RevokedAPIKey, int64, error)
-	// RecordRevokedAPIKey puts a key on the list that refuses its tokens.
-	RecordRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey) (bool, error)
+	// StampRevokedAPIKey refuses a key's tokens to a time, keeping row.RevokedAt as the time of its revoke.
+	StampRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey, refusedTo time.Time) error
 }
 
 var errNoKeyRevocations = errors.New("the record of revoked API keys is not configured")
@@ -87,15 +87,30 @@ func (s *ProvisioningService) reapplyKeyRevokes(ctx context.Context, inst *domai
 	if err != nil {
 		return err
 	}
-	// Listed again from now: a token made before the batch ran is refused too.
+	return refuseTokens(ctx, *source, inst.ProjectID, changed, wanted)
+}
+
+// refuseTokens refuses, to now, the tokens of the keys the batch revoked: one made before it ran is refused too.
+// The time of each revoke stays, or the next restore would take a later key of the same number for this one.
+func refuseTokens(ctx context.Context, record KeyRevocations, projectID string, changed []int64, wanted keyRevokes) error {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	for _, keyID := range changed {
-		row := domain.RevokedAPIKey{ProjectID: inst.ProjectID, KeyID: keyID, RevokedAt: now}
-		if _, err := (*source).RecordRevokedAPIKey(ctx, row); err != nil {
+		row := domain.RevokedAPIKey{ProjectID: projectID, KeyID: keyID, RevokedAt: wanted.revokedOn(keyID)}
+		if err := record.StampRevokedAPIKey(ctx, row, now); err != nil {
 			return fmt.Errorf("list key %d: %w", keyID, err)
 		}
 	}
 	return nil
+}
+
+// revokedOn is when a key the batch revoked was revoked: its own time on record, or when the copy was made.
+func (k keyRevokes) revokedOn(keyID int64) time.Time {
+	for _, key := range k.revoked {
+		if key.KeyID == keyID {
+			return key.RevokedAt
+		}
+	}
+	return k.copiedAt
 }
 
 // applyKeyRevokes runs the batch on the project's database and answers the keys it revoked.

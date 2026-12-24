@@ -18,15 +18,16 @@ type fakeRevocations struct {
 	readErr   error
 	recordErr error
 	recorded  []domain.RevokedAPIKey
+	refusedTo []time.Time
 }
 
 func (f *fakeRevocations) APIKeyRevocations(context.Context, string) ([]domain.RevokedAPIKey, int64, error) {
 	return f.rows, f.highest, f.readErr
 }
 
-func (f *fakeRevocations) RecordRevokedAPIKey(_ context.Context, row domain.RevokedAPIKey) (bool, error) {
-	f.recorded = append(f.recorded, row)
-	return true, f.recordErr
+func (f *fakeRevocations) StampRevokedAPIKey(_ context.Context, row domain.RevokedAPIKey, refusedTo time.Time) error {
+	f.recorded, f.refusedTo = append(f.recorded, row), append(f.refusedTo, refusedTo)
+	return f.recordErr
 }
 
 func oneRevoked() *fakeRevocations {
@@ -77,8 +78,10 @@ func TestReapplyAccessRevokesTheKeysOnRecord(t *testing.T) {
 	if len(h.kube.ExecStdin) < 2 || !strings.Contains(h.kube.ExecStdin[0], "ALTER ROLE") {
 		t.Errorf("batches %d", len(h.kube.ExecStdin))
 	}
-	if len(source.recorded) != 1 || source.recorded[0].KeyID != 3 || !source.recorded[0].RevokedAt.After(revokedOn) {
-		t.Errorf("the key just put back is listed from now: %+v", source.recorded)
+	// Its tokens are refused to now, and the time of the revoke stays: a later key given the same number is not
+	// taken for this one by the next restore.
+	if len(source.recorded) != 1 || source.recorded[0].KeyID != 3 || !source.recorded[0].RevokedAt.Equal(revokedOn) || !source.refusedTo[0].After(revokedOn) {
+		t.Errorf("listed %+v to %v", source.recorded, source.refusedTo)
 	}
 }
 
@@ -100,6 +103,19 @@ func TestReapplyAccessWithNothingOnRecordRunsNoKeyBatch(t *testing.T) {
 	}
 	if batch := keyBatch(h); batch != "" {
 		t.Errorf("ran %s", batch)
+	}
+}
+
+// A key only a copy's age condemns is on record from the time the copy was made.
+func TestReapplyAccessListsACopysSourceKeyFromTheTimeOfTheCopy(t *testing.T) {
+	source := &fakeRevocations{}
+	h, inst := accessHarness(t, source, "revoked:2\n")
+	inst.RestoredFromProjectID, inst.CreatedAt = "src", &domain.FlexTime{Time: revokedOn}
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(source.recorded) != 1 || !source.recorded[0].RevokedAt.Equal(revokedOn) {
+		t.Errorf("listed %+v", source.recorded)
 	}
 }
 

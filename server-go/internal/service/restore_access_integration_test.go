@@ -36,6 +36,8 @@ type keyedDatabase struct {
 	sql func(statement string) string
 	// live counts the unrevoked keys with a number.
 	live, addKey, revoke, counter func(id int) string
+	// dropTable and makeTable take the key table away and bring it back empty, numbering from 1.
+	dropTable, makeTable, addLaterKey string
 }
 
 func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld, restorer *InPlaceRestore,
@@ -80,6 +82,33 @@ func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld,
 	}
 	if len(record.recorded) != 1 || record.recorded[0].KeyID != 1 {
 		t.Errorf("listed from the restore: %+v", record.recorded)
+	}
+	laterKeysSurvive(ctx, t, svc, project, record, db)
+}
+
+// laterKeysSurvive: a database restored to before it had a key table gets one later, numbering from 1 again, while
+// the record keeps the old numbers. A key made after the revoke is left alone by every later restore.
+func laterKeysSurvive(ctx context.Context, t *testing.T, svc *ProvisioningService, project *domain.DatabaseInstance,
+	record *fakeRevocations, db keyedDatabase) {
+	t.Helper()
+	listed := len(record.recorded)
+	db.sql(db.dropTable)
+	if err := svc.reapplyKeyRevokes(ctx, project); err != nil {
+		t.Fatalf("with no key table yet: %v", err)
+	}
+	db.sql(db.makeTable)
+	// Stands for a key made well after the revoke of number 1.
+	db.sql(db.addLaterKey)
+	for range 2 {
+		if err := svc.reapplyKeyRevokes(ctx, project); err != nil {
+			t.Fatalf("the next restore: %v", err)
+		}
+		if got := db.sql(db.live(1)); got != "1" {
+			t.Fatalf("a key made after the revoke of its number is revoked (%s live)", got)
+		}
+	}
+	if len(record.recorded) != listed {
+		t.Errorf("listed again: %+v", record.recorded[listed:])
 	}
 }
 
@@ -140,7 +169,10 @@ func postgresRestoreKeepsRevokes(t *testing.T, documentDB bool) {
 		live: func(id int) string {
 			return fmt.Sprintf("SELECT count(*) FROM auth.api_keys WHERE id = %d AND revoked_at IS NULL;", id)
 		},
-		counter: func(int) string { return "SELECT max(id) FROM auth.api_keys;" },
+		counter:     func(int) string { return "SELECT max(id) FROM auth.api_keys;" },
+		dropTable:   "ALTER TABLE auth.api_keys RENAME TO api_keys_aside; ALTER SEQUENCE auth.api_keys_id_seq RENAME TO api_keys_aside_seq;",
+		makeTable:   "CREATE TABLE auth.api_keys (id BIGSERIAL PRIMARY KEY, key_hash VARCHAR(64), key_prefix VARCHAR(24), key_type VARCHAR(16), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), revoked_at TIMESTAMPTZ);",
+		addLaterKey: "INSERT INTO auth.api_keys (key_hash, key_prefix, key_type, created_at) VALUES (md5(random()::text), 'esk', 'secret', now() + interval '1 hour');",
 	})
 }
 
@@ -195,6 +227,9 @@ func TestARestoreInPlaceKeepsRevokedKeysRevoked_MySQL(t *testing.T) {
 		live: func(id int) string {
 			return fmt.Sprintf("SELECT COUNT(*) FROM auth.api_keys WHERE id = %d AND revoked_at IS NULL;", id)
 		},
-		counter: func(int) string { return "SELECT MAX(id) FROM auth.api_keys;" },
+		counter:     func(int) string { return "SELECT MAX(id) FROM auth.api_keys;" },
+		dropTable:   "DROP TABLE auth.api_keys;",
+		makeTable:   "CREATE TABLE auth.api_keys (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, key_hash VARCHAR(64), key_prefix VARCHAR(24), key_type VARCHAR(16), created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), revoked_at DATETIME(6) NULL);",
+		addLaterKey: "INSERT INTO auth.api_keys (key_hash, key_prefix, key_type, created_at) VALUES (MD5(RAND()), 'esk', 'secret', UTC_TIMESTAMP(6) + INTERVAL 1 HOUR);",
 	})
 }
