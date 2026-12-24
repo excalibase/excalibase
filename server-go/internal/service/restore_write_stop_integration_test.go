@@ -156,8 +156,8 @@ func closedPostgresCheck(t *testing.T, run restoreRun) func() {
 var documentDBJobs = []string{"documentdb_cursor_cleanup_task", "documentdb_index_build_task_1",
 	"documentdb_index_build_task_2", "documentdb_ttl_task"}
 
-// requireNoCustomerJobs: the database runs DocumentDB's own jobs alone, and no login a customer gets, the owner's
-// and each kind of Mongo user, can add one.
+// requireNoCustomerJobs: the database runs DocumentDB's own jobs alone, and no login a customer gets can add one.
+// The owner reaches SQL and is refused the job. A Mongo user of either kind never reaches SQL from the network.
 func requireNoCustomerJobs(t *testing.T, container, ownerName, ownerPassword string, exec func(container string, args []string, statement string) (string, error)) {
 	t.Helper()
 	admin := func(statement string) string {
@@ -167,19 +167,23 @@ func requireNoCustomerJobs(t *testing.T, container, ownerName, ownerPassword str
 		}
 		return strings.TrimSpace(out)
 	}
-	logins := map[string]string{ownerName: ownerPassword}
+	// From the container's own network address, as every client outside it comes in.
+	schedule := func(name, password string) (string, error) {
+		return exec(container, []string{"sh", "-c", `PGPASSWORD="$1" exec psql -h "$(hostname -i | cut -d' ' -f1)" -U "$2" -d "$3" -tAqX -v ON_ERROR_STOP=1 -f -`,
+			"sh", password, name, config.DocumentDBDatabase}, "SELECT cron.schedule('customer-job', '0 3 1 1 *', 'SELECT 1');")
+	}
+	refused := func(name, password, why string) {
+		if out, err := schedule(name, password); err == nil || !strings.Contains(out+err.Error(), why) {
+			t.Errorf("%s was not refused with %q, see postgres_write_stop.go on jobs: %v %s", name, why, err, out)
+		}
+	}
+	refused(ownerName, ownerPassword, "permission denied")
 	for _, role := range []MongoUserRole{MongoRoleReadWrite, MongoRoleRead} {
 		name := "jobs_" + strings.ToLower(string(role))
+		grants := append([]string{config.DocumentDBMongoUsersGroup}, role.documentDBGrants()...)
 		admin(fmt.Sprintf("DROP ROLE IF EXISTS %s; CREATE ROLE %s LOGIN PASSWORD 'jobs-pw'; GRANT %s TO %s;",
-			name, name, strings.Join(role.documentDBGrants(), ", "), name))
-		logins[name] = "jobs-pw"
-	}
-	for name, password := range logins {
-		out, err := exec(container, []string{"env", "PGPASSWORD=" + password, "psql", "-h", "127.0.0.1", "-U", name, "-d", config.DocumentDBDatabase,
-			"-tAqX", "-v", "ON_ERROR_STOP=1", "-f", "-"}, "SELECT cron.schedule('customer-job', '0 3 1 1 *', 'SELECT 1');")
-		if err == nil || !strings.Contains(out+err.Error(), "permission denied") {
-			t.Errorf("%s was not refused a job of its own, which a restore's write stop would leave running: %v %s", name, err, out)
-		}
+			name, name, strings.Join(grants, ", "), name))
+		refused(name, "jobs-pw", "pg_hba.conf rejects")
 	}
 	if jobs := strings.Fields(admin("SELECT jobname FROM cron.job ORDER BY jobname;")); !slices.Equal(jobs, documentDBJobs) {
 		t.Errorf("the jobs inside a DocumentDB database are now %v, not %v: see whether a new one writes rows a customer was told "+
