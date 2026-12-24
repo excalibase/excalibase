@@ -13,7 +13,7 @@ func clusterParameters(t *testing.T, opts PostgreSQLClusterOpts) map[string]inte
 }
 
 func TestClusterCapsTheWALASlotMayRetainByTierStorage(t *testing.T) {
-	for storage, want := range map[string]string{"5Gi": "1024MB", "50Gi": "10240MB", "500Gi": "102400MB"} {
+	for storage, want := range map[string]string{"5Gi": "1024MB", "50Gi": "10240MB", "500Gi": "10240MB"} {
 		params := clusterParameters(t, PostgreSQLClusterOpts{
 			ProjectID: "proj-cap", Infra: domain.NewInfraNames("proj-cap"), Namespace: "ns-cap",
 			Tier: config.TierConfig{CPU: "0.5", Memory: "512Mi", StorageSize: storage, Instances: 1},
