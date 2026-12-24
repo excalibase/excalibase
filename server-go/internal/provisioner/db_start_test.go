@@ -81,3 +81,36 @@ func TestAwaitStart(t *testing.T) {
 		})
 	}
 }
+
+// flakyInspect is an engine whose first inspects fail.
+type flakyInspect struct {
+	*startingEngine
+	failures int
+}
+
+func (e *flakyInspect) ContainerState(ctx context.Context, id string) (ContainerState, error) {
+	if e.failures > 0 {
+		e.failures--
+		return ContainerState{}, errors.New("engine hiccup")
+	}
+	return e.startingEngine.ContainerState(ctx, id)
+}
+
+// EXC-1288: an inspect the engine could not answer says nothing about the database; the wait goes on, within
+// its total limit.
+func TestAwaitStartOutlivesAFailedInspect(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failures int
+		ready    time.Duration
+		want     error
+	}{"a hiccup": {3, time.Minute, nil}, "never answers": {1 << 30, time.Hour, domain.ErrDatabaseStartTooSlow}} {
+		t.Run(name, func(t *testing.T) {
+			e := &startingEngine{fakeEngine: newFakeEngine(), state: running, logLines: talking}
+			flaky := &flakyInspect{startingEngine: e, failures: tc.failures}
+			err := AwaitStart(context.Background(), flaky, "db", e.watch(), readyAfter(e, tc.ready))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

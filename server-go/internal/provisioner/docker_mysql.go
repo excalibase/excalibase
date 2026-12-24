@@ -60,10 +60,13 @@ func (p *DockerMySQLProvisioner) volumes() (VolumeClient, error) {
 // SetHostPorts publishes every container on its project's own host port.
 func (p *DockerMySQLProvisioner) SetHostPorts(ports HostPortAllocator) { p.hostPorts = ports }
 
+// heldPortLimit is how long a start waits for the host port its predecessor has just freed.
+const heldPortLimit = 3 * time.Minute
+
 func NewDockerMySQLProvisioner(docker DockerClient) *DockerMySQLProvisioner {
 	return &DockerMySQLProvisioner{
 		docker:      docker,
-		readyPoller: NewPoller(time.Second, startTotalLimit),
+		readyPoller: NewPoller(time.Second, heldPortLimit),
 		watch:       newStartWatch(),
 		stopPoller:  NewPoller(defaultDeletionPoll, defaultDeletionTimeout),
 	}

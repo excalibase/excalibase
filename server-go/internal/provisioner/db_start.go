@@ -3,7 +3,7 @@ package provisioner
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -67,9 +67,11 @@ func AwaitStart(ctx context.Context, engine containerStater, container string, w
 }
 
 func (s *startProgress) check(ctx context.Context, engine containerStater, container string, watch StartWatch) error {
+	// An inspect the engine could not answer says nothing either way; the total limit still holds.
 	state, err := engine.ContainerState(ctx, container)
 	if err != nil {
-		return fmt.Errorf("watch the starting database: %w", err)
+		log.Printf("watch the database starting in %s: %v", container, err)
+		return nil
 	}
 	if !state.Found || !state.Running {
 		return domain.ErrDatabaseStartExited
