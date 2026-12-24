@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -140,5 +141,35 @@ func TestTwoDataVolumesAreNamed(t *testing.T) {
 	_, err = CreateOnNewDataVolume(context.Background(), engine, ContainerSpec{Project: "shop-1a2b"})
 	if !errors.Is(err, ErrDataVolumesTaken) || !strings.Contains(err.Error(), names[0]) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A database set up again over its data may have to recover first, far longer than a new one takes to
+// start. Giving up removes the container, and the next try would start the recovery over.
+func TestBringBackWaitsForARecoveryLongerThanAFirstStart(t *testing.T) {
+	engine := newFakeEngine().holding(DataVolumeNames("shop-1a2b")[0])
+	probes := 0
+	engine.execCode = func(_ string, cmd []string) int {
+		if cmd[0] != pgIsReadyTool {
+			return 0
+		}
+		probes++
+		if probes < 90 {
+			return 1
+		}
+		return 0
+	}
+	p := NewDockerPostgreSQLProvisioner(engine)
+	now := time.Unix(0, 0)
+	p.SetStartPoller(Poller{Interval: time.Second, Timeout: postgresReadyTimeout,
+		Now: func() time.Time { return now },
+		After: func(d time.Duration) <-chan time.Time {
+			now = now.Add(d)
+			c := make(chan time.Time, 1)
+			c <- now
+			return c
+		}})
+	if _, err := p.BringBack(context.Background(), pausedProject(false), testTier); err != nil {
+		t.Fatalf("gave up after %d probes: %v", probes, err)
 	}
 }

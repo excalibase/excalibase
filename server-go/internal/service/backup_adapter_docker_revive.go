@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -25,8 +28,34 @@ func (a *DockerBackupAdapter) bringBackRemoved(ctx context.Context, dc provision
 	engine := provisioner.NewDockerPostgreSQLProvisioner(dc)
 	engine.SetHostPorts(ports)
 	id, err := engine.BringBack(ctx, inst, plan.Config)
-	if err != nil || id == "" {
-		return err
+	if err != nil {
+		return &removedDatabaseError{volumes: existing, cause: err}
+	}
+	if id == "" {
+		return nil
 	}
 	return a.recordContainer(inst, id)
+}
+
+// removedDatabaseError is a removed database that could not be started again from its data.
+type removedDatabaseError struct {
+	volumes []string
+	cause   error
+}
+
+func (e *removedDatabaseError) Error() string { return e.cause.Error() }
+
+func (e *removedDatabaseError) Unwrap() error { return e.cause }
+
+const removedRefusalFormat = "The restore did not start. Nothing was changed: the database's container had been removed and the " +
+	"database could not be started again from its data. You can restore into a new project instead. " +
+	"The data is still on the server, in the volume %s."
+
+// refusalWords is what a refused in-place restore says: the way out for a removed database, else otherwise.
+func refusalWords(err error, otherwise string) string {
+	var removed *removedDatabaseError
+	if !errors.As(err, &removed) {
+		return otherwise
+	}
+	return fmt.Sprintf(removedRefusalFormat, strings.Join(removed.volumes, " and "))
 }

@@ -168,6 +168,16 @@ sleep 2; RPOINT=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
 psql_on "$PID" "INSERT INTO ledger (body) VALUES ('s')" >/dev/null
 archived "$PID" && ok "WAL shipped before the removal" || ko "no WAL reached the bucket"
 $DOCKER rm -f "excalibase-$PID-postgres" >/dev/null
+# A removed database that cannot start from its data is not replaced, and the refusal says the way out.
+VOL=$($DOCKER volume ls -q --filter label=excalibase.project="$PID")
+in_volume() { $DOCKER run --rm -v "$VOL":/d --entrypoint mv postgres:17 "/d/global/$1" "/d/global/$2"; }
+in_volume pg_control pg_control.kept
+IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$RPOINT\",\"confirmReplace\":true}")
+js=$(pg_restore_job "$PID" "$IJ")
+case "$js" in FAILED*"restore into a new project"*"$VOL"*) ok "refused, naming the way out and the volume" ;; *) ko "restore of an unstartable database: ${js:0:400}" ;; esac
+[ "$($DOCKER volume ls -q --filter label=excalibase.project="$PID")" = "$VOL" ] && ok "its data volume is still there" || ko "volume $VOL is gone"
+in_volume pg_control.kept pg_control
+st=$(pwait "$PID" ACTIVE)
 removed_at=$(restore_mark)
 IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$RPOINT\",\"confirmReplace\":true}")
 js=$(pg_restore_job "$PID" "$IJ")

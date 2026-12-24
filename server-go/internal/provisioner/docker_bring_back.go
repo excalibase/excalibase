@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -13,6 +14,10 @@ import (
 
 // EXC-1273: a paused database is a stopped container, which anything on the host may remove. A database
 // with a data volume is set up again over it before a resume.
+
+// broughtBackReadyTimeout is for a database that may recover before it takes connections, after its
+// container was removed while it ran.
+const broughtBackReadyTimeout = 5 * time.Minute
 
 const postgresPasswordEnv = "POSTGRES_PASSWORD"
 
@@ -131,7 +136,9 @@ func (p *DockerPostgreSQLProvisioner) startBroughtBack(ctx context.Context, inst
 	if err := p.docker.WaitForHealthy(ctx, id); err != nil {
 		return fmt.Errorf("wait healthy: %w", err)
 	}
-	if err := p.awaitAccepting(ctx, id); err != nil {
+	recovering := *p
+	recovering.startPoller.Timeout = broughtBackReadyTimeout
+	if err := recovering.awaitAccepting(ctx, id); err != nil {
 		return err
 	}
 	if !inst.DocumentDB {

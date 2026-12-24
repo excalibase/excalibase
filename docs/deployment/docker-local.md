@@ -1214,7 +1214,9 @@ What happens to the data then depends on when the database was made:
   resuming a paused or suspended project sets the database up again over it. Changes not yet copied to
   the backup store went with the container, so a new backup is taken then, and a restore to a time
   between the last copy and that backup is not possible. A project that still shows as active is not
-  set up again this way; its data stays in the volume.
+  resumed, but restoring it in place sets the database up again first, copies it and then restores. When
+  it cannot start from the volume, the restore is refused and says so: restore into a new project instead;
+  the volume keeps the data.
   `docker volume prune --all`, `podman volume prune`, and an old Docker's `volume prune` can still
   delete it.
 - An older Postgres or DocumentDB database keeps its data in a volume Docker gave no name. Once its

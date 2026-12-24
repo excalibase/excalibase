@@ -340,7 +340,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 func (r *InPlaceRestore) databaseToReplace(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, error) {
 	before, err := databaseBefore(ctx, cluster, inst)
 	if err != nil {
-		return before, r.refuseUncopied(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err})
+		return before, r.refuseUncopied(ctx, inst, &InPlaceRestoreError{Public: refusalWords(err, RestoreNotStarted), Cause: err})
 	}
 	return before, nil
 }
@@ -362,7 +362,7 @@ func (r *InPlaceRestore) refuseUncopied(ctx context.Context, inst *domain.Databa
 		r.alerter.DatabaseUncopiable(ctx, inst.ProjectID)
 	}
 	r.dropRestoreOrder(inst)
-	return &InPlaceRestoreError{Public: RestoreUncopied, Cause: outcome.Cause}
+	return &InPlaceRestoreError{Public: refusalWords(outcome.Cause, RestoreUncopied), Cause: outcome.Cause}
 }
 
 // finished closes a restore that replaced the database.
