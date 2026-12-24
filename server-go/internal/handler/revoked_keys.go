@@ -10,6 +10,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/revokedkeys"
 )
 
+const hdrIfNoneMatch = "If-None-Match"
+
 // RevokedKeys answers the engine's read of the revoked list (EXC-1221). The
 // answer carries a version, so a reread of an unchanged list is empty.
 func RevokedKeys(list *revokedkeys.List) http.HandlerFunc {
@@ -28,11 +30,11 @@ func RevokedKeys(list *revokedkeys.List) http.HandlerFunc {
 		sum := sha256.Sum256(body)
 		version := `"` + hex.EncodeToString(sum[:]) + `"`
 		w.Header().Set("ETag", version)
-		if r.Header.Get("If-None-Match") == version {
+		if r.Header.Get(hdrIfNoneMatch) == version {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(hdrContentType, mimeJSON)
 		_, _ = w.Write(body)
 	}
 }

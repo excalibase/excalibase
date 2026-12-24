@@ -27,34 +27,30 @@ func TestRevokedAPIKeysAreListedUntilSwept(t *testing.T) {
 	if err := s.RecordRevokedAPIKey(ctx, earlier); err != nil {
 		t.Fatal(err)
 	}
-	mine := func() (found []domain.RevokedAPIKey) {
-		rows, err := s.RevokedAPIKeys(ctx, at.Add(-2*time.Hour))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range rows {
-			if row.ProjectID == "proj-revoked" {
-				found = append(found, row)
-			}
-		}
-		return found
-	}
-	if got := mine(); len(got) != 1 || got[0] != recent {
+	if got := revokedRowsOf(t, s, "proj-revoked", at.Add(-2*time.Hour)); len(got) != 1 || got[0] != recent {
 		t.Fatalf("listed %+v", got)
 	}
 	if err := s.SweepRevokedAPIKeys(ctx, at.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	all, err := s.RevokedAPIKeys(ctx, time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range all {
-		if row.ProjectID == "proj-revoked" && row.KeyID == 1 {
-			t.Fatal("an old row survived the sweep")
-		}
+	if got := revokedRowsOf(t, s, "proj-revoked", time.Time{}); len(got) != 1 {
+		t.Fatalf("after the sweep: %+v", got)
 	}
 	if err := s.RecordRevokedAPIKey(ctx, domain.RevokedAPIKey{ProjectID: "p"}); err == nil {
 		t.Fatal("a row without a key was written")
 	}
+}
+
+func revokedRowsOf(t *testing.T, s *Store, projectID string, since time.Time) (found []domain.RevokedAPIKey) {
+	t.Helper()
+	rows, err := s.RevokedAPIKeys(context.Background(), since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.ProjectID == projectID {
+			found = append(found, row)
+		}
+	}
+	return found
 }
