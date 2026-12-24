@@ -161,6 +161,19 @@ SSH tunnel).
 | `TAG` | the release this bundle came with (`1.10.0`) | Image tag of the platform services; set it to move to another release |
 | `AIO_EDGE_SUBNET` / `AIO_DATAPLANE_SUBNET` | `10.203.250.0/28` / `10.203.250.16/28` | Change if they clash with your network |
 
+### MySQL projects: asynchronous I/O slots
+
+Every MySQL server takes a share of the host's `fs.aio-max-nr` when it starts. The kernel's default of 65536
+fills at a few dozen servers, and the next one does not start (`io_setup() failed with EAGAIN` in its log), however
+much memory is free. As root on the host (skip it if `sysctl fs.aio-max-nr` already shows more):
+
+```bash
+echo "fs.aio-max-nr = 1048576" > /etc/sysctl.d/90-excalibase-aio.conf
+sysctl -p /etc/sysctl.d/90-excalibase-aio.conf
+```
+
+Nothing needs a restart. Podman hosts need the same.
+
 ## Object storage
 
 The `objectstore` service ([RustFS](https://github.com/rustfs/rustfs),
