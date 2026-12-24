@@ -105,7 +105,7 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
                 <MinorUpgradeCard project={project} />
                 {maintenanceupdates && postgres && hasMaintenanceWindow(project) && <MaintenanceCard project={project} />}
                 <MajorUpgradeCard project={project} />
-                {postgres && <ClusterSettingsCard project={project} />}
+                <ClusterSettingsCard project={project} />
               </>
             )}
             <LifecycleCard project={project} />

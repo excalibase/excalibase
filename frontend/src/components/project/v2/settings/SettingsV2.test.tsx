@@ -48,6 +48,11 @@ describe('project Settings page', () => {
     expect(screen.getByTestId('backup-config-card')).toHaveTextContent('7 days');
   });
 
+  test('a MySQL project has the card its disk grows from', async () => {
+    await open({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' });
+    expect(await screen.findByTestId('cluster-settings-card')).toBeInTheDocument();
+  });
+
   test('a project with no database says so, offers Add a database and shows no backup or lifecycle cards', async () => {
     await open({ noDatabase: true, canAddDatabase: true });
     expect(screen.getByTestId('settings-no-database')).toBeInTheDocument();
