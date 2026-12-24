@@ -603,6 +603,13 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 	})
 }
 
+// SetDisk asks the running cluster for a bigger disk; settings and pods stay as they are.
+func (p *MySQLProvisioner) SetDisk(ctx context.Context, namespace, projectID, disk string) error {
+	return p.updateCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return k8s.WithMySQLDisk(cluster, disk)
+	})
+}
+
 // Deprovision removes the cluster (waited out, so MOCO's finalizer releases
 // its volumes) and then the namespace, and returns once both are observed gone.
 func (p *MySQLProvisioner) Deprovision(ctx context.Context, namespace, projectID string) error {

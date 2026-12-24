@@ -259,7 +259,12 @@ func dataDiskMessage(_ *domain.DatabaseInstance, at float64) string {
 // refuses writes and goes on reading (EXC-1244).
 func diskMessage(inst *domain.DatabaseInstance, at float64) string {
 	if inst.DBType == domain.MySQL {
-		return fmt.Sprintf(mysqlDiskMessage, at)
+		// The Free plan's disk is fixed.
+		grow := "make the disk larger in Project settings, "
+		if inst.Tier == domain.Free {
+			grow = ""
+		}
+		return fmt.Sprintf(mysqlDiskMessage, at, grow)
 	}
 	return fmt.Sprintf(databaseDiskMessage, at, whatAFullDiskDoes(inst))
 }

@@ -163,9 +163,6 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	if err := s.requireKubernetes(inst); err != nil {
 		return err
 	}
-	if err := requirePostgres(inst); err != nil {
-		return err
-	}
 	tier, err := s.tierConfig(ctx, inst.Tier)
 	if err != nil {
 		return err
@@ -173,6 +170,10 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	limit, err := resource.ParseQuantity(tier.MaxStorageSize)
 	if err != nil {
 		return fmt.Errorf("tier %s maximum disk %q: %w", inst.Tier, tier.MaxStorageSize, err)
+	}
+	ask := diskGrowth{size: size, requested: requested, limit: limit, plan: tier.MaxStorageSize}
+	if inst.DBType == domain.MySQL {
+		return s.resizeMySQLStorage(ctx, inst, ask)
 	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
@@ -182,11 +183,8 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	if err != nil {
 		return err
 	}
-	if requested.Cmp(current) <= 0 {
-		return fmt.Errorf("%w: the disk is %s and %s is not larger", ErrStorageShrink, current.String(), size)
-	}
-	if requested.Cmp(limit) > 0 {
-		return fmt.Errorf("%w: the %s plan allows up to %s", ErrStorageAbovePlan, inst.Tier, tier.MaxStorageSize)
+	if err := ask.requireLargerWithinPlan(current, inst.Tier); err != nil {
+		return err
 	}
 	if err := s.k8sClient.ClusterVolumesExpandable(ctx, inst.Namespace, cluster.GetName()); err != nil {
 		return err

@@ -42,3 +42,21 @@ func TestMySQLConfigLeavesBinlogRemovalToThePlatform(t *testing.T) {
 		t.Errorf("an older database expires at %v; nothing purges it, so MySQL's own default stays", older["binlog_expire_logs_seconds"])
 	}
 }
+
+func TestWithMySQLDiskAsksForTheNewSizeAndKeepsTheRest(t *testing.T) {
+	cluster, err := BuildMySQLCluster(mysqlOpts(standardPlan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grown, err := WithMySQLDisk(cluster, "100Gi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, err := MySQLClusterDisk(grown)
+	before, _ := MySQLClusterDisk(cluster)
+	class, _ := mysqlStorageClass(grown)
+	wantClass, _ := mysqlStorageClass(cluster)
+	if err != nil || disk.String() != "112Gi" || before.String() == "112Gi" || class != wantClass {
+		t.Fatalf("disk %s (source %s), class %q: %v", disk.String(), before.String(), class, err)
+	}
+}

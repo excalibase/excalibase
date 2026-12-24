@@ -41,7 +41,7 @@ const (
 	databaseDiskMessage = "The database disk is over %.0f%% full, counting your data and the files waiting " +
 		"to be uploaded as backups. %s"
 	mysqlDiskMessage = "Your MySQL database disk is over %.0f%% full (data and change logs). When it is full, " +
-		"writes fail; reading still works. To avoid this, delete data you do not need, or move to a bigger plan. " +
+		"writes fail; reading still works. To avoid this, delete data you do not need, %sor move to a bigger plan. " +
 		"Need help? Contact support"
 	oomReason = "OOMKilled"
 )

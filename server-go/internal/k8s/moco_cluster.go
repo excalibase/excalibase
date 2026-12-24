@@ -380,6 +380,30 @@ func WithMySQLTier(cluster *unstructured.Unstructured, plan config.TierConfig, d
 	return applyMySQLPlan(cluster, plan, disk, "")
 }
 
+// WithMySQLDisk is a copy of the cluster on that plan disk and nothing else changed; one made with room
+// gets the new disk's room on top. MOCO grows the volumes while the instances run.
+func WithMySQLDisk(cluster *unstructured.Unstructured, disk string) (*unstructured.Unstructured, error) {
+	out := cluster.DeepCopy()
+	if HasDiskRoom(out) {
+		disk = volumeForPlanDisk(out, disk)
+	}
+	claims, _, _ := unstructured.NestedSlice(out.Object, "spec", "volumeClaimTemplates")
+	for _, raw := range claims {
+		claim, _ := raw.(map[string]interface{})
+		if name, _, _ := unstructured.NestedString(claim, "metadata", "name"); name != mysqlDataClaim {
+			continue
+		}
+		if err := unstructured.SetNestedField(claim, disk, "spec", "resources", "requests", "storage"); err != nil {
+			return nil, err
+		}
+		if err := unstructured.SetNestedSlice(out.Object, claims, "spec", "volumeClaimTemplates"); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("cluster %s has no %s claim", cluster.GetName(), mysqlDataClaim)
+}
+
 // WithMySQLImage is a copy of the cluster running another image.
 func WithMySQLImage(cluster *unstructured.Unstructured, image string) (*unstructured.Unstructured, error) {
 	out := cluster.DeepCopy()
