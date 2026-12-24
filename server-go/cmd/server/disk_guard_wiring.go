@@ -31,6 +31,13 @@ func startDiskGuard(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k
 			// no guard was started, so there is nothing to stop
 		}
 	}
+	guard := newDiskGuard(cfg, sqlStore, provisioning, alerts, mail)
+	return guard.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, diskGuardLockID)))
+}
+
+// newDiskGuard is the guard as the operator configured it.
+func newDiskGuard(cfg config.AppConfig, sqlStore storage.PlatformStore, provisioning *service.ProvisioningService,
+	alerts *service.AlertingService, mail email.Sender) *service.DiskGuard {
 	// The metrics loop mails what the guard raises.
 	guard := service.NewDiskGuard(provisioning, alerts, customerDiskNotices(cfg, sqlStore, alerts, mail))
 	if notifier := adminAlertNotifier(cfg, sqlStore, mail, alerts); notifier != nil {
@@ -39,5 +46,5 @@ func startDiskGuard(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k
 	if !config.DiskGuardEnabled() {
 		guard.SwitchOff()
 	}
-	return guard.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, diskGuardLockID)))
+	return guard
 }
