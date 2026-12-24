@@ -106,7 +106,7 @@ func TestAClusterRestoredInPlaceRefusesARestoreByPosition(t *testing.T) {
 	rebuilt := restoreHistory{jobs: []domain.RestoreJob{{Status: domain.RestoreStatusCompleted}}}
 	untouched := restoreHistory{jobs: []domain.RestoreJob{{Status: domain.RestoreStatusFailed, CurrentStep: domain.RestoreStepSafetyBackup}}}
 	for kind, req := range positions() {
-		adapter, _ := inPlaceAdapter(t, "completed")
+		adapter, mock := inPlaceAdapter(t, "completed")
 		adapter.SetRestoreHistory(rebuilt)
 		_, err := adapter.InPlaceRecoveryTarget(context.Background(), backedUpSource(), req)
 		requireRefusedPosition(t, kind+" in place", err, "choose a time, or a backup")
@@ -116,8 +116,41 @@ func TestAClusterRestoredInPlaceRefusesARestoreByPosition(t *testing.T) {
 		}
 		requireRefusedPosition(t, kind+" check", checker.CheckRestoreTarget(context.Background(), backedUpSource(), req), "choose a time, or a backup")
 		adapter.SetRestoreHistory(untouched)
+		withSourceBackup(mock, cnpgBackup("one", "src-postgres", "completed", "20261007T120000"))
 		if err := checker.CheckRestoreTarget(context.Background(), backedUpSource(), req); err != nil {
 			t.Errorf("%s with no rebuild: %v", kind, err)
 		}
+	}
+}
+
+// CloudNativePG takes a transaction id or a restore point name only with a backup ID (webhook,
+// validateRecoveryTarget), so the choice is made, or refused, before anything is touched.
+func TestAClusterNeverGuessesTheBackupOfATransactionOrName(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{"xid", "name"} {
+		req := positions()[kind]
+		adapter, mock := inPlaceAdapter(t, "completed")
+		requireRefusedPosition(t, kind+" with no backup", adapter.CheckRestoreTarget(ctx, backedUpSource(), req), "no completed backup")
+		withSourceBackup(mock, cnpgBackup("one", "src-postgres", "completed", "20261007T120000"))
+		target, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
+		if err != nil || target["backupID"] != "20261007T120000" {
+			t.Errorf("%s with one backup: %v %v", kind, target, err)
+		}
+		withSourceBackup(mock, cnpgBackup("two", "src-postgres", "completed", "20261008T120000"))
+		requireRefusedPosition(t, kind+" check", adapter.CheckRestoreTarget(ctx, backedUpSource(), req), positionNeedsBackup)
+		_, err = adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
+		requireRefusedPosition(t, kind+" in place", err, positionNeedsBackup)
+		req.BackupID = "two"
+		if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), req); err != nil {
+			t.Errorf("%s from a named backup: %v", kind, err)
+		}
+	}
+	// CloudNativePG picks the backup of an LSN by position itself.
+	adapter, mock := inPlaceAdapter(t, "completed")
+	withSourceBackup(mock, cnpgBackup("one", "src-postgres", "completed", "20261007T120000"))
+	withSourceBackup(mock, cnpgBackup("two", "src-postgres", "completed", "20261008T120000"))
+	target, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), positions()["lsn"])
+	if err != nil || target["backupID"] != nil {
+		t.Errorf("lsn: %v %v", target, err)
 	}
 }

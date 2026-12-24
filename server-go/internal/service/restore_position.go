@@ -20,6 +20,7 @@ const (
 		"because it does not say which history it belongs to; choose a time, or a backup"
 	positionNeedsBackup = "this project has several backups and nothing says which of them precedes that position; " +
 		"name the backup taken before it together with it, or choose a time"
+	positionNoBackup = "this project has no completed backup to restore from yet"
 )
 
 func byPosition(req domain.RestoreRequest) bool {
@@ -112,9 +113,37 @@ func noteSegment(name string) (uint64, bool) {
 
 var _ RestoreTargetChecker = (*K8sBackupAdapter)(nil)
 
-// CheckRestoreTarget refuses a position on a project restored in place before a restore is filed.
+// CheckRestoreTarget refuses, before a restore is filed, a position on a project restored in place and one
+// that does not say which backup it follows.
 func (a *K8sBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) error {
-	return a.refusePositionAfterRebuild(ctx, inst.ProjectID, req)
+	_, err := a.positionRequest(ctx, inst, req)
+	return err
+}
+
+// positionRequest is req with the backup a transaction id or a restore point name is replayed from.
+// CloudNativePG takes neither without one (its webhook's validateRecoveryTarget), and would say so only once
+// the database being replaced is gone: the only completed backup is named for it, several are not guessed
+// among. An LSN it places by itself.
+func (a *K8sBackupAdapter) positionRequest(ctx context.Context, src *domain.DatabaseInstance, req domain.RestoreRequest) (domain.RestoreRequest, error) {
+	if err := a.refusePositionAfterRebuild(ctx, src.ProjectID, req); err != nil {
+		return req, err
+	}
+	if req.BackupID != "" || (req.TargetXID == "" && req.TargetName == "") {
+		return req, nil
+	}
+	listed, err := a.List(ctx, src)
+	if err != nil {
+		return req, err
+	}
+	completed := slices.DeleteFunc(listed, func(b BackupRef) bool { return b.Status != backupStatusCompleted })
+	switch len(completed) {
+	case 0:
+		return req, &RestoreTargetError{Message: positionNoBackup}
+	case 1:
+		req.BackupID = completed[0].ID
+		return req, nil
+	}
+	return req, &RestoreTargetError{Message: positionNeedsBackup}
 }
 
 func (a *K8sBackupAdapter) refusePositionAfterRebuild(ctx context.Context, projectID string, req domain.RestoreRequest) error {
