@@ -163,7 +163,7 @@ func runStatsScript(ctx context.Context, exec roleSQLExecer, inst *domain.Databa
 	version := probeServerVersionNum(ctx, exec, database)
 	out, err := exec(ctx, queryStatsPsql(database, version, script), "")
 	if err != nil {
-		return "", fmt.Errorf("read query statistics of %s: %w", inst.ProjectID, err)
+		return "", fmt.Errorf("run the query statistics script of %s: %w", inst.ProjectID, err)
 	}
 	return psqlAnswer(out), nil
 }

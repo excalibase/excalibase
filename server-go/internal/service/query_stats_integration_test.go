@@ -250,3 +250,42 @@ func TestIntegration_SlowQueriesWithstandTheOwnersDatabaseSettings(t *testing.T)
 		t.Fatalf("report = %+v", report)
 	}
 }
+
+// EXC-1254: the owner drops the public schema and makes it again, which takes
+// the extension with it; turning statistics on brings it back with no restart.
+func TestIntegration_EnableQueryStatsAfterThePublicSchemaWasRemade(t *testing.T) {
+	for name, start := range map[string]func(*testing.T) *rolePostgres{
+		"postgres 16":            startStatsPostgres,
+		"oldest catalogued CNPG": startStatsCNPGPostgres,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pg := start(t)
+			statsWorkload(t, pg)
+			pg.psql(t, "DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+			stats := statsService(pg)
+			assertReportedOff(t, stats)
+
+			svc, _, mock := setupClusterChangeTest(t)
+			if err := svc.EnableQueryStats(context.Background(), testOpsDB); err != nil {
+				t.Fatal(err)
+			}
+			reportPrimary(t, mock)
+			svc.k8sClient = statsPrimary{MockClient: mock, run: pg.execer()}
+			for range 2 {
+				if err := svc.EnableQueryStats(context.Background(), testOpsDB); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			report, err := stats.List(context.Background(), "p1", "total", 10)
+			if err != nil || !report.Enabled {
+				t.Fatalf("statistics still off: %+v, %v", report, err)
+			}
+			pg.psql(t, `DO $$ BEGIN
+  IF NOT has_table_privilege('excalibase_app', 'public.pg_stat_statements', 'SELECT') THEN
+    RAISE EXCEPTION 'the grant a new project has is missing';
+  END IF;
+END $$`)
+		})
+	}
+}
