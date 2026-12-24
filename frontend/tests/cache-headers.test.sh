@@ -1,6 +1,7 @@
 #!/bin/sh
 # Studio's page must be revalidated on every load, while hashed assets cache for long:
-# index.html (and the SPA fallback) answer Cache-Control: no-cache, /assets/* answer
+# index.html (and the SPA fallback) answer Cache-Control: "public, no-cache, no-transform" (no-transform keeps a
+# proxy in front from adding its own script, which the page policy then blocks), /assets/* answer
 # "public, max-age=..., immutable", and a missing /assets/* file is a real 404, never the
 # SPA page (a stale page asking for a renamed chunk got HTML back and failed with
 # "Failed to fetch dynamically imported module").
@@ -32,7 +33,7 @@ cache_control() { headers "$1" | grep -i '^cache-control:' | tr 'A-Z' 'a-z'; }
 
 # The page and the SPA fallback are revalidated every time.
 for path in / /index.html /admin /some/deep/route; do
-  if [ "$(cache_control "$path")" = "cache-control: no-cache" ]; then pass "$path is no-cache"; else fail "$path Cache-Control: '$(cache_control "$path")'"; fi
+  if [ "$(cache_control "$path")" = "cache-control: public, no-cache, no-transform" ]; then pass "$path is no-cache, not to be rewritten"; else fail "$path Cache-Control: '$(cache_control "$path")'"; fi
 done
 # Hashed assets stay long-lived and immutable.
 cc=$(cache_control /assets/index-abc12345.js)
