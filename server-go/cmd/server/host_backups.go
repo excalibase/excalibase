@@ -50,7 +50,8 @@ func startHostMySQLBackups(adapter *service.HostMySQLBackupAdapter, store storag
 // hostPostgresBackupAdapter backs a single host's Postgres projects up into
 // bucket and restores them on the host ports they hold.
 func hostPostgresBackupAdapter(records storage.BackupRecordStore, ports provisioner.HostPortAllocator, store storage.InstanceStore,
-	runner service.BackupRunner, uploader service.S3Uploader, bucket string, docker provisioner.DockerClient) *service.DockerBackupAdapter {
+	runner service.BackupRunner, uploader service.S3Uploader, bucket string, docker provisioner.DockerClient,
+	streamer service.ContainerStreamer) *service.DockerBackupAdapter {
 	adapter := service.NewDockerBackupAdapter(service.DockerBackupAdapterConfig{
 		Runner:    runner,
 		Uploader:  uploader,
@@ -60,6 +61,7 @@ func hostPostgresBackupAdapter(records storage.BackupRecordStore, ports provisio
 		Instances: store,
 	})
 	adapter.SetDockerClient(docker)
+	adapter.SetStreamer(streamer)
 	adapter.SetHostPorts(ports)
 	return adapter
 }

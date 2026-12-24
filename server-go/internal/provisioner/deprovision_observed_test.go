@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // fastPoller advances its clock one interval per look, so a wait that never
@@ -54,7 +55,8 @@ func (d *deprovisionDocker) ContainerStatus(_ context.Context, id string) (strin
 	return "running", nil
 }
 func (d *deprovisionDocker) WaitForHealthy(context.Context, string) error { return nil }
-func (d *deprovisionDocker) ExecInContainer(context.Context, string, []string) (int, error) {
+func (d *deprovisionDocker) ExecInContainer(_ context.Context, _ string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	return 0, nil
 }
 func (d *deprovisionDocker) CopyToContainer(context.Context, string, string, io.Reader) error {
@@ -69,7 +71,8 @@ func (d *deprovisionDocker) CreateContainerSpec(context.Context, ContainerSpec) 
 func (d *deprovisionDocker) ContainerState(context.Context, string) (ContainerState, error) {
 	return ContainerState{}, nil
 }
-func (d *deprovisionDocker) ExecInContainerStdin(context.Context, string, []string, string) (string, error) {
+func (d *deprovisionDocker) ExecInContainerStdin(_ context.Context, _ string, cmd []string, _ string) (string, error) {
+	proxyexec.Check(cmd)
 	return "", nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 const (
@@ -25,6 +26,7 @@ type guardExec struct {
 }
 
 func (g *guardExec) ExecInContainerStdin(_ context.Context, _ string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	call := len(g.sent)
 	g.cmds = append(g.cmds, cmd)
 	g.sent = append(g.sent, stdin)

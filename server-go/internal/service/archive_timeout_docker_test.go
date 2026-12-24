@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // archiveDocker answers SHOW archive_timeout from a table and records every statement it is sent.
@@ -20,7 +21,8 @@ type archiveDocker struct {
 	err     error
 }
 
-func (d *archiveDocker) ExecInContainerStdin(_ context.Context, id string, _ []string, stdin string) (string, error) {
+func (d *archiveDocker) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	if d.err != nil {
 		return "", d.err
 	}

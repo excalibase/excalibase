@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // statsDocker answers the preload read with preload and records every stdin script.
@@ -22,6 +23,7 @@ func newStatsDocker(preload string) *statsDocker {
 }
 
 func (s *statsDocker) ExecInContainerStdin(_ context.Context, _ string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	s.cmds = append(s.cmds, cmd)
 	s.scripts = append(s.scripts, stdin)
 	if strings.Contains(stdin, "SHOW shared_preload_libraries") {

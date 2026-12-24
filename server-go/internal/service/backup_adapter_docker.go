@@ -58,6 +58,7 @@ type S3Uploader interface {
 type DockerBackupAdapter struct {
 	runner    BackupRunner
 	uploader  S3Uploader
+	streamer  ContainerStreamer
 	records   storage.BackupRecordStore
 	bucket    string
 	keyPrefix string

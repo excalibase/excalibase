@@ -123,7 +123,7 @@ func TestAPodDumpRunsInTheMOCOPrimaryForMySQLAndThePostgresPrimaryOtherwise(t *t
 	cluster.SetName(k8s.MySQLClusterName(mysqlInst.Infra))
 	pods.CRDs[mysqlInst.Namespace+"/"+cluster.GetName()] = cluster
 	streamer := NewPodDumpStreamer(pods)
-	if err := streamer.StreamDump(context.Background(), mysqlInst, []string{"x"}, io.Discard); err != nil {
+	if err := streamer.StreamDump(context.Background(), mysqlInst, []string{"psql"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if pods.pod != "moco-"+cluster.GetName()+"-2" || pods.container != provisioner.MOCOMySQLContainer {
@@ -132,11 +132,11 @@ func TestAPodDumpRunsInTheMOCOPrimaryForMySQLAndThePostgresPrimaryOtherwise(t *t
 	pgInst := heldTestInstance(domain.ModeK8s)
 	pgInst.Infra = domain.NewInfraNames(heldTestDatabase)
 	pods.CRDs[pgInst.Namespace+"/"+pgInst.Infra.PostgresCluster()] = postgresClusterReporting(pgInst, "")
-	if err := streamer.StreamDump(context.Background(), pgInst, []string{"x"}, io.Discard); err == nil {
+	if err := streamer.StreamDump(context.Background(), pgInst, []string{"psql"}, io.Discard); err == nil {
 		t.Fatal("a Postgres cluster that reports no primary is never guessed")
 	}
 	pods.CRDs[pgInst.Namespace+"/"+pgInst.Infra.PostgresCluster()] = postgresClusterReporting(pgInst, pgInst.Infra.PostgresPod(3))
-	if err := streamer.StreamDump(context.Background(), pgInst, []string{"x"}, io.Discard); err != nil {
+	if err := streamer.StreamDump(context.Background(), pgInst, []string{"psql"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if pods.pod != pgInst.Infra.PostgresPod(3) || pods.container != defaultPostgresSuperuser {
@@ -156,7 +156,7 @@ func TestAPostgresPodDumpWithNoClusterOrNoInfraNamesFailsWithoutRunning(t *testi
 	withNames.Infra = domain.NewInfraNames(heldTestDatabase)
 	noNames := heldTestInstance(domain.ModeK8s)
 	for name, inst := range map[string]*domain.DatabaseInstance{"no cluster": withNames, "no infra names": noNames} {
-		if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"x"}, io.Discard); err == nil || pods.pod != "" {
+		if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"psql"}, io.Discard); err == nil || pods.pod != "" {
 			t.Fatalf("%s: no dump: %v in %q", name, err, pods.pod)
 		}
 	}
@@ -166,7 +166,7 @@ func TestAMySQLPodDumpWithNoClusterFails(t *testing.T) {
 	inst := heldMySQLInstance(domain.ModeK8s)
 	inst.Infra = domain.NewInfraNames(heldTestDatabase)
 	pods := &recordingPods{MockClient: k8s.NewMockClient()}
-	if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"x"}, io.Discard); err == nil || pods.pod != "" {
+	if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"psql"}, io.Discard); err == nil || pods.pod != "" {
 		t.Fatalf("no cluster, no dump: %v in %q", err, pods.pod)
 	}
 }
@@ -178,7 +178,7 @@ func TestAMySQLPodDumpWhereMOCOReportsNoPrimaryFails(t *testing.T) {
 	cluster := &unstructured.Unstructured{Object: map[string]interface{}{}}
 	cluster.SetName(k8s.MySQLClusterName(inst.Infra))
 	pods.CRDs[inst.Namespace+"/"+cluster.GetName()] = cluster
-	if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"x"}, io.Discard); err == nil || pods.pod != "" {
+	if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"psql"}, io.Discard); err == nil || pods.pod != "" {
 		t.Fatalf("no reported primary, no dump: %v in %q", err, pods.pod)
 	}
 }

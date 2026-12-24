@@ -11,6 +11,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // fakeDockerSDK lets us drive the runner without a real daemon.
@@ -26,6 +27,7 @@ type fakeDockerSDK struct {
 }
 
 func (f *fakeDockerSDK) ContainerExecCreate(_ context.Context, _ string, opts container.ExecOptions) (container.ExecCreateResponse, error) {
+	proxyexec.Check(opts.Cmd)
 	f.createCalls++
 	f.cmdSeen = opts.Cmd
 	f.envSeen = opts.Env

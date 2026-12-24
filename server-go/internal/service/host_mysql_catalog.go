@@ -212,15 +212,17 @@ func expiredHostMySQLRuns(runs []hostMySQLRun, cutoff time.Time) []hostMySQLRun 
 
 const binlogBase = "binlog."
 
+const notABinlogFile = "%q is not a binlog file"
+
 // binlogIndex reads "binlog.000123" as 123.
 func binlogIndex(file string) (int, error) {
 	digits, ok := strings.CutPrefix(file, binlogBase)
 	if !ok || digits == "" || strings.ContainsAny(digits, "/\\") {
-		return 0, fmt.Errorf("%q is not a binlog file", file)
+		return 0, fmt.Errorf(notABinlogFile, file)
 	}
 	index, err := strconv.Atoi(digits)
 	if err != nil || index < 0 {
-		return 0, fmt.Errorf("%q is not a binlog file", file)
+		return 0, fmt.Errorf(notABinlogFile, file)
 	}
 	return index, nil
 }

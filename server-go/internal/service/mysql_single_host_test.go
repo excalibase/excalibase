@@ -17,6 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // EXC-592: MySQL projects on a single Docker or Podman host.
@@ -125,9 +126,13 @@ func (h *hostEngine) ContainerState(_ context.Context, id string) (provisioner.C
 
 func (h *hostEngine) WaitForHealthy(context.Context, string) error { return nil }
 
-func (h *hostEngine) ExecInContainer(context.Context, string, []string) (int, error) { return 0, nil }
+func (h *hostEngine) ExecInContainer(_ context.Context, _ string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
+	return 0, nil
+}
 
-func (h *hostEngine) ExecInContainerStdin(_ context.Context, id string, _ []string, stdin string) (out string, err error) {
+func (h *hostEngine) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (out string, err error) {
+	proxyexec.Check(cmd)
 	if strings.Contains(stdin, pgroles.RoleSQLDoneMarker) {
 		defer func() { out += pgroles.RoleSQLDoneMarker }()
 	}

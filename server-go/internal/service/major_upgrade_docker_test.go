@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // upgradeEngine is a container engine with one project's Postgres on it. The
@@ -189,6 +190,7 @@ func (e *upgradeEngine) loaded(c *engineContainer) bool {
 }
 
 func (e *upgradeEngine) ExecInContainer(_ context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	c := e.find(id)
 	if c == nil || !c.running {
 		return 1, errors.New("not running")
@@ -202,6 +204,7 @@ func (e *upgradeEngine) ExecInContainer(_ context.Context, id string, cmd []stri
 }
 
 func (e *upgradeEngine) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	c := e.find(id)
 	if c == nil || !c.running {
 		return "", errors.New("not running")

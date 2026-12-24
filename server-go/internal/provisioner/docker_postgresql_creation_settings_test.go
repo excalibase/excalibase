@@ -8,6 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 func provisionedWith(t *testing.T, plan config.TierConfig, documentDB bool) *mockDockerClient {
@@ -121,6 +122,7 @@ func TestSetCreationSettings_ReportsAFailedStartAndAFailedExec(t *testing.T) {
 
 type execFailing struct{ *mockDockerClient }
 
-func (e *execFailing) ExecInContainer(context.Context, string, []string) (int, error) {
+func (e *execFailing) ExecInContainer(_ context.Context, _ string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	return 0, errors.New("exec refused")
 }

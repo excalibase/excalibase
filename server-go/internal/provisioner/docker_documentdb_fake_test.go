@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // fakeEngine is a Docker engine in memory where a container's id is its name,
@@ -156,6 +157,7 @@ func (f *fakeEngine) ContainerState(_ context.Context, id string) (ContainerStat
 func (f *fakeEngine) WaitForHealthy(context.Context, string) error { return nil }
 
 func (f *fakeEngine) ExecInContainer(_ context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "exec:"+id+":"+cmd[0])
@@ -166,6 +168,7 @@ func (f *fakeEngine) ExecInContainer(_ context.Context, id string, cmd []string)
 }
 
 func (f *fakeEngine) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.record("stdin:" + id); err != nil {

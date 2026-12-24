@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // EXC-1213 on a single host: the same walk over every engine call.
@@ -129,6 +130,7 @@ func (h *faultyPostgresHost) WaitForHealthy(ctx context.Context, id string) erro
 }
 
 func (h *faultyPostgresHost) ExecInContainer(ctx context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	// A probe is asked until a deadline of minutes, so it fails only once.
 	if err := h.fail("Exec " + id); err != nil && h.seen == h.at {
 		return 0, err
@@ -137,6 +139,7 @@ func (h *faultyPostgresHost) ExecInContainer(ctx context.Context, id string, cmd
 }
 
 func (h *faultyPostgresHost) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	if err := h.fail("ExecStdin " + id); err != nil {
 		return "", err
 	}
@@ -302,6 +305,7 @@ func (h *faultyMySQLHost) CopyToContainer(ctx context.Context, id, dst string, c
 }
 
 func (h *faultyMySQLHost) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	if err := h.fail("ExecStdin " + id); err != nil {
 		return "", err
 	}

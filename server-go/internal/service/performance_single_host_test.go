@@ -8,6 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // execInContainer answers a single host's psql: the answer by a word of the command, and what it was asked.
@@ -19,6 +20,7 @@ type execInContainer struct {
 }
 
 func (e *execInContainer) ExecInContainerStdin(_ context.Context, container string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	joined := strings.Join(cmd, " ") + " " + stdin
 	e.commands = append(e.commands, joined)
 	e.targets = append(e.targets, container)

@@ -17,6 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // recordingDocker is an engine whose container ids are their names. It keeps
@@ -97,11 +98,13 @@ func (r *recordingDocker) ContainerState(context.Context, string) (provisioner.C
 }
 func (r *recordingDocker) WaitForHealthy(context.Context, string) error { return nil }
 func (r *recordingDocker) ExecInContainer(_ context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	r.calls = append(r.calls, "exec:"+id+":"+cmd[0])
 	r.execs = append(r.execs, recordedExec{container: id, cmd: cmd})
 	return 0, nil
 }
 func (r *recordingDocker) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	r.calls = append(r.calls, "stdin:"+id)
 	r.stdin = append(r.stdin, recordedCopy{container: id, body: []byte(stdin)})
 	r.execs = append(r.execs, recordedExec{container: id, cmd: cmd})

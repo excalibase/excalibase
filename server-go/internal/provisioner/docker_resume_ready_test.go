@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // startingDocker answers pg_isready as a server still starting does, for the first few probes.
@@ -16,6 +18,7 @@ type startingDocker struct {
 }
 
 func (s *startingDocker) ExecInContainer(ctx context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	if len(cmd) > 0 && cmd[0] == "pg_isready" {
 		s.probes++
 		if s.probes <= s.notReady {

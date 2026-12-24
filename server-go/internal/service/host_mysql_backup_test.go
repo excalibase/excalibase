@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 const hostBucket = "excalibase-backups"
@@ -25,9 +27,13 @@ type fakeStreamer struct {
 	scripts []string
 	dump    string
 	failOn  string
+	// files are the containers' files, served as tar answers them; cut ends that stream early.
+	files map[string][]byte
+	cut   int
 }
 
 func (f *fakeStreamer) StreamExec(_ context.Context, container string, cmd []string, dst io.Writer) error {
+	proxyexec.Check(cmd)
 	script := strings.Join(cmd, " ")
 	f.mu.Lock()
 	f.scripts = append(f.scripts, container+": "+script)
@@ -35,11 +41,33 @@ func (f *fakeStreamer) StreamExec(_ context.Context, container string, cmd []str
 	if f.failOn != "" && strings.Contains(script, f.failOn) {
 		return errors.New("exited 2: " + f.failOn + " failed")
 	}
+	// tar -cf - -C <dir> -- '<binlog>'
+	if words := strings.Fields(cmd[len(cmd)-1]); len(words) == 7 && words[0] == "tar" {
+		name := strings.Trim(words[6], "'")
+		return f.tarFile(container+":"+words[4]+name, name, dst)
+	}
 	if strings.Contains(script, "mysqldump") {
 		_, err := io.WriteString(dst, f.dump)
 		return err
 	}
 	return nil
+}
+
+func (f *fakeStreamer) tarFile(key, name string, dst io.Writer) error {
+	body, ok := f.files[key]
+	if !ok {
+		return errors.New("exited 2: no such file")
+	}
+	var archive bytes.Buffer
+	if _, err := archive.ReadFrom(tarOf(name, body)); err != nil {
+		return err
+	}
+	stream := archive.Bytes()
+	if f.cut > 0 {
+		stream = stream[:f.cut]
+	}
+	_, err := dst.Write(stream)
+	return err
 }
 
 func (f *fakeStreamer) ran(fragment string) []string {
@@ -84,6 +112,7 @@ func newHostBackupFixture(t *testing.T) *hostBackupFixture {
 		Docker: f.engine, MySQL: mysql, Streamer: f.streamer, Uploader: f.store, Records: f.records,
 		Bucket: hostBucket, KeyPrefix: "backups/", Instances: instances,
 	})
+	f.streamer.files = f.engine.files
 	f.adapter.SetClock(func() time.Time { return *f.clock })
 	f.engine.answer = f.answer
 	port := 3306
@@ -392,5 +421,19 @@ func TestHostMySQLRestoreOfARunWithoutItsDumpFails(t *testing.T) {
 	delete(f.store.objects, hostBucket+"/backups/p1/mysql/runs/20261011-100000-"+serverA+"/dump.sql.gz")
 	if _, err := f.adapter.InPlaceRecoveryTarget(ctx, f.inst, domain.RestoreRequest{BackupID: "20261011-100000"}); err == nil {
 		t.Fatal("a run without its dump was accepted")
+	}
+}
+
+// EXC-1232: a binlog is read through an exec, and one that did not arrive whole is not stored: a stored name
+// is never shipped again.
+func TestHostMySQLNeverStoresABinlogTheStreamCutShort(t *testing.T) {
+	f := newHostBackupFixture(t)
+	f.setBinlogs("excalibase-p1-mysql")
+	f.streamer.cut = 520
+	if _, err := f.adapter.TriggerManual(context.Background(), f.inst); err == nil {
+		t.Fatal("a cut binlog reported success")
+	}
+	if binlogs := f.keys("backups/p1/mysql/binlogs/"); len(binlogs) != 0 {
+		t.Fatalf("stored %v", binlogs)
 	}
 }

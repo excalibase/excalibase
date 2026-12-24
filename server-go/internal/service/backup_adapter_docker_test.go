@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -214,6 +213,7 @@ func setupDockerAdapter(t *testing.T) (*DockerBackupAdapter, *storage.FileSystem
 		Bucket:   "test-backups",
 	})
 	adapter.SetDatabaseProbe(alwaysAnswers{})
+	adapter.SetStreamer(engineFiles{adapter})
 	adapter.SetRestorePlanSource(enterprisePlan())
 	store.Create(&domain.DatabaseInstance{
 		ProjectID:       "dk-1",
@@ -430,15 +430,6 @@ func (f *fakeDockerClientForAdapter) WaitForHealthy(_ context.Context, _ string)
 	f.healthy = true
 	return nil
 }
-func (f *fakeDockerClientForAdapter) ExecInContainer(_ context.Context, _ string, cmd []string) (int, error) {
-	f.execs = append(f.execs, cmd)
-	if len(cmd) > 2 && cmd[0] == "rm" {
-		for _, path := range cmd[3:] {
-			delete(f.walArchive, strings.TrimPrefix(path, "/walarchive/"))
-		}
-	}
-	return f.execCode, nil
-}
 func (f *fakeDockerClientForAdapter) CopyToContainer(_ context.Context, _ string, dst string, content io.Reader) error {
 	if f.failOn == "copy" {
 		return errors.New("copy failed")
@@ -457,23 +448,6 @@ func (f *fakeDockerClientForAdapter) CreateContainerSpec(ctx context.Context, sp
 func (f *fakeDockerClientForAdapter) ContainerState(context.Context, string) (provisioner.ContainerState, error) {
 	return provisioner.ContainerState{Found: true, Running: true}, nil
 }
-func (f *fakeDockerClientForAdapter) ExecInContainerStdin(_ context.Context, _ string, cmd []string, stdin string) (string, error) {
-	f.execs = append(f.execs, cmd)
-	f.stdins = append(f.stdins, stdin)
-	if strings.Contains(stdin, pgroles.RoleSQLDoneMarker) {
-		return pgroles.RoleSQLDoneMarker, nil
-	}
-	if strings.Contains(strings.Join(cmd, " "), "pg_walfile_name") {
-		return f.walName + "\n", nil
-	}
-	if strings.Contains(strings.Join(cmd, " "), probeAuthTag) {
-		return probeAnswer("f"), nil // the batched probe: excalibase_app reaches nothing, the schemas are clean
-	}
-	if strings.Contains(strings.Join(cmd, " "), "has_schema_privilege") {
-		return "f\n", nil // the auth probe: excalibase_app reaches nothing there
-	}
-	return "", nil
-}
 func (f *fakeDockerClientForAdapter) CopyFromContainer(_ context.Context, _ string, _ string) (io.ReadCloser, error) {
 	if f.failOn == "copyFrom" {
 		return nil, errors.New("copy from failed")
@@ -482,19 +456,6 @@ func (f *fakeDockerClientForAdapter) CopyFromContainer(_ context.Context, _ stri
 		return io.NopCloser(strings.NewReader("")), nil
 	}
 	return io.NopCloser(bytes.NewReader(walArchiveTar(f.walArchive))), nil
-}
-
-// walArchiveTar is /walarchive as the engine's archive API returns it.
-func walArchiveTar(files map[string][]byte) []byte {
-	var raw bytes.Buffer
-	writer := tar.NewWriter(&raw)
-	_ = writer.WriteHeader(&tar.Header{Name: "walarchive/", Typeflag: tar.TypeDir, Mode: 0o700})
-	for name, body := range files {
-		_ = writer.WriteHeader(&tar.Header{Name: "walarchive/" + name, Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(body))})
-		_, _ = writer.Write(body)
-	}
-	_ = writer.Close()
-	return raw.Bytes()
 }
 
 // minimalGzippedTar produces a one-entry tar.gz so tests have a real
