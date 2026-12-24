@@ -53,6 +53,7 @@ func TestDeletedDatabaseKeyIsNeverIssuedAgain(t *testing.T) {
 }
 
 func TestTombstoneIsBackfilledFromLiveRows(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if err := store.migrateTo(tombstoneMigration - 1); err != nil {
 		t.Fatal(err)
@@ -299,6 +300,7 @@ func TestRenameWaitsForAnOpenDeleteThatRollsBack(t *testing.T) {
 
 // Rolling the migration back and forward again must not make a deleted key reusable.
 func TestDeletedKeyStaysRefusedAfterDownAndUp(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if err := store.Create(instanceRow("proj-cycle000001", "org-1")); err != nil {
 		t.Fatal(err)

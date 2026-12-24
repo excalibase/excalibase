@@ -17,6 +17,7 @@ import (
 // pool and every request behind it hung (EXC-746). Standing claims must share
 // one session, whatever their number.
 func TestLeaderSession_ManyStandingClaimsPinOneConnection(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	store.DB().SetMaxOpenConns(3)
 	session := NewLeaderSession(store.DB())
@@ -44,6 +45,7 @@ func TestLeaderSession_ManyStandingClaimsPinOneConnection(t *testing.T) {
 // Two callers on one process must not both lead: the database lock is
 // re-entrant within a session, so the session has to say no itself.
 func TestLeaderSession_SameKeyIsHeldOnce(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	session := NewLeaderSession(store.DB())
 	first, got, err := session.Lock(testLockKeyA).Acquire(context.Background())
@@ -72,6 +74,7 @@ func TestLeaderSession_SameKeyIsHeldOnce(t *testing.T) {
 // A session whose backend dies loses every lock with it: each lease reports
 // itself invalid so its owner stands down, and a fresh claim works.
 func TestLeaderSession_LostBackendInvalidatesLeasesAndRecovers(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	session := NewLeaderSession(store.DB())
 	lease, got, err := session.Lock(testLockKeyA).Acquire(context.Background())
@@ -97,6 +100,7 @@ func TestLeaderSession_LostBackendInvalidatesLeasesAndRecovers(t *testing.T) {
 }
 
 func TestLeaderSession_ContestedKeyIsRefusedAndFreesTheConnection(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	holder, got, err := NewAdvisoryLock(store.DB(), testLockKeyB).Acquire(context.Background())
 	if err != nil || !got {
@@ -119,6 +123,7 @@ func TestLeaderSession_ContestedKeyIsRefusedAndFreesTheConnection(t *testing.T) 
 // every one of them waited forever for the connection to read with (EXC-746).
 // Locks on the shared session cost no pool connection, so this must finish.
 func TestLeaderSession_ConcurrentLockHoldersStillGetConnectionsToWork(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	store.DB().SetMaxOpenConns(3)
 	runLifecycleLikeOperations(t, store, store.LifecycleLock, 12)
@@ -157,6 +162,7 @@ func runLifecycleLikeOperations(t *testing.T, store *Store, lockFor func(int64) 
 // One caller giving up must not cost the others their leadership: a cancelled
 // claim used to end the shared session, and every lock on it.
 func TestLeaderSession_ACancelledClaimLeavesOtherLeasesValid(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	session := NewLeaderSession(store.DB())
 	other, got, err := session.Lock(testLockKeyA).Acquire(context.Background())
@@ -190,6 +196,7 @@ func killBackendHolding(t *testing.T, store *Store, key int64) {
 // lifecycle lock: pause, delete or restore is still running under it, and a
 // second operation on the same project would be let in.
 func TestLifecycleLock_SurvivesALostSchedulerSession(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	ctx := context.Background()
 	project, got, err := store.LifecycleLock(testLockKeyB).Acquire(ctx)

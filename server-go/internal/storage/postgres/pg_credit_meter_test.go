@@ -750,12 +750,12 @@ func TestAnAllowanceInsideOnlyTheMemoryDimensionIsStillReadBack(t *testing.T) {
 }
 
 func TestPostStepSamplesNeverUseUpThePool(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	org := creditPerson(t, store, "pl")
 	fundOrg(t, store, org, "seed-pl", credits.FromDollars(5), nil)
 	store.db.SetMaxOpenConns(5)
 	ctx := context.Background()
-
 	step, err := store.db.BeginTx(ctx, nil) // a step that holds the org lock for a while
 	if err != nil {
 		t.Fatal(err)

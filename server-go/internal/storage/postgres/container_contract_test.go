@@ -153,6 +153,7 @@ func seedBeforeContract(t *testing.T, store *Store) beforeContract {
 }
 
 func TestContractMigrationOnRealShapedData(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	seeded := seedBeforeContract(t, store)
 	deletedBefore := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = 'proj-gone'`)
@@ -192,6 +193,7 @@ func TestContractMigrationOnRealShapedData(t *testing.T) {
 }
 
 func TestContractRefusesAnAppWithNoContainerAndChangesNothing(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	seedBeforeContract(t, store)
 	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ('proj-nobody', 'app-x', 'orphan-app', 'RUNNING', '{}')`)
@@ -219,6 +221,7 @@ func TestContractRefusesAnAppWithNoContainerAndChangesNothing(t *testing.T) {
 }
 
 func TestContractRefusesADatabaseRowWithNoContainer(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	seedBeforeContract(t, store)
 	oldBinaryInsert(t, store, "proj-dangling", liveOrg)
@@ -237,6 +240,7 @@ func TestContractRefusesADatabaseRowWithNoContainer(t *testing.T) {
 }
 
 func TestContractFillsARowFromItsDatabaseBeforeLookingElsewhere(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	seeded := seedBeforeContract(t, store)
 	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('proj-live', 'app-null', 'app-null', 'RUNNING', '{}', NULL)`)
@@ -251,6 +255,7 @@ func TestContractFillsARowFromItsDatabaseBeforeLookingElsewhere(t *testing.T) {
 
 // A preview budget row is keyed '<project id>/previews' and the previous binary left its container NULL; the contract resolves it exactly, from the project.
 func TestContractFillsAPreviewBudgetRowFromItsProject(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	seeded := seedBeforeContract(t, store)
 	mustExec(t, store, `INSERT INTO site_deploy_attempts (project_id, attempted_at, container_id) VALUES ('proj-live/previews', now(), NULL)`)
@@ -358,6 +363,7 @@ func TestOldBinaryRefusesStartAfterContract(t *testing.T) {
 
 // The foreign keys go in NOT VALID, and the next file validates them, so no migration scans a table under a lock that stops writes.
 func TestContractConstraintsAreValidatedInTheNextMigration(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	if err := store.migrateTo(priorToContract); err != nil {
 		t.Fatal(err)
@@ -434,6 +440,7 @@ func seedMemberUsers(t *testing.T, store *Store) {
 
 // The down files put the 157 shape back: the mirror triggers, no keys, no floor; and the way up works again from there.
 func TestContractDownRestoresThe157ShapeAndGoesUpAgain(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	if err := store.migrateTo(priorToContract); err != nil {
 		t.Fatal(err)

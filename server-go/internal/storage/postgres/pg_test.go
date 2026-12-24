@@ -3,12 +3,8 @@
 package postgres
 
 import (
+	"database/sql"
 	"errors"
-	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/imagepull"
-	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
-	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
-	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 const (
@@ -32,35 +27,16 @@ const (
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	ctx := uncheckedCtx()
-
-	containerPwd := testutil.FixturePassword("pg-container")
-	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
-		t.Fatal(err)
-	}
-	pgContainer, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
-		return postgres.Run(ctx, testimages.Postgres16Alpine,
-			postgres.WithDatabase("platform_test"),
-			postgres.WithUsername("platform"),
-			postgres.WithPassword(containerPwd),
-			pgready.Wait(),
-		)
-	}, containerstart.Terminate)
-	if err != nil {
-		t.Fatalf("start postgres container: %v", err)
-	}
-	t.Cleanup(func() { pgContainer.Terminate(ctx) })
-
-	host, _ := pgContainer.Host(ctx)
-	port, _ := pgContainer.MappedPort(ctx, "5432/tcp")
-
-	dsn := fmt.Sprintf("postgres://platform:%s@%s:%s/platform_test?sslmode=disable", containerPwd, host, port.Port())
-
-	store, err := New(dsn)
+	store, err := New(testDatabase(t))
 	if err != nil {
 		t.Fatalf("New postgres store: %v", err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() {
+		if seeds, opened := seedPools.LoadAndDelete(store); opened {
+			_ = seeds.(*sql.DB).Close()
+		}
+		store.Close()
+	})
 	// Most tests seed projects for orgs they never create.
 	if err := store.RelaxOrgGuardForTests(); err != nil {
 		t.Fatal(err)

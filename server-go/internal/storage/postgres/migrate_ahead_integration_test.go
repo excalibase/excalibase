@@ -10,6 +10,7 @@ import (
 
 // EXC-906: a binary older than the schema starts, and leaves the schema alone.
 func TestNewStartsWhenSchemaIsAheadOfTheBinary(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	latest, err := latestKnownMigration()
 	if err != nil {
@@ -37,6 +38,7 @@ func TestNewStartsWhenSchemaIsAheadOfTheBinary(t *testing.T) {
 
 // A dirty schema stays a startup error, whatever its version.
 func TestNewRefusesADirtySchemaAheadOfTheBinary(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	latest, err := latestKnownMigration()
 	if err != nil {
@@ -54,6 +56,7 @@ func TestNewRefusesADirtySchemaAheadOfTheBinary(t *testing.T) {
 // EXC-906: a contract migration raises the floor; an older binary then refuses instead of
 // running on a schema that no longer has what it reads.
 func TestNewRefusesBelowTheCompatibilityFloor(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	latest, err := latestKnownMigration()
 	if err != nil {
@@ -86,6 +89,7 @@ func TestNewRefusesBelowTheCompatibilityFloor(t *testing.T) {
 
 // A database that predates the floor table has no floor.
 func TestNewStartsAheadWithoutAFloorTable(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	latest, _ := latestKnownMigration()
 	if _, err := store.seed().Exec(`DROP TABLE schema_compat`); err != nil {
@@ -103,6 +107,7 @@ func TestNewStartsAheadWithoutAFloorTable(t *testing.T) {
 
 // EXC-906: with MIGRATIONS_AT_BOOT=false a pod runs on the schema the Job left.
 func TestOpenWithoutMigratingRunsOnTheCurrentSchema(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	other, err := Open(store.databaseURL, 10, false)
 	if err != nil {
@@ -115,6 +120,7 @@ func TestOpenWithoutMigratingRunsOnTheCurrentSchema(t *testing.T) {
 }
 
 func TestOpenWithoutMigratingRefusesAnOlderSchemaAndLeavesItAlone(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	latest, err := latestKnownMigration()
 	if err != nil {
@@ -148,6 +154,7 @@ func TestOpenWithoutMigratingRefusesAnOlderSchemaAndLeavesItAlone(t *testing.T) 
 }
 
 func TestOpenWithoutMigratingAcceptsANewerSchemaAboveTheFloorOnly(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	latest, err := latestKnownMigration()
 	if err != nil {
@@ -172,6 +179,7 @@ func TestOpenWithoutMigratingAcceptsANewerSchemaAboveTheFloorOnly(t *testing.T) 
 }
 
 func TestMigrateOnACurrentSchemaChangesNothing(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if err := Migrate(store.databaseURL); err != nil {
 		t.Fatalf("migrate on a current schema: %v", err)
@@ -179,6 +187,7 @@ func TestMigrateOnACurrentSchemaChangesNothing(t *testing.T) {
 }
 
 func TestMigrateFailsOnAnUnreachableDatabase(t *testing.T) {
+	ownServer(t)
 	if err := Migrate("postgres://nobody:x@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"); err == nil {
 		t.Fatal("an unreachable database must fail the Job")
 	}

@@ -185,6 +185,7 @@ func runPoolLoad(t *testing.T, databaseURL string, mainPool int) *poolLoad {
 // A pod at the default pool carries a busy hour without one lock pool saying it
 // is busy. POOL_LOAD_MAIN measures another size without judging it.
 func TestThePoolsCarryABusyPod(t *testing.T) {
+	ownServer(t)
 	seeded := testStore(t)
 	for i := range loadProjects {
 		seedUpgradeProject(t, seeded, fmt.Sprintf("load-%d", i), "17")

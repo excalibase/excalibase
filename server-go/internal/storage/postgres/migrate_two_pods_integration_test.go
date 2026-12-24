@@ -14,6 +14,7 @@ import (
 // open, which a CREATE INDEX CONCURRENTLY of the other waits for: the second
 // pod's wait deadlocked the first's migration and left the schema dirty.
 func TestTwoPodsMigrateAnEmptyDatabaseTogether(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if _, err := store.seed().Exec(`CREATE DATABASE two_pods`); err != nil {
 		t.Fatal(err)

@@ -49,6 +49,7 @@ func legacyRow(t *testing.T, store *Store, key string) {
 // Backfill: proj-X becomes db-X, a taken derivation gets a random db- id, and both
 // spellings resolve. Same rows give the same ids.
 func TestPublicIdBackfillIsUniqueAndDeterministic(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if err := store.migrateTo(155); err != nil {
 		t.Fatal(err)

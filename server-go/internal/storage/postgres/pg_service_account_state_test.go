@@ -117,6 +117,7 @@ func TestServiceAccountReEnableFindsOnlyItsOwnOrgsAccounts(t *testing.T) {
 // An Admin is demoted and the demotion commits while the Admin's enable waits: the actor is judged on the
 // right held now, inside the transaction.
 func TestServiceAccountReEnableByADemotedAdminIsRefusedInsideTheTransaction(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	admin := env.member("u-adm", domain.OrgRoleAdmin)
 	account := env.disabledAccount("off")
@@ -135,6 +136,7 @@ func TestServiceAccountReEnableByADemotedAdminIsRefusedInsideTheTransaction(t *t
 
 // A delete that commits while an enable waits leaves the enable nothing to change.
 func TestServiceAccountReEnableAfterAConcurrentDeleteFindsNothing(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	account := env.disabledAccount("off")
 	deletion := env.mustBegin()

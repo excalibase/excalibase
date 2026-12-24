@@ -104,6 +104,7 @@ func TestAcceptingTheTermsOpensNoAccountWhereNothingLands(t *testing.T) {
 // The run has read "not accepted" but not committed when the owner accepts: the acceptance must still find
 // the grant. A trigger holds the run open at that point.
 func TestAnAcceptanceDuringACampaignRunStillLandsTheGrant(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	orgID := bulkPerson(t, store, "ann", false)
 	mustExec(t, store, `CREATE FUNCTION slow_pending_grant() RETURNS trigger AS $$ BEGIN PERFORM pg_sleep(2); RETURN NEW; END $$ LANGUAGE plpgsql`)
