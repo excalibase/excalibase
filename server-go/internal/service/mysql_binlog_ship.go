@@ -71,6 +71,10 @@ type mysqlShipMark struct {
 	// Checked is the first file not yet read back from the store (EXC-1283); a mark written
 	// before files were read back has none.
 	Checked string `json:"checkedTo,omitempty"`
+	// Unread are files before Checked that could not be checked yet; Gap says one was not whole and
+	// is gone from the server, so the run ends before NextBinlog.
+	Unread []string `json:"unread,omitempty"`
+	Gap    bool     `json:"gap,omitempty"`
 }
 
 // errBinlogLost is a run whose logs can no longer be saved: only a new backup goes further.
@@ -115,6 +119,9 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	if err != nil {
 		return err
 	}
+	if mark != nil && mark.Gap {
+		return fmt.Errorf("%w: the run ends before a file that was not whole", errBinlogLost)
+	}
 	state, err := a.commitStateOn(ctx, inst.Namespace, k8s.MySQLPrimaryPod(cluster))
 	if err != nil {
 		return err
@@ -122,6 +129,10 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	if mark != nil && mark.GTIDs == state.GTIDs {
 		mark.Through = state.At
 		return writeMySQLShipMark(ctx, objects, store.Bucket, dir, *mark)
+	}
+	// Writes are waiting, and the instance they are read from was removed with the copies.
+	if replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField); source.Index >= max(replicas, 1) {
+		return fmt.Errorf("%w: the instance backup %s was taken from is gone", errBinlogLost, source.Run)
 	}
 	target := mysqlShipTarget{namespace: inst.Namespace, pod: k8s.MySQLPodName(inst.Infra, source.Index),
 		objects: objects, bucket: store.Bucket, dir: dir}
@@ -283,7 +294,7 @@ func (a *MySQLBackupAdapter) flushSource(ctx context.Context, namespace, pod str
 // flush opened. The mark moves file by file, so a failure loses none of what was read back.
 func (a *MySQLBackupAdapter) shipClosed(ctx context.Context, target mysqlShipTarget, source mysqlBackupSource, flushed flushedSource,
 	state hostMySQLCommitState, mark mysqlShipMark) error {
-	out, err := a.mysqlBatch(ctx, target.namespace, target.pod, "SHOW BINARY LOGS;\n")
+	out, err := a.mysqlBatch(ctx, target.namespace, target.pod, mysqlBinlogsSQL)
 	if err != nil {
 		return fmt.Errorf("list the binlogs on %s: %w", target.pod, err)
 	}

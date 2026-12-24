@@ -127,6 +127,13 @@ func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container strin
 	case strings.Contains(input, "super_read_only"):
 		_, err := io.WriteString(stdout, "1\n")
 		return err
+	case input == mysqlIdentitySQL:
+		uuid := serverA
+		if strings.HasSuffix(pod, "-1") {
+			uuid = serverB
+		}
+		_, err := fmt.Fprintf(stdout, "%s\t/var/lib/mysql/data/binlog\n", uuid)
+		return err
 	case input == mysqlAnswersSQL:
 		return nil
 	case strings.Contains(input, "PROCESSLIST") || strings.Contains(input, "read_only"):

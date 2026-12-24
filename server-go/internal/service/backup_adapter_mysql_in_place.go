@@ -86,7 +86,7 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 	if err != nil {
 		return notReplaced(err)
 	}
-	point, tail, err := mysqlRestoreAt(backups, marks, point)
+	point, tail, err := a.restoreAt(ctx, inst, backups, marks, point)
 	if err != nil {
 		return notReplaced(fmt.Errorf("in-place restore %s: %w", inst.ProjectID, err))
 	}

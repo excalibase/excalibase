@@ -15,6 +15,7 @@ import (
 
 const (
 	mysqlShipPatience = time.Minute
+	sweepFailedLog    = "ERROR: mysql binlog sweep %s: %v"
 	// mysqlLostBackupGap is the least time between two backups a lost log starts.
 	mysqlLostBackupGap = 24 * time.Hour
 	// mysqlStuckAfter is how often one file must fail before staff hear of it.
@@ -24,6 +25,8 @@ const (
 	mysqlLostMessage  = "MySQL project %s: part of its change log can no longer be saved; times after the last upload cannot be restored until a new backup"
 	mysqlStuckMetric  = "database.backup.binlog-stuck"
 	mysqlStuckMessage = "MySQL project %s: one file of its change log failed to upload three times; point-in-time restore stops before it"
+	mysqlCutMetric    = "database.backup.binlog-unusable"
+	mysqlCutMessage   = "MySQL project %s: a stored file of its change log is not whole and the database no longer has it; some times cannot be restored"
 )
 
 // mysqlBackupRetries are the waits after each try in a row that did not start a backup.
@@ -81,13 +84,41 @@ func (s *MySQLBinlogSweep) turnOf(ctx context.Context, inst *domain.DatabaseInst
 	}
 }
 
-// tend is one project's turn.
+// tend is one project's turn: shipping first, then, apart from it, a few old files.
 func (s *MySQLBinlogSweep) tend(ctx context.Context, inst *domain.DatabaseInstance) {
-	err := s.adapter.ShipBinlogs(ctx, inst)
-	if err != nil {
-		log.Printf("ERROR: mysql binlog sweep %s: %v", inst.ProjectID, err)
+	if runningKubeMySQLWithBackups(inst) {
+		err := s.adapter.ShipBinlogs(ctx, inst)
+		if err != nil {
+			log.Printf(sweepFailedLog, inst.ProjectID, err)
+		}
+		s.watch(ctx, inst, err)
 	}
-	s.watch(ctx, inst, err)
+	s.checkStored(ctx, inst)
+}
+
+// checkStored checks old files, of stopped projects too. A cut is told to staff, stays open until
+// they close it, and a running database is backed up at once.
+func (s *MySQLBinlogSweep) checkStored(ctx context.Context, inst *domain.DatabaseInstance) {
+	cut, err := s.adapter.CheckStoredBinlogs(ctx, inst)
+	if err != nil {
+		log.Printf(sweepFailedLog, inst.ProjectID, err)
+	}
+	if cut {
+		s.track(ctx, inst, mysqlCutMetric, mysqlCutMessage, true)
+	}
+	if s.backupOwed(inst.ProjectID, cut) && runningKubeMySQLWithBackups(inst) {
+		s.backupNow(ctx, inst)
+	}
+}
+
+// backupOwed is whether a cut still waits for its backup to start.
+func (s *MySQLBinlogSweep) backupOwed(projectID string, cut bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cut {
+		s.owed[projectID] = true
+	}
+	return s.owed[projectID]
 }
 
 // watch keeps the alerts in step with how shipping went.
@@ -144,7 +175,11 @@ func (s *MySQLBinlogSweep) track(ctx context.Context, inst *domain.DatabaseInsta
 func (s *MySQLBinlogSweep) backupNow(ctx context.Context, inst *domain.DatabaseInstance) {
 	s.mu.Lock()
 	now := s.now()
-	due := now.Sub(s.started[inst.ProjectID]) >= mysqlLostBackupGap && !now.Before(s.tries[inst.ProjectID].next)
+	recent := now.Sub(s.started[inst.ProjectID]) < mysqlLostBackupGap
+	if recent {
+		delete(s.owed, inst.ProjectID)
+	}
+	due := !recent && !now.Before(s.tries[inst.ProjectID].next)
 	s.mu.Unlock()
 	if !due {
 		return
@@ -155,6 +190,7 @@ func (s *MySQLBinlogSweep) backupNow(ctx context.Context, inst *domain.DatabaseI
 	if err == nil {
 		s.started[inst.ProjectID] = now
 		delete(s.tries, inst.ProjectID)
+		delete(s.owed, inst.ProjectID)
 		return
 	}
 	tries := s.tries[inst.ProjectID]

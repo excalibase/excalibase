@@ -77,6 +77,10 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 		return point, nil, nil
 	}
 	mark, ok := marks[base.ID]
+	if ok && mark.Gap && mark.Through.Before(point) {
+		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the change log after %s cannot be used; choose an earlier time or a later backup",
+			mark.Through.UTC().Format(time.RFC3339))}
+	}
 	if !ok || mark.Through.Before(point) {
 		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the binlogs after backup %s do not reach %s", base.ID, point.UTC().Format(time.RFC3339))}
 	}
@@ -185,12 +189,13 @@ type MySQLBinlogSweep struct {
 	started map[string]time.Time
 	failing map[string]fileFailures
 	tries   map[string]backupTries
+	owed    map[string]bool
 }
 
 func NewMySQLBinlogSweep(adapter *MySQLBackupAdapter, instances storage.InstanceStore, leader *Leadership) *MySQLBinlogSweep {
 	return &MySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader,
 		patience: mysqlShipPatience, now: time.Now, busy: map[string]bool{},
-		started: map[string]time.Time{}, failing: map[string]fileFailures{}, tries: map[string]backupTries{}}
+		started: map[string]time.Time{}, failing: map[string]fileFailures{}, tries: map[string]backupTries{}, owed: map[string]bool{}}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -223,9 +228,8 @@ func (s *MySQLBinlogSweep) Sweep(ctx context.Context) {
 		return
 	}
 	for _, inst := range projects {
-		if !runningKubeMySQLWithBackups(inst) {
-			continue
+		if kubeMySQLWithNamespace(inst) {
+			s.turnOf(ctx, inst)
 		}
-		s.turnOf(ctx, inst)
 	}
 }
