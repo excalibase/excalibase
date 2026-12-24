@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -116,5 +119,50 @@ func TestAClusterRefusesAnLSNOnlyNewerBackupsCouldServe(t *testing.T) {
 	withSourceBackup(mock, backupOfMajor("silent", 17, "20261006T120000"))
 	if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), domain.RestoreRequest{TargetLSN: "0/5000028"}); err != nil {
 		t.Errorf("one of them says nothing: %v", err)
+	}
+}
+
+// The cloud restore in place learns the same from the failed recovery pod, and says so in the same error.
+func TestAClusterRestoredInPlaceReportsAPointItsRecoveryNeverFound(t *testing.T) {
+	ctx := context.Background()
+	adapter, mock := inPlaceAdapter(t, "completed")
+	withSourceBackup(mock, backupOfMajor("one", 17, "20261007T120000"))
+	target, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), positions()["xid"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedRecovery := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "src-postgres-1-full-recovery-abcde",
+		Labels: map[string]string{"cnpg.io/jobRole": "full-recovery", "cnpg.io/cluster": "src-postgres"}},
+		Status: corev1.PodStatus{Phase: corev1.PodFailed}}
+	// Removal of the old cluster completes; the new one stays in CNPG's phase for a recovery, and its pod fails.
+	now := time.Unix(0, 0)
+	stuck := operatorPoller(mock, "completed")
+	stuck.Now = func() time.Time { return now }
+	stuck.After = func(d time.Duration) <-chan time.Time {
+		now = now.Add(d)
+		if cluster, ok := mock.CRDs[srcCluster]; ok {
+			_ = unstructured.SetNestedMap(cluster.Object, map[string]interface{}{"phase": "Setting up primary"}, "status")
+			mock.Pods["org-src"] = []corev1.Pod{failedRecovery}
+			mock.PodLogs["org-src/"+failedRecovery.Name] = "FATAL: " + recoveryNotReachedMessage
+		}
+		ch := make(chan time.Time, 1)
+		ch <- now
+		return ch
+	}
+	adapter.SetReadyPoller(stuck)
+	replaced := adapter.ReplaceDatabase(ctx, backedUpSource(), target)
+	if !errors.Is(replaced, ErrRestoreTargetNotReached) || now.Sub(time.Unix(0, 0)) > 10*time.Second {
+		t.Fatalf("replace = %v after %s", replaced, now.Sub(time.Unix(0, 0)))
+	}
+	// And that error, as the adapter wrapped it, is what the customer's answer is made from.
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.replaceErrs = []error{replaced}
+	var public *InPlaceRestoreError
+	if err := restorer.Restore(ctx, w, "proj-a", restoreAt()); !errors.As(err, &public) {
+		t.Fatalf("got %v", err)
+	}
+	t.Logf("the customer reads: %s", public.Public)
+	if !strings.Contains(public.Public, "The point you asked for was not found in the backup that was used") {
+		t.Errorf("says %q", public.Public)
 	}
 }
