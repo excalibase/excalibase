@@ -117,6 +117,10 @@ func (a *HostMySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst
 	if _, err := a.planLoad(ctx, inst.ProjectID, point); err != nil {
 		return nil, err
 	}
+	// Before writes close and before the safety copy.
+	if err := a.requireReplayFits(ctx, inst, runs, marks, point); err != nil {
+		return nil, err
+	}
 	return map[string]interface{}{
 		hostTargetBase:      hostMySQLRunDirectory(point.Base.ID, point.Base.Server),
 		hostTargetCover:     hostMySQLRunDirectory(point.Cover.ID, point.Cover.Server),

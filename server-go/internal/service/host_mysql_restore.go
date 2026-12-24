@@ -225,6 +225,9 @@ func (a *HostMySQLBackupAdapter) planRestore(ctx context.Context, inst *domain.D
 	if err != nil {
 		return plannedRestore{}, err
 	}
+	if err := a.requireReplayFits(ctx, inst, runs, marks, point); err != nil {
+		return plannedRestore{}, err
+	}
 	return a.planRestoreAt(ctx, inst, point)
 }
 

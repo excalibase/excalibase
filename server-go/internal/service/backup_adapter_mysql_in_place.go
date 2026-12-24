@@ -32,6 +32,10 @@ func (a *MySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *do
 	if _, _, err := a.restoreAt(ctx, inst, backups, marks, point); err != nil {
 		return nil, err
 	}
+	memory := func() (string, error) { return a.clusterMemory(ctx, inst) }
+	if err := a.requireReplayFits(ctx, inst, backups, marks, point, memory); err != nil {
+		return nil, err
+	}
 	return map[string]interface{}{mysqlRestorePointKey: point.UTC().Format(time.RFC3339)}, nil
 }
 

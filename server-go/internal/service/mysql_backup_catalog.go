@@ -46,6 +46,8 @@ type mysqlBackup struct {
 	Keys   []string
 	// Size is the bytes the run's directory holds.
 	Size int64
+	// BinlogSize is that of MOCO's binlogs among them.
+	BinlogSize int64
 	// Shipped are the binlogs the platform shipped after the run, by file
 	// name, and ShipMark the key of how far they reach (EXC-587).
 	Shipped  map[string]StoredObject
@@ -72,6 +74,14 @@ func readMySQLBackupObjects(objects []StoredObject, prefix string) []mysqlBackup
 			addShippedObject(runs, shipped, object)
 			continue
 		}
+		// A measured log's record goes with its run when retention removes it.
+		if record, ok := strings.CutPrefix(rest, replayRecordDir+"/"); ok {
+			directory, _, _ := strings.Cut(record, "/")
+			if run := mysqlRunOf(runs, directory); run != nil {
+				run.Keys = append(run.Keys, key)
+			}
+			continue
+		}
 		directory, file, ok := strings.Cut(rest, "/")
 		if !ok || strings.Contains(file, "/") {
 			continue
@@ -83,7 +93,9 @@ func readMySQLBackupObjects(objects []StoredObject, prefix string) []mysqlBackup
 		run.Keys = append(run.Keys, key)
 		run.Size += object.Size
 		run.Dump = run.Dump || file == k8s.MOCODumpFile
-		run.Binlog = run.Binlog || file == k8s.MOCOBinlogFile
+		if file == k8s.MOCOBinlogFile {
+			run.Binlog, run.BinlogSize = true, object.Size
+		}
 	}
 	backups := make([]mysqlBackup, 0, len(runs))
 	for _, run := range runs {
