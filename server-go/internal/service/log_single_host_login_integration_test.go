@@ -44,7 +44,12 @@ func TestSingleHostLogsAreJudgedByLoginAfterAReload(t *testing.T) {
 	_ = psql("postgres", "SELECT platform_unmarked_missing;")
 	time.Sleep(time.Second)
 
-	logged := containerOutput(ctx, t, sdk, id)
+	checkShownByLogin(t, containerOutput(ctx, t, sdk, id))
+}
+
+// checkShownByLogin reads the log as a customer does: theirs is there, the platform's is not.
+func checkShownByLogin(t *testing.T, logged string) {
+	t.Helper()
 	var shown []string
 	for _, line := range strings.Split(logged, "\n") {
 		if text, ok := customerLogLine(line, true); ok {
