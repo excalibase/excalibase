@@ -30,6 +30,8 @@ func (a *MySQLBackupAdapter) PurgeBinlogs(ctx context.Context, inst *domain.Data
 	if offline, _, _ := unstructured.NestedBool(cluster.Object, "spec", mocoOfflineField); offline || !k8s.HasDiskRoom(cluster) {
 		return nil
 	}
+	// Taken now, to be compared once the copies have answered.
+	noted, _ := mysqlBackupSourceOf(cluster)
 	uploaded := ""
 	if backupsOn(inst) {
 		if uploaded, err = a.uploadedGTIDs(ctx, inst, cluster); err != nil || uploaded == "" {
@@ -41,7 +43,7 @@ func (a *MySQLBackupAdapter) PurgeBinlogs(ctx context.Context, inst *domain.Data
 		return err
 	}
 	// Asked last, so that a backup started meanwhile is seen.
-	if running, err := a.backupRunning(ctx, inst); err != nil || running {
+	if unmoved, err := a.noBackupSince(ctx, inst, noted); err != nil || !unmoved {
 		return err
 	}
 	needed := executed
@@ -211,4 +213,23 @@ func (a *MySQLBackupAdapter) backupRunning(ctx context.Context, inst *domain.Dat
 		}
 	}
 	return false, nil
+}
+
+// noBackupSince is whether no backup job runs and the cluster still notes the backup it noted when
+// read. The jobs are asked first: a backup notes itself before its job ends.
+func (a *MySQLBackupAdapter) noBackupSince(ctx context.Context, inst *domain.DatabaseInstance,
+	noted mysqlBackupSource) (bool, error) {
+	if running, err := a.backupRunning(ctx, inst); err != nil || running {
+		return false, err
+	}
+	// With backups off nothing was judged by the noted run.
+	if !backupsOn(inst) {
+		return true, nil
+	}
+	now, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil {
+		return false, fmt.Errorf(readMySQLClusterOfFailed, inst.ProjectID, err)
+	}
+	source, _ := mysqlBackupSourceOf(now)
+	return source == noted, nil
 }
