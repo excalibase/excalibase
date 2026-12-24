@@ -406,8 +406,15 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 	reason := RestoreInterruptedReason
 	if job.Mode == domain.RestoreModeInPlace {
 		reason = InPlaceInterruptedReason
+		row, err := o.instances.FindByProjectID(job.NewProjectID)
+		read := err == nil && row != nil
+		// Nothing was replaced: the recovery pass opens the database and
+		// returns the project (EXC-1219).
+		if read && (closing(row) || row.FailureReason == RestoreWritesStillStopped) {
+			return
+		}
 		// A row that already names a way back keeps naming it.
-		if row, err := o.instances.FindByProjectID(job.NewProjectID); err == nil && row != nil && firstNamedBackup(row.FailureReason) != "" {
+		if read && firstNamedBackup(row.FailureReason) != "" {
 			reason = row.FailureReason
 		}
 	}

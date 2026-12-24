@@ -154,3 +154,48 @@ func TestSweepOfAnInPlaceRestoreTellsTheUserToRestoreAgain(t *testing.T) {
 		t.Errorf("reason %q", project.FailureReason)
 	}
 }
+
+// EXC-1219: a run that died before it replaced anything belongs to the pass
+// that opens its database. Marked "interrupted while replacing" instead, the
+// project would say what never happened and never return to service.
+func TestSweepLeavesAClosedDatabaseToTheRecoveryPass(t *testing.T) {
+	for name, row := range map[string]struct{ step, reason string }{
+		"closing":             {domain.RestoreStepStoppingWrites, ""},
+		"could not be opened": {domain.RestoreStepRestoreStopped, RestoreWritesStillStopped},
+	} {
+		t.Run(name, func(t *testing.T) { sweepMustLeave(t, row.step, row.reason) })
+	}
+}
+
+// sweepMustLeave sweeps the dead job of a row and asks for the row unchanged.
+func sweepMustLeave(t *testing.T, step, reason string) {
+	t.Helper()
+	clock := &movableClock{t: time.Unix(9_000_000, 0)}
+	jobs := newOwnedJobs(clock.now)
+	instances, err := storage.NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instances.Create(&domain.DatabaseInstance{ProjectID: "src", OrgID: "org",
+		Status: string(domain.StatusRestoring), CurrentStep: step, FailureReason: reason}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := jobs.UpsertRestoreJob(ctx, &domain.RestoreJob{
+		ID: "j", SourceProjectID: "src", NewProjectID: "src", Mode: domain.RestoreModeInPlace,
+		Status: domain.RestoreStatusRunning, Owner: "dead",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(2 * defaultRestoreHeartbeatStale)
+	orch := NewRestoreOrchestrator(RestoreOrchestratorConfig{Slots: &fixedSlots{}, Jobs: jobs, InstanceID: "live", Now: clock.now, Instances: instances})
+
+	if err := orch.SweepAbandoned(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	project, _ := instances.FindByProjectID("src")
+	if project.CurrentStep != step || project.FailureReason != reason {
+		t.Errorf("row = %s %q", project.CurrentStep, project.FailureReason)
+	}
+}

@@ -195,3 +195,48 @@ func TestWriteStop_ARowSomeoneElseTouchedIsLeftAlone(t *testing.T) {
 		})
 	}
 }
+
+// The server died during the safety copy and the database does not answer.
+// Whichever of the two passes comes first, the customer reads that nothing was
+// changed, and the project returns by itself once the database answers.
+func TestWriteStop_TheSweeperAndTheRecoveryPassAgreeInEitherOrder(t *testing.T) {
+	for _, order := range []string{"sweeper first", "recovery first"} {
+		t.Run(order, func(t *testing.T) { silentThenAnswering(t, order == "sweeper first") })
+	}
+}
+
+func silentThenAnswering(t *testing.T, sweeperFirst bool) {
+	t.Helper()
+	project := inPlaceProject()
+	project.Status, project.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepStoppingWrites
+	log, err := withWritesStopped("", "dead-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.RollbackLog = log
+	w, _ := newInPlaceWorld(t, project)
+	w.stopped, w.resumeErrs = true, []error{errInjectedStop}
+	orch := NewRestoreOrchestrator(RestoreOrchestratorConfig{Instances: w.instances})
+	recovery := recoveryOf(w, nil)
+	recoveryPass := func() { recovery.RecoverInterruptedInPlaceRestores(context.Background()) }
+	passes := []func(){recoveryPass, func() {
+		orch.markTargetInterrupted(domain.RestoreJob{ID: "j", NewProjectID: "proj-a", Mode: domain.RestoreModeInPlace})
+	}}
+	if sweeperFirst {
+		slices.Reverse(passes)
+	}
+	// The database does not answer yet.
+	for _, pass := range passes {
+		pass()
+	}
+	if row := stopRowOf(t, w); row.FailureReason != RestoreWritesStillStopped || !w.stopped {
+		t.Fatalf("while silent: %s %q", row.CurrentStep, row.FailureReason)
+	}
+
+	recoveryPass()
+
+	assertWritesBack(t, w)
+	if row := stopRowOf(t, w); row.Status != string(domain.StatusActive) || row.FailureReason != "" {
+		t.Errorf("after the database answered: %s %s %q", row.Status, row.CurrentStep, row.FailureReason)
+	}
+}
