@@ -63,37 +63,42 @@ func TestTheCreateAnswerShowsNoRunningDatabase(t *testing.T) {
 }
 
 // What the endpoint made, the endpoint deletes: it cannot tell an empty project from one that holds
-// something only its own store knows of, so it waits the normal time unless asked for at once.
+// something only another store knows of, so it waits the normal time.
 func TestAProjectMadeByTheEndpointCanBeDeletedByIt(t *testing.T) {
-	for name, now := range map[string]bool{"scheduled": false, "at once": true} {
-		t.Run(name, func(t *testing.T) {
-			f, call := bareFixture(t)
-			var view ContainerProjectView
-			if err := json.Unmarshal(call(http.MethodPost, "/api/projects", containerCreate).Body.Bytes(), &view); err != nil {
-				t.Fatal(err)
-			}
-			made, err := f.store.FindAll()
-			if err != nil || len(made) != 1 {
-				t.Fatalf("made %+v %v", made, err)
-			}
-			rowNamespace := made[0].Namespace
-			body, want := "", http.StatusAccepted
-			if now {
-				body, want = `{"deleteNow":true,"confirm":"`+view.ID+`"}`, http.StatusOK
-			}
-			w := call(http.MethodDelete, "/api/projects/"+view.ID, body)
-			if w.Code != want {
-				t.Fatalf("delete: %d %s", w.Code, w.Body)
-			}
-			rows, err := f.store.FindAll()
-			if err != nil || now && len(rows) != 0 || !now && (len(rows) != 1 || rows[0].Status != string(domain.StatusPendingDeletion)) {
-				t.Fatalf("rows %+v %v", rows, err)
-			}
-			if now && !slices.Contains(f.mock.Calls, "DeleteNamespace:"+rowNamespace) {
-				t.Errorf("the namespace %q stayed: %v", rowNamespace, f.mock.Calls)
-			}
-		})
+	f, call, id, made := madeByTheEndpoint(t)
+	if w := call(http.MethodDelete, "/api/projects/"+id, ""); w.Code != http.StatusAccepted {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
 	}
+	rows, err := f.store.FindAll()
+	if err != nil || len(rows) != 1 || rows[0].Status != string(domain.StatusPendingDeletion) || rows[0].ProjectID != made.ProjectID {
+		t.Fatalf("rows %+v %v", rows, err)
+	}
+}
+
+func TestAProjectMadeByTheEndpointCanBeDeletedAtOnce(t *testing.T) {
+	f, call, id, made := madeByTheEndpoint(t)
+	if w := call(http.MethodDelete, "/api/projects/"+id, `{"deleteNow":true,"confirm":"`+id+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	rows, err := f.store.FindAll()
+	if err != nil || len(rows) != 0 || !slices.Contains(f.mock.Calls, "DeleteNamespace:"+made.Namespace) {
+		t.Fatalf("rows %+v %v, calls %v", rows, err, f.mock.Calls)
+	}
+}
+
+// madeByTheEndpoint is a project POST /api/projects made: its id and the row behind it.
+func madeByTheEndpoint(t *testing.T) (*containerAddFixture, func(method, path, body string) *httptest.ResponseRecorder, string, domain.DatabaseInstance) {
+	t.Helper()
+	f, call := bareFixture(t)
+	var view ContainerProjectView
+	if err := json.Unmarshal(call(http.MethodPost, "/api/projects", containerCreate).Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.store.FindAll()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("made %+v %v", rows, err)
+	}
+	return f, call, view.ID, *rows[0]
 }
 
 // A database added to such a project is protected like any new one.
