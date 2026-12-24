@@ -1,0 +1,31 @@
+{{- /*
+Provisioning reads its own pod and ReplicaSet to tell which release it is (EXC-1290): during an update the earlier
+one leaves the function runtimes' images to the later one. Nothing of it is in the pod's spec, so an upgrade that
+changes nothing restarts nothing.
+*/ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: excalibase-provisioning-release
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: excalibase-provisioning-release
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: excalibase-provisioning-release
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccount.name }}
+    namespace: {{ .Release.Namespace }}

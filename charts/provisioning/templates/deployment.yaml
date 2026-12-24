@@ -68,16 +68,6 @@ spec:
                   fieldPath: metadata.namespace
             - name: PUBLIC_PORT
               value: {{ .Values.service.publicPort | quote }}
-            # Which install and which revision of it this is: during an update the earlier revision leaves the
-            # function runtimes' images to the later one (EXC-1290).
-            - name: EXCALIBASE_RELEASE_ID
-              valueFrom:
-                configMapKeyRef:
-                  name: provisioning-release
-                  key: id
-                  optional: true
-            - name: EXCALIBASE_RELEASE_REVISION
-              value: {{ .Release.Revision | quote }}
             - name: TRUSTED_PROXY_CIDRS
               value: {{ required "trustedProxyCIDRs is required: the ingress controller's pod CIDR, the only peers whose X-Forwarded-For is believed" .Values.trustedProxyCIDRs | quote }}
             {{- if and (eq (toString (default "" .Values.env.DEPLOYMENT_MODE)) "cloud") .Values.adminConsole.host (not (and .Values.adminAccess.teamDomain .Values.adminAccess.audience)) (not (include "provisioning.adminAllowCidrs" .)) }}

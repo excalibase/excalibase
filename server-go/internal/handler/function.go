@@ -1189,7 +1189,7 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 		writeRuntimeUnavailable(w, "invoke "+fn.RuntimeID(), err)
 		return
 	}
-	resp, err := h.invokeDeployed(r.Context(), client, fn, invokeReq)
+	resp, err := h.invokeLogged(r.Context(), client, fn, invokeReq)
 	if err != nil {
 		var refused *edgefn.CodeRejectedError
 		if errors.As(err, &refused) {

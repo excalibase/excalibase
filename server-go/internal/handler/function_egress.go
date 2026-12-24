@@ -219,7 +219,7 @@ func (h *FunctionHandler) denoRuntimeSpecFor(projectID string) k8s.DenoRuntimeSp
 		ExtraDenyCIDRs:  h.egressDeny.cidrs,
 		ProvisioningURL: h.runtimeProvisioningURL,
 		RuntimeClass:    h.runtimeClass,
-		Release:         h.release,
+		Release:         h.releaseNow(),
 		// The cap follows the plan; the runtime takes it when it is created or next updated (EXC-899).
 		EgressBitsPerSecond: h.limits.ForProject(context.Background(), projectID).EgressBitsPerSecond,
 	}

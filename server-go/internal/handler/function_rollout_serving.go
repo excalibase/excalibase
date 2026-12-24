@@ -35,7 +35,10 @@ type RolloutAlerter interface {
 
 // rollouts is what the handler keeps about runtimes being replaced.
 type rollouts struct {
+	releaseMu      sync.Mutex
 	release        k8s.ReleaseStamp
+	releaseReadAt  time.Time
+	releaseSource  ReleaseSource
 	rolloutAlerter RolloutAlerter
 	// stopWatches ends the watches when closed; nil means they live as long as the process.
 	stopWatches    <-chan struct{}
@@ -43,9 +46,6 @@ type rollouts struct {
 	rolloutWatches sync.WaitGroup
 	watched        sync.Map
 }
-
-// SetRuntimeRelease names the release the runtimes are set by.
-func (h *FunctionHandler) SetRuntimeRelease(stamp k8s.ReleaseStamp) { h.release = stamp }
 
 // SetRolloutAlerter wires who is told of a stuck rollout.
 func (h *FunctionHandler) SetRolloutAlerter(alerter RolloutAlerter) { h.rolloutAlerter = alerter }
