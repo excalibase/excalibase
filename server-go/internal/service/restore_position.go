@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // A transaction id, an LSN and a restore point name are positions in one database's history, and do not say
@@ -21,7 +23,9 @@ const (
 	positionNeedsBackup = "this project has several backups and nothing says which of them precedes that position; " +
 		"name the backup taken before it together with it, or choose a time"
 	positionNoBackup = "this project has no completed backup of the Postgres version it runs now; " +
-		"take a backup first, or choose a time, or an earlier backup"
+		"choose a time, or an earlier backup"
+	positionBackupTooNew = "no backup that could be used was taken before that position, and a later one cannot " +
+		"be replayed back to it; choose a time, or an earlier backup"
 )
 
 func byPosition(req domain.RestoreRequest) bool {
@@ -47,7 +51,11 @@ func (a *DockerBackupAdapter) positionBase(ctx context.Context, source *domain.D
 		return nil, &RestoreTargetError{Message: positionAfterRebuild}
 	}
 	if req.BackupID != "" {
-		return a.resolveSourceBackup(ctx, source, req)
+		named, err := a.resolveSourceBackup(ctx, source, req)
+		if err == nil && a.allStartAfter(ctx, source.ProjectID, []domain.BackupRecord{*named}, req.TargetLSN) {
+			return nil, &RestoreTargetError{Message: positionBackupTooNew}
+		}
+		return named, err
 	}
 	records, err := a.majorRecords(ctx, source)
 	if err != nil {
@@ -56,6 +64,9 @@ func (a *DockerBackupAdapter) positionBase(ctx context.Context, source *domain.D
 	completed := slices.DeleteFunc(records, func(r domain.BackupRecord) bool { return r.Status != backupStatusCompleted })
 	if len(completed) == 0 {
 		return nil, &RestoreTargetError{Message: positionNoBackup}
+	}
+	if a.allStartAfter(ctx, source.ProjectID, completed, req.TargetLSN) {
+		return nil, &RestoreTargetError{Message: positionBackupTooNew}
 	}
 	if len(completed) == 1 {
 		return pickLatestCompletedBackup(completed)
@@ -82,16 +93,35 @@ func (a *DockerBackupAdapter) lastBackupBeforeLSN(ctx context.Context, projectID
 		if err != nil || (chosen != nil && !at.After(chosenAt)) {
 			continue
 		}
-		body, err := a.uploader.Download(ctx, a.bucket, a.startSegmentKey(projectID, records[i].ID))
-		if err != nil {
-			continue
-		}
-		note, err := readSmall(body)
-		if first, known := noteSegment(note); err == nil && known && first < wanted {
+		if first, known := a.firstSegment(ctx, projectID, records[i].ID); known && first < wanted {
 			chosen, chosenAt = &records[i], at
 		}
 	}
 	return chosen
+}
+
+// allStartAfter reports that every one of records is known to have started in a later segment than the LSN's,
+// so none can be replayed to it. In the LSN's own segment, or with no note, the recovery decides.
+func (a *DockerBackupAdapter) allStartAfter(ctx context.Context, projectID string, records []domain.BackupRecord, lsn string) bool {
+	wanted, ok := lsnSegment(lsn)
+	for _, record := range records {
+		first, known := a.firstSegment(ctx, projectID, record.ID)
+		ok = ok && known && first > wanted
+	}
+	return ok
+}
+
+// firstSegment is the count for the segment a backup started in, where its note names one.
+func (a *DockerBackupAdapter) firstSegment(ctx context.Context, projectID, backupID string) (uint64, bool) {
+	body, err := a.uploader.Download(ctx, a.bucket, a.startSegmentKey(projectID, backupID))
+	if err != nil {
+		return 0, false
+	}
+	note, err := readSmall(body)
+	if err != nil {
+		return 0, false
+	}
+	return noteSegment(note)
 }
 
 // segmentsPerLog is how many WAL segments of the default 16 MB make one LSN log.
@@ -127,10 +157,13 @@ func (a *K8sBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *domain.
 // positionRequest is req with the backup a transaction id or a restore point name is replayed from.
 // CloudNativePG takes neither without one (its webhook's validateRecoveryTarget), and would say so only once
 // the database being replaced is gone: the only completed backup is named for it, several are not guessed
-// among. An LSN it places by itself.
+// among. An LSN it places by itself, unless no backup it could use ended by then.
 func (a *K8sBackupAdapter) positionRequest(ctx context.Context, src *domain.DatabaseInstance, req domain.RestoreRequest) (domain.RestoreRequest, error) {
 	if err := a.refusePositionAfterRebuild(ctx, src.ProjectID, req); err != nil {
 		return req, err
+	}
+	if req.TargetLSN != "" {
+		return req, a.refuseLSNBeforeEveryBackup(ctx, src, req)
 	}
 	if req.BackupID != "" || (req.TargetXID == "" && req.TargetName == "") {
 		return req, nil
@@ -186,4 +219,38 @@ func (a *K8sBackupAdapter) completedOnMajor(ctx context.Context, src *domain.Dat
 		}
 	}
 	return kept, nil
+}
+
+// refuseLSNBeforeEveryBackup refuses an LSN that the backup named for it, or else every completed backup of the
+// running major, ended after. A Backup that does not say where it ended is left to the operator.
+func (a *K8sBackupAdapter) refuseLSNBeforeEveryBackup(ctx context.Context, src *domain.DatabaseInstance, req domain.RestoreRequest) error {
+	wanted, err := parseLSN(req.TargetLSN)
+	if err != nil {
+		return nil
+	}
+	names := []string{req.BackupID}
+	if req.BackupID == "" {
+		completed, err := a.completedOnMajor(ctx, src)
+		if err != nil {
+			return err
+		}
+		if len(completed) == 0 {
+			return &RestoreTargetError{Message: positionNoBackup}
+		}
+		names = names[:0]
+		for _, backup := range completed {
+			names = append(names, backup.ID)
+		}
+	}
+	for _, name := range names {
+		obj, err := a.k8sClient.GetCRD(ctx, k8s.CNPGBackupGVR, src.Namespace, name)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrRestoreBackupUnusable, name, err)
+		}
+		text, _, _ := unstructured.NestedString(obj.Object, cnpgStatusField, "endLSN")
+		if end, err := parseLSN(text); err != nil || end <= wanted {
+			return nil
+		}
+	}
+	return &RestoreTargetError{Message: positionBackupTooNew}
 }

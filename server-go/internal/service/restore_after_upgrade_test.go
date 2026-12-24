@@ -3,7 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -16,7 +20,12 @@ func TestASingleHostWithOnlyAnOldMajorsBackupsRefusesUpFront(t *testing.T) {
 	project.PostgresVersion = "18"
 	ctx := context.Background()
 	for kind, req := range positions() {
-		requireRefusedPosition(t, kind, adapter.CheckRestoreTarget(ctx, project, req), "no completed backup")
+		err := adapter.CheckRestoreTarget(ctx, project, req)
+		requireRefusedPosition(t, kind, err, "no completed backup")
+		// One taken now is past the position and could not be replayed back to it.
+		if err != nil && strings.Contains(err.Error(), "take a backup") {
+			t.Errorf("%s: the refusal offers a backup that cannot reach the position: %v", kind, err)
+		}
 	}
 	// A moment was refused this way already.
 	requireRefusedPosition(t, "time", adapter.CheckRestoreTarget(ctx, project, timeRequest(30)), "no backup was taken before")
@@ -56,5 +65,56 @@ func TestAClusterJustUpgradedRefusesAMomentBeforeItsFirstNewBackup(t *testing.T)
 	got, err := target(13)
 	if err != nil || got["backupID"] != nil {
 		t.Errorf("after it: %v %v, want the target as asked", got, err)
+	}
+}
+
+// An LSN says where a backup stands to it, so one that only newer backups could serve is refused before anything
+// is touched. A transaction id or a restore point name says no such thing.
+func TestASingleHostRefusesAnLSNOnlyNewerBackupsCouldServe(t *testing.T) {
+	ctx := context.Background()
+	for name, backups := range map[string][]int{"the only one": {0}, "all of several": {0, 12}} {
+		adapter, uploader, project := rebuiltProject(t, backups, nil)
+		for _, m := range backups {
+			note := strings.NewReader("000000010000000000000007")
+			if _, err := uploader.Upload(ctx, "it", fmt.Sprintf("backups/proj-h/manual/b%d.wal", m), note); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, named := range []string{"", "b0"} {
+			req := domain.RestoreRequest{TargetLSN: "0/5000028", BackupID: named}
+			requireRefusedPosition(t, name+" check "+named, adapter.CheckRestoreTarget(ctx, project, req), "choose a time, or an earlier backup")
+			_, err := adapter.InPlaceRecoveryTarget(ctx, project, req)
+			requireRefusedPosition(t, name+" in place "+named, err, "choose a time, or an earlier backup")
+		}
+		// Its own segment, or a later one, is for the recovery to reach.
+		for _, lsn := range []string{"0/7000028", "0/9000028"} {
+			req := domain.RestoreRequest{TargetLSN: lsn, BackupID: "b0"}
+			if err := adapter.CheckRestoreTarget(ctx, project, req); err != nil {
+				t.Errorf("%s %s: %v", name, lsn, err)
+			}
+		}
+	}
+}
+
+func TestAClusterRefusesAnLSNOnlyNewerBackupsCouldServe(t *testing.T) {
+	ctx := context.Background()
+	adapter, mock := inPlaceAdapter(t, "completed")
+	newer := backupOfMajor("new", 17, "20261007T120000")
+	_ = unstructured.SetNestedField(newer.Object, "0/7000100", "status", "endLSN")
+	withSourceBackup(mock, newer)
+	for _, named := range []string{"", "new"} {
+		req := domain.RestoreRequest{TargetLSN: "0/5000028", BackupID: named}
+		requireRefusedPosition(t, "check "+named, adapter.CheckRestoreTarget(ctx, backedUpSource(), req), "choose a time, or an earlier backup")
+		_, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
+		requireRefusedPosition(t, "in place "+named, err, "choose a time, or an earlier backup")
+	}
+	later := domain.RestoreRequest{TargetLSN: "0/9000028"}
+	if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), later); err != nil {
+		t.Errorf("an LSN after the backup: %v", err)
+	}
+	// A backup that does not say where it ended is left to the operator.
+	withSourceBackup(mock, backupOfMajor("silent", 17, "20261006T120000"))
+	if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), domain.RestoreRequest{TargetLSN: "0/5000028"}); err != nil {
+		t.Errorf("one of them says nothing: %v", err)
 	}
 }
