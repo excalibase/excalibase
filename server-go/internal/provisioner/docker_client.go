@@ -110,7 +110,8 @@ func NewRealDockerClient(opts DockerClientOptions) (*RealDockerClient, error) {
 
 // excalibaseLabel marks every container created by the provisioner so
 // operators can list/clean them with `docker ps -f label=excalibase.managed`.
-const excalibaseLabel = "excalibase.managed"
+// A variable only so a test on a real engine can use its own (netraw_integration_test.go).
+var excalibaseLabel = "excalibase.managed"
 
 // Close releases the underlying docker client connection.
 func (r *RealDockerClient) Close() error {

@@ -32,8 +32,16 @@ type legacyHarness struct {
 	project string
 }
 
+// harnessLabel keeps these containers out of sight of an Excalibase installed on the same engine: its engine
+// proxy starts every exited container marked as managed that it did not stop itself, the one set aside here
+// included, which then takes the published port back before the replacement can (EXC-1233).
+const harnessLabel = "excalibase.it-netraw"
+
 func newLegacyHarness(t *testing.T) *legacyHarness {
 	t.Helper()
+	managed := excalibaseLabel
+	excalibaseLabel = harnessLabel
+	t.Cleanup(func() { excalibaseLabel = managed }) // registered first, so it runs after the removal below
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%1_000_000_000)
 	h := &legacyHarness{t: t, netName: "it-netraw-net-" + suffix, project: "itnr" + suffix}
 	probe := requireDocker(t)
@@ -180,6 +188,9 @@ func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
 		t.Fatalf("seed the WAL archive: %v", err)
 	}
 	before := h.inspect(h.dbName())
+	if before.Config.Labels["excalibase.managed"] != "" {
+		t.Fatal("an Excalibase on this engine would adopt this database and start it again mid-recreate")
+	}
 	// The positive control for the kernel check after the recreate: a field that always read zero would pass it.
 	if !h.kernelAllowsNetRaw(oldID) {
 		t.Fatal("the legacy container's bounding set lacks CAP_NET_RAW: the check after the recreate would prove nothing")
