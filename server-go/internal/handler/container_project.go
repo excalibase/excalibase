@@ -74,6 +74,7 @@ const (
 	errContainerNotEmpty = "this project still holds services; delete them first"
 	errKeepBackups       = "keep_backups must be true or false"
 	errContainerFailed   = "the project request failed"
+	errProjectNameLength = "the project name must be 1 to 100 characters"
 	// errProjectLimitReached is the refusal when the sentence naming the holders cannot be built.
 	errProjectLimitReached = "your plan's project limit is reached"
 )
@@ -93,8 +94,12 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	name, ok := domain.NormalizeProjectName(req.Name)
-	if !ok || req.OrgID == "" {
-		httpError(w, "a project needs an org and a name", http.StatusBadRequest)
+	if req.OrgID == "" {
+		httpError(w, "a project needs an org", http.StatusBadRequest)
+		return
+	}
+	if !ok {
+		httpError(w, errProjectNameLength, http.StatusBadRequest)
 		return
 	}
 	orgreport.Resolved(r.Context(), req.OrgID)

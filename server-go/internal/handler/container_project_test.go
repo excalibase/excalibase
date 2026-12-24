@@ -107,6 +107,19 @@ func TestCreateProjectRefusals(t *testing.T) {
 	}
 }
 
+// The refusal of a name that is too long says so, with the limit.
+func TestCreateProjectNameRefusalSaysTheLimit(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleOwner, 1)
+	body := `{"orgId":"org-1","name":"` + strings.Repeat("a", domain.MaxProjectNameLength+1) + `"}`
+	w := f.do(http.MethodPost, "/api/projects", body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "the project name must be 1 to 100 characters") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := f.do(http.MethodPost, "/api/projects", `{"name":"x"}`); !strings.Contains(w.Body.String(), "a project needs an org") {
+		t.Errorf("no org: %s", w.Body)
+	}
+}
+
 func TestSuspendedOrgCannotCreateProject(t *testing.T) {
 	f := newContainerFixture(t, domain.OrgRoleOwner, 0)
 	f.handler.SetOrgGuard(suspendedOrgGuard(containerOrg))
