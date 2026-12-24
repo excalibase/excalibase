@@ -239,7 +239,7 @@ func (h *StudioMFAHandler) auditLock(r *http.Request, factor *domain.StudioMFA, 
 
 func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioMFA, body codeBody, secret string, now time.Time) (bool, error) {
 	if body.RecoveryCode != "" {
-		return h.store.UseStudioRecoveryCode(ctx, factor.UserID, totp.HashRecovery(factor.UserID, body.RecoveryCode), now)
+		return h.store.UseStudioRecoveryCode(ctx, factor.UserID, hashRecovery(factor.UserID, body.RecoveryCode), now)
 	}
 	step, ok := totp.Verify(secret, body.Code, now, factor.LastStep)
 	if !ok {
