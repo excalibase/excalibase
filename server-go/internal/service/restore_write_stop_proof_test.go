@@ -228,7 +228,12 @@ func runFailedRestore(ctx context.Context, t *testing.T, world *inPlaceWorld, re
 		t.Errorf("%d of %d rows acknowledged before the replace are gone", lost, len(beforeReplace))
 	}
 	requireSessionEnded(t, run, session)
-	// Writes are open again.
+	requireWritesOpen(t, world, run)
+}
+
+// requireWritesOpen: the database takes writes, and the project no longer says they are stopped.
+func requireWritesOpen(t *testing.T, world *inPlaceWorld, run restoreRun) {
+	t.Helper()
 	if err := run.insert(run.container(), 1_000_000); err != nil {
 		t.Errorf("the database takes no writes after the restore: %v", err)
 	}
