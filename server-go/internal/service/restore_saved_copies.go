@@ -1,12 +1,14 @@
 package service
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // EXC-1286: a stopped project's database may hold rows newer than the backup
@@ -64,18 +66,28 @@ func SavedCopiesOf(records []provisioner.CleanupResult) []domain.SavedCopy {
 	return copies
 }
 
-// stoppedToReplacing is toReplacing of a project that was not running.
+// stoppedToReplacing is toReplacing of a project that was not running. One
+// with a copy was closed for it, and goes on only while that record stands:
+// a recovery pass that opened the database took it away.
 func (r *InPlaceRestore) stoppedToReplacing(inst *domain.DatabaseInstance, reason string, kept *safetyBackup) error {
 	row, err := r.projectRow(inst.ProjectID)
 	if err != nil {
 		return err
 	}
-	if kept != nil {
-		if row.RollbackLog, err = withSavedCopy(row.RollbackLog, kept.id, kept.takenAt.Format(time.RFC3339)); err != nil {
-			return err
-		}
+	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusRestoring), domain.RestoreStepReplacing, reason
+	if kept == nil {
+		return r.recorded(inst.ProjectID, domain.StatusRestoring, r.instances.Update(row))
+	}
+	closedWith := inst.RollbackLog
+	if row.RollbackLog, err = withSavedCopy(closedWith, kept.id, kept.takenAt.Format(time.RFC3339)); err != nil {
+		return err
+	}
+	err = r.instances.UpdateRestoreRun(row, domain.RestoreStepRestoreStopped, closedWith)
+	if errors.Is(err, storage.ErrProjectStatusChanged) {
+		return errors.Join(errRunLost, err)
+	}
+	if err == nil {
 		inst.RollbackLog = row.RollbackLog
 	}
-	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusRestoring), domain.RestoreStepReplacing, reason
-	return r.recorded(inst.ProjectID, domain.StatusRestoring, r.instances.Update(row))
+	return r.recorded(inst.ProjectID, domain.StatusRestoring, err)
 }

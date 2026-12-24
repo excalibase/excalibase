@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -284,13 +285,17 @@ func runFailedRestore(ctx context.Context, t *testing.T, world *inPlaceWorld, re
 		requireLateRowsKept(ctx, t, world, run, outcome.Public,
 			lateRows{ids: after(allAcked, beforeReplace), rebuilt: len(after(atRollback, beforeReplace)), log: acked})
 		requireSavedCopyHoldsLaterRows(ctx, t, world, restorer, run)
+		requireStoppedProjectIsClosed(ctx, t, world, restorer, run)
 	}
 }
 
 // requireWritesOpen: the database takes writes, and the project no longer says they are stopped.
+// writableChecks keeps one row id per look: a database is looked at more than once.
+var writableChecks atomic.Int64
+
 func requireWritesOpen(t *testing.T, world *inPlaceWorld, run restoreRun) {
 	t.Helper()
-	if err := run.insert(run.container(), 1_000_000); err != nil {
+	if err := run.insert(run.container(), int(1_000_000+writableChecks.Add(1))); err != nil {
 		t.Errorf("the database takes no writes after the restore: %v", err)
 	}
 	row, err := world.instances.FindByProjectID(run.project.ProjectID)

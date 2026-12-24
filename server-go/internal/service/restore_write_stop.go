@@ -106,7 +106,7 @@ func (s *BackupService) ResumeWrites(ctx context.Context, inst *domain.DatabaseI
 	return cluster.ResumeWrites(ctx, inst)
 }
 
-// holdWrites stops writes on a project out of service. The returned release is never nil, lets writes in
+// holdWrites stops writes on the database closeProject put on record. The returned release is never nil, lets writes in
 // the first time it is called, and answers how that went.
 func (r *InPlaceRestore) holdWrites(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (func() error, error) {
 	ReportRestoreProgress(ctx, domain.RestoreStepStoppingWrites)
@@ -142,9 +142,10 @@ func (r *InPlaceRestore) stillOurs(inst *domain.DatabaseInstance) error {
 }
 
 // closeProject records, in one write and before anything is stopped, that the
-// project is out of service and that its writes may be stopped. inst then
-// carries the record, which names this run.
-func (r *InPlaceRestore) closeProject(inst *domain.DatabaseInstance) error {
+// project's writes may be stopped. A running one goes out of service with it;
+// a stopped one stays as it reads. inst then carries the record, which names
+// this run.
+func (r *InPlaceRestore) closeProject(inst *domain.DatabaseInstance, running bool) error {
 	projectID := inst.ProjectID
 	row, err := r.projectRow(projectID)
 	if err != nil {
@@ -153,9 +154,12 @@ func (r *InPlaceRestore) closeProject(inst *domain.DatabaseInstance) error {
 	if row.RollbackLog, err = withWritesStopped(row.RollbackLog, newStopRun()); err != nil {
 		return err
 	}
-	row.Status, row.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepStoppingWrites
+	expected := inst.Status
+	if running {
+		row.Status, row.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepStoppingWrites
+	}
 	inst.RollbackLog = row.RollbackLog
-	return r.recorded(projectID, domain.StatusRestoring, r.instances.UpdateIfStatus(row, string(domain.StatusActive)))
+	return r.recorded(projectID, domain.ProvisioningStage(row.Status), r.instances.UpdateIfStatus(row, expected))
 }
 
 // releaseWrites lets writes in again. What fails stays on record, and the
@@ -184,6 +188,11 @@ func (r *InPlaceRestore) forgetStoppedWrites(projectID, run string) error {
 	row, err := r.projectRow(projectID)
 	if err != nil || stopOwner(row.RollbackLog) != run {
 		return err
+	}
+	// A project left closed by an earlier restore goes back into service when
+	// the recovery pass finds the record; taken away here, it would stay out.
+	if row.Status == string(domain.StatusRestoring) && row.FailureReason == RestoreWritesStillStopped {
+		return nil
 	}
 	if row.RollbackLog, err = withWritesStopped(row.RollbackLog, ""); err != nil {
 		return err
