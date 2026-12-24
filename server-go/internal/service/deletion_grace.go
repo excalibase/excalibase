@@ -546,7 +546,7 @@ func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID stri
 		}
 	}
 	// The plan too: a project at its limit must not get its runtime back by calling cancel.
-	limit, err := s.restoreSlotLimit(ctx, inst.OrgID)
+	limit, err := s.restoreSlotLimit(ctx, inst)
 	if err != nil {
 		return err
 	}
@@ -556,24 +556,37 @@ func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID stri
 			return fmt.Errorf("restart the project's function runtime: %w", err)
 		}
 	}
+	due := inst.DeletionDueAt
 	s.clearScheduledDeletion(inst)
-	return s.writeCancelledDeletion(ctx, inst, limit)
+	return s.writeCancelledDeletion(ctx, inst, limit, due)
 }
 
-// restoreSlotLimit is the org's project limit, refused early when no slot is free; the write still takes the slot.
-func (s *ProvisioningService) restoreSlotLimit(ctx context.Context, orgID string) (int, error) {
-	limit, err := s.orgProjectLimitFor(ctx, orgID)
+// restoreSlotLimit is the org's limit, refused early when the cancel needs a slot and none is free.
+func (s *ProvisioningService) restoreSlotLimit(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
+	limit, err := s.orgProjectLimitFor(ctx, inst.OrgID)
 	if err != nil || limit <= 0 {
 		return limit, err
 	}
-	full, err := s.orgSlotsFull(orgID, limit)
-	if err != nil {
-		return 0, err
+	err = s.checkRestoreSlot(ctx, inst, limit)
+	if errors.Is(err, storage.ErrOrgProjectLimitReached) {
+		return 0, s.restoreLimitError(inst.OrgID, limit, inst.DeletionDueAt)
 	}
-	if full {
-		return 0, s.restoreLimitError(orgID, limit)
+	return limit, err
+}
+
+// checkRestoreSlot asks the store whether the cancel's own write would find room: a project that still holds
+// its slot, through another of its databases, needs no second one. A store that cannot say counts the org.
+func (s *ProvisioningService) checkRestoreSlot(ctx context.Context, inst *domain.DatabaseInstance, limit int) error {
+	if checker, ok := s.store.(storage.OrgSlotWriteChecker); ok {
+		restored := inst.Clone()
+		s.clearScheduledDeletion(restored)
+		return checker.CheckUpdateWithinOrgLimit(ctx, restored, string(domain.StatusPendingDeletion), limit)
 	}
-	return limit, nil
+	full, err := s.orgSlotsFull(inst.OrgID, limit)
+	if err == nil && full {
+		return storage.ErrOrgProjectLimitReached
+	}
+	return err
 }
 
 // clearScheduledDeletion puts the project back to what it was before the schedule.
@@ -595,7 +608,7 @@ func (s *ProvisioningService) clearScheduledDeletion(inst *domain.DatabaseInstan
 
 // writeCancelledDeletion serves the sites again, then records the cancel, so a
 // failed cancel can be retried.
-func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *domain.DatabaseInstance, limit int) error {
+func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *domain.DatabaseInstance, limit int, due *time.Time) error {
 	// Before the write, like the runtime, so a failed cancel can be retried.
 	if err := s.routeSites(ctx, inst.ProjectID); err != nil {
 		s.takeBackFailedCancel(ctx, inst.ProjectID)
@@ -604,7 +617,7 @@ func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *
 	if err := s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StatusPendingDeletion), limit); err != nil {
 		s.takeBackFailedCancel(ctx, inst.ProjectID)
 		if errors.Is(err, storage.ErrOrgProjectLimitReached) {
-			return s.restoreLimitError(inst.OrgID, limit)
+			return s.restoreLimitError(inst.OrgID, limit, due)
 		}
 		return err
 	}

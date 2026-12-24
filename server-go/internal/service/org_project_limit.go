@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -28,13 +29,21 @@ func (e *OrgProjectLimitError) Unwrap() error { return storage.ErrOrgProjectLimi
 // RestoreProjectLimitError refuses restoring a project in its deletion grace
 // period while every slot of the organisation's plan is in use: the deleted
 // project gave its slot up, so getting it back needs a free one. It says what
-// every other limit refusal says.
+// every other limit refusal says, and by when.
 type RestoreProjectLimitError struct {
 	Limit   int
 	Holders []storage.SlotHolder
+	// DueAt is when the scheduled deletion removes the data: the customer has until then.
+	DueAt *time.Time
 }
 
-func (e *RestoreProjectLimitError) Error() string { return limitSentence(e.Limit, e.Holders) }
+func (e *RestoreProjectLimitError) Error() string {
+	sentence := limitSentence(e.Limit, e.Holders)
+	if e.DueAt == nil {
+		return sentence
+	}
+	return sentence + ", then cancel the deletion again before " + e.DueAt.UTC().Format("2 January 2006 15:04 UTC")
+}
 
 // Unwrap identifies the refusal as the project limit.
 func (e *RestoreProjectLimitError) Unwrap() error { return storage.ErrOrgProjectLimitReached }

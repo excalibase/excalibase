@@ -99,6 +99,12 @@ type DeletionCancelChecker interface {
 	CheckDeletionCancel(ctx context.Context, projectID string) error
 }
 
+// OrgSlotWriteChecker answers whether UpdateIfStatusWithinOrgLimit would admit the write, writing nothing. A
+// project that already holds its slot needs no other, which a count of the organisation alone cannot tell.
+type OrgSlotWriteChecker interface {
+	CheckUpdateWithinOrgLimit(ctx context.Context, instance *domain.DatabaseInstance, expected string, maxProjects int) error
+}
+
 // ReplicaAdmitter registers a read replica only while its source holds fewer than maxReplicas of them. The
 // count and the insert are one atomic step, so two creates can never both take the last place, and the
 // source is checked in the same step: it exists, is the org's own running primary (EXC-956). A store that
