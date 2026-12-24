@@ -105,7 +105,7 @@ func (i *RuntimeInvoker) Invoke(
 // notServable marks an error that says the project may not be served, which closes the task instead of retrying it.
 func notServable(err error) error {
 	if errors.Is(err, ErrProjectDeleting) || errors.Is(err, ErrProjectRestoring) || errors.Is(err, orgguard.ErrOrgSuspended) {
-		return fmt.Errorf("%w: %w", scheduler.ErrNotServable, err)
+		return fmt.Errorf("%w: %v", scheduler.ErrNotServable, err)
 	}
 	return err
 }
