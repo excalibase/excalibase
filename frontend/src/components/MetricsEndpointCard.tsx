@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../hooks/useHoldSecret';
 import { useState } from 'react';
 import { Heading } from './ui/Heading';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';
@@ -55,6 +56,7 @@ function IssuedKey({
   readonly onDone: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  useHoldSecret('metrics-key', true);
   const copy = async () => {
     await navigator.clipboard.writeText(issued.token);
     setCopied(true);

@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../stores/held-secret';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -84,6 +85,7 @@ describe('MetricsEndpointCard', () => {
     await user.click(screen.getByTestId('metrics-key-create'));
     expect(api.post).toHaveBeenCalledWith(KEYS_URL, { name: 'prom', expiresInDays: 90 });
     const issued = await screen.findByTestId('metrics-key-issued');
+    expect(useHeldSecret.getState().holders).toContain('metrics-key');
     expect(issued).toHaveTextContent('excb_the-secret');
     expect(issued).toHaveTextContent(/shown once/i);
     expect(issued).toHaveTextContent('credentials_file');

@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../hooks/useHoldSecret';
 import { useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
 import { ConfirmModal } from './ui/ConfirmModal';
@@ -55,6 +56,7 @@ export function OneTimePasswordPanel({ projectId, password, address, database, u
   const missingText = gaveUp ? COULD_NOT_LOAD : NOT_READY;
   const csv = credentialsCsv({ host: shown.host, port: shown.port, database, user, password, sslmode });
   const href = `data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`;
+  useHoldSecret('one-time-password', password !== '');
 
   const copyPassword = () => {
     navigator.clipboard.writeText(password).then(() => { setCopied(true); setSaved(true); }, () => setCopied(false));

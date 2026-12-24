@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../hooks/useHoldSecret';
 import { useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { useResetPassword } from '../hooks/useProvisioning';
@@ -101,6 +102,7 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
   const [step, setStep] = useState<Step>({ kind: 'closed' });
   const [chosen, setChosen] = useState('');
   const [problem, setProblem] = useState<string | undefined>();
+  useHoldSecret('reset-password', step.kind === 'shown');
 
   if (!canAdmin) return null;
 

@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../../hooks/useHoldSecret';
 import { useState } from 'react';
 import { Heading } from '../ui/Heading';
 import { Loader2 } from 'lucide-react';
@@ -98,6 +99,7 @@ function SigningSecret({ projectId, secretSet }: { readonly projectId: string; r
   const rotate = useRotateAuthHookSecret(projectId);
   const remove = useRemoveAuthHookSecret(projectId);
   const [issued, setIssued] = useState<{ secret: string; rotated: boolean } | null>(null);
+  useHoldSecret('hook-secret', issued !== null);
 
   const generate = () => {
     if (secretSet && !window.confirm('Rotate the signing secret? The old one stops working at once: enabled hooks, and with them sign-in, fail until your endpoint uses the new secret.')) return;

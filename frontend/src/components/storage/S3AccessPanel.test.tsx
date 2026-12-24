@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../../stores/held-secret';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -70,6 +71,7 @@ describe('S3 access keys', () => {
       name: 'ci', buckets: ['photos'], permissions: { read: true, write: false, delete: false }, expiresInDays: 30,
     });
     const notice = await screen.findByTestId('new-s3-key');
+    expect(useHeldSecret.getState().holders).toContain('s3-secret');
     expect(notice).toHaveTextContent('SECRET-SHOWN-ONCE');
     expect(notice).toHaveTextContent('aws configure set default.s3.addressing_style path');
     expect(notice).toHaveTextContent('--endpoint-url https://s3.example.test');
