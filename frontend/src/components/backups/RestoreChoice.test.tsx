@@ -32,7 +32,7 @@ describe('the choice of where to restore', () => {
 
     const [first, second] = screen.getAllByRole('radio');
     expect(first).toBeChecked();
-    expect(first).toHaveAccessibleName(/This project\s*Offline for a few minutes, no extra charge\. Your current data is replaced; address, keys and apps stay the same\./);
+    expect(first).toHaveAccessibleName(/This project\s*Offline for a few minutes, no extra charge\. Your current data is replaced; the address and apps stay the same\./);
     expect(second).toHaveAccessibleName(/A new project\s*No downtime\. A new project with its own database, counted and charged like any other\. Move your app over, then delete the old one\./);
     expect(second).toHaveAccessibleName(/Changes made in the old database after the restore point are not in the new one\./);
     expect(second).toHaveAccessibleName(/Needs a free project on your plan\./);
@@ -49,5 +49,18 @@ describe('the choice of where to restore', () => {
     await userEvent.type(screen.getByLabelText(/New project name/i), 'copy');
 
     expect(screen.getByRole('button', { name: /Restore Latest Backup/i })).toBeEnabled();
+  });
+
+  test('says before a restore of this project what goes back in time and what stays revoked', async () => {
+    renderForm();
+
+    const note = screen.getByTestId('restore-goes-back');
+    expect(note).toHaveTextContent('API keys made after the restore point are gone.');
+    expect(note).toHaveTextContent('Users, their passwords and whether they can sign in are as they were then, and so are database logins you made with SQL.');
+    expect(note).toHaveTextContent('API keys you revoked stay revoked.');
+    expect(note).toHaveTextContent('If you replaced a key since the restore point, make a new one after the restore.');
+
+    await userEvent.click(screen.getByRole('radio', { name: /A new project/ }));
+    expect(screen.queryByTestId('restore-goes-back')).toBeNull();
   });
 });

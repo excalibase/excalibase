@@ -48,6 +48,16 @@ func (p *DockerMySQLProvisioner) runSecret(ctx context.Context, container, state
 	return nil
 }
 
+// RunAccessSQL runs the platform's own statements and answers what they printed.
+func (p *DockerMySQLProvisioner) RunAccessSQL(ctx context.Context, namespace, _, statements string) (string, error) {
+	out, err := p.run(ctx, namespace, statements)
+	if err != nil {
+		log.Printf("WARN: mysql in %s: %v", namespace, err)
+		return "", errors.New("the statements were refused or could not be run in the project's mysqld")
+	}
+	return out, nil
+}
+
 // EnsurePlatformUsers creates the platform's databases and users, or resets
 // the passwords of users a restored database brought.
 func (p *DockerMySQLProvisioner) EnsurePlatformUsers(ctx context.Context, namespace, _, database string, passwords MySQLPasswords) error {

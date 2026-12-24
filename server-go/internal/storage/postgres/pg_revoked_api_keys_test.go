@@ -10,7 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-func TestRevokedAPIKeysAreListedUntilSwept(t *testing.T) {
+func TestRevokedAPIKeysAreKeptAndReadFromATime(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
@@ -30,11 +30,9 @@ func TestRevokedAPIKeysAreListedUntilSwept(t *testing.T) {
 	if got := revokedRowsOf(t, s, "proj-revoked", at.Add(-2*time.Hour)); len(got) != 1 || got[0] != recent {
 		t.Fatalf("listed %+v", got)
 	}
-	if err := s.SweepRevokedAPIKeys(ctx, at.Add(-2*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if got := revokedRowsOf(t, s, "proj-revoked", time.Time{}); len(got) != 1 {
-		t.Fatalf("after the sweep: %+v", got)
+	// The older row is still there for a restore to apply.
+	if got := revokedRowsOf(t, s, "proj-revoked", time.Time{}); len(got) != 2 {
+		t.Fatalf("kept: %+v", got)
 	}
 	if _, err := s.RecordRevokedAPIKey(ctx, domain.RevokedAPIKey{ProjectID: "p"}); err == nil {
 		t.Fatal("a row without a key was written")

@@ -205,6 +205,7 @@ func (r *InPlaceRestore) forgetStoppedWrites(projectID, run string) error {
 
 // restoreWriteParts is what ProvisioningService holds for stopped writes.
 type restoreWriteParts struct {
+	keyRevocationsHolder
 	// resumeWrites opens a database a restore stopped writes on (EXC-1219).
 	resumeWrites atomic.Pointer[func(context.Context, *domain.DatabaseInstance) error]
 	// restoreAlerts is told what the recovery pass finds and opens.

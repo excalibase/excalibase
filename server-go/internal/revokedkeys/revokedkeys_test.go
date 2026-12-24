@@ -18,7 +18,6 @@ type memoryStore struct {
 	mu        sync.Mutex
 	rows      []domain.RevokedAPIKey
 	since     time.Time
-	swept     time.Time
 	readErr   error
 	recordErr error
 	removeErr error
@@ -62,11 +61,6 @@ func (s *memoryStore) RevokedAPIKeys(ctx context.Context, since time.Time) ([]do
 	defer s.mu.Unlock()
 	s.since = since
 	return slices.Clone(s.rows), s.readErr
-}
-
-func (s *memoryStore) SweepRevokedAPIKeys(_ context.Context, before time.Time) error {
-	s.swept = before
-	return nil
 }
 
 func newList(store *memoryStore, now *time.Time) *List {
@@ -120,15 +114,14 @@ func TestAListThatCannotBeReadKeepsItsRowsAndAges(t *testing.T) {
 	}
 }
 
-func TestRowsLiveAsLongAsAToken(t *testing.T) {
+// Rows are kept for the life of the project; a copy only reads the recent part.
+func TestOnlyTheRecentPartOfTheListIsRead(t *testing.T) {
 	now := revokedAt.Add(10 * time.Hour)
 	store := &memoryStore{}
 	list := newList(store, &now)
 	_ = list.Refresh(context.Background())
-	list.sweep(context.Background())
-	want := now.Add(-time.Hour - keptPast)
-	if !store.since.Equal(want) || !store.swept.Equal(want) {
-		t.Fatalf("since %v swept %v, want %v", store.since, store.swept, want)
+	if want := now.Add(-time.Hour - keptPast); !store.since.Equal(want) {
+		t.Fatalf("since %v, want %v", store.since, want)
 	}
 }
 

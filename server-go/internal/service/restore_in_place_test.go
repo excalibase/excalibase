@@ -115,7 +115,7 @@ func (w *inPlaceWorld) RestartReplication(context.Context, *domain.DatabaseInsta
 	return w.step("restart-replication")
 }
 
-func (w *inPlaceWorld) ReapplyCredentials(context.Context, *domain.DatabaseInstance) error {
+func (w *inPlaceWorld) ReapplyAccess(context.Context, *domain.DatabaseInstance) error {
 	return w.step("reapply-credentials")
 }
 

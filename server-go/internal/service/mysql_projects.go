@@ -83,6 +83,8 @@ type mysqlServer interface {
 	// ForgetEndUserSessions ends what a restored copy's end users were issued
 	// by the source project (EXC-635).
 	ForgetEndUserSessions(ctx context.Context, namespace, projectID string) error
+	// RunAccessSQL runs the platform's own statements and answers what they printed.
+	RunAccessSQL(ctx context.Context, namespace, projectID, statements string) (string, error)
 	SetUserPassword(ctx context.Context, namespace, projectID, user, password string) error
 	SetUserPasswords(ctx context.Context, namespace, projectID string, passwords map[string]string) error
 	// EndUserSessions ends a user's sessions on every copy, a replica once it

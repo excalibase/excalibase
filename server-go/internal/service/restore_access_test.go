@@ -1,0 +1,162 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+var revokedOn = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+
+type fakeRevocations struct {
+	rows      []domain.RevokedAPIKey
+	highest   int64
+	readErr   error
+	recordErr error
+	recorded  []domain.RevokedAPIKey
+}
+
+func (f *fakeRevocations) APIKeyRevocations(context.Context, string) ([]domain.RevokedAPIKey, int64, error) {
+	return f.rows, f.highest, f.readErr
+}
+
+func (f *fakeRevocations) RecordRevokedAPIKey(_ context.Context, row domain.RevokedAPIKey) (bool, error) {
+	f.recorded = append(f.recorded, row)
+	return true, f.recordErr
+}
+
+func oneRevoked() *fakeRevocations {
+	return &fakeRevocations{rows: []domain.RevokedAPIKey{{ProjectID: rotProject, KeyID: 3, RevokedAt: revokedOn}}, highest: 7}
+}
+
+// accessHarness answers the revoke batch with answer and every other batch as done.
+func accessHarness(t *testing.T, source KeyRevocations, answer string) (*rotationHarness, *domain.DatabaseInstance) {
+	t.Helper()
+	h := newRotationHarness(t)
+	h.svc.SetKeyRevocations(source)
+	h.kube.ExecAnswerStdin = func(stdin string) (string, error) {
+		if strings.Contains(stdin, "auth.api_keys") {
+			return answer, nil
+		}
+		return "", nil
+	}
+	inst, err := h.store.FindByProjectID(rotProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, inst
+}
+
+func keyBatch(h *rotationHarness) string {
+	for _, batch := range h.kube.ExecStdin {
+		if strings.Contains(batch, "auth.api_keys") {
+			return batch
+		}
+	}
+	return ""
+}
+
+func TestReapplyAccessRevokesTheKeysOnRecord(t *testing.T) {
+	source := oneRevoked()
+	h, inst := accessHarness(t, source, "revoked:3\n7\n")
+
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {
+		t.Fatalf("ReapplyAccess: %v", err)
+	}
+	batch := keyBatch(h)
+	for _, want := range []string{"(3::bigint, '2026-12-20T10:00:00Z'::timestamptz)", "setval('auth.api_keys_id_seq', GREATEST(7,", "session_replication_role = replica"} {
+		if !strings.Contains(batch, want) {
+			t.Errorf("the batch lacks %q:\n%s", want, batch)
+		}
+	}
+	// The passwords go back first, then the keys.
+	if len(h.kube.ExecStdin) < 2 || !strings.Contains(h.kube.ExecStdin[0], "ALTER ROLE") {
+		t.Errorf("batches %d", len(h.kube.ExecStdin))
+	}
+	if len(source.recorded) != 1 || source.recorded[0].KeyID != 3 || !source.recorded[0].RevokedAt.After(revokedOn) {
+		t.Errorf("the key just put back is listed from now: %+v", source.recorded)
+	}
+}
+
+func TestReapplyAccessListsOnlyTheKeysItChanged(t *testing.T) {
+	source := oneRevoked()
+	h, inst := accessHarness(t, source, "7\n")
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(source.recorded) != 0 {
+		t.Errorf("listed %+v", source.recorded)
+	}
+}
+
+func TestReapplyAccessWithNothingOnRecordRunsNoKeyBatch(t *testing.T) {
+	h, inst := accessHarness(t, &fakeRevocations{}, "")
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if batch := keyBatch(h); batch != "" {
+		t.Errorf("ran %s", batch)
+	}
+}
+
+// A copy's database can be restored to a moment at which it still held its source's keys.
+func TestReapplyAccessOnARestoredCopyRevokesKeysOlderThanTheCopy(t *testing.T) {
+	h, inst := accessHarness(t, &fakeRevocations{}, "")
+	inst.RestoredFromProjectID = "src"
+	inst.CreatedAt = &domain.FlexTime{Time: revokedOn}
+	if err := h.svc.ReapplyAccess(context.Background(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if batch := keyBatch(h); !strings.Contains(batch, "created_at < '2026-12-20T10:00:00Z'::timestamptz") {
+		t.Errorf("batch %s", batch)
+	}
+}
+
+func TestReapplyAccessFailsWhenTheRecordCannotBeApplied(t *testing.T) {
+	down := errors.New("down")
+	for name, prepare := range map[string]func(*rotationHarness, *fakeRevocations){
+		"no record wired":  func(h *rotationHarness, _ *fakeRevocations) { h.svc.SetKeyRevocations(nil) },
+		"no database name": nil,
+		"unreadable":       func(_ *rotationHarness, f *fakeRevocations) { f.readErr = down },
+		"list not written": func(_ *rotationHarness, f *fakeRevocations) { f.recordErr = down },
+		"batch refused": func(h *rotationHarness, _ *fakeRevocations) {
+			h.kube.ExecAnswerStdin = func(stdin string) (string, error) {
+				if strings.Contains(stdin, "auth.api_keys") {
+					return "", down
+				}
+				return "", nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := oneRevoked()
+			h, inst := accessHarness(t, source, "revoked:3\n")
+			if prepare == nil {
+				inst.DatabaseName = ""
+			} else {
+				prepare(h, source)
+			}
+			if err := h.svc.ReapplyAccess(context.Background(), inst); err == nil {
+				t.Fatal("want an error")
+			}
+		})
+	}
+}
+
+// Preview logins that could not be dropped are locked already; the keys are still put right.
+func TestReapplyAccessAppliesTheKeysWhenAPreviewLoginCouldNotBeDropped(t *testing.T) {
+	source := oneRevoked()
+	h, inst := accessHarness(t, source, "revoked:3\n")
+	h.svc.k8sClient = purgeFailingKube{h.kube}
+	err := h.svc.ReapplyAccess(context.Background(), inst)
+	if !errors.Is(err, ErrPreviewLoginPurge) {
+		t.Fatalf("got %v", err)
+	}
+	if keyBatch(h) == "" || len(source.recorded) != 1 {
+		t.Errorf("keys not applied: %+v", source.recorded)
+	}
+}

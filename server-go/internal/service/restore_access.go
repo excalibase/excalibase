@@ -1,0 +1,182 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+)
+
+// EXC-1292: API keys are recorded in the project's own database, so a restore takes their revokes back to its
+// point in time. The platform's record is applied to the restored database before the project opens.
+
+// KeyRevocations is the platform's record of revoked API keys.
+type KeyRevocations interface {
+	// APIKeyRevocations is every revoke on record for the project, one per key with its latest time, and the
+	// highest key number the platform has seen there.
+	APIKeyRevocations(ctx context.Context, projectID string) ([]domain.RevokedAPIKey, int64, error)
+	// RecordRevokedAPIKey puts a key on the list that refuses its tokens.
+	RecordRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey) (bool, error)
+}
+
+var errNoKeyRevocations = errors.New("the record of revoked API keys is not configured")
+
+// revokedLinePrefix starts a line naming a key the batch revoked.
+const revokedLinePrefix = "revoked:"
+
+type keyRevocationsHolder struct {
+	keyRevocations atomic.Pointer[KeyRevocations]
+}
+
+// SetKeyRevocations wires the record a restore applies. A restore fails without it.
+func (s *ProvisioningService) SetKeyRevocations(source KeyRevocations) {
+	if source == nil {
+		s.keyRevocations.Store(nil)
+		return
+	}
+	s.keyRevocations.Store(&source)
+}
+
+// ReapplyAccess puts what the platform holds about access back on a restored database: the filed passwords, then
+// the revoked API keys. See InPlaceProjects.
+func (s *ProvisioningService) ReapplyAccess(ctx context.Context, inst *domain.DatabaseInstance) error {
+	passwords := s.ReapplyCredentials(ctx, inst)
+	if passwords != nil && !errors.Is(passwords, ErrPreviewLoginPurge) {
+		return passwords
+	}
+	if err := s.reapplyKeyRevokes(ctx, inst); err != nil {
+		return fmt.Errorf("apply the revoked API keys: %w", err)
+	}
+	return passwords
+}
+
+// keyRevokes is what one restored database has to be given.
+type keyRevokes struct {
+	revoked []domain.RevokedAPIKey
+	highest int64
+	// copiedAt is when a restored copy was made: any key older than the copy is its source's. Zero otherwise.
+	copiedAt time.Time
+}
+
+func (k keyRevokes) none() bool { return len(k.revoked) == 0 && k.highest == 0 && k.copiedAt.IsZero() }
+
+func (s *ProvisioningService) reapplyKeyRevokes(ctx context.Context, inst *domain.DatabaseInstance) error {
+	source := s.keyRevocations.Load()
+	if source == nil {
+		return errNoKeyRevocations
+	}
+	revoked, highest, err := (*source).APIKeyRevocations(ctx, inst.ProjectID)
+	if err != nil {
+		return fmt.Errorf("read the record: %w", err)
+	}
+	wanted := keyRevokes{revoked: revoked, highest: highest}
+	if inst.RestoredFromProjectID != "" && inst.CreatedAt != nil {
+		wanted.copiedAt = inst.CreatedAt.UTC()
+	}
+	if wanted.none() {
+		return nil
+	}
+	changed, err := s.applyKeyRevokes(ctx, inst, wanted)
+	if err != nil {
+		return err
+	}
+	// Listed again from now: a token made before the batch ran is refused too.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for _, keyID := range changed {
+		row := domain.RevokedAPIKey{ProjectID: inst.ProjectID, KeyID: keyID, RevokedAt: now}
+		if _, err := (*source).RecordRevokedAPIKey(ctx, row); err != nil {
+			return fmt.Errorf("list key %d: %w", keyID, err)
+		}
+	}
+	return nil
+}
+
+// applyKeyRevokes runs the batch on the project's database and answers the keys it revoked.
+func (s *ProvisioningService) applyKeyRevokes(ctx context.Context, inst *domain.DatabaseInstance, wanted keyRevokes) ([]int64, error) {
+	var out string
+	var err error
+	if inst.DBType == domain.MySQL {
+		var mysql mysqlServer
+		if mysql, err = s.mysqlServerOf(); err != nil {
+			return nil, err
+		}
+		out, err = mysql.RunAccessSQL(ctx, inst.Namespace, inst.ProjectID,
+			provisioner.MySQLKeyRevokesSQL(wanted.revoked, wanted.highest, wanted.copiedAt))
+	} else {
+		out, err = s.postgresAccessBatch(ctx, inst, postgresKeyRevokesSQL(wanted))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return revokedKeyLines(out)
+}
+
+func (s *ProvisioningService) postgresAccessBatch(ctx context.Context, inst *domain.DatabaseInstance, script string) (string, error) {
+	// With no name psql would look in another database, find no keys and report success.
+	if inst.DatabaseName == "" {
+		return "", errors.New("the project has no database name on record")
+	}
+	psql := []string{"psql", "-U", defaultPostgresSuperuser, "-d", inst.DatabaseName, "-q", "-t", "-A", "-v", psqlStopOnError, "-f", "-"}
+	switch {
+	case inst.DeploymentMode == domain.ModeDocker && s.dockerClient != nil:
+		return s.containerPsql(ctx, inst.Namespace, psql, script)
+	case s.k8sClient != nil:
+		return s.podPsql(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), psql, script)
+	}
+	return "", ErrCredentialRotationUnavailable
+}
+
+// postgresKeyRevokesSQL revokes the keys on record that the database holds as live, and moves the key counter
+// past every number seen, so a new key never takes a revoked one's. Triggers stay off: the batch is a superuser's.
+func postgresKeyRevokesSQL(wanted keyRevokes) string {
+	var sql strings.Builder
+	sql.WriteString(pgroles.PinnedSearchPath)
+	sql.WriteString("SET default_transaction_read_only = off;\nSET session_replication_role = replica;\n")
+	sql.WriteString("SELECT to_regclass('auth.api_keys') IS NOT NULL AS has_keys \\gset\n\\if :has_keys\n")
+	if len(wanted.revoked) > 0 {
+		rows := make([]string, 0, len(wanted.revoked))
+		for _, key := range wanted.revoked {
+			rows = append(rows, "("+strconv.FormatInt(key.KeyID, 10)+"::bigint, "+timestamptz(key.RevokedAt)+")")
+		}
+		// The time condition spares a later key that was given the same number; the margin is for two clocks.
+		fmt.Fprintf(&sql, "WITH put AS (UPDATE auth.api_keys k SET revoked_at = r.at FROM (VALUES %s) AS r(id, at)\n"+
+			"WHERE k.id = r.id AND k.revoked_at IS NULL AND k.created_at <= r.at + interval '30 seconds' RETURNING k.id)\n"+
+			"SELECT '%s' || id FROM put;\n", strings.Join(rows, ", "), revokedLinePrefix)
+	}
+	if !wanted.copiedAt.IsZero() {
+		fmt.Fprintf(&sql, "WITH put AS (UPDATE auth.api_keys SET revoked_at = now() WHERE revoked_at IS NULL AND created_at < %s RETURNING id)\n"+
+			"SELECT '%s' || id FROM put;\n", timestamptz(wanted.copiedAt), revokedLinePrefix)
+	}
+	if wanted.highest > 0 {
+		fmt.Fprintf(&sql, "SELECT setval('auth.api_keys_id_seq', GREATEST(%d, (SELECT last_value FROM auth.api_keys_id_seq)));\n", wanted.highest)
+	}
+	sql.WriteString("\\endif\n")
+	return sql.String()
+}
+
+func timestamptz(at time.Time) string {
+	return "'" + at.UTC().Format(time.RFC3339Nano) + "'::timestamptz"
+}
+
+func revokedKeyLines(out string) ([]int64, error) {
+	var keys []int64
+	for _, line := range strings.Split(out, "\n") {
+		named, found := strings.CutPrefix(strings.TrimSpace(line), revokedLinePrefix)
+		if !found {
+			continue
+		}
+		keyID, err := strconv.ParseInt(named, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("read a revoked key number: %w", err)
+		}
+		keys = append(keys, keyID)
+	}
+	return keys, nil
+}

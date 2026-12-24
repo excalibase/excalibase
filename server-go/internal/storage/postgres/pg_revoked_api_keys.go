@@ -14,7 +14,6 @@ const (
 		RETURNING (xmax = 0)`
 	removeRevokedAPIKeySQL = `DELETE FROM revoked_api_keys WHERE project_id = $1 AND key_id = $2 AND revoked_at = $3`
 	revokedAPIKeysSQL      = `SELECT project_id, key_id, revoked_at FROM revoked_api_keys WHERE revoked_at >= $1 ORDER BY project_id, key_id`
-	sweepRevokedAPIKeysSQL = `DELETE FROM revoked_api_keys WHERE revoked_at < $1`
 )
 
 // RecordRevokedAPIKey puts a revoked key on the list (EXC-1221) and says
@@ -51,10 +50,4 @@ func (s *Store) RevokedAPIKeys(ctx context.Context, since time.Time) ([]domain.R
 		listed = append(listed, row)
 	}
 	return listed, rows.Err()
-}
-
-// SweepRevokedAPIKeys drops the rows no living token needs.
-func (s *Store) SweepRevokedAPIKeys(ctx context.Context, before time.Time) error {
-	_, err := s.db.ExecContext(ctx, sweepRevokedAPIKeysSQL, before.UTC())
-	return err
 }

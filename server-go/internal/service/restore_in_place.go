@@ -123,9 +123,9 @@ type InPlaceProjects interface {
 	Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error)
 	StopReplication(ctx context.Context, inst *domain.DatabaseInstance) error
 	RestartReplication(ctx context.Context, inst *domain.DatabaseInstance) error
-	// ReapplyCredentials sets the recovered roles' passwords back to the
-	// ones on file: the backup carries the passwords of its own time.
-	ReapplyCredentials(ctx context.Context, inst *domain.DatabaseInstance) error
+	// ReapplyAccess puts the filed passwords and the revoked API keys back
+	// on the recovered database: the backup carries those of its own time.
+	ReapplyAccess(ctx context.Context, inst *domain.DatabaseInstance) error
 	// AnnounceDatabaseReplaced tells the data plane to drop what it cached
 	// about the project's tables: they are now the backup's.
 	AnnounceDatabaseReplaced(ctx context.Context, projectID string)
@@ -562,11 +562,11 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 		return fmt.Errorf("replace database: %w", err)
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepChecking)
-	if err := r.projects.ReapplyCredentials(ctx, inst); errors.Is(err, ErrPreviewLoginPurge) {
+	if err := r.projects.ReapplyAccess(ctx, inst); errors.Is(err, ErrPreviewLoginPurge) {
 		// The passwords are set back and the stray preview logins are locked; the next restore drops them.
 		log.Printf(restoreLogLine, inst.ProjectID, err)
 	} else if err != nil {
-		return fmt.Errorf("reapply credentials: %w", err)
+		return fmt.Errorf("reapply access: %w", err)
 	}
 	if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {
 		return fmt.Errorf("probe replaced database: %w", err)
