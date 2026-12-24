@@ -58,6 +58,31 @@ func (f *lateFailure) ReplaceDatabase(ctx context.Context, inst *domain.Database
 	return err
 }
 
+// hostParts is what a single host's adapter offers a restore besides InPlaceCluster.
+type hostParts interface {
+	DatabaseIdentifier
+	DatabaseReviver
+	HostFirewallWaiter
+}
+
+// asItsAdapter gives the restore the wrapper with every optional part the adapter under it has, as the server
+// gives it the adapter itself.
+func asItsAdapter(f *lateFailure) InPlaceCluster {
+	if parts, ok := f.InPlaceCluster.(hostParts); ok {
+		return struct {
+			*lateFailure
+			hostParts
+		}{f, parts}
+	}
+	if identifier, ok := f.InPlaceCluster.(DatabaseIdentifier); ok {
+		return struct {
+			*lateFailure
+			DatabaseIdentifier
+		}{f, identifier}
+	}
+	return f
+}
+
 // writerLog is what a client was told is stored.
 type writerLog struct {
 	mu       sync.Mutex
@@ -206,7 +231,7 @@ func runFailedRestore(ctx context.Context, t *testing.T, world *inPlaceWorld, re
 	stop := keepWriting(acked, insert)
 	defer stop()
 
-	err = restorer.Restore(ctx, cluster, run.project.ProjectID,
+	err = restorer.Restore(ctx, asItsAdapter(cluster), run.project.ProjectID,
 		domain.RestoreRequest{Mode: domain.RestoreModeInPlace, ConfirmReplace: true, BackupID: asked})
 	ended := time.Now()
 	stop()
