@@ -150,6 +150,8 @@ type mocoLab struct {
 	store     *domain.S3Credentials
 	// count is the query a restore is checked with; empty counts app.notes.
 	count string
+	// restoreMemory is the restored database's memory, 1Gi when empty.
+	restoreMemory string
 }
 
 func newMOCOLab(t *testing.T, client *k8s.Client, instances int) *mocoLab {
@@ -299,7 +301,11 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	}
 	lab.writeStaticAccess(t, namespace, k8s.MySQLRestoreSourceAccessName)
 	image, _ := config.MySQLImage(config.DefaultMySQLVersion())
-	opts := k8s.MySQLClusterOpts{ProjectID: project, Namespace: namespace, Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: "1Gi"}, Image: image}
+	memory := "1Gi"
+	if lab.restoreMemory != "" {
+		memory = lab.restoreMemory
+	}
+	opts := k8s.MySQLClusterOpts{ProjectID: project, Namespace: namespace, Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: memory}, Image: image}
 	source := k8s.MySQLRestoreSource{Namespace: lab.namespace, ProjectID: lab.project, Point: mocoPoint, CredentialsSecret: k8s.MySQLRestoreSourceAccessName}
 	job := k8s.MySQLBackupOpts{ProjectID: project, Namespace: namespace, Plan: opts.Tier, Disk: "2Gi", Store: lab.mysql.BackupStore(lab.store)}
 	if err := lab.mysql.ApplyRestoredCluster(ctx, opts, source, job); err != nil {

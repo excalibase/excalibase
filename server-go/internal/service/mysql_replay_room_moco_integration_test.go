@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -37,12 +38,17 @@ func TestMOCOReplayOfATailBiggerThanTheFreeRoomFits(t *testing.T) {
 	client := raw.WithProjectAccess(k8s.ProjectAccess{ClusterRole: "cluster-admin", ServiceAccount: "default", Namespace: "default"})
 	lab := newMOCOLabNamed(t, client, project, config.TierConfig{Instances: 1, StorageSize: "5Gi", CPU: "1", Memory: "1Gi"})
 	lab.count = "SELECT SUM(version) FROM app.big"
+	// A disk test: a 1GiB server runs out of memory replaying these (EXC-1289), Standard's does not.
+	lab.restoreMemory = "4Gi"
 	lab.sql(ctx, t, lab.namespace, lab.project, "CREATE TABLE app.big (id INT AUTO_INCREMENT PRIMARY KEY, version INT NOT NULL DEFAULT 0, body VARCHAR(1000))",
 		"SET SESSION cte_max_recursion_depth = "+strconv.Itoa(rows),
 		"INSERT INTO app.big (body) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < "+strconv.Itoa(rows)+") SELECT HEX(RANDOM_BYTES(500)) FROM n")
 	lab.backup(ctx, t)
 	for range updates {
-		lab.sql(ctx, t, lab.namespace, lab.project, "UPDATE app.big SET version = version + 1, body = HEX(RANDOM_BYTES(500))")
+		// 20MB a transaction: one of 200MB took the small restored server past its memory.
+		for from := 0; from < rows; from += rows / 10 {
+			lab.sql(ctx, t, lab.namespace, lab.project, fmt.Sprintf("UPDATE app.big SET version = version + 1, body = HEX(RANDOM_BYTES(500)) WHERE id > %d AND id <= %d", from, from+rows/10))
+		}
 	}
 	time.Sleep(1100 * time.Millisecond)
 	moment := time.Now().UTC().Truncate(time.Second)
