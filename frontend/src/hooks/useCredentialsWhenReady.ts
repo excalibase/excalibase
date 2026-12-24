@@ -10,16 +10,22 @@ const LONGEST_DELAY_MS = 15_000;
 // A project in one of these will not get a login by waiting: its build
 // failed, or it is being or about to be removed.
 const NO_LOGIN_COMING = new Set(['FAILED', 'DELETING', 'PENDING_DELETION', 'BACKUPS_PENDING_DELETE']);
-// Answers that waiting does not change: not allowed to see it, gone, or being
-// deleted or restored. A 503 is the build still going.
-const FINAL_ANSWERS = new Set([403, 404, 409]);
+// The one answer waiting does not change: not allowed to see it. A database
+// still being built answers 503, or 409 ("has no database") and 404 until it is
+// recorded (EXC-1256), so those are asked again.
+const FORBIDDEN = 403;
 
 function statusOf(error: unknown): number | undefined {
   return (error as { response?: { status?: number } } | null)?.response?.status;
 }
 
+// An answer given before the build ended can lack the login: that one is not it.
+function hasLogin(answer: CredentialsResponse | undefined): boolean {
+  return !!answer?.username && !!answer.databaseName;
+}
+
 // The credentials of a project that may still be building: asks again with a
-// growing pause until they answer, then stops. It stops too on an answer
+// growing pause until they name the login, then stops. It stops too on an answer
 // waiting cannot change, for a project that will not get a login, and after a
 // time cap, and says so with gaveUp.
 export function useCredentialsWhenReady(projectId: string, projectStatus?: string) {
@@ -37,13 +43,14 @@ export function useCredentialsWhenReady(projectId: string, projectStatus?: strin
     retry: false,
     refetchOnWindowFocus: false,
     refetchInterval: (current) => {
-      if (current.state.data) return false;
-      if (FINAL_ANSWERS.has(statusOf(current.state.error) ?? 0)) return false;
-      return Math.min(FIRST_DELAY_MS * 1.5 ** current.state.errorUpdateCount, LONGEST_DELAY_MS);
+      if (hasLogin(current.state.data)) return false;
+      if (statusOf(current.state.error) === FORBIDDEN) return false;
+      const asked = current.state.errorUpdateCount + current.state.dataUpdateCount;
+      return Math.min(FIRST_DELAY_MS * 1.5 ** asked, LONGEST_DELAY_MS);
     },
   });
 
-  const credentials = query.data;
-  const finalAnswer = FINAL_ANSWERS.has(statusOf(query.error) ?? 0);
-  return { credentials, gaveUp: !credentials && (capped || noLoginComing || finalAnswer) };
+  const credentials = hasLogin(query.data) ? query.data : undefined;
+  const forbidden = statusOf(query.error) === FORBIDDEN;
+  return { credentials, gaveUp: !credentials && (capped || noLoginComing || forbidden) };
 }

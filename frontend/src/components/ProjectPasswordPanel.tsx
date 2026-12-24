@@ -16,7 +16,9 @@ interface ProjectPasswordPanelProps {
 // come.
 export function ProjectPasswordPanel({ projectId, password, onDone }: ProjectPasswordPanelProps) {
   const { data: instance } = useInstance(projectId);
-  const { credentials, gaveUp } = useCredentialsWhenReady(projectId, instance?.status);
+  // A database that failed to be added leaves the project active, without one.
+  const failedAdd = !!instance?.noDatabase && !!instance.failureReason;
+  const { credentials, gaveUp } = useCredentialsWhenReady(projectId, failedAdd ? 'FAILED' : instance?.status);
   const { data: endpoint } = useProjectEndpoint(projectId);
   return (
     <OneTimePasswordPanel

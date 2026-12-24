@@ -67,4 +67,27 @@ describe('ProjectPasswordPanel', () => {
     expect(screen.getByTestId('otp-csv-reason')).toHaveTextContent(/Connection Credentials/);
     expect(screen.getByTestId('otp-password')).toHaveTextContent('not-a-real-password');
   });
+
+  // EXC-1256: the first database of an empty project. The project is the database, and reads as having none until
+  // it is built.
+  test('a first database added to an empty project fills in the login and enables the CSV', async () => {
+    let calls = 0;
+    answerGets(() => (++calls < 2
+      ? Promise.reject({ response: { status: 409, data: { error: 'project has no database' } } })
+      : Promise.resolve({ data: CREDENTIALS })));
+    renderPanel();
+    await waitFor(() => expect(screen.getByTestId('otp-user')).toHaveTextContent(/^app$/), { timeout: 8000 });
+    expect(screen.getByRole('link', { name: /download csv/i })).toBeInTheDocument();
+  }, 15000);
+
+  test('a first database whose build failed stops asking and says where the login would be', async () => {
+    vi.mocked(api.get).mockImplementation((path: string) => {
+      if (path === '/provision/p-1') {
+        return Promise.resolve({ data: { projectId: 'p-1', status: 'ACTIVE', noDatabase: true, failureReason: 'x' } }) as never;
+      }
+      return Promise.reject({ response: { status: 409 } }) as never;
+    });
+    renderPanel();
+    await waitFor(() => expect(screen.getByTestId('otp-user')).toHaveTextContent(/Couldn.t load/), { timeout: 8000 });
+  }, 15000);
 });

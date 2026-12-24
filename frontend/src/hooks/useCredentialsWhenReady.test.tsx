@@ -48,14 +48,48 @@ describe('useCredentialsWhenReady', () => {
     expect(calls()).toBeLessThan(60);
   });
 
-  test.each([403, 404, 409])('%i stops polling and gives up', async (status) => {
-    vi.mocked(api.get).mockImplementation((() => failing(status)) as never);
+  test('403 stops polling and gives up', async () => {
+    vi.mocked(api.get).mockImplementation((() => failing(403)) as never);
     const { result } = mount();
     await advance(0);
     const first = calls();
     await advance(5 * 60_000);
     expect(calls()).toBe(first);
     expect(result.current.gaveUp).toBe(true);
+  });
+
+  // A database being added to a project answers 409 ("has no database") or 404 until it is built (EXC-1256), and
+  // the project can still read ACTIVE from before the add.
+  test.each([
+    [409, undefined],
+    [409, 'PROVISIONING'],
+    [409, 'ACTIVE'],
+    [404, 'PROVISIONING'],
+  ])('%i while the database is being built (%s) is asked again until it answers', async (answer, projectStatus) => {
+    let n = 0;
+    vi.mocked(api.get).mockImplementation((() => (++n < 4 ? failing(answer) : Promise.resolve({ data: CREDENTIALS }))) as never);
+    const { result } = mount(projectStatus);
+    await advance(0);
+    expect(result.current.gaveUp).toBe(false);
+    await advance(60_000);
+    expect(result.current.credentials?.username).toBe('app');
+  });
+
+  // An answer filed before the build ended has no login yet: it is not the login.
+  test.each([
+    ['no user', { ...CREDENTIALS, username: '' }],
+    ['no database', { ...CREDENTIALS, databaseName: '' }],
+  ])('an answer with %s is asked again', async (_, early) => {
+    let n = 0;
+    vi.mocked(api.get).mockImplementation((() => Promise.resolve({ data: ++n < 3 ? early : CREDENTIALS })) as never);
+    const { result } = mount();
+    await advance(0);
+    expect(result.current.credentials).toBeUndefined();
+    await advance(60_000);
+    expect(result.current.credentials?.username).toBe('app');
+    const settled = calls();
+    await advance(60_000);
+    expect(calls()).toBe(settled);
   });
 
   test.each(['FAILED', 'DELETING', 'PENDING_DELETION', 'BACKUPS_PENDING_DELETE'])(
