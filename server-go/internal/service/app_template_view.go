@@ -122,7 +122,7 @@ func (s *AppTemplateService) assess(ctx context.Context, projectID string, tpl *
 	}
 	held, err := s.deps.Apps.ListOwn(projectID)
 	if err != nil {
-		return nil, fmt.Errorf("list the project's apps: %w", err)
+		return nil, fmt.Errorf(errListProjectApps, err)
 	}
 	fit.AppsHeld = len(held)
 	check := &templateCheck{fit: fit}

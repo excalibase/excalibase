@@ -21,9 +21,15 @@ var ErrDeletionContinues = errors.New("the deletion goes on by itself")
 const DeletionContinuesNotice = "The deletion has started and goes on by itself. When the project is stopped, " +
 	"it is scheduled for deletion, and you can cancel for 7 days."
 
+// deletionAppRestorer is the part of the workload stopper that remembers which apps a deletion paused.
+type deletionAppRestorer interface {
+	ResumeAppsStoppedForDeletion(ctx context.Context, projectID string) error
+	ForgetAppsStoppedForDeletion(ctx context.Context, projectID string) error
+}
+
 // DeletionDroppedReason is what a project says when its deletion was given up because the backup before it failed.
 const DeletionDroppedReason = "The project was not deleted: the backup taken before the deletion did not complete. " +
-	"Its apps may be paused: resume them, then delete again."
+	"The apps that were running are being started again; check them, then delete again."
 
 var errDeletionDropped error = &automaticRetry{ErrPauseBackupNotCompleted, DeletionDroppedReason}
 
@@ -127,8 +133,8 @@ type deletionDropReporter interface {
 	OnDeletionDropped(func(context.Context, string))
 }
 
-// restoreServing brings back the sites and the function runtime of a project that was taken offline for a deletion
-// that did not happen. Its apps stay paused: which of them ran before is not recorded.
+// restoreServing brings back the sites, the function runtime and the apps that ran of a project that was taken
+// offline for a deletion that did not happen.
 func (s *ProvisioningService) restoreServing(ctx context.Context, projectID string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), graceStopTimeout)
 	defer cancel()
@@ -140,6 +146,20 @@ func (s *ProvisioningService) restoreServing(ctx context.Context, projectID stri
 	if s.workloads != nil {
 		if err := s.workloads.RestartFunctionRuntime(ctx, projectID); err != nil {
 			log.Printf("ERROR: restart the function runtime of %s: %v", projectID, err)
+		}
+	}
+	if apps, ok := s.workloads.(deletionAppRestorer); ok {
+		if err := apps.ResumeAppsStoppedForDeletion(ctx, projectID); err != nil {
+			log.Printf("ERROR: start the apps of %s again: %v", projectID, err)
+		}
+	}
+}
+
+// forgetStoppedApps keeps a scheduled deletion's apps paused for good: a cancel does not start them.
+func (s *ProvisioningService) forgetStoppedApps(ctx context.Context, projectID string) {
+	if apps, ok := s.workloads.(deletionAppRestorer); ok {
+		if err := apps.ForgetAppsStoppedForDeletion(ctx, projectID); err != nil {
+			log.Printf("ERROR: drop the record of the apps of %s a deletion paused: %v", projectID, err)
 		}
 	}
 }

@@ -10,6 +10,39 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
+// EXC-1241: the mark of a deletion's stop survives a developer's edit and never moves the version.
+func TestPGAppStore_StoppedByDeletion(t *testing.T) {
+	ensureProjects(t, "proj_delstop_a")
+	store := newPGAppStore(t)
+	app := sampleApp("proj_delstop_a", "app_delstop_a", "web")
+	if err := store.Create(app, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordStoppedByDeletion(app.ProjectID, app.ID, true); err != nil {
+		t.Fatalf("RecordStoppedByDeletion: %v", err)
+	}
+	got, _ := store.Get(app.ProjectID, app.ID)
+	if !got.StoppedByDeletion || got.Version != 1 {
+		t.Fatalf("stopped = %v version = %d", got.StoppedByDeletion, got.Version)
+	}
+	got.StoppedByDeletion = false
+	if err := store.Update(got, got.Version); err != nil {
+		t.Fatal(err)
+	}
+	if edited, _ := store.Get(app.ProjectID, app.ID); !edited.StoppedByDeletion {
+		t.Fatal("an edit dropped the mark")
+	}
+	if err := store.RecordStoppedByDeletion(app.ProjectID, app.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, _ := store.Get(app.ProjectID, app.ID); cleared.StoppedByDeletion {
+		t.Fatal("the mark stays")
+	}
+	if err := store.RecordStoppedByDeletion(app.ProjectID, "app_missing", true); !errors.Is(err, apphost.ErrAppNotFound) {
+		t.Fatalf("missing app: %v", err)
+	}
+}
+
 // EXC-839: the stop is observed state. It is listed for the guard, survives a
 // developer's edit, and clearing it never moves the version.
 func TestPGAppStore_Suspension(t *testing.T) {

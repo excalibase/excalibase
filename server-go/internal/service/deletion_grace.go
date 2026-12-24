@@ -452,6 +452,7 @@ func (s *ProvisioningService) writePendingDeletion(ctx context.Context, inst *do
 	log.Printf("action=schedule_deletion project=%s due=%s delete_backups=%t",
 		inst.ProjectID, inst.DeletionDueAt.Format(time.RFC3339), inst.DeletionDeleteBackups)
 	s.stopWhatOpenedBeforeTheGrace(ctx, inst.ProjectID)
+	s.forgetStoppedApps(ctx, inst.ProjectID)
 	return inst, nil
 }
 
