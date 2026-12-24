@@ -46,8 +46,8 @@ func volumeForPlanDisk(cluster *unstructured.Unstructured, planDisk string) stri
 	return plan.String()
 }
 
-// hasDiskRoom says whether the cluster was made with room.
-func hasDiskRoom(cluster *unstructured.Unstructured) bool {
+// HasDiskRoom says whether the cluster was made with room.
+func HasDiskRoom(cluster *unstructured.Unstructured) bool {
 	room := diskRoomOf(cluster)
 	return !room.IsZero()
 }
@@ -65,7 +65,7 @@ func ClusterPlanDisk(cluster *unstructured.Unstructured) (resource.Quantity, err
 // WithPlanDisk is a copy of the cluster whose plan disk is planDisk; one made with room keeps it.
 func WithPlanDisk(cluster *unstructured.Unstructured, planDisk string) *unstructured.Unstructured {
 	changed := cluster.DeepCopy()
-	if hasDiskRoom(changed) {
+	if HasDiskRoom(changed) {
 		planDisk = volumeForPlanDisk(changed, planDisk)
 	}
 	return WithStorageSize(changed, planDisk)

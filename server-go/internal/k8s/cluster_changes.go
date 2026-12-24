@@ -131,7 +131,7 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	applyFastWakeProbes(spec)
 	applyLivenessKillGrace(spec)
 	applySmartShutdown(spec)
-	if hasDiskRoom(changed) {
+	if HasDiskRoom(changed) {
 		disk = volumeForPlanDisk(changed, disk)
 	}
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")

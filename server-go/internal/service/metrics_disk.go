@@ -62,6 +62,15 @@ func (s *MetricsService) volumePods(ctx context.Context, inst *domain.DatabaseIn
 // that is the instance that stops the database when it fills. An instance that
 // cannot be read is skipped; none read leaves the figures unset.
 func (s *MetricsService) collectDiskUsage(ctx context.Context, inst *domain.DatabaseInstance, volume databaseVolume, metrics *domain.DatabaseMetrics) {
+	if size, ok := s.planDiskBytes(ctx, inst); ok {
+		usage, err := s.dataUsage(ctx, inst, volume, size)
+		if err != nil {
+			log.Printf("metrics of %s: data size: %v", inst.ProjectID, err)
+			return
+		}
+		setDiskUsage(metrics, usage)
+		return
+	}
 	var fullest *k8s.AppDiskUsage
 	for _, pod := range s.volumePods(ctx, inst, volume) {
 		output, err := s.k8sClient.ExecInPod(ctx, inst.Namespace, pod, volume.container, []string{"df", "-P", "-k", volume.dir})
@@ -81,9 +90,13 @@ func (s *MetricsService) collectDiskUsage(ctx context.Context, inst *domain.Data
 	if fullest == nil {
 		return
 	}
-	percent := share(*fullest) * 100
-	gigabytes := fullest.UsedBytes / bytesPerGiB
-	used, size := fullest.UsedBytes, fullest.SizeBytes
+	setDiskUsage(metrics, *fullest)
+}
+
+func setDiskUsage(metrics *domain.DatabaseMetrics, usage k8s.AppDiskUsage) {
+	percent := share(usage) * 100
+	gigabytes := usage.UsedBytes / bytesPerGiB
+	used, size := usage.UsedBytes, usage.SizeBytes
 	metrics.DiskUsagePercent = &percent
 	metrics.DiskUsageGB = &gigabytes
 	metrics.DiskUsedBytes = &used

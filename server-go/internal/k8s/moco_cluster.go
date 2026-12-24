@@ -183,7 +183,7 @@ func applyMySQLPlan(cluster *unstructured.Unstructured, plan config.TierConfig, 
 	if storageClass == "" {
 		storageClass, _ = mysqlStorageClass(out)
 	}
-	if hasDiskRoom(out) {
+	if HasDiskRoom(out) {
 		disk = volumeForPlanDisk(out, disk)
 	}
 	claimSpec := map[string]interface{}{
