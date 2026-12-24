@@ -73,13 +73,20 @@ func (a *MySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *domain
 	if big == nil {
 		return nil
 	}
-	return replayRefusal(*big, limit, momentBefore(ctx, bounded, store.Bucket, inst, backups, marks, big.At, limit), backupHolding(backups, big.Committed))
+	return replayRefusal(*big, limit, momentBefore(ctx, bounded, store.Bucket, inst, mysqlHistory{backups, marks}, big.At, limit), backupHolding(backups, big.Committed))
+}
+
+// mysqlHistory is a project's runs and how far their shipped binlogs reach.
+type mysqlHistory struct {
+	backups []mysqlBackup
+	marks   map[string]mysqlShipMark
 }
 
 // momentBefore is the latest time that leaves the change out and can really be
 // restored, zero when there is none.
-func momentBefore(ctx context.Context, objects replayStore, bucket string, inst *domain.DatabaseInstance, backups []mysqlBackup,
-	marks map[string]mysqlShipMark, change time.Time, limit int64) time.Time {
+func momentBefore(ctx context.Context, objects replayStore, bucket string, inst *domain.DatabaseInstance, history mysqlHistory,
+	change time.Time, limit int64) time.Time {
+	backups, marks := history.backups, history.marks
 	moment := change.UTC().Truncate(time.Second)
 	window, ok := mysqlRestoreWindow(backups, marks)
 	if !ok || moment.Before(window.Earliest) {

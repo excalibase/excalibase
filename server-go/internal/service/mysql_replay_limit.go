@@ -191,7 +191,7 @@ func scanBinlogArchive(body io.Reader, visit func(mysqlbinlog.Statement)) error 
 			continue
 		}
 		if err := mysqlbinlog.Scan(archive, visit); err != nil {
-			return fmt.Errorf("%s: %w", header.Name, err)
+			return fmt.Errorf(whatFailedFormat, header.Name, err)
 		}
 	}
 }
