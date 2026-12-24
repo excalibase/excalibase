@@ -32,10 +32,6 @@ func (s *Store) BeginStudioMFA(ctx context.Context, userID string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// The account first and for writing: its generation moves below.
-	if _, err := tx.ExecContext(ctx, lockResetAccountSQL, userID); err != nil {
-		return err
-	}
 	if err := credgen.Hold(ctx, tx, userID); err != nil {
 		return err
 	}
@@ -59,6 +55,10 @@ func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64,
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// The account first and for writing: its generation moves below.
+	if _, err := tx.ExecContext(ctx, lockResetAccountSQL, userID); err != nil {
+		return err
+	}
 	if err := credgen.Hold(ctx, tx, userID); err != nil {
 		return err
 	}
