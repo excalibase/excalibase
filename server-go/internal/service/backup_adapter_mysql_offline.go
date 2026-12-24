@@ -43,6 +43,8 @@ REVOKE IF EXISTS CONNECTION_ADMIN ON *.* FROM 'moco-agent'@'%', 'moco-backup'@'%
 SELECT @@GLOBAL.offline_mode, @@GLOBAL.super_read_only;
 `
 	mysqlOpenAgain = "0 0"
+
+	readMySQLClusterFailed = "read the MySQL cluster: %w"
 )
 
 // primaryToClose is the answering primary's cluster: whether it holds the only
@@ -50,7 +52,7 @@ SELECT @@GLOBAL.offline_mode, @@GLOBAL.super_read_only;
 func (a *MySQLBackupAdapter) primaryToClose(ctx context.Context, inst *domain.DatabaseInstance) (bool, string, error) {
 	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil || cluster == nil {
-		return false, "", fmt.Errorf("read the MySQL cluster: %w", errOrNoCluster(err))
+		return false, "", fmt.Errorf(readMySQLClusterFailed, errOrNoCluster(err))
 	}
 	copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField)
 	run, err := a.primaryBatch(ctx, inst)

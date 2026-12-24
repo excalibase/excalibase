@@ -142,7 +142,7 @@ func (a *MySQLBackupAdapter) waitForReplicas(ctx context.Context, inst *domain.D
 func (a *MySQLBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
 	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
-		return fmt.Errorf("read the MySQL cluster: %w", err)
+		return fmt.Errorf(readMySQLClusterFailed, err)
 	}
 	if cluster == nil || !k8s.RestoreStoppedWrites(cluster) {
 		return nil
@@ -186,7 +186,7 @@ func (a *MySQLBackupAdapter) primaryPod(ctx context.Context, inst *domain.Databa
 	}
 	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
-		return "", fmt.Errorf("read the MySQL cluster: %w", err)
+		return "", fmt.Errorf(readMySQLClusterFailed, err)
 	}
 	if cluster == nil {
 		return "", errNoRunningCluster
