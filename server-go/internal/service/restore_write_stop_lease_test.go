@@ -176,9 +176,14 @@ func TestWriteStop_ARowSomeoneElseTouchedIsLeftAlone(t *testing.T) {
 	for name, then := range map[string]func(*inPlaceWorld){
 		"a second restore holds the project": func(w *inPlaceWorld) { w.leaseHeld = true },
 		"a second restore is replacing":      func(w *inPlaceWorld) { w.leaseHeld = true; second(w) },
-		"a second restore came and went":     rewrite(func(row *domain.DatabaseInstance) { row.FailureReason += " also safety-2" }),
-		"deleted":                            rewrite(func(row *domain.DatabaseInstance) { row.Status = string(domain.StatusDeleting) }),
-		"paused":                             rewrite(func(row *domain.DatabaseInstance) { row.Status = string(domain.StatusPaused) }),
+		// One that found no database takes no copy and keeps the sentence.
+		"a second restore is replacing without a copy": func(w *inPlaceWorld) {
+			w.leaseHeld = true
+			rewrite(func(row *domain.DatabaseInstance) { row.CurrentStep = domain.RestoreStepReplacing })(w)
+		},
+		"a second restore came and went": rewrite(func(row *domain.DatabaseInstance) { row.FailureReason += " also safety-2" }),
+		"deleted":                        rewrite(func(row *domain.DatabaseInstance) { row.Status = string(domain.StatusDeleting) }),
+		"paused":                         rewrite(func(row *domain.DatabaseInstance) { row.Status = string(domain.StatusPaused) }),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var left domain.DatabaseInstance

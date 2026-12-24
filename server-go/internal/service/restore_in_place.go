@@ -393,7 +393,7 @@ func (r *InPlaceRestore) tryCloseRun(ctx context.Context, inst *domain.DatabaseI
 		return r.recorded(inst.ProjectID, domain.StatusActive, nil)
 	}
 	// The recovery pass takes the stop's record away, never another one in its place.
-	ours := (owner == run || owner == "") && row.FailureReason == inst.FailureReason
+	ours := (owner == run || claimed && owner == "") && row.FailureReason == inst.FailureReason
 	step := row.CurrentStep == domain.RestoreStepReplacing || claimed && row.CurrentStep == domain.RestoreStepRestoreStopped
 	if !ours || !step || row.Status != string(domain.StatusRestoring) {
 		return errors.Join(errRunLost, storage.ErrProjectStatusChanged)
