@@ -59,9 +59,9 @@ func TestDatabaseRoutesServeAProjectWithOne(t *testing.T) {
 	}
 }
 
-// EXC-1253: the sign-in service keeps a project's SDK keys and does not know a
-// project without a database. MySQL projects have keys like any other.
-func TestSDKKeyRoutesNeedADatabaseAndServeMySQL(t *testing.T) {
+// EXC-1253: the sign-in service keeps a project's SDK keys and end users and does
+// not know a project without a database. MySQL projects have both like any other.
+func TestSignInServiceRoutesNeedADatabaseAndServeMySQL(t *testing.T) {
 	index, err := routepolicy.Index()
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +70,12 @@ func TestSDKKeyRoutesNeedADatabaseAndServeMySQL(t *testing.T) {
 		{Method: "GET", Pattern: "/api/projects/{projectId}/sdk-keys/"},
 		{Method: "POST", Pattern: "/api/projects/{projectId}/sdk-keys/"},
 		{Method: "DELETE", Pattern: "/api/projects/{projectId}/sdk-keys/{keyId}"},
+		{Method: "GET", Pattern: "/api/projects/{projectId}/end-users/"},
+		{Method: "GET", Pattern: "/api/projects/{projectId}/end-users/{userId}"},
+		{Method: "PATCH", Pattern: "/api/projects/{projectId}/end-users/{userId}"},
+		{Method: "DELETE", Pattern: "/api/projects/{projectId}/end-users/{userId}"},
+		{Method: "PUT", Pattern: "/api/projects/{projectId}/end-users/{userId}/role"},
+		{Method: "DELETE", Pattern: "/api/projects/{projectId}/end-users/{userId}/factors"},
 	} {
 		if row, ok := index[key]; !ok || !row.Database || !row.MySQL {
 			t.Errorf("%s: database %v, mysql %v", key, row.Database, row.MySQL)
