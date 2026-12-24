@@ -4,9 +4,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,11 +23,32 @@ import (
 
 func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_Postgres(t *testing.T) {
 	for _, documentDB := range []bool{false, true} {
-		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { failedPostgresRestoreKeepsRows(t, documentDB) })
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { failedPostgresRestoreKeepsRows(t, documentDB, false) })
 	}
 }
 
-func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
+// A restore that fails before the database it built has an archive is put back all the same.
+func TestARestoreThatFailedBeforeItsArchiveExistsGoesBack_Postgres(t *testing.T) {
+	for _, documentDB := range []bool{false, true} {
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { failedPostgresRestoreKeepsRows(t, documentDB, true) })
+	}
+}
+
+// failsToOpenOnce is a real engine on which the first restored database cannot be opened.
+type failsToOpenOnce struct {
+	*provisioner.RealDockerClient
+	failed atomic.Bool
+}
+
+func (f *failsToOpenOnce) ExecInContainerStdin(ctx context.Context, container string, cmd []string, stdin string) (string, error) {
+	// The restore's own open ends with a marker; the way back's ResumeWrites does not.
+	if strings.HasPrefix(stdin, reopenHBASQL) && len(stdin) > len(reopenHBASQL) && f.failed.CompareAndSwap(false, true) {
+		return "", errors.New("made to fail before the archive exists")
+	}
+	return f.RealDockerClient.ExecInContainerStdin(ctx, container, cmd, stdin)
+}
+
+func failedPostgresRestoreKeepsRows(t *testing.T, documentDB, beforeItsArchive bool) {
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)
@@ -111,7 +134,15 @@ func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
 		}
 		return provisioner.DatabaseContainerName(copyID)
 	}
+	early := &failsToOpenOnce{RealDockerClient: docker}
+	if beforeItsArchive {
+		adapter.SetDockerClient(early)
+		run.openCopy = nil
+	}
 	runFailedRestore(ctx, t, world, restorer, run)
+	if beforeItsArchive && !early.failed.Load() {
+		t.Error("the restore never reached the step made to fail")
+	}
 	// And on the database the restore built.
 	jobs()
 }

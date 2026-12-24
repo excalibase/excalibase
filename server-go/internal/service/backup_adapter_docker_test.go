@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
+	"github.com/containerd/errdefs"
 	"io"
 	"strings"
 	"sync"
@@ -377,11 +379,13 @@ type fakeDockerClientForAdapter struct {
 	execCode int
 	// walArchive is the container's /walarchive; nil has none.
 	walArchive map[string][]byte
-	execs      [][]string
-	stdins     []string
-	copyDsts   []string
-	ports      map[string]string
-	removed    []string
+	// neverArchived is a container with no archive directory at all.
+	neverArchived bool
+	execs         [][]string
+	stdins        []string
+	copyDsts      []string
+	ports         map[string]string
+	removed       []string
 	// walName is the segment the database is writing.
 	walName string
 }
@@ -455,6 +459,9 @@ func (f *fakeDockerClientForAdapter) ContainerState(context.Context, string) (pr
 	return provisioner.ContainerState{Found: true, Running: true}, nil
 }
 func (f *fakeDockerClientForAdapter) CopyFromContainer(_ context.Context, _ string, _ string) (io.ReadCloser, error) {
+	if f.neverArchived {
+		return nil, fmt.Errorf("no such path: %w", errdefs.ErrNotFound)
+	}
 	if f.failOn == "copyFrom" {
 		return nil, errors.New("copy from failed")
 	}

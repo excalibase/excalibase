@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -197,7 +198,7 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 		return nil, fmt.Errorf("inspect the project's database: %w", err)
 	}
 	if state.Running && backupsOn(inst) {
-		if err := a.shipHeld(ctx, inst, true); err != nil {
+		if err := a.shipLastWAL(ctx, dc, inst); err != nil {
 			return nil, fmt.Errorf("ship the database's last WAL before replacing it: %w", err)
 		}
 	}
@@ -217,6 +218,23 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 		}
 	}
 	return forget, nil
+}
+
+// shipLastWAL ships what a database about to be replaced still holds. One a restore left before it was given an
+// archive has nothing to ship, and must not stand in the way of the way back. Only the engine saying there is no
+// such directory counts: the directory lives and dies with its container, which a recreate copies it from.
+func (a *DockerBackupAdapter) shipLastWAL(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) error {
+	archive, err := dc.CopyFromContainer(ctx, inst.Namespace, walArchivePath)
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := archive.Close(); err != nil {
+		return err
+	}
+	return a.shipHeld(ctx, inst, true)
 }
 
 // ReviveDatabase starts a stopped database container before anything else, so
