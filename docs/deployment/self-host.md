@@ -9,6 +9,12 @@ Values are given for the Kubernetes chart (`charts/platform-aio` in
 `excalibase-service`), the `rke2/install-platform.sh` environment, and the
 provisioning server's own environment (single host).
 
+## Single host: never prune the server
+
+On a single host, `docker system prune`, `docker container prune` and `docker volume prune` can delete a
+paused project's database. See [Never prune this server](docker-local.md#never-prune-this-server) for why
+and what to run instead.
+
 ## Email through your own SMTP relay
 
 Sign-up verification, password reset and invitation emails go through any

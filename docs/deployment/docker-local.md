@@ -1147,3 +1147,38 @@ New projects need nothing. Apps on Debian or other glibc images, hosts with
 A database the engine itself restarts, for example after a reboot of the host,
 does not get the name that way. Pause and resume it.
 
+
+### Never prune this server
+
+Do not run any of these on a host that runs the platform (the same goes for their `podman` forms):
+
+```bash
+docker system prune        # with or without -a or --volumes
+docker container prune
+docker volume prune        # with or without -a
+```
+
+**Why.** A paused or suspended project is a stopped container, and so is any project for a short while
+after a reboot. Pruning removes stopped containers, and the platform cannot resume a project whose
+container is gone. A Postgres or DocumentDB project keeps its data in a volume Docker gave no name; once
+its container is gone nothing refers to that volume, and `--volumes` or `docker volume prune` deletes it
+with the data. MySQL data is in a named volume and is not deleted by these, but the project still loses
+its container.
+
+**To free disk instead:**
+
+```bash
+docker system df           # what takes the space
+docker builder prune       # the build cache; holds nothing of a project
+docker image ls            # then remove old platform releases by name: docker image rm <image>:<old tag>
+```
+
+In Studio, delete the projects and backups you no longer need. If the disk is still too full, make it
+bigger.
+
+`docker compose down -v` is for removing the whole install: it deletes the platform's own records and,
+with the bundled object store, the backups.
+
+**If it happened.** Do not run anything else that removes volumes. A Postgres or DocumentDB project's data
+may still be on disk as an unused volume (`docker volume ls --filter dangling=true`); otherwise restore
+the project from its backups.
