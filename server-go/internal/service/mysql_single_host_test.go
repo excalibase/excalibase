@@ -139,7 +139,12 @@ func (h *hostEngine) ExecInContainerStdin(_ context.Context, id string, cmd []st
 	h.mu.Lock()
 	h.stdin = append(h.stdin, stdin)
 	answer := h.answer
+	running, known := h.containers[id]
 	h.mu.Unlock()
+	// Docker runs nothing in a stopped container.
+	if known && !running {
+		return "", fmt.Errorf("container %s is not running", id)
+	}
 	if answer != nil {
 		return answer(id, stdin)
 	}

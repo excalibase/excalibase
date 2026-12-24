@@ -24,6 +24,10 @@ type DatabaseWriteStopper interface {
 	// ResumeWrites undoes StopWrites. It is safe to repeat; a database that is
 	// gone or was replaced needs nothing.
 	ResumeWrites(ctx context.Context, inst *domain.DatabaseInstance) error
+	// DatabaseAnswers is false only when there is no running database, or it
+	// was asked and ran no query. What cannot be read proves no silence: a
+	// database is never replaced uncopied on a guess.
+	DatabaseAnswers(ctx context.Context, inst *domain.DatabaseInstance) bool
 }
 
 // ErrNothingClosed marks a stop that failed before it changed anything.

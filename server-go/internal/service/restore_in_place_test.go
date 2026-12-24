@@ -61,6 +61,8 @@ func (w *inPlaceWorld) Claim(context.Context, string, ProjectOperation) (func(),
 	return func() {}, !w.leaseHeld, nil
 }
 
+func (w *inPlaceWorld) DatabaseAnswers(context.Context, *domain.DatabaseInstance) bool { return true }
+
 func (w *inPlaceWorld) ResumeWrites(context.Context, *domain.DatabaseInstance) error {
 	w.record("resume-writes")
 	if len(w.resumeErrs) > 0 {

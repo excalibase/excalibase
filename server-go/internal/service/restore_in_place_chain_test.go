@@ -366,7 +366,7 @@ func TestInPlaceRestore_ABrokenDatabaseARestoreBuiltDoesNotBlockTheWayBack(t *te
 			r.cluster = &failingReplace{InPlaceCluster: standing, fails: 2, built: asAPIServer(r)}
 			kept := failedFirstTime(t, r)
 
-			r.cluster = &uncopyable{InPlaceCluster: standing}
+			r.cluster = &uncopyableSilent{uncopyable{InPlaceCluster: standing}}
 			if err := r.run(); err != nil {
 				t.Fatalf("restoring %s: %v", kept, err)
 			}
@@ -424,8 +424,8 @@ func requireRefusedUncopied(t *testing.T, r *cutRestore, cluster InPlaceCluster)
 	r.restorer.alerter, r.cluster = told, cluster
 	err := r.run()
 	var outcome *InPlaceRestoreError
-	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) || len(told.raised) != 1 {
-		t.Errorf("answer %v, staff told %d times", err, len(told.raised))
+	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) || len(told.uncopiable) != 1 {
+		t.Errorf("answer %v, staff told %d times", err, len(told.uncopiable))
 	}
 }
 

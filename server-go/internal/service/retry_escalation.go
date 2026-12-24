@@ -86,6 +86,10 @@ const unverifiedRestorePrefix = "restore-unverified:"
 
 // DatabaseUnverified raises the alert at once. See RestoreAlerter.
 func (e *RetryEscalator) DatabaseUnverified(ctx context.Context, projectID string) {
+	e.restoreAlert(ctx, projectID, "A restore of project %s failed and its database could not be checked. It needs a person. The cause is in the server log")
+}
+
+func (e *RetryEscalator) restoreAlert(ctx context.Context, projectID, message string) {
 	if e == nil {
 		return
 	}
@@ -93,10 +97,17 @@ func (e *RetryEscalator) DatabaseUnverified(ctx context.Context, projectID strin
 	e.notify(ctx, e.alerts.Track("", unverifiedRestorePrefix+projectID, true, func() domain.Alert {
 		return domain.Alert{
 			ID: fmt.Sprintf("%s%s-%d", unverifiedRestorePrefix, projectID, now.UnixNano()), Severity: "CRITICAL",
-			Message:   fmt.Sprintf("A restore of project %s failed and its database could not be checked. It needs a person. The cause is in the server log", projectID),
+			Message:   fmt.Sprintf(message, projectID),
 			Timestamp: &domain.FlexTime{Time: now},
 		}
 	}))
+}
+
+// DatabaseUncopiable raises the same alert, saying that the project stays
+// stuck. See RestoreAlerter.
+func (e *RetryEscalator) DatabaseUncopiable(ctx context.Context, projectID string) {
+	e.restoreAlert(ctx, projectID, "A restore of project %s is refused: the database there cannot be copied and is not replaced without a copy. "+
+		"Every further try is refused until a person acts. The cause is in the server log")
 }
 
 // DatabaseVerified closes that alert once a restore has replaced the database.

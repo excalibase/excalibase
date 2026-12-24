@@ -56,8 +56,8 @@ func (r *InPlaceRestore) noteBuiltDatabase(ctx context.Context, cluster InPlaceC
 	if err != nil || row.Status != string(domain.StatusRestoring) || row.CurrentStep != domain.RestoreStepRestoreStopped {
 		return
 	}
-	// A stop of writes that is not released yet stays on record.
-	records := slices.DeleteFunc(parseRollbackLog(row.RollbackLog), func(r provisioner.CleanupResult) bool { return !isWritesStopped(r) })
+	// Only an earlier note of ours is replaced; what else is unfinished stays.
+	records := slices.DeleteFunc(parseRollbackLog(row.RollbackLog), func(r provisioner.CleanupResult) bool { return r.Name == builtByRestore })
 	record, err := json.Marshal(append(records, provisioner.CleanupResult{Name: builtByRestore, OK: true, ForFailure: now.id}))
 	if err == nil {
 		row.RollbackLog = string(record)

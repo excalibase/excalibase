@@ -234,3 +234,5 @@ func TestRestoreSubmittedCopy_LatestRechecksTheSource(t *testing.T) {
 		t.Fatalf("RestoreSubmittedCopy = %v, restores %d; want ErrCopyNeedsBackups and nothing restored", err, len(adapter.restored))
 	}
 }
+
+func (a *copyAdapter) DatabaseAnswers(context.Context, *domain.DatabaseInstance) bool { return true }

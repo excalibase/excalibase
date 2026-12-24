@@ -211,10 +211,30 @@ func (a *DockerBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.D
 		return errDockerRestoreNotConfigured
 	}
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
-	if err != nil || !state.Found || state.Running {
+	if err != nil || !state.Found {
 		return err
 	}
+	if err := a.followContainer(ctx, dc, inst, state.ID); err != nil {
+		return err
+	}
+	if state.Running {
+		return nil
+	}
 	return provisioner.StartHoldingPort(ctx, dc, restoreStartPoller, state.ID)
+}
+
+// followContainer points a row that names a container the engine no longer has
+// at the one standing under the project's name, so that the copy is taken of
+// it. A failed restore leaves such a row.
+func (a *DockerBackupAdapter) followContainer(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance, standing string) error {
+	if inst.Namespace == standing {
+		return nil
+	}
+	named, err := dc.ContainerState(ctx, inst.Namespace)
+	if err != nil || named.Found {
+		return err
+	}
+	return a.recordContainer(inst, standing)
 }
 
 // DatabaseIdentity names the project's database container. See DatabaseIdentifier.

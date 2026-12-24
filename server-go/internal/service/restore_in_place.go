@@ -127,6 +127,9 @@ type InPlaceProjects interface {
 // could check, and that a later restore closed it.
 type RestoreAlerter interface {
 	DatabaseUnverified(ctx context.Context, projectID string)
+	// DatabaseUncopiable tells staff that every further try is refused until
+	// someone acts on the database that is there.
+	DatabaseUncopiable(ctx context.Context, projectID string)
 	DatabaseVerified(ctx context.Context, projectID string)
 }
 
@@ -174,7 +177,13 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	if err != nil {
 		return err
 	}
-	return stillNaming(r.run(ctx, cluster, inst, target), namedWayBack(inst))
+	way := namedWayBack(inst)
+	err = r.run(ctx, cluster, inst, target)
+	// The answer names what the project page names by now.
+	if row, rerr := r.projectRow(projectID); way != "" && rerr == nil && namedWayBack(row) != "" {
+		way = namedWayBack(row)
+	}
+	return stillNaming(err, way)
 }
 
 // rowBackupPattern finds the backups a project's sentence names.
@@ -214,10 +223,20 @@ func holding(inst *domain.DatabaseInstance, copied string) string {
 	return before + fmt.Sprintf(RestoreAlsoCopiedFormat, copied)
 }
 
+// namesAll reports that text holds every backup way names.
+func namesAll(text, way string) bool {
+	for _, named := range rowBackupPattern.FindAllStringSubmatch(way, -1) {
+		if !strings.Contains(text, strings.TrimSuffix(named[1], ".")) {
+			return false
+		}
+	}
+	return true
+}
+
 // stillNaming adds the way back to an answer that does not name it already.
 func stillNaming(err error, way string) error {
 	var outcome *InPlaceRestoreError
-	if way == "" || !errors.As(err, &outcome) || strings.Contains(outcome.Public, firstNamedBackup(way)) {
+	if way == "" || !errors.As(err, &outcome) || namesAll(outcome.Public, way) {
 		return err
 	}
 	return &InPlaceRestoreError{Public: strings.TrimSuffix(outcome.Public, ".") + ". " + way, Cause: outcome.Cause}
@@ -250,7 +269,8 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	// With no database left there is nothing to back up or to roll back to.
 	if !before.gone {
 		if rollback, err = r.safetyPoint(ctx, cluster, inst); err != nil {
-			if !ours {
+			// One a restore built goes uncopied only while it answers nothing.
+			if !ours || r.answers(ctx, cluster, inst) {
 				err = r.refuseUncopied(ctx, inst, err)
 				if running {
 					return r.reopen(inst, err, release)
@@ -323,6 +343,29 @@ func (r *InPlaceRestore) databaseToReplace(ctx context.Context, cluster InPlaceC
 	return before, false, r.refuseUncopied(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err})
 }
 
+// A database is taken for silent only after every one of these tries.
+const answerTries = 3
+
+const (
+	answerTryWait = 2 * time.Second
+	answerLimit   = 30 * time.Second
+)
+
+// answers reports that the database may hold data: only one that was asked,
+// every time within its limit, and said nothing is taken for silent. It is
+// asked with time of its own, so a run that ran out of time hears it too.
+func (r *InPlaceRestore) answers(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerLimit)
+	defer cancel()
+	for range answerTries {
+		if cluster.DatabaseAnswers(ctx, inst) {
+			return true
+		}
+		<-r.after(answerTryWait)
+	}
+	return ctx.Err() != nil
+}
+
 // refuseUncopied is a restore that stops because the database that is there
 // cannot be copied. A stopped project has no other way on, so staff are told
 // and the customer reads that they were.
@@ -333,7 +376,7 @@ func (r *InPlaceRestore) refuseUncopied(ctx context.Context, inst *domain.Databa
 	}
 	log.Printf("ERROR: in-place restore %s: the database cannot be copied, nothing was replaced: %v", inst.ProjectID, outcome.Cause)
 	if r.alerter != nil {
-		r.alerter.DatabaseUnverified(ctx, inst.ProjectID)
+		r.alerter.DatabaseUncopiable(ctx, inst.ProjectID)
 	}
 	return &InPlaceRestoreError{Public: RestoreUncopied, Cause: outcome.Cause}
 }
