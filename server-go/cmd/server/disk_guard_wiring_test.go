@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -18,4 +20,27 @@ func TestTheDiskGuardStartsOnlyWithAClusterToWatch(t *testing.T) {
 		t.Fatalf("the metrics loop was stopped %d times", stopped)
 	}
 	startDiskGuard(config.AppConfig{}, nil, nil, nil, alerts, nil)()
+}
+
+// The operator's off switch reaches the guard that is started.
+func TestTheDiskGuardIsSwitchedOffByTheEnvironment(t *testing.T) {
+	for value, off := range map[string]bool{"": false, "true": false, "false": true} {
+		t.Setenv("EXCALIBASE_DISK_GUARD_ENABLED", value)
+		guard := newDiskGuard(config.AppConfig{}, nil, nil, service.NewAlertingService(t.TempDir()), nil)
+		if guard.SwitchedOff() != off {
+			t.Errorf("%q: switched off = %v", value, guard.SwitchedOff())
+		}
+	}
+}
+
+// The chart passes its value on: on unless an operator sets diskGuard.enabled to false.
+func TestTheChartPassesTheDiskGuardSwitch(t *testing.T) {
+	deployment, err := os.ReadFile("../../../charts/provisioning/templates/deployment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "- name: EXCALIBASE_DISK_GUARD_ENABLED\n              value: {{ ne (dig \"enabled\" true (.Values.diskGuard | default dict)) false | quote }}\n"
+	if !strings.Contains(string(deployment), want) {
+		t.Fatal("deployment.yaml does not pass diskGuard.enabled to provisioning")
+	}
 }

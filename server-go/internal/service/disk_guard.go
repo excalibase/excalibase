@@ -121,6 +121,9 @@ func (g *DiskGuard) SetNotifier(notifier AlertNotifier) { g.notifier = notifier 
 // SwitchOff leaves the guard one job: lifting the holds it finds. It is set before Start.
 func (g *DiskGuard) SwitchOff() { g.off = true }
 
+// SwitchedOff says whether the operator switched the guard off.
+func (g *DiskGuard) SwitchedOff() bool { return g.off }
+
 // Guards says which databases are watched: running Postgres databases on Kubernetes. A paused or
 // sleeping database takes no writes, a replica is read-only already.
 func (g *DiskGuard) Guards(inst *domain.DatabaseInstance) bool {
@@ -203,13 +206,21 @@ func (g *DiskGuard) release(ctx context.Context, inst *domain.DatabaseInstance, 
 	if held {
 		var lifted bool
 		lifted, err = g.lift(ctx, inst)
-		held = !lifted
+		if !lifted {
+			// Still held: looked at again soon, and nothing is said of a hold that is on its way out.
+			return err
+		}
 	}
-	if !held {
-		g.lookLater(inst.ProjectID)
-	}
-	g.tell(ctx, inst, held, false, false)
+	g.lookLater(inst.ProjectID)
+	g.tell(ctx, inst, false, false, false)
 	return err
+}
+
+// closeStaffAlerts closes what the guard told staff about a database it no longer watches.
+func (g *DiskGuard) closeStaffAlerts(ctx context.Context, inst *domain.DatabaseInstance) {
+	for _, metric := range []string{staffDownMetric, staffNoRescueMetric, staffNotGrownMetric} {
+		g.staffAlert(ctx, metric, inst, false, "")
+	}
 }
 
 // keepLoginsWritable sets the platform's logins writable again from time to time while a database is
@@ -279,7 +290,11 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	state, held := k8s.ReadDiskReadOnly(cluster)
 	// Only a Free database is held (owner, 24 Dec 2026). A paid one is looked at for a hold it got as
 	// a Free one, which has to end: the customer is told that a bigger plan is a way out.
-	if g.off || inst.Tier != domain.Free {
+	if g.off {
+		g.closeStaffAlerts(ctx, inst)
+		return g.release(ctx, inst, held)
+	}
+	if inst.Tier != domain.Free {
 		return g.release(ctx, inst, held)
 	}
 	if k8s.ClusterDiskFull(cluster) {

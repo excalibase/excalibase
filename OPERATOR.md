@@ -1631,6 +1631,20 @@ Two guards, both always on (their `FEATURE_WALARCHIVEALERT` and `FEATURE_FREEWAL
 
 *What the platform itself holds.* About 11 connections at rest on a project's database (control-plane pools, engine, auth, watcher, CloudNativePG) and up to about 29 when every pool is busy at once, so a customer should plan on about 46 of the 57, fewer in a burst. When the limit is reached the customer sees Postgres's own message: `remaining connection slots are reserved for roles with the SUPERUSER attribute` from the 58th session, `sorry, too many clients already` at 60; the platform's superuser work keeps its 3 reserved slots until then. The limit Studio shows is read from the database.
 
+## 6.5j. Full Free databases: the disk guard (EXC-1046)
+
+On Kubernetes, provisioning watches the disk of every running Free database. Shortly before the volume is full it makes
+the database read-only, grows the disk by 1 GiB once so that there is room to delete data, and mails the owners. The
+database takes writes again by itself once there is room. Moving it to a paid plan lifts the hold at once. A single host
+has no guard: its databases share the machine's disk.
+
+The guard is on by default. `diskGuard.enabled: false` (`EXCALIBASE_DISK_GUARD_ENABLED=false`) switches it off:
+
+- Every database the guard holds read-only is made writable again, **without a look at its disk**. One that is nearly
+  full can then fill its disk and stop.
+- No database is made read-only, given the extra disk or mailed about it any more, and the guard's staff alerts close.
+- The limit on temporary files the guard set on Free databases stays.
+
 ## 6.5c. App and function database login (EXC-765)
 
 Customer apps and functions connect with `excalibase_runtime`, not the project owner's login (always, on Kubernetes and on a single host; the `FEATURE_APPRUNTIMELOGIN` switch was removed in EXC-902). On Postgres 16 and later the owner holds `CREATEROLE`, so code that held its password could create or alter logins, which breaks the rule that no credential does more than its creator.
