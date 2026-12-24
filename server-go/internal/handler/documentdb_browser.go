@@ -114,7 +114,7 @@ func readBrowserBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 // browser does not classify is logged and reported without detail.
 func writeBrowserError(w http.ResponseWriter, err error) {
 	status := browserErrorStatus(err)
-	if status == http.StatusInternalServerError || status == http.StatusBadGateway {
+	if status == http.StatusInternalServerError || status == http.StatusBadGateway || status == http.StatusGatewayTimeout {
 		log.Printf("document browser: %s", safeLog(err.Error()))
 	}
 	httpError(w, docbrowser.PublicMessage(err), status)

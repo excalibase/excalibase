@@ -308,3 +308,16 @@ func TestDocumentBrowserWriteBodiesAreBounded(t *testing.T) {
 		}
 	}
 }
+
+// The caller is told little; the log says what failed, for both gateway statuses.
+func TestDocumentBrowserLogsWhatAGatewayFailureWas(t *testing.T) {
+	for _, kind := range []error{docbrowser.ErrUnavailable, docbrowser.ErrTimeout} {
+		logged := captureLogs(t, func() {
+			api := &fakeDocumentBrowser{err: fmt.Errorf("%w: dial 10.0.0.1", kind)}
+			serveBrowser(t, api, http.MethodGet, browserBase+"/databases", "")
+		})
+		if !strings.Contains(logged, "dial 10.0.0.1") {
+			t.Errorf("%v: nothing logged: %q", kind, logged)
+		}
+	}
+}
