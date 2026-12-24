@@ -97,16 +97,21 @@ func TestInPlaceRestore_ARefusalForWantOfACopyGivesNoRestoreInstruction(t *testi
 				t.Fatalf("answer = %v", err)
 			}
 			for where, said := range map[string]string{"answer": outcome.Public, "page": stopRowOf(t, w).FailureReason} {
-				for _, order := range []string{"restore that backup", "restore backup", "restore again"} {
-					if strings.Contains(said, order) {
-						t.Errorf("%s tells to %q: %q", where, order, said)
-					}
-				}
+				requireNoRestoreOrder(t, where, said)
 				if name != "stopped" && !strings.Contains(said, "older-1") {
 					t.Errorf("%s lost the copy: %q", where, said)
 				}
 			}
 		})
+	}
+}
+
+func requireNoRestoreOrder(t *testing.T, where, said string) {
+	t.Helper()
+	for _, order := range []string{"restore that backup", "restore backup", "restore again"} {
+		if strings.Contains(said, order) {
+			t.Errorf("%s tells to %q: %q", where, order, said)
+		}
 	}
 }
 
