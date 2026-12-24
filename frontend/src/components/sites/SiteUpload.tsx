@@ -66,7 +66,7 @@ export function SiteUpload({ deploying, onDeploy }: SiteUploadProps) {
       <p className="text-sm text-text-secondary">
         Upload your build output: a <span className="font-mono">.tar.gz</span> with{' '}
         <span className="font-mono">index.html</span> at its root, or the build folder itself. It
-        goes live as soon as it is published.
+        goes live once published; for up to about a minute visitors can still get files of the version before.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <label className={pickerClass} aria-disabled={busy}>
