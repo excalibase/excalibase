@@ -31,6 +31,8 @@ const (
 	sshRecheckRoute   = "/internal/ssh/recheck"
 	sshReportRoute    = "/internal/ssh/report"
 	sshEventsRoute    = "/internal/ssh/events"
+	// revokedKeysRoute is the engine's read of the revoked API key list (EXC-1221).
+	revokedKeysRoute = "/api/revoked-api-keys"
 
 	capResourceVault    = "vault"
 	capResourcePolicies = "policies"
@@ -120,8 +122,8 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 		}
 		return auth.Capability{Resource: capResourceVault, Action: capActionRead, Selector: secret}, true
 	}
-	if projectInfoRoute.MatchString(cleaned) {
-		return auth.Capability{Resource: capResourceProjects, Action: capActionInfo, Selector: capActionRead}, true
+	if cleaned == revokedKeysRoute || projectInfoRoute.MatchString(cleaned) {
+		return ProjectInfoCapability(), true
 	}
 	if permissionDocumentRoute.MatchString(cleaned) {
 		return auth.Capability{Resource: capResourcePolicies, Action: capActionRead}, true
@@ -190,6 +192,12 @@ func RequiresServiceTokenManager(method, rawPath string) bool {
 // EmailRelayCapability is the capability POST /internal/email/send demands.
 func EmailRelayCapability() auth.Capability {
 	return auth.Capability{Resource: capResourceEmail, Action: capActionSend}
+}
+
+// ProjectInfoCapability is the engine's read of the projects it serves. The
+// revoked key list asks for the same one, which its token already holds.
+func ProjectInfoCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceProjects, Action: capActionInfo, Selector: capActionRead}
 }
 
 // ProjectWakeCapability is what the engine's token holds to wake a sleeping serverless database. It wakes a

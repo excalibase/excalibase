@@ -25,6 +25,7 @@ import (
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/revokedkeys"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
@@ -103,7 +104,8 @@ type FunctionHandler struct {
 	ratePerSecond float64
 
 	// verifyKeys holds the published token-verification keys (the signing ring), picked by kid.
-	verifyKeys *verifierKeys
+	verifyKeys  *verifierKeys
+	revokedKeys *revokedkeys.List
 
 	// expectedJWTIssuer, if non-empty, must match the JWT's `iss` claim
 	// exactly. Empty disables the check (leaves projectId-claim binding as
@@ -1007,13 +1009,10 @@ func (h *FunctionHandler) verifyProjectClaims(tokenStr, expectedProjectID string
 	if err := h.checkAudience(claims, expectedProjectID); err != nil {
 		return nil, err
 	}
+	if err := h.checkAPIKey(claims, expectedProjectID); err != nil {
+		return nil, err
+	}
 	return claims, nil
-}
-
-// VerifyEndUser checks an app user's access token for projectID with the
-// gates a function's verifyJwt uses, and returns the verified claims.
-func (h *FunctionHandler) VerifyEndUser(token, projectID string) (jwt.MapClaims, error) {
-	return h.verifyProjectClaims(token, projectID)
 }
 
 // Machine-readable rejection codes surfaced in the 401 body so an operator can

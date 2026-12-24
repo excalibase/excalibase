@@ -25,6 +25,7 @@ type PlatformStore interface {
 	StudioMFAStore
 	StudioEmailChangeStore
 	SDKKeyLedgerStore
+	RevokedAPIKeyStore
 	StudioSessionStore
 	io.Closer
 

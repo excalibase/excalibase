@@ -221,6 +221,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	mountVaultAndSchemaRoutes(r, sqlStore, store, d)
 	mountProjectScopedRoutes(r, cfg, sqlStore, store, d)
 	mountEmailRoutes(r, d)
+	mountRevokedKeys(r, d)
 	mountS3GatewayRoutes(r, d)
 	mountSSHBastionRoutes(r, d)
 	mountMCP(r, cfg, d)
