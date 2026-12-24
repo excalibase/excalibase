@@ -349,12 +349,21 @@ func (r *InPlaceRestore) refuseUncopied(ctx context.Context, inst *domain.Databa
 	if r.alerter != nil {
 		r.alerter.DatabaseUncopiable(ctx, inst.ProjectID)
 	}
-	// What the page said before may tell to restore, which is now refused.
-	inst.FailureReason = copiesNamed(inst.FailureReason)
-	if serr := r.setStatus(inst.ProjectID, domain.StatusRestoring, inst.CurrentStep, inst.FailureReason); serr != nil {
-		log.Printf("in-place restore %s: record the refusal: %v", inst.ProjectID, serr)
-	}
+	r.dropRestoreOrder(inst)
 	return &InPlaceRestoreError{Public: RestoreUncopied, Cause: outcome.Cause}
+}
+
+// dropRestoreOrder rewrites a sentence that may tell to restore, which is now
+// refused. The one of a database still closed stays: the recovery pass returns
+// the project to service by it.
+func (r *InPlaceRestore) dropRestoreOrder(inst *domain.DatabaseInstance) {
+	if inst.FailureReason == RestoreWritesStillStopped {
+		return
+	}
+	inst.FailureReason = copiesNamed(inst.FailureReason)
+	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, inst.CurrentStep, inst.FailureReason); err != nil {
+		log.Printf("in-place restore %s: record the refusal: %v", inst.ProjectID, err)
+	}
 }
 
 // copiesNamed is the sentence of a refused project: the copies reason names,

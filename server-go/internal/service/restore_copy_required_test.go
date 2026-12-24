@@ -136,3 +136,24 @@ func TestInPlaceRestore_StaffHearAtOnceOfADatabaseThatCannotBeOpened(t *testing.
 		})
 	}
 }
+
+// A refused retry leaves the sentence the recovery pass knows a closed database
+// by: once it opens, the project is running again (EXC-1219).
+func TestInPlaceRestore_ARefusedRetryOfAClosedDatabaseStillLetsItOpen(t *testing.T) {
+	project := stoppedProject()
+	project.FailureReason = RestoreWritesStillStopped
+	log, err := withWritesStopped("", "dead-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.RollbackLog = log
+	w, restorer := newInPlaceWorld(t, project)
+	w.stopped, w.backupErr = true, errInjectedStop
+
+	_ = restorer.Restore(context.Background(), &identified{inPlaceWorld: w, reads: []identityRead{original}}, "proj-a", restoreAt())
+	recoveryOf(w, nil).RecoverInterruptedInPlaceRestores(context.Background())
+
+	if row := stopRowOf(t, w); row.Status != string(domain.StatusActive) || row.FailureReason != "" || w.stopped {
+		t.Errorf("row = %s %q, closed %v", row.Status, row.FailureReason, w.stopped)
+	}
+}
