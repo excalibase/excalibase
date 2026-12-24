@@ -52,6 +52,10 @@ type Client struct {
 	diskExec func(ctx context.Context, namespace, pod, container string, cmd []string) (string, error)
 	// streamExec streams a command's output out of a pod; nil is StreamExecInPod (tests replace it).
 	streamExec func(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error
+	// newStreamExecutor opens the exec StreamExecInPod streams over; nil is executor (tests replace it).
+	newStreamExecutor func(namespace, pod, container string, cmd []string, stdin bool) (remotecommand.Executor, error)
+	// streamHold is how long a command's process waits for the platform to have its output; 0 is streamHoldLimit.
+	streamHold time.Duration
 }
 
 // ClientOptions configures how NewClientWith builds a K8s client. All fields
@@ -550,25 +554,6 @@ func (c *Client) ExecInPod(ctx context.Context, namespace, pod, container string
 // parameter and is recorded in the API server's audit log.
 func (c *Client) ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error) {
 	return c.exec(ctx, namespace, pod, container, cmd, stdin)
-}
-
-// StreamExecInPod runs a command inside a pod with stdin (when not nil)
-// streamed in and stdout streamed out, for payloads too large to buffer.
-func (c *Client) StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
-	exec, err := c.executor(namespace, pod, container, cmd, stdin != nil)
-	if err != nil {
-		return err
-	}
-	stderr := &cappedBuffer{limit: 4096}
-	err = exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr})
-	if ctx.Err() != nil {
-		// The stream's copies may still be writing: the buffer is not ours yet.
-		return fmt.Errorf("exec: %w", ctx.Err())
-	}
-	if err != nil {
-		return fmt.Errorf("exec: %w (stderr: %s)", err, stderr.String())
-	}
-	return nil
 }
 
 func (c *Client) executor(namespace, pod, container string, cmd []string, stdin bool) (remotecommand.Executor, error) {
