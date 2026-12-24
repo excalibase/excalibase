@@ -15,7 +15,7 @@ func newRetryEscalator(cfg config.AppConfig, alerts *service.AlertingService, no
 
 // wireRetryEscalator hands what keeps failing to the platform admins (EXC-873), a function runtime that does
 // not finish rolling out among it (EXC-1290). Called before anything can call a function.
-func wireRetryEscalator(cfg config.AppConfig, sqlStore *storage.PlatformStore, deps *handlerDeps,
+func wireRetryEscalator(cfg config.AppConfig, sqlStore storage.PlatformStore, deps *handlerDeps,
 	provSvc *service.ProvisioningService, fnHandler *handler.FunctionHandler) *service.RetryEscalator {
 	escalator := newRetryEscalator(cfg, deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(escalator)
