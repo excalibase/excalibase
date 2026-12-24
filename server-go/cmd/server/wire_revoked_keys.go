@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -18,6 +19,9 @@ import (
 // that add to it and the token check that reads it must share its memory.
 var revokedKeyLists sync.Map
 
+// firstListRead is how long a new copy waits for the list before it starts.
+const firstListRead = 2 * time.Second
+
 // revokedKeyList is this copy's revoked API key list (EXC-1221), kept current
 // from its first use. A row lives as long as the longest access token the
 // platform is told of.
@@ -28,7 +32,7 @@ func revokedKeyList(cfg config.AppConfig, sqlStore storage.PlatformStore) *revok
 	list := revokedkeys.New(sqlStore, cfg.SigningKeyAccessTTL)
 	held, running := revokedKeyLists.LoadOrStore(sqlStore, list)
 	if !running {
-		go list.Run(context.Background())
+		list.Start(context.Background(), firstListRead)
 	}
 	return held.(*revokedkeys.List)
 }

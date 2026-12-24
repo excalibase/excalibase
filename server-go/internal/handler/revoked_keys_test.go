@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,10 @@ type revokedRows struct {
 	err  error
 }
 
-func (s *revokedRows) RecordRevokedAPIKey(context.Context, domain.RevokedAPIKey) error { return s.err }
+func (s *revokedRows) RecordRevokedAPIKey(context.Context, domain.RevokedAPIKey) (bool, error) {
+	return s.err == nil, s.err
+}
+func (s *revokedRows) RemoveRevokedAPIKey(context.Context, domain.RevokedAPIKey) error { return s.err }
 func (s *revokedRows) RevokedAPIKeys(context.Context, time.Time) ([]domain.RevokedAPIKey, error) {
 	return s.rows, s.err
 }
@@ -93,5 +97,13 @@ func TestARevokeThatIsNotListedSaysSo(t *testing.T) {
 	writeSDKKeyError(rec, revokedkeys.ErrNotListed)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "press Revoke again") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestARevokeThatDidNotStartSaysNothingChanged(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeSDKKeyError(rec, fmt.Errorf("%w: down", revokedkeys.ErrNotListed))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "nothing changed") {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 }

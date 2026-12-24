@@ -44,14 +44,17 @@ var _ = promauto.NewGaugeFunc(prometheus.GaugeOpts{
 	return 0
 })
 
-// ErrNotListed is a revoke auth did but the list does not have: the key makes no
-// new token, those it made keep working until they expire. Revoking again lists it.
-var ErrNotListed = errors.New("the key is revoked but its tokens are not refused yet")
+// ErrNotListed is a revoke that was not started: the list could not be written,
+// so nothing changed and Revoke can be pressed again.
+var ErrNotListed = errors.New("the revoked key list could not be written")
 
 // Store keeps the rows for every copy of the platform.
 type Store interface {
-	// RecordRevokedAPIKey writes the row, or moves it to the later time.
-	RecordRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey) error
+	// RecordRevokedAPIKey writes the row, or moves it to the later time, and
+	// says whether the key was not on the list before.
+	RecordRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey) (bool, error)
+	// RemoveRevokedAPIKey drops the row if it still has this very time.
+	RemoveRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey) error
 	// RevokedAPIKeys lists the keys revoked at or after since.
 	RevokedAPIKeys(ctx context.Context, since time.Time) ([]domain.RevokedAPIKey, error)
 	// SweepRevokedAPIKeys drops the rows from before a time.
@@ -127,7 +130,45 @@ func (l *List) Revoked(projectID string, keyID int64, issuedAt time.Time) bool {
 func (l *List) add(row domain.RevokedAPIKey) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.rows[key{row.ProjectID, row.KeyID}] = row.RevokedAt
+	if at := l.rows[key{row.ProjectID, row.KeyID}]; row.RevokedAt.After(at) {
+		l.rows[key{row.ProjectID, row.KeyID}] = row.RevokedAt
+	}
+}
+
+// remove takes back a row this copy wrote for a revoke auth refused.
+func (l *List) remove(ctx context.Context, row domain.RevokedAPIKey) {
+	if err := l.store.RemoveRevokedAPIKey(ctx, row); err != nil {
+		log.Printf("ERROR: sdk key %d was not revoked and is still on the revoked list: %v", row.KeyID, err)
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.rows[key{row.ProjectID, row.KeyID}].Equal(row.RevokedAt) {
+		delete(l.rows, key{row.ProjectID, row.KeyID})
+	}
+}
+
+// record puts the key on the list as revoked now.
+func (l *List) record(ctx context.Context, projectID string, keyID int64) (domain.RevokedAPIKey, bool, error) {
+	// The database keeps microseconds; remove compares the time.
+	row := domain.RevokedAPIKey{ProjectID: projectID, KeyID: keyID, RevokedAt: l.now().UTC().Truncate(time.Microsecond)}
+	added, err := l.store.RecordRevokedAPIKey(ctx, row)
+	if err != nil {
+		return row, false, err
+	}
+	l.add(row)
+	return row, added, nil
+}
+
+// Start reads the list once, for at most limit, so a new copy knows it before it
+// serves, then keeps it current until ctx ends. It starts without it if it must.
+func (l *List) Start(ctx context.Context, limit time.Duration) {
+	first, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if err := l.Refresh(first); err != nil {
+		log.Printf("WARN: %v", err)
+	}
+	go l.Run(ctx)
 }
 
 func (l *List) sweep(ctx context.Context) {
@@ -168,8 +209,10 @@ type recording struct {
 	list *List
 }
 
-// Recording puts every revoke made through keys on the list, after auth made it:
-// a row for a key auth still honours would refuse the tokens of a live key.
+// Recording puts every revoke made through keys on the list before auth is
+// asked: a server that dies in between leaves the old tokens refused and the key
+// on the page, never a revoked key whose tokens still work. Only a definite
+// refusal of auth takes the row off again.
 func Recording(keys Manager, list *List) Manager {
 	if keys == nil || list == nil {
 		return keys
@@ -178,15 +221,24 @@ func Recording(keys Manager, list *List) Manager {
 }
 
 func (r recording) Revoke(ctx context.Context, orgSlug, projectID string, keyID int64) error {
-	if err := r.Manager.Revoke(ctx, orgSlug, projectID, keyID); err != nil {
-		return err
-	}
-	row := domain.RevokedAPIKey{ProjectID: projectID, KeyID: keyID, RevokedAt: r.list.now().UTC()}
-	// The caller going away must not leave a revoked key off the list.
-	if err := r.list.store.RecordRevokedAPIKey(context.WithoutCancel(ctx), row); err != nil {
-		log.Printf("ERROR: sdk key %d is revoked but not on the revoked list: %v", keyID, err)
+	// The caller going away must not stop a revoke halfway.
+	kept := context.WithoutCancel(ctx)
+	row, added, err := r.list.record(kept, projectID, keyID)
+	if err != nil {
+		log.Printf("ERROR: sdk key %d is not revoked, the revoked list could not be written: %v", keyID, err)
 		return fmt.Errorf("%w: %w", ErrNotListed, err)
 	}
-	r.list.add(row)
+	if err := r.Manager.Revoke(ctx, orgSlug, projectID, keyID); err != nil {
+		var refused *sdkkeys.RefusedError
+		if added && errors.As(err, &refused) {
+			r.list.remove(kept, row)
+		}
+		return err
+	}
+	// Tokens made while auth was asked are covered too. The first row stands if
+	// this write fails.
+	if _, _, err := r.list.record(kept, projectID, keyID); err != nil {
+		log.Printf("WARN: sdk key %d is on the revoked list with the earlier time: %v", keyID, err)
+	}
 	return nil
 }

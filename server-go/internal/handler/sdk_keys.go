@@ -154,17 +154,11 @@ func (h *SDKKeysHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 	if !h.mayRevoke(w, r, orgSlug, projectID, keyID) {
 		return
 	}
-	err = h.keys.Revoke(r.Context(), orgSlug, projectID, keyID)
-	if err != nil && !errors.Is(err, revokedkeys.ErrNotListed) {
+	if err := h.keys.Revoke(r.Context(), orgSlug, projectID, keyID); err != nil {
 		writeSDKKeyError(w, err)
 		return
 	}
-	// A key auth revoked is revoked, listed or not.
 	h.record(r, auditActionSDKKeyRevoke, projectID, map[string]any{"keyId": keyID})
-	if err != nil {
-		writeSDKKeyError(w, err)
-		return
-	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -234,7 +228,7 @@ func writeSDKKeyError(w http.ResponseWriter, err error) {
 	var refused *sdkkeys.RefusedError
 	switch {
 	case errors.Is(err, revokedkeys.ErrNotListed):
-		httpError(w, "The key is revoked. Tokens already handed out can still work for up to 60 minutes; press Revoke again.", http.StatusServiceUnavailable)
+		httpError(w, "The key was not revoked and nothing changed; press Revoke again.", http.StatusServiceUnavailable)
 	case errors.Is(err, sdkkeys.ErrAuthUnavailable):
 		httpError(w, "the auth service is unavailable; try again", http.StatusServiceUnavailable)
 	case errors.As(err, &refused) && refused.Status == http.StatusBadRequest:
