@@ -58,24 +58,35 @@ func declaredRestoreSentences(t *testing.T) []string {
 	}
 	var names []string
 	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
+		if !strings.HasSuffix(file, "_test.go") {
+			names = append(names, sentencesIn(t, file)...)
 		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if err != nil {
-			t.Fatal(err)
+	}
+	return names
+}
+
+func sentencesIn(t *testing.T, file string) []string {
+	t.Helper()
+	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		if spec, ok := n.(*ast.ValueSpec); ok {
+			names = append(names, sentenceNames(spec)...)
 		}
-		ast.Inspect(parsed, func(n ast.Node) bool {
-			spec, ok := n.(*ast.ValueSpec)
-			if ok {
-				for _, name := range spec.Names {
-					if sentenceName.MatchString(name.Name) && !strings.HasPrefix(name.Name, "RestoreStep") {
-						names = append(names, name.Name)
-					}
-				}
-			}
-			return true
-		})
+		return true
+	})
+	return names
+}
+
+func sentenceNames(spec *ast.ValueSpec) []string {
+	var names []string
+	for _, name := range spec.Names {
+		if sentenceName.MatchString(name.Name) && !strings.HasPrefix(name.Name, "RestoreStep") {
+			names = append(names, name.Name)
+		}
 	}
 	return names
 }
