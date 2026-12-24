@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strconv"
 	"strings"
 	"time"
@@ -102,7 +103,7 @@ func (p *DockerPostgreSQLProvisioner) SetMemoryGuard(ctx context.Context, contai
 		return false, nil
 	}
 	apply := strings.Join(statements, "\n") + "\nSELECT pg_reload_conf();\n"
-	if _, err := p.docker.ExecInContainerStdin(ctx, containerID, psql, apply); err != nil {
+	if _, err := dbscript.Psql(ctx, apply, p.scriptInto(containerID, psql)); err != nil {
 		return false, fmt.Errorf("set the memory guard: %w", err)
 	}
 	return true, nil

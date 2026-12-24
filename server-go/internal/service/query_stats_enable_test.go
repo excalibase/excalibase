@@ -134,6 +134,11 @@ func countCalls(mock *k8s.MockClient, prefix string) int {
 	return n
 }
 
+// isDigestGrant: the script is the grant, followed by the line that proves it ran.
+func isDigestGrant(stdin string) bool {
+	return strings.HasPrefix(stdin, provisioner.MySQLQueryStatsGrantSQL)
+}
+
 func TestEnableQueryStatsOnMySQLGrantsTheDigests(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	inst := provisionMySQL(t, svc, store, "")
@@ -141,7 +146,7 @@ func TestEnableQueryStatsOnMySQLGrantsTheDigests(t *testing.T) {
 	if err := svc.EnableQueryStats(context.Background(), inst.ProjectID); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(mock.ExecStdin[before:], provisioner.MySQLQueryStatsGrantSQL) {
+	if !slices.ContainsFunc(mock.ExecStdin[before:], isDigestGrant) {
 		t.Errorf("stdin %v", mock.ExecStdin[before:])
 	}
 }
@@ -152,7 +157,7 @@ func TestProvisionMySQLWithQueryStatsGrantsTheDigests(t *testing.T) {
 		svc, store, mock := setupMySQLTest(t)
 		svc.SetQueryStats(on)
 		provisionMySQL(t, svc, store, "")
-		if got := slices.Contains(mock.ExecStdin, provisioner.MySQLQueryStatsGrantSQL); got != on {
+		if got := slices.ContainsFunc(mock.ExecStdin, isDigestGrant); got != on {
 			t.Errorf("feature %v: grant ran = %v", on, got)
 		}
 	}

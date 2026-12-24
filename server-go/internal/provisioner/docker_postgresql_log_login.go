@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strings"
 )
 
@@ -28,7 +29,7 @@ func (p *DockerPostgreSQLProvisioner) SetLogLinePrefix(ctx context.Context, cont
 		return false, nil
 	}
 	apply := "ALTER SYSTEM SET log_line_prefix = " + quoteSQLString(SingleHostLogLinePrefix) + ";\nSELECT pg_reload_conf();\n"
-	if _, err := p.docker.ExecInContainerStdin(ctx, containerID, psql, apply); err != nil {
+	if _, err := dbscript.Psql(ctx, apply, p.scriptInto(containerID, psql)); err != nil {
 		return false, fmt.Errorf("set log_line_prefix: %w", err)
 	}
 	return true, nil

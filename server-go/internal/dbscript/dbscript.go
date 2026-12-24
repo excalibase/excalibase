@@ -54,3 +54,8 @@ func finished(ctx context.Context, script string, run Run) (string, error) {
 	}
 	return before, nil
 }
+
+// Shell runs script in sh, which must stop on its first error (set -e).
+func Shell(ctx context.Context, script string, run Run) (string, error) {
+	return finished(ctx, ended(script)+"echo "+Done+"\n", run)
+}

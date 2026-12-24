@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strconv"
 	"strings"
 	"time"
@@ -147,7 +148,7 @@ func DocumentDBHBA(owner, dbName string) []string {
 // as CloudNativePG's initdb does on Kubernetes. Idempotent.
 func (p *DockerPostgreSQLProvisioner) bootstrapDocumentDB(ctx context.Context, containerID string) error {
 	script := documentDBBootstrapScript(p.documentDBRealtime)
-	_, err := p.docker.ExecInContainerStdin(ctx, containerID, psqlScript(config.DocumentDBDatabase), script)
+	_, err := dbscript.Psql(ctx, script, p.scriptInto(containerID, psqlScript(config.DocumentDBDatabase)))
 	if err != nil {
 		return fmt.Errorf("bootstrap %s: %w", config.DocumentDBExtension, err)
 	}

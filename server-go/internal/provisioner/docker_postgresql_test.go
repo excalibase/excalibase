@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"strings"
 	"testing"
@@ -154,6 +155,9 @@ func (m *mockDockerClient) ExecInContainerStdin(_ context.Context, _ string, cmd
 	m.stdinLog = append(m.stdinLog, stdin)
 	if m.stdinErr != nil {
 		return "", m.stdinErr
+	}
+	if strings.Contains(stdin, dbscript.Done) {
+		return m.stdinOut + "\n" + dbscript.Done + "\n", nil
 	}
 	return m.stdinOut, nil
 }
