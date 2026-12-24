@@ -131,7 +131,10 @@ papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null
 st=$(pwait "$PID" ACTIVE)
 out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
 case "$st $out" in ACTIVE*" 5") ok "resumed with its rows" ;; *) ko "resume after the container was removed: $st ${out:0:200}" ;; esac
-archived "$PID" && ok "archiving goes on in the new container" || ko "no WAL shipped from the new container"
+# A write first: without one since the backup that follows a bring-back, there is no segment to close.
+psql_on "$PID" "CREATE TABLE IF NOT EXISTS pulse (at timestamptz); INSERT INTO pulse VALUES (now())" >/dev/null
+archived "$PID" && ok "archiving goes on in the new container" \
+  || ko "no WAL shipped from the new container: $(psql_on "$PID" "SELECT archived_count, failed_count, last_archived_wal, last_failed_wal, pg_current_wal_lsn() FROM pg_stat_archiver")"
 kept_port "the container was set up again"
 
 data_volumes() { $DOCKER volume ls -q --filter label=excalibase.project="$PID" | wc -l; }
@@ -176,7 +179,7 @@ in_volume() { $DOCKER run --rm -v "$VOL":/d --entrypoint mv postgres:17 "/d/glob
 in_volume pg_control pg_control.kept
 IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$RPOINT\",\"confirmReplace\":true}")
 js=$(pg_restore_job "$PID" "$IJ")
-case "$js" in FAILED*"restore into a new project"*"$VOL"*) ok "refused, naming the way out and the volume" ;; *) ko "restore of an unstartable database: ${js:0:400}" ;; esac
+case "$js" in FAILED*"restore into a new project"*"excalibase-vol-<project id>-postgres-data"*) ok "refused, naming the way out and the volume" ;; *) ko "restore of an unstartable database: ${js:0:400}" ;; esac
 [ "$($DOCKER volume ls -q --filter label=excalibase.project="$PID")" = "$VOL" ] && ok "its data volume is still there" || ko "volume $VOL is gone"
 in_volume pg_control.kept pg_control
 st=$(pwait "$PID" ACTIVE)

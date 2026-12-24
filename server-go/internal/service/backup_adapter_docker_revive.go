@@ -29,7 +29,7 @@ func (a *DockerBackupAdapter) bringBackRemoved(ctx context.Context, dc provision
 	engine.SetHostPorts(ports)
 	id, err := engine.BringBack(ctx, inst, plan.Config)
 	if err != nil {
-		return &removedDatabaseError{volumes: existing, cause: err}
+		return newRemovedDatabaseError(inst.ProjectID, existing, err)
 	}
 	if id == "" {
 		return nil
@@ -41,6 +41,16 @@ func (a *DockerBackupAdapter) bringBackRemoved(ctx context.Context, dc provision
 type removedDatabaseError struct {
 	volumes []string
 	cause   error
+}
+
+// newRemovedDatabaseError names the volumes with the project's id left out: the text scrubber takes a name
+// holding one for an internal namespace, and the reader knows which project it is.
+func newRemovedDatabaseError(projectID string, volumes []string, cause error) *removedDatabaseError {
+	named := make([]string, len(volumes))
+	for i, volume := range volumes {
+		named[i] = strings.Replace(volume, projectID, "<project id>", 1)
+	}
+	return &removedDatabaseError{volumes: named, cause: cause}
 }
 
 func (e *removedDatabaseError) Error() string { return e.cause.Error() }

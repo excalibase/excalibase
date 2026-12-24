@@ -36,7 +36,7 @@ func TestARefusedRestoreOfARemovedDatabaseNamesTheWayOut(t *testing.T) {
 			if !errors.As(err, &refused) {
 				t.Fatalf("got %v", err)
 			}
-			for _, want := range []string{"Nothing was changed", "restore into a new project", volume} {
+			for _, want := range []string{"Nothing was changed", "restore into a new project", "excalibase-vol-<project id>-postgres-data."} {
 				if !strings.Contains(refused.Public, want) {
 					t.Errorf("%q is missing %q", refused.Public, want)
 				}
@@ -45,5 +45,21 @@ func TestARefusedRestoreOfARemovedDatabaseNamesTheWayOut(t *testing.T) {
 				t.Fatal("the data volume was removed")
 			}
 		})
+	}
+}
+
+// A customer reads this through the text scrubber, which takes anything holding a project id of this shape
+// for an internal namespace: the volume has to be named in words it leaves alone.
+func TestTheVolumeNameSurvivesTheTextScrubber(t *testing.T) {
+	names := provisioner.DataVolumeNames("proj-zurvr1")
+	said := refusalWords(newRemovedDatabaseError("proj-zurvr1", names[:], errors.New("no start")), RestoreNotStarted)
+
+	if got := domain.ScrubClusterText(said, "4f9c2e"); got != said {
+		t.Fatalf("the customer reads %q", got)
+	}
+	for _, want := range []string{"excalibase-vol-<project id>-postgres-data ", "excalibase-vol-<project id>-postgres-data-b."} {
+		if !strings.Contains(said, want) {
+			t.Errorf("%q is missing %q", said, want)
+		}
 	}
 }
