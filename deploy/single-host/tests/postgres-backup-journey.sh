@@ -145,9 +145,11 @@ papi -X POST "$PAPI/provision/$PID/pause" -o /dev/null
 st=$(pwait "$PID" PAUSED)
 $DOCKER rm "excalibase-$PID-postgres" >/dev/null
 papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null &
+cut_request=$!
 for i in $(seq 300); do made=$($DOCKER inspect "excalibase-$PID-postgres" --format '{{.Id}}' 2>/dev/null) && break; sleep 0.2; done
 $DOCKER kill excalibase-provisioning >/dev/null
-wait
+# Only this request: a bare wait also waits for the run's watchdog.
+wait "$cut_request"
 [ -n "$made" ] && [ "$(recorded_container)" != "$made" ] && ok "cut off: a new container stands and the project does not name it" || ko "the resume was not cut off: made '$made', recorded '$(recorded_container)'"
 $DOCKER start excalibase-provisioning >/dev/null
 for i in $(seq 90); do
