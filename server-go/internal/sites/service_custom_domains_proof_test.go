@@ -156,6 +156,29 @@ func TestATransientRecreateFailureKeepsTheDomainServing(t *testing.T) {
 	}
 }
 
+// Our refused token, plan or setup says nothing about the customer's domain: proof, route and origin stay.
+func TestARecreateRefusedForOurOwnAccountKeepsTheDomainServing(t *testing.T) {
+	for _, refusal := range []*cfworkers.APIError{
+		{Status: 401, Message: "Invalid API Token"},
+		{Status: 403, Message: "Authentication error"},
+		{Status: 403, Message: "custom hostnames are not allowed for this account"},
+		{Status: 400, Message: "You have exceeded the custom hostname quota for this zone."},
+		{Status: 400, Message: "invalid ssl setting"},
+	} {
+		h := newDomainHarness(t)
+		site, active := activeDomain(t, h)
+		h.zone.Forget("www.example.com")
+		h.zone.FailCreate = refusal
+		if _, err := h.tryRefresh(site, active.ID); err == nil {
+			t.Fatalf("%v: want the failure", refusal)
+		}
+		stored := h.stored(t, site, active.ID)
+		if stored.VerifiedAt == nil || stored.WithdrawnAt != nil || !h.routed("www.example.com") {
+			t.Fatalf("%v: stored = %+v hosts = %v", refusal, stored, h.publisher.Hosts)
+		}
+	}
+}
+
 func TestAnActiveDomainWhoseCertificateLapsedIsWithdrawn(t *testing.T) {
 	h := newDomainHarness(t)
 	site, active := activeDomain(t, h)

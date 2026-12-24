@@ -144,7 +144,7 @@ func (s *Service) recordCheck(ctx context.Context, hostname *CustomHostname, mes
 	return &next, nil
 }
 
-// createRefused is Cloudflare refusing a create outright: nothing reached the zone.
+// createRefused is Cloudflare refusing the name outright: nothing reached the zone.
 type createRefused struct{ err error }
 
 func (e *createRefused) Error() string { return e.err.Error() }
@@ -156,9 +156,11 @@ func (e *createRefused) Unwrap() error { return e.err }
 func (s *Service) recordZoneFailure(ctx context.Context, site *Site, hostname *CustomHostname, zoneErr error) error {
 	var refused *createRefused
 	var apiErr *cfworkers.APIError
-	if errors.As(zoneErr, &refused) && errors.As(zoneErr, &apiErr) {
+	if errors.As(zoneErr, &apiErr) {
 		s.NoteProvider(hostname.Hostname, apiErr.Error())
-		if _, err := s.withdraw(ctx, site, hostname, refusalReason(apiErr)); err != nil {
+	}
+	if errors.As(zoneErr, &refused) {
+		if _, err := s.withdraw(ctx, site, hostname, reasonNameRefused); err != nil {
 			log.Printf("site %s: take off %s, which the CDN refused: %v", site.ID, hostname.Hostname, err)
 		}
 		return publishFailure(site, stepCheckHostname, zoneErr)
@@ -208,7 +210,7 @@ func (s *Service) createOnZone(ctx context.Context, hostname *CustomHostname) (c
 	defer cancel()
 	zone := s.options.CustomDomains.Zone
 	answer, err := zone.CreateCustomHostname(cdnCtx, hostname.Hostname, hostname.Validation)
-	if definiteRefusal(err) {
+	if refusesTheName(err) {
 		return cfworkers.CustomHostname{}, &createRefused{err: err}
 	}
 	if !cfworkers.IsDuplicateCustomHostname(err) {
@@ -222,14 +224,6 @@ func (s *Service) createOnZone(ctx context.Context, hostname *CustomHostname) (c
 		return cfworkers.CustomHostname{}, err
 	}
 	return *existing, nil
-}
-
-// definiteRefusal is Cloudflare answering that it will not create the
-// hostname. A rate limit, like an outage, is transient: the next check tries again.
-func definiteRefusal(err error) bool {
-	var apiErr *cfworkers.APIError
-	return errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 &&
-		apiErr.Status != http.StatusTooManyRequests && !cfworkers.IsDuplicateCustomHostname(err)
 }
 
 // applyAnswer records Cloudflare's answer and routes an active hostname of a

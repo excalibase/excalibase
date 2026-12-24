@@ -48,19 +48,23 @@ func TestHostnameErrorsSayEachThingOnce(t *testing.T) {
 	}
 }
 
-func TestARefusedDomainIsToldInOurWords(t *testing.T) {
+func TestOnlyARefusalOfTheNameIsTheCustomers(t *testing.T) {
 	cases := []struct {
 		refusal cfworkers.APIError
-		want    string
+		want    bool
 	}{
-		{cfworkers.APIError{Status: 403, Message: "Authentication error"}, apphost.OurFaultReason},
-		{cfworkers.APIError{Status: 400, Message: "You have exceeded the custom hostname quota for this zone."}, apphost.OurFaultReason},
-		{cfworkers.APIError{Status: 400, Message: "hostname not allowed"}, "cannot be used here; use a different name"},
-		{cfworkers.APIError{Status: 400, Message: "invalid ssl setting 7f3a"}, apphost.OurFaultReason},
+		{cfworkers.APIError{Status: 403, Message: "Authentication error"}, false},
+		{cfworkers.APIError{Status: 403, Message: "hostname not allowed"}, false},
+		{cfworkers.APIError{Status: 429, Message: "not allowed, slow down"}, false},
+		{cfworkers.APIError{Status: 500, Message: "hostname not allowed"}, false},
+		{cfworkers.APIError{Status: 400, Message: "You have exceeded the custom hostname quota for this zone."}, false},
+		{cfworkers.APIError{Status: 400, Message: "invalid ssl setting 7f3a"}, false},
+		{cfworkers.APIError{Status: 400, Message: "custom hostnames are not permitted on your plan"}, false},
+		{cfworkers.APIError{Status: 400, Message: "hostname not allowed"}, true},
 	}
 	for _, tc := range cases {
-		if got := refusalReason(&tc.refusal); !strings.Contains(got, tc.want) || strings.Contains(got, "zone") || strings.Contains(got, "7f3a") {
-			t.Errorf("%q reads %q, want %q", tc.refusal.Message, got, tc.want)
+		if got := refusesTheName(&tc.refusal); got != tc.want {
+			t.Errorf("%d %q: refusesTheName = %v, want %v", tc.refusal.Status, tc.refusal.Message, got, tc.want)
 		}
 	}
 }
