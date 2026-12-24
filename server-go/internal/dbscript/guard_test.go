@@ -22,6 +22,7 @@ const (
 	runner      = "a runner: the calls that take it are judged"
 	roleSQL     = "role scripts end with their own marker, which runSuperuserRoleSQL requires; probes need their answer"
 	argument    = "the statement is a -c argument and stdin is empty"
+	marked      = "mysqlBatch ends every batch with its own marker and refuses an answer without it"
 	readAgain   = "a read before a change: a lost answer is read again by the next pass, and the change itself is marked"
 )
 
@@ -50,6 +51,7 @@ var unmarked = map[string]string{
 	"service/backup_adapter_host_mysql_write_stop.go:ResumeWrites:rootBatch":            writeStop,
 	"service/backup_adapter_k8s_write_stop.go:StopWrites:primarySQL":                    writeStop,
 	"service/backup_adapter_k8s_write_stop.go:ResumeWrites:primarySQL":                  writeStop,
+	"service/backup_adapter_mysql_offline.go:primaryToClose:primaryBatch":              marked,
 	"service/backup_adapter_mysql_write_stop.go:StopWrites:primaryBatch":                writeStop,
 	"service/backup_adapter_mysql_write_stop.go:ResumeWrites:primaryBatch":              writeStop,
 	"service/backup_adapter_mysql_write_stop.go:waitForReplicas:mysqlBatch":             writeStop,
@@ -73,7 +75,7 @@ var unmarked = map[string]string{
 	"provisioner/docker_postgresql_archive.go:SetArchiveTimeout:ExecInContainerStdin":   readAgain,
 	"provisioner/docker_postgresql_log_login.go:SetLogLinePrefix:ExecInContainerStdin":  readAgain,
 	"provisioner/docker_postgresql_memory_guard.go:SetMemoryGuard:ExecInContainerStdin": readAgain,
-	"service/mysql_binlog_recheck.go:serverOf:mysqlBatch":                               "mysqlBatch ends every batch with its own marker and refuses an answer without it",
+	"service/mysql_binlog_recheck.go:serverOf:mysqlBatch":                               marked,
 	"service/session_end.go:endClusterRoleSessions:ExecInPodStdin":                      "the primary's write position is read after the ending, and required",
 	"service/preview_database.go:fenceReaderGroup:roleSQLExecer":                        "the runner is used inside dbscript.Shell",
 	"service/credential_rotation.go:alterRolePassword:ExecInContainerStdin":             "the new password is proved by signing in with it",
