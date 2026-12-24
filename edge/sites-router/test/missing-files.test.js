@@ -18,8 +18,9 @@ function envAnswering(answer, value = SCRIPT) {
 
 const startPage = () => new Response(START_PAGE, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
 
-function get(path, dest, env = envAnswering(startPage), host = `shop.${BASE}`) {
+function get(path, dest, env = envAnswering(startPage), host = `shop.${BASE}`, accept = undefined) {
   const headers = dest === undefined ? {} : { "sec-fetch-dest": dest };
+  if (accept) headers.accept = accept;
   return router.fetch(new Request(`https://${host}${path}`, { headers }), env);
 }
 
@@ -52,6 +53,23 @@ describe("a page address", () => {
     "gets the start page when the browser asks as %s, whatever its name ends in", async (dest) => {
       expect((await get("/report/main.js", dest)).status).toBe(200);
     });
+});
+
+// Older browsers, webviews, crawlers and link previews send no destination; a page asked for by address says
+// it takes HTML.
+describe("an address that looks like a file, from a client that says no destination", () => {
+  const paths = ["/blob/main/app.js", "/gallery/photo.jpg", "/pkg/package.json"];
+
+  it.each(paths)("%s gets the start page when the client takes HTML", async (path) => {
+    const accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+    const response = await get(path, undefined, envAnswering(startPage), `shop.${BASE}`, accept);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(START_PAGE);
+  });
+
+  it.each(paths)("%s is a 404 when the client takes anything", async (path) => {
+    expect((await get(path, undefined, envAnswering(startPage), `shop.${BASE}`, "*/*")).status).toBe(404);
+  });
 });
 
 describe("answers that are not the start page are the site's own", () => {
