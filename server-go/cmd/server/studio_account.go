@@ -36,7 +36,7 @@ func newStudioAccount(cfg config.AppConfig, sqlStore storage.PlatformStore, auth
 	h := handler.NewStudioAccountHandler(authH, fresh, sqlStore, handler.NewStudioAccountMailer(mail, cfg.StudioURL, cfg.EmailProductName))
 	h.SetEmailPolicy(newSignupGuard(cfg, counter))
 	// An undo of a change of address revokes the SDK keys it took there; the sweep retries a failed revoke.
-	revokes := handler.NewSDKKeyRevokes(sdkKeys, sqlStore)
+	revokes := handler.NewSDKKeyRevokes(sdkKeys, sqlStore, sqlStore, sqlStore)
 	h.SetSDKKeys(revokes)
 	if sdkKeys != nil {
 		go revokes.Run(context.Background(), sdkKeyRevokeSweepInterval)

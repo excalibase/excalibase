@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -18,26 +19,32 @@ const sdkKeyRevokeBatch = 50
 var errNoSDKKeyService = errors.New("the auth service is not configured")
 
 // SDKKeyRevokes revokes in excalibase-auth the SDK keys an undo of a change of address took (EXC-988).
-// A key leaves the ledger only once auth revoked it; a failure waits on the ledger for the sweep.
+// A key leaves the ledger only once auth revoked it or its project is gone; a failure waits on the ledger for the sweep.
 type SDKKeyRevokes struct {
 	keys   SDKKeyRevoker
 	ledger storage.SDKKeyRevokeLedger
-	now    func() time.Time
+	// projects tells a key of a deleted project from one of a project auth does not serve just now.
+	projects ProjectFinder
+	audit    auditWriter
+	now      func() time.Time
 }
 
 // NewSDKKeyRevokes revokes through keys, which may be nil when no auth service is configured: every
 // key then stays pending.
-func NewSDKKeyRevokes(keys SDKKeyRevoker, ledger storage.SDKKeyRevokeLedger) *SDKKeyRevokes {
-	return &SDKKeyRevokes{keys: keys, ledger: ledger, now: time.Now}
+func NewSDKKeyRevokes(keys SDKKeyRevoker, ledger storage.SDKKeyRevokeLedger, projects ProjectFinder, audit auditWriter) *SDKKeyRevokes {
+	return &SDKKeyRevokes{keys: keys, ledger: ledger, projects: projects, audit: audit, now: time.Now}
 }
 
-// Revoke tries one key and reports whether auth revoked it. A key auth no longer has counts as revoked.
+// Revoke tries one key and reports whether it is done with: auth revoked it, or its project is gone.
 func (r *SDKKeyRevokes) Revoke(ctx context.Context, made domain.SDKKeyMade) bool {
 	err := errNoSDKKeyService
 	if r.keys != nil {
 		err = r.keys.Revoke(ctx, made.OrgSlug, made.ProjectID, made.KeyID)
 	}
-	if err == nil || keyGone(err) {
+	if err == nil {
+		r.record(ctx, made)
+	}
+	if err == nil || r.projectGone(made.ProjectID, err) {
 		if err := r.ledger.ForgetRevokedSDKKey(ctx, made); err != nil {
 			log.Printf("ERROR: sdk key %d of %s is revoked but stays on the ledger: %v", made.KeyID, safeLog(made.ProjectID), err)
 		}
@@ -50,9 +57,26 @@ func (r *SDKKeyRevokes) Revoke(ctx context.Context, made domain.SDKKeyMade) bool
 	return false
 }
 
-func keyGone(err error) bool {
+// projectGone reads auth's "not found" together with the project: auth answers a missing key with success, so
+// "not found" is about the project, which may only be restoring.
+func (r *SDKKeyRevokes) projectGone(projectID string, err error) bool {
 	var refused *sdkkeys.RefusedError
-	return errors.As(err, &refused) && refused.Status == http.StatusNotFound
+	if !errors.As(err, &refused) || refused.Status != http.StatusNotFound {
+		return false
+	}
+	inst, ferr := r.projects.FindByProjectID(projectID)
+	return ferr == nil && inst == nil
+}
+
+func (r *SDKKeyRevokes) record(ctx context.Context, made domain.SDKKeyMade) {
+	now := r.now()
+	entry := &domain.AuditEntry{
+		Action: auditActionSDKKeyRevoke, Resource: auditResourceSDKKey, ResourceID: made.ProjectID,
+		Details: fmt.Sprintf(`{"keyId":%d}`, made.KeyID), Timestamp: &now,
+	}
+	if err := r.audit.LogAudit(context.WithoutCancel(ctx), entry); err != nil {
+		log.Printf(auditFailureFormat, auditActionSDKKeyRevoke, safeLog(made.ProjectID), err)
+	}
 }
 
 // Sweep claims the keys whose revoke is due and tries each.

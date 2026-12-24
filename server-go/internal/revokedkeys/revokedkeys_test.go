@@ -192,7 +192,7 @@ func TestAnAuthThatRefusesLeavesNoRow(t *testing.T) {
 	now := revokedAt
 	store := &memoryStore{}
 	list := newList(store, &now)
-	refused := &sdkkeys.RefusedError{Status: 404}
+	refused := &sdkkeys.RefusedError{Status: 403}
 	err := Recording(&fakeKeys{err: refused}, list).Revoke(context.Background(), "acme", "p1", 4)
 	if !errors.Is(err, refused) || len(store.rows) != 0 || list.Revoked("p1", 4, oldToken()) {
 		t.Fatalf("%v %+v", err, store.rows)
@@ -274,5 +274,16 @@ func TestAKeyMadeAfterARevokeOfItsNumberWorksAtOnce(t *testing.T) {
 	}
 	if list.Revoked("p1", 1, now) || !list.Revoked("p1", 1, oldToken()) {
 		t.Fatal("the new key's token is refused, or the old one's is not")
+	}
+}
+
+// "Not found" is what auth says of a project it may not serve just now: the revoke stays listed.
+func TestAnAuthThatDoesNotServeTheProjectLeavesTheRow(t *testing.T) {
+	now := revokedAt
+	store := &memoryStore{}
+	list := newList(store, &now)
+	err := Recording(&fakeKeys{err: &sdkkeys.RefusedError{Status: 404}}, list).Revoke(context.Background(), "acme", "p1", 4)
+	if err == nil || len(store.rows) != 1 || !list.Revoked("p1", 4, oldToken()) {
+		t.Fatalf("%v %+v", err, store.rows)
 	}
 }

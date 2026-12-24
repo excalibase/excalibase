@@ -510,7 +510,7 @@ func TestEmailChange_RevertRevokesTheSDKKeysTheAccountMade(t *testing.T) {
 	f := newAccountFixture(t)
 	keys := &fakeSDKKeys{}
 	ledger := &fakeRevokeLedger{}
-	f.account.SetSDKKeys(NewSDKKeyRevokes(keys, ledger))
+	f.account.SetSDKKeys(NewSDKKeyRevokes(keys, ledger, noProjects{}, &memoryAudit{}))
 	_, revert := f.confirmed(t)
 	f.changes.took = domain.StudioEmailRevert{MembersRemoved: 1, LogDrainsRemoved: 1, SDKKeys: []domain.SDKKeyMade{
 		{ProjectID: "proj-a", OrgSlug: "acme", KeyID: 7, CreatedBy: "u"}, {ProjectID: "proj-b", OrgSlug: "acme", KeyID: 9, CreatedBy: "u"},
@@ -546,7 +546,7 @@ func TestEmailChange_RevertNamesSDKKeysItCouldNotRevoke(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newAccountFixture(t)
 			ledger := &fakeRevokeLedger{}
-			f.account.SetSDKKeys(NewSDKKeyRevokes(keys, ledger))
+			f.account.SetSDKKeys(NewSDKKeyRevokes(keys, ledger, noProjects{}, &memoryAudit{}))
 			_, revert := f.confirmed(t)
 			f.changes.took = domain.StudioEmailRevert{SDKKeys: []domain.SDKKeyMade{{ProjectID: "proj-a", OrgSlug: "acme", KeyID: 7, CreatedBy: "u"}}}
 			if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {

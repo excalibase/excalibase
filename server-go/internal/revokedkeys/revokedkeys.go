@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -220,7 +221,8 @@ func (r recording) Revoke(ctx context.Context, orgSlug, projectID string, keyID 
 	}
 	if err := r.Manager.Revoke(ctx, orgSlug, projectID, keyID); err != nil {
 		var refused *sdkkeys.RefusedError
-		if added && errors.As(err, &refused) {
+		// "Not found" says the project is not served just now, not that the key is gone: the row stays.
+		if added && errors.As(err, &refused) && refused.Status != http.StatusNotFound {
 			r.list.remove(kept, row)
 		}
 		return err
