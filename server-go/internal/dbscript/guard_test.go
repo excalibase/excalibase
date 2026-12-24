@@ -51,7 +51,7 @@ var unmarked = map[string]string{
 	"service/backup_adapter_host_mysql_write_stop.go:ResumeWrites:rootBatch":            writeStop,
 	"service/backup_adapter_k8s_write_stop.go:StopWrites:primarySQL":                    writeStop,
 	"service/backup_adapter_k8s_write_stop.go:ResumeWrites:primarySQL":                  writeStop,
-	"service/backup_adapter_mysql_offline.go:primaryToClose:primaryBatch":              marked,
+	"service/backup_adapter_mysql_offline.go:primaryToClose:primaryBatch":               marked,
 	"service/backup_adapter_mysql_write_stop.go:StopWrites:primaryBatch":                writeStop,
 	"service/backup_adapter_mysql_write_stop.go:ResumeWrites:primaryBatch":              writeStop,
 	"service/backup_adapter_mysql_write_stop.go:waitForReplicas:mysqlBatch":             writeStop,
