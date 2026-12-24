@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 import { api } from './client';
 import type { GitAccess, SiteBuildStatus } from './siteBuilds';
+import { useBuildEnded } from './useBuildEnded';
 
 // Git builds of apps (EXC-547): a push to the tracked branch builds an image and deploys it.
 export type AppBuilder = 'auto' | 'dockerfile' | 'buildpacks';
@@ -101,13 +103,22 @@ export const useAppGitRepositories = (projectId: string, appId: string, enabled:
   });
 
 // Polls while a build is queued or running, so its status follows along.
-export const useAppBuilds = (projectId: string, appId: string) =>
-  useQuery({
+// The deploy of a build exists before the build ends, so the app and its deploys are read again then.
+export const useAppBuilds = (projectId: string, appId: string) => {
+  const qc = useQueryClient();
+  const query = useQuery({
     queryKey: buildsKey(projectId, appId),
     queryFn: async () => (await api.get<AppBuild[]>(`${base(projectId, appId)}/builds`)).data,
     enabled: !!projectId && !!appId,
-    refetchInterval: (query) => (query.state.data?.some(isAppBuildActive) ? 5000 : false),
+    refetchInterval: (state) => (state.state.data?.some(isAppBuildActive) ? 5000 : false),
   });
+  const active = query.data?.filter(isAppBuildActive).map((build) => build.id).join(',') ?? '';
+  const readAppAgain = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: ['apps', projectId, appId] });
+  }, [projectId, appId, qc]);
+  useBuildEnded(active, readAppAgain);
+  return query;
+};
 
 export const useAppBuild = (projectId: string, appId: string, buildId: string) =>
   useQuery({

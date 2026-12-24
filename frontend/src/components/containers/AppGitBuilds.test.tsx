@@ -480,4 +480,22 @@ describe('AppGitBuilds', () => {
     rerender(tree('app-2'));
     expect(screen.queryByTestId('app-git-build-error')).toBeNull();
   });
+
+  test('a build that ends has the app and its deploys read again', async () => {
+    const running: AppBuild = { ...failed, status: 'RUNNING', failureKind: undefined, failureReason: undefined };
+    serve({ git: connected, builds: [running] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const deploysKey = ['apps', 'proj-1', 'app-1', 'deploys', 'all'];
+    client.setQueryData(deploysKey, []);
+    render(
+      <QueryClientProvider client={client}>
+        <AppGitBuilds projectId="proj-1" appId="app-1" canDevelop />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.getQueryData(['app-builds', 'proj-1', 'app-1'])).toEqual([running]));
+    expect(client.getQueryState(deploysKey)?.isInvalidated).toBe(false);
+    serve({ git: connected, builds: [{ ...running, status: 'SUCCEEDED', deployId: 'd1' }] });
+    await client.refetchQueries({ queryKey: ['app-builds', 'proj-1', 'app-1'] });
+    await waitFor(() => expect(client.getQueryState(deploysKey)?.isInvalidated).toBe(true));
+  });
 });

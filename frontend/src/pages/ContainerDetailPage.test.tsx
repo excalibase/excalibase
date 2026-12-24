@@ -584,4 +584,11 @@ describe('ContainerDetailPage', () => {
       }),
     );
   });
+
+  test('the app is read again when its deploy finishes, so its actions follow', async () => {
+    renderPage({ deploys: [deploy({ status: 'rolling' })], progression: [{ status: 'rolling' }, { status: 'succeeded' }] });
+    const reads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects/proj-1/apps/app-1').length;
+    // Once to open the page, once for the deploy that moves, once for its end.
+    await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(3));
+  });
 });
