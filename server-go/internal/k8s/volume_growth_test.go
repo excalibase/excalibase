@@ -76,10 +76,10 @@ var volumeGrowers = map[string]string{
 
 // growCalls write a bigger size; the builders among them are only as safe as their callers, which are listed.
 var growCalls = []string{"WithStorageSize", "retieredCluster", "WithTier", "WithTierReady", "WithMySQLTier", "SetPlan", "ApplyPlan",
-	"WithDiskRescue", "GrowClusterVolumes"}
+	"WithDiskRescue", "GrowClusterVolumes", "WithPlanDisk"}
 
 // growBuilders compose those calls and write nothing themselves.
-var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "WithMySQLTier", "WithStorageSize", "WithTier", "WithTierReady", "WithDiskRescue",
+var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "WithMySQLTier", "WithStorageSize", "WithTier", "WithTierReady", "WithDiskRescue", "WithPlanDisk",
 	// It renders a plan only to compare it with the running one.
 	"planChangeRestarts"}
 

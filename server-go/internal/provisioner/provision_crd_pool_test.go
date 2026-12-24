@@ -70,7 +70,7 @@ func TestProvisionCRD_AReapplyKeepsThePoolsAnnotations(t *testing.T) {
 	if _, kept := annotations["other"]; kept {
 		t.Error("an annotation the pool does not own was carried over")
 	}
-	if size, _, _ := unstructured.NestedString(stored.Object, "spec", "storage", "size"); size != "5Gi" {
+	if size, _, _ := unstructured.NestedString(stored.Object, "spec", "storage", "size"); size != "8Gi" {
 		t.Errorf("the spec was not re-applied: storage %q", size)
 	}
 }

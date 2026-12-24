@@ -145,6 +145,8 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 		return nil, err
 	}
 	mountMySQLTLS(podSpec, mysqld, opts.ProjectID)
+	// A new database's volume has room above the plan's disk (EXC-1260).
+	volumeForPlanDisk(cluster, opts.Tier.StorageSize)
 	sized, err := applyMySQLPlan(cluster, opts.Tier, opts.Tier.StorageSize, opts.StorageClass)
 	if err != nil {
 		return nil, err
@@ -180,6 +182,9 @@ func applyMySQLPlan(cluster *unstructured.Unstructured, plan config.TierConfig, 
 	}
 	if storageClass == "" {
 		storageClass, _ = mysqlStorageClass(out)
+	}
+	if hasDiskRoom(out) {
+		disk = volumeForPlanDisk(out, disk)
 	}
 	claimSpec := map[string]interface{}{
 		"accessModes": []interface{}{"ReadWriteOnce"},
@@ -332,6 +337,16 @@ func MySQLClusterDisk(cluster *unstructured.Unstructured) (resource.Quantity, er
 		return quantity, nil
 	}
 	return resource.Quantity{}, fmt.Errorf("cluster %s has no %s claim", cluster.GetName(), mysqlDataClaim)
+}
+
+// MySQLPlanDisk is the part of each volume that is the plan's disk.
+func MySQLPlanDisk(cluster *unstructured.Unstructured) (resource.Quantity, error) {
+	size, err := MySQLClusterDisk(cluster)
+	if err != nil {
+		return resource.Quantity{}, err
+	}
+	size.Sub(diskRoomOf(cluster))
+	return resource.ParseQuantity(size.String())
 }
 
 // WithMySQLTier is a copy of the cluster on another plan. Fewer instances

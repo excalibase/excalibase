@@ -435,7 +435,7 @@ func (s *ProvisioningService) reserveMySQLPlan(ctx context.Context, inst *domain
 // storage class must be able to grow to.
 func (s *ProvisioningService) planMySQLDisk(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured,
 	plan config.TierConfig) (string, error) {
-	current, err := k8s.MySQLClusterDisk(cluster)
+	current, err := k8s.MySQLPlanDisk(cluster)
 	if err != nil {
 		return "", err
 	}
@@ -467,7 +467,7 @@ func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *do
 	if err != nil {
 		return nil, fmt.Errorf(errGetCRDFmt, err)
 	}
-	disk, err := k8s.MySQLClusterDisk(cluster)
+	disk, err := k8s.MySQLPlanDisk(cluster)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ kind: Cluster
 metadata:
   annotations:
     cnpg.io/skipEmptyWalArchiveCheck: enabled
+    excalibase.io/disk-room: 30Gi
   name: dst-postgres
   namespace: org-dst
 spec:
@@ -87,5 +88,5 @@ spec:
       memory: 16Gi
   smartShutdownTimeout: 15
   storage:
-    size: 500Gi
+    size: 530Gi
     storageClass: fast-ssd

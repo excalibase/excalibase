@@ -52,6 +52,9 @@ func newClusterChangeFixture(t *testing.T) *clusterChangeFixture {
 		ProjectID: "test-db", Infra: domain.NewInfraNames("test-db"), Namespace: "org1-test-db",
 		Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", Memory: "512Mi", CPU: "0.5", StatementTimeout: "15s"},
 	})
+	// A database made before volumes had room: its volume is its plan's disk.
+	cluster.SetAnnotations(nil)
+	cluster = k8s.WithStorageSize(cluster, "2Gi")
 	if err := mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, "org1-test-db", cluster); err != nil {
 		t.Fatalf("seed cluster: %v", err)
 	}

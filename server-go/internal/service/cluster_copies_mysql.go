@@ -40,12 +40,16 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 		return err
 	}
 	cpu, memory := k8s.MySQLClusterResources(cluster)
-	disk, err := k8s.MySQLClusterDisk(cluster)
+	disk, err := k8s.MySQLPlanDisk(cluster)
+	if err != nil {
+		return err
+	}
+	volume, err := k8s.MySQLClusterDisk(cluster)
 	if err != nil {
 		return err
 	}
 	shape := config.TierConfig{CPU: cpu, Memory: memory, Instances: copies}
-	if err := s.admitMoreMySQLCopies(ctx, inst, orgTier, shape, cpu, memory, disk.String()); err != nil {
+	if err := s.admitMoreMySQLCopies(ctx, inst, orgTier, shape, cpu, memory, volume.String()); err != nil {
 		return err
 	}
 	if copies > current && !choices.acceptWritePause {
