@@ -167,7 +167,10 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		lokiAnswered = err == nil
 	}
 
-	out, err := s.primaryPodLog(ctx, inst, int64(tailLines(search, inst)), search.Since)
+	lines, err := readShown(search, tailLines(search, inst), false, func(limit int) (string, int, error) {
+		out, err := s.primaryPodLog(ctx, inst, int64(limit), search.Since)
+		return out, strings.Count(out, "\n"), err
+	})
 	if err != nil {
 		log.Printf("logs of %s: pod log: %v", projectID, err)
 		if lokiAnswered {
@@ -175,7 +178,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		}
 		return LogPage{}, ErrLogsUnavailable
 	}
-	page.Lines = publicLogLines(out, search, false)
+	page.Lines = lines
 	return page, nil
 }
 
@@ -211,12 +214,15 @@ func (s *ProvisioningService) readEngineLog(ctx context.Context, inst *domain.Da
 	if search.Since > 0 {
 		since = time.Now().Add(-search.Since)
 	}
-	out, err := s.singleHostLogs.Logs(ctx, inst.Namespace, tailLines(search, inst), since)
+	lines, err := readShown(search, tailLines(search, inst), false, func(limit int) (string, int, error) {
+		out, err := s.singleHostLogs.Logs(ctx, inst.Namespace, limit, since)
+		return withoutPlainJobLines(out, inst), strings.Count(out, "\n"), err
+	})
 	if err != nil {
 		log.Printf("logs of %s: engine log: %v", inst.ProjectID, err)
 		return LogPage{}, ErrLogsUnavailable
 	}
-	return LogPage{Lines: publicLogLines(withoutPlainJobLines(out, inst), search, false)}, nil
+	return LogPage{Lines: lines}, nil
 }
 
 // primaryPodLog is the live log of the database container on the primary.
@@ -282,26 +288,32 @@ func (s *ProvisioningService) getLogsFromLoki(ctx context.Context, base, selecto
 	// word from an absent one (EXC-1072). The selector alone picks the lines; the term filters them here.
 	end := time.Now()
 	start := end.Add(-window)
-	u := fmt.Sprintf("%s/loki/api/v1/query_range?query=%s&start=%d&end=%d&limit=%d&direction=backward",
-		base, urlEscape(selector), start.UnixNano(), end.UnixNano(), logFetchLines(search))
+	// Newest first across the streams: the lines kept are the newest that match.
+	return readShown(search, logFetchLines(search), true, func(limit int) (string, int, error) {
+		return queryLoki(ctx, fmt.Sprintf("%s/loki/api/v1/query_range?query=%s&start=%d&end=%d&limit=%d&direction=backward",
+			base, urlEscape(selector), start.UnixNano(), end.UnixNano(), limit), projectID)
+	})
+}
 
+// queryLoki is one read's lines, newest first, and how many Loki gave.
+func queryLoki(ctx context.Context, u, projectID string) (string, int, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, "GET", u, nil)
 	if err != nil {
 		log.Printf("logs of %s: loki request: %v", projectID, err)
-		return "", ErrLogsUnavailable
+		return "", 0, ErrLogsUnavailable
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		// The client error names Loki's internal address: log it, answer only that logs are unavailable.
 		log.Printf("logs of %s: loki query: %v", projectID, err)
-		return "", ErrLogsUnavailable
+		return "", 0, ErrLogsUnavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		log.Printf("logs of %s: loki returned %d", projectID, resp.StatusCode)
-		return "", ErrLogsUnavailable
+		return "", 0, ErrLogsUnavailable
 	}
 
 	var body struct {
@@ -313,15 +325,15 @@ func (s *ProvisioningService) getLogsFromLoki(ctx context.Context, base, selecto
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxLokiAnswer)).Decode(&body); err != nil {
 		log.Printf("logs of %s: loki decode: %v", projectID, err)
-		return "", ErrLogsUnavailable
+		return "", 0, ErrLogsUnavailable
 	}
 
 	var values [][]string
 	for _, stream := range body.Data.Result {
 		values = append(values, stream.Values...)
 	}
-	// Newest first across the streams: the lines kept are the newest that match.
-	return publicLogLines(newestFirstText(values), search, true), nil
+	count := len(values)
+	return newestFirstText(values), count, nil
 }
 
 func urlEscape(s string) string {

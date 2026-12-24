@@ -98,11 +98,22 @@ func markedPlainLine(raw string) bool {
 	return !strings.HasPrefix(raw, cnpgStart) && strings.Contains(raw, platformsql.Marker)
 }
 
+// mysqlPlatformAccount is a connection of one of MOCO's own logins, as MySQL's error log names it; the customer's
+// logins never start with moco- (provisioner/mysql_users.go).
+var mysqlPlatformAccount = regexp.MustCompile(`(?:\buser: |\bsource |\buser )'moco-(?:admin|agent|repl|clone-donor|exporter|backup|readonly|writable)['@]`)
+
+func mysqlPlatformLine(raw string) bool {
+	return mysqlPlatformAccount.MatchString(raw)
+}
+
 // databaseLogLine is the database's part of a line. Of CloudNativePG's JSON only PostgreSQL's and pgaudit's
 // records of the customer's sessions, and what PostgreSQL itself wrote to stderr with a severity, are theirs, as
 // plain text written by render; the operator's own lines are not. A line that is not that JSON is returned
 // unchanged.
 func databaseLogLine(raw string, render func(cnpgRecord) string) (string, bool) {
+	if mysqlPlatformLine(raw) {
+		return "", false
+	}
 	if !strings.HasPrefix(raw, "{") {
 		return raw, true
 	}
@@ -196,7 +207,7 @@ func customerLogLines(raw string, singleHost bool, read func(string, bool) (stri
 	for _, line := range strings.SplitAfter(raw, "\n") {
 		text, ended := strings.CutSuffix(line, "\n")
 		shown, keep := read(text, singleHost)
-		if !keep {
+		if !keep || strings.TrimSpace(shown) == "" {
 			continue
 		}
 		sb.WriteString(shown)

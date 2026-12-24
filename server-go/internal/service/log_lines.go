@@ -2,6 +2,7 @@ package service
 
 import (
 	"cmp"
+	"log"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,31 @@ func logFetchLines(search LogSearch) int {
 func publicLogLines(raw string, search LogSearch, newestFirst bool) string {
 	shown := filterLogLines(customerText(customerLogLines(raw, search.singleHost, customerLogLine)), search.Term)
 	return cutLogLines(shown, clampLogLines(search.Lines), newestFirst)
+}
+
+// storedLine is a line as the source wrote it: the collector stores each with its newline (EXC-1266).
+func storedLine(line string) string {
+	return strings.TrimRight(line, "\r\n")
+}
+
+// readShown asks a source for the first lines of a search. Lines that are not the customer's are left out after the
+// read, so when the source had more and fewer than asked are left, it is read once more for the whole cap. read
+// answers the raw text and how many lines the source gave.
+func readShown(search LogSearch, first int, newestFirst bool, read func(limit int) (string, int, error)) (string, error) {
+	raw, got, err := read(first)
+	if err != nil {
+		return "", err
+	}
+	shown := publicLogLines(raw, search, newestFirst)
+	if got < first || first >= maxLogLines || strings.Count(shown, "\n") >= clampLogLines(search.Lines) {
+		return shown, nil
+	}
+	raw, _, err = read(maxLogLines)
+	if err != nil {
+		log.Printf("logs: the longer read failed, answering the shorter: %v", err)
+		return shown, nil
+	}
+	return publicLogLines(raw, search, newestFirst), nil
 }
 
 // filterLogLines keeps the lines containing term, ignoring case.
@@ -77,12 +103,12 @@ func newestFirstText(values [][]string) string {
 	var sb strings.Builder
 	seen := make(map[[2]string]bool, len(pairs))
 	for _, pair := range pairs {
-		key := [2]string{pair[0], pair[1]}
+		key := [2]string{pair[0], storedLine(pair[1])}
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		sb.WriteString(pair[1])
+		sb.WriteString(storedLine(pair[1]))
 		sb.WriteByte('\n')
 	}
 	return sb.String()

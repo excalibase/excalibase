@@ -120,7 +120,7 @@ func decodeValue(dec *json.Decoder, singleHost bool) (logdrain.Line, bool, error
 		return logdrain.Line{}, false, nil
 	}
 	// A line that is not the customer's stays, empty, so the caller still knows how far it read.
-	text, keep := customerLogLine(pair[1], singleHost)
+	text, keep := customerLogLine(storedLine(pair[1]), singleHost)
 	if !keep {
 		text = ""
 	}
