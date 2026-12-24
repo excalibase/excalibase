@@ -41,3 +41,30 @@ func TestScrubClusterTextLeavesOrdinaryTextAndPublicAddressesAlone(t *testing.T)
 		}
 	}
 }
+
+// EXC-1280: a backup id is what the customer restores by, though it carries the project's id.
+func TestScrubKeepsBackupIDsAndNothingAroundThem(t *testing.T) {
+	const manual = "moco-backup-proj-ab12-mysql-manual-20261224101010"
+	for _, id := range []string{manual, "proj-ab12-backup-20261224-101010", "proj-ab12-postgres-backup-20261224101010"} {
+		for _, sentence := range []string{"restore backup " + id + " into this project", "it is in backup " + id + ".", "(backup " + id + ")"} {
+			// A namespace that is part of the id must not reach into it.
+			if got := ScrubClusterText(sentence, "backup-proj-ab12", "acme-proj-ab12"); got != sentence {
+				t.Errorf("%q became %q", sentence, got)
+			}
+		}
+	}
+	for text, hidden := range map[string]string{
+		"pod " + manual + "-x7k2p failed":                      "proj-ab12",
+		"dial " + manual + ".acme-proj-ab12.svc:3306":          "acme-proj-ab12",
+		"dial " + manual + ".acme-proj-ab12.svc.cluster.local": "acme-proj-ab12",
+		"acme-proj-ab12/" + manual + " not found":              "acme-proj-ab12",
+		`namespace "` + manual + `" is terminating`:            "proj-ab12",
+		"/namespaces/" + manual:                                "proj-ab12",
+		"cronjob moco-backup-proj-ab12-mysql is suspended":     "proj-ab12",
+		"x" + manual + "0 in acme-proj-ab12":                   "proj-ab12",
+	} {
+		if got := ScrubClusterText(text, "acme-proj-ab12"); strings.Contains(got, hidden) {
+			t.Errorf("%q leaks: %q", text, got)
+		}
+	}
+}
