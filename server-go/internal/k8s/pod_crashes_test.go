@@ -153,3 +153,22 @@ func TestDatabaseContainerStates_AContainerServesOnlyInAReadyPod(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1241: CNPG and MOCO each label the pod they made primary.
+func TestDatabaseContainerStates_SayWhichPodIsThePrimary(t *testing.T) {
+	c := newFakeClient(
+		podOf("pg-1", map[string]string{"cnpg.io/cluster": "proj-x-pg", "cnpg.io/instanceRole": "primary"}, "uid-a", false, crashStatus("postgres", 0, "", 0, time.Now())),
+		podOf("my-0", map[string]string{mocoCreatedByLabel: "moco", "moco.cybozu.com/role": "replica"}, "uid-b", false, crashStatus("mysqld", 0, "", 0, time.Now())),
+	)
+	states, err := c.DatabaseContainerStates(context.Background(), testNamespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]string{}
+	for _, state := range states {
+		roles[state.PodUID] = state.Role
+	}
+	if roles["uid-a"] != PrimaryRole || roles["uid-b"] != "replica" {
+		t.Fatalf("roles = %v", roles)
+	}
+}
