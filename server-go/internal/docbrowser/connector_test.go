@@ -147,6 +147,10 @@ func TestConnectorDialsTheGatewayAsTheAppRoleOverVerifiedTLS(t *testing.T) {
 	if opts.Direct == nil || !*opts.Direct {
 		t.Error("the gateway must be dialled directly")
 	}
+	// EXC-1263: the gateway does not deduplicate a repeated write.
+	if opts.RetryWrites == nil || *opts.RetryWrites {
+		t.Error("writes must never be sent a second time")
+	}
 	if f.cluster.services[0] != connProject+"-postgres-rw" {
 		t.Errorf("rw service: %v", f.cluster.services)
 	}

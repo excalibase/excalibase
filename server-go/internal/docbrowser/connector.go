@@ -202,6 +202,9 @@ func (c *GatewayConnector) clientOptions(ctx context.Context, target gatewayTarg
 	return options.Client().
 		SetHosts([]string{net.JoinHostPort(target.address, strconv.Itoa(config.DocumentDBGatewayPort))}).
 		SetDirect(true).
+		// The gateway does not deduplicate retryable writes, and a timeout makes the
+		// driver resend until it ends: a lost answer would apply $inc again.
+		SetRetryWrites(false).
 		SetAuth(options.Credential{AuthMechanism: authMechanism, Username: target.username, Password: target.password}).
 		SetTLSConfig(&tls.Config{RootCAs: roots, ServerName: target.inst.Host, MinVersion: tls.VersionTLS12}).
 		SetTimeout(c.timeout).
