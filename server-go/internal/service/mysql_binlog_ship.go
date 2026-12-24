@@ -299,7 +299,7 @@ func (a *MySQLBackupAdapter) shipClosed(ctx context.Context, target mysqlShipTar
 			return fmt.Errorf("%w: %s no longer holds %s", errBinlogLost, target.pod, file)
 		}
 		if err := a.shipFile(ctx, target, podFile{path: flushed.dir + "/" + file, size: size}, target.dir+file+".gz"); err != nil {
-			return err
+			return &unshippedFile{file: file, err: err}
 		}
 		index, err := binlogIndex(file)
 		if err != nil {
@@ -323,6 +323,8 @@ func (a *MySQLBackupAdapter) shipClosed(ctx context.Context, target mysqlShipTar
 
 // mysqlBatch runs statements on a pod's mysqld as MOCO's admin over the socket.
 func (a *MySQLBackupAdapter) mysqlBatch(ctx context.Context, namespace, pod, statements string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, mysqlStatementLimit)
+	defer cancel()
 	var out bytes.Buffer
 	cmd := []string{"mysql", "--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names"}
 	if err := a.streamer.StreamExecInPod(ctx, namespace, pod, provisioner.MOCOMySQLContainer, cmd, strings.NewReader(statements), &out); err != nil {

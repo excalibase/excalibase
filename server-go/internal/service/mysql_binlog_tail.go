@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -173,17 +174,22 @@ type MySQLBinlogSweep struct {
 	adapter   *MySQLBackupAdapter
 	instances storage.InstanceStore
 	leader    *Leadership
-	// turn bounds one project's pass, so one that hangs cannot stop the others.
-	turn     time.Duration
+	// patience is how long a pass waits for one project before it goes on to the next.
+	patience time.Duration
 	alerts   *AlertingService
 	notifier AlertNotifier
 	now      func() time.Time
-	started  map[string]time.Time
+	// mu guards what turns running aside share.
+	mu      sync.Mutex
+	busy    map[string]bool
+	started map[string]time.Time
+	failing map[string]fileFailures
 }
 
 func NewMySQLBinlogSweep(adapter *MySQLBackupAdapter, instances storage.InstanceStore, leader *Leadership) *MySQLBinlogSweep {
 	return &MySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader,
-		turn: mysqlShipTurn, now: time.Now, started: map[string]time.Time{}}
+		patience: mysqlShipPatience, now: time.Now, busy: map[string]bool{},
+		started: map[string]time.Time{}, failing: map[string]fileFailures{}}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -219,6 +225,6 @@ func (s *MySQLBinlogSweep) Sweep(ctx context.Context) {
 		if !runningKubeMySQLWithBackups(inst) {
 			continue
 		}
-		s.tend(ctx, inst)
+		s.turnOf(ctx, inst)
 	}
 }

@@ -17,9 +17,12 @@ import (
 // server's file (EXC-1283): a stream out of a pod can end early and still report success.
 
 const (
-	readBackFailed          = "read back %s: %w"
-	mysqlStoreCallLimit     = 30 * time.Second
-	mysqlStoreTransferLimit = 5 * time.Minute
+	readBackFailed      = "read back %s: %w"
+	mysqlStoreCallLimit = 30 * time.Second
+	// mysqlStallLimit is how long a transfer may stand still; a large file takes as long as it takes.
+	mysqlStallLimit = 3 * time.Minute
+	// mysqlStatementLimit bounds one statement batch on a pod.
+	mysqlStatementLimit = 5 * time.Minute
 )
 
 // binlogSizes reads SHOW BINARY LOGS: each file and its size.
@@ -75,22 +78,27 @@ func (c *byteCounter) Write(p []byte) (int, error) {
 // shipFile streams one file out of the pod, gzipped, into key, and reads it back. A short file is
 // removed; one that cannot be read back stays, uncounted, and is sent again on the next pass.
 func (a *MySQLBackupAdapter) shipFile(ctx context.Context, target mysqlShipTarget, file podFile, key string) error {
+	// A store that gives up must end the read in the pod too: it would wait for ever to be read.
+	reading, stopReading := context.WithCancel(ctx)
+	defer stopReading()
 	reader, writer := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
 		compressed := gzip.NewWriter(writer)
-		err := a.readPodFile(ctx, target, file, compressed)
+		err := a.readPodFile(reading, target, file, compressed)
 		err = errors.Join(err, compressed.Close())
 		writer.CloseWithError(err)
 		done <- err
 	}()
 	_, uploadErr := target.objects.Upload(ctx, target.bucket, key, reader)
 	_ = reader.CloseWithError(uploadErr)
+	if uploadErr != nil {
+		stopReading()
+		<-done
+		return fmt.Errorf("upload %s: %w", key, uploadErr)
+	}
 	if err := <-done; err != nil {
 		return fmt.Errorf("read %s on %s: %w", file.path, target.pod, err)
-	}
-	if uploadErr != nil {
-		return fmt.Errorf("upload %s: %w", key, uploadErr)
 	}
 	stored, err := storedSize(ctx, target.objects, target.bucket, key)
 	if err != nil {
@@ -121,17 +129,18 @@ func storedSize(ctx context.Context, objects objectReadWriter, bucket, key strin
 	return size, nil
 }
 
-// boundedStore gives every store call of a ship its own time limit, so a store that stops
-// answering cannot hold the sweep.
+// boundedStore gives every store call of a ship a limit, so a store that stops answering cannot
+// hold a project for ever: a fixed one for a listing or a delete, and for a transfer a limit on
+// standing still.
 type boundedStore struct {
 	mysqlObjectStore
-	call, transfer time.Duration
+	call, stall time.Duration
 }
 
 func (a *MySQLBackupAdapter) bounded(objects mysqlObjectStore) mysqlObjectStore {
-	limit := boundedStore{mysqlObjectStore: objects, call: mysqlStoreCallLimit, transfer: mysqlStoreTransferLimit}
-	if a.storeTransferLimit > 0 {
-		limit.transfer = a.storeTransferLimit
+	limit := boundedStore{mysqlObjectStore: objects, call: mysqlStoreCallLimit, stall: mysqlStallLimit}
+	if a.storeStallLimit > 0 {
+		limit.stall = a.storeStallLimit
 	}
 	return limit
 }
@@ -149,28 +158,49 @@ func (s boundedStore) DeleteKeys(ctx context.Context, bucket string, keys []stri
 }
 
 func (s boundedStore) Upload(ctx context.Context, bucket, key string, body io.Reader) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.transfer)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return s.mysqlObjectStore.Upload(ctx, bucket, key, body)
+	watch := time.AfterFunc(s.stall, cancel)
+	defer watch.Stop()
+	return s.mysqlObjectStore.Upload(ctx, bucket, key, &movingReader{r: body, watch: watch, limit: s.stall})
 }
 
 // Download's limit runs until the body is closed.
 func (s boundedStore) Download(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.transfer)
+	ctx, cancel := context.WithCancel(ctx)
+	watch := time.AfterFunc(s.stall, cancel)
 	body, err := s.mysqlObjectStore.Download(ctx, bucket, key)
 	if err != nil {
+		watch.Stop()
 		cancel()
 		return nil, err
 	}
-	return cancelOnClose{ReadCloser: body, cancel: cancel}, nil
+	return &watchedBody{movingReader: movingReader{r: body, watch: watch, limit: s.stall}, body: body, cancel: cancel}, nil
 }
 
-type cancelOnClose struct {
-	io.ReadCloser
+// movingReader puts off its watch for as long as bytes keep arriving.
+type movingReader struct {
+	r     io.Reader
+	watch *time.Timer
+	limit time.Duration
+}
+
+func (m *movingReader) Read(p []byte) (int, error) {
+	n, err := m.r.Read(p)
+	if n > 0 {
+		m.watch.Reset(m.limit)
+	}
+	return n, err
+}
+
+type watchedBody struct {
+	movingReader
+	body   io.Closer
 	cancel context.CancelFunc
 }
 
-func (c cancelOnClose) Close() error {
-	defer c.cancel()
-	return c.ReadCloser.Close()
+func (w *watchedBody) Close() error {
+	w.watch.Stop()
+	defer w.cancel()
+	return w.body.Close()
 }

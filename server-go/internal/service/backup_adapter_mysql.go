@@ -33,8 +33,8 @@ type MySQLBackupAdapter struct {
 	streamer  PodStreamer
 	now       func() time.Time
 	stamps    backupStamps
-	// storeTransferLimit bounds one upload or read back of a shipped binlog; 0 is the default.
-	storeTransferLimit time.Duration
+	// storeStallLimit is how long a transfer of a shipped binlog may stand still; 0 is the default.
+	storeStallLimit time.Duration
 	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
 	nameLock func(key int64) storage.LeaderLock
 }

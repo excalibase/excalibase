@@ -16,6 +16,8 @@ type troubledStore struct {
 	*fakeShipStore
 	unreadable string
 	hangs      string
+	// pace makes an upload slow but moving: one byte each time.
+	pace time.Duration
 }
 
 func (s *troubledStore) Download(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
@@ -30,6 +32,9 @@ func (s *troubledStore) Upload(ctx context.Context, bucket, key string, body io.
 		_, _ = io.Copy(io.Discard, body)
 		<-ctx.Done()
 		return 0, ctx.Err()
+	}
+	if s.pace > 0 {
+		body = &pacedReader{done: ctx.Done(), r: body, pace: s.pace}
 	}
 	return s.fakeShipStore.Upload(ctx, bucket, key, body)
 }
@@ -70,7 +75,7 @@ func TestMySQLShipDoesNotCountAFileItCannotReadBack(t *testing.T) {
 func TestMySQLShipGivesUpOnAStoreCallThatHangs(t *testing.T) {
 	lab := newMySQLShipLab(t)
 	lab.trouble().hangs = "binlog.000004"
-	lab.adapter.storeTransferLimit = 100 * time.Millisecond
+	lab.adapter.storeStallLimit = 100 * time.Millisecond
 	done := make(chan error, 1)
 	go func() { done <- lab.adapter.ShipBinlogs(context.Background(), lab.source) }()
 	select {
@@ -83,18 +88,75 @@ func TestMySQLShipGivesUpOnAStoreCallThatHangs(t *testing.T) {
 	}
 }
 
-// One project's turn is bounded, so the projects after it are still shipped.
-func TestMySQLSweepBoundsEachProjectsTurn(t *testing.T) {
+// A long upload does not hold the sweep: it goes on aside, and its project is left alone meanwhile.
+func TestMySQLSweepDoesNotWaitForALongTurn(t *testing.T) {
 	lab := newMySQLShipLab(t)
 	lab.trouble().hangs = "binlog.000004"
+	lab.adapter.storeStallLimit = time.Minute
 	sweep := lab.sweep(t)
-	sweep.turn = 200 * time.Millisecond
-	done := make(chan struct{})
-	go func() { sweep.Sweep(context.Background()); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("one project's hung upload stopped the sweep")
+	sweep.patience = 100 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for range 2 {
+		done := make(chan struct{})
+		go func() { sweep.Sweep(ctx); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("one project's upload held the sweep")
+		}
+	}
+	lab.pods.mu.Lock()
+	defer lab.pods.mu.Unlock()
+	if lab.pods.flushes != 1 {
+		t.Fatalf("%d turns ran at once for one project", lab.pods.flushes)
+	}
+}
+
+// The limit is on standing still, not on the time a large file takes.
+func TestMySQLShipLetsASlowButMovingUploadFinish(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.trouble().pace = 20 * time.Millisecond
+	lab.adapter.storeStallLimit = 200 * time.Millisecond
+	lab.ship(t)
+}
+
+func TestMySQLSweepTellsStaffWhenAFileFailsThreeTimes(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	store := lab.trouble()
+	store.unreadable = "binlog.000004"
+	alerts := NewAlertingService(t.TempDir())
+	sweep := lab.sweep(t)
+	sweep.SetAlerts(alerts, nil)
+	sweep.Sweep(context.Background())
+	sweep.Sweep(context.Background())
+	if raised := alerts.GetActiveAlerts(); len(raised) != 0 {
+		t.Fatalf("alerted after two failures: %+v", raised)
+	}
+	sweep.Sweep(context.Background())
+	if raised := alerts.GetActiveAlerts(); len(raised) != 1 {
+		t.Fatalf("alerts %+v", raised)
+	}
+	store.unreadable = ""
+	sweep.Sweep(context.Background())
+	if raised := alerts.GetActiveAlerts(); len(raised) != 0 {
+		t.Fatalf("the alert stayed open: %+v", raised)
+	}
+}
+
+// A backup that did not start is asked again on the next pass.
+func TestMySQLSweepRetriesTheBackupUntilOneStarts(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.pods.oldest = 5
+	sweep := lab.sweep(t)
+	sweep.SetAlerts(NewAlertingService(t.TempDir()), nil)
+	before := lab.backupsAsked(t)
+	sweep.Sweep(context.Background())
+	lab.cronJob()
+	sweep.Sweep(context.Background())
+	sweep.Sweep(context.Background())
+	if asked := lab.backupsAsked(t) - before; asked != 1 {
+		t.Fatalf("%d backups started", asked)
 	}
 }
 
@@ -151,4 +213,19 @@ func TestMySQLShipGoesOnPastAnUnreadableOldObject(t *testing.T) {
 	if mark := lab.mark(t); mark.NextBinlog != "binlog.000007" {
 		t.Fatalf("mark %+v", mark)
 	}
+}
+
+type pacedReader struct {
+	done <-chan struct{}
+	r    io.Reader
+	pace time.Duration
+}
+
+func (p *pacedReader) Read(b []byte) (int, error) {
+	select {
+	case <-p.done:
+		return 0, context.Canceled
+	case <-time.After(p.pace):
+	}
+	return p.r.Read(b[:1])
 }
