@@ -30,6 +30,10 @@ const (
 // It returns nil, nil when the class is not served by the LVM driver or no LVM
 // namespace was given (WithNodeVolumeRoom): there is no per-server report to check against.
 func (c *Client) NodeVolumeRoom(ctx context.Context, storageClass string) (map[string]int64, error) {
+	return c.nodeVolumeRoom(ctx, storageClass, everyRecorded)
+}
+
+func (c *Client) nodeVolumeRoom(ctx context.Context, storageClass string, count recordedDisks) (map[string]int64, error) {
 	namespace := c.volumeRoomNamespace
 	if namespace == "" || storageClass == "" {
 		return nil, nil
@@ -64,7 +68,7 @@ func (c *Client) NodeVolumeRoom(ctx context.Context, storageClass string) (map[s
 	if thinClass {
 		return room, nil
 	}
-	if err := c.boundByCommitted(ctx, room, nodes.Items, pattern, claims.Items); err != nil {
+	if err := c.boundByCommitted(ctx, room, nodes.Items, pattern, claims.Items, count); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrStorageCapacityUnknown, err)
 	}
 	return room, nil

@@ -256,7 +256,16 @@ func (c *Client) applyMySQLClusterWithinBudget(ctx context.Context, namespace st
 		return fmt.Errorf("read MySQL cluster %s/%s: %w", namespace, obj.GetName(), err)
 	}
 	what := fmt.Sprintf("the MySQL cluster %s/%s", namespace, obj.GetName())
-	return c.reserve(ctx, want-have, what, func() error { return c.applyCRD(ctx, MOCOClusterGVR, namespace, obj) })
+	return c.reserve(ctx, want-have, what, func() error {
+		if have == 0 {
+			copies, _, _ := unstructured.NestedInt64(obj.Object, "spec", replicasSpecField)
+			class, _ := mysqlStorageClass(obj)
+			if err := c.requireNewClusterRoom(ctx, obj, class, copies, want); err != nil {
+				return err
+			}
+		}
+		return c.applyCRD(ctx, MOCOClusterGVR, namespace, obj)
+	})
 }
 
 // claimBytes is what a claim reserves: its capacity once bound, its request
@@ -305,7 +314,16 @@ func (c *Client) applyClusterWithinBudget(ctx context.Context, namespace string,
 		return fmt.Errorf("read cluster %s/%s: %w", namespace, obj.GetName(), err)
 	}
 	what := fmt.Sprintf("the database cluster %s/%s", namespace, obj.GetName())
-	return c.reserve(ctx, want-have, what, func() error { return c.applyCRD(ctx, CNPGClusterGVR, namespace, obj) })
+	return c.reserve(ctx, want-have, what, func() error {
+		if have == 0 {
+			copies, _, _ := unstructured.NestedInt64(obj.Object, "spec", instancesSpecField)
+			class, _, _ := unstructured.NestedString(obj.Object, "spec", storageField, "storageClass")
+			if err := c.requireNewClusterRoom(ctx, obj, class, copies, want); err != nil {
+				return err
+			}
+		}
+		return c.applyCRD(ctx, CNPGClusterGVR, namespace, obj)
+	})
 }
 
 // ClusterStorageBytes is what a database cluster's volumes reserve: instances times its disk.

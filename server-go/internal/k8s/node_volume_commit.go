@@ -42,6 +42,8 @@ type AskedDisk struct {
 	Class  string
 	Bytes  int64
 	Copies int
+	// Building is a database whose cluster may not be written yet.
+	Building bool
 }
 
 // AskedDisks reads the platform's record of every database in one call, so the cost of a room read does not
@@ -61,7 +63,7 @@ func AskedCluster(postgresCluster, mysqlCluster string, mysql bool) string {
 
 // boundByCommitted lowers each server's room to what its volume groups hold less what is asked for there.
 func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, nodes []unstructured.Unstructured,
-	pattern *regexp.Regexp, claims []corev1.PersistentVolumeClaim) error {
+	pattern *regexp.Regexp, claims []corev1.PersistentVolumeClaim, count recordedDisks) error {
 	groups := sizedGroups(nodes, pattern)
 	classes := classGroups{}
 	placed, err := c.claimsInGroups(ctx, groups, claims, classes)
@@ -72,7 +74,7 @@ func (c *Client) boundByCommitted(ctx context.Context, room map[string]int64, no
 	for _, claim := range placed {
 		committed[claim.Annotations[selectedNodeAnnotation]] += claimBytes(claim)
 	}
-	if err := c.addAskedDisks(ctx, committedRoom{committed, groups, classes}, claims, placed); err != nil {
+	if err := c.addAskedDisks(ctx, committedRoom{committed, groups, classes, count}, claims, placed); err != nil {
 		return err
 	}
 	for node, held := range groups {
@@ -88,6 +90,7 @@ type committedRoom struct {
 	bytes   map[string]int64
 	groups  map[string]nodeGroups
 	classes classGroups
+	count   recordedDisks
 }
 
 // addAskedDisks adds what the record asks for beyond the claims: the growth of a claim not yet patched, and
@@ -103,6 +106,11 @@ func (c *Client) addAskedDisks(ctx context.Context, room committedRoom, claims [
 		return fmt.Errorf("read the recorded database disks: %w", err)
 	}
 	held := placedByCluster(claims)
+	if room.count == writtenOnly {
+		if asked, err = c.writtenDisks(ctx, asked, held); err != nil {
+			return err
+		}
+	}
 	for _, disk := range asked {
 		for _, claim := range held[disk.Namespace+"/"+disk.Cluster] {
 			if slices.Contains(inGroups, claim) {

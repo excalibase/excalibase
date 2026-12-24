@@ -561,14 +561,14 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 	var result *provisioner.ProvisioningResult
 	var provErr error
 	if rbProv, ok := prov.(provisioner.RollbackAware); ok {
-		result, provErr = rbProv.ProvisionWithRollback(ctx, req, tier, pc)
+		result, provErr = rbProv.ProvisionWithRollback(k8s.ForNewDatabase(ctx), req, tier, pc)
 	} else {
 		// No rollback of its own: what it started is removed the way a delete
 		// removes it, under the namespace the row holds by then.
 		pc.RegisterCleanup(removeFailedBuildCleanup(inst.ProjectID), func(cleanupCtx context.Context) error {
 			return prov.Deprovision(cleanupCtx, inst.Namespace, inst.ProjectID)
 		})
-		result, provErr = prov.Provision(ctx, req, tier, pc.SetStage)
+		result, provErr = prov.Provision(k8s.ForNewDatabase(ctx), req, tier, pc.SetStage)
 	}
 	// A cancelled context outranks whatever the provisioner reported: the
 	// project stopped being ours to build, so nothing it produced may be
