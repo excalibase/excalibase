@@ -89,6 +89,17 @@ describe('RestoreForm on a plan at its project limit', () => {
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
+  // EXC-1252: what the project's own visitors see meanwhile, said before the click and only for a replace.
+  test('replacing this project says what visitors see until it is finished', async () => {
+    await openRestoreTab();
+    const sentence = /visitors may see "not found" or "being restored"/i;
+    expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: /This project/i }));
+
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+
   test('a completed replace says the project now holds the restored data', async () => {
     stubJob({ ...IN_PLACE_JOB, status: 'COMPLETED' });
     vi.mocked(api.post).mockResolvedValueOnce({ data: IN_PLACE_JOB } as never);
