@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../stores/held-secret';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -222,6 +223,7 @@ describe('ProjectContainerPage', () => {
     fireEvent.change(await screen.findByTestId('add-database-name'), { target: { value: 'orders' } });
     fireEvent.click(await screen.findByTestId('add-database-submit'));
     expect(await screen.findByTestId('one-time-password-panel')).toBeInTheDocument();
+    expect(useHeldSecret.getState().holders).toContain('one-time-password');
     expect(screen.getByTestId('otp-password')).toHaveTextContent(SECRET);
     expect(screen.getByText(/will not be shown again/i)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/projects/prj-1/databases', expect.objectContaining({ databaseType: 'POSTGRESQL', postgresVersion: '17' }), { headers: { Prefer: 'respond-async' } });

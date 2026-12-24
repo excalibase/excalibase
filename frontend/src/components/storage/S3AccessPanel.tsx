@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../../hooks/useHoldSecret';
 import { useState } from 'react';
 import { Check, Copy, KeyRound, Loader2 } from 'lucide-react';
 import { Button } from '../Button';
@@ -40,6 +41,7 @@ function clientSettings(created: CreatedS3Key): string {
 
 export function NewKeyNotice({ created, onDone }: { readonly created: CreatedS3Key; readonly onDone: () => void }) {
   const [copied, setCopied] = useState(false);
+  useHoldSecret('s3-secret', true);
   const settings = clientSettings(created);
   const copy = async () => {
     await navigator.clipboard?.writeText(settings);

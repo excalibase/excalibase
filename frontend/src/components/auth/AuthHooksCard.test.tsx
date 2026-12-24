@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../../stores/held-secret';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -151,6 +152,7 @@ describe('AuthHooksCard', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${HOOKS_PATH}/secret`));
     await waitFor(() => expect(JSON.stringify(client.getMutationCache().getAll().map((m) => m.state.data))).not.toContain(SECRET));
     const issued = await screen.findByTestId('auth-hooks-new-secret');
+    expect(useHeldSecret.getState().holders).toContain('hook-secret');
     expect(issued).toHaveTextContent(SECRET);
     expect(issued).toHaveTextContent(/not shown again/i);
     expect(within(issued).getByRole('button', { name: /copy/i })).toBeInTheDocument();

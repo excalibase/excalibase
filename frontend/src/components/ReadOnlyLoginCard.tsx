@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../hooks/useHoldSecret';
 import { useClusterSettings } from '../api/clusterSettings';
 import { useCreateReadLogin, type ReadLogin } from '../api/readLogin';
 import { serverErrorMessage } from '../utils/serverError';
@@ -26,6 +27,7 @@ function LoginName({ username }: { readonly username: string }) {
 }
 
 function Password({ login }: { readonly login: ReadLogin }) {
+  useHoldSecret('read-login-password', true);
   return (
     <div className="space-y-2" data-testid="read-login-card">
       <p className="text-xs text-text-tertiary">

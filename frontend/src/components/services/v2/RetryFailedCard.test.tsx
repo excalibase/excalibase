@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../../../stores/held-secret';
 import { useState } from 'react';
 import type { DatabaseInstance } from '../../../types';
 import { describe, test, expect, beforeEach, vi } from 'vitest';
@@ -125,6 +126,7 @@ describe('retrying a failed database', () => {
     expect(screen.getByText('new-secret-1234')).toBeInTheDocument();
     expect(tryAgain()).toBeNull();
 
+    expect(useHeldSecret.getState().holders).toContain('retry-password');
     await userEvent.click(screen.getByRole('button', { name: /i have copied it/i }));
     expect(screen.queryByText('new-secret-1234')).toBeNull();
   });

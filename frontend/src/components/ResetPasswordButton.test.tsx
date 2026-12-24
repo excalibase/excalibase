@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../stores/held-secret';
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -58,6 +59,7 @@ describe('ResetPasswordButton', () => {
     expect(await screen.findByTestId('otp-password')).toHaveTextContent(GENERATED);
     expect(screen.getByTestId('reset-reader-username')).toHaveTextContent('excalibase_reader');
     expect(screen.getByTestId('reset-reader-password')).toHaveTextContent(READER);
+    expect(useHeldSecret.getState().holders).toContain('reset-password');
     expect(screen.getByTestId('reset-reader-block')).toHaveTextContent(/will not be shown again/i);
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
     await user.click(screen.getByRole('button', { name: 'Close anyway' }));

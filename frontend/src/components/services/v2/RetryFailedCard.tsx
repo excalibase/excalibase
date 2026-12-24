@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../../../hooks/useHoldSecret';
 import { useState } from 'react';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { projectOperationMessage } from '../../../hooks/projectFollow';
@@ -25,6 +26,7 @@ export function RetryFailedCard({ project }: { readonly project: DatabaseInstanc
   const retry = useRetryFailedProject(project.projectId);
   const [asking, setAsking] = useState(false);
   const password = retry.data?.password;
+  useHoldSecret('retry-password', password != null);
   // The row stops being FAILED as soon as the build starts, so the password is
   // shown whatever the stage is, until the person says they have it.
   if (!may && !password) return null;

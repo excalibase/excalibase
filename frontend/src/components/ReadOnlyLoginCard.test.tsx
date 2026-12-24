@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../stores/held-secret';
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -59,6 +60,7 @@ describe('read-only login card', () => {
     renderCard();
     await userEvent.click(await screen.findByTestId('read-login-create-btn'));
     expect(await screen.findByTestId('read-login-password')).toHaveTextContent('pw-once-123');
+    expect(useHeldSecret.getState().holders).toContain('read-login-password');
     expect(api.post).toHaveBeenCalledWith('/provision/p-1/read-login');
     expect(screen.getByText(/shown once/i)).toBeInTheDocument();
   });

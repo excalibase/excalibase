@@ -1,3 +1,4 @@
+import { useHeldSecret } from '../../stores/held-secret';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -76,6 +77,7 @@ describe('SiteDeployTokens', () => {
     await user.click(screen.getByTestId('site-deploy-token-create'));
     expect(api.post).toHaveBeenCalledWith(TOKENS_URL, { name: 'ci', expiresInDays: 90 });
     const issued = await screen.findByTestId('site-deploy-token-issued');
+    expect(useHeldSecret.getState().holders).toContain('deploy-token');
     expect(issued).toHaveTextContent('excd_the-secret');
     expect(issued).toHaveTextContent('EXCALIBASE_DEPLOY_TOKEN');
     expect(issued).toHaveTextContent(/shown once/i);

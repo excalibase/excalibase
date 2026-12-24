@@ -1,3 +1,4 @@
+import { useHoldSecret } from '../../hooks/useHoldSecret';
 import { useState } from 'react';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';
 import { apiErrorMessage } from '../../api/apps';
@@ -29,6 +30,7 @@ function IssuedToken({
   readonly onDone: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  useHoldSecret('deploy-token', true);
   const copy = async () => {
     await navigator.clipboard.writeText(issued.token);
     setCopied(true);
