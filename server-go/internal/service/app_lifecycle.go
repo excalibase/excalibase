@@ -82,6 +82,7 @@ func (s *AppDeployService) holdAppQueued(ctx context.Context, projectID, appID s
 // PauseApp scales the app to zero and records PAUSED only once no pod of it is
 // left. A pause that stops part way stays PAUSING and is finished by pausing again.
 func (s *AppDeployService) PauseApp(ctx context.Context, projectID, appID string) (paused *apphost.App, err error) {
+	s.forgetDeletionMark(projectID, appID)
 	return s.pause(ctx, projectID, appID, pausableStatuses, nil)
 }
 
@@ -90,6 +91,7 @@ func (s *AppDeployService) PauseApp(ctx context.Context, projectID, appID string
 // reads ACTIVE and would converge to running after the suspension. A user's
 // pause still refuses those; the rollout is not theirs to cut short.
 func (s *AppDeployService) StopApp(ctx context.Context, projectID, appID string) (*apphost.App, error) {
+	s.forgetDeletionMark(projectID, appID)
 	return s.pause(ctx, projectID, appID, append([]string{apphost.StatusCreated, apphost.StatusResuming}, pausableStatuses...), nil)
 }
 
@@ -112,6 +114,9 @@ func (s *AppDeployService) PauseAppForCredit(ctx context.Context, projectID, app
 	})
 	if errors.Is(err, apphost.ErrAppStatusConflict) {
 		return nil, fmt.Errorf("%w: %v", ErrAppNotRunning, err)
+	}
+	if err == nil {
+		s.forgetDeletionMark(projectID, appID)
 	}
 	return app, err
 }
@@ -159,6 +164,11 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, f
 // ready. A rollout that fails leaves the app FAILED; any other failure leaves
 // it RESUMING, for a retry.
 func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, actor string) (resumed *apphost.App, err error) {
+	defer func() {
+		if err == nil {
+			s.forgetDeletionMark(projectID, appID)
+		}
+	}()
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return nil, err
 	}

@@ -43,9 +43,6 @@ func (s *AppDeployService) stopServing(ctx context.Context, projectID string) er
 	if err != nil {
 		return fmt.Errorf(errListProjectApps, err)
 	}
-	if err := s.markStoppedByDeletion(projectID, apps); err != nil {
-		return err
-	}
 	return s.pauseServing(ctx, projectID, namespace, apps)
 }
 
@@ -67,7 +64,7 @@ func (s *AppDeployService) pauseServing(ctx context.Context, projectID, namespac
 			defer wg.Done()
 			var err error
 			if mayHavePods(status) {
-				_, err = s.PauseApp(ctx, projectID, appID)
+				_, err = s.pause(ctx, projectID, appID, pausableStatuses, nil)
 			} else {
 				// Not ACTIVE yet (a first rollout) or already stopped: the
 				// withdrawal scaled it to zero; wait for any pods it still has.

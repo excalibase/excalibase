@@ -171,7 +171,7 @@ func (s *ProvisioningService) ScheduleDeletion(ctx context.Context, projectID st
 // appsStopperFor is the stop a deletion's pause runs once it is recorded: the apps stop answering now, not once
 // the database's backup is done.
 func (s *ProvisioningService) appsStopperFor(projectID string) func(context.Context) error {
-	return func(ctx context.Context) error { return s.stopWorkloads(ctx, projectID) }
+	return func(ctx context.Context) error { return s.stopForDeletion(ctx, projectID) }
 }
 
 // BackgroundPauser starts a deletion's pause and answers once it is recorded and the apps stopped (PauseService).
@@ -286,7 +286,7 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 	if inst.NoDatabase {
 		// No database to stop: the grace period keeps the project's files,
 		// stopped apps and settings. An add fills a project without a database, so none stands beside it.
-		if err := s.stopWorkloads(context.WithoutCancel(ctx), projectID); err != nil {
+		if err := s.stopForDeletion(context.WithoutCancel(ctx), projectID); err != nil {
 			s.restoreServing(ctx, projectID)
 			return true, nil, err
 		}
@@ -337,7 +337,7 @@ func (s *ProvisioningService) stopOpenUpgradeForDeletion(ctx context.Context, in
 		inst.PauseReason = before
 		return deletionStopError(err)
 	}
-	stopErr := s.stopWorkloads(ctx, inst.ProjectID)
+	stopErr := s.stopForDeletion(ctx, inst.ProjectID)
 	if stopErr == nil {
 		stopErr = s.deletionPauser.StopOpenUpgrade(ctx, inst)
 	}
