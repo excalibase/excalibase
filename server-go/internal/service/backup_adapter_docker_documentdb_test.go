@@ -15,6 +15,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -104,6 +105,9 @@ func (r *recordingDocker) ExecInContainerStdin(_ context.Context, id string, cmd
 	r.calls = append(r.calls, "stdin:"+id)
 	r.stdin = append(r.stdin, recordedCopy{container: id, body: []byte(stdin)})
 	r.execs = append(r.execs, recordedExec{container: id, cmd: cmd})
+	if answer, ok := k8s.WriteStopAnswer(stdin); ok {
+		return answer, nil
+	}
 	if r.answer != nil {
 		return r.answer(id, cmd)
 	}

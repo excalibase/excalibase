@@ -228,6 +228,10 @@ func (a *DockerBackupAdapter) bringUp(ctx context.Context, dc provisioner.Docker
 	if err := a.waitForPromotedPostgres(ctx, dc, containerID, dbName); err != nil {
 		return err
 	}
+	// A backup taken while a restore held the database closed carries that line.
+	if _, err := containerSQL(dc, containerID)(ctx, reopenHBASQL); err != nil {
+		return fmt.Errorf("open the restored database: %w", err)
+	}
 	if err := a.restoreQueryStats(ctx, dc, seeded); err != nil {
 		return err
 	}

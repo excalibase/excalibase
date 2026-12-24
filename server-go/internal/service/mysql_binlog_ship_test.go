@@ -92,6 +92,14 @@ func (p *fakeMOCOPods) StreamExecInPod(_ context.Context, namespace, pod, contai
 		return errors.New("command terminated with exit code 1")
 	}
 	switch {
+	case strings.Contains(input, "read_only = OFF"):
+		_, err := io.WriteString(stdout, "0\n")
+		return err
+	case strings.Contains(input, "super_read_only"):
+		_, err := io.WriteString(stdout, "1\n")
+		return err
+	case strings.Contains(input, "PROCESSLIST") || strings.Contains(input, "read_only"):
+		return nil
 	case strings.Contains(script, "mysqlbinlog"):
 		return p.replay(namespace+"/"+pod, script, stdin)
 	case strings.HasPrefix(script, "cat "):

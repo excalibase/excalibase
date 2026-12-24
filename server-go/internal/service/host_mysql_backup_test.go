@@ -108,6 +108,12 @@ func (f *hostBackupFixture) answer(_, stdin string) (string, error) {
 		return f.server + "\t" + binlogName(f.current) + "\n", nil
 	case strings.TrimSpace(stdin) == "SELECT @@server_uuid;":
 		return f.server + "\n", nil
+	case stdin == mysqlHostStopWritesSQL:
+		return "1\n", nil
+	case stdin == mysqlHostResumeWritesSQL:
+		return "0\n", nil
+	case stdin == hostMySQLCommitStateSQL:
+		return f.server + "\t" + f.clock.UTC().Format(time.RFC3339) + "\t" + f.server + ":1-1\n", nil
 	case strings.Contains(stdin, "SHOW BINARY LOGS"):
 		var lines []string
 		for index := 3; index <= f.current; index++ {

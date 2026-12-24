@@ -38,12 +38,13 @@ const (
 	RestoreStoppedReason      = "the restore did not complete; restore again from Backups"
 	RestoreFirewallDownFormat = "the restore did not complete and the host firewall is still not healthy, so the database could not be put back; once it is healthy, restore backup %s into this project"
 	RestoreNotPutBackFormat   = "the restore did not complete and the database could not be put back automatically; its data from just before the restore is in backup %s — restore that backup into this project"
-	RestorePutBackFormat      = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
+	RestorePutBackFormat      = "the restore did not complete. The database is back as it was when writes were stopped for the restore, at %s (safety backup %s)"
 	RestoreNotStarted         = "The restore did not start. Nothing was changed."
 	RestoreHeldFormat         = "this restore has not succeeded; the data from just before it is in backup %s"
 	RestoreUncopied           = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
 	RestoreAlsoCopiedFormat   = restoreAlsoCopiedMark + " is in backup %s"
 	RestoreUnverified         = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
+	RestoreWritesStillStopped = "the restore did not start and nothing was changed, but the database is not open yet. Opening it is tried again every minute"
 )
 
 // restoreAlsoCopiedMark starts what a failed retry adds about its own copy.
@@ -77,6 +78,7 @@ type InPlaceCluster interface {
 	// target under the same name, certificates and credentials, returning
 	// once it is up.
 	ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error
+	DatabaseWriteStopper
 }
 
 // DatabaseIdentifier tells a project's database apart from one rebuilt under
@@ -221,18 +223,38 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	if err != nil {
 		return err
 	}
+	release := func() error { return nil }
+	// The database is closed before the copy, so that putting it back loses
+	// nothing. Only a running project takes writes and is ever put back.
+	running := !before.gone && inst.Status == string(domain.StatusActive)
+	if running {
+		// Out of service before anything is closed, and on record that it may be.
+		if err := r.closeProject(inst.ProjectID); err != nil {
+			r.returnUntouched(ctx, inst)
+			return err
+		}
+		release, err = r.holdWrites(ctx, cluster, inst)
+		defer func() { _ = release() }()
+		if err != nil {
+			log.Printf(restoreLogLine, inst.ProjectID, err)
+			return r.reopen(inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}, release)
+		}
+	}
 	var rollback *safetyBackup
 	// With no database left there is nothing to back up or to roll back to.
 	if !before.gone {
 		if rollback, err = r.safetyPoint(ctx, cluster, inst); err != nil {
 			if !ours {
-				return r.refuseUncopied(ctx, inst, err)
+				err = r.refuseUncopied(ctx, inst, err)
+				if running {
+					return r.reopen(inst, err, release)
+				}
+				return err
 			}
 			log.Printf("in-place restore %s: the database a restore built cannot be copied, replacing it: %v", inst.ProjectID, err)
 		}
 	}
 
-	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
 	// The copy is named on the row before anything is replaced, so that no
 	// end, a restart among them, leaves it unnamed.
 	held := namedWayBack(inst)
@@ -240,26 +262,30 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		held = holding(inst, rollback.id)
 	}
 	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepReplacing, held); err != nil {
+		if release() != nil && running {
+			return r.stop(inst, RestoreWritesStillStopped, err)
+		}
 		r.returnUntouched(ctx, inst)
 		return err
 	}
 	// From here the row's sentence is the one that names this try's copy.
 	row := *inst
 	row.FailureReason = held
+	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
 	cause := r.replace(ctx, cluster, inst, target)
 	if cause == nil {
 		return r.finished(ctx, inst.ProjectID)
 	}
-	log.Printf("in-place restore %s: %v", inst.ProjectID, cause)
+	log.Printf(restoreLogLine, inst.ProjectID, cause)
 	// What follows a failure does not stop with whoever asked.
 	ctx = context.WithoutCancel(ctx)
 	if errors.Is(cause, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, &row, cause)
 	}
 	if rollback != nil && errors.Is(cause, ErrDatabaseNotReplaced) {
-		return r.resumeUnchanged(ctx, &row, cause)
+		return r.resumeUnchanged(ctx, &row, cause, release)
 	}
-	outcome := r.rollBack(ctx, cluster, &row, rollback, before, cause)
+	outcome := r.rollBack(ctx, cluster, &row, rollback, before, cause, release)
 	r.noteBuiltDatabase(ctx, cluster, inst, before, cause)
 	return outcome
 }
@@ -377,8 +403,13 @@ func (r *InPlaceRestore) returnUntouched(ctx context.Context, inst *domain.Datab
 }
 
 // resumeUnchanged returns a project whose database was never replaced to
-// where it was: in service, or stopped as an earlier restore left it.
-func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
+// where it was: in service, or stopped as an earlier restore left it. One
+// whose database still refuses writes is not in service, and says so until the
+// recovery pass has opened it.
+func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.DatabaseInstance, cause error, release func() error) error {
+	if err := release(); err != nil && inst.Status == string(domain.StatusActive) {
+		return r.stop(inst, RestoreWritesStillStopped, errors.Join(cause, err))
+	}
 	status, step, reason := domain.StatusActive, "", ""
 	if inst.Status != string(domain.StatusActive) {
 		status, step, reason = domain.StatusRestoring, domain.RestoreStepRestoreStopped, inst.FailureReason
@@ -389,6 +420,20 @@ func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.Datab
 		return err
 	}
 	return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
+}
+
+// reopen ends a restore that replaced nothing of a running project: the
+// database is opened and the project returns to service. One that cannot be
+// opened reads stopped, and says so, until the recovery pass has opened it.
+func (r *InPlaceRestore) reopen(inst *domain.DatabaseInstance, cause error, release func() error) error {
+	if err := release(); err != nil {
+		return r.stop(inst, RestoreWritesStillStopped, errors.Join(cause, err))
+	}
+	// A write that fails leaves the row at the closing step, which the recovery pass returns.
+	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
+		log.Printf("in-place restore %s: return the untouched project: %v", inst.ProjectID, err)
+	}
+	return cause
 }
 
 // safetyPoint is the copy of the database that is there. It is taken whatever
@@ -417,7 +462,7 @@ func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster
 type safetyBackup struct {
 	id     string
 	target map[string]interface{}
-	// takenAt is when the copy was started: everything written before it is in it.
+	// takenAt is how far target reaches: everything written before it is in it.
 	takenAt time.Time
 }
 
@@ -435,7 +480,7 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	ReportRestoreProgress(ctx, domain.RestoreStepChecking)
 	if err := r.projects.ReapplyCredentials(ctx, inst); errors.Is(err, ErrPreviewLoginPurge) {
 		// The passwords are set back and the stray preview logins are locked; the next restore drops them.
-		log.Printf("in-place restore %s: %v", inst.ProjectID, err)
+		log.Printf(restoreLogLine, inst.ProjectID, err)
 	} else if err != nil {
 		return fmt.Errorf("reapply credentials: %w", err)
 	}
@@ -452,13 +497,14 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 // rollBack puts the safety backup back after a replace that failed. Without
 // one, or when that fails too, the project stays stopped and says how to get
 // its data back.
-func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, safety *safetyBackup, before databaseState, cause error) error {
+func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, safety *safetyBackup,
+	before databaseState, cause error, release func() error) error {
 	if safety == nil {
 		return r.stopAsItWas(inst, cause)
 	}
 	// Asked of the cluster again, whatever the failure said about itself.
 	if untouched, err := stillThere(ctx, cluster, inst, before); untouched {
-		return r.resumeUnchanged(ctx, inst, cause)
+		return r.resumeUnchanged(ctx, inst, cause, release)
 	} else if err != nil {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	}

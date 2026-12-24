@@ -682,7 +682,7 @@ func (m *MockClient) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResou
 		}
 		obj = stored
 	}
-	m.CRDs[key] = obj
+	m.CRDs[key] = confirmClusteringStop(obj)
 	if m.AutoReconcileClusters && obj.GetKind() == "MySQLCluster" {
 		m.reconcileMOCOBackupJob(namespace, obj)
 	}
@@ -836,7 +836,7 @@ func (m *MockClient) ExecInPod(ctx context.Context, namespace, pod, container st
 func (m *MockClient) ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error) {
 	out, err := m.exec(namespace, pod, cmd, stdin)
 	// A role script that ran prints its end marker, whatever else it was told to say.
-	out = withEndMarkers(err, stdin, out)
+	out = withWriteStopAnswer(err, stdin, withEndMarkers(err, stdin, out))
 	return out, err
 }
 

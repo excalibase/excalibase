@@ -208,7 +208,7 @@ func (a *DockerBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.D
 	dc := a.docker
 	a.mu.RUnlock()
 	if dc == nil {
-		return errors.New("docker restore: docker client not configured")
+		return errDockerRestoreNotConfigured
 	}
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
 	if err != nil || !state.Found || state.Running {
@@ -223,7 +223,7 @@ func (a *DockerBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain
 	dc := a.docker
 	a.mu.RUnlock()
 	if dc == nil {
-		return "", false, errors.New("docker restore: docker client not configured")
+		return "", false, errDockerRestoreNotConfigured
 	}
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
 	return state.ID, state.Found, err

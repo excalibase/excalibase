@@ -28,6 +28,7 @@ const TONE_CLASSES: Record<RestoreTone, string> = {
 const STEP_TEXT: Record<string, string> = {
   RESTORING_DATABASE: 'Restoring the database',
   SAFETY_BACKUP: 'Taking a backup of the current data first',
+  STOPPING_WRITES: 'Closing the database. It is offline until the restore ends',
   REPLACING_DATABASE: 'Replacing the database; the project is offline until this finishes',
   CHECKING_DATABASE: 'Checking the restored database',
   ROLLING_BACK: 'The restore did not complete; putting the project back as it was',

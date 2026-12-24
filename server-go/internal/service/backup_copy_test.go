@@ -33,6 +33,10 @@ func (a *copyAdapter) List(context.Context, *domain.DatabaseInstance) ([]BackupR
 	return a.listed, nil
 }
 
+func (a *copyAdapter) StopWrites(context.Context, *domain.DatabaseInstance) error { return nil }
+
+func (a *copyAdapter) ResumeWrites(context.Context, *domain.DatabaseInstance) error { return nil }
+
 func (a *copyAdapter) TakeSafetyBackup(context.Context, *domain.DatabaseInstance) (string, error) {
 	a.backups++
 	return a.backupID, a.backupErr

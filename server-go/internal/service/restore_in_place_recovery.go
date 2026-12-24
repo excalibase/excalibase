@@ -25,6 +25,10 @@ func (s *ProvisioningService) RecoverInterruptedInPlaceRestores(ctx context.Cont
 	}
 	var recovered []string
 	for _, inst := range all {
+		// Whatever its status: a deletion can be cancelled and a pause ends.
+		if leftStopped(inst) {
+			s.resumeAbandonedWrites(ctx, inst.ProjectID)
+		}
 		if replacingDatabase(inst) && s.stopInterruptedRestore(ctx, inst.ProjectID) {
 			recovered = append(recovered, inst.ProjectID)
 		}

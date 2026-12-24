@@ -36,6 +36,34 @@ type inPlaceWorld struct {
 	failOnce     map[string]error
 	targets      []map[string]interface{}
 	statusesSeen []string
+	// The write stop (EXC-1219): what fails, and whether writes are stopped now.
+	stopErr    error
+	resumeErrs []error
+	stopped    bool
+	onStop     func(context.Context)
+}
+
+func (w *inPlaceWorld) StopWrites(ctx context.Context, _ *domain.DatabaseInstance) error {
+	w.record("stop-writes")
+	if w.onStop != nil {
+		w.onStop(ctx)
+	}
+	// A stop that fails half way may already have stopped them.
+	w.stopped = true
+	return w.stopErr
+}
+
+func (w *inPlaceWorld) ResumeWrites(context.Context, *domain.DatabaseInstance) error {
+	w.record("resume-writes")
+	if len(w.resumeErrs) > 0 {
+		err := w.resumeErrs[0]
+		w.resumeErrs = w.resumeErrs[1:]
+		if err != nil {
+			return err
+		}
+	}
+	w.stopped = false
+	return nil
 }
 
 func (w *inPlaceWorld) record(call string) {
@@ -179,8 +207,9 @@ func TestInPlaceRestore_ReplacesTheDatabaseAfterASafetyBackup(t *testing.T) {
 	if err := restorer.Restore(ctx, w, "proj-a", restoreAt()); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	want := []string{"hold", "target", "safety-backup", "target:safety-1", "observed:RESTORING", "stop-replication",
-		"replace", "reapply-credentials", "probe", "restart-replication", "announce", "observed:ACTIVE"}
+	want := []string{"hold", "target", "observed:RESTORING", "stop-writes", "safety-backup", "target:safety-1", "observed:RESTORING",
+		"stop-replication",
+		"replace", "reapply-credentials", "probe", "restart-replication", "announce", "observed:ACTIVE", "resume-writes"}
 	if strings.Join(w.calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("calls:\n got %v\nwant %v", w.calls, want)
 	}
@@ -200,7 +229,7 @@ func TestInPlaceRestore_ReplacesTheDatabaseAfterASafetyBackup(t *testing.T) {
 	if !w.released {
 		t.Error("the project's lease must be released")
 	}
-	wantPhases := []string{domain.RestoreStepSafetyBackup, domain.RestoreStepReplacing, domain.RestoreStepChecking}
+	wantPhases := []string{domain.RestoreStepStoppingWrites, domain.RestoreStepSafetyBackup, domain.RestoreStepReplacing, domain.RestoreStepChecking}
 	if strings.Join(*phases, ",") != strings.Join(wantPhases, ",") {
 		t.Errorf("phases %v, want %v", *phases, wantPhases)
 	}
@@ -232,7 +261,7 @@ func TestInPlaceRestore_AFailedSafetyBackupChangesNothing(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	for _, call := range w.calls {
-		if call == "replace" || strings.HasPrefix(call, "observed:") {
+		if call == "replace" {
 			t.Fatalf("the database must not be touched without a safety backup: %v", w.calls)
 		}
 	}
@@ -249,7 +278,7 @@ func TestInPlaceRestore_AFailedReplaceIsRolledBackToTheSafetyBackup(t *testing.T
 
 	err := restorer.Restore(ctx, w, "proj-a", restoreAt())
 	var public *InPlaceRestoreError
-	if !errors.As(err, &public) || !strings.Contains(public.Public, "back to the copy taken at") || !strings.Contains(public.Public, "safety-1") {
+	if !errors.As(err, &public) || !strings.Contains(public.Public, "back as it was when writes were stopped") || !strings.Contains(public.Public, "safety-1") {
 		t.Fatalf("got %v", err)
 	}
 	if len(w.targets) != 2 || w.targets[1]["backupID"] != "safety-1" {
@@ -377,7 +406,7 @@ func TestInPlaceRestore_AFailedCheckAfterTheSwapIsRolledBack(t *testing.T) {
 
 			err := restorer.Restore(context.Background(), w, "proj-a", restoreAt())
 			var public *InPlaceRestoreError
-			if !errors.As(err, &public) || !strings.Contains(public.Public, "back to the copy taken at") {
+			if !errors.As(err, &public) || !strings.Contains(public.Public, "back as it was when writes were stopped") {
 				t.Fatalf("got %v", err)
 			}
 			if len(w.targets) != 2 {
@@ -394,14 +423,14 @@ func TestInPlaceRestore_AFailedPreviewLoginPurgeDoesNotRollTheRestoreBack(t *tes
 	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	want := []string{"replace", "reapply-credentials", "probe", "restart-replication", "announce", "observed:ACTIVE"}
+	want := []string{"replace", "reapply-credentials", "probe", "restart-replication", "announce", "observed:ACTIVE", "resume-writes"}
 	if got := strings.Join(w.calls, ","); !strings.HasSuffix(got, strings.Join(want, ",")) {
 		t.Fatalf("calls: %v, want them to end with %v", w.calls, want)
 	}
 }
 
-// EXC-1213: what was written after the safety copy is gone after a rollback,
-// and the sentence says so with the copy's time.
+// EXC-1213, EXC-1219: a rollback says how far the database is back, and which
+// safety backup was taken.
 func TestInPlaceRestore_ARollbackSaysWhichCopyTheDatabaseIsBackTo(t *testing.T) {
 	w, restorer := newInPlaceWorld(t, inPlaceProject())
 	w.replaceErrs = []error{errors.New("recovered cluster never became ready")}
@@ -411,11 +440,11 @@ func TestInPlaceRestore_ARollbackSaysWhichCopyTheDatabaseIsBackTo(t *testing.T) 
 	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); !errors.As(err, &public) {
 		t.Fatalf("got %v", err)
 	}
-	said := regexp.MustCompile(`^the restore did not complete\. The database is back to the copy taken at (\S+) \(backup safety-1\); anything written after that time may be missing$`).FindStringSubmatch(public.Public)
+	said := regexp.MustCompile(`^the restore did not complete\. The database is back as it was when writes were stopped for the restore, at (\S+) \(safety backup safety-1\)$`).FindStringSubmatch(public.Public)
 	if said == nil {
 		t.Fatalf("says %q", public.Public)
 	}
 	if at, err := time.Parse(time.RFC3339, said[1]); err != nil || at.Before(began) || at.After(time.Now()) {
-		t.Errorf("copy time %q (%v)", said[1], err)
+		t.Errorf("stop time %q (%v)", said[1], err)
 	}
 }

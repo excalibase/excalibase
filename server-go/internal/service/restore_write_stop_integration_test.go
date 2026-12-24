@@ -1,0 +1,237 @@
+//go:build integration
+
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+)
+
+// EXC-1219 on real engines: rows written while a restore runs, the restore
+// made to fail after the database was replaced, and every acknowledged row
+// counted afterwards.
+
+func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_Postgres(t *testing.T) {
+	for _, documentDB := range []bool{false, true} {
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { failedPostgresRestoreKeepsRows(t, documentDB) })
+	}
+}
+
+func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
+	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
+	if err != nil {
+		t.Skipf("no docker daemon available: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	project := fmt.Sprintf("it-ws-%d", time.Now().UnixNano()%1_000_000)
+	prov := provisioner.NewDockerPostgreSQLProvisioner(docker)
+	plan := config.TierConfig{Memory: "1Gi", CPU: "1", Instances: 1}
+	t.Cleanup(func() {
+		_ = prov.Deprovision(context.Background(), provisioner.DatabaseContainerName(project), project)
+	})
+	result, err := prov.Provision(ctx, domain.ProvisioningRequest{ProjectName: project, DBType: domain.PostgreSQL, PostgresVersion: "17",
+		DocumentDB: documentDB, Backup: &domain.BackupSettings{Enabled: true}}, plan, func(domain.ProvisioningStage) {})
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	database := result.DatabaseName
+	if documentDB {
+		database = config.DocumentDBDatabase
+	}
+	psql := func(container, user, statement string) (string, error) {
+		return docker.ExecInContainerStdin(ctx, container, []string{"psql", "-U", user, "-d", database, "-tAqX", "-v", "ON_ERROR_STOP=1", "-f", "-"}, statement)
+	}
+	setup := "CREATE TABLE written (id int PRIMARY KEY); GRANT ALL ON written TO " + result.Username + ";"
+	if documentDB {
+		setup = `SELECT documentdb_api.create_collection('shop', 'written'); GRANT documentdb_admin_role TO ` + result.Username + `;`
+	}
+	if out, err := psql(result.Namespace, "postgres", setup); err != nil {
+		t.Fatalf("setup: %v: %s", err, out)
+	}
+
+	world, restorer := newInPlaceWorld(t, &domain.DatabaseInstance{ProjectID: project, OrgID: "org", DBType: domain.PostgreSQL,
+		DeploymentMode: domain.ModeDocker, Tier: domain.Standard, Status: string(domain.StatusActive), Namespace: result.Namespace,
+		DatabaseName: result.DatabaseName, Username: result.Username, PostgresVersion: "17", DocumentDB: documentDB,
+		StorageSize: "50Gi", BackupEnabled: boolPtr(true)})
+	client := newRealDockerRunnerForTest(t)
+	adapter := NewDockerBackupAdapter(DockerBackupAdapterConfig{Runner: client, Uploader: newFakeS3Uploader(),
+		Records: &fakeBackupRecordStore{}, Bucket: "it", Instances: world.instances})
+	adapter.SetDockerClient(docker)
+	adapter.SetRestorePlanSource(&fakeRestorePlans{plan: RestorePlan{Tier: domain.Standard, Config: plan}})
+
+	run := restoreRun{cluster: adapter, project: &domain.DatabaseInstance{ProjectID: project}}
+	run.container = func() string { return provisioner.DatabaseContainerName(project) }
+	// The customer's own login, over TCP as every client outside the server.
+	customer := func(container, statement string) (string, error) {
+		return docker.ExecInContainerStdin(ctx, container, []string{"env", "PGPASSWORD=" + result.Password, "psql", "-h", "127.0.0.1",
+			"-U", result.Username, "-d", database, "-tAqX", "-v", "ON_ERROR_STOP=1", "-f", "-"}, statement)
+	}
+	run.insert = postgresInsert(documentDB, customer)
+	run.stored = postgresStored(t, documentDB, func(container, statement string) (string, error) {
+		return psql(container, "postgres", statement)
+	})
+	run.session = func() error {
+		first, last := "INSERT INTO written VALUES (900001);", "INSERT INTO written VALUES (900002);"
+		if documentDB {
+			first = `SELECT documentdb_api.insert_one('shop', 'written', '{"_id": 900001}');`
+			last = `SELECT documentdb_api.insert_one('shop', 'written', '{"_id": 900002}');`
+		}
+		_, err := customer(provisioner.DatabaseContainerName(project), first+"\nSELECT pg_sleep(600);\n"+last)
+		return err
+	}
+	run.whileStopped = closedPostgresCheck(t, run, documentDB, func(container, statement string) (string, error) {
+		return psql(container, "postgres", statement)
+	})
+	runFailedRestore(ctx, t, world, restorer, run)
+}
+
+type containerSession func(container, statement string) (string, error)
+
+func postgresInsert(documentDB bool, customer containerSession) func(string, int) error {
+	return func(container string, id int) error {
+		statement := fmt.Sprintf("INSERT INTO written VALUES (%d);", id)
+		if documentDB {
+			statement = fmt.Sprintf(`SELECT documentdb_api.insert_one('shop', 'written', '{"_id": %d}');`, id)
+		}
+		out, err := customer(container, statement)
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+		}
+		if documentDB && !strings.Contains(out, `"n" : { "$numberInt" : "1" }`) {
+			return fmt.Errorf("not inserted: %s", out)
+		}
+		return nil
+	}
+}
+
+func postgresStored(t *testing.T, documentDB bool, admin containerSession) func(string) map[int]bool {
+	return func(container string) map[int]bool {
+		query := "SELECT id FROM written;"
+		if documentDB {
+			query = `SELECT (regexp_match(document::text, '"_id" : \{ "\$numberInt" : "([0-9]+)"'))[1] FROM documentdb_api.collection('shop', 'written');`
+		}
+		out, err := admin(container, query)
+		if err != nil {
+			t.Fatalf("read the rows: %v: %s", err, out)
+		}
+		return storedIDs(out)
+	}
+}
+
+// closedPostgresCheck looks at the closed database. DocumentDB ships the
+// pg_cron scheduler, so a job inside the database is running there.
+func closedPostgresCheck(t *testing.T, run restoreRun, documentDB bool, admin containerSession) func() {
+	if documentDB {
+		job := "CREATE TABLE ticks (at timestamptz DEFAULT now()); SELECT cron.schedule('ws-tick', '2 seconds', 'INSERT INTO ticks DEFAULT VALUES');"
+		if out, err := admin(run.container(), job); err != nil {
+			t.Fatalf("schedule the job: %v: %s", err, out)
+		}
+	}
+	ticks := func() string {
+		out, err := admin(run.container(), "SELECT count(*) FROM ticks;")
+		if err != nil {
+			t.Fatalf("count the job's rows: %v: %s", err, out)
+		}
+		return strings.TrimSpace(out)
+	}
+	return func() {
+		err := run.insert(run.container(), 800001)
+		if err == nil || !strings.Contains(err.Error(), "pg_hba.conf rejects") {
+			t.Errorf("a new session got in with the database closed: %v", err)
+		} else {
+			t.Logf("a writer reads: %v", err)
+		}
+		if !documentDB {
+			return
+		}
+		before := ticks()
+		time.Sleep(8 * time.Second)
+		if after := ticks(); after != before || before == "0" {
+			t.Errorf("the job inside the database wrote on: %s rows, then %s", before, after)
+		}
+	}
+}
+
+func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
+	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
+	if err != nil {
+		t.Skipf("no docker daemon available: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	project := fmt.Sprintf("it-wsm-%d", time.Now().UnixNano()%1_000_000)
+	mysqlProv := provisioner.NewDockerMySQLProvisioner(docker)
+	plan := config.TierConfig{Memory: "1Gi", CPU: "1", Instances: 1}
+	t.Cleanup(func() { _ = mysqlProv.RemoveData(context.Background(), project) })
+	result, err := mysqlProv.Provision(ctx, domain.ProvisioningRequest{ProjectName: project, DBType: domain.MySQL, DatabaseName: "shop"}, plan, func(domain.ProvisioningStage) {})
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	passwords := provisioner.MySQLPasswords{Admin: "Adm1n-" + project, App: "app-" + project, AuthAdmin: "auth-" + project, Watcher: "cdc-" + project}
+	if err := mysqlProv.EnsurePlatformUsers(ctx, result.Namespace, project, "shop", passwords); err != nil {
+		t.Fatalf("EnsurePlatformUsers: %v", err)
+	}
+	world, restorer := newInPlaceWorld(t, &domain.DatabaseInstance{ProjectID: project, OrgID: "org1", DBType: domain.MySQL,
+		DeploymentMode: domain.ModeDocker, Tier: domain.Free, Status: string(domain.StatusActive), Namespace: result.Namespace,
+		Host: result.Host, DatabaseName: "shop", MySQLVersion: config.DefaultMySQLVersion(), BackupEnabled: boolPtr(true)})
+	adapter := NewHostMySQLBackupAdapter(HostMySQLBackupAdapterConfig{
+		Docker: docker, MySQL: mysqlProv, Streamer: NewDockerStreamer(docker.RawClient()), Uploader: newFakeS3Uploader(),
+		Records: &fakeBackupRecordStore{}, Bucket: "it", KeyPrefix: "backups/", Instances: world.instances,
+	})
+	adapter.SetRestorePlanSource(&fakeRestorePlans{plan: RestorePlan{Tier: domain.Free, Config: plan}})
+
+	container := provisioner.MySQLContainerName(project)
+	// Over TCP as the customer's login, which offline mode refuses.
+	customer := func(statement string) (string, error) {
+		return docker.ExecInContainerStdin(ctx, container, []string{"mysql", "-h127.0.0.1", "-u" + provisioner.MySQLUserApp, "-p" + passwords.App,
+			"--batch", "--skip-column-names", "shop"}, statement)
+	}
+	root := func(statement string) (string, error) {
+		return docker.ExecInContainerStdin(ctx, container, mysqlRootBatch(), statement)
+	}
+	if out, err := customer("CREATE TABLE written (id INT PRIMARY KEY);"); err != nil {
+		t.Fatalf("setup: %v: %s", err, out)
+	}
+	// A login with more than any customer's: read_only would let it write.
+	if out, err := root("CREATE USER 'boss'@'%' IDENTIFIED BY 'boss-pw'; GRANT SUPER, CONNECTION_ADMIN ON *.* TO 'boss'@'%'; GRANT ALL ON shop.* TO 'boss'@'%';"); err != nil {
+		t.Fatalf("setup: %v: %s", err, out)
+	}
+	asBoss := func(statement string) (string, error) {
+		return docker.ExecInContainerStdin(ctx, container, []string{"mysql", "-h127.0.0.1", "-uboss", "-pboss-pw",
+			"--batch", "--skip-column-names", "shop"}, statement)
+	}
+	run := restoreRun{cluster: adapter, project: &domain.DatabaseInstance{ProjectID: project}}
+	run.container = func() string { return container }
+	run.session = func() error {
+		_, err := customer("INSERT INTO written VALUES (900001);\nDO SLEEP(600);\nINSERT INTO written VALUES (900002);")
+		return err
+	}
+	run.whileStopped = readOnlyMySQLCheck(t, customer, asBoss)
+	runFailedRestore(ctx, t, world, restorer, run)
+}
+
+// readOnlyMySQLCheck looks at the database with writes stopped: nobody writes,
+// reads go on.
+func readOnlyMySQLCheck(t *testing.T, customer, boss func(string) (string, error)) func() {
+	return func() {
+		for who, send := range map[string]func(string) (string, error){"the customer": customer, "a SUPER login": boss} {
+			out, err := send("INSERT INTO written VALUES (800001);")
+			if err == nil || !strings.Contains(out+err.Error(), "read-only") {
+				t.Errorf("%s wrote with writes stopped: %v %s", who, err, out)
+			} else {
+				t.Logf("%s reads: %s", who, strings.TrimSpace(out))
+			}
+		}
+		if out, err := customer("SELECT count(*) FROM written;"); err != nil {
+			t.Errorf("reads stopped too: %v %s", err, out)
+		}
+	}
+}

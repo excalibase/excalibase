@@ -32,6 +32,7 @@ const warnPersistFmt = "WARN: failed to persist instance state: %v"
 
 type ProvisioningService struct {
 	serverlessParts
+	restoreWriteParts
 	// ownerApply bounds the wait for CloudNativePG to re-apply a changed owner password; zero takes the defaults.
 	ownerApply ownerApplyWait
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
@@ -1220,11 +1221,6 @@ type CredentialObserver interface {
 // AddCredentialObserver registers an observer of rotated passwords.
 func (s *ProvisioningService) AddCredentialObserver(o CredentialObserver) {
 	s.credentialObservers = append(s.credentialObservers, o)
-}
-
-// AddDeletionObserver registers an observer of teardown claims.
-func (s *ProvisioningService) AddDeletionObserver(o DeletionObserver) {
-	s.deletionObservers = append(s.deletionObservers, o)
 }
 
 // SetOperationClaimer replaces the default in-process lifecycle lease. Wire

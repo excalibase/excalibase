@@ -26,6 +26,7 @@ import (
 // and the pools holding connections to the replaced database are told.
 func wireInPlaceRestore(backupSvc *service.BackupService, provSvc *service.ProvisioningService,
 	store storage.InstanceStore, vc vaultclient.VaultClient, alerter service.RestoreAlerter, observers ...service.StatusObserver) {
+	provSvc.SetRestoreWriteResumer(backupSvc.ResumeWrites)
 	backupSvc.SetInPlaceRestore(service.NewInPlaceRestore(service.InPlaceRestoreConfig{
 		Projects:  provSvc,
 		Instances: store,

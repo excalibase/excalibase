@@ -167,6 +167,7 @@ func mysqlCutRestore(t *testing.T) *cutRestore {
 	lab.liveSourceCluster(t)
 	lab.cronJob()
 	lab.adapter.SetReadyPoller(lab.everyRunItsOwn())
+	lab.adapter.SetPodStreamer(&fakeMOCOPods{clock: &lab.now, gtid: serverA + ":1-1", source: serverB})
 	source := *lab.source
 	source.Status, source.BackupEnabled = string(domain.StatusActive), boolPtr(true)
 	kube := &cutOnCall{MockClient: lab.mock, faults: &faults{}}
