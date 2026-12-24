@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
+
+	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 )
 
 // networkOptions: internal unless the operator gave apps egress, so a project
@@ -54,7 +57,7 @@ func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database st
 			return err
 		}
 	}
-	if err := r.join(ctx, inspect, database); err != nil {
+	if err := r.joinDatabase(ctx, inspect.Name, database); err != nil {
 		return fmt.Errorf("attach the project's database to its network: %w", err)
 	}
 	if err := r.joinOthers(ctx, inspect, others); err != nil {
@@ -107,11 +110,50 @@ func (r *Runtime) otherDatabases(ctx context.Context, project string) ([]string,
 // skipped: the reconcile puts it on once it is there.
 func (r *Runtime) joinOthers(ctx context.Context, inspect network.Inspect, others []string) error {
 	for _, other := range others {
-		if err := r.join(ctx, inspect, other); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
+		if err := r.joinDatabase(ctx, inspect.Name, other); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			return fmt.Errorf("attach the project's database %s to its network: %w", other, err)
 		}
 	}
 	return nil
+}
+
+// joinDatabase puts a database on a network under <its container>.apps.internal beside its own name. Apps search
+// apps.internal first, and on a network with no way out that lookup fails in a way musl does not look past, so the
+// bare name resolves only if the database answers there too (EXC-1224). One already on the network is never moved:
+// that cuts it off its apps, for up to a minute on a busy engine. The provisioner names it when it next starts it.
+func (r *Runtime) joinDatabase(ctx context.Context, networkName, database string) error {
+	// The database is known by its container id; apps know it by its container name.
+	inspect, err := r.engine.ContainerInspect(ctx, database)
+	if err != nil {
+		return err
+	}
+	alias := strings.TrimPrefix(inspect.Name, "/") + "." + engineproxy.AppServiceDomain
+	if inspect.NetworkSettings != nil {
+		if endpoint := inspect.NetworkSettings.Networks[networkName]; endpoint != nil {
+			if !slices.Contains(endpoint.Aliases, alias) {
+				r.unnamed.Store(database, true)
+			}
+			return nil
+		}
+	}
+	err = r.connect(ctx, networkName, database, &network.EndpointSettings{Aliases: []string{alias}})
+	if err == nil {
+		return nil
+	}
+	// Without the name it still belongs on the network.
+	return errors.Join(err, r.connect(ctx, networkName, database, nil))
+}
+
+// reportUnnamed tells the install's owner what an app on Alpine cannot find yet. With a way out, and on Podman, the
+// database's own name resolves without the alias.
+func (r *Runtime) reportUnnamed() {
+	count := 0
+	r.unnamed.Range(func(_, _ any) bool { count++; return true })
+	if r.opts.Egress || r.opts.Isolate || count == 0 {
+		return
+	}
+	log.Printf("WARN: app networks: %d database(s) do not have the name Alpine apps need, so such an app cannot resolve its "+
+		"database; pause and resume each project to give it the name", count)
 }
 
 // projectEdgeSettings are how the edge joins a project's network: under the platform's hostnames.
@@ -302,9 +344,12 @@ func (r *Runtime) remakeLeftover(ctx context.Context, walked map[string]bool) er
 func (r *Runtime) KeepReconciled(ctx context.Context, interval time.Duration, report func(error)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
+	for first := true; ; first = false {
 		if err := r.Reconcile(ctx); err != nil {
 			report(err)
+		}
+		if first {
+			r.reportUnnamed()
 		}
 		select {
 		case <-ctx.Done():

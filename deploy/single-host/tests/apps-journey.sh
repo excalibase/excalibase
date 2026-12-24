@@ -262,11 +262,16 @@ AC=$(app_container "$AID")
 ( umask 077; $DOCKER inspect "$AC" --format '{{range .Config.Env}}{{println .}}{{end}}' | grep '^DATABASE_URL=' > "$W/app-db.env" )
 [ -s "$W/app-db.env" ] && ok "the app received DATABASE_URL" || ko "the app has no DATABASE_URL"
 grep -q '^DATABASE_URL=postgresql://postgres:' "$W/app-db.env" && ko "DATABASE_URL carries the postgres superuser" || ok "DATABASE_URL is not the superuser"
-# as_app <sql>: psql with the app's DATABASE_URL, on the app's own network.
+# The app's own DNS settings: without them a helper's libc never searches apps.internal, and the name an app
+# could not resolve resolves here (EXC-1224).
+APP_DNS=$($DOCKER inspect "$AC" --format '{{range .HostConfig.DnsSearch}}--dns-search={{.}} {{end}}{{range .HostConfig.DnsOptions}}--dns-option={{.}} {{end}}')
+[ -n "${APP_DNS// /}" ] && ok "the app container has its DNS settings ($APP_DNS)" || ko "the app container has no DNS settings to copy"
+# as_app <sql>: psql with the app's DATABASE_URL, on the app's own network, with its DNS settings, on musl.
 as_app() {
   # -q: a first pull prints its progress into the output, which is the answer. The stack's postgres is pinned
   # by digest and so held without its tag: the tag alone is not there, and would be pulled here.
-  $DOCKER run -q --rm --network "excalibase-net-$PID" --env-file "$W/app-db.env" "$(mirror_ref docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73)" \
+  # shellcheck disable=SC2086 # APP_DNS is several flags
+  $DOCKER run -q --rm --network "excalibase-net-$PID" $APP_DNS --env-file "$W/app-db.env" "$(mirror_ref docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73)" \
     sh -c 'psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -tAc "$0"' "$1" 2>&1
 }
 # A failure says what was asked and what came back: the role's own attributes, and whether the query
@@ -351,6 +356,10 @@ said=$($DOCKER exec -i "$AC" nc -w 5 valkey 6379 < "$W/valkey.cmd" 2>&1 | tr -d 
 case "$said" in "+OK +PONG "*) ok "a sibling reaches valkey by its bare name with the generated password" ;; *) ko "valkey by name: ${said:0:200}" ;; esac
 said=$(printf 'AUTH $(VALKEY_PASSWORD)\r\nQUIT\r\n' | $DOCKER exec -i "$AC" nc -w 5 valkey 6379 2>&1 | tr -d '\r')
 case "$said" in *WRONGPASS*) ok "the arguments were expanded: the variable's name is no password" ;; *) ko "the literal variable name answered: ${said:0:200}" ;; esac
+# A real app on musl (Alpine), with egress off: the database and a sibling app by name (EXC-1224).
+VC=$(app_container "$VID")
+$DOCKER exec "$VC" nc -z -w 3 "$DBHOST" 5432 && ok "a musl app reaches its database by name" || ko "a musl app cannot reach $DBHOST by name"
+$DOCKER exec "$VC" nc -z -w 3 web 8080 && ok "a musl app reaches a sibling app by name" || ko "a musl app cannot reach the sibling web by name"
 no_platform_log_has "$W/valkey.pw" && ok "the valkey password is in no platform log" || ko "the valkey password leaked into a log (or was empty)"
 rm -f "$W/valkey.secret" "$W/valkey.pw" "$W/valkey.cmd"
 remove_app "$VID"

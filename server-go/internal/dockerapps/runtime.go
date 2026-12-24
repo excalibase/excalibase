@@ -134,6 +134,8 @@ type Runtime struct {
 	aliasLocks sync.Map
 	// networkMu serialises making, remaking and removing project networks.
 	networkMu sync.Mutex
+	// unnamed are the databases seen on a network without the name Alpine apps need (see joinDatabase).
+	unnamed sync.Map
 	// isolation is what VerifyEngine found about project networks and the host (EXC-676).
 	isolationMu sync.Mutex
 	isolation   hostIsolation

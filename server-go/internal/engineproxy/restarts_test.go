@@ -117,7 +117,7 @@ func (e *restartEngine) act(w http.ResponseWriter, r *http.Request, id, action s
 		for _, network := range found.networks {
 			attached[network] = map[string]any{}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "State": state, "NetworkSettings": map[string]any{"Networks": attached},
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "Name": "/" + id, "State": state, "NetworkSettings": map[string]any{"Networks": attached},
 			"Config":     map[string]any{"Labels": found.labels, "Entrypoint": found.entrypoint},
 			"HostConfig": map[string]any{"NetworkMode": found.mode, "RestartPolicy": map[string]any{"Name": found.policy}}})
 	case "start":

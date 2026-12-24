@@ -104,7 +104,7 @@ func (r *Runtime) syncPreviewDatabase(ctx context.Context, project, database str
 	if err != nil {
 		return err
 	}
-	if err := r.joinAs(ctx, inspect, database, nil); err != nil {
+	if err := r.joinDatabase(ctx, inspect.Name, database); err != nil {
 		return fmt.Errorf("put the project's database on the previews' database network: %w", err)
 	}
 	for id, member := range inspect.Containers {
