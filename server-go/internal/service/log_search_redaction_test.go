@@ -151,7 +151,7 @@ func TestAFilteredLokiSearchReadsTheWholeWindowThenFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loki.queries) != 1 || strings.Contains(loki.queries[0], "|~") {
+	if len(loki.queries) != 1 || strings.Contains(loki.queries[0], "match") {
 		t.Fatalf("the term reached Loki: %q", loki.queries)
 	}
 	if loki.limits[0] != "5000" {
