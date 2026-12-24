@@ -21,23 +21,30 @@ function renderForm() {
 describe('the choice of where to restore', () => {
   beforeEach(() => vi.mocked(useProjectRoom).mockReturnValue({ full: false }));
 
+  test('a full plan with several projects says so in the plural', () => {
+    vi.mocked(useProjectRoom).mockReturnValue({ full: true, limit: 5 });
+    renderForm();
+    expect(screen.getByRole('radio', { name: /A new project/ })).toHaveAccessibleName(/Your plan allows 5 projects and they are in use:/);
+  });
+
   test('says for each what it costs and what happens to the data, this project first and selected', () => {
     renderForm();
 
     const [first, second] = screen.getAllByRole('radio');
     expect(first).toBeChecked();
     expect(first).toHaveAccessibleName(/This project\s*Offline for a few minutes, no extra charge\. Your current data is replaced; address, keys and apps stay the same\./);
-    expect(second).toHaveAccessibleName(/A new project\s*No downtime\. A new database beside this one, counted and charged like any other\. Move your app over, then delete the old one\./);
+    expect(second).toHaveAccessibleName(/A new project\s*No downtime\. A new project with its own database, counted and charged like any other\. Move your app over, then delete the old one\./);
     expect(second).toHaveAccessibleName(/Changes made in the old database after the restore point are not in the new one\./);
     expect(second).toHaveAccessibleName(/Needs a free project on your plan\./);
   });
 
-  test('a plan that seems full is said before the click, and the server still decides', async () => {
-    vi.mocked(useProjectRoom).mockReturnValue({ full: true, used: 1, limit: 1 });
+  test("a full plan is said in the server's words and number, and the server still decides", async () => {
+    vi.mocked(useProjectRoom).mockReturnValue({ full: true, limit: 1 });
     renderForm();
 
     const second = screen.getByRole('radio', { name: /A new project/ });
-    expect(second).toHaveAccessibleName(/Your plan seems to have no free project \(1 of 1 in use\)/);
+    expect(second).toHaveAccessibleName(/Your plan allows 1 project and it is in use: restore into this project, delete one to free a slot, or move to a larger plan\./);
+    expect(second).not.toHaveAccessibleName(/seems/);
     await userEvent.click(second);
     await userEvent.type(screen.getByLabelText(/New project name/i), 'copy');
 

@@ -4,6 +4,7 @@ import { Plus, SlidersHorizontal } from 'lucide-react';
 import { useTiers } from '../../api/tiers';
 import { useUsageOptions } from '../usage/useOrgUsage';
 import { orgUsage } from '../usage/usageModel';
+import { useOrgContainers } from '../../api/projectContainers';
 import { useAccessTokens } from '../../api/accessTokens';
 import { useOrgCredits } from '../../api/credits';
 import { useOrgPlanBudget } from '../../api/planBudget';
@@ -87,7 +88,8 @@ export function HomePage() {
   const projects = org ? data.filter((p) => p.orgId === org.id) : data;
   const tiers = useTiers();
   const usageOptions = useUsageOptions();
-  const plan = org ? orgUsage(projects, tiers.data?.find((t) => t.tier === org.tier), new Map(), usageOptions) : undefined;
+  const containers = useOrgContainers(org?.id);
+  const plan = org ? orgUsage(projects, tiers.data?.find((t) => t.tier === org.tier), new Map(), { ...usageOptions, containers }) : undefined;
   const creditsOn = useFeatureEnabled('credits').enabled;
   const credits = useOrgCredits(org?.id, creditsOn);
   const budget = useOrgPlanBudget(org?.id);

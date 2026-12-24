@@ -2,9 +2,13 @@ import { describe, test, expect } from 'vitest';
 import { parseGiB, orgUsage } from './usageModel';
 import type { TierConfig } from '../../api/tiers';
 import type { DatabaseInstance } from '../../types';
+import type { ProjectContainer } from '../../api/projectContainers';
 
 const tier = (extra: Partial<TierConfig> = {}) => ({ tier: 'FREE', maxProjects: 1, maxApps: 2, storageSize: '5Gi', maxStorageSize: '5Gi', cpu: '0.5', memory: '512Mi', ...extra }) as TierConfig;
 const proj = (projectId: string, extra: object = {}) => ({ projectId, orgId: 'o', status: 'ACTIVE', ...extra }) as unknown as DatabaseInstance;
+const database = (id: string, status = 'ACTIVE') => ({ kind: 'database', id, name: id, status });
+const held = (id: string, services: object[] = [database(id)], extra: object = {}) =>
+  ({ id, orgId: 'o', name: id, status: 'ACTIVE', createdAt: '', services, ...extra }) as unknown as ProjectContainer;
 
 describe('parseGiB', () => {
   test('reads Gi, Ti, Mi and a bare number as bytes-free units, rejects junk', () => {
@@ -18,10 +22,26 @@ describe('parseGiB', () => {
 });
 
 describe('orgUsage', () => {
-  test('counts live projects against the plan, ignoring deleted ones', () => {
-    const usage = orgUsage([proj('a'), proj('b', { status: 'DELETING' }), proj('c', { noDatabase: true })], tier({ maxProjects: 3 }), new Map());
-    expect(usage.projects).toEqual({ used: 2, limit: 3 });
-    expect(usage.databases).toBe(1);
+  test('counts projects against the plan, not the databases in them', () => {
+    const usage = orgUsage([proj('a'), proj('b')], tier(), new Map(), { containers: [held('one', [database('a'), database('b')])] });
+    expect(usage.projects).toEqual({ used: 1, limit: 1 });
+    expect(usage.databases).toBe(2);
+  });
+
+  test('counts a project as the server does', () => {
+    const containers = [
+      held('empty', [{ ...database('e', ''), noDatabase: true }]),
+      held('deleting', [database('d')], { status: 'DELETING' }),
+      held('failed', [database('f', 'FAILED')]),
+      held('failed-with-app', [database('g', 'FAILED'), { kind: 'app', id: 'x', name: 'x', status: 'RUNNING' }]),
+      held('copy-only', [database('r')]),
+    ];
+    const usage = orgUsage([proj('r', { kind: 'READ_REPLICA' })], tier({ maxProjects: 5 }), new Map(), { containers });
+    expect(usage.projects.used).toBe(2);
+  });
+
+  test('says no count while the project list is unread', () => {
+    expect(orgUsage([proj('a')], tier(), new Map()).projects.used).toBeNull();
   });
 
   test('the limit the server enforces wins over the number saved on the plan', () => {
@@ -49,19 +69,19 @@ describe('orgUsage', () => {
 
   test('no tier list yet gives no limits, never zero', () => {
     const usage = orgUsage([proj('a')], undefined, new Map());
-    expect(usage.projects).toEqual({ used: 1, limit: null });
+    expect(usage.projects).toEqual({ used: null, limit: null });
     expect(usage.limitsKnown).toBe(false);
   });
 
   test('self-hosted installs show no limit even though the plan list has one', () => {
     const usage = orgUsage([proj('a')], tier({ maxProjects: 1 }), new Map(), { selfHosted: true });
-    expect(usage.projects).toEqual({ used: 1, limit: null });
+    expect(usage.projects).toEqual({ used: null, limit: null });
     expect(usage.limitsKnown).toBe(true);
   });
 
   test('self-hosted with no plan list still reads as no limit', () => {
     const usage = orgUsage([proj('a')], undefined, new Map(), { selfHosted: true });
-    expect(usage.projects).toEqual({ used: 1, limit: null });
+    expect(usage.projects).toEqual({ used: null, limit: null });
     expect(usage.limitsKnown).toBe(true);
   });
 
@@ -100,12 +120,13 @@ describe('orgUsage', () => {
   });
 });
 
-// Mirrors HoldsOrgProjectSlot / NonSlotStatuses in server-go/internal/storage/org_limit.go:29-41.
+// Mirrors HoldsOrgProjectSlot / NonSlotStatuses in server-go/internal/storage/org_limit.go.
 describe('which statuses hold a project slot', () => {
   test.each([
-    ['ACTIVE', 1], ['FAILED', 1], ['PAUSED', 1], ['PROVISIONING', 1],
-    ['PENDING_DELETION', 0], ['DELETING', 0], ['BACKUPS_PENDING_DELETE', 0],
-  ])('%s holds %i slot', (status, held) => {
-    expect(orgUsage([proj('a', { status })], tier(), new Map()).projects.used).toBe(held);
+    ['ACTIVE', 'ACTIVE', 1], ['ACTIVE', 'FAILED', 0], ['ACTIVE', 'PAUSED', 1], ['ACTIVE', 'PROVISIONING', 1],
+    ['PENDING_DELETION', 'ACTIVE', 0], ['DELETING', 'ACTIVE', 0], ['BACKUPS_PENDING_DELETE', 'ACTIVE', 0], ['DELETED', 'ACTIVE', 0],
+  ])('a %s project with a %s database holds %i slot', (projectStatus, databaseStatus, expected) => {
+    const containers = [held('a', [database('a', databaseStatus)], { status: projectStatus })];
+    expect(orgUsage([], tier(), new Map(), { containers }).projects.used).toBe(expected);
   });
 });

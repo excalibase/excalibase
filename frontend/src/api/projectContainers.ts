@@ -42,7 +42,13 @@ const listContainers = async () => (await api.get<ProjectContainer[]>('/projects
 // The caller's project containers.
 export function useProjectContainers() {
   const query = useQuery({ queryKey: containersKey, queryFn: listContainers });
-  return { containers: query.data ?? [] };
+  return { containers: query.data ?? [], loaded: query.data !== undefined };
+}
+
+// One organization's project containers; undefined while the list is unread.
+export function useOrgContainers(orgId: string | undefined): ProjectContainer[] | undefined {
+  const { containers, loaded } = useProjectContainers();
+  return loaded ? containers.filter((c) => c.orgId === orgId) : undefined;
 }
 
 // The container whose services hold this database, if any.
