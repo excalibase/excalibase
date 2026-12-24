@@ -147,7 +147,7 @@ func BuildBackupObjectStore(projectID, namespace string, store ObjectStoreOpts, 
 		},
 	}
 	if retentionDays > 0 {
-		spec["retentionPolicy"] = fmt.Sprintf("%dd", retentionDays)
+		spec[retentionPolicyField] = fmt.Sprintf("%dd", retentionDays)
 	}
 	return objectStore(BackupObjectStoreName(domain.NewInfraNames(projectID)), namespace, spec), nil
 }
