@@ -318,9 +318,15 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	}
 	low, high := g.observe(inst.ProjectID, space, held)
 	mark := readOnlyMark(space.size)
+	if held {
+		if state, err = g.reclassify(ctx, inst, cluster, space, state); err != nil {
+			return err
+		}
+	}
 	switch {
 	case !held && space.available < mark && (low >= guardReadings || space.available < mark*guardSureNumerator/guardSureDenominator):
-		state = k8s.DiskReadOnly{Since: g.now(), Uploads: space.waiting >= mark}
+		uploads, _ := g.uploadsFailing(ctx, inst, cluster, space.waiting, mark)
+		state = k8s.DiskReadOnly{Since: g.now(), Uploads: uploads}
 		held, err = g.hold(ctx, inst, state)
 	case held && !state.WritersEnded:
 		err = g.endWriters(ctx, inst, state)

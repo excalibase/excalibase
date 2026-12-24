@@ -91,8 +91,9 @@ func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.Databas
 	}
 	metric, message := readOnlyKind(uploads, rescued, inst.DocumentDB)
 	for _, other := range []string{readOnlyMetric, readOnlyRescuedMetric, readOnlyUploadsMetric} {
-		// The kind a hold started as stays its kind, so that one hold is one mail.
-		if other != metric && held && findAlert(open, other) != nil {
+		// One hold is one mail: the kind it started as stays, unless whose doing it is changes.
+		sameCause := (other == readOnlyUploadsMetric) == (metric == readOnlyUploadsMetric)
+		if other != metric && sameCause && held && findAlert(open, other) != nil {
 			return
 		}
 		if other != metric {
@@ -168,15 +169,18 @@ const (
 	oneADay            = "We send at most one of these a day for each database, not on every check."
 	readOnlyStillWorks = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Writing is refused until there is room again.\n\n"
+	// backupFilesNote keeps the advice right when part of the disk is backup files on their way out.
+	backupFilesNote = "Backup files waiting to be uploaded can take part of the disk too; that room comes back by " +
+		"itself as they upload.\n"
 	readOnlyAdvice = readOnlyStillWorks + "What to do\nFree space, or move the database to a plan with a bigger disk. " +
 		"To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
 		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
 		"DROP and TRUNCATE give the space back at once. After DELETE, run VACUUM FULL on the table from your own client. " +
-		"The database takes writes again by itself after some minutes, once there is room.\n"
+		"The database takes writes again by itself after some minutes, once there is room. " + backupFilesNote
 	// A MongoDB client cannot switch the hold off, and Studio has no SQL editor that would help with documents.
 	documentReadOnlyAdvice = readOnlyStillWorks + "What to do\nWrites and deletes through your MongoDB client are refused " +
 		"while the database is read-only. Contact us and we will help you free space, or move the database to a plan " +
-		"with a bigger disk.\n"
+		"with a bigger disk. " + backupFilesNote
 	readOnlyUploadsAdvice = readOnlyStillWorks + "What to do\nNothing. This is a problem on our side: we have been told and are " +
 		"working on it. You do not need to delete anything.\n"
 	onceForThisHold = "We send at most one of these a day for each database."
@@ -207,7 +211,8 @@ func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	case readOnlyMetric:
 		return noticeWords{advice: readOnly, footer: onceForThisHold}
 	case readOnlyRescuedMetric:
-		return noticeWords{advice: rescueSentenceFor(documentDB) + ".\n\n" + readOnly, footer: onceForThisHold}
+		// The alert's own message, above the advice, tells of the extra gigabyte.
+		return noticeWords{advice: readOnly, footer: onceForThisHold}
 	case readOnlyUploadsMetric:
 		return noticeWords{advice: readOnlyUploadsAdvice, footer: onceForThisHold}
 	case connectionsMetric:

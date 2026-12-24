@@ -223,6 +223,7 @@ func TestALowerPlanDiskDoesNotTakeAGigabyteFromAnExistingDatabase(t *testing.T) 
 func TestAFailedUploadDoesNotSpendTheExtraGigabyte(t *testing.T) {
 	lab := newRescueLab(t)
 	lab.disk.availableKiB, lab.disk.waiting = kib(0.3), 100
+	lab.disk.archiver = "900|40|t"
 	lab.looks(2)
 	lab.wantHeld(true)
 	lab.wantDisks("5Gi")
