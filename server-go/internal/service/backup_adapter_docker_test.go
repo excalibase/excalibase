@@ -358,7 +358,7 @@ func TestDockerAdapter_List_FiltersByProjectID_NotByRequest(t *testing.T) {
 // restore path. Records the lifecycle calls + the bytes copied in.
 type fakeDockerClientForAdapter struct {
 	// onRemove runs while a container is being removed.
-	onRemove     func()
+	onRemove func()
 	fakeVolumes
 	firewallMu   sync.Mutex
 	firewallDown bool
