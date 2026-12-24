@@ -75,6 +75,7 @@ type FunctionHandler struct {
 	// Per-project runtime fan-out
 	k8sClient k8s.KubeClient
 	// runtimeHost, when set, is where per-project runtimes live instead of the cluster k8sClient names.
+	rollouts
 	runtimeHost   RuntimeHost
 	runtimeImage  string
 	runtimeSecret string
@@ -331,6 +332,10 @@ func (h *FunctionHandler) SetRuntimeURLFn(fn func(namespace string) string) {
 // project. In per-project mode it points at the in-namespace deno-runtime
 // service; in shared mode it returns the single client supplied at construction.
 func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string) (*edgefn.RuntimeClient, error) {
+	return h.runtimeClient(ctx, projectID, forDeploy)
+}
+
+func (h *FunctionHandler) runtimeClient(ctx context.Context, projectID string, use runtimeUse) (*edgefn.RuntimeClient, error) {
 	if err := h.requireSandbox(ctx); err != nil {
 		return nil, err
 	}
@@ -391,8 +396,13 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 	// EnsureDenoRuntime may have just created the runtime or rolled its pod
 	// (EXC-569). Until the rollout finishes, the pod answering can be the old
 	// one, and whatever is deployed to it goes with it.
-	if err := h.ensureRuntime(ctx, projectID, namespace, h.runtimeWait.coldStart); err != nil {
+	settled, err := h.ensureRuntimeFor(ctx, projectID, namespace, use)
+	if err != nil {
 		return nil, err
+	}
+	// Not kept while the old pod serves: a deploy must still wait for the new one.
+	if !settled {
+		return h.newProjectClient(projectID, namespace), nil
 	}
 
 	h.clientMu.Lock()
@@ -1258,7 +1268,7 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 		Body:    string(bodyBytes),
 	}
 
-	client, err := h.runtimeClientFor(r.Context(), fn.ProjectID)
+	client, err := h.runtimeClient(r.Context(), fn.ProjectID, forCall)
 	if err != nil {
 		writeRuntimeUnavailable(w, "invoke "+fn.RuntimeID(), err)
 		return

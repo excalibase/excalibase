@@ -298,6 +298,12 @@ func runServer(cfg config.AppConfig) {
 	defer schedulerStop()
 	wireBackupScheduler(deps.backupHandler, provSvc, scheduler)
 
+	// A retry that keeps failing is handed to the platform admins (EXC-873), and so is a function runtime
+	// that does not finish rolling out. Wired before anything can call a function.
+	retryEscalator := newRetryEscalator(cfg, deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
+	provSvc.SetRetryEscalator(retryEscalator)
+	fnHandler.SetRolloutAlerter(retryEscalator)
+
 	fnSchedHandles := startFunctionScheduler(cfg, sqlStore, fnHandler, projectDB)
 	defer fnSchedHandles.Stop()
 	fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))
@@ -347,9 +353,6 @@ func runServer(cfg config.AppConfig) {
 	defer releaseAll(startMigrationReaper(sqlStore, deps.migrationSvc), startImportReaper(sqlStore, deps.tableImportHandler))()
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
-	// A retry that keeps failing is handed to the platform admins (EXC-873).
-	retryEscalator := newRetryEscalator(cfg, deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
-	provSvc.SetRetryEscalator(retryEscalator)
 	defer startRollbackRetrySweeper(cfg, sqlStore, provSvc)()
 	defer startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator)()
 	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)

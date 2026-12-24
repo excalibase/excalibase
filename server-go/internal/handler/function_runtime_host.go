@@ -20,6 +20,8 @@ type RuntimeHost interface {
 	Ensure(ctx context.Context, namespace string, spec k8s.DenoRuntimeSpec) error
 	// Rollout reports whether the runtime runs its current spec and is available.
 	Rollout(ctx context.Context, namespace string) (k8s.DenoRolloutState, error)
+	// Servable reports whether the pods taking calls already have all of spec that must be in force.
+	Servable(ctx context.Context, namespace string, spec k8s.DenoRuntimeSpec) (bool, error)
 	// ApplyCap brings a live runtime to the plan's egress cap and says whether it changed.
 	ApplyCap(ctx context.Context, namespace string, bitsPerSecond int64) (bool, error)
 	// URL is the address calls reach the project's runtime at.
@@ -79,6 +81,10 @@ func (k *kubeRuntimeHost) Ensure(ctx context.Context, namespace string, spec k8s
 
 func (k *kubeRuntimeHost) Rollout(ctx context.Context, namespace string) (k8s.DenoRolloutState, error) {
 	return k.kube.DenoRuntimeRollout(ctx, namespace)
+}
+
+func (k *kubeRuntimeHost) Servable(ctx context.Context, namespace string, spec k8s.DenoRuntimeSpec) (bool, error) {
+	return k.kube.DenoRuntimeServable(ctx, namespace, spec)
 }
 
 func (k *kubeRuntimeHost) ApplyCap(ctx context.Context, namespace string, bitsPerSecond int64) (bool, error) {

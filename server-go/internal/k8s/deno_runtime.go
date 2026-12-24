@@ -91,6 +91,7 @@ func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec D
 	}
 	dep := buildDenoDeployment(namespace, spec)
 	dep.Spec.Template.Spec.Tolerations = nodeFailureTolerations(c.nodeFailureSeconds)
+	stampRelease(dep, spec.Release)
 	if _, err := c.clientset.AppsV1().Deployments(namespace).Create(ctx, dep, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create deno deployment: %w", err)
 	}
@@ -129,8 +130,9 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	settings := runtimeSettingsEnv(spec)
 	// A runtime made from an older image moves to the configured one, or no
 	// runtime fix ever reaches a project whose runtime already exists (EXC-625).
+	// A later release's image stays: this one is about to be replaced (EXC-1290).
 	image := dep.Spec.Template.Spec.Containers[0].Image
-	imageChanged := spec.Image != "" && spec.Image != image
+	imageChanged := spec.Image != "" && spec.Image != image && !newerThan(dep, spec.Release)
 	if imageChanged {
 		image = spec.Image
 	}
@@ -146,10 +148,18 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	// project's tier now, as it takes the tolerations.
 	resources := denoResourceRequirements(spec.Tier)
 	resourcesChanged := !equality.Semantic.DeepEqual(dep.Spec.Template.Spec.Containers[0].Resources, resources)
+	updated := dep.DeepCopy()
+	stamped := stampRelease(updated, spec.Release)
 	if currentAllowedHosts(dep) == want && hasEnv(dep, settings) && !fenceChanged && !imageChanged && hardened && !tolerationsChanged && !resourcesChanged {
+		if !stamped {
+			return nil
+		}
+		// The mark alone is on the Deployment, not its pods: nothing rolls.
+		if _, err := c.clientset.AppsV1().Deployments(namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("mark deno deployment: %w", err)
+		}
 		return nil
 	}
-	updated := dep.DeepCopy()
 	hardenDeno(updated, spec.RuntimeSecret)
 	runtimeClass := denoRuntimeClass(spec)
 	updated.Spec.Template.Spec.RuntimeClassName = &runtimeClass
