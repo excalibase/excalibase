@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -41,6 +42,9 @@ func classify(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || mongo.IsTimeout(err) {
 		return fmt.Errorf("%w: %v", ErrTimeout, err)
 	}
+	if lostConnection(err) {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
 	if mongo.IsDuplicateKeyError(err) {
 		return &QueryError{Message: serverMessage(err), Conflict: true}
 	}
@@ -51,7 +55,22 @@ func classify(err error) error {
 	return fmt.Errorf("%w: %v", ErrUnavailable, err)
 }
 
+// lostConnection is the driver's own report of a connection that failed, which
+// it dresses as a command error: no gateway said it, and it names the address.
+func lostConnection(err error) bool {
+	var cmd mongo.CommandError
+	return errors.As(err, &cmd) && (cmd.Code == 0 || cmd.HasErrorLabel("NetworkError"))
+}
+
+// addresses are what a gateway's message may name of the inside: IPv4 and
+// cluster service names, with their ports.
+var addresses = regexp.MustCompile(`(\b(\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F:]+\]|\b[\w.-]+\.svc(\.cluster\.local)?|\blocalhost)(:\d+)?`)
+
 func serverMessage(err error) string {
+	return addresses.ReplaceAllString(rawServerMessage(err), "(address)")
+}
+
+func rawServerMessage(err error) string {
 	var cmd mongo.CommandError
 	if errors.As(err, &cmd) {
 		return cmd.Message
