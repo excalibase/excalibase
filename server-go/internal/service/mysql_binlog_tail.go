@@ -108,7 +108,8 @@ func (a *MySQLBackupAdapter) replayTail(ctx context.Context, namespace, projectI
 	if a.streamer == nil {
 		return errors.New("replaying shipped binlogs needs pod exec, which is not wired")
 	}
-	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
+	names := domain.NewInfraNames(projectID)
+	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(names))
 	if err != nil {
 		return fmt.Errorf("read the restored cluster: %w", err)
 	}
@@ -116,7 +117,7 @@ func (a *MySQLBackupAdapter) replayTail(ctx context.Context, namespace, projectI
 	if err != nil {
 		return err
 	}
-	restored := &domain.DatabaseInstance{ProjectID: projectID, Namespace: namespace, Infra: domain.NewInfraNames(projectID)}
+	restored := &domain.DatabaseInstance{ProjectID: projectID, Namespace: namespace, Infra: names}
 	defer a.keepReplayRoom(ctx, restored, cluster)()
 	reader, writer := io.Pipe()
 	go func() { writer.CloseWithError(writeMySQLTailArchive(ctx, objects, store.Bucket, tail.files, writer)) }()

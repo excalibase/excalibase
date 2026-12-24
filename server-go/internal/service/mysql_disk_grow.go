@@ -61,11 +61,7 @@ func (s *ProvisioningService) resizeMySQLStorage(ctx context.Context, inst *doma
 	if err != nil {
 		return err
 	}
-	volume, err := k8s.MySQLClusterDisk(grown)
-	if err != nil {
-		return err
-	}
-	if err := s.requireMySQLDiskGrowth(ctx, inst, cluster, volume.String()); err != nil {
+	if err := s.requireMySQLDiskGrowth(ctx, inst, cluster, ask.size); err != nil {
 		return err
 	}
 	before, err := k8s.MySQLClusterStorageBytes(cluster)
@@ -78,7 +74,7 @@ func (s *ProvisioningService) resizeMySQLStorage(ctx context.Context, inst *doma
 	}
 	return s.storageBudget.Reserve(ctx, after-before, "growing the database's disk to "+ask.size, func() error {
 		// Read again while the storage is held: another change may have taken the room (EXC-1191).
-		if err := s.requireMySQLDiskGrowth(ctx, inst, cluster, volume.String()); err != nil {
+		if err := s.requireMySQLDiskGrowth(ctx, inst, cluster, ask.size); err != nil {
 			return err
 		}
 		return s.growDisk(ctx, inst, ask.size, func() error {

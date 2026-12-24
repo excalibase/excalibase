@@ -45,6 +45,21 @@ describe('ProjectDiskBanner', () => {
     expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
   });
 
+  // MySQL is held by its logins' rights: no statement opens it, and deleting needs none.
+  test('tells a read-only MySQL database its own way out, not the Postgres one', async () => {
+    const readOnly = alert({ id: 'r1', severity: 'CRITICAL', message: 'The database is read-only', metric: 'database.readOnly' });
+    vi.mocked(api.get).mockImplementation((async (path: string) =>
+      ({ data: path.startsWith('/provision/') ? { projectId: 'p1', databaseType: 'MYSQL' } : [readOnly] })) as never);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter><ProjectDiskBanner projectId="p1" /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/Delete, truncate or drop/)).toHaveTextContent('Your MySQL client works as it is');
+    expect(screen.queryByText(/SET TRANSACTION/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
+  });
+
   test('shows the 80% warning with a link to the alerts', async () => {
     renderBanner([alert({})]);
     expect(await screen.findByText('The database disk is 82% full')).toBeInTheDocument();

@@ -20,9 +20,10 @@ const (
 		`awk 'NR==1{b=$1} NR==2{t=$1} END{if (NR) print b-t}'`
 	// mysqlDataSize prints the KiB the data files take, then the bytes deleted rows left free inside them,
 	// which new rows take first: a MySQL file does not shrink on DELETE.
-	mysqlDataSize = `du -sk --exclude='binlog.*' --exclude='#innodb_redo' --exclude='#innodb_temp' --exclude='undo_*' /var/lib/mysql/data | cut -f1 && ` +
-		`mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + ` --batch --skip-column-names -e "SET SESSION information_schema_stats_expiry = 0; ` +
+	mysqlFilesSize   = `du -sk --exclude='binlog.*' --exclude='#innodb_redo' --exclude='#innodb_temp' --exclude='undo_*' /var/lib/mysql/data | cut -f1`
+	mysqlFreeInFiles = `mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + ` --batch --skip-column-names -e "SET SESSION information_schema_stats_expiry = 0; ` +
 		`SELECT COALESCE(SUM(DATA_FREE), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema')"`
+	mysqlDataSize = mysqlFilesSize + " && " + mysqlFreeInFiles
 )
 
 // planDisk is what a database with room is measured against, and where it stands.

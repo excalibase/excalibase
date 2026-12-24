@@ -236,7 +236,12 @@ func (s *ProvisioningService) requireMySQLDiskGrowth(ctx context.Context, inst *
 	if err != nil {
 		return err
 	}
-	requested, err := resource.ParseQuantity(disk)
+	asked, err := k8s.WithMySQLDisk(cluster, disk)
+	if err != nil {
+		return err
+	}
+	// The servers hold volumes, so they are asked about volumes, room included.
+	requested, err := k8s.MySQLClusterDisk(asked)
 	if err != nil {
 		return fmt.Errorf("MySQL plan disk %q: %w", disk, err)
 	}

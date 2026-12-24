@@ -40,6 +40,10 @@ func (a *MySQLBackupAdapter) PurgeBinlogs(ctx context.Context, inst *domain.Data
 	if err != nil {
 		return err
 	}
+	// Asked last, so that a backup started meanwhile is seen.
+	if running, err := a.backupRunning(ctx, inst); err != nil || running {
+		return err
+	}
 	needed := executed
 	if uploaded != "" {
 		needed = append(needed, uploaded)
@@ -191,4 +195,20 @@ func printedGTIDs(out string) (string, error) {
 		return "", fmt.Errorf("unexpected GTID set %q", gtids)
 	}
 	return gtids, nil
+}
+
+// backupRunning is whether a backup job of the cluster has not ended. A backup notes the file its
+// restore starts from before its dump, so nothing is removed until it is over; the logs pile up in
+// the room meanwhile, and the disk guard acts if that gets short.
+func (a *MySQLBackupAdapter) backupRunning(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+	jobs, err := a.backupJobs(ctx, inst)
+	if err != nil {
+		return false, err
+	}
+	for _, job := range jobs {
+		if k8s.MySQLBackupJobState(job).Phase == k8s.MySQLJobRunning {
+			return true, nil
+		}
+	}
+	return false, nil
 }

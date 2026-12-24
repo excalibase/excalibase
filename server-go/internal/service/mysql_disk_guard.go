@@ -35,7 +35,14 @@ const (
 	mysqlHeldRights = "INSERT, UPDATE, CREATE, CREATE TEMPORARY TABLES, ALTER, INDEX"
 )
 
-var mysqlDiskCommand = []string{"sh", "-c", "df -P -k /var/lib/mysql && " + mysqlDataSize}
+// mysqlDiskScript prints the volume, the KiB the data files take and the room deleted rows left in
+// them. That last reads every table's statistics, so it is asked only once the files are near the
+// plan's disk; under that it cannot change what the guard does.
+func mysqlDiskScript(plan int64) string {
+	near := int64(mysqlGuardLiftPart*float64(plan)) / kibibyte
+	return "df -P -k /var/lib/mysql && files=$(" + mysqlFilesSize + ") && echo \"$files\" && " +
+		"if [ \"$files\" -ge " + strconv.FormatInt(near, 10) + " ]; then " + mysqlFreeInFiles + "; else echo 0; fi"
+}
 
 // mysqlCustomerLogins are the logins whose writes are the customer's.
 func mysqlCustomerLogins() []string {
@@ -221,7 +228,7 @@ func (g *MySQLDiskGuard) space(ctx context.Context, inst *domain.DatabaseInstanc
 	}
 	pod := k8s.MySQLPrimaryPod(cluster)
 	var out strings.Builder
-	if err := g.adapter.streamer.StreamExecInPod(ctx, inst.Namespace, pod, provisioner.MOCOMySQLContainer, mysqlDiskCommand, nil, &out); err != nil {
+	if err := g.adapter.streamer.StreamExecInPod(ctx, inst.Namespace, pod, provisioner.MOCOMySQLContainer, []string{"sh", "-c", mysqlDiskScript(plan.Value())}, nil, &out); err != nil {
 		return mysqlDiskSpace{}, err
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -246,18 +253,32 @@ func (g *MySQLDiskGuard) space(ctx context.Context, inst *domain.DatabaseInstanc
 // hold takes the writing rights away, ends the sessions that still have them, and records the hold.
 // The note comes first: a platform stopped halfway carries on from it.
 func (g *MySQLDiskGuard) hold(ctx context.Context, inst *domain.DatabaseInstance, state k8s.DiskReadOnly) (bool, error) {
-	cluster, done, err := g.note(ctx, inst, func(c *unstructured.Unstructured) *unstructured.Unstructured {
-		return k8s.WithMySQLDiskReadOnly(c, state)
+	held := false
+	err := g.claimed(ctx, inst, func(current *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+		changed := k8s.WithMySQLDiskReadOnly(cluster, state)
+		if err := g.write(ctx, current, changed); err != nil {
+			return err
+		}
+		held = true
+		return g.takeRights(ctx, current, changed)
 	})
-	if err != nil || !done {
-		return false, err
-	}
-	return true, g.revoke(ctx, inst, cluster)
+	return held, err
 }
 
 // revoke takes the writing rights from the customer's logins, again on every look while held: a
-// password reset or a reconcile grants everything afresh.
-func (g *MySQLDiskGuard) revoke(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+// password reset or a reconcile grants everything afresh. The note is read again under the claim,
+// so a hold lifted since the look takes nothing away.
+func (g *MySQLDiskGuard) revoke(ctx context.Context, inst *domain.DatabaseInstance, _ *unstructured.Unstructured) error {
+	return g.claimed(ctx, inst, func(current *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+		if _, held := k8s.ReadDiskReadOnly(cluster); !held {
+			return nil
+		}
+		return g.takeRights(ctx, current, cluster)
+	})
+}
+
+// takeRights is revoke's work; the caller holds the project's claim.
+func (g *MySQLDiskGuard) takeRights(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
 	pod := k8s.MySQLPrimaryPod(cluster)
 	users, err := g.logins(ctx, inst.Namespace, pod)
 	if err != nil {
@@ -280,10 +301,7 @@ func (g *MySQLDiskGuard) revoke(ctx context.Context, inst *domain.DatabaseInstan
 		return err
 	}
 	state.WritersEnded = true
-	_, _, err = g.note(ctx, inst, func(c *unstructured.Unstructured) *unstructured.Unstructured {
-		return k8s.WithMySQLDiskReadOnly(c, state)
-	})
-	return err
+	return g.write(ctx, inst, k8s.WithMySQLDiskReadOnly(cluster, state))
 }
 
 type mysqlLogin struct{ name, account string }
@@ -340,14 +358,26 @@ func (g *MySQLDiskGuard) endSessions(ctx context.Context, namespace, pod string,
 
 // lift gives the rights back and then drops the note, so a platform stopped halfway lifts again.
 func (g *MySQLDiskGuard) lift(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
-	cluster, err := g.adapter.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
-	if err != nil {
-		return true, err
-	}
+	held := true
+	err := g.claimed(ctx, inst, func(current *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+		if err := g.giveRights(ctx, current, cluster); err != nil {
+			return err
+		}
+		if err := g.write(ctx, current, k8s.WithoutMySQLDiskReadOnly(cluster)); err != nil {
+			return err
+		}
+		held = false
+		return nil
+	})
+	return held, err
+}
+
+// giveRights grants the customer's logins everything again; the caller holds the project's claim.
+func (g *MySQLDiskGuard) giveRights(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
 	pod := k8s.MySQLPrimaryPod(cluster)
 	users, err := g.logins(ctx, inst.Namespace, pod)
 	if err != nil {
-		return true, err
+		return err
 	}
 	database := mysqlHeldDatabase(inst)
 	var sql strings.Builder
@@ -355,10 +385,9 @@ func (g *MySQLDiskGuard) lift(ctx context.Context, inst *domain.DatabaseInstance
 		fmt.Fprintf(&sql, "GRANT ALL PRIVILEGES ON %s.* TO %s;\n", database, user.account)
 	}
 	if _, err := g.adapter.mysqlBatch(ctx, inst.Namespace, pod, sql.String()); err != nil {
-		return true, fmt.Errorf("give the writing rights back: %w", err)
+		return fmt.Errorf("give the writing rights back: %w", err)
 	}
-	_, done, err := g.note(ctx, inst, k8s.WithoutMySQLDiskReadOnly)
-	return err != nil || !done, err
+	return nil
 }
 
 func mysqlHeldDatabase(inst *domain.DatabaseInstance) string {
@@ -369,24 +398,28 @@ func mysqlHeldDatabase(inst *domain.DatabaseInstance) string {
 	return provisioner.MySQLGrantIdent(name)
 }
 
-// note rewrites the cluster under the project's claim; done is false when another operation holds it.
-func (g *MySQLDiskGuard) note(ctx context.Context, inst *domain.DatabaseInstance,
-	rewrite func(*unstructured.Unstructured) *unstructured.Unstructured) (*unstructured.Unstructured, bool, error) {
+// claimed runs act under the project's claim, on the project and cluster as they are then. While
+// another operation holds the project nothing is done; the next look comes back.
+func (g *MySQLDiskGuard) claimed(ctx context.Context, inst *domain.DatabaseInstance,
+	act func(*domain.DatabaseInstance, *unstructured.Unstructured) error) error {
 	current, release, err := g.projects.holdProject(ctx, inst.ProjectID, OperationDiskGuard, requireActive)
 	if errors.Is(err, ErrProjectOperationRunning) {
-		return nil, false, nil
+		return nil
 	}
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	defer release()
 	cluster, err := g.adapter.kube.GetCRD(ctx, k8s.MOCOClusterGVR, current.Namespace, k8s.MySQLClusterName(current.Infra))
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	changed := rewrite(cluster)
-	if err := g.adapter.kube.UpdateCRD(ctx, k8s.MOCOClusterGVR, current.Namespace, changed); err != nil {
-		return nil, false, fmt.Errorf(writeClusterFailed, err)
+	return act(current, cluster)
+}
+
+func (g *MySQLDiskGuard) write(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+	if err := g.adapter.kube.UpdateCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, cluster); err != nil {
+		return fmt.Errorf(writeClusterFailed, err)
 	}
-	return changed, true, nil
+	return nil
 }

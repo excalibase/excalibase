@@ -1,3 +1,4 @@
+import { isMySQLProject } from '../utils/engine';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   countDocuments,
@@ -27,12 +28,20 @@ const collectionKey = (ref: CollectionRef) => [...databaseKey(ref.projectId, ref
 // Whether a project was created with DocumentDB. It is fixed at creation, so
 // this reads the project once rather than polling it.
 export function useProjectIsDocumentDB(projectId: string) {
+  return useProjectFact(projectId, (instance) => instance.documentDb === true);
+}
+
+export function useProjectIsMySQL(projectId: string) {
+  return useProjectFact(projectId, isMySQLProject);
+}
+
+function useProjectFact(projectId: string, select: (instance: DatabaseInstance) => boolean) {
   return useQuery({
     queryKey: ['instance', projectId],
     queryFn: async () => (await api.get<DatabaseInstance>(`/provision/${projectId}`)).data,
     enabled: !!projectId,
     staleTime: Infinity,
-    select: (instance) => instance.documentDb === true,
+    select,
   });
 }
 
