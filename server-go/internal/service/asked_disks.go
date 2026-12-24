@@ -43,6 +43,7 @@ func askedDisksOf(s *ProvisioningService, instances []*domain.DatabaseInstance) 
 			Namespace: inst.Namespace,
 			Cluster:   k8s.AskedCluster(inst.Infra.PostgresCluster(), k8s.MySQLClusterName(inst.Infra), inst.DBType == domain.MySQL),
 			Class:     s.databaseClass(inst, nil), Bytes: size.Value(), Copies: copies,
+			Building: inst.Status == string(domain.StatusProvisioning),
 		})
 	}
 	return disks

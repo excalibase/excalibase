@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
@@ -31,7 +32,7 @@ func provisionFailureOf(err error, pc *provisioner.ProvisionContext) (domain.Pro
 // reaches the customer bare; "" for any other failure.
 func ownRefusal(err error) string {
 	switch {
-	case errors.Is(err, storagebudget.ErrExceeded), errors.Is(err, ErrNotEnoughCapacity):
+	case errors.Is(err, storagebudget.ErrExceeded), errors.Is(err, ErrNotEnoughCapacity), errors.Is(err, k8s.ErrNoVolumeRoom):
 		return domain.MsgNoRoomForDatabase
 	case errors.Is(err, storagebudget.ErrCountFailed), errors.Is(err, storagebudget.ErrBudgetBusy):
 		return domain.MsgSpaceUncheckedForDatabase

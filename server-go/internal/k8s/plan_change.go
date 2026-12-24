@@ -25,6 +25,7 @@ const planChangeAnnotation = "excalibase.io/plan-change"
 
 const (
 	instancesSpecField = "instances"
+	replicasSpecField  = "replicas"
 	resourceRequests   = "requests"
 )
 
