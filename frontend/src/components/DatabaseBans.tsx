@@ -28,6 +28,12 @@ const STATE_TEXT: Record<BanMode, string> = {
     " host's firewall.",
 };
 
+const NOTHING_TO_HOLD =
+  "This database's allow-list admits only its listed addresses, so there is nothing else to block. " +
+  'A block saved here applies only if the allow-list is changed to any address.';
+
+const stateText = ({ mode, bans }: DbBans) => (mode === 'stored' && bans.length === 0 ? NOTHING_TO_HOLD : STATE_TEXT[mode]);
+
 // DatabaseBans shows and edits the addresses refused at the public port (EXC-923).
 // The server validates every entry; Studio only collects them.
 export function DatabaseBans({ projectId }: DatabaseBansProps) {
@@ -52,7 +58,7 @@ export function DatabaseBans({ projectId }: DatabaseBansProps) {
         <Ban className="w-4 h-4" /> Blocked addresses
       </h5>
       <p className="text-xs text-text-secondary mb-2" data-testid="bans-state">
-        {STATE_TEXT[current.mode]}
+        {stateText(current)}
       </p>
       {current.bans.length > 0 && <BanList current={current} editable={editable} onLift={(cidr) => lift.mutate(cidr)} lifting={lift.isPending} />}
       {editable && <BanForm max={current.max} saving={add.isPending} onBlock={(ban, onSaved) => add.mutate(ban, { onSuccess: onSaved })} />}

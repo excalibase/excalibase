@@ -97,6 +97,14 @@ describe('DatabaseBans', () => {
     expect(screen.getByTestId('bans-state')).toHaveTextContent(/not applied/i);
   });
 
+  test('with nothing blocked it does not speak of blocks that wait', async () => {
+    mockGets({ ...enforced, mode: 'stored', bans: [] });
+    wrap(<DatabaseBans projectId="p-1" />);
+    const state = await screen.findByTestId('bans-state');
+    expect(state).toHaveTextContent(/only its listed addresses/i);
+    expect(state).not.toHaveTextContent(/blocks wait|not applied/i);
+  });
+
   test('a single host has no public port to block at and no form', async () => {
     mockGets({ ...enforced, mode: 'host-only', bans: [], singleHost: true, canChange: false });
     wrap(<DatabaseBans projectId="p-1" />);
