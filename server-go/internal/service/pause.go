@@ -55,8 +55,9 @@ const (
 // stopped before the project is recorded PAUSED. A project is never PAUSED
 // on the strength of an accepted request.
 type PauseService struct {
-	instances storage.InstanceStore
-	pausers   map[domain.DeploymentMode]provisioner.Pauser
+	returnPlans RestorePlanSource
+	instances   storage.InstanceStore
+	pausers     map[domain.DeploymentMode]provisioner.Pauser
 	// enginePausers serve every engine other than Postgres (ADR 0041); a
 	// project's engine picks here first, its deployment mode only for Postgres.
 	enginePausers map[domain.DatabaseType]provisioner.Pauser
@@ -699,7 +700,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		s.tellDeletionDropped(ctx, projectID)
 	}
 	return func() error {
-		step, err := s.runResume(ctx, pauser, inst)
+		brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
 		if err != nil {
 			return s.failResume(inst, step, err)
 		}
@@ -709,7 +710,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		inst.FailureReason = ""
 		clearPauseRetryBackoff(inst)
 		inst.LastActiveAt = &domain.FlexTime{Time: time.Now()}
-		return s.finishResume(ctx, inst)
+		return s.finishBroughtBack(ctx, inst, brought)
 	}, nil
 }
 

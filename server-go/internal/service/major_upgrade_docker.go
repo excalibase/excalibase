@@ -143,6 +143,9 @@ func (u *DockerMajorUpgrader) Convert(ctx context.Context, inst *domain.Database
 	if err := provisioner.RequireHostFirewall(ctx, dc); err != nil {
 		return nothingChanged(run, err)
 	}
+	if outcome, ok := checkFreeDataVolume(ctx, dc, inst, run); !ok {
+		return outcome
+	}
 	image, err := config.DockerPostgresImage(run.ToVersion)
 	if err != nil {
 		return nothingChanged(run, err)
@@ -169,6 +172,24 @@ func (u *DockerMajorUpgrader) Convert(ctx context.Context, inst *domain.Database
 		return notRecorded(err)
 	}
 	return UpgradeOutcome{Converted: true}
+}
+
+const noFreeDataVolumePublic = "an earlier copy of this database is still on the server, so there is no room to set up another one; " +
+	"ask the server's operator to remove it, then start the upgrade again; nothing was changed"
+
+// checkFreeDataVolume refuses, before anything changes, an upgrade that could not give the new database
+// a volume of its own.
+func checkFreeDataVolume(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance, run domain.MajorUpgrade) (UpgradeOutcome, bool) {
+	existing, err := provisioner.ExistingDataVolumes(ctx, dc, inst.ProjectID)
+	if err != nil {
+		return nothingChanged(run, err), false
+	}
+	if len(existing) < len(provisioner.DataVolumeNames(inst.ProjectID)) {
+		return UpgradeOutcome{}, true
+	}
+	outcome := nothingChanged(run, provisioner.ErrDataVolumesTaken)
+	outcome.Public = noFreeDataVolumePublic
+	return outcome, false
 }
 
 // checkExtensions refuses, before anything changes, a target image that
@@ -238,9 +259,10 @@ func (u *DockerMajorUpgrader) newContainerSpec(ctx context.Context, inst *domain
 		Env: map[string]string{
 			"POSTGRES_DB": "postgres", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": provisioner.NewOwnerPassword(),
 		},
-		Ports:  map[string]string{"5432": ports.Postgres},
-		Limits: limits,
-		Cmd:    provisioner.PostgresCommand(plan.Config),
+		Ports:   map[string]string{"5432": ports.Postgres},
+		Limits:  limits,
+		Cmd:     provisioner.PostgresCommand(plan.Config),
+		Project: inst.ProjectID, DataVolume: provisioner.PostgresDataMount,
 	}, nil
 }
 
@@ -273,7 +295,7 @@ func (u *DockerMajorUpgrader) moveData(ctx context.Context, dc provisioner.Docke
 		return fmt.Errorf("rename: %w", err)
 	}
 	state.renamed = true
-	newID, err := dc.CreateContainerSpec(ctx, spec)
+	newID, err := provisioner.CreateOnNewDataVolume(ctx, dc, spec)
 	if err != nil {
 		return fmt.Errorf("create: %w", err)
 	}

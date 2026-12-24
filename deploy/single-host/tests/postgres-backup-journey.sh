@@ -121,6 +121,19 @@ case "$st $out" in ACTIVE*" 5") ok "resumed with its rows" ;; *) ko "resume: $st
 archived "$PID" && ok "archiving goes on after the resume" || ko "no WAL shipped after the resume"
 kept_port "pause and resume"
 
+echo "== a paused database whose container was removed by hand comes back over its data"
+papi -X POST "$PAPI/provision/$PID/pause" -o /dev/null
+st=$(pwait "$PID" PAUSED)
+data=$($DOCKER inspect "excalibase-$PID-postgres" --format '{{range .Mounts}}{{.Name}}{{end}}')
+case "$data" in excalibase-vol-"$PID"-postgres-data*) ok "the data is in a named volume" ;; *) ko "volume: '$data'" ;; esac
+$DOCKER rm "excalibase-$PID-postgres" >/dev/null
+papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null
+st=$(pwait "$PID" ACTIVE)
+out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
+case "$st $out" in ACTIVE*" 5") ok "resumed with its rows" ;; *) ko "resume after the container was removed: $st ${out:0:200}" ;; esac
+archived "$PID" && ok "archiving goes on in the new container" || ko "no WAL shipped from the new container"
+kept_port "the container was set up again"
+
 echo "== postgres delete purges backups"
 pg_backup_now "$PRPID" >/dev/null
 keys=$(pg_keys "$PRPID" /)
@@ -130,6 +143,7 @@ st=$(pwait "$PRPID" PENDING_DELETION)
 case "$st" in PENDING_DELETION*) ok "copy pending deletion with its backups ($keys objects)" ;; *) ko "delete: $st" ;; esac
 $DOCKER exec excalibase-postgres psql -qU excalibase -d excalibase_platform \
   -c "UPDATE database_instances SET deletion_due_at = now() - interval '1 minute' WHERE project_id = '$PRPID'" >/dev/null
+copy_data=$($DOCKER volume ls -q --filter label=excalibase.project="$PRPID")
 for i in $(seq 110); do
   [ -z "$($DOCKER ps -aq --filter name="excalibase-$PRPID-postgres")" ] && [ "$(pg_keys "$PRPID" /)" = 0 ] && break
   sleep 10
@@ -137,3 +151,5 @@ done
 left=$(pg_keys "$PRPID" /)
 [ "${keys:-0}" -gt 0 ] && [ "$left" = 0 ] && [ -z "$($DOCKER ps -aq --filter name="excalibase-$PRPID-postgres")" ] \
   && ok "the grace period over, the copy and its backups are gone" || ko "after deletion: $left backup objects left"
+[ -n "$copy_data" ] && [ -z "$($DOCKER volume ls -q --filter label=excalibase.project="$PRPID")" ] \
+  && ok "its data volume went with it" || ko "data volumes before: '$copy_data', left: $($DOCKER volume ls -q --filter label=excalibase.project="$PRPID")"

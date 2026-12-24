@@ -22,6 +22,7 @@ import (
 // new container's first start ends as load says: "loaded", "failed", or ""
 // (it never ends).
 type upgradeEngine struct {
+	fakeVolumes
 	// firewallDown fails the check and every start; refuseStart only the starts,
 	// as when the firewall goes down after the check.
 	firewallDown, refuseStart bool
@@ -109,6 +110,7 @@ func (e *upgradeEngine) CreateContainerSpec(_ context.Context, spec provisioner.
 	if e.find(spec.Name) != nil {
 		return "", fmt.Errorf("the name %s is in use", spec.Name)
 	}
+	e.fakeVolumes.note(spec)
 	e.nextID++
 	id := fmt.Sprintf("new-id-%d", e.nextID)
 	e.byID[id] = &engineContainer{id: id, name: spec.Name, image: spec.Image, env: spec.Env, cmd: spec.Cmd}

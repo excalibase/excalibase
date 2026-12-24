@@ -77,6 +77,7 @@ func DocumentDBDatabaseSpec(projectID, major, dbName, password, owner string, li
 		Ports:      map[string]string{"5432": ports.Postgres, strconv.Itoa(config.DocumentDBGatewayPort): ports.Mongo},
 		Limits:     limits,
 		DataVolume: documentDBDataVolume,
+		Project:    projectID,
 		StopSignal: documentDBStopSignal,
 	}, nil
 }
@@ -181,7 +182,7 @@ func (p *DockerPostgreSQLProvisioner) provisionDocumentDB(ctx context.Context, r
 		return nil, err
 	}
 	cb(domain.StageContainerCreation)
-	containerID, err := p.docker.CreateContainerSpec(ctx, spec)
+	containerID, err := CreateOnNewDataVolume(ctx, p.docker, spec)
 	if err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}

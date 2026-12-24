@@ -1205,11 +1205,24 @@ docker volume prune        # with or without -a
 ```
 
 **Why.** A paused or suspended project is a stopped container, and so is any project for a short while
-after a reboot. Pruning removes stopped containers, and the platform cannot resume a project whose
-container is gone. A Postgres or DocumentDB project keeps its data in a volume Docker gave no name; once
-its container is gone nothing refers to that volume, and `--volumes` or `docker volume prune` deletes it
-with the data. MySQL data is in a named volume and is not deleted by these, but the project still loses
-its container.
+after a reboot. Pruning removes stopped containers.
+
+What happens to the data then depends on when the database was made:
+
+- A database made, restored or upgraded by this version or a later one keeps its data in a volume named
+  `excalibase-vol-<project id>-postgres-data` (or `-data-b`). Removing the container leaves the volume, and
+  resuming a paused or suspended project sets the database up again over it. Changes not yet copied to
+  the backup store went with the container, so a new backup is taken then, and a restore to a time
+  between the last copy and that backup is not possible. A project that still shows as active is not
+  set up again this way; its data stays in the volume.
+  `docker volume prune --all`, `podman volume prune`, and an old Docker's `volume prune` can still
+  delete it.
+- An older Postgres or DocumentDB database keeps its data in a volume Docker gave no name. Once its
+  container is gone nothing refers to that volume, and `--volumes` or `docker volume prune` deletes it
+  with the data. It moves to a named volume the next time it is restored in place or upgraded to a new
+  major version.
+- MySQL data is in a named volume and these commands leave it, but the platform cannot yet resume a
+  MySQL project whose container is gone; it can restore it from its backups.
 
 **To free disk instead:**
 
@@ -1225,6 +1238,5 @@ bigger.
 `docker compose down -v` is for removing the whole install: it deletes the platform's own records and,
 with the bundled object store, the backups.
 
-**If it happened.** Do not run anything else that removes volumes. A Postgres or DocumentDB project's data
-may still be on disk as an unused volume (`docker volume ls --filter dangling=true`); otherwise restore
-the project from its backups.
+**If it happened.** Do not run anything else that removes volumes. The data may still be on disk as an
+unused volume (`docker volume ls --filter dangling=true`); otherwise restore the project from its backups.

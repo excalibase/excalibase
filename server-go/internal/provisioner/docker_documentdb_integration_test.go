@@ -66,8 +66,34 @@ func TestDockerDocumentDBProjectServesMongoClientsFromTheHost(t *testing.T) {
 	assertCount(ctx, t, client.Database("shop").Collection("items"), 1)
 	_ = client.Disconnect(ctx)
 
+	// EXC-1273: both stopped containers removed by hand; the data volume brings the project back.
+	if err := p.Pause(ctx, result.Namespace, projectID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	for _, name := range []string{DocumentDBGatewayName(projectID), DatabaseContainerName(projectID)} {
+		if err := docker.RemoveContainerKeepingData(ctx, name); err != nil {
+			t.Fatalf("remove %s: %v", name, err)
+		}
+	}
+	inst := &domain.DatabaseInstance{ProjectID: projectID, DocumentDB: true, PostgresVersion: "17",
+		DatabaseName: result.DatabaseName, Username: result.Username, Namespace: result.Namespace}
+	brought, err := p.BringBack(ctx, inst, config.TierConfig{Memory: "1Gi", CPU: "1", Instances: 1})
+	if err != nil || brought == "" {
+		t.Fatalf("BringBack %q: %v", brought, err)
+	}
+	if err := p.Resume(ctx, brought, projectID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	client = mongoFromHost(ctx, t, docker, projectID, brought, result.Username, result.Password)
+	assertCount(ctx, t, client.Database("shop").Collection("items"), 1)
+	_ = client.Disconnect(ctx)
+	result.Namespace = brought
+
 	if err := p.Deprovision(ctx, result.Namespace, projectID); err != nil {
 		t.Fatalf("Deprovision: %v", err)
+	}
+	if left, err := ExistingDataVolumes(ctx, docker, projectID); err != nil || len(left) != 0 {
+		t.Fatalf("data volumes after deprovision: %v %v", left, err)
 	}
 	for _, name := range []string{DocumentDBGatewayName(projectID), DatabaseContainerName(projectID)} {
 		if state, err := docker.ContainerState(ctx, name); err != nil || state.Found {

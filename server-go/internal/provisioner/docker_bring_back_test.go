@@ -1,0 +1,94 @@
+package provisioner
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+func (f *fakeEngine) RemoveContainerKeepingData(ctx context.Context, id string) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, "keepdata:"+id)
+	f.mu.Unlock()
+	return f.RemoveContainer(ctx, id)
+}
+
+func pausedProject(documentDB bool) *domain.DatabaseInstance {
+	return &domain.DatabaseInstance{ProjectID: "shop-1a2b", DBType: domain.PostgreSQL, DocumentDB: documentDB,
+		PostgresVersion: "17", DatabaseName: "app", Username: "app_owner", Namespace: "gone-container"}
+}
+
+func (f *fakeEngine) holding(names ...string) *fakeEngine {
+	for _, name := range names {
+		_ = f.CreateVolume(context.Background(), name, "shop-1a2b")
+	}
+	return f
+}
+
+// EXC-1273: a database whose stopped container was removed by hand is set up again over its data volume.
+func TestBringBackCreatesTheRemovedContainerOverItsDataVolume(t *testing.T) {
+	for name, documentDB := range map[string]bool{"postgres": false, "documentdb": true} {
+		t.Run(name, func(t *testing.T) {
+			volume := DataVolumeNames("shop-1a2b")[1]
+			engine := newFakeEngine().holding(volume)
+			id, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(documentDB), testTier)
+			database := DatabaseContainerName("shop-1a2b")
+			if err != nil || id != database {
+				t.Fatalf("id %q: %v", id, err)
+			}
+			assertBroughtBack(t, engine, volume, documentDB)
+		})
+	}
+}
+
+func assertBroughtBack(t *testing.T, engine *fakeEngine, volume string, documentDB bool) {
+	t.Helper()
+	database := DatabaseContainerName("shop-1a2b")
+	spec := engine.specs[database]
+	if spec.DataVolumeName != volume || spec.Project != "shop-1a2b" || spec.DataVolume == "" || len(spec.Cmd) == 0 {
+		t.Fatalf("spec %+v", spec)
+	}
+	seeded, started := engine.indexOf("copy:"+database), engine.indexOf("start:"+database)
+	if seeded < 0 || started < seeded {
+		t.Fatalf("the WAL archive directory comes before the start: %v", engine.calls)
+	}
+	if gateway := engine.indexOf("create:"+DocumentDBGatewayName("shop-1a2b")) >= 0; gateway != documentDB {
+		t.Fatalf("gateway made %v: %v", gateway, engine.calls)
+	}
+}
+
+func TestBringBackLeavesWhatNeedsNoBringingBack(t *testing.T) {
+	name := DatabaseContainerName("shop-1a2b")
+	present := newFakeEngine().holding(DataVolumeNames("shop-1a2b")[0])
+	present.containers[name] = &fakeContainer{}
+	// An earlier database has no named volume: nothing here can bring it back.
+	for label, engine := range map[string]*fakeEngine{"container there": present, "no volume": newFakeEngine()} {
+		id, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier)
+		if err != nil || id != "" || slices.ContainsFunc(engine.calls, func(c string) bool { return strings.HasPrefix(c, "create:") }) {
+			t.Errorf("%s: id %q err %v calls %v", label, id, err, engine.calls)
+		}
+	}
+}
+
+func TestBringBackGuessesNoVolume(t *testing.T) {
+	names := DataVolumeNames("shop-1a2b")
+	engine := newFakeEngine().holding(names[0], names[1])
+	if _, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier); err == nil {
+		t.Fatal("two volumes: which holds the database is unknown")
+	}
+}
+
+func TestBringBackThatFailsKeepsTheData(t *testing.T) {
+	volume := DataVolumeNames("shop-1a2b")[0]
+	engine := newFakeEngine().holding(volume)
+	engine.failOn = "start:" + DatabaseContainerName("shop-1a2b")
+	if _, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier); err == nil {
+		t.Fatal("want the start's failure")
+	}
+	if engine.indexOf("keepdata:") < 0 || !engine.volumes[volume] || len(engine.containers) != 0 {
+		t.Fatalf("calls %v, volumes %v", engine.calls, engine.volumes)
+	}
+}

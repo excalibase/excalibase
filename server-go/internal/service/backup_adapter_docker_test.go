@@ -359,6 +359,7 @@ func TestDockerAdapter_List_FiltersByProjectID_NotByRequest(t *testing.T) {
 type fakeDockerClientForAdapter struct {
 	// onRemove runs while a container is being removed.
 	onRemove     func()
+	fakeVolumes
 	firewallMu   sync.Mutex
 	firewallDown bool
 	createdName  string
@@ -450,9 +451,6 @@ func (f *fakeDockerClientForAdapter) CopyToContainer(_ context.Context, _ string
 	return nil
 }
 
-func (f *fakeDockerClientForAdapter) CreateContainerSpec(ctx context.Context, spec provisioner.ContainerSpec) (string, error) {
-	return f.CreateContainer(ctx, spec.Name, spec.Image, spec.Env, spec.Ports, spec.Limits)
-}
 func (f *fakeDockerClientForAdapter) ContainerState(context.Context, string) (provisioner.ContainerState, error) {
 	return provisioner.ContainerState{Found: true, Running: true}, nil
 }
