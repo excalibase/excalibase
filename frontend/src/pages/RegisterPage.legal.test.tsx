@@ -8,7 +8,7 @@ import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
-const SENTENCE = 'By creating an account you agree to the Terms and the Acceptable Use Policy';
+const SENTENCE = 'By creating an account you agree to the Terms and the Acceptable Use Policy. Read our privacy policy.';
 
 function serve(deploymentMode: string, providers: string[]) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
@@ -32,7 +32,7 @@ const lines = () => screen.queryAllByText((_, el) => el?.tagName === 'P' && el.t
 describe('sign-up terms line', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('on the cloud it is under the button, with both links', async () => {
+  test('on the cloud it is under the button, with its links', async () => {
     serve('cloud', []);
     renderPage();
     await waitFor(() => expect(lines()).toHaveLength(1));
@@ -40,6 +40,9 @@ describe('sign-up terms line', () => {
     expect(button.compareDocumentPosition(lines()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', 'https://excalibase.io/terms/');
     expect(screen.getByRole('link', { name: 'Acceptable Use Policy' })).toHaveAttribute('href', 'https://excalibase.io/acceptable-use/');
+    // The privacy policy is something to read, not to agree to: it stands outside that sentence.
+    expect(screen.getByRole('link', { name: 'privacy policy' })).toHaveAttribute('href', 'https://excalibase.io/privacy/');
+    expect(lines()[0].textContent).not.toMatch(/agree[^.]*privacy/i);
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
