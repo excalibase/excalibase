@@ -73,6 +73,7 @@ var unmarked = map[string]string{
 	"provisioner/docker_postgresql_archive.go:SetArchiveTimeout:ExecInContainerStdin":   readAgain,
 	"provisioner/docker_postgresql_log_login.go:SetLogLinePrefix:ExecInContainerStdin":  readAgain,
 	"provisioner/docker_postgresql_memory_guard.go:SetMemoryGuard:ExecInContainerStdin": readAgain,
+	"service/mysql_binlog_recheck.go:serverOf:mysqlBatch":                               "mysqlBatch ends every batch with its own marker and refuses an answer without it",
 	"service/session_end.go:endClusterRoleSessions:ExecInPodStdin":                      "the primary's write position is read after the ending, and required",
 	"service/preview_database.go:fenceReaderGroup:roleSQLExecer":                        "the runner is used inside dbscript.Shell",
 	"service/credential_rotation.go:alterRolePassword:ExecInContainerStdin":             "the new password is proved by signing in with it",
