@@ -321,3 +321,20 @@ func TestMySQLShippingDoesNotFailOnAFileItCannotMeasure(t *testing.T) {
 		t.Error("a measure was noted for a file that was not measured")
 	}
 }
+
+// A shipped file sent again is measured again: the record is of one object.
+func TestMySQLReplayMeasureOfAReplacedFileIsNotReused(t *testing.T) {
+	lab := newMySQLAdapterLab(t, sourceKeys()...)
+	record := replaySource{size: 1, record: "record"}
+	lab.files.put("record", []byte(`{"size":1,"large":[]}`))
+	if _, kept := keptRecord(context.Background(), lab.files, "", record); !kept {
+		t.Fatal("the record of this object was not used")
+	}
+	record.size = 2
+
+	_, kept := keptRecord(context.Background(), lab.files, "", record)
+
+	if kept {
+		t.Fatal("the record of another object was used")
+	}
+}

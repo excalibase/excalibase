@@ -152,6 +152,11 @@ type mocoLab struct {
 	count string
 	// restoreMemory is the restored database's memory, 1Gi when empty.
 	restoreMemory string
+	// mocoAlone allows a restore that MOCO's own replay reaches, with no shipped tail.
+	mocoAlone bool
+	// replay shapes the restored server while it replays; replayed runs when the replay is done (EXC-1289).
+	replay   *k8s.MySQLReplayShape
+	replayed func(namespace, project string)
 }
 
 func newMOCOLab(t *testing.T, client *k8s.Client, instances int) *mocoLab {
@@ -290,7 +295,7 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	if err != nil {
 		t.Fatalf("plan the restore at %s: %v", point, err)
 	}
-	if tail == nil {
+	if tail == nil && !lab.mocoAlone {
 		t.Fatalf("a point past the backup needs the shipped binlogs")
 	}
 	project := lab.project + tag
@@ -305,7 +310,7 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	if lab.restoreMemory != "" {
 		memory = lab.restoreMemory
 	}
-	opts := k8s.MySQLClusterOpts{ProjectID: project, Namespace: namespace, Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: memory}, Image: image}
+	opts := k8s.MySQLClusterOpts{ProjectID: project, Namespace: namespace, Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: memory}, Image: image, Replay: lab.replay}
 	source := k8s.MySQLRestoreSource{Namespace: lab.namespace, ProjectID: lab.project, Point: mocoPoint, CredentialsSecret: k8s.MySQLRestoreSourceAccessName}
 	job := k8s.MySQLBackupOpts{ProjectID: project, Namespace: namespace, Plan: opts.Tier, Disk: "2Gi", Store: lab.mysql.BackupStore(lab.store)}
 	if err := lab.mysql.ApplyRestoredCluster(ctx, opts, source, job); err != nil {
@@ -316,6 +321,9 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	}
 	if err := lab.adapter.replayTail(ctx, namespace, project, tail); err != nil {
 		t.Fatalf("replayTail: %v", err)
+	}
+	if lab.replayed != nil {
+		lab.replayed(namespace, project)
 	}
 	count := lab.count
 	if count == "" {
