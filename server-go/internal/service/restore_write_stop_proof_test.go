@@ -29,6 +29,13 @@ type lateFailure struct {
 }
 
 func (f *lateFailure) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
+	f.mu.Lock()
+	later := f.replaced > 0
+	f.mu.Unlock()
+	// A rollback may close the rebuilt database: the figures are those of the first stop.
+	if later {
+		return f.InPlaceCluster.StopWrites(ctx, inst)
+	}
 	f.beforeStop()
 	f.stoppedAt = time.Now()
 	err := f.InPlaceCluster.StopWrites(ctx, inst)
@@ -120,6 +127,11 @@ func openSessionBeforeTheRestore(t *testing.T, run restoreRun) <-chan error {
 	go func() { ended <- run.session() }()
 	deadline := time.Now().Add(time.Minute)
 	for !run.stored(run.container())[900001] {
+		select {
+		case err := <-ended:
+			t.Fatalf("the open session ended before it wrote: %v", err)
+		default:
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the open session wrote nothing")
 		}
@@ -220,7 +232,11 @@ func runFailedRestore(ctx context.Context, t *testing.T, world *inPlaceWorld, re
 	if err := run.insert(run.container(), 1_000_000); err != nil {
 		t.Errorf("the database takes no writes after the restore: %v", err)
 	}
-	if writesStoppedOn(stopRowOf(t, world)) {
+	row, err := world.instances.FindByProjectID(run.project.ProjectID)
+	if err != nil || row == nil {
+		t.Fatalf("read the project: %v", err)
+	}
+	if writesStoppedOn(row) {
 		t.Error("the project still says its writes are stopped")
 	}
 }

@@ -65,6 +65,7 @@ func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
 	adapter := NewDockerBackupAdapter(DockerBackupAdapterConfig{Runner: client, Uploader: newFakeS3Uploader(),
 		Records: &fakeBackupRecordStore{}, Bucket: "it", Instances: world.instances})
 	adapter.SetDockerClient(docker)
+	adapter.SetStreamer(NewDockerStreamer(docker.RawClient()))
 	adapter.SetRestorePlanSource(&fakeRestorePlans{plan: RestorePlan{Tier: domain.Standard, Config: plan}})
 
 	run := restoreRun{cluster: adapter, project: &domain.DatabaseInstance{ProjectID: project}}
@@ -95,11 +96,14 @@ func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
 
 type containerSession func(container, statement string) (string, error)
 
+// asExtendedJSON has a DocumentDB session print documents as extended JSON, not as the bytes.
+const asExtendedJSON = "SET documentdb_core.bsonUseEJson = true;\n"
+
 func postgresInsert(documentDB bool, customer containerSession) func(string, int) error {
 	return func(container string, id int) error {
 		statement := fmt.Sprintf("INSERT INTO written VALUES (%d);", id)
 		if documentDB {
-			statement = fmt.Sprintf(`SELECT documentdb_api.insert_one('shop', 'written', '{"_id": %d}');`, id)
+			statement = asExtendedJSON + fmt.Sprintf(`SELECT documentdb_api.insert_one('shop', 'written', '{"_id": %d}');`, id)
 		}
 		out, err := customer(container, statement)
 		if err != nil {
@@ -116,7 +120,7 @@ func postgresStored(t *testing.T, documentDB bool, admin containerSession) func(
 	return func(container string) map[int]bool {
 		query := "SELECT id FROM written;"
 		if documentDB {
-			query = `SELECT (regexp_match(document::text, '"_id" : \{ "\$numberInt" : "([0-9]+)"'))[1] FROM documentdb_api.collection('shop', 'written');`
+			query = asExtendedJSON + `SELECT (regexp_match(document::text, '"_id" : \{ "\$numberInt" : "([0-9]+)"'))[1] FROM documentdb_api.collection('shop', 'written');`
 		}
 		out, err := admin(container, query)
 		if err != nil {
@@ -210,6 +214,20 @@ func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
 	}
 	run := restoreRun{cluster: adapter, project: &domain.DatabaseInstance{ProjectID: project}}
 	run.container = func() string { return container }
+	run.insert = func(_ string, id int) error {
+		out, err := customer(fmt.Sprintf("INSERT INTO written VALUES (%d);", id))
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+		}
+		return nil
+	}
+	run.stored = func(string) map[int]bool {
+		out, err := root("SELECT id FROM shop.written;")
+		if err != nil {
+			t.Fatalf("read the rows: %v: %s", err, out)
+		}
+		return storedIDs(out)
+	}
 	run.session = func() error {
 		_, err := customer("INSERT INTO written VALUES (900001);\nDO SLEEP(600);\nINSERT INTO written VALUES (900002);")
 		return err
