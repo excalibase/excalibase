@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
 	"net/url"
 	"strings"
 	"testing"
@@ -24,6 +23,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	excschema "github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
@@ -43,15 +43,11 @@ type smallDiskKube struct {
 }
 
 func (k *smallDiskKube) run(ctx context.Context, cmd []string) (string, error) {
-	code, reader, err := k.pg.Exec(ctx, cmd, tcexec.Multiplexed(), tcexec.WithUser("postgres"))
-	if err != nil {
-		return "", err
-	}
-	out, err := io.ReadAll(reader)
+	code, out, err := containerexec.Run(ctx, k.pg, cmd, tcexec.WithUser("postgres"))
 	if err == nil && code != 0 {
 		err = fmt.Errorf("exit %d: %s", code, out)
 	}
-	return string(out), err
+	return out, err
 }
 
 func (k *smallDiskKube) ExecInPod(ctx context.Context, _, _, _ string, cmd []string) (string, error) {
@@ -105,11 +101,8 @@ func startSmallDiskPostgres(t *testing.T) (*postgres.PostgresContainer, *sql.DB)
 		t.Fatal(err)
 	}
 	appPassword := testutil.FixturePassword("diskguard-app")
-	code, out, err := pg.Exec(ctx, []string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1",
-		"-c", "CREATE ROLE excalibase_app LOGIN PASSWORD '" + appPassword + "'", "-c", "GRANT ALL ON SCHEMA public TO excalibase_app"}, tcexec.Multiplexed())
-	if err != nil || code != 0 {
-		t.Fatalf("create the customer's login: %d %v %v", code, out, err)
-	}
+	containerexec.Must(ctx, t, pg, []string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1",
+		"-c", "CREATE ROLE excalibase_app LOGIN PASSWORD '" + appPassword + "'", "-c", "GRANT ALL ON SCHEMA public TO excalibase_app"})
 	customer, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
