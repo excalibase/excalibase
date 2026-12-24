@@ -81,7 +81,9 @@ var growCalls = []string{"WithStorageSize", "retieredCluster", "WithTier", "With
 // growBuilders compose those calls and write nothing themselves.
 var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "WithMySQLTier", "WithStorageSize", "WithTier", "WithTierReady", "WithDiskRescue", "WithPlanDisk",
 	// It renders a plan only to compare it with the running one.
-	"planChangeRestarts"}
+	"planChangeRestarts",
+	// The room checks themselves: they render the changed cluster to learn the volume to ask about (EXC-1260).
+	"requireRoomForPlan", "requireMySQLDiskGrowth"}
 
 func TestEveryVolumeThatGrowsIsCheckedForRoom(t *testing.T) {
 	found := volumeGrowingFunctions(t, ".", "../service", "../provisioner", "../warmpool", "../handler")
