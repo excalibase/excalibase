@@ -48,8 +48,8 @@ func (s *ProvisioningService) SetKeyRevocations(source KeyRevocations) {
 	s.keyRevocations.Store(&source)
 }
 
-// ReapplyAccess puts what the platform holds about access back on a restored database: the filed passwords, then
-// the revoked API keys. See InPlaceProjects.
+// ReapplyAccess puts what the platform holds about access back on a restored database: the filed passwords, the
+// revoked API keys and the Mongo users. See InPlaceProjects.
 func (s *ProvisioningService) ReapplyAccess(ctx context.Context, inst *domain.DatabaseInstance) error {
 	passwords := s.ReapplyCredentials(ctx, inst)
 	if passwords != nil && !errors.Is(passwords, ErrPreviewLoginPurge) {
@@ -58,17 +58,24 @@ func (s *ProvisioningService) ReapplyAccess(ctx context.Context, inst *domain.Da
 	if err := s.reapplyKeyRevokes(ctx, inst); err != nil {
 		return fmt.Errorf("apply the revoked API keys: %w", err)
 	}
+	if err := s.reapplyMongoUsers(ctx, inst); err != nil {
+		return fmt.Errorf("apply the Mongo users on record: %w", err)
+	}
 	return passwords
 }
 
-// readRevocationsAhead reads the record while the database is still there, so one that cannot be read refuses
-// the restore with nothing touched. What was read is kept until the returned release.
-func (s *ProvisioningService) readRevocationsAhead(ctx context.Context, projectID string, release func()) (func(), error) {
+// readRecordsAhead reads what a restore applies while the database is still there, so a record that cannot be
+// read refuses the restore with nothing touched. The revokes read are kept until the returned release.
+func (s *ProvisioningService) readRecordsAhead(ctx context.Context, inst *domain.DatabaseInstance, release func()) (func(), error) {
+	projectID := inst.ProjectID
 	source := s.keyRevocations.Load()
 	err := errNoKeyRevocations
 	if source != nil {
 		var read keyRevokes
 		if read, err = readRevocations(ctx, *source, projectID); err == nil {
+			err = s.checkMongoRecords(inst)
+		}
+		if err == nil {
 			s.readAhead.Store(projectID, read)
 			return func() { s.readAhead.Delete(projectID); release() }, nil
 		}

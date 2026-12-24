@@ -35,7 +35,7 @@ func (s *ProvisioningService) HoldForInPlaceRestore(ctx context.Context, project
 		release()
 		return nil, nil, fmt.Errorf("%w: %s is being restored", ErrProjectNotRestorable, projectID)
 	}
-	if release, err = s.readRevocationsAhead(ctx, projectID, release); err != nil {
+	if release, err = s.readRecordsAhead(ctx, inst, release); err != nil {
 		return nil, nil, err
 	}
 	return inst, release, nil
