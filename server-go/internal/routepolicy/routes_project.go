@@ -254,6 +254,7 @@ var runtimeRows = []Row{
 	{Methods: del, Pattern: "/internal/storage/{projectId}/{storageId}", Trust: trustNone, Auth: AuthRuntimeToken, Param: ParamProject, Owner: OwnerRuntimeSecret},
 
 	{Methods: post, Pattern: "/internal/email/send", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: "email:send", ServiceOnly: true, Note: "the auth service has no mail SDK of its own; a studio session is refused"},
+	{Methods: get, Pattern: "/api/revoked-api-keys", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Discloses: NoSecret, Capability: "projects:info:read", ServiceOnly: true, Note: "the engine's read of the revoked API key list (EXC-1221): project id, key number and time, never a key or a token; a row only refuses"},
 	{Methods: post, Pattern: "/internal/s3gateway/authorize", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
 	{Methods: post, Pattern: "/internal/s3gateway/buckets", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
 	{Methods: post, Pattern: "/internal/s3gateway/bucket", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},

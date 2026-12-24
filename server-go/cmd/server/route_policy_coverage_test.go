@@ -280,7 +280,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	deps.authHandler = handler.NewAuthHandler(users, tokens)
 	deps.svcAcctHandler = handler.NewServiceAccountHandler(users, tokens, nil)
 	deps.realtimeHandler = handler.NewRealtimeHandler(instances, platform.Orgs, nil)
-	deps.fnHandler = policyFunctionHandler(t, instances, functions)
+	deps.fnHandler = listingRevokedKeys(policyFunctionHandler(t, instances, functions))
 	deps.storageHandler = policyStorageHandler(t, instances)
 	deps.documentsHandler = handler.NewDocumentBrowserHandler(docbrowser.NewService(
 		docbrowser.NewGatewayConnector(docbrowser.GatewayConnectorConfig{Projects: instances}), docbrowser.Options{}))

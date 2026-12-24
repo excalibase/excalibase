@@ -50,7 +50,7 @@ func (s *countingSender) Send(_ context.Context, _ email.Message) (string, error
 
 // relayRouter builds the production router with the mail relay wired, and
 // returns the raw bearer token of each caller class.
-func relayRouter(t *testing.T, sender email.Sender) (http.Handler, callers) {
+func relayRouter(t *testing.T, sender email.Sender, tweaks ...func(*handlerDeps)) (http.Handler, callers) {
 	t.Helper()
 	instances := fakestore.NewInstances()
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
@@ -77,6 +77,9 @@ func relayRouter(t *testing.T, sender email.Sender) (http.Handler, callers) {
 
 	deps := matrixDeps(t, instances)
 	deps.internalEmail = handler.NewInternalEmailHandler(sender)
+	for _, tweak := range tweaks {
+		tweak(deps)
+	}
 	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
 	// The auth service calls the relay on the internal listener.
 	return custommw.MarkInternalListener(buildRouter(cfg, platform, instances, deps)), who

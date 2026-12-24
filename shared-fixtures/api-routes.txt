@@ -267,6 +267,7 @@ GET /api/provision/{projectId}/requests
 GET /api/provision/{projectId}/secrets
 GET /api/provision/{projectId}/slow-queries/
 GET /api/provision/{projectId}/snapshot/export
+GET /api/revoked-api-keys
 GET /api/schema/{projectId}/advisors/performance
 GET /api/schema/{projectId}/advisors/security
 GET /api/schema/{projectId}/backfills

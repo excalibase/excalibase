@@ -52,6 +52,7 @@ var ownerlessSessionRoutes = map[string]string{
 	"POST /internal/s3gateway/mpcomplete":    "refused to anyone but the S3 gateway's token (s3gateway:serve) by RequireCapability",
 	"POST /internal/s3gateway/mpabort":       "refused to anyone but the S3 gateway's token (s3gateway:serve) by RequireCapability",
 	"POST /internal/s3gateway/mpparts":       "refused to anyone but the S3 gateway's token (s3gateway:serve) by RequireCapability",
+	"GET /api/revoked-api-keys":              "refused to anyone but the engine's token (projects:info:read) by RequireCapability",
 	"POST /internal/email/send":              "refused to anyone but the auth service's token in the handler",
 	"POST /internal/ssh/authorize":           "refused to anyone but the SSH bastion's token (sshbastion:authorize) by RequireCapability",
 	"POST /internal/ssh/recheck":             "refused to anyone but the SSH bastion's token (sshbastion:recheck) by RequireCapability",
