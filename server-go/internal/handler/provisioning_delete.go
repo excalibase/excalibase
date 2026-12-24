@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"context"
 	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 )
 
@@ -32,12 +34,21 @@ func (h *ProvisioningHandler) delete(w http.ResponseWriter, r *http.Request, pro
 	// Read the row before it is removed: its backups, if the deletion is not
 	// purging them, outlive the only record that names them.
 	inst, _ := h.svc.GetInstance(projectID)
-	schedule := h.svc.ScheduleDeletion
+	var scheduled *domain.DatabaseInstance
+	var err error
 	if prefersRespondAsync(r) {
 		// The stop before the grace period takes a backup; answer once it is recorded.
-		schedule = h.svc.ScheduleDeletionInBackground
+		scheduled, err = h.svc.ScheduleDeletionInBackground(r.Context(), projectID, opts)
+	} else {
+		var ended bool
+		scheduled, ended, err = withinAnswerLimit(r, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+			return h.svc.ScheduleDeletion(ctx, projectID, opts)
+		})
+		if !ended {
+			h.answerDeletionStillRunning(w, projectID, projectID, opts.DeleteBackups != nil && *opts.DeleteBackups)
+			return
+		}
 	}
-	scheduled, err := schedule(r.Context(), projectID, opts)
 	if err != nil {
 		log.Printf("tenant=%s action=deprovision status=failed err=%v", tenant, err)
 		h.writeDeletionFailure(w, projectID, err)

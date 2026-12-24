@@ -26,6 +26,8 @@ type pausingStub struct {
 	err   error
 }
 
+func (p *pausingStub) useStore(store *storage.FileSystemStore) { p.store = store }
+
 func (p *pausingStub) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
 	if p.err != nil {
 		return p.err
@@ -53,8 +55,10 @@ func graceRouter(t *testing.T, pauser service.DeletionPauser) (chi.Router, *stor
 	orgs.AddOrg("org1", domain.Free)
 	svc.SetOrgStore(orgs)
 	withBackupTarget(t, svc)
-	if stub, ok := pauser.(*pausingStub); ok {
-		stub.store = store
+	if stub, ok := pauser.(interface {
+		useStore(*storage.FileSystemStore)
+	}); ok {
+		stub.useStore(store)
 	}
 	if pauser != nil {
 		svc.SetDeletionPauser(pauser)
