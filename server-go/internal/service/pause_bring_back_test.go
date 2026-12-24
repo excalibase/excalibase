@@ -118,3 +118,22 @@ func TestResumeBringsAMySQLDatabaseBack(t *testing.T) {
 		t.Fatalf("not brought back: %v", log)
 	}
 }
+
+// EXC-1288: a project already stuck in RESUMING over a removed container gets out: ACTIVE when there is
+// data to start from, PAUSED with the reason when there is none.
+func TestTheStuckResumeSweepEndsAResumeOfARemovedDatabase(t *testing.T) {
+	for want, pauser := range map[string]provisioner.Pauser{"ACTIVE": &returningPauser{brought: "new-id"}, "PAUSED": &goneDataPauser{}} {
+		log := []string{}
+		svc, store := pausedSingleHostProject(t, pauser, &log)
+		row, _ := store.FindByProjectID("shop-1a2b")
+		row.Status = string(domain.StatusResuming)
+		row.FailureReason = ErrResumeRetrying.Error()
+		if err := store.Update(row); err != nil {
+			t.Fatal(err)
+		}
+		_ = svc.ResumeStuck(context.Background(), "shop-1a2b", func() error { return nil })
+		if got, _ := store.FindByProjectID("shop-1a2b"); got.Status != want {
+			t.Errorf("status %q reason %q, want %s", got.Status, got.FailureReason, want)
+		}
+	}
+}
