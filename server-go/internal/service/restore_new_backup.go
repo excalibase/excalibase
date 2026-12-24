@@ -28,7 +28,9 @@ func (r *InPlaceRestore) backUpReplaced(ctx context.Context, cluster InPlaceClus
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replacedBackupLimit)
+	r.newBackups.Add(1)
 	go func() {
+		defer r.newBackups.Done()
 		defer cancel()
 		if err := backupper.BackupReplaced(ctx, inst); err != nil {
 			log.Printf("ERROR: in-place restore %s: back up the rebuilt database: %v", projectID, err)

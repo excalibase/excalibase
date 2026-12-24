@@ -186,8 +186,11 @@ func mysqlCutRestore(t *testing.T) *cutRestore {
 	return r
 }
 
+// run waits for the backup a restore starts beside its answer: its calls are cut like the others.
 func (r *cutRestore) run() error {
-	return r.restorer.Restore(context.Background(), r.cluster, r.request.TargetProjectID, r.request)
+	err := r.restorer.Restore(context.Background(), r.cluster, r.request.TargetProjectID, r.request)
+	r.restorer.newBackups.Wait()
+	return err
 }
 
 func (r *cutRestore) row(t *testing.T) *domain.DatabaseInstance {

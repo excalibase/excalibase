@@ -7,6 +7,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -158,6 +159,8 @@ type InPlaceRestore struct {
 	probe     DatabaseProbe
 	observers []StatusObserver
 	alerter   RestoreAlerter
+	// newBackups are the first backups of rebuilt databases that still run.
+	newBackups sync.WaitGroup
 }
 
 // InPlaceRestoreConfig wires an InPlaceRestore. Every field is required
