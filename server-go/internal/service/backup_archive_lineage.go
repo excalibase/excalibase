@@ -251,6 +251,11 @@ func (a *K8sBackupAdapter) onLiveHistory(ctx context.Context, src *domain.Databa
 	if len(files) == 0 && !asItWas {
 		return target, nil
 	}
+	if req.TargetTime != nil {
+		if err := a.refuseAbandonedTime(ctx, src.ProjectID, files, req.TargetTime.Time); err != nil {
+			return nil, err
+		}
+	}
 	var timeline int
 	if byID {
 		timeline, err = source.timelineOf(ctx, files, id, req.TargetTime)

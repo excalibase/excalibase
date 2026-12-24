@@ -297,6 +297,16 @@ func wireRestoreVerification(backupSvc *service.BackupService, vc vaultclient.Va
 	return nil
 }
 
+// wireRestoreHistory has a restore to a time checked against the restores that failed (EXC-1268).
+func wireRestoreHistory(adapter *service.K8sBackupAdapter, sqlStore storage.PlatformStore) {
+	if sqlStore == nil {
+		return
+	}
+	if history, ok := sqlStore.RestoreJobs().(service.InPlaceRestoreHistory); ok {
+		adapter.SetRestoreHistory(history)
+	}
+}
+
 func buildBackupService(
 	cfg config.AppConfig,
 	store storage.InstanceStore,
@@ -312,6 +322,7 @@ func buildBackupService(
 	k8sAdapter.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	k8sAdapter.SetQueryStats(true)
 	k8sAdapter.SetArchiveReader(service.AWSArchiveReaderFactory(backupUsePathStyle()))
+	wireRestoreHistory(k8sAdapter, sqlStore)
 	if nameLock := innerLockOf(sqlStore); nameLock != nil {
 		k8sAdapter.SetNameLock(nameLock)
 	}

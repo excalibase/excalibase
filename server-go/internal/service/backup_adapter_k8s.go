@@ -37,6 +37,8 @@ type K8sBackupAdapter struct {
 	// archiveReader reads the source archive's timelines; nil leaves a
 	// restore's choice of backup to the operator.
 	archiveReader ArchiveReaderFactory
+	// restoreHistory is which earlier restores failed; nil checks none.
+	restoreHistory InPlaceRestoreHistory
 	// instances is consulted before a restore creates anything, so a target
 	// id that is already registered is refused rather than built over.
 	instances storage.InstanceStore

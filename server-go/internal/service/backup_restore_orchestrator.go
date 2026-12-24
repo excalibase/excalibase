@@ -675,7 +675,7 @@ var publicRestoreFailures = []error{
 	ErrCopyBackupFailed,
 	ErrRestoreNotObserved, ErrRestoreTargetDeleting, ErrRestoreTargetInFuture,
 	ErrRestoreTargetNotArchived, ErrRestoreTargetNotReached, ErrRestoreBackupUnusable,
-	ErrRestoreTargetNoBackup, ErrRestoreBackupOffHistory,
+	ErrRestoreTargetNoBackup, ErrRestoreBackupOffHistory, ErrRestoreTimeInFailedRestore,
 	ErrRestoreDiskAbovePlan, ErrBackupStorageNotConfigured, ErrNotEnoughCapacity, storagebudget.ErrCountFailed,
 	ErrInPlaceRestoreUnsupported, ErrInPlaceNoBackups, ErrProjectOperationRunning,
 	ErrCopyNeedsBackups, ErrCopyNoBackupStore, ErrCopyNowUnsupported, ErrCopyNowNeedsRunning,
