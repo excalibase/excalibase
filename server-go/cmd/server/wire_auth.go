@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/endusers"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
@@ -88,12 +89,13 @@ func newSignupGuard(cfg config.AppConfig, counter ratelimit.Counter) *abuse.Sign
 // whose client id and secret are in the vault at oauth/studio/<provider>, and,
 // beside it, builds the GitHub verification of the limited trial (EXC-899). Both use the one GitHub
 // callback, so the sign-in handler hands verification callbacks over.
-func buildStudioOAuthHandlers(cfg config.AppConfig, vc vaultclient.VaultClient, sqlStore storage.PlatformStore, authHandler *handler.AuthHandler) (*handler.StudioOAuthHandler, *handler.TrustVerifyHandler) {
+func buildStudioOAuthHandlers(cfg config.AppConfig, vc vaultclient.VaultClient, sqlStore storage.PlatformStore, authHandler *handler.AuthHandler, mail email.Sender) (*handler.StudioOAuthHandler, *handler.TrustVerifyHandler) {
 	signIn := studiooauth.New(studioSignInProviders(), vc, sqlStore, cfg.StudioURL, &http.Client{Timeout: 15 * time.Second})
 	signIn.ActivityWindowDays = cfg.Trust.GitHubActivityWindowDays
 	configureAdminSignIn(cfg, signIn)
 	oauth := handler.NewStudioOAuthHandler(signIn, authHandler, sqlStore, cfg.StudioURL)
 	oauth.SetAdminHost(cfg.AdminHost)
+	oauth.SetLinkedSignInMail(handler.NewStudioAccountMailer(mail, cfg.StudioURL, cfg.EmailProductName), cfg.SupportEmail)
 	holder, ok := sqlStore.(interface {
 		Verifications(cooldownDays int) trust.VerificationStore
 	})

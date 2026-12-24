@@ -28,6 +28,11 @@ type StudioAccountMailData struct {
 	// ReviewURL is the Studio page that lists them.
 	Listed    []string
 	ReviewURL string
+	// Provider (google or github), LinkedAt and SupportEmail fill the notice that a sign-in was added.
+	Provider      string
+	LinkedAt      string
+	SupportEmail  string
+	ProviderLabel string
 }
 
 var errStudioAccountMail = errors.New("studio account mail needs plain addresses and an http(s) link")
@@ -99,6 +104,15 @@ Choose a new password at {{.LinkURL}} before you sign in again.
 If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.
 `
 
+const studioSignInLinkedHTML = studioAccountHTMLOpen + `<p>{{.ProviderLabel}} sign-in was added to your {{.ProductName}} account ({{.UserEmail}}) on {{.LinkedAt}}. That {{.ProviderLabel}} account can now sign in to it.</p>
+<p>If this was not you, secure your email and your {{.ProviderLabel}} account, then contact {{if .SupportEmail}}{{.SupportEmail}}{{else}}support{{end}} so we can remove the sign-in.</p>
+` + studioAccountHTMLClose
+
+const studioSignInLinkedText = `{{.ProviderLabel}} sign-in was added to your {{.ProductName}} account ({{.UserEmail}}) on {{.LinkedAt}}. That {{.ProviderLabel}} account can now sign in to it.
+
+If this was not you, secure your email and your {{.ProviderLabel}} account, then contact {{if .SupportEmail}}{{.SupportEmail}}{{else}}support{{end}} so we can remove the sign-in.
+`
+
 // prepareStudioAccountMail checks the recipient, the other address when one is
 // named, and the link when one is needed, and fills the product name.
 func prepareStudioAccountMail(d StudioAccountMailData, needsLink bool) (StudioAccountMailData, error) {
@@ -157,4 +171,15 @@ func BuildStudioEmailChangedEmail(d StudioAccountMailData) (Message, error) {
 // BuildStudioEmailRevertedEmail tells the restored address the change was undone and a new password is needed.
 func BuildStudioEmailRevertedEmail(d StudioAccountMailData) (Message, error) {
 	return buildStudioAccountMail(d, true, studioEmailRevertedHTML, studioEmailRevertedText, accountSubject("A change of address was undone on your "), "studio_email_reverted")
+}
+
+// BuildStudioSignInLinkedEmail tells an existing account that Google or GitHub can now sign in to it.
+func BuildStudioSignInLinkedEmail(d StudioAccountMailData) (Message, error) {
+	label, ok := methodLabel(d.Provider, "")
+	if !ok || d.Provider == "email" {
+		return Message{}, errAccountMethod
+	}
+	d.ProviderLabel = label
+	subject := func(product string) string { return label + " sign-in was added to your " + product + " account" }
+	return buildStudioAccountMail(d, false, studioSignInLinkedHTML, studioSignInLinkedText, subject, "studio_sign_in_linked")
 }

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
@@ -54,6 +55,13 @@ func (m *StudioAccountMailer) link(path, token string) string {
 func (m *StudioAccountMailer) PasswordChanged(user *domain.User, ip string) {
 	data := email.StudioAccountMailData{UserEmail: user.Email, IPAddress: ip}
 	m.send("studio_password_changed", user.ID, data, email.BuildStudioPasswordChangedEmail)
+}
+
+// SignInLinked tells an existing account that a provider can now sign in to it.
+func (m *StudioAccountMailer) SignInLinked(user *domain.User, provider, supportEmail string) {
+	data := email.StudioAccountMailData{UserEmail: user.Email, Provider: provider, SupportEmail: supportEmail,
+		LinkedAt: time.Now().UTC().Format("2 January 2006, 15:04 UTC")}
+	m.send("studio_sign_in_linked", user.ID, data, email.BuildStudioSignInLinkedEmail)
 }
 
 // ConfirmNewAddress mails the new address the link that confirms it.
