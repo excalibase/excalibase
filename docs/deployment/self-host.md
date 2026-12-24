@@ -287,5 +287,10 @@ backup of it after the upgrade (Operations → Backups → Trigger Backup). Unti
 then a restore to a later point in time can pick a backup from before that
 restore and fail.
 
+Such a project also has no record of that restore, so a restore by transaction
+id (`targetXid`), LSN (`targetLsn`) or restore point name (`targetName`) is not
+refused for it, and can land on a moment from the wrong history. Restore that
+project to a time (`targetTime`) or from a backup instead.
+
 After an upgrade, an app built on Alpine may need its project paused and resumed
 once: see [Upgrading: Alpine apps and their database](./docker-local.md#upgrading-alpine-apps-and-their-database).
