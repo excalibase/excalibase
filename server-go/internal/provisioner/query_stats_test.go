@@ -63,7 +63,7 @@ func TestDockerMySQLGrantQueryStatsRunsTheGrant(t *testing.T) {
 	if err := p.GrantQueryStats(context.Background(), result.Namespace, "p1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(engine.stdin) != before+1 || engine.stdin[before] != MySQLQueryStatsGrantSQL {
+	if len(engine.stdin) != before+1 || !strings.HasPrefix(engine.stdin[before], MySQLQueryStatsGrantSQL) {
 		t.Fatalf("stdin %v", engine.stdin[before:])
 	}
 }

@@ -44,18 +44,15 @@ func finished(ctx context.Context, script string, run Run) (string, error) {
 	if err != nil {
 		return out, err
 	}
-	rest := strings.TrimRight(out, "\n")
-	before, last := "", rest
-	if end := strings.LastIndexByte(rest, '\n'); end >= 0 {
-		before, last = rest[:end+1], rest[end+1:]
-	}
-	if strings.TrimSpace(last) != Done {
+	// What the script printed last may have no line break, so the marker is looked for at the end, not on a line.
+	before, found := strings.CutSuffix(strings.TrimRight(out, "\n"), Done)
+	if !found {
 		return "", ErrUnfinished
 	}
 	return before, nil
 }
 
-// Shell runs script in sh, which must stop on its first error (set -e).
+// Shell runs script in sh. The script's exit status stays its own.
 func Shell(ctx context.Context, script string, run Run) (string, error) {
-	return finished(ctx, ended(script)+"echo "+Done+"\n", run)
+	return finished(ctx, ended(script)+"rc=$?\necho "+Done+"\nexit $rc\n", run)
 }

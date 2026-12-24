@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"log"
 	"sort"
@@ -234,7 +235,7 @@ func (a *DockerBackupAdapter) bringUp(ctx context.Context, dc provisioner.Docker
 		return err
 	}
 	// A backup taken while a restore held the database closed carries that line.
-	if _, err := containerSQL(dc, containerID)(ctx, reopenHBASQL); err != nil {
+	if _, err := dbscript.Psql(ctx, reopenHBASQL, dbscript.Run(containerSQL(dc, containerID))); err != nil {
 		return fmt.Errorf("open the restored database: %w", err)
 	}
 	if err := a.restoreQueryStats(ctx, dc, seeded); err != nil {

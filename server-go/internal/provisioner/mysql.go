@@ -307,10 +307,9 @@ func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID,
 	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag}
 	runCtx, cancel := context.WithTimeout(ctx, p.statementTimeout)
 	defer cancel()
-	toPrimary := func(ctx context.Context, script string) (string, error) {
+	if _, err := dbscript.MySQL(runCtx, statements, func(ctx context.Context, script string) (string, error) {
 		return p.client.ExecInPodStdin(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd, script)
-	}
-	if _, err := dbscript.MySQL(runCtx, statements, toPrimary); err != nil {
+	}); err != nil {
 		reported := err.Error()
 		for _, secret := range secrets {
 			if secret != "" {

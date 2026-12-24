@@ -280,7 +280,7 @@ func TestDockerMySQLForgetEndUserSessions(t *testing.T) {
 	if err := p.ForgetEndUserSessions(context.Background(), result.Namespace, "p1"); err != nil {
 		t.Fatalf("ForgetEndUserSessions: %v", err)
 	}
-	if last := engine.stdin[len(engine.stdin)-1]; last != MySQLEndUserSessionsRevokeSQL {
+	if last := engine.stdin[len(engine.stdin)-1]; !strings.HasPrefix(last, MySQLEndUserSessionsRevokeSQL) {
 		t.Fatalf("stdin %s", last)
 	}
 	engine.stdinAnswer = func(string, []string, string) (string, error) { return "", errors.New("exit code 1") }

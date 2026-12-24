@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"strings"
 	"testing"
@@ -205,7 +206,17 @@ func (e *upgradeEngine) ExecInContainer(_ context.Context, id string, cmd []stri
 	return 0, nil
 }
 
-func (e *upgradeEngine) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+// ExecInContainerStdin answers for the script itself, then prints the end marker a script that ran prints.
+func (e *upgradeEngine) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+	script, marked := strings.CutSuffix(stdin, "rc=$?\necho "+dbscript.Done+"\nexit $rc\n")
+	out, err := e.answer(ctx, id, cmd, script)
+	if marked && err == nil {
+		out += dbscript.Done + "\n"
+	}
+	return out, err
+}
+
+func (e *upgradeEngine) answer(_ context.Context, id string, cmd []string, stdin string) (string, error) {
 	proxyexec.Check(cmd)
 	c := e.find(id)
 	if c == nil || !c.running {

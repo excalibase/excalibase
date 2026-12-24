@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"log"
 	"sort"
 	"strconv"
@@ -20,7 +21,14 @@ func mysqlRootClient() []string {
 
 // run feeds statements to the root client and returns what it printed.
 func (p *DockerMySQLProvisioner) run(ctx context.Context, container, statements string) (string, error) {
-	return p.docker.ExecInContainerStdin(ctx, container, mysqlRootClient(), statements)
+	return dbscript.MySQL(ctx, statements, p.into(container))
+}
+
+// into feeds the root client, for dbscript.
+func (p *DockerMySQLProvisioner) into(container string) dbscript.Run {
+	return func(ctx context.Context, script string) (string, error) {
+		return p.docker.ExecInContainerStdin(ctx, container, mysqlRootClient(), script)
+	}
 }
 
 // runSecret runs statements that carry passwords. mysql echoes a failed

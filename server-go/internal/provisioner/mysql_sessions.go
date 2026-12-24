@@ -78,9 +78,7 @@ func endMySQLSessions(ctx context.Context, query mysqlQuery, user string) error 
 
 // EndUserSessions ends the user's sessions on the single host's mysqld.
 func (p *DockerMySQLProvisioner) EndUserSessions(ctx context.Context, namespace, _, user string) error {
-	return endMySQLSessions(ctx, func(ctx context.Context, statements string) (string, error) {
-		return p.run(ctx, namespace, statements)
-	}, user)
+	return endMySQLSessions(ctx, mysqlQuery(p.into(namespace)), user)
 }
 
 // EndUserSessions ends the user's sessions on the primary, then on each

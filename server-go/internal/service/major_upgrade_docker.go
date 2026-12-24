@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"log"
 	"strings"
 	"time"
@@ -79,7 +80,9 @@ func (u *DockerMajorUpgrader) engine() (provisioner.DockerClient, provisioner.Co
 }
 
 func runScript(ctx context.Context, dc provisioner.DockerClient, container, script string) (string, error) {
-	return dc.ExecInContainerStdin(ctx, container, []string{"sh", "-s"}, script)
+	return dbscript.Shell(ctx, script, func(ctx context.Context, script string) (string, error) {
+		return dc.ExecInContainerStdin(ctx, container, []string{"sh", "-s"}, script)
+	})
 }
 
 // Preflight runs the database checks in the project's container. See
