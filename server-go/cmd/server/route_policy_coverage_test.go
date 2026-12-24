@@ -126,6 +126,12 @@ func policyRouterWith(t *testing.T, shape func(*domain.DatabaseInstance)) (*poli
 // policyRouterTweaked is policyRouterWith with the handler dependencies changed before the router is built.
 func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), tweak func(*handlerDeps)) (*policyHarness, []principal) {
 	t.Helper()
+	return policyRouterInMode(t, "cloud", shape, tweak)
+}
+
+// policyRouterInMode is policyRouterTweaked for a deployment of the given mode.
+func policyRouterInMode(t *testing.T, mode string, shape func(*domain.DatabaseInstance), tweak func(*handlerDeps)) (*policyHarness, []principal) {
+	t.Helper()
 	instances := fakestore.NewInstances()
 	seedProjects := func() {
 		projectA := &domain.DatabaseInstance{ProjectID: matrixProjectA, OrgID: matrixOrgA, Status: "ACTIVE"}
@@ -146,7 +152,7 @@ func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), twe
 	functions := edgefn.NewFunctionStore(t.TempDir())
 	seedPolicyFunction(t, functions)
 
-	cfg := offeringEverything(t, config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true, MySQLEnabled: true})
+	cfg := offeringEverything(t, config.AppConfig{DeploymentMode: mode, AppHostingEnabled: true, MySQLEnabled: true})
 	deps := policyDeps(t, instances, platform, functions)
 	// The matrix tests who each route admits, not the admin host's fence, which
 	// admin_host_wiring_test.go covers: leave the console reachable on any host.

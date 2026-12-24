@@ -259,9 +259,17 @@ the unseal key. After a restart, run
 `docker exec -it excalibase-provisioning excalibase-provisioning vault unseal`
 and give it this token and then the key. Once the vault is open you can sign in
 with your authenticator again, and make new recovery codes on your account's
-security page. To take the token back, delete its service account
-(`DELETE /api/admin/service-accounts/unlock-vault`). Unseals made with it are in the
-audit log under the service account's name.
+security page.
+
+To take the token back, delete its service account by **name** (an id answers 404
+and the token stays valid), then check that the token is gone, `401` here:
+
+```bash
+curl -s -X DELETE $STUDIO/api/admin/service-accounts/unlock-vault -H "Authorization: Bearer $TOKEN"
+curl -s -o /dev/null -w '%{http_code}\n' $STUDIO/api/auth/me -H "Authorization: Bearer <the unlock token>"
+```
+
+Unseals made with it are in the audit log under the service account's name.
 
 **Lost the key before you saved it** (the page was closed or reloaded)? While
 the vault is still open, that is before provisioning restarts, an admin who has
