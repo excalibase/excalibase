@@ -3,6 +3,7 @@ import { useCallback, useEffect } from 'react';
 import { api } from '../api/client';
 import { useSSE } from './useSSE';
 import { useProjectRead } from './useProjectGate';
+import { mergeLogText, newestLogTime } from '../utils/logMerge';
 import { PROJECT_FOLLOW_MS, RESPOND_ASYNC, settleProject } from './projectFollow';
 import type { DatabaseInstance, DatabaseSettings, ProvisioningRequest, CredentialsResponse, BackupConfig, BackupInfo, RotatedCredentials, WithPassword } from '../types';
 
@@ -413,15 +414,29 @@ export interface LogPage {
   notOffered?: string;
 }
 
+const RANGE_HOURS: Readonly<Record<string, number>> = { '1h': 1, '6h': 6, '24h': 24, '7d': 168 };
+// When no held line states a time, a poll asks from a little before the last read: the store gets lines late.
+const UNTIMED_POLL_OVERLAP_MS = 60_000;
+
 export const useLogSearch = (projectId: string, lines: number = 100, { since, search, live = true }: LogQuery = {}) => {
-  const params = new URLSearchParams({ lines: String(lines) });
-  if (since) params.set('since', since);
-  if (search) params.set('q', search);
+  const queryClient = useQueryClient();
+  const queryKey = ['logs', projectId, lines, since ?? '', search ?? ''];
   return useQuery({
-    queryKey: ['logs', projectId, lines, since ?? '', search ?? ''],
+    queryKey,
+    // With lines already held for this very question, a fetch is a poll: it asks from the last one and adds (EXC-1266).
     queryFn: async () => {
-      const response = await api.get<LogPage>(`/provision/${projectId}/logs?${params.toString()}`);
-      return response.data;
+      const held = queryClient.getQueryData<LogPage>(queryKey);
+      const after = held && !held.notOffered
+        ? newestLogTime(held.logs) ?? (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) - UNTIMED_POLL_OVERLAP_MS
+        : null;
+      const params = new URLSearchParams({ lines: String(lines) });
+      if (since) params.set('since', since);
+      if (search) params.set('q', search);
+      if (after) params.set('after', String(after));
+      const { data } = await api.get<LogPage>(`/provision/${projectId}/logs?${params.toString()}`);
+      if (!held || !after || data.notOffered) return data;
+      const rangeStart = Date.now() - (RANGE_HOURS[since ?? '1h'] ?? 1) * 3_600_000;
+      return { ...data, logs: mergeLogText(held.logs, data.logs, lines, rangeStart) };
     },
     enabled: !!projectId,
     refetchInterval: live ? 15000 : false,

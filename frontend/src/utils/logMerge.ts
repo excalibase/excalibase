@@ -125,3 +125,47 @@ export function orderLines(held: ReadonlyMap<string, LogLine>): { timed: LogLine
 export function matchesText(line: LogLine, term: string): boolean {
   return term === '' || line.text.toLowerCase().includes(term.toLowerCase());
 }
+
+// The database log is plain text. A live-tail poll answers only what is new since the last line, to be added to
+// what is shown (EXC-1266).
+interface StampedLine {
+  readonly text: string;
+  readonly timeMs: number | null;
+}
+
+// A line with no time of its own goes with the line before it in the same answer, or the first timed one after.
+function stamped(logs: string): StampedLine[] {
+  const texts = logs.split('\n').filter((text) => text.trim() !== '');
+  const own = texts.map(databaseLineTime);
+  let last: number | null = own.find((time) => time !== null) ?? null;
+  return texts.map((text, i) => {
+    last = own[i] ?? last;
+    return { text, timeMs: last };
+  });
+}
+
+export function newestLogTime(logs: string): number | null {
+  const times = stamped(logs).flatMap((line) => (line.timeMs === null ? [] : [line.timeMs]));
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+// The stored log answers newest first, the live one oldest first; null when the lines do not say.
+function newestFirst(lines: readonly StampedLine[]): boolean | null {
+  const first = lines[0]?.timeMs ?? null;
+  const last = lines.at(-1)?.timeMs ?? null;
+  return first === null || last === null || first === last ? null : first > last;
+}
+
+export function mergeLogText(held: string, incoming: string, cap: number, sinceMs: number): string {
+  const before = stamped(held);
+  const after = stamped(incoming);
+  const known = new Set(before.map((line) => line.text));
+  const fresh = after.filter((line) => !known.has(line.text));
+  const descending = newestFirst(before) ?? newestFirst(after) ?? true;
+  const all = descending ? [...fresh, ...before] : [...before, ...fresh];
+  const sorted = all
+    .filter((line) => line.timeMs === null || line.timeMs >= sinceMs)
+    .sort((a, b) => (descending ? -1 : 1) * ((a.timeMs ?? 0) - (b.timeMs ?? 0)));
+  const kept = descending ? sorted.slice(0, cap) : sorted.slice(-cap);
+  return kept.map((line) => `${line.text}\n`).join('');
+}

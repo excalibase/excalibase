@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { addLines, appLineTime, databaseLineTime, matchesText, orderLines, validTime, type LogLine } from './logMerge';
+import { addLines, appLineTime, databaseLineTime, matchesText, orderLines, validTime, type LogLine, mergeLogText, newestLogTime } from './logMerge';
 
 const empty = new Map<string, LogLine>();
 const add = (...args: Parameters<typeof addLines>) => addLines(...args).held;
@@ -108,5 +108,30 @@ describe('text match', () => {
     expect(matchesText(line, 'boom')).toBe(true);
     expect(matchesText(line, 'nope')).toBe(false);
     expect(matchesText(line, '')).toBe(true);
+  });
+});
+
+describe('mergeLogText (EXC-1266)', () => {
+  const at = (s: number, text: string) => `2026-12-24 09:00:${String(s).padStart(2, '0')}.000 UTC [1] LOG: ${text}`;
+  const all = Date.parse('2026-12-24T08:00:00Z');
+
+  test('adds what a poll brings on the newest end, once, whichever way the answer runs', () => {
+    expect(mergeLogText(`${at(2, 'b')}\n${at(1, 'a')}\n`, `${at(3, 'c')}\n${at(2, 'b')}\n`, 10, all))
+      .toBe(`${at(3, 'c')}\n${at(2, 'b')}\n${at(1, 'a')}\n`);
+    expect(mergeLogText(`${at(1, 'a')}\n${at(2, 'b')}\n`, `${at(3, 'c')}\n${at(2, 'b')}\n`, 10, all))
+      .toBe(`${at(1, 'a')}\n${at(2, 'b')}\n${at(3, 'c')}\n`);
+  });
+
+  test('keeps the newest lines asked for and drops those older than the range', () => {
+    const held = `${at(2, 'b')}\n${at(1, 'a')}\n`;
+    expect(mergeLogText(held, `${at(3, 'c')}\n`, 2, all)).toBe(`${at(3, 'c')}\n${at(2, 'b')}\n`);
+    expect(mergeLogText(held, '', 10, Date.parse('2026-12-24T09:00:02Z'))).toBe(`${at(2, 'b')}\n`);
+  });
+
+  test('a line with no time stays beside the line it came with, and the newest time is found', () => {
+    expect(mergeLogText(`${at(2, 'b')}\ncontinued\n${at(1, 'a')}\n`, `${at(3, 'c')}\n`, 10, all))
+      .toBe(`${at(3, 'c')}\n${at(2, 'b')}\ncontinued\n${at(1, 'a')}\n`);
+    expect(newestLogTime(`${at(2, 'b')}\nplain\n${at(5, 'e')}\n`)).toBe(Date.parse('2026-12-24T09:00:05Z'));
+    expect(newestLogTime('plain\n')).toBeNull();
   });
 });

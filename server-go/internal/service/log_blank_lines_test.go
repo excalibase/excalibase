@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // shippedLoki answers as Loki does with what the collector ships: every stored line still ends with its newline
@@ -16,17 +18,46 @@ import (
 type shippedLoki struct {
 	lines  []string // oldest first
 	limits []int
+	starts []time.Time
 }
 
 func (f *shippedLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	f.limits = append(f.limits, limit)
+	start, _ := strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
+	f.starts = append(f.starts, time.Unix(0, start))
+	keep := lineFilters(r.URL.Query().Get("query"))
 	var values [][]string
 	for i := len(f.lines) - 1; i >= 0 && len(values) < limit; i-- {
+		if !keep(f.lines[i]) {
+			continue
+		}
 		values = append(values, []string{strconv.Itoa(1000 + i), f.lines[i] + "\n"})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"result": []map[string]any{{"values": values}}}})
 }
+
+var lineFilter = regexp.MustCompile(` (\|~|!~|!=) ("(?:[^"\\]|\\.)*")`)
+
+// lineFilters is the query's line filters as Loki applies them, one after another.
+func lineFilters(query string) func(string) bool {
+	found := lineFilter.FindAllStringSubmatch(query, -1)
+	return func(line string) bool {
+		for _, filter := range found {
+			operand, _ := strconv.Unquote(filter[2])
+			switch {
+			case filter[1] == "|~" && !regexp.MustCompile(operand).MatchString(line),
+				filter[1] == "!~" && regexp.MustCompile(operand).MatchString(line),
+				filter[1] == "!=" && strings.Contains(line, operand):
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// noiseLine is a line the query cannot tell from the database's own: only the reader drops it.
+const noiseLine = `{"level":"info","logger":"postgres","msg":"LOG:  ending log output to stderr","logging_pod":"x-1"}`
 
 func customerRecord(n int) string {
 	return fmt.Sprintf(`{"level":"info","logger":"postgres","msg":"record","record":{"log_time":"t%d","process_id":"7",`+
@@ -44,6 +75,48 @@ func shippedLog(customer, operator int) []string {
 		lines = append(lines, operatorLine)
 	}
 	return lines
+}
+
+func noisyLog(customer, noise int) []string {
+	lines := shippedLog(customer, 0)
+	for range noise {
+		lines = append(lines, noiseLine)
+	}
+	return lines
+}
+
+// A live-tail poll reads from the last line it holds and no more, however little is left after filtering.
+func TestAPollReadsOnceAndOnlyFromTheLastLine(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	loki := &shippedLoki{lines: noisyLog(20, 300)}
+	server := httptest.NewServer(loki)
+	defer server.Close()
+	svc.SetLokiURL(server.URL)
+	after := time.Now().Add(-time.Minute)
+	if _, err := svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 10, Since: time.Hour, After: after}); err != nil {
+		t.Fatal(err)
+	}
+	if len(loki.limits) != 1 || loki.limits[0] != 10 {
+		t.Fatalf("limits = %v, want one read of 10", loki.limits)
+	}
+	if early := after.Sub(loki.starts[0]); early < 0 || early > 5*time.Second {
+		t.Fatalf("read started %v before the last line", early)
+	}
+}
+
+// A last line older than the range does not widen it.
+func TestAPollNeverReadsFurtherBackThanTheRange(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	loki := &shippedLoki{lines: []string{customerRecord(1)}}
+	server := httptest.NewServer(loki)
+	defer server.Close()
+	svc.SetLokiURL(server.URL)
+	if _, err := svc.SearchLogs(context.Background(), testOpsDB, LogSearch{Lines: 10, Since: time.Hour, After: time.Now().Add(-48 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if back := time.Since(loki.starts[0]); back > time.Hour+time.Minute {
+		t.Fatalf("read %v back", back)
+	}
 }
 
 func searchShipped(t *testing.T, projectID string, lines []string, asked int) (string, *shippedLoki) {
@@ -71,9 +144,26 @@ func TestStoredLinesComeBackWithoutBlankLines(t *testing.T) {
 	}
 }
 
-// The lines asked for are counted after the platform's own are left out.
+// The query leaves the platform's lines in the store, so the limit counts the database's lines.
+func TestTheQueryLeavesThePlatformsLinesInTheStore(t *testing.T) {
+	lines := shippedLog(20, 300)
+	for _, user := range []string{platformLogRoles[0], "cnpg_metrics_exporter", "held_restore_0123456789abcdef"} {
+		lines = append(lines, strings.Replace(customerRecord(99), `"user_name":"app"`, `"user_name":"`+user+`"`, 1))
+	}
+	lines = append(lines, strings.Replace(customerRecord(98), `"user_name":"app"`, `"backend_type":"walsender"`, 1),
+		`{"level":"info","ts":"x","msg":"no logger","logging_pod":"x-1"}`)
+	logs, loki := searchShipped(t, testOpsDB, lines, 10)
+	if got := strings.Count(logs, "\n"); got != 10 || !strings.HasPrefix(logs, "t19 ") {
+		t.Fatalf("logs = %q", logs)
+	}
+	if len(loki.limits) != 1 {
+		t.Fatalf("limits = %v, want one read", loki.limits)
+	}
+}
+
+// The lines asked for are counted after what only the reader drops.
 func TestPlatformLinesDoNotUseUpTheLinesAskedFor(t *testing.T) {
-	logs, loki := searchShipped(t, testOpsDB, shippedLog(20, 300), 10)
+	logs, loki := searchShipped(t, testOpsDB, noisyLog(20, 300), 10)
 	if got := strings.Count(logs, "\n"); got != 10 {
 		t.Fatalf("%d lines, want 10: %q", got, logs)
 	}

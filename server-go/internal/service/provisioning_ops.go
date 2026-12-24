@@ -112,6 +112,9 @@ type LogSearch struct {
 	// Since is how far back Loki is searched; zero is an hour. The live pod log
 	// has only what the pod printed since it started.
 	Since time.Duration
+	// After marks a live-tail poll: the time of the last line the caller holds. A poll reads from there and no
+	// further, and is never read a second time.
+	After time.Time
 	// singleHost is the project's mode, set by SearchProjectLogs: the marker hides plain lines only there.
 	singleHost bool
 }
@@ -148,6 +151,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 		return LogPage{}, err
 	}
 	search.singleHost = inst.DeploymentMode == domain.ModeDocker
+	search = search.fromLastLine(time.Now())
 	if s.k8sClient == nil || search.singleHost {
 		return s.searchSingleHostLogs(ctx, inst, search)
 	}
@@ -158,7 +162,7 @@ func (s *ProvisioningService) SearchProjectLogs(ctx context.Context, projectID s
 
 	lokiAnswered := false
 	if s.lokiURL != "" {
-		out, err := s.getLogsFromLoki(ctx, s.lokiURL, databaseLogSelector(inst), projectID, search)
+		out, err := s.getLogsFromLoki(ctx, s.lokiURL, databaseLinesOnly(databaseLogSelector(inst), inst), projectID, search)
 		if err == nil && out != "" {
 			page.Lines = out
 			return page, nil

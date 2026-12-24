@@ -3,9 +3,14 @@ package service
 import (
 	"cmp"
 	"log"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/platformsql"
 )
 
 // maxLogLines is the most lines one search returns, from Loki or the pod log.
@@ -42,6 +47,50 @@ func storedLine(line string) string {
 	return strings.TrimRight(line, "\r\n")
 }
 
+// logPollOverlap has a poll read its last line again, so rounding to whole seconds loses none; the caller drops it.
+const logPollOverlap = 2 * time.Second
+
+// fromLastLine narrows a poll's window to what is new since its last line, never widening the range asked for.
+func (s LogSearch) fromLastLine(now time.Time) LogSearch {
+	if s.After.IsZero() {
+		return s
+	}
+	window := s.Since
+	if window <= 0 {
+		window = defaultLogSearchWindow
+	}
+	s.Since = min(window, max(now.Sub(s.After), 0)+logPollOverlap)
+	return s
+}
+
+// databaseLinesOnly has the store leave out the lines the reader would drop, so a read's limit counts the database's
+// own. The reader still judges every line. Only a record's own fields can match: inside a message a quote is escaped.
+func databaseLinesOnly(selector string, inst *domain.DatabaseInstance) string {
+	switch {
+	case inst.DeploymentMode == domain.ModeDocker:
+		return selector + " != " + strconv.Quote(platformsql.Marker)
+	case inst.DBType == domain.MySQL:
+		return selector + " !~ " + strconv.Quote(mysqlPlatformAccount.String())
+	}
+	return selector + " |~ " + strconv.Quote(cnpgDatabaseLine) + " !~ " + strconv.Quote(cnpgPlatformRecord)
+}
+
+// cnpgDatabaseLine is a plain line, or one CloudNativePG logs for PostgreSQL or pgaudit.
+const cnpgDatabaseLine = `^[^{]|"logger":"(` + cnpgPostgresLogger + `|` + cnpgAuditLogger + `)"`
+
+// cnpgPlatformRecord is ofThePlatform as the stored line writes it.
+var cnpgPlatformRecord = `"backend_type":"walsender"|"user_name":"(` + quotedAlternatives(platformLogRoles) +
+	`|held_restore_[0-9a-f]{16})"`
+
+// quotedAlternatives is a regular expression's choice between the words, each taken literally.
+func quotedAlternatives(words []string) string {
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = regexp.QuoteMeta(word)
+	}
+	return strings.Join(quoted, "|")
+}
+
 // readShown asks a source for the first lines of a search. Lines that are not the customer's are left out after the
 // read, so when the source had more and fewer than asked are left, it is read once more for the whole cap. read
 // answers the raw text and how many lines the source gave.
@@ -51,7 +100,7 @@ func readShown(search LogSearch, first int, newestFirst bool, read func(limit in
 		return "", err
 	}
 	shown := publicLogLines(raw, search, newestFirst)
-	if got < first || first >= maxLogLines || strings.Count(shown, "\n") >= clampLogLines(search.Lines) {
+	if !search.After.IsZero() || got < first || first >= maxLogLines || strings.Count(shown, "\n") >= clampLogLines(search.Lines) {
 		return shown, nil
 	}
 	raw, _, err = read(maxLogLines)
