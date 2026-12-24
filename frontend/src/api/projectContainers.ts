@@ -32,7 +32,9 @@ export interface ProjectContainer {
 
 export const PROVISIONING = 'PROVISIONING';
 const POLL_MS = 3000;
-const containersKey = ['project-containers'] as const;
+// Under the database list's key: whatever makes that one stale (a create, a delete, a cancelled deletion, a
+// restore into a new project) makes this one stale too. The plan count reads it.
+export const containersKey = ['instances', 'containers'] as const;
 
 export const isBuilding = (container: ProjectContainer | undefined): boolean =>
   container?.services.some((service) => service.status === PROVISIONING) ?? false;

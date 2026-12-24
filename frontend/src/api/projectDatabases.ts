@@ -3,6 +3,7 @@ import { api } from './client';
 import { useApps, type App } from './apps';
 import {
   containerOfDatabase,
+  containersKey,
   useContainerOfDatabase,
   type ContainerService,
   type ProjectContainer,
@@ -130,7 +131,7 @@ export type SiblingsState =
 export function useDatabaseSiblings(databaseId: string, open: boolean): SiblingsState {
   const instances = useInstances(open);
   const list = useQuery({
-    queryKey: ['project-containers'],
+    queryKey: containersKey,
     queryFn: async () => (await api.get<ProjectContainer[]>('/projects')).data,
     enabled: open,
     staleTime: 0,
