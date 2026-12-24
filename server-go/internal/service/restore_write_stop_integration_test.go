@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,10 +89,18 @@ func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
 		_, err := customer(provisioner.DatabaseContainerName(project), first+"\nSELECT pg_sleep(600);\n"+last)
 		return err
 	}
-	run.whileStopped = closedPostgresCheck(t, run, documentDB, func(container, statement string) (string, error) {
-		return psql(container, "postgres", statement)
-	})
+	run.whileStopped = closedPostgresCheck(t, run)
+	jobs := func() {
+		if documentDB {
+			requireNoCustomerJobs(t, run.container(), result.Username, result.Password, func(container string, args []string, statement string) (string, error) {
+				return docker.ExecInContainerStdin(ctx, container, args, statement)
+			})
+		}
+	}
+	jobs()
 	runFailedRestore(ctx, t, world, restorer, run)
+	// And on the database the restore built.
+	jobs()
 }
 
 type containerSession func(container, statement string) (string, error)
@@ -130,22 +139,8 @@ func postgresStored(t *testing.T, documentDB bool, admin containerSession) func(
 	}
 }
 
-// closedPostgresCheck looks at the closed database. DocumentDB ships the
-// pg_cron scheduler, so a job inside the database is running there.
-func closedPostgresCheck(t *testing.T, run restoreRun, documentDB bool, admin containerSession) func() {
-	if documentDB {
-		job := "CREATE TABLE ticks (at timestamptz DEFAULT now()); SELECT cron.schedule('ws-tick', '2 seconds', 'INSERT INTO ticks DEFAULT VALUES');"
-		if out, err := admin(run.container(), job); err != nil {
-			t.Fatalf("schedule the job: %v: %s", err, out)
-		}
-	}
-	ticks := func() string {
-		out, err := admin(run.container(), "SELECT count(*) FROM ticks;")
-		if err != nil {
-			t.Fatalf("count the job's rows: %v: %s", err, out)
-		}
-		return strings.TrimSpace(out)
-	}
+// closedPostgresCheck looks at the closed database: no new session gets in.
+func closedPostgresCheck(t *testing.T, run restoreRun) func() {
 	return func() {
 		err := run.insert(run.container(), 800001)
 		if err == nil || !strings.Contains(err.Error(), "pg_hba.conf rejects") {
@@ -153,14 +148,42 @@ func closedPostgresCheck(t *testing.T, run restoreRun, documentDB bool, admin co
 		} else {
 			t.Logf("a writer reads: %v", err)
 		}
-		if !documentDB {
-			return
+	}
+}
+
+// documentDBJobs are the jobs DocumentDB itself schedules. The write stop leaves jobs running (see
+// postgres_write_stop.go): none of these writes a row a customer was told is stored.
+var documentDBJobs = []string{"documentdb_cursor_cleanup_task", "documentdb_index_build_task_1",
+	"documentdb_index_build_task_2", "documentdb_ttl_task"}
+
+// requireNoCustomerJobs: the database runs DocumentDB's own jobs alone, and no login a customer gets, the owner's
+// and each kind of Mongo user, can add one.
+func requireNoCustomerJobs(t *testing.T, container, ownerName, ownerPassword string, exec func(container string, args []string, statement string) (string, error)) {
+	t.Helper()
+	admin := func(statement string) string {
+		out, err := exec(container, []string{"psql", "-U", "postgres", "-d", config.DocumentDBDatabase, "-tAqX", "-v", "ON_ERROR_STOP=1", "-f", "-"}, statement)
+		if err != nil {
+			t.Fatalf("%s: %v: %s", statement, err, out)
 		}
-		before := ticks()
-		time.Sleep(8 * time.Second)
-		if after := ticks(); after != before || before == "0" {
-			t.Errorf("the job inside the database wrote on: %s rows, then %s", before, after)
+		return strings.TrimSpace(out)
+	}
+	logins := map[string]string{ownerName: ownerPassword}
+	for _, role := range []MongoUserRole{MongoRoleReadWrite, MongoRoleRead} {
+		name := "jobs_" + strings.ToLower(string(role))
+		admin(fmt.Sprintf("DROP ROLE IF EXISTS %s; CREATE ROLE %s LOGIN PASSWORD 'jobs-pw'; GRANT %s TO %s;",
+			name, name, strings.Join(role.documentDBGrants(), ", "), name))
+		logins[name] = "jobs-pw"
+	}
+	for name, password := range logins {
+		out, err := exec(container, []string{"env", "PGPASSWORD=" + password, "psql", "-h", "127.0.0.1", "-U", name, "-d", config.DocumentDBDatabase,
+			"-tAqX", "-v", "ON_ERROR_STOP=1", "-f", "-"}, "SELECT cron.schedule('customer-job', '0 3 1 1 *', 'SELECT 1');")
+		if err == nil || !strings.Contains(out+err.Error(), "permission denied") {
+			t.Errorf("%s was not refused a job of its own, which a restore's write stop would leave running: %v %s", name, err, out)
 		}
+	}
+	if jobs := strings.Fields(admin("SELECT jobname FROM cron.job ORDER BY jobname;")); !slices.Equal(jobs, documentDBJobs) {
+		t.Errorf("the jobs inside a DocumentDB database are now %v, not %v: see whether a new one writes rows a customer was told "+
+			"are stored, which a restore's write stop does not stop (postgres_write_stop.go)", jobs, documentDBJobs)
 	}
 }
 
