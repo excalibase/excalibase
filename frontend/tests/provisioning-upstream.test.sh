@@ -12,8 +12,8 @@ check() {
   cp "$DIR/../nginx.conf" "$WORK/default.conf"
   env "$@" NGINX_CONF="$WORK/default.conf" sh "$DIR/../docker-entrypoint.d/10-resolver.sh" || FAILURES=$((FAILURES + 1))
   got=$(sed -n 's/.*set \$backend "\(.*\)";/\1/p' "$WORK/default.conf" | tr '\n' ' ')
-  # Two locations, /api and /mcp, and no placeholder left anywhere.
-  if [ "$got" = "$want $want " ] && ! grep -q '__[A-Z_]*__' "$WORK/default.conf"; then echo "   PASS $want"
+  # Three locations: /api, the table import and /mcp, and no placeholder left anywhere.
+  if [ "$got" = "$want $want $want " ] && ! grep -q '__[A-Z_]*__' "$WORK/default.conf"; then echo "   PASS $want"
   else echo "   FAIL want $want, got '$got'"; FAILURES=$((FAILURES + 1)); fi
 }
 

@@ -84,6 +84,16 @@ expect "a 2 MiB upload reaches provisioning" "provisioning 200" $UPLOAD 2
 expect "a 9 MiB upload reaches provisioning" "provisioning 200" $UPLOAD 9
 expect "an 11 MiB upload is refused" " 413" $UPLOAD 11
 
+# A table import takes a file of 50 MiB and the form around it (EXC-1255).
+IMPORT=/api/schema/p1/import
+expect "a 12 MiB import reaches provisioning" "provisioning 200" $IMPORT 12
+expect "a 12 MiB import preview reaches provisioning" "provisioning 200" $IMPORT/preview 12
+expect "a 51 MiB import reaches provisioning" "provisioning 200" $IMPORT 51
+expect "a 52 MiB import is refused" " 413" $IMPORT 52
+expect "a 52 MiB import preview is refused" " 413" $IMPORT/preview 52
+expect "the list of import runs keeps the 10 MiB cap" " 413" $IMPORT/runs 11
+expect "another schema route keeps the 10 MiB cap" " 413" /api/schema/p1/query 11
+
 # put <MiB>: the status and body the api host gives a PUT of that size to an upload link (EXC-1076).
 put_answer() {
   head -c $(($2 * 1024 * 1024)) /dev/zero | curl -sk --max-time 120 -o - -w ' %{http_code}' \

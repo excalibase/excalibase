@@ -25,6 +25,19 @@ type Limits struct {
 
 const mib = int64(1) << 20
 
+// MaxUploadBytes is the largest file that can be uploaded for an import, on
+// every plan. Studio's nginx, the single-host edge and the chart's ingress let
+// an import's request through up to this plus the form around it, so raising it
+// means raising each of them. A Google Sheet is fetched by the server and keeps
+// the plan's own size.
+const MaxUploadBytes = 50 * mib
+
+// ForUpload is the allowance of an uploaded file.
+func (l Limits) ForUpload() Limits {
+	l.MaxBytes = min(l.MaxBytes, MaxUploadBytes)
+	return l
+}
+
 // Workbooks are capped below text files on every plan: the XLSX reader holds
 // shared strings in memory, and the control plane runs in 512 MiB.
 func baseLimits(maxBytes int64, maxRows int) Limits {
@@ -56,7 +69,7 @@ func ForTier(tier domain.TierType) (Limits, error) {
 }
 
 var (
-	ErrFileTooLarge      = errors.New("the file is larger than your plan allows for an import")
+	ErrFileTooLarge      = errors.New("the file is larger than an import allows")
 	ErrRecordTooLarge    = errors.New("a row of the file is larger than an import allows")
 	ErrTooManyRows       = errors.New("the file has more rows than your plan allows for an import")
 	ErrEmptyFile         = errors.New("the file is empty")

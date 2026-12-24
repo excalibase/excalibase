@@ -55,7 +55,7 @@ export function fileLimitProblem(file: File, limits: ImportLimits | undefined): 
   const allowed = workbook ? limits.maxXlsxBytes : limits.maxBytes;
   if (file.size <= allowed) return null;
   const kind = workbook ? 'an Excel workbook' : 'a CSV file';
-  return `${file.name} is ${formatBytes(file.size)}. Your plan imports ${kind} up to ${formatBytes(allowed)}; split it into smaller files.`;
+  return `${file.name} is ${formatBytes(file.size)}. Studio imports ${kind} up to ${formatBytes(allowed)}; split it into smaller files.`;
 }
 
 export function describeLimits(limits: ImportLimits): string {
@@ -252,10 +252,14 @@ export interface ImportFailure {
   rowErrors: RowError[];
 }
 
+const TOO_LARGE_TO_UPLOAD = 'The file is too large to upload. Split it into smaller files and import them one at a time.';
+
 export function importErrorOf(err: unknown): ImportFailure {
-  const data = (err as { response?: { data?: { error?: string; rowErrors?: RowError[] } } })
-    .response?.data;
+  const response = (err as { response?: { status?: number; data?: { error?: string; rowErrors?: RowError[] } } })
+    .response;
+  const data = response?.data;
   if (data?.error) return { message: data.error, rowErrors: data.rowErrors ?? [] };
+  if (response?.status === 413) return { message: TOO_LARGE_TO_UPLOAD, rowErrors: [] };
   return { message: serverErrorMessage(err, 'The import failed'), rowErrors: [] };
 }
 

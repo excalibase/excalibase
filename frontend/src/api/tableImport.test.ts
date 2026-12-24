@@ -92,6 +92,17 @@ describe('tableImport api', () => {
     expect(importErrorOf(new Error('network'))).toEqual({ message: 'network', rowErrors: [] });
   });
 
+  // An edge in front of the server refuses a large body with its own page, not the API's JSON.
+  it('words a 413 that did not come from the server', () => {
+    const err = Object.assign(new Error('Request failed with status code 413'), {
+      response: { status: 413, data: '<html><body><h1>413 Payload Too Large</h1></body></html>' },
+    });
+    expect(importErrorOf(err)).toEqual({
+      message: 'The file is too large to upload. Split it into smaller files and import them one at a time.',
+      rowErrors: [],
+    });
+  });
+
   it('turns an edited preview into options, leaving skipped columns out', () => {
     const preview: ImportPreview = {
       format: 'csv',
@@ -204,6 +215,8 @@ describe('import limits', () => {
     const message = fileLimitProblem(fileOfSize('big.csv', 51 * MIB), limits);
     expect(message).toContain('big.csv');
     expect(message).toContain('50.0 MB');
+    // The number is the upload's, which a bigger plan does not raise.
+    expect(message).not.toContain('Your plan');
   });
 
   it('holds a workbook to the smaller workbook limit', () => {
