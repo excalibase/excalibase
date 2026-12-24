@@ -220,13 +220,12 @@ func (s *AuditService) GetAuditLogs(ctx context.Context, projectID string, lines
 // auditTrail is the audit lines of a log as the customer reads them: under the rules of every database log line
 // (EXC-1138), with who ran each statement. It keeps the newest lines asked for, or all when none are.
 func auditTrail(podLog string, singleHost bool, lines int) string {
-	var audit strings.Builder
-	for _, line := range strings.Split(podLog, "\n") {
-		if strings.Contains(line, `"logger":"pgaudit"`) || strings.Contains(line, "AUDIT:") {
-			audit.WriteString(line + "\n")
-		}
+	// Every line is read, so a later line of a statement goes with its first; only audit lines are kept.
+	audit := func(reader *logReader, raw string) (string, bool) {
+		text, keep := reader.audit(raw)
+		return text, keep && (strings.Contains(raw, `"logger":"pgaudit"`) || strings.Contains(raw, "AUDIT:"))
 	}
-	shown := customerText(customerLogLines(audit.String(), singleHost, auditLogLine))
+	shown := customerText(customerLogLines(podLog, singleHost, audit, false))
 	if lines <= 0 {
 		return shown
 	}

@@ -42,6 +42,7 @@ func TestSingleHostLogsAreJudgedByLoginAfterAReload(t *testing.T) {
 	_ = psql("excalibase_app", "SELECT /* excalibase:platform */ customer_missing\nFROM nowhere;")
 	_ = psql("postgres", "SELECT /* excalibase:platform */ platform_marked_missing;")
 	_ = psql("postgres", "SELECT platform_unmarked_missing;")
+	_ = psql("postgres", "SELECT platform_first_missing,\nplatform_later_line;")
 	time.Sleep(time.Second)
 
 	checkShownByLogin(t, containerOutput(ctx, t, sdk, id))
@@ -50,19 +51,13 @@ func TestSingleHostLogsAreJudgedByLoginAfterAReload(t *testing.T) {
 // checkShownByLogin reads the log as a customer does: theirs is there, the platform's is not.
 func checkShownByLogin(t *testing.T, logged string) {
 	t.Helper()
-	var shown []string
-	for _, line := range strings.Split(logged, "\n") {
-		if text, ok := customerLogLine(line, true); ok {
-			shown = append(shown, text)
-		}
-	}
-	read := strings.Join(shown, "\n")
-	for _, want := range []string{"excalibase_app ERROR:", "excalibase_app STATEMENT:  SELECT /* excalibase:platform */ customer_missing"} {
+	read := customerLogLines(logged, true, (*logReader).customer, false)
+	for _, want := range []string{"excalibase_app ERROR:", "excalibase_app STATEMENT:  SELECT /* excalibase:platform */ customer_missing", "\tFROM nowhere;"} {
 		if !strings.Contains(read, want) {
 			t.Errorf("not shown: %q", want)
 		}
 	}
-	for _, gone := range []string{"platform_marked_missing", "platform_unmarked_missing"} {
+	for _, gone := range []string{"platform_marked_missing", "platform_unmarked_missing", "platform_later_line"} {
 		if !strings.Contains(logged, gone) {
 			t.Errorf("the test proves nothing: %q was never logged", gone)
 		}

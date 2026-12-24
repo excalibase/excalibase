@@ -96,18 +96,20 @@ func (w *lineWalker) streamField(key string) error {
 	if key != "values" {
 		return skipValue(w.dec)
 	}
-	return forEachElement(w.dec, w.value)
+	// One stream is one server's lines, oldest first.
+	reader := &logReader{singleHost: w.singleHost}
+	return forEachElement(w.dec, func() error { return w.value(reader) })
 }
 
-func (w *lineWalker) value() error {
-	line, ok, err := decodeValue(w.dec, w.singleHost)
+func (w *lineWalker) value(reader *logReader) error {
+	line, ok, err := decodeValue(w.dec, reader)
 	if ok {
 		w.lines = append(w.lines, line)
 	}
 	return err
 }
 
-func decodeValue(dec *json.Decoder, singleHost bool) (logdrain.Line, bool, error) {
+func decodeValue(dec *json.Decoder, reader *logReader) (logdrain.Line, bool, error) {
 	var pair []string
 	if err := dec.Decode(&pair); err != nil {
 		return logdrain.Line{}, false, err
@@ -120,7 +122,7 @@ func decodeValue(dec *json.Decoder, singleHost bool) (logdrain.Line, bool, error
 		return logdrain.Line{}, false, nil
 	}
 	// A line that is not the customer's stays, empty, so the caller still knows how far it read.
-	text, keep := customerLogLine(storedLine(pair[1]), singleHost)
+	text, keep := reader.customer(storedLine(pair[1]))
 	if !keep {
 		text = ""
 	}

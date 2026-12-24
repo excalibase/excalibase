@@ -1,6 +1,11 @@
 package service
 
-import "testing"
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
 
 // EXC-1207: a single host's log line names its login, and that decides whose it is, as a Kubernetes record's does.
 func TestASingleHostLineIsJudgedByItsLogin(t *testing.T) {
@@ -20,6 +25,10 @@ func TestASingleHostLineIsJudgedByItsLogin(t *testing.T) {
 		"a login that only reads like ours":     {at + "postgres_reader ERROR:  no", true},
 		"a line from before the login was kept": {at + "LOG:  " + marked, false},
 		"a login in the message, not the start": {at + "shop_owner ERROR:  [1] postgres LOG:  x", true},
+		"a second severity after our login":     {at + "postgres LOG:   LOG:  " + marked, true},
+		"a second severity further on":          {at + "postgres ERROR:  x LOG:  y", true},
+		"a second severity with no login":       {at + "LOG:  x ERROR:  " + marked, true},
+		"a line with its time and no severity":  {at + "postgres excalibase:platform", true},
 	}
 	for name, c := range cases {
 		if _, shown := customerLogLine(c.line, true); shown != c.shown {
@@ -28,5 +37,52 @@ func TestASingleHostLineIsJudgedByItsLogin(t *testing.T) {
 		if _, shown := auditLogLine(c.line, true); shown != c.shown {
 			t.Errorf("%s: audit trail shown=%v", name, shown)
 		}
+	}
+}
+
+// A statement's later lines start with a tab, and are whoever's its first line was, in either reading order.
+func TestAStatementsLaterLinesGoWithItsFirst(t *testing.T) {
+	const at = "2026-12-24 12:00:00.000 UTC [62] "
+	oldestFirst := []string{
+		"\tfrom a statement that began before the read",
+		at + "postgres LOG:  statement: SELECT", "\t'ours'", "\tAUDIT: ours",
+		at + "shop_owner LOG:  statement: SELECT", "\t/* excalibase:platform */ 'theirs'",
+		at + "cut_login", "LOG:  statement: /* excalibase:platform */ after a broken line",
+	}
+	want := []string{oldestFirst[0], oldestFirst[4], oldestFirst[5], oldestFirst[6], oldestFirst[7]}
+	reversed := func(lines []string) []string {
+		out := slices.Clone(lines)
+		slices.Reverse(out)
+		return out
+	}
+	for name, read := range map[string]func(*logReader, string) (string, bool){"log": (*logReader).customer, "audit": (*logReader).audit} {
+		got := customerLogLines(strings.Join(oldestFirst, "\n")+"\n", true, read, false)
+		if got != strings.Join(want, "\n")+"\n" {
+			t.Errorf("%s, oldest first: %q", name, got)
+		}
+		got = customerLogLines(strings.Join(reversed(oldestFirst), "\n")+"\n", true, read, true)
+		if got != strings.Join(reversed(want), "\n")+"\n" {
+			t.Errorf("%s, newest first: %q", name, got)
+		}
+	}
+}
+
+func TestTheAuditTrailDropsALaterLineOfOurStatement(t *testing.T) {
+	const at = "2026-12-24 12:00:00.000 UTC [62] "
+	log := at + "postgres LOG:  AUDIT: SESSION,1,1,READ,SELECT,,,\"SELECT\n\tAUDIT: ours\"\n" +
+		at + "shop_owner LOG:  AUDIT: SESSION,2,1,READ,SELECT,,,SELECT 2\n"
+	if got := auditTrail(log, true, 0); strings.Contains(got, "ours") || !strings.Contains(got, "SELECT 2") {
+		t.Fatalf("audit trail = %q", got)
+	}
+}
+
+// A shipped batch is judged the same way, one stream at a time.
+func TestADrainedStatementsLaterLinesGoWithItsFirst(t *testing.T) {
+	const at = "2026-12-24 12:00:00.000 UTC [62] "
+	body := `{"data":{"result":[{"values":[["1","` + at + `postgres LOG:  statement: SELECT"],["2","\t'ours'"]]},` +
+		`{"values":[["3","\ttheirs"]]}]}}`
+	lines, err := decodeStreamLines(json.NewDecoder(strings.NewReader(body)), true)
+	if err != nil || len(lines) != 3 || lines[0].Line != "" || lines[1].Line != "" || lines[2].Line == "" {
+		t.Fatalf("lines = %+v, %v", lines, err)
 	}
 }
