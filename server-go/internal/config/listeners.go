@@ -37,10 +37,10 @@ func (c AppConfig) checkStudioPort() error {
 		return nil
 	}
 	if n, err := strconv.Atoi(c.StudioPort); err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("STUDIO_PORT %q is not a port", c.StudioPort)
+		return fmt.Errorf("STUDIO_LISTEN_PORT %q is not a port", c.StudioPort)
 	}
 	if c.StudioPort == c.Port || c.StudioPort == c.PublicPort {
-		return errors.New("STUDIO_PORT must differ from PORT and PUBLIC_PORT")
+		return errors.New("STUDIO_LISTEN_PORT must differ from PORT and PUBLIC_PORT")
 	}
 	return nil
 }

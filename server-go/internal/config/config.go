@@ -690,7 +690,7 @@ func load() AppConfig {
 		NatsCDCStream:            envOr("NATS_CDC_STREAM", "CDC"),
 		RegistrationMode:         envOr("REGISTRATION_MODE", "open"),
 		PublicPort:               os.Getenv("PUBLIC_PORT"),
-		StudioPort:               os.Getenv("STUDIO_PORT"),
+		StudioPort:               os.Getenv("STUDIO_LISTEN_PORT"),
 		StudioLocalOrigin:        os.Getenv("STUDIO_LOCAL_ORIGIN"),
 		TrustedProxyCIDRs:        envTrustedProxyCIDRs("TRUSTED_PROXY_CIDRS"),
 		DBEndpointDomain:         envDBEndpointDomain("EXCALIBASE_DB_ENDPOINT_DOMAIN"),
