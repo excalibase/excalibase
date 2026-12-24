@@ -20,7 +20,8 @@ const (
 		"because it does not say which history it belongs to; choose a time, or a backup"
 	positionNeedsBackup = "this project has several backups and nothing says which of them precedes that position; " +
 		"name the backup taken before it together with it, or choose a time"
-	positionNoBackup = "this project has no completed backup to restore from yet"
+	positionNoBackup = "this project has no completed backup of the Postgres version it runs now; " +
+		"take a backup first, or choose a time, or an earlier backup"
 )
 
 func byPosition(req domain.RestoreRequest) bool {
@@ -53,7 +54,10 @@ func (a *DockerBackupAdapter) positionBase(ctx context.Context, source *domain.D
 		return nil, err
 	}
 	completed := slices.DeleteFunc(records, func(r domain.BackupRecord) bool { return r.Status != backupStatusCompleted })
-	if len(completed) < 2 {
+	if len(completed) == 0 {
+		return nil, &RestoreTargetError{Message: positionNoBackup}
+	}
+	if len(completed) == 1 {
 		return pickLatestCompletedBackup(completed)
 	}
 	if req.TargetLSN != "" {
