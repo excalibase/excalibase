@@ -283,6 +283,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
 			r.Use(custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
+			// End users are the sign-in service's, as SDK keys are (EXC-1253).
+			r.Use(custommw.RequireProjectDatabase(store))
 			r.Use(d.activity)
 		}
 		r.Group(func(r chi.Router) {
