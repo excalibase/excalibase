@@ -69,9 +69,10 @@ export function ConnectSnippets({ projectId }: ConnectSnippetsProps) {
       <Endpoint label="GraphQL endpoint" value={urls.graphql} />
       <Endpoint label="REST endpoint" value={urls.rest} />
       <p className="text-xs text-text-secondary">
-        Calls need a key: create a publishable key under{' '}
+        In your app, use a publishable key: create one under{' '}
         <Link to={`/project/${projectId}/api-keys`} className="text-purple-400 hover:underline">API Keys</Link>.
-        A table is reachable once its API permissions let the caller&apos;s role read it.
+        A table is reachable once its API permissions let the caller&apos;s role read it. What anon may
+        read needs no key at all.
       </p>
       <div role="tablist" className="flex gap-1 border-b border-border-primary">
         {(['sdk', 'curl'] as const).map((t) => (

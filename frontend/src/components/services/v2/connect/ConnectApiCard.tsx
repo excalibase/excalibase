@@ -56,7 +56,7 @@ export function ConnectApiCard({ projectId }: { readonly projectId: string }) {
   const code = snippet === 'curl' ? curlSnippet(apiUrl, projectId, table, undefined, names, schema) : `${sdkInstall}\n\n${sdkSnippet(apiUrl, projectId, table, undefined, names, schema)}`;
   return (
     <ConnectCard title="API: GraphQL and REST" aside={noKey && <span className={WARN_BADGE}>Setup needed: no publishable key</span>}>
-      <p className="text-text-tertiary">Your tables become an API the moment you allow a role to read them. Call it from a browser with a publishable key.</p>
+      <p className="text-text-tertiary">Your tables become an API the moment you allow a role to read them. Call it from a browser with a publishable key. What you allow anon to do, anyone can do, with or without a key.</p>
       <CopyRow label="GraphQL" value={urls.graphql} />
       <CopyRow label="REST" value={urls.rest} />
       <KeyState projectId={projectId} />

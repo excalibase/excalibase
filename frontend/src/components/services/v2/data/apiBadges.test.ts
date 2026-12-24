@@ -21,3 +21,12 @@ describe('apiBadges', () => {
     expect(badges[0].label).toBe('API: user no access');
   });
 });
+
+describe('what the anon badge says on hover (EXC-1252)', () => {
+  it('says anon is anyone, with or without a key', () => {
+    const [, open] = apiBadges(doc([{ table: 'public.orders', role: 'anon', select: { filter: {}, columns: '*' } }]), 'public', 'orders');
+    const [, shut] = apiBadges(doc([]), 'public', 'orders');
+    expect(open.title).toBe('Anyone can read this table, with or without a key');
+    expect(shut.title).toBe('Requests with no sign-in cannot read this table');
+  });
+});

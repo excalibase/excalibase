@@ -80,7 +80,7 @@ describe('OnboardingPage', () => {
     const user = setup();
     await loaded();
     const access = step(/Let a role read it/);
-    const anon = within(access).getByRole('checkbox', { name: /Anyone with the publishable key/ });
+    const anon = within(access).getByRole('checkbox', { name: /Anyone, no sign-in or key needed/ });
     expect(anon).toBeChecked();
     expect(within(access).getByRole('checkbox', { name: /Signed-in users/ })).not.toBeChecked();
     await user.click(within(access).getByRole('button', { name: 'Save access' }));
@@ -92,7 +92,7 @@ describe('OnboardingPage', () => {
     const user = setup({ perms: [{ table: 'public.orders', role: 'anon', select: { columns: '*' } }] });
     await screen.findByText(/Shop · 3 of 6 done/);
     const access = step(/Let a role read it/);
-    await user.click(within(access).getByRole('checkbox', { name: /Anyone with the publishable key/ }));
+    await user.click(within(access).getByRole('checkbox', { name: /Anyone, no sign-in or key needed/ }));
     await user.click(within(access).getByRole('button', { name: 'Save access' }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/provision/p1/permissions/tables/public.orders/roles/anon/select'));
   });

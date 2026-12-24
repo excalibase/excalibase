@@ -7,7 +7,7 @@ import { fullAccess, tableKey } from '../../utils/permissionModel';
 import { rolesReading, type TableRef } from './onboardingModel';
 
 const ROLES = [
-  { role: 'anon', label: 'Anyone with the publishable key (anon)' },
+  { role: 'anon', label: 'Anyone, no sign-in or key needed (anon)' },
   { role: 'user', label: 'Signed-in users (user)' },
 ] as const;
 

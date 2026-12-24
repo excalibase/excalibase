@@ -32,7 +32,7 @@ describe('OriginStep', () => {
 describe('AccessStep', () => {
   test('read-only: the choices show but cannot change and there is no save', () => {
     wrap(<AccessStep projectId="p1" table={{ name: 'orders', schema: 'public' }} canWrite={false} />);
-    expect(screen.getByRole('checkbox', { name: /Anyone with the publishable key/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /Anyone, no sign-in or key needed/ })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Save access' })).not.toBeInTheDocument();
   });
 });
