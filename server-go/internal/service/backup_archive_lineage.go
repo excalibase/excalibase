@@ -222,9 +222,9 @@ func (p projectArchive) timelineOf(ctx context.Context, files []timelineFile, id
 }
 
 // onLiveHistory returns target with the timeline, and for a time alone the
-// backup, that recovery must use. An archive with a single timeline has no
-// branches to choose between and target is returned as is, as is a target
-// that names neither a time nor a backup. target is not modified.
+// backup, that recovery must use. A time on an archive with a single timeline
+// has no branches to choose between and target is returned as is, as is a
+// target that names neither a time nor a backup. target is not modified.
 func (a *K8sBackupAdapter) onLiveHistory(ctx context.Context, src *domain.DatabaseInstance, archive string,
 	req domain.RestoreRequest, target map[string]interface{}) (map[string]interface{}, error) {
 	id, byID := target["backupID"].(string)
@@ -244,7 +244,11 @@ func (a *K8sBackupAdapter) onLiveHistory(ctx context.Context, src *domain.Databa
 	if err != nil {
 		return nil, err
 	}
-	if len(files) == 0 {
+	// A backup restored as it was is put back on its own timeline even before
+	// the archive has branches: the recovery makes one, and "latest" would then
+	// leave the backup's history (EXC-1265).
+	asItWas := byID && req.TargetTime == nil
+	if len(files) == 0 && !asItWas {
 		return target, nil
 	}
 	var timeline int
