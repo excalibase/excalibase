@@ -73,7 +73,7 @@ func TestMySQLRegistrationFailsWhenTheSourcesSessionsCannotBeEnded(t *testing.T)
 	svc, store, engine := setupSingleHostMySQL(t)
 	source := provisionMySQL(t, svc, store, "")
 	engine.answer = func(_, stdin string) (string, error) {
-		if stdin == provisioner.MySQLEndUserSessionsRevokeSQL {
+		if strings.HasPrefix(stdin, provisioner.MySQLEndUserSessionsRevokeSQL) {
 			return "", errors.New("exit code 1")
 		}
 		return "", nil
