@@ -174,7 +174,7 @@ func requirePostgres(inst *domain.DatabaseInstance) error {
 }
 
 // MySQLUpgradeUnfinishedFormat is what a project says when an upgrade's rollout was not seen complete (EXC-1241).
-const MySQLUpgradeUnfinishedFormat = "The upgrade to MySQL %s has not finished. Press Upgrade again to continue; " +
+const MySQLUpgradeUnfinishedFormat = "The upgrade to MySQL %s has not finished. Press \"Upgrade to newest patch\" again to continue; " +
 	"if it fails again, write to support."
 
 const errRecordMySQL = "record mysql %s: %w"

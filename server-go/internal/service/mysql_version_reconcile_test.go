@@ -27,3 +27,25 @@ func TestTheRoleSweepRecordsTheVersionTheMySQLServersRun(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1241: a rollout that finishes after the upgrade stopped waiting takes its sentence off the project by itself.
+func TestTheRoleSweepDropsTheUnfinishedUpgradeSentenceOnceTheServersMovedOn(t *testing.T) {
+	svc, store, mock := setupMySQLTest(t)
+	inst := provisionMySQL(t, svc, store, "8.4.9")
+	newest := config.DefaultMySQLVersion()
+	runMySQLVersion(t, mock, inst.Namespace, "8.4.9")
+	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, newest); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := store.FindByProjectID(inst.ProjectID); row.FailureReason == "" {
+		t.Fatal("setup: nothing was said")
+	}
+	runMySQLVersion(t, mock, inst.Namespace, newest)
+
+	svc.RunRoleReconcile(context.Background(), reconcileLeader{leads: true})
+
+	row, err := store.FindByProjectID(inst.ProjectID)
+	if err != nil || row.FailureReason != "" || row.MySQLVersion != newest {
+		t.Errorf("version %q says %q (%v)", row.MySQLVersion, row.FailureReason, err)
+	}
+}
