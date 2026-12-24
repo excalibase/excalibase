@@ -86,7 +86,7 @@ TOKEN=$(curl -s -X POST '${urls.token}' \
   -d "{\"grant_type\":\"api_key\",\"api_key\":\"$KEY\"}" | jq -r .accessToken)
 
 # REST: one path per table. A table answers once its API permissions
-# (Database > Tables > API permissions) let this role read it.
+# (your database > Data > API access) let this role read it.
 curl -s '${urls.rest}/${tablePath(table)}?limit=10' -H "Authorization: Bearer $TOKEN"
 
 # GraphQL

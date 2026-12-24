@@ -41,7 +41,7 @@ describe('connect snippets', () => {
   test('without a table yet, the examples name a placeholder table and say how to expose one', () => {
     expect(sdkSnippet(base, project)).toContain("db.rest.get('/your_table?limit=10')");
     expect(curlSnippet(base, project)).toContain('/api/v1/your_table?limit=10');
-    expect(curlSnippet(base, project)).toMatch(/API permissions/);
+    expect(curlSnippet(base, project)).toContain('Data > API access');
   });
 
   // Byte for byte: a lost backslash breaks the copied shell command.
@@ -54,7 +54,7 @@ describe('connect snippets', () => {
         '  -d "{\\"grant_type\\":\\"api_key\\",\\"api_key\\":\\"$KEY\\"}" | jq -r .accessToken)',
         '',
         '# REST: one path per table. A table answers once its API permissions',
-        '# (Database > Tables > API permissions) let this role read it.',
+        '# (your database > Data > API access) let this role read it.',
         "curl -s 'https://api.example.test/proj-abc123/api/v1/todos?limit=10' -H \"Authorization: Bearer $TOKEN\"",
         '',
         '# GraphQL',
