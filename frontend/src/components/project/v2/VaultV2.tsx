@@ -40,10 +40,10 @@ export function VaultV2() {
 
   if (status?.sealed) {
     return (
-      <ProjectPage testId="vault-page" title="Vault secrets">
+      <ProjectPage testId="vault-page" title="Secrets">
         <EmptyNote>
-          <span className="block font-semibold text-text-primary">Vault is sealed</span>
-          The vault must be unsealed before secrets can be viewed.
+          <span className="block font-semibold text-text-primary">Secrets cannot be read right now</span>
+          {platformStaff ? 'Unseal the vault to view them.' : 'Try again in a few minutes.'}
         </EmptyNote>
       </ProjectPage>
     );
@@ -60,7 +60,7 @@ export function VaultV2() {
   };
 
   return (
-    <ProjectPage testId="vault-page" title="Vault secrets" description={list.isSuccess ? `${paths.length} secret${paths.length === 1 ? '' : 's'}` : 'The credentials stored for this project.'}>
+    <ProjectPage testId="vault-page" title="Secrets" description={list.isSuccess ? `${paths.length} secret${paths.length === 1 ? '' : 's'}` : 'The credentials stored for this project.'}>
       {deleteError && <Alert testId="vault-delete-error">{deleteError}</Alert>}
       <input type="search" aria-label="Filter secrets" placeholder="Filter secrets..." className="inp w-full" value={search}
         onChange={(e) => setSearch(e.target.value)} data-testid="vault-search" />
@@ -71,12 +71,12 @@ export function VaultV2() {
       )}
       {list.isLoading && <LoadingRows label="Loading secrets" />}
       {list.isError && (
-        <ErrorState title="The vault could not be read" onRetry={() => { void list.refetch(); }}>{serverErrorMessage(list.error, 'Nothing was changed; try again in a moment.')}</ErrorState>
+        <ErrorState title="The secrets could not be read" onRetry={() => { void list.refetch(); }}>{serverErrorMessage(list.error, 'Nothing was changed; try again in a moment.')}</ErrorState>
       )}
       {list.isSuccess && paths.length === 0 && <EmptyNote>No secrets found.</EmptyNote>}
       <ul className="space-y-2" data-testid="vault-secrets-list">
         {paths.map((path) => (
-          <SecretRow key={path} path={path} open={revealed === path} actions={platformStaff}
+          <SecretRow key={path} path={path} name={platformStaff ? path : path.replace(`projects/${projectId}/`, '')} open={revealed === path} actions={platformStaff}
             onToggle={() => setRevealed(revealed === path ? null : path)} onDelete={() => setDeleting(path)} />
         ))}
       </ul>
@@ -89,6 +89,8 @@ export function VaultV2() {
 
 interface RowProps {
   readonly path: string;
+  // What the row is called on screen.
+  readonly name: string;
   readonly open: boolean;
   // Whether this caller may reveal and delete.
   readonly actions: boolean;
@@ -96,7 +98,7 @@ interface RowProps {
   readonly onDelete: () => void;
 }
 
-function SecretRow({ path, open, actions, onToggle, onDelete }: RowProps) {
+function SecretRow({ path, name, open, actions, onToggle, onDelete }: RowProps) {
   const id = rowId(path);
   const secret = useVaultSecret(open ? path : null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -109,7 +111,7 @@ function SecretRow({ path, open, actions, onToggle, onDelete }: RowProps) {
   return (
     <li className={card} data-testid={`vault-secret-row-${id}`}>
       <div className="flex items-center justify-between gap-3">
-        <code className="min-w-0 truncate text-[13px] text-text-primary">{path}</code>
+        <code className="min-w-0 truncate text-[13px] text-text-primary">{name}</code>
         {actions && (
           <div className="flex gap-1">
             <button type="button" className="ghost" aria-label={`${open ? 'Hide' : 'Reveal'} ${path}`} aria-pressed={open} onClick={onToggle} data-testid={`vault-reveal-${id}`}>

@@ -92,7 +92,7 @@ func TestTunnelTemplate_NoVaultIsRefused(t *testing.T) {
 	rig := withFlags(newTemplateRig(t))
 	rig.svc.deps.Secrets = nil
 	_, err := rig.svc.Deploy(context.Background(), tplProject, tunnelID, "dev", developerWithToken)
-	refusedWith(t, err, "no vault")
+	refusedWith(t, err, "cannot store them")
 	rig.expectNothingDone(t)
 }
 

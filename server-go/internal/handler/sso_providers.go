@@ -107,7 +107,7 @@ func (h *SSOProvidersHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.secrets == nil {
-		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return
 	}
 	if err := h.secrets.Put(studiooauth.SecretPath(provider), next); err != nil {

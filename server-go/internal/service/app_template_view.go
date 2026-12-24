@@ -182,10 +182,10 @@ func (s *AppTemplateService) refusals(ctx context.Context, projectID string, tpl
 		}
 	}
 	if facts.GeneratesSecrets && s.deps.Secrets == nil {
-		refuse("the template generates secrets and no vault is configured to keep them")
+		refuse("the template generates secrets and this installation cannot store them")
 	}
 	if facts.TakesInputs && s.deps.Secrets == nil {
-		refuse("the template keeps the values you type in as secrets and no vault is configured to keep them")
+		refuse("the template keeps the values you type in as secrets and this installation cannot store them")
 	}
 	if facts.NeedsDatabase && !fit.DatabaseReady {
 		refuse("the template needs the project's database, and the project has none that is ready")

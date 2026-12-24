@@ -588,7 +588,7 @@ func TestDeployTemplate_NoVaultNoSecrets(t *testing.T) {
 	rig := newTemplateRig(t)
 	rig.svc.deps.Secrets = nil
 	_, err := rig.svc.Deploy(context.Background(), tplProject, "redis", "dev", adminConfirmed)
-	refusedWith(t, err, "vault")
+	refusedWith(t, err, "cannot store them")
 	rig.expectNothingDone(t)
 }
 

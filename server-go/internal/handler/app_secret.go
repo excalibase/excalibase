@@ -48,7 +48,7 @@ func (h *AppSecretHandler) Set(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.vault == nil {
-		httpError(w, "secrets are unavailable: no vault is configured", http.StatusServiceUnavailable)
+		httpError(w, errNoSecretStore, http.StatusServiceUnavailable)
 		return
 	}
 	app, err := h.store.Get(projectID, appID)

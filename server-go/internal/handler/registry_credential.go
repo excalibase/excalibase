@@ -33,7 +33,7 @@ func NewRegistryCredentialHandler(creds RegistryCredentials) *RegistryCredential
 
 func (h *RegistryCredentialHandler) available(w http.ResponseWriter) bool {
 	if h.creds == nil {
-		httpError(w, "registry credentials are unavailable: no vault is configured", http.StatusServiceUnavailable)
+		httpError(w, errNoSecretStore+", so a registry credential cannot be saved", http.StatusServiceUnavailable)
 		return false
 	}
 	return true

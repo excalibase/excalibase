@@ -95,7 +95,7 @@ func (h *ProvisioningHandler) guestCaptchaProject(w http.ResponseWriter, r *http
 		return "", false
 	}
 	if h.authOAuth.SignIn == nil || h.authOAuth.Secrets == nil {
-		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return "", false
 	}
 	return projectID, true

@@ -750,7 +750,7 @@ func (h *AppHandler) sealCredentials(w http.ResponseWriter, app *apphost.App) (u
 		return func() {}, true
 	}
 	if h.vault == nil {
-		httpError(w, "secrets are unavailable: no vault is configured, so a variable named like a credential cannot be saved", http.StatusServiceUnavailable)
+		httpError(w, errNoSecretStore+", so a variable named like a credential cannot be saved", http.StatusServiceUnavailable)
 		return nil, false
 	}
 	// Read what is there first: a write that cannot tell absence from a failure is refused.

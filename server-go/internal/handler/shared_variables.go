@@ -162,7 +162,7 @@ func (h *SharedVariablesHandler) ready(w http.ResponseWriter, r *http.Request) (
 		return "", false
 	}
 	if h.store == nil {
-		httpError(w, "shared variables are unavailable: no vault is configured", http.StatusServiceUnavailable)
+		httpError(w, errNoSecretStore+", so shared variables are not available", http.StatusServiceUnavailable)
 		return "", false
 	}
 	return projectID, true
