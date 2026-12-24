@@ -37,6 +37,9 @@ func (c *identified) DatabaseIdentity(context.Context, *domain.DatabaseInstance)
 
 type alerts struct{ raised, closed, uncopiable, unopened []string }
 
+func (a *alerts) CaptureDown(context.Context, string)             {}
+func (a *alerts) CaptureRunning(context.Context, map[string]bool) {}
+
 func (a *alerts) DatabaseUnopened(_ context.Context, id string) { a.unopened = append(a.unopened, id) }
 
 func (a *alerts) DatabaseUncopiable(_ context.Context, id string) {

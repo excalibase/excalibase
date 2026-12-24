@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -85,6 +86,21 @@ func (r *InPlaceRestore) stopKept(ctx context.Context, inst *domain.DatabaseInst
 // says a restored project's change capture still has to be started.
 const captureDown = "restore-capture-down"
 
+// captureAlertAfter is how long the passes try before staff hear of it.
+const captureAlertAfter = 5 * time.Minute
+
+// downSince is when the capture was first recorded as down; zero if unreadable,
+// which alerts at once.
+func downSince(inst *domain.DatabaseInstance) time.Time {
+	records := parseRollbackLog(inst.RollbackLog)
+	at := slices.IndexFunc(records, isCaptureDown)
+	if at < 0 {
+		return time.Now()
+	}
+	since, _ := time.Parse(time.RFC3339, records[at].ForFailure)
+	return since
+}
+
 func isCaptureDown(r provisioner.CleanupResult) bool { return r.Name == captureDown }
 
 // finishedRepairingCapture closes a restore that replaced the database, and
@@ -116,19 +132,24 @@ func captureLeftDown(inst *domain.DatabaseInstance) bool {
 	return inst.Status == string(domain.StatusActive) && slices.ContainsFunc(parseRollbackLog(inst.RollbackLog), isCaptureDown)
 }
 
-// repairCapture starts the change capture a restore could not.
-func (s *ProvisioningService) repairCapture(ctx context.Context, projectID string) {
+// repairCapture starts the change capture a restore could not, and reports
+// whether it is still down.
+func (s *ProvisioningService) repairCapture(ctx context.Context, projectID string) bool {
 	release, claimed, err := s.claimer().Claim(ctx, projectID, OperationRestore)
 	if err != nil || !claimed {
 		if err != nil {
 			log.Printf("restart change capture of %s: claim the project: %v", projectID, err)
 		}
-		return
+		// Another pod holds the project: its alert stays.
+		return true
 	}
 	defer release()
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil || !captureLeftDown(inst) {
-		return
+	if err != nil {
+		return true
+	}
+	if inst == nil || !captureLeftDown(inst) {
+		return false
 	}
 	restart := s.restartCapture
 	if restart == nil {
@@ -136,7 +157,10 @@ func (s *ProvisioningService) repairCapture(ctx context.Context, projectID strin
 	}
 	if err := restart(ctx, inst); err != nil {
 		log.Printf("ERROR: restart change capture of %s: %v", projectID, err)
-		return
+		if time.Since(downSince(inst)) >= captureAlertAfter {
+			s.restoreAlert(func(a RestoreAlerter) { a.CaptureDown(ctx, projectID) })
+		}
+		return true
 	}
 	if inst.RollbackLog, err = withCaptureDown(inst.RollbackLog, false); err == nil {
 		err = s.store.UpdateIfStatus(inst, inst.Status)
@@ -144,6 +168,7 @@ func (s *ProvisioningService) repairCapture(ctx context.Context, projectID strin
 	if err != nil {
 		log.Printf("ERROR: record the restarted change capture of %s: %v", projectID, err)
 	}
+	return false
 }
 
 // dropRestoreOrder rewrites a sentence that may tell to restore, which is now

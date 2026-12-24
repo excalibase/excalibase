@@ -24,6 +24,7 @@ func (s *ProvisioningService) RecoverInterruptedInPlaceRestores(ctx context.Cont
 		return nil
 	}
 	var recovered []string
+	captureStillDown := map[string]bool{}
 	for _, inst := range all {
 		// Whatever its status: a deletion can be cancelled and a pause ends.
 		// Marked stopped before it is opened: a run that only lost its lease
@@ -35,10 +36,11 @@ func (s *ProvisioningService) RecoverInterruptedInPlaceRestores(ctx context.Cont
 		if open {
 			s.resumeAbandonedWrites(ctx, inst.ProjectID)
 		}
-		if captureLeftDown(inst) {
-			s.repairCapture(ctx, inst.ProjectID)
+		if captureLeftDown(inst) && s.repairCapture(ctx, inst.ProjectID) {
+			captureStillDown[inst.ProjectID] = true
 		}
 	}
+	s.restoreAlert(func(a RestoreAlerter) { a.CaptureRunning(ctx, captureStillDown) })
 	return recovered
 }
 

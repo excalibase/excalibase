@@ -139,6 +139,11 @@ type RestoreAlerter interface {
 	// customer after a restore that replaced nothing.
 	DatabaseUnopened(ctx context.Context, projectID string)
 	DatabaseVerified(ctx context.Context, projectID string)
+	// CaptureDown tells staff that a restored project's change capture still
+	// does not start.
+	CaptureDown(ctx context.Context, projectID string)
+	// CaptureRunning closes that alert for every project not in down.
+	CaptureRunning(ctx context.Context, down map[string]bool)
 }
 
 // InPlaceRestore replaces a project's database with its own backups at a

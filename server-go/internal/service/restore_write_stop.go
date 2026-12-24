@@ -75,7 +75,8 @@ func withWritesStopped(rollbackLog, run string) (string, error) {
 func withCaptureDown(rollbackLog string, down bool) (string, error) {
 	records := slices.DeleteFunc(parseRollbackLog(rollbackLog), isCaptureDown)
 	if down {
-		records = append(records, provisioner.CleanupResult{Name: captureDown, OK: true})
+		// Since when it is down, for the alert.
+		records = append(records, provisioner.CleanupResult{Name: captureDown, OK: true, ForFailure: time.Now().UTC().Format(time.RFC3339)})
 	}
 	return encodeRecords(records)
 }

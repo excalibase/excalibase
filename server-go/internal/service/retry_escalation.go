@@ -90,13 +90,17 @@ func (e *RetryEscalator) DatabaseUnverified(ctx context.Context, projectID strin
 }
 
 func (e *RetryEscalator) restoreAlert(ctx context.Context, projectID, message string) {
+	e.raise(ctx, unverifiedRestorePrefix, projectID, message)
+}
+
+func (e *RetryEscalator) raise(ctx context.Context, prefix, projectID, message string) {
 	if e == nil {
 		return
 	}
 	now := e.now()
-	e.notify(ctx, e.alerts.Track("", unverifiedRestorePrefix+projectID, true, func() domain.Alert {
+	e.notify(ctx, e.alerts.Track("", prefix+projectID, true, func() domain.Alert {
 		return domain.Alert{
-			ID: fmt.Sprintf("%s%s-%d", unverifiedRestorePrefix, projectID, now.UnixNano()), Severity: "CRITICAL",
+			ID: fmt.Sprintf("%s%s-%d", prefix, projectID, now.UnixNano()), Severity: "CRITICAL",
 			Message:   fmt.Sprintf(message, projectID),
 			Timestamp: &domain.FlexTime{Time: now},
 		}
@@ -115,6 +119,21 @@ func (e *RetryEscalator) DatabaseUncopiable(ctx context.Context, projectID strin
 func (e *RetryEscalator) DatabaseUnopened(ctx context.Context, projectID string) {
 	e.restoreAlert(ctx, projectID, "A restore of project %s replaced nothing and its database could not be opened again. "+
 		"It is closed to its customer. The cause is in the server log")
+}
+
+// captureDownPrefix keys the alert of a restored project whose change capture,
+// and so its realtime, does not start.
+const captureDownPrefix = "restore-capture:"
+
+// CaptureDown raises that alert, once. See RestoreAlerter.
+func (e *RetryEscalator) CaptureDown(ctx context.Context, projectID string) {
+	e.raise(ctx, captureDownPrefix, projectID, "A restore of project %s finished but its change capture does not start, so it has no realtime. "+
+		"It keeps retrying; it needs a person. The cause is in the server log")
+}
+
+// CaptureRunning closes the capture alert of every project not in down.
+func (e *RetryEscalator) CaptureRunning(ctx context.Context, down map[string]bool) {
+	e.Reconcile(ctx, captureDownPrefix, down)
 }
 
 // DatabaseVerified closes that alert once a restore has replaced the database.
