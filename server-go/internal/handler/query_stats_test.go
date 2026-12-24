@@ -169,3 +169,12 @@ func TestQueryStatsHandler_SingleHostDocumentDBIsAConflict(t *testing.T) {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
+
+// EXC-1254: a dropped public schema is the customer's to make again, and the answer says so.
+func TestQueryStatsHandler_AMissingPublicSchemaSaysWhatToDo(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeQueryStatsError(w, "test-db", "enable", service.ErrQueryStatsNoPublicSchema)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "create the schema public first") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
