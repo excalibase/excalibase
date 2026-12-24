@@ -122,13 +122,24 @@ func (h *FunctionHandler) newProjectClient(projectID, namespace string) *edgefn.
 	return client
 }
 
+// runtimeRemoved reports a cached client whose runtime no longer exists, so that it
+// is made again (EXC-1208). The cluster is asked only after a call got no answer. A
+// runtime that exists, or that cannot be read, keeps its client.
+func (h *FunctionHandler) runtimeRemoved(ctx context.Context, projectID string, client *edgefn.RuntimeClient) bool {
+	if !client.Unanswered() {
+		return false
+	}
+	state, known := h.runtimeRollout(ctx, projectID)
+	return known && state == k8s.DenoRuntimeAbsent
+}
+
 // statusReadStarts reports whether a status read that follows creates the project's runtime: there is none, and
-// this replica holds no client that would be used as it is.
+// this replica holds no client that would be used as it is, or one whose calls get no answer.
 func (h *FunctionHandler) statusReadStarts(projectID string, state k8s.DenoRolloutState, known bool) bool {
 	h.clientMu.Lock()
 	defer h.clientMu.Unlock()
-	_, cached := h.clients[projectID]
-	return known && state == k8s.DenoRuntimeAbsent && !cached
+	client, cached := h.clients[projectID]
+	return known && state == k8s.DenoRuntimeAbsent && (!cached || client.Unanswered())
 }
 
 func (h *FunctionHandler) noteRuntimeStart(projectID string) {
@@ -276,6 +287,23 @@ func writeRedeployFailure(w http.ResponseWriter, projectID string, err error) {
 	httpError(w, msgRedeployFailed, http.StatusBadGateway)
 }
 
+// invokeRuntime sends one call. When no connection could be made and the runtime is gone, it is made again and the call
+// sent once more (EXC-1208). A call that may have reached the runtime is never sent twice. It returns the client to go on with.
+func (h *FunctionHandler) invokeRuntime(ctx context.Context, projectID string, client *edgefn.RuntimeClient, runtimeID string,
+	req edgefn.InvokeRequest) (*edgefn.InvokeResponse, *edgefn.RuntimeClient, error) {
+	resp, err := client.Invoke(ctx, runtimeID, req)
+	if !edgefn.NotReached(err) || !h.runtimeRemoved(ctx, projectID, client) {
+		return resp, client, err
+	}
+	log.Printf("the function runtime of %s is gone; making it again", safeLog(projectID))
+	fresh, err := h.runtimeClientFor(ctx, projectID)
+	if err != nil {
+		return nil, client, err
+	}
+	resp, err = fresh.Invoke(ctx, runtimeID, req)
+	return resp, fresh, err
+}
+
 // invokeDeployed invokes fn and, when the runtime no longer holds it (a
 // restarted pod before the periodic replay reaches it), deploys it again
 // from the store and invokes once more. A load another invoke just made is used
@@ -284,7 +312,7 @@ func writeRedeployFailure(w http.ResponseWriter, projectID string, err error) {
 func (h *FunctionHandler) invokeDeployed(ctx context.Context, client *edgefn.RuntimeClient, fn *edgefn.Function, req edgefn.InvokeRequest) (*edgefn.InvokeResponse, error) {
 	key := fn.ProjectID + "/" + fn.ID
 	seen := h.loads.current(key)
-	resp, err := client.Invoke(ctx, fn.RuntimeID(), req)
+	resp, client, err := h.invokeRuntime(ctx, fn.ProjectID, client, fn.RuntimeID(), req)
 	for attempt := 0; errors.Is(err, edgefn.ErrFunctionNotDeployed) && attempt < 2; attempt++ {
 		log.Printf("function %s is not in its runtime; deploying it again", fn.RuntimeID())
 		if err := h.redeployFunction(ctx, client, fn, seen); err != nil {

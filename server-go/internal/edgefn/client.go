@@ -3,10 +3,13 @@ package edgefn
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 )
 
@@ -58,6 +61,26 @@ type RuntimeClient struct {
 	http        *http.Client
 	retryBudget time.Duration
 	retryBase   time.Duration
+	// unanswered is set while the last call could not connect.
+	unanswered atomic.Bool
+}
+
+// Unanswered reports that the last call could not connect to the runtime, which
+// is then possibly gone.
+func (c *RuntimeClient) Unanswered() bool { return c.unanswered.Load() }
+
+// NotReached reports a call whose connection was never made, so nothing of it
+// arrived and it may be sent again.
+func NotReached(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// do sends one request and records whether it could connect.
+func (c *RuntimeClient) do(req *http.Request) (*http.Response, error) {
+	resp, err := c.http.Do(req)
+	c.unanswered.Store(NotReached(err))
+	return resp, err
 }
 
 func NewRuntimeClient(baseURL, secret string) *RuntimeClient {
@@ -100,7 +123,7 @@ func (c *RuntimeClient) Status(ctx context.Context) (RuntimeStatus, error) {
 		return RuntimeStatus{}, fmt.Errorf(errCreateRequest, err)
 	}
 	c.setHeaders(req)
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return RuntimeStatus{}, err
 	}
@@ -198,7 +221,7 @@ func (c *RuntimeClient) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf(errCreateRequest, err)
 	}
 	c.setHeaders(req)
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", id, err)
 	}
@@ -219,7 +242,7 @@ func (c *RuntimeClient) Logs(ctx context.Context, id string, sinceMs int64) ([]L
 		return nil, fmt.Errorf(errCreateRequest, err)
 	}
 	c.setHeaders(req)
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +273,7 @@ func (c *RuntimeClient) List(ctx context.Context) ([]map[string]interface{}, err
 		return nil, fmt.Errorf(errCreateRequest, err)
 	}
 	c.setHeaders(req)
-	resp, err := c.http.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return nil, err
 	}
