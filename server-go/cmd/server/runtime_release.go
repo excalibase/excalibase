@@ -16,9 +16,8 @@ type releaseReader interface {
 var _ releaseReader = (*k8s.Client)(nil)
 
 // runtimeRelease reads the release the function runtimes are set by (EXC-1290); nil outside a pod.
-func runtimeRelease(cluster k8s.KubeClient) handler.ReleaseSource {
+func runtimeRelease(cluster k8s.KubeClient, namespace string) handler.ReleaseSource {
 	reader, ok := cluster.(releaseReader)
-	namespace := os.Getenv("POD_NAMESPACE")
 	pod, err := os.Hostname()
 	if !ok || namespace == "" || err != nil {
 		return nil
