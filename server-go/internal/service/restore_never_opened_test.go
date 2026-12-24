@@ -55,3 +55,26 @@ func TestOnlyADatabaseProvenNeverToHaveOpenedIsSaidSo(t *testing.T) {
 		t.Error("proven without any output")
 	}
 }
+
+// downDocker is a recovery container the engine reports down, whatever its log holds.
+type downDocker struct{ saidDocker }
+
+func (d *downDocker) WaitForHealthy(context.Context, string) error { return nil }
+
+func (d *downDocker) ExecInContainer(context.Context, string, []string) (int, error) { return 1, nil }
+
+func (d *downDocker) ContainerState(context.Context, string) (provisioner.ContainerState, error) {
+	return provisioner.ContainerState{Found: true}, nil
+}
+
+// Being down is not Postgres's verdict: without the line in this container's own log, nothing is proven.
+func TestAContainerDownWithoutTheVerdictIsNotSaidNeverToHaveOpened(t *testing.T) {
+	for said, proven := range map[string]bool{"FATAL:  out of memory\n": false, recoveryNotReachedLine + "\n": true} {
+		docker := &downDocker{saidDocker{says: []string{said}}}
+		seeded := recovered{containerID: "c", spec: restoreContainerSpec{req: positions()["xid"]}}
+		err := (&DockerBackupAdapter{}).waitForRecovery(context.Background(), docker, seeded)
+		if !errors.Is(err, errRecoveryKeepsStopping) || errors.Is(err, ErrNeverOpened) != proven {
+			t.Errorf("%q: %v", said, err)
+		}
+	}
+}
