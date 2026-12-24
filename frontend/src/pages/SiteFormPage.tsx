@@ -100,7 +100,7 @@ function CreateSiteForm({ projectId }: { readonly projectId: string }) {
           <span>
             Single-page app
             <span className="block text-xs text-text-tertiary">
-              Unknown paths load index.html so client-side routes work; a missing script or style still answers 404. Off, they get your 404.html.
+              Unknown paths load index.html so client-side routes work; a page that loads a missing script or style gets a 404. Off, they get your 404.html.
             </span>
           </span>
         </label>

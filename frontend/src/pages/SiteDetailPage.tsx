@@ -32,7 +32,7 @@ export function RoutingState({ site }: { readonly site: Site }) {
       </p>
       <p className="text-xs text-text-tertiary">
         {site.spaFallback
-          ? 'Unknown paths load index.html; a missing script, style, image or font answers 404.'
+          ? 'Unknown paths load index.html. A page that loads a missing script, style or image gets a 404 for it.'
           : 'Unknown paths answer with the nearest 404.html.'}
       </p>
     </section>
@@ -61,8 +61,8 @@ export function Routing({ projectId, site }: { readonly projectId: string; reado
         <span>
           Single-page app fallback{' '}
           <span className="block text-xs text-text-tertiary" data-testid="site-spa-note">
-            Unknown paths load index.html instead of your 404.html; a missing script, style, image or font
-            answers 404. A change applies from the next
+            Unknown paths load index.html instead of your 404.html. When a page loads a missing script, style or
+            image, it gets a 404. A change applies from the next
             deploy; a rollback brings back the routing its deploy had.
           </span>
         </span>

@@ -117,7 +117,14 @@ function isStartPageForMissingFile(request, response) {
     return false;
   }
   const destination = request.headers.get("sec-fetch-dest");
-  return destination === null ? FILE_PATH.test(new URL(request.url).pathname) : FILE_DESTINATIONS.has(destination);
+  return destination === null ? fetchesFile(request) : FILE_DESTINATIONS.has(destination);
+}
+
+// Without a destination: a path that looks like a file, from a client that did not ask for a page. An address
+// typed or followed says it takes HTML, whatever it ends in.
+function fetchesFile(request) {
+  const takesHtml = request.headers.get("accept")?.toLowerCase().includes("text/html") ?? false;
+  return !takesHtml && FILE_PATH.test(new URL(request.url).pathname);
 }
 
 // OpenNext ships its pre-rendered pages as assets under this prefix; the site's own code reads them through
