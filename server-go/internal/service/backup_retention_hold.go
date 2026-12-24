@@ -43,8 +43,9 @@ func (a *K8sBackupAdapter) KeepBackups(ctx context.Context, inst *domain.Databas
 	return nil
 }
 
-// keepNamedBackups holds retention while the project's row may name a copy, and releases it once a restore
-// has succeeded. A paused project that still names one stays held: resuming it restored nothing.
+// keepNamedBackups holds retention while the project is being restored, stopped by a restore, or its row
+// still names a copy, and releases it once the project is back in service with none named. A resume clears the
+// row's sentence, so a resumed project is released.
 func keepNamedBackups(ctx context.Context, adapter BackupAdapter, inst *domain.DatabaseInstance) error {
 	keeper, ok := adapter.(BackupKeeper)
 	if !ok {

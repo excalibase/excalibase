@@ -99,7 +99,7 @@ func TestAStoppedProjectsBackupsAreKeptUntilARestoreSucceeds(t *testing.T) {
 	lab.wantRetention(t, "7d")
 }
 
-// A cancelled deletion leaves a stopped project paused, and resuming it is no restore.
+// Whatever status the row has, a sentence naming a copy keeps it.
 func TestBackupsStayKeptWhileTheRowStillNamesACopy(t *testing.T) {
 	lab := newRetentionLab(t)
 	lab.store.pass(domain.StatusRestoring, namedCopy)
