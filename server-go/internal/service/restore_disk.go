@@ -75,6 +75,11 @@ func restoreDisk(source *domain.DatabaseInstance, tier config.TierConfig) (strin
 	if !within {
 		return "", fmt.Errorf("%w: the plan allows up to %s and the source's disk is %s", ErrRestoreDiskAbovePlan, tier.MaxStorageSize, source.StorageSize)
 	}
+	// Above the plan's largest and still within it: the extra gigabyte of a full disk, which is not part
+	// of the plan. The new volume has room for that data anyway (EXC-1260).
+	if most, err := resource.ParseQuantity(tier.MaxStorageSize); err == nil && recorded.Cmp(most) > 0 {
+		return tier.MaxStorageSize, nil
+	}
 	if recorded.Cmp(start) < 0 {
 		return tier.StorageSize, nil
 	}

@@ -62,14 +62,19 @@ func (s *MetricsService) volumePods(ctx context.Context, inst *domain.DatabaseIn
 // that is the instance that stops the database when it fills. An instance that
 // cannot be read is skipped; none read leaves the figures unset.
 func (s *MetricsService) collectDiskUsage(ctx context.Context, inst *domain.DatabaseInstance, volume databaseVolume, metrics *domain.DatabaseMetrics) {
-	if size, ok := s.planDiskBytes(ctx, inst); ok {
-		usage, err := s.dataUsage(ctx, inst, volume, size)
+	plan, roomed, err := s.planDiskBytes(ctx, inst)
+	if err != nil {
+		log.Printf("metrics of %s: no disk figure: %v", inst.ProjectID, err)
+		return
+	}
+	if roomed {
+		usage, err := s.dataUsage(ctx, inst, volume, plan.size)
 		if err != nil {
 			log.Printf("metrics of %s: data size: %v", inst.ProjectID, err)
 			return
 		}
 		setDiskUsage(metrics, usage)
-		metrics.DiskCountsDataOnly = true
+		metrics.DiskCountsDataOnly, metrics.DiskLineBytes, metrics.DiskHeld = true, plan.line, plan.held
 		return
 	}
 	var fullest *k8s.AppDiskUsage

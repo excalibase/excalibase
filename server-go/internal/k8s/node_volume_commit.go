@@ -44,6 +44,9 @@ type AskedDisk struct {
 	Copies int
 	// Building is a database whose cluster may not be written yet.
 	Building bool
+	// NewBytes is the volume a database with no claim yet is made with, room above Bytes included
+	// (EXC-1260); zero is Bytes. Further copies are made as large as the claims there are.
+	NewBytes int64
 }
 
 // AskedDisks reads the platform's record of every database in one call, so the cost of a room read does not
@@ -171,13 +174,17 @@ func placeMissingCopies(room committedRoom, usable map[string]bool, pattern *reg
 	for _, claim := range claims {
 		taken[claim.Annotations[selectedNodeAnnotation]] = true
 	}
+	size := max(disk.Bytes, disk.NewBytes)
+	if len(claims) > 0 {
+		size = max(disk.Bytes, claimBytes(claims[0]))
+	}
 	for copies := disk.Copies - len(claims); copies > 0; copies-- {
 		node := roomiestServer(room, usable, pattern, taken)
 		if node == "" {
 			return
 		}
 		taken[node] = true
-		room.bytes[node] += disk.Bytes
+		room.bytes[node] += size
 	}
 }
 

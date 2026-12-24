@@ -226,3 +226,23 @@ func TestNodeVolumeRoom_ReadsEachStorageClassOnce(t *testing.T) {
 		t.Errorf("%d reads of the class", reads)
 	}
 }
+
+// A further copy is made as large as the database's volume is (room above the plan's disk included,
+// EXC-1260); a database with no volume yet is charged what it will be made with.
+func TestNodeVolumeRoom_MissingCopiesAreChargedTheVolumeTheyGet(t *testing.T) {
+	c, _, _ := lvmRoomClient(tenantLVMClass(),
+		placedClaim("org-p1", "pg-1", tenantClass, "stg1", "40Gi", "40Gi", map[string]string{cnpgClusterLabel: "pg"}))
+	second, fresh := askedDisk("org-p1", "pg", 2, 30), askedDisk("org-p2", "new", 1, 10)
+	second.NewBytes, fresh.NewBytes = 99*gib, 20*gib
+	recorded(c, second, fresh)
+	seedLVMNodes(t, c, lvmNode("stg1", vgOf("100Gi", "100Gi")), lvmNode("stg2", vgOf("90Gi", "90Gi")), lvmNode("stg3", vgOf("100Gi", "100Gi")))
+	servers(t, c, server("stg1", corev1.NodeSpec{}), server("stg2", corev1.NodeSpec{}), server("stg3", corev1.NodeSpec{}))
+	room, err := c.NodeVolumeRoom(context.Background(), tenantClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pg's second copy takes 40 GiB, as its first; the new database 20.
+	if room["stg1"] != 60*gib || room["stg2"] != 70*gib || room["stg3"] != 60*gib {
+		t.Fatalf("room = %d, %d, %d GiB", room["stg1"]/gib, room["stg2"]/gib, room["stg3"]/gib)
+	}
+}

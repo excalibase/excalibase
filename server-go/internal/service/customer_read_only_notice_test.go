@@ -24,7 +24,7 @@ func TestReadOnlyNotice_OneMailForAsLongAsTheHoldLasts(t *testing.T) {
 	}
 	body := lab.sender.sent[0].TextBody
 	for _, want := range []string{"Reading your data", "signing in", "SET TRANSACTION READ WRITE", "SET default_transaction_read_only = off",
-		"VACUUM FULL", "bigger disk", "https://studio.example.test/project/p1"} {
+		"Do not run VACUUM FULL", "Rows removed with DELETE", "drop or empty tables", "bigger disk", "https://studio.example.test/project/p1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the mail does not say %q:\n%s", want, body)
 		}
@@ -132,7 +132,7 @@ func TestReadOnlyNotice_SaysWritesComeBackAfterSomeMinutes(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
 	lab.inst.Tier = domain.Free
 	lab.readOnly(true, false)
-	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "after some minutes") {
+	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "takes writes again by itself") {
 		t.Fatalf("%s", body)
 	}
 }

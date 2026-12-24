@@ -224,6 +224,10 @@ type DatabaseMetrics struct {
 	DiskSizeBytes *int64 `json:"diskSizeBytes"`
 	// DiskCountsDataOnly says the figures are the customer's own data against the plan's disk (EXC-1260).
 	DiskCountsDataOnly bool `json:"-"`
+	// DiskLineBytes is the size the files of a database over its plan's disk may reach while it takes writes.
+	DiskLineBytes int64 `json:"-"`
+	// DiskHeld says the database is held read-only for its disk.
+	DiskHeld bool `json:"-"`
 
 	// Database metrics (from CNPG port 9187)
 	ActiveConnections *int `json:"activeConnections"`

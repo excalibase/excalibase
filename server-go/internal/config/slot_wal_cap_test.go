@@ -3,7 +3,7 @@ package config
 import "testing"
 
 func TestSlotWALKeepSizeIsAFifthOfTheTierStorage(t *testing.T) {
-	cases := map[string]string{"5Gi": "1024MB", "50Gi": "10240MB", "500Gi": "10240MB", "2Ti": "10240MB", "10G": "1907MB"}
+	cases := map[string]string{"5Gi": "1024MB", "50Gi": "4096MB", "500Gi": "10240MB", "2Ti": "10240MB", "10G": "1907MB"}
 	for storage, want := range cases {
 		got, err := TierConfig{StorageSize: storage}.SlotWALKeepSize()
 		if err != nil || got != want {

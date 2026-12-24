@@ -5,6 +5,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -42,11 +43,26 @@ func askedDisksOf(s *ProvisioningService, instances []*domain.DatabaseInstance) 
 		disks = append(disks, k8s.AskedDisk{
 			Namespace: inst.Namespace,
 			Cluster:   k8s.AskedCluster(inst.Infra.PostgresCluster(), k8s.MySQLClusterName(inst.Infra), inst.DBType == domain.MySQL),
-			Class:     s.databaseClass(inst, nil), Bytes: size.Value(), Copies: copies,
+			Class:     s.databaseClass(inst, nil), Bytes: size.Value(), Copies: copies, NewBytes: newVolume(inst, size),
 			Building: inst.Status == string(domain.StatusProvisioning),
 		})
 	}
 	return disks
+}
+
+// newVolume is the volume a database not yet made gets for its recorded disk: a Postgres one has room
+// above the plan's disk (EXC-1260). Which of the running ones have it their claims say, so no cluster is
+// read here.
+func newVolume(inst *domain.DatabaseInstance, disk resource.Quantity) int64 {
+	if inst.DBType == domain.MySQL {
+		return disk.Value()
+	}
+	room, err := config.DiskRoom(inst.StorageSize)
+	if err != nil {
+		return disk.Value()
+	}
+	disk.Add(room)
+	return disk.Value()
 }
 
 // mayAwaitVolumes is whether copies of the database may still be without a volume. A restore that stopped

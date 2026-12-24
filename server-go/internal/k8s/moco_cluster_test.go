@@ -81,7 +81,7 @@ func TestBuildMySQLCluster_Free(t *testing.T) {
 	name, _, _ := unstructured.NestedString(claim, "metadata", "name")
 	size, _, _ := unstructured.NestedString(claim, "spec", "resources", "requests", "storage")
 	class, _, _ := unstructured.NestedString(claim, "spec", "storageClassName")
-	if name != "mysql-data" || size != "8Gi" || class != "excalibase-tenant" {
+	if name != "mysql-data" || size != "5Gi" || class != "excalibase-tenant" {
 		t.Errorf("claim %s %s %s", name, size, class)
 	}
 }
@@ -168,7 +168,7 @@ func TestMySQLClusterStorageBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := int64(3 * 60 << 30); got != want {
+	if want := int64(3 * 50 << 30); got != want {
 		t.Errorf("bytes %d, want %d", got, want)
 	}
 }
@@ -194,7 +194,7 @@ func TestWithMySQLTier(t *testing.T) {
 	if _, found, _ := unstructured.NestedFieldNoCopy(up.Object, "spec", "podTemplate", "spec", "affinity"); !found {
 		t.Error("three instances need one node each")
 	}
-	if got, _ := MySQLClusterStorageBytes(up); got != 3*60<<30 {
+	if got, _ := MySQLClusterStorageBytes(up); got != 3*50<<30 {
 		t.Errorf("disk %d", got)
 	}
 	if replicas, _, _ := unstructured.NestedInt64(free.Object, "spec", "replicas"); replicas != 1 {

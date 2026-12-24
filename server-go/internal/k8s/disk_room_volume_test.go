@@ -63,8 +63,8 @@ func TestGrowingAndPlanChangesKeepTheRoom(t *testing.T) {
 		t.Errorf("paid volume %s, want 60Gi", size.String())
 	}
 	grown := WithPlanDisk(paid, "200Gi")
-	if size, _ := ClusterStorageSize(grown); size.String() != "230Gi" {
-		t.Errorf("grown volume %s, want 230Gi", size.String())
+	if size, _ := ClusterStorageSize(grown); size.String() != "236Gi" {
+		t.Errorf("grown volume %s, want 236Gi", size.String())
 	}
 	if plan, _ := ClusterPlanDisk(grown); plan.String() != "200Gi" {
 		t.Errorf("grown plan disk %s, want 200Gi", plan.String())
@@ -85,7 +85,8 @@ func TestARestoredDatabaseGetsTheRoomToo(t *testing.T) {
 	}
 }
 
-func TestANewMySQLDatabaseGetsRoomAndKeepsItWhenItChanges(t *testing.T) {
+// A new MySQL database gets no room until it has a guard of its own; one that carries the mark keeps it.
+func TestAMySQLDatabaseKeepsItsRoomWhenItChanges(t *testing.T) {
 	tier, err := config.GetTierConfig(domain.Free)
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +95,11 @@ func TestANewMySQLDatabaseGetsRoomAndKeepsItWhenItChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if HasDiskRoom(cluster) {
+		t.Fatal("a new MySQL database was given room with no guard to go with it")
+	}
+	volumeForPlanDisk(cluster, "5Gi")
+
 	wantDisk := func(volume, plan string) {
 		t.Helper()
 		got, err := MySQLClusterDisk(cluster)
@@ -105,8 +111,6 @@ func TestANewMySQLDatabaseGetsRoomAndKeepsItWhenItChanges(t *testing.T) {
 			t.Fatalf("plan disk %s, %v; want %s", planned.String(), err, plan)
 		}
 	}
-	wantDisk("8Gi", "5Gi")
-
 	standard, _ := config.GetTierConfig(domain.Standard)
 	if cluster, err = WithMySQLTier(cluster, standard, "50Gi"); err != nil {
 		t.Fatal(err)

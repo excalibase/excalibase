@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -50,7 +52,7 @@ func TestADatabaseWithRoomIsMeasuredAsDataOnThePlanDisk(t *testing.T) {
 
 func TestTheWarningOfADatabaseWithRoomSpeaksOfItsDataAndReadOnly(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
-	lab.notices.DataDisk(context.Background(), lab.inst, 85)
+	lab.notices.DataDisk(context.Background(), lab.inst, 85, 0)
 	lab.notices.Flush(context.Background())
 	if len(lab.sender.sent) != 1 {
 		t.Fatalf("sent %d", len(lab.sender.sent))
@@ -58,5 +60,86 @@ func TestTheWarningOfADatabaseWithRoomSpeaksOfItsDataAndReadOnly(t *testing.T) {
 	body := lab.sender.sent[0].TextBody
 	if !strings.Contains(body, "your own data") || !strings.Contains(body, "read-only") || strings.Contains(body, "waiting") {
 		t.Errorf("the mail:\n%s", body)
+	}
+}
+
+type noClusterReads struct{ *k8s.MockClient }
+
+func (noClusterReads) GetCRD(context.Context, schema.GroupVersionResource, string, string) (*unstructured.Unstructured, error) {
+	return nil, errors.New("the API server does not answer")
+}
+
+// The volume is the wrong figure for a database whose kind is not known.
+func TestNoDiskFigureWhenTheClusterCannotBeRead(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "pg", Namespace: "org-pg", Status: "ACTIVE",
+		DBType: domain.PostgreSQL, Tier: domain.Free, DatabaseName: "app"}
+	svc, mock := newDiskMetricsService(t, inst, func(_ string, cmd []string) (string, error) {
+		if cmd[0] == "df" {
+			return dfOutput("8388608", "7340032"), nil
+		}
+		return diskTestExporter, nil
+	}, "pg-postgres-1")
+	svc.k8sClient = noClusterReads{mock}
+
+	m, err := svc.GetCurrentMetrics(context.Background(), "pg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DiskUsagePercent != nil || m.DiskSizeBytes != nil {
+		t.Fatalf("a figure was given: %v of %v", m.DiskUsedBytes, m.DiskSizeBytes)
+	}
+}
+
+func TestADatabaseOpenedAgainOverItsPlanIsToldItsLineNotReadOnlyAt100(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.Tier = domain.Free
+	lab.notices.DataDisk(context.Background(), lab.inst, 104, 5<<30+1<<29)
+	lab.notices.Flush(context.Background())
+	if len(lab.sender.sent) != 1 {
+		t.Fatalf("sent %d", len(lab.sender.sent))
+	}
+	mail := lab.sender.sent[0]
+	for _, want := range []string{"do not grow past 5.5 GB", "less room than at the last opening", "a plan with a bigger disk"} {
+		if !strings.Contains(mail.TextBody, want) {
+			t.Errorf("the mail does not say %q:\n%s", want, mail.TextBody)
+		}
+	}
+	if strings.Contains(mail.TextBody, "becomes read-only") || !strings.Contains(mail.Subject, "over its plan's disk size") {
+		t.Errorf("%s\n%s", mail.Subject, mail.TextBody)
+	}
+}
+
+func TestTheOverPlanWarningClosesWithANewHoldAndMailsAgainAtTheNextOpening(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	over := func() {
+		lab.notices.DataDisk(context.Background(), lab.inst, 104, 5<<30+1<<29)
+		lab.notices.Flush(context.Background())
+	}
+	over()
+	lab.readOnly(true, false)
+	if _, open := lab.open()[diskOverPlanMetric]; open {
+		t.Fatal("still open while held")
+	}
+	lab.readOnly(false, false)
+	before := len(lab.sender.sent)
+	over()
+	if len(lab.sender.sent) != before+1 {
+		t.Fatalf("sent %d more mails at the next opening, want one", len(lab.sender.sent)-before)
+	}
+}
+
+func TestTheDataWarningAdvisesNothingThatNeedsRoomForASecondCopy(t *testing.T) {
+	for tier, wayOut := range map[domain.TierType]string{domain.Free: "a plan with a bigger disk", domain.Standard: "make the disk larger"} {
+		lab := newDiskLab(t, "owner@example.test")
+		lab.inst.Tier = tier
+		if err := lab.instances.Update(lab.inst); err != nil {
+			t.Fatal(err)
+		}
+		lab.notices.DataDisk(context.Background(), lab.inst, 85, 0)
+		lab.notices.Flush(context.Background())
+		body := lab.sender.sent[0].TextBody
+		if strings.Contains(body, "VACUUM FULL") || !strings.Contains(body, wayOut) {
+			t.Errorf("%s:\n%s", tier, body)
+		}
 	}
 }

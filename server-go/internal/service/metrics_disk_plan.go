@@ -3,9 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -16,12 +17,23 @@ const (
 	// Temporary files are taken off. Written for a BusyBox du too, which has no --exclude.
 	postgresDataSize = `{ du -sk "$PGDATA/base"; du -sk "$PGDATA/base/pgsql_tmp" 2>/dev/null; } | ` +
 		`awk 'NR==1{b=$1} NR==2{t=$1} END{if (NR) print b-t}'`
-	mysqlDataSize    = `du -sk --exclude='binlog.*' --exclude='#innodb_redo' --exclude='#innodb_temp' --exclude='undo_*' /var/lib/mysql/data | cut -f1`
+	mysqlDataSize = `du -sk --exclude='binlog.*' --exclude='#innodb_redo' --exclude='#innodb_temp' --exclude='undo_*' /var/lib/mysql/data | cut -f1`
 )
 
-// planDiskBytes is the plan disk of a database whose volume was made with room (EXC-1260). ok is false
-// for a database made before, or one whose cluster cannot be read: its whole volume is measured.
-func (s *MetricsService) planDiskBytes(ctx context.Context, inst *domain.DatabaseInstance) (int64, bool) {
+// planDisk is what a database with room is measured against, and where it stands.
+type planDisk struct {
+	size, line int64
+	held       bool
+}
+
+// planDiskBytes is the plan disk of a database whose volume was made with room (EXC-1260). roomed is
+// false for a database made before: its whole volume is measured. An error says it is not known which
+// it is, so that no figure is given: the volume's would be the wrong one.
+func (s *MetricsService) planDiskBytes(ctx context.Context, inst *domain.DatabaseInstance) (found planDisk, roomed bool, err error) {
+	// A record with no stored names has no cluster of its own to read.
+	if inst.Infra.Validate() != nil {
+		return planDisk{}, false, nil
+	}
 	gvr, name, plan := k8s.CNPGClusterGVR, "", k8s.ClusterPlanDisk
 	if inst.DBType == domain.MySQL {
 		gvr, name, plan = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), k8s.MySQLPlanDisk
@@ -29,15 +41,21 @@ func (s *MetricsService) planDiskBytes(ctx context.Context, inst *domain.Databas
 		name = inst.Infra.PostgresCluster()
 	}
 	cluster, err := s.k8sClient.GetCRD(ctx, gvr, inst.Namespace, name)
-	if err != nil || !k8s.HasDiskRoom(cluster) {
-		return 0, false
+	if apierrors.IsNotFound(err) {
+		return planDisk{}, false, nil
 	}
-	size, err := plan(cluster)
 	if err != nil {
-		log.Printf("metrics of %s: plan disk: %v", inst.ProjectID, err)
-		return 0, false
+		return planDisk{}, false, fmt.Errorf("read the cluster: %w", err)
 	}
-	return size.Value(), true
+	if !k8s.HasDiskRoom(cluster) {
+		return planDisk{}, false, nil
+	}
+	disk, err := plan(cluster)
+	if err != nil {
+		return planDisk{}, false, fmt.Errorf("plan disk: %w", err)
+	}
+	_, held := k8s.ReadDiskReadOnly(cluster)
+	return planDisk{size: disk.Value(), line: k8s.ReadDiskLine(cluster).Files, held: held}, true, nil
 }
 
 // dataUsage is the customer's data on the primary against a plan disk of size bytes.

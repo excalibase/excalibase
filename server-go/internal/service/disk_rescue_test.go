@@ -165,7 +165,7 @@ func TestTheGrownDiskStillFitsThePlanForARestoreAndAPlanChange(t *testing.T) {
 		t.Error("a plan whose disk grows took more than its maximum")
 	}
 	restored, err := restoreDisk(&domain.DatabaseInstance{ProjectID: "p", DBType: domain.PostgreSQL, StorageSize: "6Gi"}, free)
-	if err != nil || restored != "6Gi" {
+	if err != nil || restored != "5Gi" {
 		t.Fatalf("restore: %q %v", restored, err)
 	}
 }

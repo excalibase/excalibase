@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ type guardDisk struct {
 	archiver string
 	// dataKiB is the database's own files, printed when the reading asks for them.
 	dataKiB int64
+	// reusableKiB is the free room inside the files, probes how often it was asked for.
+	reusableKiB int64
+	probeErr    error
+	probes      int
 }
 
 const guardDiskSizeKiB = 4_900_000
@@ -39,6 +44,10 @@ func (d *guardDisk) answer(cmd []string) (string, error) {
 			return "", errors.New("psql: no connection")
 		}
 		return d.archiver + "\n", nil
+	}
+	if cmd[0] == "psql" && slices.Contains(cmd, "-tA") {
+		d.probes++
+		return fmt.Sprintf("reusable=%d\n", d.reusableKiB*1024), d.probeErr
 	}
 	if cmd[0] != "sh" {
 		return "", nil
@@ -113,6 +122,7 @@ func (l *guardLab) look() error {
 	if err != nil {
 		l.t.Fatal(err)
 	}
+	defer l.guard.passes.Wait() // the look into the files runs beside
 	return l.guard.Check(context.Background(), inst)
 }
 

@@ -342,6 +342,7 @@ func (a *K8sBackupAdapter) Restore(ctx context.Context, inst *domain.DatabaseIns
 	if err != nil {
 		return nil, fmt.Errorf("restore %s at tier %s: %w", inst.ProjectID, plan.Tier, err)
 	}
+	target.cluster = carryDiskLine(ctx, a.k8sClient, inst.Namespace, inst.Infra.PostgresCluster(), target.cluster)
 	pc := provisioner.NewProvisionContext(nil, nil)
 
 	restored, err := a.runRestore(ctx, pc, inst, req, target)

@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 const diskTestExporter = "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n" +
@@ -35,6 +36,15 @@ func newDiskMetricsService(t *testing.T, inst *domain.DatabaseInstance, answer f
 	// Another workload in the namespace is never read as the database.
 	for _, name := range append(pods, "web-7d9f-abc") {
 		mock.Pods[inst.Namespace] = append(mock.Pods[inst.Namespace], corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: inst.Namespace}})
+	}
+	// A database made before the volumes had room: its cluster is there and carries no mark.
+	stored, err := store.FindByProjectID(inst.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{stored.Infra.PostgresCluster(), k8s.MySQLClusterName(stored.Infra)} {
+		mock.CRDs[inst.Namespace+"/"+name] = &unstructured.Unstructured{Object: map[string]interface{}{
+			"metadata": map[string]interface{}{"name": name, "namespace": inst.Namespace}}}
 	}
 	return NewMetricsService(store, mock, dir), mock
 }

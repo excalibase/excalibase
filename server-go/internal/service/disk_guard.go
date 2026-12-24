@@ -65,7 +65,17 @@ const (
 var errDiskReading = errors.New("unreadable disk reading")
 
 // diskSpace is one reading: available is the free room less what the WAL has still to take.
-type diskSpace struct{ size, available, waiting int64 }
+type diskSpace struct {
+	size, available, waiting int64
+	// platformLow is a volume with room that the platform's own files are filling.
+	platformLow bool
+	// data is what the database's files take and volumeRoom what the volume has above the safety room.
+	data, volumeRoom int64
+	// roomCaused is data within the plan or its line, so that only the volume can hold this database.
+	roomCaused bool
+	// platform is a volume with room that our own files have filled while the data is within the plan.
+	platform bool
+}
 
 func readOnlyMark(size int64) int64 {
 	return min(guardReserve, size/guardMarkQuarter)
@@ -99,6 +109,8 @@ type DiskGuard struct {
 	missingSince map[string]time.Time
 	slots        chan struct{}
 	passes       sync.WaitGroup
+	// probes are the looks into the files of held databases.
+	probes map[string]probeState
 }
 
 // guardSeen is what the earlier readings of one database said.
@@ -112,7 +124,7 @@ type guardSeen struct {
 // NewDiskGuard builds the guard. notices, alerts and the notifier may be nil.
 func NewDiskGuard(projects *ProvisioningService, alerts *AlertingService, notices DiskReadOnlyNotices) *DiskGuard {
 	return &DiskGuard{projects: projects, alerts: alerts, notices: notices, now: time.Now, seen: map[string]*guardSeen{},
-		looking: map[string]bool{}, missingSince: map[string]time.Time{}, slots: make(chan struct{}, guardParallel)}
+		looking: map[string]bool{}, probes: map[string]probeState{}, missingSince: map[string]time.Time{}, slots: make(chan struct{}, guardParallel)}
 }
 
 // SetNotifier mails the platform's admins when a disk filled with backups that could not be uploaded.
@@ -218,7 +230,7 @@ func (g *DiskGuard) release(ctx context.Context, inst *domain.DatabaseInstance, 
 
 // closeStaffAlerts closes what the guard told staff about a database it no longer watches.
 func (g *DiskGuard) closeStaffAlerts(ctx context.Context, inst *domain.DatabaseInstance) {
-	for _, metric := range []string{staffDownMetric, staffNoRescueMetric, staffNotGrownMetric} {
+	for _, metric := range []string{staffDownMetric, staffNoRescueMetric, staffNotGrownMetric, staffLogsMetric} {
 		g.staffAlert(ctx, metric, inst, false, "")
 	}
 }
@@ -311,6 +323,9 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 		return fmt.Errorf("read the disk: %w", err)
 	}
 	g.staffAlert(ctx, staffDownMetric, inst, false, "")
+	g.staffAlert(ctx, staffLogsMetric, inst, space.platformLow,
+		"Project %s: the platform's own files (logs) are filling its database disk though its data is under the plan's size. "+
+			"It turns read-only with 1 GiB left")
 	// The room replaces the extra gigabyte.
 	var rescue rescueState
 	if planDisk == 0 {
@@ -323,15 +338,20 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 	}
 	low, high := g.observe(inst.ProjectID, space, held)
 	mark := readOnlyMark(space.size)
-	if held {
+	if held && planDisk == 0 {
 		if state, err = g.reclassify(ctx, inst, cluster, space, state); err != nil {
 			return err
 		}
 	}
 	switch {
 	case !held && space.available < mark && (low >= guardReadings || space.available < mark*guardSureNumerator/guardSureDenominator):
-		uploads, _ := g.uploadsFailing(ctx, inst, cluster, space.waiting, mark)
-		state = k8s.DiskReadOnly{Since: g.now(), Uploads: uploads}
+		// A volume with room that is running out under the plan's size is filled by our own files, whatever
+		// the uploads say; only an older disk asks the archiver.
+		uploads := planDisk > 0 && space.platform
+		if planDisk == 0 {
+			uploads, _ = g.uploadsFailing(ctx, inst, cluster, space.waiting, mark)
+		}
+		state = k8s.DiskReadOnly{Since: g.now(), Uploads: uploads, Room: space.roomCaused}
 		held, err = g.hold(ctx, inst, state)
 	case held && !state.WritersEnded:
 		err = g.endWriters(ctx, inst, state)
@@ -339,6 +359,12 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 		var lifted bool
 		lifted, err = g.lift(ctx, inst)
 		held = !lifted
+	case held && planDisk > 0 && space.data > space.size-liftMargin(space.size) && g.now().Sub(state.Since) >= guardHold:
+		var lifted bool
+		lifted, err = g.liftByRoomInside(ctx, inst, cluster, space)
+		held = !lifted
+	case !held && planDisk > 0:
+		err = errors.Join(g.dropLine(ctx, inst, cluster, space), g.capTempFiles(ctx, inst, cluster))
 	default:
 		err = g.capTempFiles(ctx, inst, cluster)
 	}
@@ -391,10 +417,15 @@ func (g *DiskGuard) space(ctx context.Context, inst *domain.DatabaseInstance, cl
 	if err != nil {
 		return diskSpace{}, err
 	}
-	if hasRoom {
-		return parseRoomSpace(output, planDisk)
+	if !hasRoom {
+		return parseDiskSpace(output)
 	}
-	return parseDiskSpace(output)
+	reading, err := parseRoomReading(output)
+	if err != nil {
+		return diskSpace{}, err
+	}
+	state, held := k8s.ReadDiskReadOnly(cluster)
+	return reading.space(planDisk, k8s.ReadDiskLine(cluster).Files, held && (state.Uploads || state.Room)), nil
 }
 
 func unreadableReading(output string) error {
@@ -527,7 +558,7 @@ func (g *DiskGuard) tell(ctx context.Context, inst *domain.DatabaseInstance, hel
 		g.notices.ReadOnly(ctx, g.current(ctx, inst), held, uploads, rescued)
 	}
 	g.staffAlert(ctx, staffDiskMetric, inst, held && uploads,
-		"Project %s: its database disk filled with WAL that could not be uploaded, and it is now read-only. Fix the upload; it takes writes again by itself")
+		"Project %s: its database disk filled with our own files (logs waiting for upload or kept for a reader), and it is now read-only. Fix that; it takes writes again by itself")
 }
 
 // current is the project's record now, which may have been given its extra gigabyte during this look.

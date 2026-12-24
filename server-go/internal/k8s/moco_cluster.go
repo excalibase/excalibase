@@ -145,8 +145,6 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 		return nil, err
 	}
 	mountMySQLTLS(podSpec, mysqld, opts.ProjectID)
-	// A new database's volume has room above the plan's disk (EXC-1260).
-	volumeForPlanDisk(cluster, opts.Tier.StorageSize)
 	sized, err := applyMySQLPlan(cluster, opts.Tier, opts.Tier.StorageSize, opts.StorageClass)
 	if err != nil {
 		return nil, err

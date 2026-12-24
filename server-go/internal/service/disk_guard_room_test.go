@@ -68,3 +68,32 @@ func TestADatabaseWithRoomTakesWritesAgainOnceItsDataFits(t *testing.T) {
 	lab.looks(3)
 	lab.wantHeld(false)
 }
+
+func TestLogsFillingADatabaseUnderItsPlanSizeAreOursAndStaffHearFirst(t *testing.T) {
+	lab := newRoomLab(t)
+	lab.disk.dataKiB, lab.disk.availableKiB = kib(1), kib(1.4) // no file waits for upload
+	lab.looks(2)
+	lab.wantHeld(false)
+	if lab.platformAlerts(staffLogsMetric) != 1 {
+		t.Fatal("staff were not told before the hold")
+	}
+	lab.disk.availableKiB = kib(0.9)
+	lab.looks(2)
+	lab.wantHeld(true)
+	if state, _ := lab.held(); !state.Uploads {
+		t.Error("the platform's files were blamed on the customer")
+	}
+}
+
+// The wait for 256 MiB under the plan is for a hold the customer's data caused. A hold our logs caused
+// ends when the logs are gone, however close to the plan's size the data is.
+func TestAHoldOurLogsCausedEndsWhenTheRoomReturns(t *testing.T) {
+	lab := newRoomLab(t)
+	lab.disk.dataKiB, lab.disk.availableKiB = kib(1.95), kib(0.9)
+	lab.looks(2)
+	lab.wantHeld(true)
+	lab.clock = lab.clock.Add(11 * time.Minute)
+	lab.disk.availableKiB = kib(2.5)
+	lab.looks(3)
+	lab.wantHeld(false)
+}
