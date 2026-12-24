@@ -293,8 +293,8 @@ func schemaError(w http.ResponseWriter, err error, code int) {
 		httpError(w, truncate(err.Error(), 200), http.StatusBadRequest)
 		return
 	}
-	if sentence, ok := databaseUnable(err); ok {
-		httpError(w, sentence, http.StatusServiceUnavailable)
+	if sentence, status, ok := databaseUnable(err, code); ok {
+		httpError(w, sentence, status)
 		return
 	}
 	var pqErr *pq.Error
