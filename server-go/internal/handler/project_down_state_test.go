@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -127,5 +128,58 @@ func TestSecretOfAProjectThatIsDownSaysSoToAService(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The tokens the chart and the single-host bootstrap mint for auth and the
+// engine, through the real mint and the real gate: both are told the state.
+func TestTheChartsServiceTokensAreToldTheState(t *testing.T) {
+	f := newIdentityFixture(t)
+	instances := fakestore.NewInstances()
+	instances.Items["p1"] = &domain.DatabaseInstance{ProjectID: "p1", OrgID: "o1", Status: string(domain.StatusRestoring)}
+	v, err := vault.NewWithStore(vault.NewMemoryStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Init(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	secrets := NewVaultHandler(v)
+	secrets.SetInstanceStore(instances)
+	f.r.With(auth.RequireAuth).Get("/api/vault/secrets/*", secrets.GetSecret)
+
+	for name, chart := range map[string]struct{ role, permission string }{
+		svcAuthName:    {"auth_admin", "vault:read:projects/*/credentials/auth_admin"},
+		svcGraphqlName: {"excalibase_app", "vault:read:projects/*/credentials/excalibase_app"},
+	} {
+		token := f.mintCapability(t, name, []string{chart.permission, permProjectInfo})
+
+		w := f.do(http.MethodGet, "/api/vault/secrets/projects/p1/credentials/"+chart.role, token, "")
+
+		if w.Code != http.StatusNotFound || w.Header().Get(projectStateHeader) != projectStateRestoring {
+			t.Errorf("%s: %d %s, state %q", name, w.Code, w.Body.String(), w.Header().Get(projectStateHeader))
+		}
+	}
+}
+
+// An org that cannot be read must not cost the key: a db- id would be kept as
+// unknown.
+func TestInfoOfADownProjectNamesItsKeyWhenTheOrgCannotBeRead(t *testing.T) {
+	store, err := storage.NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(&domain.DatabaseInstance{ProjectID: "p1", OrgID: "o1", Status: string(domain.StatusRestoring)}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewProvisioningHandler(service.NewProvisioningService(store, nil, nil), &adminOrgStore{org: &domain.Org{ID: "other"}})
+	r := chi.NewRouter()
+	r.Get("/api/projects/{projectId}/info", h.GetProjectInfo)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/projects/p1/info", nil).WithContext(downService()))
+
+	if w.Header().Get(projectKeyHeader) != "p1" || w.Header().Get(projectOrgHeader) != "" {
+		t.Fatalf("headers %v, want the key and no org", w.Header())
 	}
 }

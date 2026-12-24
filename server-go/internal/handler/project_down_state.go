@@ -55,9 +55,10 @@ func (h *ProvisioningHandler) answerInfoDownState(w http.ResponseWriter, r *http
 	if h.orgStore == nil || !sayDownState(r.Context(), w, h.servingGuard, inst) {
 		return false
 	}
+	// The key always: without it a db- id would be kept as unknown.
+	w.Header().Set(projectKeyHeader, inst.ProjectID)
 	// An org that cannot be read is left out; auth then tells nothing of the org's projects.
 	if org, err := h.orgStore.FindOrgByID(r.Context(), inst.OrgID); err == nil && org != nil {
-		w.Header().Set(projectKeyHeader, inst.ProjectID)
 		w.Header().Set(projectOrgHeader, org.Slug)
 	}
 	body := map[string]any{outcomeError: errProjectNotFound, statusKey: http.StatusNotFound}
