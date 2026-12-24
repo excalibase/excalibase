@@ -28,7 +28,7 @@ func TestClosedChangeFilesAreShippedThroughTheProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := docker.EnsureImage(ctx, "postgres:16"); err != nil {
+	if err := docker.EnsureImage(ctx, archiveTestImage); err != nil {
 		t.Fatal(err)
 	}
 	timeout := 1
@@ -82,7 +82,7 @@ func assertBinlogShipped(ctx context.Context, t *testing.T, sdk *client.Client, 
 func startWithChangeFiles(ctx context.Context, t *testing.T, sdk *client.Client, docker provisioner.DockerClient) string {
 	t.Helper()
 	name, labels := projectContainer()
-	created, err := sdk.ContainerCreate(ctx, &container.Config{Image: "postgres:16", Labels: labels,
+	created, err := sdk.ContainerCreate(ctx, &container.Config{Image: archiveTestImage, Labels: labels,
 		Cmd: []string{"sh", "-c", "mkdir -p /walarchive /var/lib/mysql && echo wal > /walarchive/" + segment +
 			" && echo binlog > /var/lib/mysql/binlog.000001 && touch /ready; exec sleep 600"}}, nil, nil, nil, name)
 	if err != nil {

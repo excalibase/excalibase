@@ -13,8 +13,13 @@ import (
 	"github.com/docker/docker/client"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
+
+// archiveTestImage is the database of the archive and log tests, from the mirror when CI names one.
+var archiveTestImage = imagepull.Mirrored(testimages.Postgres16)
 
 // stalledUploader takes the first bytes of a shipment and then waits, as a slow store does.
 type stalledUploader struct {
@@ -41,7 +46,7 @@ func TestShippingWALLeavesTheContainerAnswering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := docker.EnsureImage(ctx, "postgres:16"); err != nil {
+	if err := docker.EnsureImage(ctx, archiveTestImage); err != nil {
 		t.Fatal(err)
 	}
 	id := startFullWALArchive(ctx, t, sdk, docker)
@@ -79,7 +84,7 @@ func TestShippingWALLeavesTheContainerAnswering(t *testing.T) {
 func startFullWALArchive(ctx context.Context, t *testing.T, sdk *client.Client, docker provisioner.DockerClient) string {
 	t.Helper()
 	name, labels := projectContainer()
-	created, err := sdk.ContainerCreate(ctx, &container.Config{Image: "postgres:16", Labels: labels,
+	created, err := sdk.ContainerCreate(ctx, &container.Config{Image: archiveTestImage, Labels: labels,
 		Cmd: []string{"sh", "-c", "mkdir /walarchive && for i in 0 1 2 3 4 5 6 7; do " +
 			"dd if=/dev/urandom of=/walarchive/00000001000000000000000$i bs=1M count=16 || exit 1; done; " +
 			"touch /ready; sleep 600"}}, nil, nil, nil, name)

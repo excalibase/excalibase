@@ -82,11 +82,11 @@ func startPostgresAsBefore(ctx context.Context, t *testing.T) (*client.Client, p
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := docker.EnsureImage(ctx, "postgres:16"); err != nil {
+	if err := docker.EnsureImage(ctx, archiveTestImage); err != nil {
 		t.Fatal(err)
 	}
 	// Started as before: the image's own command.
-	created, err := sdk.ContainerCreate(ctx, &container.Config{Image: "postgres:16",
+	created, err := sdk.ContainerCreate(ctx, &container.Config{Image: archiveTestImage,
 		Env: []string{"POSTGRES_HOST_AUTH_METHOD=trust"}}, nil, nil, nil, "")
 	if err != nil {
 		t.Fatal(err)

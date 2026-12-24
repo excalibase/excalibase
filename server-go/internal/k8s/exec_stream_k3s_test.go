@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/remotecommand"
 
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
@@ -25,6 +26,9 @@ import (
 func TestK3sStreamedOutputArrivesWholeForASlowReader(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
+	if err := imagepull.EnsureLocal(ctx, testimages.K3S1316); err != nil {
+		t.Fatalf("pre-pull k3s: %v", err)
+	}
 	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
 		return k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
 	}, containerstart.Terminate)

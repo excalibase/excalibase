@@ -19,12 +19,14 @@ import (
 	"github.com/docker/docker/client"
 
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-1273: a new database keeps its data in a named volume, which outlives a container removed by
 // hand, is never taken over by a later container, and goes when the platform removes the database.
 
-const volumeTestImage = "postgres:16"
+var volumeTestImage = imagepull.Mirrored(testimages.Postgres16)
 
 // platformEngine is the engine as a single host's platform reaches it: through the engine proxy.
 func platformEngine(t *testing.T) (*client.Client, *RealDockerClient) {

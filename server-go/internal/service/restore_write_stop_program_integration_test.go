@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // busyPostgres starts a real Postgres held to two cores that other work keeps busy, and answers a
@@ -17,7 +20,7 @@ func busyPostgres(ctx context.Context, t *testing.T) func(args []string, script 
 	t.Helper()
 	name := fmt.Sprintf("it-hba-program-%d", time.Now().UnixNano()%1_000_000)
 	run := exec.CommandContext(ctx, "docker", "run", "-d", "--name", name, "--cpus", "2", "--tmpfs", "/var/lib/postgresql/data",
-		"-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:17")
+		"-e", "POSTGRES_HOST_AUTH_METHOD=trust", imagepull.Mirrored(testimages.Postgres17))
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Skipf("no docker daemon available: %v: %s", err, out)
 	}
