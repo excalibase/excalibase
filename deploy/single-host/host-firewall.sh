@@ -111,6 +111,8 @@ RESOLV_CONF=${HOST_FIREWALL_RESOLV_CONF:-/etc/host-resolv.conf}
 INTERVAL=${HOST_FIREWALL_INTERVAL:-30}
 # How soon a pass that failed is tried again.
 RETRY=${HOST_FIREWALL_RETRY:-3}
+# How long the health check waits before its second look, well within its timeout in compose.yaml.
+CHECK_AGAIN=${HOST_FIREWALL_CHECK_AGAIN:-5}
 BRIDGE_NF=${HOST_FIREWALL_BRIDGE_NF:-/proc/sys/net/bridge}
 # How long a first start waits for the engine proxy to name the bridges.
 WAIT=${HOST_FIREWALL_WAIT:-120}
@@ -604,6 +606,10 @@ check() {
 }
 
 if [ "${1:-}" = check ]; then
+  # The files change with every database that comes or goes, and the rules follow them moments later. A look in
+  # between is not a hole: it looks once more, and says unhealthy only of rules that stay behind.
+  if check >/dev/null 2>&1; then exit 0; fi
+  sleep "$CHECK_AGAIN"
   check
   exit
 fi

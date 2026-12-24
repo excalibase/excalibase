@@ -86,7 +86,7 @@ EOF
 }
 
 run() {
-  PATH="$WORK/bin:$PATH" HOST_FIREWALL_ONCE=1 HOST_FIREWALL_WAIT=0 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGE_NF="$WORK/brnf" \
+  HOST_FIREWALL_CHECK_AGAIN=${HOST_FIREWALL_CHECK_AGAIN:-0} PATH="$WORK/bin:$PATH" HOST_FIREWALL_ONCE=1 HOST_FIREWALL_WAIT=0 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGE_NF="$WORK/brnf" \
     HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" HOST_FIREWALL_MEMBERS_FILE="$WORK/members" HOST_FIREWALL_RESOLV_CONF="$WORK/resolv.conf" \
     HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-platform,excalibase-edge,excalibase-drains \
     HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants sh "$DIR/../host-firewall.sh" "$@" >"$WORK/out" 2>&1
@@ -424,6 +424,15 @@ fenced "" check || fail "check: $(cat "$WORK/out")"
 # The members file: what the proxy names is let through, a change is picked up by the next pass and noticed by the check.
 printf 'excalibase-tenants 172.19.0.7\n' >"$WORK/members"
 ! fenced "" check || fail "check passed with a member the rules do not name"
+# The rules follow the files within a second or two, so a look that lands in between looks once more before it says
+# unhealthy: two such looks in a row had tenants refused with every rule soon in place. Rules that stay wrong are said.
+cp "$WORK/v4.rules" "$WORK/v4.before" && cp "$WORK/v6.rules" "$WORK/v6.before"
+(sleep 1; fenced "" "" >/dev/null 2>&1) &
+follow=$!
+HOST_FIREWALL_CHECK_AGAIN=4 fenced "" check || fail "check did not wait for rules that were on their way: $(cat "$WORK/out")"
+wait "$follow" || fail "the pass behind the check failed"
+cp "$WORK/v4.before" "$WORK/v4.rules" && cp "$WORK/v6.before" "$WORK/v6.rules"
+! HOST_FIREWALL_CHECK_AGAIN=1 fenced "" check || fail "check passed with rules that stayed behind the files"
 fenced "" || fail "after a member change: $(cat "$WORK/out")"
 has v4 "EXCALIBASE-TENANT -s 172.19.0.7/32 -d 172.19.0.0/16 -j RETURN"
 lacks v4 "EXCALIBASE-TENANT -s 172.19.0.5/32 -d 172.19.0.0/16 -j RETURN"
