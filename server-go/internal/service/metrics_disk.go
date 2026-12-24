@@ -69,6 +69,7 @@ func (s *MetricsService) collectDiskUsage(ctx context.Context, inst *domain.Data
 			return
 		}
 		setDiskUsage(metrics, usage)
+		metrics.DiskCountsDataOnly = true
 		return
 	}
 	var fullest *k8s.AppDiskUsage

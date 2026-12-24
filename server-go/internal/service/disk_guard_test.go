@@ -24,6 +24,8 @@ type guardDisk struct {
 	// archiver is what pg_stat_archiver reads: seconds since the last upload, failures, whether the
 	// latest was a failure. Empty is no answer.
 	archiver string
+	// dataKiB is the database's own files, printed when the reading asks for them.
+	dataKiB int64
 }
 
 const guardDiskSizeKiB = 4_900_000
@@ -51,8 +53,12 @@ func (d *guardDisk) answer(cmd []string) (string, error) {
 	if wal == 0 {
 		wal = kib(1)
 	}
-	return fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x %d %d %d 50%% /var/lib/postgresql/data\n%d\n%d\n",
-		d.size(), d.size()-d.availableKiB, d.availableKiB, d.waiting, wal), nil
+	reading := fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x %d %d %d 50%% /var/lib/postgresql/data\n%d\n%d\n",
+		d.size(), d.size()-d.availableKiB, d.availableKiB, d.waiting, wal)
+	if strings.Contains(cmd[len(cmd)-1], "$PGDATA/base") {
+		reading += fmt.Sprintf("%d\n", d.dataKiB)
+	}
+	return reading, nil
 }
 
 func (d *guardDisk) size() int64 {

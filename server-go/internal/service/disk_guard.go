@@ -288,13 +288,15 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 		return err
 	}
 	state, held := k8s.ReadDiskReadOnly(cluster)
-	// Only a Free database is held (owner, 24 Dec 2026). A paid one is looked at for a hold it got as
-	// a Free one, which has to end: the customer is told that a bigger plan is a way out.
+	// A database whose volume has room is held at its plan's disk on every plan (owner, 24 Dec 2026).
+	// Of the others only a Free one is held. A paid one is looked at for a hold it got as a Free one,
+	// which has to end: the customer is told that a bigger plan is a way out.
+	planDisk, hasRoom := planDiskOfRoom(cluster)
 	if g.off {
 		g.closeStaffAlerts(ctx, inst)
 		return g.release(ctx, inst, held)
 	}
-	if inst.Tier != domain.Free {
+	if !hasRoom && inst.Tier != domain.Free {
 		return g.release(ctx, inst, held)
 	}
 	if k8s.ClusterDiskFull(cluster) {
@@ -309,9 +311,12 @@ func (g *DiskGuard) Check(ctx context.Context, inst *domain.DatabaseInstance) er
 		return fmt.Errorf("read the disk: %w", err)
 	}
 	g.staffAlert(ctx, staffDownMetric, inst, false, "")
-	rescue, err := g.rescueOf(ctx, inst, cluster, space.size)
-	if err != nil {
-		return err
+	// The room replaces the extra gigabyte.
+	var rescue rescueState
+	if planDisk == 0 {
+		if rescue, err = g.rescueOf(ctx, inst, cluster, space.size); err != nil {
+			return err
+		}
 	}
 	if rescue.grown {
 		space = space.withoutRescue()
@@ -377,9 +382,17 @@ func primaryOf(inst *domain.DatabaseInstance, cluster *unstructured.Unstructured
 func (g *DiskGuard) space(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) (diskSpace, error) {
 	ctx, cancel := readContext(ctx)
 	defer cancel()
-	output, err := g.projects.k8sClient.ExecInPod(ctx, inst.Namespace, primaryOf(inst, cluster), postgresContainer, diskReadCommand)
+	planDisk, hasRoom := planDiskOfRoom(cluster)
+	command := diskReadCommand
+	if hasRoom {
+		command = roomReadCommand
+	}
+	output, err := g.projects.k8sClient.ExecInPod(ctx, inst.Namespace, primaryOf(inst, cluster), postgresContainer, command)
 	if err != nil {
 		return diskSpace{}, err
+	}
+	if hasRoom {
+		return parseRoomSpace(output, planDisk)
 	}
 	return parseDiskSpace(output)
 }

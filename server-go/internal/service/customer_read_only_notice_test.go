@@ -193,3 +193,22 @@ func TestReadOnlyNotice_SaysEachThingOnce(t *testing.T) {
 		t.Errorf("says nothing of backup files:\n%s", body)
 	}
 }
+
+// A paid plan's way out is its own disk: it can be made larger (owner, 24 Dec 2026).
+func TestReadOnlyNotice_APaidPlanIsToldToMakeTheDiskLarger(t *testing.T) {
+	for _, documentDB := range []bool{false, true} {
+		lab := newDiskLab(t, "owner@example.test")
+		lab.inst.Tier, lab.inst.DocumentDB = domain.Standard, documentDB
+		if err := lab.instances.Update(lab.inst); err != nil {
+			t.Fatal(err)
+		}
+		lab.readOnly(true, false)
+		if len(lab.sender.sent) != 1 {
+			t.Fatalf("sent %d", len(lab.sender.sent))
+		}
+		body := lab.sender.sent[0].TextBody
+		if !strings.Contains(body, "make the disk larger") || strings.Contains(body, "plan with a bigger disk") {
+			t.Errorf("documentDB=%v: the mail does not name the paid way out:\n%s", documentDB, body)
+		}
+	}
+}

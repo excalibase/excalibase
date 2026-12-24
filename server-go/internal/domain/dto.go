@@ -222,6 +222,8 @@ type DatabaseMetrics struct {
 	// the database container (EXC-651).
 	DiskUsedBytes *int64 `json:"diskUsedBytes"`
 	DiskSizeBytes *int64 `json:"diskSizeBytes"`
+	// DiskCountsDataOnly says the figures are the customer's own data against the plan's disk (EXC-1260).
+	DiskCountsDataOnly bool `json:"-"`
 
 	// Database metrics (from CNPG port 9187)
 	ActiveConnections *int `json:"activeConnections"`

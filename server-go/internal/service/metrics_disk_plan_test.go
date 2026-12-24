@@ -47,3 +47,16 @@ func TestADatabaseWithRoomIsMeasuredAsDataOnThePlanDisk(t *testing.T) {
 		t.Errorf("sized %v, want the database files only", sizedPaths)
 	}
 }
+
+func TestTheWarningOfADatabaseWithRoomSpeaksOfItsDataAndReadOnly(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.notices.DataDisk(context.Background(), lab.inst, 85)
+	lab.notices.Flush(context.Background())
+	if len(lab.sender.sent) != 1 {
+		t.Fatalf("sent %d", len(lab.sender.sent))
+	}
+	body := lab.sender.sent[0].TextBody
+	if !strings.Contains(body, "your own data") || !strings.Contains(body, "read-only") || strings.Contains(body, "waiting") {
+		t.Errorf("the mail:\n%s", body)
+	}
+}

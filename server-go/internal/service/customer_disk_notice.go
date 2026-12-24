@@ -119,6 +119,15 @@ func NewCustomerDiskNotices(alerts *AlertingService, instances storage.InstanceS
 // The project's open alerts are read once, within diskReadBudget, for both levels; a table that cannot
 // be read leaves every alert as it is.
 func (n *CustomerDiskNotices) Disk(ctx context.Context, inst *domain.DatabaseInstance, percent float64) {
+	n.disk(ctx, inst, percent, diskMessage)
+}
+
+// DataDisk is Disk for a database measured as its own data against its plan's disk.
+func (n *CustomerDiskNotices) DataDisk(ctx context.Context, inst *domain.DatabaseInstance, percent float64) {
+	n.disk(ctx, inst, percent, dataDiskMessage)
+}
+
+func (n *CustomerDiskNotices) disk(ctx context.Context, inst *domain.DatabaseInstance, percent float64, message diskWords) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -129,17 +138,17 @@ func (n *CustomerDiskNotices) Disk(ctx context.Context, inst *domain.DatabaseIns
 		log.Printf("customer disk notice: project %s: read its open alerts: %v", inst.ProjectID, err)
 		return
 	}
-	n.track(open, inst, diskWarnMetric, percent, diskWarnAt, diskWarningSeverity)
-	n.track(open, inst, diskCriticalMetric, percent, diskCriticalAt, alertSeverityCritical)
+	n.track(open, inst, diskWarnMetric, percent, diskWarnAt, diskWarningSeverity, message)
+	n.track(open, inst, diskCriticalMetric, percent, diskCriticalAt, alertSeverityCritical, message)
 }
 
-func (n *CustomerDiskNotices) track(open []domain.Alert, inst *domain.DatabaseInstance, metric string, percent, at float64, severity string) AlertChange {
+func (n *CustomerDiskNotices) track(open []domain.Alert, inst *domain.DatabaseInstance, metric string, percent, at float64, severity string, message diskWords) AlertChange {
 	breached := percent >= at || (percent >= at-diskCloseGap && findAlert(open, metric) != nil)
 	return n.alerts.TrackAmong(open, inst.ProjectID, metric, breached, func() domain.Alert {
 		return domain.Alert{
 			ID:       fmt.Sprintf(diskAlertIDFormat, metric, inst.ProjectID, time.Now().UnixNano()),
 			Severity: severity, Value: &percent, Threshold: float64Ptr(at),
-			Message: diskMessage(inst, at),
+			Message: message(inst, at),
 		}
 	})
 }
@@ -179,6 +188,15 @@ func uploadsMessage(problem UploadProblem) string {
 		return "Backup files are waiting to be uploaded faster than they leave. They pile up on the database disk, and a full disk stops the database. Your data is safe; the backups behind the waiting files are not yet in storage"
 	}
 	return "Backups of this database cannot be uploaded. The files waiting to be uploaded pile up on the database disk, and a full disk stops the database. Your data is safe; point-in-time recovery stops at the last upload"
+}
+
+// diskWords words the warning at a level.
+type diskWords func(inst *domain.DatabaseInstance, at float64) string
+
+// dataDiskMessage warns of a database measured as its own data: the platform's files have their own room.
+func dataDiskMessage(_ *domain.DatabaseInstance, at float64) string {
+	return fmt.Sprintf("Your database has used over %.0f%% of its plan's disk with your own data. "+
+		"At 100%% it becomes read-only: reading still works", at)
 }
 
 // diskMessage is the warning at a level. What a full Postgres disk does depends on the plan; a full MySQL one
@@ -495,7 +513,11 @@ func (s *MetricsService) SetDiskNotices(notices *CustomerDiskNotices) { s.diskNo
 
 func (s *MetricsService) tellCustomerOfDisk(ctx context.Context, inst *domain.DatabaseInstance, metrics *domain.DatabaseMetrics) {
 	if s.diskNotices != nil && metrics != nil && metrics.DiskUsagePercent != nil {
-		s.diskNotices.Disk(ctx, inst, *metrics.DiskUsagePercent)
+		tell := s.diskNotices.Disk
+		if metrics.DiskCountsDataOnly {
+			tell = s.diskNotices.DataDisk
+		}
+		tell(ctx, inst, *metrics.DiskUsagePercent)
 	}
 }
 

@@ -196,7 +196,21 @@ func rescueSentenceFor(documentDB bool) string {
 	return rescueSentence
 }
 
+// A paid plan's disk can be made larger; a Free database moves to a plan that has a bigger one.
+const (
+	biggerPlanWayOut = "move the database to a plan with a bigger disk"
+	largerDiskWayOut = "make the disk larger"
+)
+
 func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
+	words := noticeTextByPlan(alert, inst)
+	if inst.Tier == domain.Standard || inst.Tier == domain.Enterprise {
+		words.advice = strings.ReplaceAll(words.advice, biggerPlanWayOut, largerDiskWayOut)
+	}
+	return words
+}
+
+func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	documentDB := inst.DocumentDB
 	readOnly := readOnlyAdvice
 	if documentDB {

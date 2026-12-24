@@ -57,7 +57,7 @@ function DocumentWayOut() {
   return (
     <span className="basis-full pl-7 text-zinc-300">
       Writes and deletes through your MongoDB client are refused while it is read-only. Contact us and we will help you free
-      space, or move the database to a plan with a bigger disk.
+      space, make the disk larger on a paid plan, or move the database to a plan with a bigger disk.
     </span>
   );
 }
