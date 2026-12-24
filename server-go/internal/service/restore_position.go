@@ -131,11 +131,10 @@ func (a *K8sBackupAdapter) positionRequest(ctx context.Context, src *domain.Data
 	if req.BackupID != "" || (req.TargetXID == "" && req.TargetName == "") {
 		return req, nil
 	}
-	listed, err := a.List(ctx, src)
+	completed, err := a.completedOnMajor(ctx, src)
 	if err != nil {
 		return req, err
 	}
-	completed := slices.DeleteFunc(listed, func(b BackupRef) bool { return b.Status != backupStatusCompleted })
 	switch len(completed) {
 	case 0:
 		return req, &RestoreTargetError{Message: positionNoBackup}
@@ -160,4 +159,27 @@ func (a *K8sBackupAdapter) refusePositionAfterRebuild(ctx context.Context, proje
 		}
 	}
 	return nil
+}
+
+// completedOnMajor is the completed backups the database that runs now can be replayed from: not those a major
+// upgrade left behind.
+func (a *K8sBackupAdapter) completedOnMajor(ctx context.Context, src *domain.DatabaseInstance) ([]BackupRef, error) {
+	listed, err := a.List(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	var kept []BackupRef
+	for _, backup := range listed {
+		if backup.Status != backupStatusCompleted {
+			continue
+		}
+		major, err := a.BackupMajor(ctx, src, backup.ID)
+		if err != nil {
+			return nil, err
+		}
+		if major == src.PostgresVersion {
+			kept = append(kept, backup)
+		}
+	}
+	return kept, nil
 }
