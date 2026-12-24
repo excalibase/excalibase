@@ -164,10 +164,13 @@ func (r *Runtime) hostConfig(spec containerSpec, probeVolume string, imageVolume
 	return host, nil
 }
 
-// serviceAlias is the name the app's siblings reach it by; one of the
-// platform's own hosts is refused, as the engine proxy would refuse it.
+// serviceAlias is the name the app's siblings reach it by. One of the platform's own hosts is refused, and so is a
+// name under the platform's prefix, which a database answers to: as the engine proxy would refuse both.
 func (r *Runtime) serviceAlias(appName string) (string, error) {
 	alias := appName + "." + engineproxy.AppServiceDomain
+	if strings.HasPrefix(appName, managedPrefix) {
+		return "", fmt.Errorf("%w: app name %q starts with %q, which the platform keeps", ErrUnsupportedWorkload, appName, managedPrefix)
+	}
 	if slices.ContainsFunc(r.opts.EdgeAliases, func(host string) bool { return strings.EqualFold(host, alias) }) {
 		return "", fmt.Errorf("%w: app name %q would answer for the platform host %s", ErrUnsupportedWorkload, appName, alias)
 	}

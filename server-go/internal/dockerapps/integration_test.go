@@ -338,6 +338,10 @@ func TestRealEngineAnUnsandboxedAppStepsDownFromRoot(t *testing.T) {
 	if reply := strings.TrimSpace(string(output)); err != nil || reply != "PONG" {
 		t.Fatalf("valkey: %q (%v)", reply, err)
 	}
+	// A musl app on a network with no way out reaches its database by name (EXC-1224).
+	if output, err := exec.Command("docker", "exec", list[0].ID, "getent", "hosts", rig.db).CombinedOutput(); err != nil {
+		t.Fatalf("the database by name from a musl app: %q (%v)", output, err)
+	}
 	top, err := rig.direct.ContainerTop(ctx, list[0].ID, nil)
 	if err != nil {
 		t.Fatal(err)

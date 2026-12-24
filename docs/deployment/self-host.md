@@ -269,3 +269,8 @@ Backups → Trigger Backup), restore it to a point in time, and upload and
 download a file in Storage. `kubectl -n excalibase-platform get cluster
 platform-db -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}'`
 is `True` once the platform database archives to the bundled store.
+
+## Upgrading a single host
+
+After an upgrade, an app built on Alpine may need its project paused and resumed
+once: see [Upgrading: Alpine apps and their database](./docker-local.md#upgrading-alpine-apps-and-their-database).

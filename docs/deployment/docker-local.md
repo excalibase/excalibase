@@ -1127,3 +1127,23 @@ docker volume rm $(docker volume ls -q --filter label=excalibase.managed=true)
 docker network rm $(docker network ls -q --filter label=excalibase.managed=true)
 ```
 Keep `.env` with the volumes: a fresh `.env` cannot open an existing database.
+
+### Upgrading: Alpine apps and their database
+
+On a host with app egress off (`APP_EGRESS=none`, the default), an app built on
+Alpine could not resolve its database's name (`could not translate host name`).
+A database now answers to that name too, but only from the next time the
+platform creates, starts or recreates it. An upgrade from 1.10.0 or later does
+not move a running database, because that cuts it off from its apps while it
+happens.
+
+So after the upgrade, a database that was already running still cannot be found
+by an Alpine app until you pause and resume its project (a short, planned
+interruption). The platform's log says at start how many databases are in this
+state: `app networks: N database(s) do not have the name Alpine apps need`.
+New projects need nothing. Apps on Debian or other glibc images, hosts with
+`APP_EGRESS=internet` and Podman hosts are not affected.
+
+A database the engine itself restarts, for example after a reboot of the host,
+does not get the name that way. Pause and resume it.
+

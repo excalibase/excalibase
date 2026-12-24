@@ -224,6 +224,7 @@ func (h *Handler) holdRestartPolicy(r *http.Request, body []byte) error {
 // guardedContainer is what the guard reads of one container.
 type guardedContainer struct {
 	ID     string `json:"Id"`
+	Name   string
 	Config struct {
 		Labels     map[string]string
 		Entrypoint []string

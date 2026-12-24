@@ -37,7 +37,7 @@ func (p Policy) checkServiceAlias(endpoint any) error {
 		return refuse("network endpoint settings must be an object")
 	}
 	for field, value := range settings {
-		if field != "Aliases" && !isZero(value) {
+		if field != aliasesField && !isZero(value) {
 			return refuse("network endpoint %s may not be set", field)
 		}
 	}
@@ -191,9 +191,9 @@ func (p Policy) checkProjectBridge(name string, create map[string]any) error {
 func (p Policy) CheckNetworkConnect(body []byte) error {
 	var member map[string]any
 	if err := json.Unmarshal(body, &member); err != nil {
-		return refuse("network member body: %v", err)
+		return refuse(memberBodyError, err)
 	}
-	if err := checkSpelling("network connect", member, connectNames...); err != nil {
+	if err := checkSpelling(connectWhat, member, connectNames...); err != nil {
 		return err
 	}
 	endpoint, aliased := member["EndpointConfig"]
@@ -204,7 +204,7 @@ func (p Policy) CheckNetworkConnect(body []byte) error {
 	if container, _ := member["Container"].(string); container == "" || container != p.EdgeContainer {
 		return refuse("network EndpointConfig may be set only for the edge")
 	}
-	if err := checkObjectSpelling("network EndpointConfig", endpoint, endpointNames); err != nil {
+	if err := checkObjectSpelling(endpointWhat, endpoint, endpointNames); err != nil {
 		return err
 	}
 	if err := p.checkEdgeEndpoint(endpoint); err != nil {
@@ -238,7 +238,7 @@ func (p Policy) checkEdgeEndpoint(endpoint any) error {
 		return refuse("network EndpointConfig must be an object")
 	}
 	for field, value := range settings {
-		if field != "Aliases" && !isZero(value) {
+		if field != aliasesField && !isZero(value) {
 			return refuse("network EndpointConfig %s may not be set", field)
 		}
 	}
@@ -260,7 +260,7 @@ func (p Policy) checkEdgeEndpoint(endpoint any) error {
 func networkMember(body []byte, allowForce bool) (string, error) {
 	var member map[string]any
 	if err := json.Unmarshal(body, &member); err != nil {
-		return "", refuse("network member body: %v", err)
+		return "", refuse(memberBodyError, err)
 	}
 	names := connectNames
 	if allowForce {
@@ -509,8 +509,14 @@ func (h *Handler) checkMember(r *http.Request, network string, body []byte, disc
 		if rejoin, err := h.checkAppRejoin(r, network, body); rejoin || err != nil {
 			return err
 		}
-		if err := h.policy.CheckNetworkConnect(body); err != nil {
+		named, err := h.checkOwnName(r, network, body)
+		if err != nil {
 			return err
+		}
+		if !named {
+			if err := h.policy.CheckNetworkConnect(body); err != nil {
+				return err
+			}
 		}
 		body = withoutEndpoint(body)
 	}
@@ -561,17 +567,17 @@ const projectLabel = "excalibase.project"
 func (h *Handler) checkAppRejoin(r *http.Request, network string, body []byte) (bool, error) {
 	var member map[string]any
 	if err := json.Unmarshal(body, &member); err != nil {
-		return false, refuse("network member body: %v", err)
+		return false, refuse(memberBodyError, err)
 	}
 	endpoint, aliased := member["EndpointConfig"]
 	name, _ := member["Container"].(string)
 	if !aliased || isZero(endpoint) || name == "" || name == h.policy.EdgeContainer || h.policy.checkServiceAlias(endpoint) != nil {
 		return false, nil
 	}
-	if err := checkSpelling("network connect", member, connectNames...); err != nil {
+	if err := checkSpelling(connectWhat, member, connectNames...); err != nil {
 		return true, err
 	}
-	if err := checkObjectSpelling("network EndpointConfig", endpoint, endpointNames); err != nil {
+	if err := checkObjectSpelling(endpointWhat, endpoint, endpointNames); err != nil {
 		return true, err
 	}
 	found, err := h.inspectGuarded(r.Context(), name)

@@ -233,6 +233,7 @@ func envList(env map[string]string) []string {
 }
 
 func (r *RealDockerClient) StartContainer(ctx context.Context, id string) error {
+	r.nameBeforeStart(ctx, id)
 	err := r.c.ContainerStart(ctx, id, container.StartOptions{})
 	if err == nil {
 		return nil
