@@ -79,6 +79,11 @@ func (k *smallDiskKube) UpdateCRD(ctx context.Context, gvr schema.GroupVersionRe
 // startSmallDiskPostgres is the database and a connection as the customer's login, which owns the table.
 func startSmallDiskPostgres(t *testing.T) (*postgres.PostgresContainer, *sql.DB) {
 	t.Helper()
+	return startDiskPostgres(t, smallDiskBytes)
+}
+
+func startDiskPostgres(t *testing.T, diskBytes int) (*postgres.PostgresContainer, *sql.DB) {
+	t.Helper()
 	ctx := context.Background()
 	password := testutil.FixturePassword("diskguard")
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17Alpine); err != nil {
@@ -88,7 +93,7 @@ func startSmallDiskPostgres(t *testing.T) (*postgres.PostgresContainer, *sql.DB)
 		return postgres.Run(ctx, testimages.Postgres17Alpine,
 			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword(password), pgready.Wait(),
 			testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
-				host.Tmpfs = map[string]string{pgData: fmt.Sprintf("rw,size=%d", smallDiskBytes)}
+				host.Tmpfs = map[string]string{pgData: fmt.Sprintf("rw,size=%d", diskBytes)}
 			}),
 			testcontainers.WithCmdArgs("-c", "max_wal_size=64MB", "-c", "min_wal_size=32MB", "-c", "wal_keep_size=0"))
 	}, containerstart.Terminate)
@@ -205,4 +210,56 @@ func TestAFillingDiskLeavesTheDatabaseUpAndReadable(t *testing.T) {
 		_, err := db.ExecContext(ctx, `INSERT INTO filler VALUES ('x')`)
 		return err == nil
 	})
+}
+
+// A database whose volume has room is read-only when its own data reaches the plan's disk, long before
+// the volume fills: here a 200 MiB plan disk on a volume of 1.6 GiB (EXC-1260).
+func TestDataAtThePlanDiskMakesADatabaseWithRoomReadOnly(t *testing.T) {
+	ctx := context.Background()
+	const planDisk = 200 << 20
+	pg, db := startDiskPostgres(t, 1600<<20)
+	svc, _, mock := setupClusterChangeTest(t)
+	cluster := opsCluster(t, mock)
+	cluster.SetAnnotations(map[string]string{k8s.DiskRoomAnnotation: "1400Mi"})
+	if err := unstructured.SetNestedField(cluster.Object, "1600Mi", "spec", "storage", "size"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.UpdateCRD(ctx, k8s.CNPGClusterGVR, cluster.GetNamespace(), cluster); err != nil {
+		t.Fatal(err)
+	}
+	svc.k8sClient = &smallDiskKube{MockClient: mock, t: t, pg: pg}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE filler (payload text); ALTER TABLE filler ALTER payload SET STORAGE EXTERNAL`); err != nil {
+		t.Fatal(err)
+	}
+	guard := NewDiskGuard(svc, NewAlertingService(t.TempDir()), nil)
+	inst, err := svc.store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if err := guard.Check(ctx, inst); err != nil {
+			t.Fatalf("check: %v", err)
+		}
+	}
+
+	fillUntilRefused(ctx, t, db, check)
+
+	var size int64
+	if err := db.QueryRowContext(ctx, `SELECT pg_database_size('app')`).Scan(&size); err != nil {
+		t.Fatalf("the database is not readable: %v", err)
+	}
+	if size < planDisk*8/10 || size > planDisk*13/10 {
+		t.Fatalf("read-only at %d bytes of data, want about the plan's %d", size, planDisk)
+	}
+	editor := excschema.NewIntrospector()
+	if got := editor.ExecuteQuery(ctx, db, `SET TRANSACTION READ WRITE; TRUNCATE filler`); got.Error != "" {
+		t.Fatalf("the customer could not delete: %s", got.Error)
+	}
+	guard.now = func() time.Time { return time.Now().Add(time.Hour) }
+	check()
+	check()
+	if _, held := k8s.ReadDiskReadOnly(opsCluster(t, mock)); held {
+		t.Fatal("still read-only with room again")
+	}
 }

@@ -13,7 +13,9 @@ import (
 
 // The customer's own data on each engine: its database files, never the logs, which the volume's room is for.
 const (
-	postgresDataSize = `du -sk "$PGDATA/base" | cut -f1`
+	// Temporary files are taken off. Written for a BusyBox du too, which has no --exclude.
+	postgresDataSize = `{ du -sk "$PGDATA/base"; du -sk "$PGDATA/base/pgsql_tmp" 2>/dev/null; } | ` +
+		`awk 'NR==1{b=$1} NR==2{t=$1} END{if (NR) print b-t}'`
 	mysqlDataSize    = `du -sk --exclude='binlog.*' --exclude='#innodb_redo' --exclude='#innodb_temp' --exclude='undo_*' /var/lib/mysql/data | cut -f1`
 )
 

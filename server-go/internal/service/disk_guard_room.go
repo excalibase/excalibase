@@ -12,10 +12,8 @@ import (
 // guardRoomSafety is the free room a volume with room is never filled into (EXC-1260).
 const guardRoomSafety = guardGiB
 
-// roomReadCommand is diskReadCommand with one more line: the KiB the database's own files take,
-// temporary files left out.
-var roomReadCommand = []string{"sh", "-c",
-	diskReadCommand[2] + ` && du -sk --exclude=pgsql_tmp "$PGDATA/base" | cut -f1`}
+// roomReadCommand is diskReadCommand with one more line: the KiB the database's own files take.
+var roomReadCommand = []string{"sh", "-c", diskReadCommand[2] + " && " + postgresDataSize}
 
 // parseRoomSpace reads a volume with room. Its database is held when its own data passes the plan's
 // disk, or when the volume is down to the safety room. Both are expressed as the free room of a disk of
