@@ -41,7 +41,10 @@ func (s *AppDeployService) stopServing(ctx context.Context, projectID string) er
 	}
 	apps, err := s.apps.List(projectID)
 	if err != nil {
-		return fmt.Errorf("list the project's apps: %w", err)
+		return fmt.Errorf(errListProjectApps, err)
+	}
+	if err := s.markStoppedByDeletion(projectID, apps); err != nil {
+		return err
 	}
 	return s.pauseServing(ctx, projectID, namespace, apps)
 }

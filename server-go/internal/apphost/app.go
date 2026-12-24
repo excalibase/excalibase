@@ -337,6 +337,9 @@ type App struct {
 	// Suspension is why the platform stopped the app, set while it is stopped
 	// for that reason (EXC-839). Only RecordSuspension writes it.
 	Suspension *Suspension `json:"suspension,omitempty"`
+	// StoppedByDeletion marks an app a project deletion paused, so that one given up starts it again
+	// (EXC-1241). Only RecordStoppedByDeletion writes it.
+	StoppedByDeletion bool `json:"stoppedByDeletion,omitempty"`
 	// Version increments on every stored change, as the edge-function record
 	// does, so a caller can tell one revision of the record from another.
 	Version   int       `json:"version"`

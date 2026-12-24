@@ -223,3 +223,51 @@ func TestStopProjectWorkloads_WithoutPreviewsWiredStopsAsBefore(t *testing.T) {
 		t.Fatalf("StopProjectWorkloads: %v", err)
 	}
 }
+
+// EXC-1241: a deletion that is given up starts exactly the apps it stopped; one its owner had paused stays paused.
+func TestAGivenUpDeletionStartsOnlyTheAppsItStopped(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	paused := sampleDeployAppWithID("app-paused-by-owner")
+	paused.Status = apphost.StatusStopped
+	f.apps.apps[paused.ProjectID+"/"+paused.ID] = paused
+	ctx := context.Background()
+	if err := f.svc.StopProjectWorkloads(ctx, f.app.ProjectID); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	// The pause sweep may stop the project a second time; the record of the first stop stands.
+	if err := f.svc.StopProjectWorkloads(ctx, f.app.ProjectID); err != nil {
+		t.Fatalf("stop again: %v", err)
+	}
+
+	if err := f.svc.ResumeAppsStoppedForDeletion(ctx, f.app.ProjectID); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+
+	if got := f.apps.statusOf(f.app.ProjectID, f.app.ID); got != apphost.StatusRunning {
+		t.Errorf("the app that ran is %s, want running again", got)
+	}
+	if got := f.apps.statusOf(paused.ProjectID, paused.ID); got != apphost.StatusStopped {
+		t.Errorf("the app its owner paused is %s, want still paused", got)
+	}
+	if f.apps.apps[f.app.ProjectID+"/"+f.app.ID].StoppedByDeletion {
+		t.Error("the record stays after the app was started again")
+	}
+}
+
+// A deletion that went through drops the record: a later one that is given up must not start these apps.
+func TestAScheduledDeletionForgetsWhichAppsRan(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	ctx := context.Background()
+	if err := f.svc.StopProjectWorkloads(ctx, f.app.ProjectID); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if err := f.svc.ForgetAppsStoppedForDeletion(ctx, f.app.ProjectID); err != nil {
+		t.Fatalf("forget: %v", err)
+	}
+	if err := f.svc.ResumeAppsStoppedForDeletion(ctx, f.app.ProjectID); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if got := f.apps.statusOf(f.app.ProjectID, f.app.ID); got != apphost.StatusStopped {
+		t.Errorf("app = %s, want still paused", got)
+	}
+}

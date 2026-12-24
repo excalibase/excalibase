@@ -286,6 +286,16 @@ type keptServing struct {
 	fakeSiteRouter
 	stops, restarts int
 	stopErr         error
+	resumed, forgot int
+}
+
+func (k *keptServing) ResumeAppsStoppedForDeletion(context.Context, string) error {
+	k.resumed++
+	return nil
+}
+func (k *keptServing) ForgetAppsStoppedForDeletion(context.Context, string) error {
+	k.forgot++
+	return nil
 }
 
 func (k *keptServing) StopProjectWorkloads(context.Context, string) error {
@@ -313,8 +323,9 @@ func servingLab(t *testing.T) (*goesOnLab, *keptServing) {
 
 func (k *keptServing) requireBack(t *testing.T) {
 	t.Helper()
-	if k.routed != 1 || k.restarts != 1 {
-		t.Fatalf("sites routed %d times, function runtime restarted %d times, want once each", k.routed, k.restarts)
+	if k.routed != 1 || k.restarts != 1 || k.resumed != 1 || k.forgot != 0 {
+		t.Fatalf("sites routed %d times, function runtime restarted %d, apps started %d, forgotten %d, want 1, 1, 1, 0",
+			k.routed, k.restarts, k.resumed, k.forgot)
 	}
 }
 
@@ -469,5 +480,17 @@ func TestAPauseByHandIsRefusedWhileADeletionIsStopping(t *testing.T) {
 	}
 	if got := l.row(t); !deletionRecorded(got) || got.Status != string(domain.StatusPausing) {
 		t.Fatalf("row = %s %q %v", got.Status, got.PauseReason, got.DeletionScheduledAt)
+	}
+}
+
+func TestAScheduledDeletionKeepsItsAppsPaused(t *testing.T) {
+	l, kept := servingLab(t)
+
+	if _, err := l.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{}); err != nil {
+		t.Fatalf("ScheduleDeletion: %v", err)
+	}
+
+	if kept.resumed != 0 || kept.forgot != 1 {
+		t.Fatalf("apps started %d times, record dropped %d times, want 0 and 1", kept.resumed, kept.forgot)
 	}
 }

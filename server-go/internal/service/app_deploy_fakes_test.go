@@ -149,6 +149,17 @@ func (f *fakeAppStoreForDeploy) RecordSuspension(projectID, id string, suspensio
 	return nil
 }
 
+func (f *fakeAppStoreForDeploy) RecordStoppedByDeletion(projectID, id string, stopped bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	app, ok := f.apps[projectID+"/"+id]
+	if !ok {
+		return apphost.ErrAppNotFound
+	}
+	app.StoppedByDeletion = stopped
+	return nil
+}
+
 func (f *fakeAppStoreForDeploy) statusOf(projectID, id string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
