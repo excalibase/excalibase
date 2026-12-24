@@ -165,6 +165,16 @@ function LatestBackupNote({ latest, inPlace }: { readonly latest: LatestBackup |
   );
 }
 
+// What leaving the time field blank does; not said when a chosen backup hides that field.
+function TimeNote({ mysql, window }: { readonly mysql: boolean; readonly window?: RestoreWindow }) {
+  if (mysql) return <MySQLWindowNote window={window} />;
+  return (
+    <p className="text-sm text-text-secondary">
+      Leave the target time blank to restore the latest backup, or set a time for Point-in-Time Recovery (PITR).
+    </p>
+  );
+}
+
 function MySQLWindowNote({ window }: { readonly window?: RestoreWindow }) {
   return (
     <p data-testid="restore-window" className="text-sm text-text-secondary">
@@ -258,13 +268,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
 
   return (
     <div className="max-w-lg space-y-5">
-      {mysql ? (
-        <MySQLWindowNote window={restoreWindow} />
-      ) : (
-        <p className="text-sm text-text-secondary">
-          Leave the target time blank to restore the latest backup, or set a time for Point-in-Time Recovery (PITR).
-        </p>
-      )}
+      {!backupId && <TimeNote mysql={mysql} window={restoreWindow} />}
 
       <div className="space-y-4">
         <ModeChoice mode={mode} room={room} onChange={chooseMode} />

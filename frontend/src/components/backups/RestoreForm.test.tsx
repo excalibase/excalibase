@@ -221,6 +221,12 @@ describe('RestoreForm with nothing chosen says which backup it goes back to', ()
     expect(screen.getByRole('button', { name: /Replace this project's data/i })).toBeDisabled();
   });
 
+  test('a chosen backup hides the time field and the sentence about leaving it blank', () => {
+    renderPage({ initialMode: 'in_place', confirmName: 'desk-pg', latestBackup: LATEST, backupId: 'older' });
+    expect(screen.queryByLabelText(/Target Time/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/target time/i)).not.toBeInTheDocument();
+  });
+
   test('a chosen time or backup does not show it', async () => {
     renderPage({ initialMode: 'in_place', confirmName: 'desk-pg', latestBackup: LATEST, backupId: 'older' });
     expect(screen.queryByTestId('restore-latest')).toBeNull();
