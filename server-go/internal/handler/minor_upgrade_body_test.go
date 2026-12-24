@@ -42,6 +42,19 @@ func TestMinorUpgrade_EmptyOrObjectBodyStillWorks(t *testing.T) {
 	}
 }
 
+// The version is never taken from the request, so asking for one is refused rather than answered 200
+// with the database still on the old one (EXC-1241).
+func TestMinorUpgrade_ABodyThatAsksForAVersionIs400(t *testing.T) {
+	for _, body := range []string{`{"version":"18"}`, `{"postgresVersion":17}`, `{"mysqlVersion":"8.4.10"}`, `{"targetVersion":""}`, `{"Version":"16"}`} {
+		r, store, mock := setupUpgradeHandler(t)
+		seedUpgradableProject(t, store, mock, activeK8sProject("up-v", "16"))
+		w := postUpgradeBody(r, "up-v", body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "cannot be chosen") {
+			t.Errorf("body %q: status %d, body=%s", body, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestMinorUpgrade_UnknownProjectStays404WithABadBody(t *testing.T) {
 	r, _, _ := setupUpgradeHandler(t)
 	if w := postUpgradeBody(r, "nope", `[]`); w.Code != http.StatusNotFound {
