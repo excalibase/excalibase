@@ -41,7 +41,7 @@ func revokePublishableKey(ctx context.Context, c *call, in revokeKeyArgs) (any, 
 		preview, err := c.guard(ctx, destruction{
 			tool: "revoke_publishable_key", target: confirmTarget{projectID, strconv.FormatInt(key.ID, 10)}, token: in.ConfirmationToken,
 			describe: func(context.Context) (string, error) {
-				return fmt.Sprintf("the publishable key %s (%q): every app that ships it stops signing in with it at once, and a revoked key cannot be restored. What anon may do stays open to anyone, with or without a key",
+				return fmt.Sprintf("the publishable key %s (%q): every app that ships it stops signing in with it at once, and a revoked key cannot be restored. What anon may read or write in your tables stays open to anyone, with or without a key",
 					key.KeyPrefix, key.Name), nil
 			},
 		})
