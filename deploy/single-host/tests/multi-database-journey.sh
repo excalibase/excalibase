@@ -156,6 +156,7 @@ done
 [ -n "$BK" ] && ok "the second database has its own backup ($BK)" || ko "no backup of the second database"
 case "$(api "$API/provision/$PID/backup/list")" in *"$BK"*) ko "the first database lists the second's backup" ;; *) ok "the first database's backups do not hold it" ;; esac
 $DOCKER exec "$DB2C" psql -qtAX -U postgres -d orders -c "INSERT INTO kept VALUES ('after')" >/dev/null
+replaced_at=$(restore_mark)
 RJ=$(api -X POST "$API/provision/$DB2/backup/restore" -d "{\"mode\":\"in_place\",\"backupId\":\"$BK\",\"confirmReplace\":true}")
 JOB=$(echo "$RJ" | json 'd.get("id","")')
 js=
@@ -166,7 +167,7 @@ for i in $(seq 200); do
 done
 st=$(mdb_wait "$DB2" ACTIVE)
 out=$($DOCKER exec "$DB2C" psql -qtAX -U postgres -d orders -c "SELECT string_agg(v, ',') FROM kept" 2>&1)
-case "$js $st $out" in COMPLETED*ACTIVE*" before") ok "restored in place from its own backup" ;; *) ko "in-place restore: $js / $st / ${out:0:200} (${RJ:0:200})" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*" before") ok "restored in place from its own backup" ;; *) ko "in-place restore: $js / $st / ${out:0:200} (${RJ:0:200})"; restore_why "$replaced_at" ;; esac
 mdb_on_network "$DB2C" "excalibase-net-$PID" 90 && ok "the restored database is back on A's network" || ko "after the restore: $(mdb_networks "$DB2C")"
 $DOCKER exec "$MC" nc -z -w 3 "$DB2C" 5432 && ok "A's app reaches the restored database" || ko "A's app cannot reach the restored database"
 

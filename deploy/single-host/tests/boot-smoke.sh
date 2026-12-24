@@ -121,6 +121,7 @@ wipe_managed() {
 # else is removed by name.
 FW_IMAGE=docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}
 . "$TESTS/smoke-cleanup.sh"
+. "$TESTS/restore-logs.sh"
 smoke_teardown() {
   $COMPOSE $P down -v >/dev/null 2>&1
   wipe_managed

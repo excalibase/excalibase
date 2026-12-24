@@ -89,17 +89,19 @@ failed=$(psql_on "$PID" "SELECT failed_count FROM pg_stat_archiver")
 [ "$failed" = 0 ] && ok "archiver has no failures" || ko "archiver failures: $failed"
 
 echo "== postgres point-in-time and in-place restores"
+restored_at=$(restore_mark)
 RJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"newProjectName\":\"shop-pitr\",\"targetTime\":\"$PPOINT\"}")
 PRPID=$(echo "$RJ" | pjson 'd.get("newProjectId","")')
 js=$(pg_restore_job "$PID" "$RJ")
 st=$(pwait "$PRPID" ACTIVE)
 out=$(psql_on "$PRPID" "SELECT count(*) FROM ledger")
-case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored to $PPOINT into a new project: 5 rows" ;; *) ko "point restore: $js / $st / ${out:0:200}" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored to $PPOINT into a new project: 5 rows" ;; *) ko "point restore: $js / $st / ${out:0:200}"; restore_why "$restored_at" ;; esac
+replaced_at=$(restore_mark)
 IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$PPOINT\",\"confirmReplace\":true}")
 js=$(pg_restore_job "$PID" "$IJ")
 st=$(pwait "$PID" ACTIVE)
 out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
-case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored in place to $PPOINT: 5 rows" ;; *) ko "in-place restore: $js / $st / ${out:0:200}" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored in place to $PPOINT: 5 rows" ;; *) ko "in-place restore: $js / $st / ${out:0:200}"; restore_why "$replaced_at" ;; esac
 arch=$(psql_on "$PID" "SELECT current_setting('archive_mode')")
 [ "$arch" = on ] && archived "$PID" && ok "the restored project archives WAL" || ko "after the in-place restore archive_mode=$arch"
 kept_port "the in-place restore"
