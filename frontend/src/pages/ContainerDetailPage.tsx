@@ -5,6 +5,7 @@ import {
   apiErrorMessage,
   isDeployInProgress,
   useApp,
+  useAppFollowsDeploys,
   useDeployApp,
   useDeploys,
   useRedeployApp,
@@ -177,6 +178,7 @@ function Detail({
 }) {
   const { data: app, isLoading, error } = useApp(projectId, appId);
   const { data: deploys = [] } = useDeploys(projectId, appId, pollIntervalMs);
+  useAppFollowsDeploys(projectId, appId, deploys[0]);
   const deployApp = useDeployApp(projectId, appId);
   const redeploy = useRedeployApp(projectId, appId);
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
