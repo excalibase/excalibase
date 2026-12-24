@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { GuardedLink } from '../../services/v2/GuardedLink';
 import { mayLeave } from '../../../stores/held-secret';
-import { ChevronDown, CircleHelp, LifeBuoy, LogOut, MessageCircleQuestion, Moon, Search, Sun, KeyRound, UserRound } from 'lucide-react';
+import { CircleHelp, LifeBuoy, LogOut, MessageCircleQuestion, Moon, Search, Sun, KeyRound, UserRound } from 'lucide-react';
 import { DOCS_URL } from './navV2';
 import { useAuthStore } from '../../../stores/auth-store';
 import { useDarkMode } from '../../../hooks/useDarkMode';
@@ -58,32 +58,48 @@ export function TopBar({ left, onSearch }: { readonly left?: ReactNode; readonly
   );
 }
 
+// The signed-in person as a round initial; an icon until the name is known.
+function Initial({ name }: { readonly name?: string }) {
+  const letter = name?.trim().charAt(0).toUpperCase();
+  return (
+    <span data-testid="account-initial" aria-hidden="true" className="inline-flex w-8 h-8 items-center justify-center rounded-full bg-purple-600 text-sm font-semibold text-white">
+      {letter || <UserRound className="w-4 h-4" />}
+    </span>
+  );
+}
+
 export function AccountMenu({ customerPages, onAskHelp }: { readonly customerPages: boolean; readonly onAskHelp?: () => void }) {
   const { open, setOpen, ref } = usePopup();
   const { user, logout } = useAuthStore();
   const { dark, toggle } = useDarkMode();
   const supportEmail = useSupportEmail();
   const item = 'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary';
+  const line = <hr className="my-1 border-border-primary" />;
   return (
     <div ref={ref} className="relative">
       <button type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="inline-flex items-center justify-center gap-1 rounded-lg border border-border-primary bg-bg-secondary px-3 min-h-9 text-sm text-text-primary max-md:min-h-10 max-md:min-w-10 max-md:px-0">
-        <UserRound className="w-[18px] h-[18px] md:hidden" aria-hidden="true" />
-        <span className="max-md:sr-only">{user?.username ?? 'Account'}</span> <ChevronDown className="w-3.5 h-3.5 max-md:hidden" aria-hidden="true" />
+        className="inline-flex items-center justify-center rounded-full min-h-9 min-w-9 max-md:min-h-10 max-md:min-w-10">
+        <Initial name={user?.username} />
+        <span className="sr-only">{user?.username ?? 'Account'}</span>
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg">
-          {user?.email && <p className="px-3 py-2 text-xs text-text-tertiary truncate">{user.email}</p>}
+        <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-64 rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg">
+          {user && <div data-testid="account-who" className="px-3 py-2">
+            <p className="m-0 truncate text-sm font-medium text-text-primary" title={user.username}>{user.username}</p>
+            {user.email && <p className="m-0 truncate text-xs text-text-tertiary" title={user.email}>{user.email}</p>}
+          </div>}
+          {user && line}
           {customerPages && <GuardedLink role="menuitem" to="/account" onClick={() => setOpen(false)} className={item}><UserRound className="w-4 h-4" /> Account</GuardedLink>}
           {customerPages && <GuardedLink role="menuitem" to="/account/tokens" onClick={() => setOpen(false)} className={item}><KeyRound className="w-4 h-4" /> Access keys</GuardedLink>}
           {/* The bar has no room for the help icon on a phone, so it is here. */}
           <a role="menuitem" href={DOCS_URL} target="_blank" rel="noreferrer" className={`${item} md:hidden`}><CircleHelp className="w-4 h-4" /> Help and docs</a>
           {onAskHelp && <button role="menuitem" type="button" onClick={() => { setOpen(false); onAskHelp(); }} className={`${item} md:hidden`}>
             <MessageCircleQuestion className="w-4 h-4" /> {HELP_ASSISTANT_LABEL}</button>}
-          {supportEmail && <a role="menuitem" href={`mailto:${supportEmail}`} className={item}><LifeBuoy className="w-4 h-4" /> Contact support</a>}
+          {customerPages && supportEmail && <a role="menuitem" href={`mailto:${supportEmail}`} className={item}><LifeBuoy className="w-4 h-4" /> Contact support</a>}
           <button role="menuitem" type="button" onClick={toggle} className={item}>
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />} {dark ? 'Light theme' : 'Dark theme'}
           </button>
+          {line}
           <button role="menuitem" type="button" onClick={() => { if (mayLeave()) void logout(); }} className={item}><LogOut className="w-4 h-4" /> Sign out</button>
         </div>
       )}
