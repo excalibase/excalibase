@@ -91,7 +91,7 @@ func (i *RuntimeInvoker) Invoke(
 	}
 	resp, client, err := i.handler.invokeRuntime(ctx, projectID, client, runtimeID, req, inTime)
 	if errors.Is(err, edgefn.ErrFunctionNotDeployed) {
-		resp, err = i.invokeStored(ctx, client, projectID, moduleName, req, err, seen)
+		resp, err = i.invokeStored(ctx, client, lostFunction{projectID, moduleName, seen}, req, err, inTime)
 	}
 	if err != nil {
 		return fmt.Errorf("invoke %s.%s: %w", moduleName, exportName, notServable(err))
@@ -110,21 +110,31 @@ func notServable(err error) error {
 	return err
 }
 
+// lostFunction names a function a runtime does not hold; seen is its load count from before the call that found out.
+type lostFunction struct {
+	projectID, moduleName string
+	seen                  uint64
+}
+
 // invokeStored deploys a function a restarted runtime lost and invokes it
 // again. A function the store no longer holds keeps the runtime's answer.
-func (i *RuntimeInvoker) invokeStored(ctx context.Context, client *edgefn.RuntimeClient, projectID, moduleName string, req edgefn.InvokeRequest, notDeployed error, seen uint64) (*edgefn.InvokeResponse, error) {
+func (i *RuntimeInvoker) invokeStored(ctx context.Context, client *edgefn.RuntimeClient, lost lostFunction, req edgefn.InvokeRequest, notDeployed error, inTime func() error) (*edgefn.InvokeResponse, error) {
 	if i.handler.store == nil {
 		return nil, notDeployed
 	}
-	fn, err := i.handler.store.Get(projectID, moduleName)
+	fn, err := i.handler.store.Get(lost.projectID, lost.moduleName)
 	if err != nil {
 		return nil, fmt.Errorf("read function: %w", err)
 	}
 	if fn == nil {
 		return nil, notDeployed
 	}
-	if err := i.handler.redeployFunction(ctx, client, fn, seen); err != nil {
+	if err := i.handler.redeployFunction(ctx, client, fn, lost.seen); err != nil {
 		return nil, fmt.Errorf("redeploy %s: %w", fn.RuntimeID(), err)
+	}
+	// Deploying again takes time of its own: an empty runtime is the usual case after it was made again.
+	if err := inTime(); err != nil {
+		return nil, err
 	}
 	return client.Invoke(ctx, fn.RuntimeID(), req)
 }
