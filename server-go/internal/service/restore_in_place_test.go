@@ -42,7 +42,7 @@ type inPlaceWorld struct {
 	stopped    bool
 	onStop     func(context.Context)
 	// Run as the safety backup is taken and as replication is stopped.
-	onBackup, onStopReplication func()
+	onBackup, onStopReplication, onRestartReplication func()
 }
 
 func (w *inPlaceWorld) StopWrites(ctx context.Context, _ *domain.DatabaseInstance) error {
@@ -103,6 +103,9 @@ func (w *inPlaceWorld) StopReplication(context.Context, *domain.DatabaseInstance
 }
 
 func (w *inPlaceWorld) RestartReplication(context.Context, *domain.DatabaseInstance) error {
+	if w.onRestartReplication != nil {
+		w.onRestartReplication()
+	}
 	return w.step("restart-replication")
 }
 

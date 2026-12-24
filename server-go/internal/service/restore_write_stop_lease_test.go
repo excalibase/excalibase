@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -100,5 +101,37 @@ func TestWriteStop_NothingClosedIsNotAStoppedProject(t *testing.T) {
 	}
 	if row := stopRowOf(t, w); row.Status != string(domain.StatusActive) || writesStoppedOn(row) {
 		t.Errorf("row = %s %q", row.Status, row.RollbackLog)
+	}
+}
+
+// The database has already been replaced when the way back finds the row is no
+// longer this run's: the answer must not say nothing was changed.
+func TestWriteStop_ARunLostAfterTheReplaceSaysWhatIsTrue(t *testing.T) {
+	for name, arrange := range map[string]func(*inPlaceWorld){
+		"before the way back": func(w *inPlaceWorld) {
+			w.replaceErrs = []error{errInjectedStop}
+			calls := 0
+			w.onStopReplication = func() {
+				if calls++; calls == 2 {
+					lostLease(w)()
+				}
+			}
+		},
+		"before the project is marked running": func(w *inPlaceWorld) { w.onRestartReplication = lostLease(w) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, restorer := newInPlaceWorld(t, inPlaceProject())
+			arrange(w)
+
+			err := restorer.Restore(context.Background(), w, "proj-a", restoreAt())
+
+			var outcome *InPlaceRestoreError
+			if !errors.As(err, &outcome) || outcome.Public != fmt.Sprintf(RestoreUnfinishedFormat, "safety-1") {
+				t.Fatalf("answer = %v", err)
+			}
+			if row := stopRowOf(t, w); row.Status == string(domain.StatusActive) {
+				t.Errorf("a run that lost the project marked it running: %q", row.FailureReason)
+			}
+		})
 	}
 }
