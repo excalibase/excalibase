@@ -18,7 +18,7 @@ func (h *VaultHandler) ListProjectSecretNames(w http.ResponseWriter, r *http.Req
 	prefix := vaultProjectPrefix + projectID + "/"
 	paths, err := h.v.List(prefix)
 	if errors.Is(err, vault.ErrSealed) {
-		httpError(w, errVaultSealed, http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreLocked, http.StatusServiceUnavailable)
 		return
 	}
 	if err != nil {

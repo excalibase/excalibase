@@ -71,7 +71,7 @@ const PAGES: [string, string, string][] = [
   ['settings', 'Settings', 'settings-page'],
   ['api-keys', 'API keys', 'sdk-keys-page'],
   ['api', 'API', 'api-info-page'],
-  ['vault', 'Vault secrets', 'vault-page'],
+  ['vault', 'Secrets', 'vault-page'],
   ['ai-tools', 'Connect your AI tool', 'connect-ai-tool-page'],
   ['realtime', 'Realtime', 'realtime-page'],
   ['monitoring/performance', 'Performance', 'performance-page'],

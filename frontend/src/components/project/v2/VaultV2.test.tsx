@@ -30,7 +30,7 @@ const open = async () => {
 describe('Vault page', () => {
   test('one h1, this project\'s secrets only, and the count', async () => {
     await open();
-    expect(screen.getByRole('heading', { level: 1, name: 'Vault secrets' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Secrets' })).toBeInTheDocument();
     expect(screen.getByText('2 secrets')).toBeInTheDocument();
     expect(screen.queryByText('pki/ca')).not.toBeInTheDocument();
   });
@@ -56,18 +56,35 @@ describe('Vault page', () => {
 
   test('a project owner reads the names, with no reveal or delete, and is told why', async () => {
     signIn('user');
-    await open();
+    renderTab(<VaultV2 />, '/project/p1');
+    await screen.findByText('credentials/app');
     expect(screen.getByText('2 secrets')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: `Reveal ${PATH}` })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: `Delete ${PATH}` })).not.toBeInTheDocument();
     expect(screen.getByTestId('vault-names-only')).toHaveTextContent('Stored values are not shown');
   });
 
-  test('a sealed vault says so and lists nothing', async () => {
+  test('a locked store tells a project owner what to do, without naming the product', async () => {
+    signIn('user');
     plane.routes['/vault/status'] = { initialized: true, sealed: true };
     renderTab(<VaultV2 />, '/project/p1');
-    expect(await screen.findByText('Vault is sealed')).toBeInTheDocument();
+    expect(await screen.findByText('Secrets cannot be read right now')).toBeInTheDocument();
+    expect(screen.getByTestId('vault-page')).toHaveTextContent('Try again in a few minutes.');
+    expect(screen.getByTestId('vault-page')).not.toHaveTextContent(/vault/i);
     expect(screen.queryByTestId('vault-secrets-list')).not.toBeInTheDocument();
+  });
+
+  test('a locked store tells platform staff to unseal it', async () => {
+    plane.routes['/vault/status'] = { initialized: true, sealed: true };
+    renderTab(<VaultV2 />, '/project/p1');
+    expect(await screen.findByText(/Unseal the vault/)).toBeInTheDocument();
+  });
+
+  test('a project owner reads a name, not the path the platform keeps it under', async () => {
+    signIn('user');
+    renderTab(<VaultV2 />, '/project/p1');
+    expect(await screen.findByText('credentials/app')).toBeInTheDocument();
+    expect(screen.queryByText(PATH)).not.toBeInTheDocument();
   });
 
   test('a failed list says why and can be retried', async () => {

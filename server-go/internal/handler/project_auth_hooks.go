@@ -274,7 +274,7 @@ func (h *ProvisioningHandler) authHooksSecretProject(w http.ResponseWriter, r *h
 		return "", false
 	}
 	if h.authOAuth.Secrets == nil {
-		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return "", false
 	}
 	return projectID, true

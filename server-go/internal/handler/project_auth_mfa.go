@@ -161,7 +161,7 @@ func writeMFAError(w http.ResponseWriter, projectID string, err error) {
 	case errors.Is(err, domain.ErrMFAKeyLost):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, errMFAVaultReadable):
-		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 	case errors.Is(err, errMFAKeyWrite):
 		writePublicError(w, err, http.StatusInternalServerError)
 	default:
@@ -182,7 +182,7 @@ func (h *ProvisioningHandler) authMFAProject(w http.ResponseWriter, r *http.Requ
 		return "", false
 	}
 	if h.authOAuth.MFA == nil || h.authOAuth.SignIn == nil || h.authOAuth.Secrets == nil {
-		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return "", false
 	}
 	return projectID, true

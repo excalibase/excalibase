@@ -166,7 +166,7 @@ func (h *ProvisioningHandler) DeleteAuthProvider(w http.ResponseWriter, r *http.
 		return
 	}
 	if h.authOAuth.Secrets == nil {
-		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return
 	}
 	if err := h.authOAuth.Providers.DeleteAuthProvider(r.Context(), projectID, provider); err != nil {
@@ -223,7 +223,7 @@ func (h *ProvisioningHandler) decodeAuthProviderUpdate(w http.ResponseWriter, r 
 
 func (h *ProvisioningHandler) storeAuthProviderSecret(w http.ResponseWriter, projectID, provider, secret string) bool {
 	if h.authOAuth.Secrets == nil {
-		httpError(w, "the vault is not available", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return false
 	}
 	path := domain.AuthProviderSecretPath(projectID, provider)

@@ -548,7 +548,7 @@ func (h *SchemaHandler) handleDBError(w http.ResponseWriter, err error) {
 	case strings.Contains(msg, "unknown project"):
 		httpError(w, "project not found", http.StatusNotFound)
 	case strings.Contains(msg, "sealed"):
-		httpError(w, "vault is sealed", http.StatusServiceUnavailable)
+		httpError(w, errSecretStoreLocked, http.StatusServiceUnavailable)
 	case strings.Contains(msg, "not found"):
 		log.Printf("schema db error: %v", err)
 		httpError(w, errDatabaseLoginMissing, http.StatusNotFound)
