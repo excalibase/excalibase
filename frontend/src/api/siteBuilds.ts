@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import { api } from './client';
+import { useBuildEnded } from './useBuildEnded';
 
 // Git builds of sites (EXC-354): a push to the tracked branch builds the site in a sandbox and deploys it.
 export interface SiteBuildSettings {
@@ -187,15 +188,11 @@ export const useSiteBuilds = (projectId: string, siteId: string, enabled = true)
     refetchInterval: (state) => (state.state.data?.some(isActive) ? 5000 : false),
   });
   const running = query.data?.filter(isActive).map((build) => build.id).join(',') ?? '';
-  const wasRunning = useRef('');
-  useEffect(() => {
-    const still = new Set(running.split(','));
-    const ended = wasRunning.current.split(',').some((id) => id !== '' && !still.has(id));
-    wasRunning.current = running;
-    if (!ended) return;
+  const readSiteAgain = useCallback(() => {
     void qc.invalidateQueries({ queryKey: ['sites', projectId] });
     void qc.invalidateQueries({ queryKey: ['site-previews', projectId, siteId] });
-  }, [running, projectId, siteId, qc]);
+  }, [projectId, siteId, qc]);
+  useBuildEnded(running, readSiteAgain);
   return query;
 };
 
