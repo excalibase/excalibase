@@ -47,7 +47,7 @@ func TestStudioListenerDoesNotBelieveTheForwardedAddress(t *testing.T) {
 
 func TestNoStudioListenerWithoutItsPort(t *testing.T) {
 	if studio := newStudioListener(config.AppConfig{Port: "24005", PublicPort: "24006"}, http.NotFoundHandler()); studio != nil {
-		t.Fatalf("listening on %s without STUDIO_PORT", studio.Addr)
+		t.Fatalf("listening on %s without STUDIO_LISTEN_PORT", studio.Addr)
 	}
 }
 
@@ -59,7 +59,7 @@ func TestStudioPortMustBeItsOwnPort(t *testing.T) {
 	for port, ok := range map[string]bool{"": true, "24007": true, "24005": false, "24006": false, "x": false, "70000": false} {
 		cfg := config.AppConfig{Port: "24005", PublicPort: "24006", StudioPort: port, TrustedProxyCIDRs: edge}
 		if err := cfg.CheckPublicListener(); (err == nil) != ok {
-			t.Errorf("STUDIO_PORT=%q: err = %v", port, err)
+			t.Errorf("STUDIO_LISTEN_PORT=%q: err = %v", port, err)
 		}
 	}
 }
@@ -67,10 +67,10 @@ func TestStudioPortMustBeItsOwnPort(t *testing.T) {
 func TestTheStudioListenerIsOpenedWithTheOthers(t *testing.T) {
 	public, inner := &http.Server{}, &http.Server{}
 	if got := withStudioListener(config.AppConfig{}, http.NotFoundHandler(), public, inner); len(got) != 2 {
-		t.Errorf("%d listeners without STUDIO_PORT", len(got))
+		t.Errorf("%d listeners without STUDIO_LISTEN_PORT", len(got))
 	}
 	if got := withStudioListener(config.AppConfig{StudioPort: "24007"}, http.NotFoundHandler(), public, inner); len(got) != 3 {
-		t.Errorf("%d listeners with STUDIO_PORT", len(got))
+		t.Errorf("%d listeners with STUDIO_LISTEN_PORT", len(got))
 	}
 }
 
