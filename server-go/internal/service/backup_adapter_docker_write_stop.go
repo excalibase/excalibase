@@ -12,10 +12,11 @@ import (
 
 // The line lives in pg_hba.conf in the data directory: a container restart
 // keeps it, and a copy taken meanwhile carries it, so every restored database
-// is opened again. COPY TO PROGRAM runs in the server, where the file is.
+// is opened again. COPY TO PROGRAM runs in the server, where the file is; its program reads all it is sent before it
+// does anything, or the server can find the pipe closed, and sed's own exit is still the statement's.
 const (
 	hbaEditFormat = "DO $$ BEGIN EXECUTE format('COPY (SELECT 1) TO PROGRAM %%L', " +
-		"format('sed -i \"%s\" \"%%s\"', current_setting('hba_file'))); END $$;\n"
+		"format('cat >/dev/null && sed -i \"%s\" \"%%s\"', current_setting('hba_file'))); END $$;\n"
 	dropRejectEdit = "/# excalibase-restore$/d"
 	addRejectEdit  = "1i host all all all reject # excalibase-restore"
 )
