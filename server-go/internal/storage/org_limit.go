@@ -88,13 +88,22 @@ func OrgSlotHolders(instances map[string]*domain.DatabaseInstance, orgID string)
 	var holders []SlotHolder
 	for _, inst := range instances {
 		if inst.OrgID == orgID && !inst.IsReadReplica() && HoldsOrgProjectSlot(inst.Status) {
-			holders = append(holders, SlotHolder{Name: inst.ProjectName, Status: inst.Status})
+			holders = append(holders, SlotHolder{Name: inst.ProjectName, Status: holderStatus(inst)})
 		}
 	}
 	slices.SortFunc(holders, func(a, b SlotHolder) int {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Status, b.Status))
 	})
 	return holders
+}
+
+// holderStatus is the status a holder is named with: none for a project without a database, whose row is
+// ACTIVE (EXC-1267). One whose database is still being added keeps its own.
+func holderStatus(inst *domain.DatabaseInstance) string {
+	if inst.NoDatabase && inst.Status == string(domain.StatusActive) {
+		return ""
+	}
+	return inst.Status
 }
 
 // CountOrgProjectSlots counts the slot-holding projects of one organisation (a read replica holds none, EXC-956),

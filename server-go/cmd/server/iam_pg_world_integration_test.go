@@ -177,7 +177,9 @@ func (w *pgWorld) project(owner *pgPerson, org, name string) pgProject {
 		Tier: domain.Free, Namespace: org + "-" + project.key, DeploymentMode: domain.ModeK8s, Host: project.key + "-rw.svc",
 		Port: &port, DatabaseName: "appdb", Username: "app", Password: testutil.FixturePassword(name), Status: "ACTIVE"}
 	err := w.store.WithV2Writer(context.Background(), func(writer storage.ProjectWriter) error {
-		_, err := writer.InsertContainerDatabase(context.Background(), inst, project.container, false)
+		// The new project's stub takes the database, so its key is the one the store answers.
+		key, err := writer.InsertContainerDatabase(context.Background(), inst, project.container, false)
+		project.key = key
 		return err
 	})
 	if err != nil {

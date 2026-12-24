@@ -67,3 +67,15 @@ func TestAdmitOrgProjectUpdate_RetryOfAFailedProjectNeedsAFreeSlot(t *testing.T)
 		t.Fatalf("a retry with a free slot must pass: %v", err)
 	}
 }
+
+// EXC-1267: a project without a database is named without a status, as the database store names it.
+func TestOrgSlotHolders_AProjectWithoutADatabaseHasNoStatus(t *testing.T) {
+	holders := OrgSlotHolders(map[string]*domain.DatabaseInstance{
+		"p": {ProjectID: "p", ProjectName: "shop", OrgID: "org1", Status: "ACTIVE", NoDatabase: true},
+		"q": {ProjectID: "q", ProjectName: "web", OrgID: "org1", Status: domain.StatusProvisioning, NoDatabase: true},
+	}, "org1")
+
+	if len(holders) != 2 || holders[0] != (SlotHolder{Name: "shop"}) || holders[1].Status != domain.StatusProvisioning {
+		t.Fatalf("holders = %+v", holders)
+	}
+}
