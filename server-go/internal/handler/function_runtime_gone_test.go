@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -9,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/scheduler"
 )
 
 // EXC-1208: a runtime removed while this server still holds a client to it is
@@ -20,7 +24,8 @@ import (
 func goneRuntime(t *testing.T) restartFixture {
 	t.Helper()
 	f := setupRestartHandler(t)
-	f.handler.runtimeWait.retry = 50 * time.Millisecond
+	// The real budget: a removed runtime must not be waited for.
+	f.handler.runtimeWait.retry = edgefn.DefaultRuntimeRetryBudget
 	f.runtime.start(t)
 	if w := doJSON(f.router, http.MethodPost, testRestartBase+"/", restartFnBody("hello")); w.Code != http.StatusCreated {
 		t.Fatalf("deploy: %d %s", w.Code, w.Body.String())
@@ -52,8 +57,12 @@ func ensures(f restartFixture) int {
 func TestInvoke_ARemovedRuntimeIsMadeAgainByTheSameCall(t *testing.T) {
 	f := goneRuntime(t)
 
+	start := time.Now()
 	if w := doJSON(f.router, http.MethodPost, testRestartBase+"/hello/invoke", map[string]any{}); w.Code != http.StatusOK {
 		t.Fatalf("call to a removed runtime: %d %s", w.Code, w.Body.String())
+	}
+	if waited := time.Since(start); waited > 5*time.Second {
+		t.Fatalf("the call waited %s for a runtime that was gone", waited)
 	}
 }
 
@@ -116,6 +125,7 @@ func TestRuntimeStatus_ARemovedRuntimeIsMadeAgain(t *testing.T) {
 // A runtime that is there and does not answer is left to the cluster.
 func TestInvoke_ARuntimeThatOnlyFailsIsNotMadeAgain(t *testing.T) {
 	f := goneRuntime(t)
+	f.handler.clients[testRestartProject].SetRetryBudget(50 * time.Millisecond)
 	f.k8s.DenoRolloutFunc = func(string) (k8s.DenoRolloutState, error) { return k8s.DenoRuntimeRollingOut, nil }
 	before := ensures(f)
 
@@ -126,5 +136,65 @@ func TestInvoke_ARuntimeThatOnlyFailsIsNotMadeAgain(t *testing.T) {
 	}
 	if after := ensures(f); after != before {
 		t.Fatalf("the runtime was ensured %d more times", after-before)
+	}
+}
+
+// A task whose runtime took long to make again is left to its retry: sent now it
+// could still be running when the task is given to another worker.
+func TestScheduledCall_NotSentWhenTooLittleTimeIsLeft(t *testing.T) {
+	f := goneRuntime(t)
+	rollout := f.k8s.DenoRolloutFunc
+	f.k8s.DenoRolloutFunc = func(namespace string) (k8s.DenoRolloutState, error) {
+		if f.k8s.DenoRuntimes[namespace] {
+			time.Sleep(300 * time.Millisecond) // the new runtime is slow to roll out
+		}
+		return rollout(namespace)
+	}
+	invoker := f.handler.SchedulerInvoker()
+	invoker.sendWithin = 200 * time.Millisecond
+
+	err := invoker.Invoke(t.Context(), testRestartProject, "hello", "default", nil)
+	if !errors.Is(err, errNoTimeToRun) {
+		t.Fatalf("got %v, want the call left unsent", err)
+	}
+}
+
+// The project is taken away while its removed runtime is made again.
+func projectDeletedDuringRemake(f restartFixture) {
+	rollout := f.k8s.DenoRolloutFunc
+	f.k8s.DenoRolloutFunc = func(namespace string) (k8s.DenoRolloutState, error) {
+		state, err := rollout(namespace)
+		f.handler.instanceStore.(*inMemoryInstanceStore).insts[testRestartProject].Status = string(domain.StatusDeleting)
+		return state, err
+	}
+}
+
+func TestScheduledCall_AProjectDeletedDuringTheRemakeIsNotRetried(t *testing.T) {
+	f := goneRuntime(t)
+	projectDeletedDuringRemake(f)
+
+	err := f.handler.SchedulerInvoker().Invoke(t.Context(), testRestartProject, "hello", "default", nil)
+	if !errors.Is(err, scheduler.ErrNotServable) {
+		t.Fatalf("got %v, want not servable", err)
+	}
+}
+
+func TestInvoke_ARemakeThatIsRefusedIsAnsweredAsElsewhere(t *testing.T) {
+	f := goneRuntime(t)
+	projectDeletedDuringRemake(f)
+
+	w := doJSON(f.router, http.MethodPost, testRestartBase+"/hello/invoke", map[string]any{})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestInvoke_ARemakeThatFailsIsUnavailableNotAnInternalError(t *testing.T) {
+	f := goneRuntime(t)
+	f.k8s.EnsureDenoError = errors.New("no room for the pod")
+
+	w := doJSON(f.router, http.MethodPost, testRestartBase+"/hello/invoke", map[string]any{})
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), msgRuntimeUnavailable) {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }

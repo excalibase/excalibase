@@ -24,13 +24,23 @@ const schedulerInvokeTimeout = scheduler.InvokeTimeout
 type RuntimeInvoker struct {
 	handler *FunctionHandler
 	timeout time.Duration
+	// sendWithin is how far into the timeout a call may still be sent: the rest
+	// must hold a whole run, or the task is retried while the function still runs.
+	sendWithin time.Duration
 }
+
+// runtimeRunLimit is how long the runtime lets one call run.
+const runtimeRunLimit = 30 * time.Second
+
+// errNoTimeToRun leaves a task to its retry: the runtime took too long to get.
+var errNoTimeToRun = errors.New("not sent: too little time left to run the function")
 
 // SchedulerInvoker returns the invoker the function scheduler dispatches
 // through. It holds the handler, not a copy of its wiring, so a runtime
 // client evicted by a project's teardown is re-resolved here too.
 func (h *FunctionHandler) SchedulerInvoker() *RuntimeInvoker {
-	return &RuntimeInvoker{handler: h, timeout: schedulerInvokeTimeout}
+	return &RuntimeInvoker{handler: h, timeout: schedulerInvokeTimeout,
+		sendWithin: schedulerInvokeTimeout - runtimeRunLimit}
 }
 
 // scheduledInvokeBody is the request body shape the runtime reads for a
@@ -51,13 +61,17 @@ func (i *RuntimeInvoker) Invoke(
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, i.timeout)
 	defer cancel()
+	started := time.Now()
+	inTime := func() error {
+		if time.Since(started) > i.sendWithin {
+			return errNoTimeToRun
+		}
+		return nil
+	}
 
 	client, err := i.handler.runtimeClientFor(ctx, projectID)
 	if err != nil {
-		if errors.Is(err, ErrProjectDeleting) || errors.Is(err, ErrProjectRestoring) || errors.Is(err, orgguard.ErrOrgSuspended) {
-			return fmt.Errorf("%w: %v", scheduler.ErrNotServable, err)
-		}
-		return fmt.Errorf("resolve runtime for %s: %w", projectID, err)
+		return fmt.Errorf("resolve runtime for %s: %w", projectID, notServable(err))
 	}
 
 	runtimeID := projectID + "__" + moduleName
@@ -72,17 +86,28 @@ func (i *RuntimeInvoker) Invoke(
 		Body:    string(body),
 	}
 	seen := i.handler.loads.current(projectID + "/" + moduleName)
-	resp, client, err := i.handler.invokeRuntime(ctx, projectID, client, runtimeID, req)
+	if err := inTime(); err != nil {
+		return fmt.Errorf("invoke %s.%s: %w", moduleName, exportName, err)
+	}
+	resp, client, err := i.handler.invokeRuntime(ctx, projectID, client, runtimeID, req, inTime)
 	if errors.Is(err, edgefn.ErrFunctionNotDeployed) {
 		resp, err = i.invokeStored(ctx, client, projectID, moduleName, req, err, seen)
 	}
 	if err != nil {
-		return fmt.Errorf("invoke %s.%s: %w", moduleName, exportName, err)
+		return fmt.Errorf("invoke %s.%s: %w", moduleName, exportName, notServable(err))
 	}
 	if resp.Status >= 400 {
 		return fmt.Errorf("invoke %s.%s: function returned %d", moduleName, exportName, resp.Status)
 	}
 	return nil
+}
+
+// notServable marks an error that says the project may not be served, which closes the task instead of retrying it.
+func notServable(err error) error {
+	if errors.Is(err, ErrProjectDeleting) || errors.Is(err, ErrProjectRestoring) || errors.Is(err, orgguard.ErrOrgSuspended) {
+		return fmt.Errorf("%w: %w", scheduler.ErrNotServable, err)
+	}
+	return err
 }
 
 // invokeStored deploys a function a restarted runtime lost and invokes it

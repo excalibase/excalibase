@@ -119,6 +119,10 @@ func (h *FunctionHandler) projectBeingSetUp(projectID string) bool {
 func (h *FunctionHandler) newProjectClient(projectID, namespace string) *edgefn.RuntimeClient {
 	client := edgefn.NewRuntimeClient(h.runtimeURL(namespace), edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
 	client.SetRetryBudget(h.runtimeWait.retry)
+	client.SetGoneCheck(func(ctx context.Context) bool {
+		state, known := h.runtimeRollout(ctx, projectID)
+		return known && state == k8s.DenoRuntimeAbsent
+	})
 	return client
 }
 
@@ -224,6 +228,11 @@ func writeRuntimeStatus(w http.ResponseWriter, status string, healthy bool) {
 // failing. It reports false for anything else, which the caller answers.
 // The detail, with the runtime's address, goes to the log only.
 func writeRuntimeFailure(w http.ResponseWriter, action string, err error) bool {
+	var remake *remakeError
+	if errors.As(err, &remake) {
+		writeRuntimeUnavailable(w, action, remake.err)
+		return true
+	}
 	switch {
 	case errors.Is(err, ErrSandboxUnavailable):
 		httpError(w, msgSandboxUnavailable, http.StatusServiceUnavailable)
@@ -287,10 +296,18 @@ func writeRedeployFailure(w http.ResponseWriter, projectID string, err error) {
 	httpError(w, msgRedeployFailed, http.StatusBadGateway)
 }
 
+// remakeError is a runtime that was gone and could not be made again. It is answered as any other failure to get one.
+type remakeError struct{ err error }
+
+func (e *remakeError) Error() string { return "make the function runtime again: " + e.err.Error() }
+
+func (e *remakeError) Unwrap() error { return e.err }
+
 // invokeRuntime sends one call. When no connection could be made and the runtime is gone, it is made again and the call
-// sent once more (EXC-1208). A call that may have reached the runtime is never sent twice. It returns the client to go on with.
+// sent once more (EXC-1208), if beforeResend (nil: always) still allows it. A call that may have reached the runtime is
+// never sent twice. It returns the client to go on with.
 func (h *FunctionHandler) invokeRuntime(ctx context.Context, projectID string, client *edgefn.RuntimeClient, runtimeID string,
-	req edgefn.InvokeRequest) (*edgefn.InvokeResponse, *edgefn.RuntimeClient, error) {
+	req edgefn.InvokeRequest, beforeResend func() error) (*edgefn.InvokeResponse, *edgefn.RuntimeClient, error) {
 	resp, err := client.Invoke(ctx, runtimeID, req)
 	if !edgefn.NotReached(err) || !h.runtimeRemoved(ctx, projectID, client) {
 		return resp, client, err
@@ -298,7 +315,12 @@ func (h *FunctionHandler) invokeRuntime(ctx context.Context, projectID string, c
 	log.Printf("the function runtime of %s is gone; making it again", safeLog(projectID))
 	fresh, err := h.runtimeClientFor(ctx, projectID)
 	if err != nil {
-		return nil, client, err
+		return nil, client, &remakeError{err}
+	}
+	if beforeResend != nil {
+		if err := beforeResend(); err != nil {
+			return nil, fresh, err
+		}
 	}
 	resp, err = fresh.Invoke(ctx, runtimeID, req)
 	return resp, fresh, err
@@ -312,7 +334,7 @@ func (h *FunctionHandler) invokeRuntime(ctx context.Context, projectID string, c
 func (h *FunctionHandler) invokeDeployed(ctx context.Context, client *edgefn.RuntimeClient, fn *edgefn.Function, req edgefn.InvokeRequest) (*edgefn.InvokeResponse, error) {
 	key := fn.ProjectID + "/" + fn.ID
 	seen := h.loads.current(key)
-	resp, client, err := h.invokeRuntime(ctx, fn.ProjectID, client, fn.RuntimeID(), req)
+	resp, client, err := h.invokeRuntime(ctx, fn.ProjectID, client, fn.RuntimeID(), req, nil)
 	for attempt := 0; errors.Is(err, edgefn.ErrFunctionNotDeployed) && attempt < 2; attempt++ {
 		log.Printf("function %s is not in its runtime; deploying it again", fn.RuntimeID())
 		if err := h.redeployFunction(ctx, client, fn, seen); err != nil {

@@ -63,7 +63,13 @@ type RuntimeClient struct {
 	retryBase   time.Duration
 	// unanswered is set while the last call could not connect.
 	unanswered atomic.Bool
+	// gone says whether the runtime no longer exists; nil when nothing can tell.
+	gone func(context.Context) bool
 }
+
+// SetGoneCheck asks check at the first connection that cannot be made, so a call
+// to a runtime that no longer exists does not wait out the retries.
+func (c *RuntimeClient) SetGoneCheck(check func(context.Context) bool) { c.gone = check }
 
 // Unanswered reports that the last call could not connect to the runtime, which
 // is then possibly gone.
