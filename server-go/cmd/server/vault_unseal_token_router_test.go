@@ -12,6 +12,7 @@ import (
 // EXC-1216: through the whole router, with the policy decision answering, a token holding vault:unseal reaches the
 // unseal call, may ask who it is, and is refused on every other route of the policy table, in both modes.
 func TestAVaultUnsealTokenOpensOnlyUnsealThroughTheRouter(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"cloud", "selfhosted"} {
 		t.Run(mode, func(t *testing.T) {
 			source := newEnforceSource()

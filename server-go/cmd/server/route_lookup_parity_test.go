@@ -2,7 +2,6 @@ package main
 
 import (
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -39,27 +38,12 @@ func isBareTusPath(path string) bool {
 	return strings.HasSuffix(strings.TrimSuffix(path, "/"), "/storage/tus")
 }
 
-// silenceRecovererStacks keeps the stack the router's Recoverer prints for each
-// handler that meets an unwired fake out of the test log.
-func silenceRecovererStacks(t *testing.T) {
-	t.Helper()
-	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := os.Stderr
-	os.Stderr = devNull
-	t.Cleanup(func() {
-		os.Stderr = saved
-		_ = devNull.Close()
-	})
-}
-
 // The decision function picks its row with routepolicy.LookupMatch. A request
 // the real router serves but the table does not find is judged by no row, and
 // one the table finds but the router does not serve is judged for nothing, so
 // HEAD and a toggled trailing slash must never be served without a row.
 func TestLookupMatchPicksTheRowTheRealRouterServes(t *testing.T) {
+	t.Parallel()
 	harness, principals := policyRouter(t)
 	silenceRecovererStacks(t)
 	owner := principalNamed(t, principals, "orgOwner").token

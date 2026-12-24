@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
@@ -40,16 +41,20 @@ func countAdmitted(t *testing.T, harness *policyHarness, principals []principal,
 // A store that cannot answer is a 503 on every tenant route the table lets a person in on, never an allow:
 // not when the attachments cannot be read, and not when the org that owns the resource cannot.
 func TestIAMEnforcement_AStoreOutageIsA503NeverAnAllow(t *testing.T) {
+	t.Parallel()
 	silenceRecovererStacks(t)
 	for name, break_ := range map[string]func(*enforceSource){
 		"attachments": func(s *enforceSource) { s.failGrants.Store(true) },
 		"directory":   func(s *enforceSource) { s.failDirectory.Store(true) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			source := newEnforceSource()
 			harness, principals, _ := enforcedMatrix(t, source)
 			break_(source)
-			if checked := countAdmitted(t, harness, principals, http.StatusServiceUnavailable); checked < 200 {
+			checked := countAdmitted(t, harness, principals, http.StatusServiceUnavailable)
+			t.Logf("cells checked: %d with %s down", checked, name)
+			if checked < 200 {
 				t.Errorf("only %d cells checked", checked)
 			}
 		})
@@ -136,39 +141,58 @@ type pickedRow struct {
 // the policies grant a person beyond their role is the person's, and a row only an owner holds is the one place
 // an allow-everything policy rightly widens an admin's credential, so those cells are left out.
 func TestIAMEnforcement_AnAllowEverythingPolicyWidensNothing(t *testing.T) {
+	t.Parallel()
 	silenceRecovererStacks(t)
 	plain, plainPrincipals := policyRouter(t)
-	source := newEnforceSource()
-	source.extra = func(string, string) []iam.Attachment {
-		return []iam.Attachment{{CustomID: "everything", Version: 1, Scope: iam.ScopeAll}}
-	}
 	encoded, err := iam.Document{Version: iam.DocumentVersion, Statements: []iam.Statement{
 		{Effect: iam.Allow, Actions: []string{"*"}, Resources: []string{"*"}},
 	}}.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	source.documents = map[string][]byte{"everything": encoded}
-	enforced, principals, _ := enforcedMatrix(t, source)
-	narrowed := 0
-	for _, c := range matrixCells(t, principals) {
-		if p := principals[c.who]; !p.ReadOnly && !p.Restricted && !p.NonSession {
+	// Which routes only an owner holds is the same for every caller, so each is asked once.
+	ownerHeld := map[string]bool{}
+	narrowedCells := map[string][]matrixCell{}
+	for _, c := range matrixCells(t, plainPrincipals) {
+		if p := plainPrincipals[c.who]; !p.ReadOnly && !p.Restricted && !p.NonSession {
 			continue
 		}
-		plainCode, _ := plain.request(c.key.Method, c.path, plainPrincipals[c.who].token)
-		if ownerOnly(t, plain, plainPrincipals, c) {
-			continue
+		if _, asked := ownerHeld[c.key.String()]; !asked {
+			ownerHeld[c.key.String()] = ownerOnly(t, plain, plainPrincipals, c)
 		}
-		code, body := enforced.request(c.key.Method, c.path, principals[c.who].token)
-		if !isAnswer(plainCode) && isAnswer(code) {
-			t.Errorf("%s: refused %d without the gate, %d %q with an allow-everything policy", c.name(principals), plainCode, code, body)
-		}
-		if p := principals[c.who]; (p.ReadOnly || p.Restricted || p.NonSession) && !isAnswer(plainCode) {
-			narrowed++
+		if !ownerHeld[c.key.String()] {
+			narrowedCells[plainPrincipals[c.who].Name] = append(narrowedCells[plainPrincipals[c.who].Name], c)
 		}
 	}
-	if narrowed < 300 {
-		t.Errorf("only %d refusals of narrowed credentials were checked", narrowed)
+	var compared, narrowed atomic.Int64
+	t.Run("callers", func(t *testing.T) {
+		for name, cells := range narrowedCells {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				plain, plainPrincipals := policyRouter(t)
+				source := newEnforceSource()
+				source.extra = func(string, string) []iam.Attachment {
+					return []iam.Attachment{{CustomID: "everything", Version: 1, Scope: iam.ScopeAll}}
+				}
+				source.documents = map[string][]byte{"everything": encoded}
+				enforced, principals, _ := enforcedMatrix(t, source)
+				for _, c := range cells {
+					plainCode, _ := plain.request(c.key.Method, c.path, plainPrincipals[c.who].token)
+					code, body := enforced.request(c.key.Method, c.path, principals[c.who].token)
+					compared.Add(1)
+					if !isAnswer(plainCode) && isAnswer(code) {
+						t.Errorf("%s: refused %d without the gate, %d %q with an allow-everything policy", c.name(principals), plainCode, code, body)
+					}
+					if !isAnswer(plainCode) {
+						narrowed.Add(1)
+					}
+				}
+			})
+		}
+	})
+	t.Logf("cells checked: %d compared, %d of them refusals", compared.Load(), narrowed.Load())
+	if narrowed.Load() < 300 {
+		t.Errorf("only %d refusals of narrowed credentials were checked", narrowed.Load())
 	}
 }
 

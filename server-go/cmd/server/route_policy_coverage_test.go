@@ -136,7 +136,6 @@ func policyRouterInMode(t *testing.T, mode string, shape func(*domain.DatabaseIn
 		instances.Items[matrixProjectB] = &domain.DatabaseInstance{ProjectID: matrixProjectB, OrgID: matrixOrgB, Status: "ACTIVE"}
 	}
 	seedProjects()
-
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	platform.AddMember(matrixOrgA, policyViewerID, domain.OrgRoleViewer)
 	platform.AddMember(matrixOrgA, matrixDevID, domain.OrgRoleDeveloper)
@@ -146,7 +145,7 @@ func policyRouterInMode(t *testing.T, mode string, shape func(*domain.DatabaseIn
 	platform.AddMember(matrixOrgB, policyOtherOrgID, domain.OrgRoleDeveloper)
 
 	functions := edgefn.NewFunctionStore(t.TempDir())
-	seedPolicyFunction(t, functions)
+	restoreSeeded := keptPolicyFunction(t, functions)
 
 	cfg := offeringEverything(t, config.AppConfig{DeploymentMode: mode, AppHostingEnabled: true, MySQLEnabled: true})
 	deps := policyDeps(t, instances, platform, functions)
@@ -159,7 +158,7 @@ func policyRouterInMode(t *testing.T, mode string, shape func(*domain.DatabaseIn
 	reseed := func() {
 		policyPrincipals(platform)
 		seedProjects()
-		seedPolicyFunction(t, functions)
+		restoreSeeded()
 	}
 	return &policyHarness{router: router, reseed: reseed, platform: platform}, principals
 }
@@ -522,6 +521,7 @@ func concreteRequestPath(pattern string) string {
 // TestRoutePolicyMatrix drives the real router with every principal on every
 // row and asserts the allow/deny outcome the row implies.
 func TestRoutePolicyMatrix(t *testing.T) {
+	t.Parallel()
 	harness, principals := policyRouter(t)
 	index, err := routepolicy.Index()
 	if err != nil {
