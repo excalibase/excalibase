@@ -54,9 +54,27 @@ func (s *ProvisioningService) EnableQueryStats(ctx context.Context, projectID st
 		return err
 	}
 	if k8s.ClusterHasQueryStats(cluster) {
-		return nil
+		return s.ensureQueryStatsExtension(ctx, inst)
 	}
 	if err := s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithQueryStats(cluster)); err != nil {
+		return fmt.Errorf("turn on query statistics: %w", err)
+	}
+	return nil
+}
+
+// createQueryStatsExtensionSQL is the extension as CloudNativePG creates it:
+// in public, with the grants its own script gives.
+const createQueryStatsExtensionSQL = "CREATE EXTENSION IF NOT EXISTS pg_stat_statements SCHEMA public;\n"
+
+// ensureQueryStatsExtension creates the extension again after the project
+// dropped its schema (EXC-1254). CloudNativePG does so only when the settings
+// change or the instance restarts.
+func (s *ProvisioningService) ensureQueryStatsExtension(ctx context.Context, inst *domain.DatabaseInstance) error {
+	psql, err := s.primaryPsql(ctx, inst)
+	if err != nil {
+		return fmt.Errorf("turn on query statistics: %w", err)
+	}
+	if _, err := runStatsScript(ctx, psql, inst, createQueryStatsExtensionSQL); err != nil {
 		return fmt.Errorf("turn on query statistics: %w", err)
 	}
 	return nil
