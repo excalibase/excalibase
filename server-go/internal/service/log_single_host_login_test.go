@@ -2,7 +2,9 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -76,13 +78,58 @@ func TestTheAuditTrailDropsALaterLineOfOurStatement(t *testing.T) {
 	}
 }
 
-// A shipped batch is judged the same way, one stream at a time.
-func TestADrainedStatementsLaterLinesGoWithItsFirst(t *testing.T) {
+// Loki splits one server's lines into streams by the level it reads in each, so a shipped batch is put in time
+// order across the streams before it is judged.
+func TestADrainedStatementsLaterLinesGoWithItsFirstAcrossStreams(t *testing.T) {
 	const at = "2026-12-24 12:00:00.000 UTC [62] "
-	body := `{"data":{"result":[{"values":[["1","` + at + `postgres LOG:  statement: SELECT"],["2","\t'ours'"]]},` +
-		`{"values":[["3","\ttheirs"]]}]}}`
+	body := `{"data":{"result":[{"values":[["1","` + at + `postgres ERROR:  no"],["3","` + at + `shop_owner LOG:  statement: SELECT"]]},` +
+		`{"values":[["2","\tours"],["4","\ttheirs"]]}]}}`
 	lines, err := decodeStreamLines(json.NewDecoder(strings.NewReader(body)), true)
-	if err != nil || len(lines) != 3 || lines[0].Line != "" || lines[1].Line != "" || lines[2].Line == "" {
-		t.Fatalf("lines = %+v, %v", lines, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read []string
+	for _, line := range lines {
+		read = append(read, fmt.Sprintf("%d %t", line.TS, line.Line != ""))
+	}
+	// A line that is not the customer's stays, empty, so the caller still knows how far it read.
+	if want := []string{"1 false", "2 false", "3 true", "4 true"}; !slices.Equal(read, want) {
+		t.Fatalf("read %v, want %v", read, want)
+	}
+}
+
+// Lines as the collector stores them, each with its newline (EXC-1266): the platform's statement over several
+// lines, a blank one among them, then the customer's own.
+func TestAStoredStatementOfThePlatformStaysWholeAndTheCustomersFollows(t *testing.T) {
+	const at = "2026-12-24 12:00:00.000 UTC [62] "
+	stored := []string{at + "postgres LOG:  statement: SELECT\n", "\t'ours'\n", "\t\n", "\n", "\tFROM ours\n",
+		at + "shop_owner LOG:  statement: SELECT\n", "\t\n", "\t'theirs'\n"}
+	want := []string{at + "shop_owner LOG:  statement: SELECT", "\t'theirs'"}
+	var pairs [][]string
+	for i, line := range stored {
+		pairs = append(pairs, []string{strconv.Itoa(i + 1), line})
+	}
+	encoded, err := json.Marshal(pairs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drained, err := decodeStreamLines(json.NewDecoder(strings.NewReader(`{"data":{"result":[{"values":`+string(encoded)+`}]}}`)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shipped []string
+	for _, line := range drained {
+		if strings.TrimSpace(line.Line) != "" {
+			shipped = append(shipped, line.Line)
+		}
+	}
+	if !slices.Equal(shipped, want) {
+		t.Errorf("drain: %q", shipped)
+	}
+	searched := publicLogLines(newestFirstText(pairs), LogSearch{singleHost: true, Lines: 100}, true)
+	got := strings.Split(strings.TrimSuffix(searched, "\n"), "\n")
+	slices.Reverse(got)
+	if strings.Contains(searched, "ours") || len(got) != len(want) || !strings.Contains(searched, "'theirs'") {
+		t.Errorf("live search: %q", searched)
 	}
 }

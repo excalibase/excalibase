@@ -109,6 +109,8 @@ func (r *logReader) ofThePlatformPlain(raw string) bool {
 	switch {
 	case strings.HasPrefix(raw, cnpgStart):
 		return false
+	case strings.TrimSpace(raw) == "":
+		return r.platform // a blank line says nothing of whose the statement is
 	case strings.HasPrefix(raw, "\t"):
 		return r.platform
 	case r.unfinished:
