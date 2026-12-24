@@ -166,7 +166,8 @@ func TestAStoppedRestoreIsNotSaidToBeRunning(t *testing.T) {
 
 	w := getVaultSecret(t, h, "projects/proj-1/credentials/excalibase_app")
 
-	if w.Code != http.StatusNotFound || w.Header().Get("X-Excalibase-Project-State") != "" {
+	// EXC-1296: it is not said to be running, and it is not said to be gone either.
+	if w.Code != http.StatusNotFound || w.Header().Get("X-Excalibase-Project-State") != "unavailable" {
 		t.Errorf("stopped restore: %d, state %q", w.Code, w.Header().Get("X-Excalibase-Project-State"))
 	}
 }

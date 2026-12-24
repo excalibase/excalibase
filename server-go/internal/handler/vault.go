@@ -167,12 +167,6 @@ func projectIDForSecretPrefix(prefix string) string {
 // The lookup costs one indexed read by primary key, and these services hold
 // the result on a cache TTL rather than fetching per request, so this is not
 // on a per-request hot path.
-// projectStateHeader qualifies a 404 the engine would otherwise read as "no such project".
-const (
-	projectStateHeader    = "X-Excalibase-Project-State"
-	projectStateRestoring = "restoring"
-)
-
 // isDatabaseLogin reports whether path is one of the database logins the
 // platform files for a project; other secrets under credentials/ (JWT keys)
 // are not the database's.
@@ -199,11 +193,9 @@ func (h *VaultHandler) refuseSecretOfUnservableProject(ctx context.Context, w ht
 		return true
 	}
 	if inst == nil || domain.IsNotServable(inst.Status) {
-		// Still a 404, which every caller acts on; the header tells the engine the project is coming back
-		// (EXC-1252). Only a caller authorizeSecretRead admitted gets this far.
-		if inst != nil && inst.Status == string(domain.StatusRestoring) && inst.CurrentStep != domain.RestoreStepRestoreStopped &&
-			isDatabaseLogin(path, projectID) {
-			w.Header().Set(projectStateHeader, projectStateRestoring)
+		// Still a 404, which every caller acts on; see sayDownState.
+		if inst != nil && isDatabaseLogin(path, projectID) {
+			sayDownState(ctx, w, h.servingGuard, inst)
 		}
 		httpError(w, errSecretNotFound, http.StatusNotFound)
 		return true
