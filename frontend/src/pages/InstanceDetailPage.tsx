@@ -1,3 +1,4 @@
+import { backupName, shownBackupId } from '../utils/backupName';
 import { useState } from 'react';
 import { serverErrorMessage } from '../utils/serverError';
 import { useParams } from 'react-router-dom';
@@ -188,7 +189,7 @@ export function InstanceDetailPage() {
                   <tbody>
                     {backups.map((b) => (
                       <tr key={b.id} className="border-b border-border-primary last:border-0">
-                        <td className="py-3 font-mono text-xs text-text-primary">{b.id}</td>
+                        <td className="py-3 font-mono text-xs text-text-primary">{shownBackupId(b.id) ?? backupName(b.id, b.timestamp)}</td>
                         <td className="py-3 text-text-secondary">{formatInstant(b.timestamp)}</td>
                         <td className="py-3 text-text-secondary">{formatBytes(b.sizeBytes ?? 0)}</td>
                         <td className="py-3"><StatusBadge status={b.status} /></td>

@@ -186,3 +186,17 @@ describe('backups tab on a phone', () => {
     expect(table.querySelector('thead')).toHaveClass('max-md:hidden');
   });
 });
+
+describe('a MySQL run the platform named itself (EXC-1242)', () => {
+  const RUN = 'moco-backup-proj-abc123-manual-9';
+
+  test('is shown by when it was taken, never by the internal name', async () => {
+    plane.routes['/provision/p1/backup/list'] = { ...LIST, backups: [{ id: RUN, timestamp: '2026-10-01T02:00:00Z', status: 'COMPLETED', type: 'MANUAL' }] };
+    plane.routes['/provision/p1'] = database();
+    renderTab(<DbBackupsTab project={database()} />);
+    const row = await screen.findByTestId(`backup-row-${RUN}`);
+    expect(row).not.toHaveTextContent(/moco/i);
+    await userEvent.click(within(row).getByRole('button', { name: /^Restore the backup of / }));
+    expect(screen.getByText(/Restoring from the backup of /)).not.toHaveTextContent(/moco/i);
+  });
+});
