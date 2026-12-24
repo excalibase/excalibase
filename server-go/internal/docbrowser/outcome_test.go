@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"testing"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 )
 
@@ -54,5 +56,39 @@ func TestAChangeThatNeverLeftAndAReadKeepTheirMessages(t *testing.T) {
 	_, err := newTestService(&fakeStore{err: io.ErrUnexpectedEOF}).ListDatabases(context.Background(), "p")
 	if PublicMessage(err) != ErrUnavailable.Error() {
 		t.Errorf("a read: %q", PublicMessage(err))
+	}
+}
+
+// The same with the real driver's own errors, not stand-ins.
+func TestTheRealDriversLostAnswerIsNotARefusal(t *testing.T) {
+	lost := gatewayThat(t, func(string, bson.Raw) bson.D { return nil })
+	for name, change := range changes(realService(t, lost, false)) {
+		err := change()
+		if PublicMessage(err) != unsure || !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: %q (%v)", name, PublicMessage(err), err)
+		}
+	}
+}
+
+func TestTheRealDriversRefusedDialIsNotUnsure(t *testing.T) {
+	for name, change := range changes(realService(t, "127.0.0.1:1", false)) {
+		if got := PublicMessage(change()); got == unsure || got == "" {
+			t.Errorf("%s never left, yet: %q", name, got)
+		}
+	}
+}
+
+// Failures from before anything was sent, as the driver types them.
+func TestAFailureBeforeSendingIsNeverUnsure(t *testing.T) {
+	for _, unsent := range []error{
+		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
+		topology.WaitQueueTimeoutError{Wrapped: context.DeadlineExceeded},
+		topology.ServerSelectionError{Wrapped: context.DeadlineExceeded},
+	} {
+		for name, change := range changes(newTestService(&fakeStore{err: unsent})) {
+			if got := PublicMessage(change()); got == unsure {
+				t.Errorf("%s after %T: %q", name, unsent, got)
+			}
+		}
 	}
 }
