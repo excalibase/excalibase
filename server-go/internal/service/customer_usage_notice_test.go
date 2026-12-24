@@ -212,7 +212,7 @@ func TestADatabaseKilledForMemoryRaisesAnAlertAndOneMail(t *testing.T) {
 	lab.notices.MemoryRestarts(context.Background(), lab.inst, oomState(lab.clock.Add(-2*time.Minute)))
 	lab.flush()
 	open := lab.alerts.GetActiveAlertsForProject("p1")
-	if len(open) != 1 || open[0].Metric != "databaseMemoryRestart" || open[0].Message != "Your database restarted because it ran out of memory" {
+	if len(open) != 1 || open[0].Metric != "databaseMemoryRestart" || open[0].Message != memoryRestartWords {
 		t.Fatalf("open = %+v", open)
 	}
 	if len(lab.sender.sent) != 1 {
@@ -352,3 +352,6 @@ func TestSampleAllRaisesTheMemoryRestartAlert(t *testing.T) {
 		t.Fatalf("asked %v: want the running database, not the paused or single-host ones", source.asked)
 	}
 }
+
+const memoryRestartWords = "Your database ran out of memory and restarted; your data is kept. " +
+	"Run fewer connections or heavy queries at once, or move to a bigger size"

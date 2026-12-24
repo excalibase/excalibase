@@ -31,8 +31,9 @@ const (
 	// usageMailAfter is how long a CPU or memory alert must have been open before its owners are mailed.
 	usageMailAfter     = 15 * time.Minute
 	dailyClaimPrefix   = "daily:"
-	outOfMemoryMessage = "Your database restarted because it ran out of memory"
-	oomReason          = "OOMKilled"
+	outOfMemoryMessage = "Your database ran out of memory and restarted; your data is kept. " +
+		"Run fewer connections or heavy queries at once, or move to a bigger size"
+	oomReason = "OOMKilled"
 )
 
 // noticeKind says how one alert metric reaches the customer.
@@ -226,8 +227,7 @@ func noticeText(alert domain.Alert, documentDB bool) noticeWords {
 		}
 	case memoryRestartMetric:
 		return noticeWords{
-			advice: "Connections that were open were dropped, so your application has to connect again.\n\n" +
-				"What to do\nLook for heavy queries and for many open connections, or move the database to a bigger size.\n",
+			advice: "Connections that were open were dropped, so your application has to connect again.\n",
 			footer: "We send one of these when it happens, not for every restart that follows within half an hour.",
 		}
 	}
