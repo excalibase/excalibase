@@ -32,6 +32,10 @@ func (s *Store) BeginStudioMFA(ctx context.Context, userID string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// The account first and for writing: its generation moves below.
+	if _, err := tx.ExecContext(ctx, lockResetAccountSQL, userID); err != nil {
+		return err
+	}
 	if err := credgen.Hold(ctx, tx, userID); err != nil {
 		return err
 	}
@@ -46,6 +50,8 @@ func (s *Store) BeginStudioMFA(ctx context.Context, userID string) error {
 	}
 	return tx.Commit()
 }
+
+const moveGenerationSQL = `UPDATE users SET credential_generation = credential_generation + 1 WHERE id = $1`
 
 func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64, recoveryHashes []string, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -73,6 +79,10 @@ func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64,
 			`INSERT INTO studio_mfa_recovery_codes (user_id, code_hash) VALUES ($1, $2)`, userID, hash); err != nil {
 			return err
 		}
+	}
+	// A sign-in that found the second step off can no longer save its session.
+	if _, err := tx.ExecContext(ctx, moveGenerationSQL, userID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

@@ -403,6 +403,12 @@ func (h *StudioOAuthHandler) discardUnprovenCredentials(ctx context.Context, use
 	if err := h.identities.DiscardUserPassword(ctx, user.ID, hash); err != nil {
 		return err
 	}
+	// The write moved the account's generation: what this sign-in saves next carries the new one.
+	renewed, err := h.auth.userStore.FindUserByID(ctx, user.ID)
+	if err != nil || renewed == nil {
+		return errors.Join(errors.New("read the account after discarding its password"), err)
+	}
+	user.CredentialGeneration = renewed.CredentialGeneration
 	tokens, err := h.auth.tokenStore.ListTokensByUser(ctx, user.ID)
 	if err != nil {
 		return err
