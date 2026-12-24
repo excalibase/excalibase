@@ -352,10 +352,10 @@ const (
 )
 
 // answers reports that the database may hold data: only one that was asked,
-// every time within its limit, and said nothing is taken for silent. It is
-// asked with time of its own, so a run that ran out of time hears it too.
+// every time within its limit, and said nothing is taken for silent. A run that
+// is out of time has asked nothing.
 func (r *InPlaceRestore) answers(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerLimit)
+	ctx, cancel := context.WithTimeout(ctx, answerLimit)
 	defer cancel()
 	for range answerTries {
 		if cluster.DatabaseAnswers(ctx, inst) {

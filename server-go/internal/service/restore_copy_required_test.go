@@ -132,3 +132,27 @@ func TestInPlaceRestore_ARestoreOutOfTimeDoesNotTakeADatabaseForSilent(t *testin
 		})
 	}
 }
+
+// With no database left there is nothing to copy: the copy an earlier try
+// named stays named while the database is rebuilt, which is what the recovery
+// pass keeps after a restart, and after that fails too.
+func TestInPlaceRestore_WithTheDatabaseGoneTheNamedCopyStaysNamed(t *testing.T) {
+	project := inPlaceProject()
+	project.Status, project.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
+	named := "this restore has not succeeded; the data from just before it is in backup older-1"
+	project.FailureReason = named
+	w, restorer := newInPlaceWorld(t, project)
+	w.replaceErrs = []error{errInjectedStop}
+	during := ""
+	w.onStopReplication = func() { during = stopRowOf(t, w).FailureReason }
+
+	err := restorer.Restore(context.Background(), &identified{inPlaceWorld: w, reads: []identityRead{{}}}, "proj-a", restoreAt())
+
+	row := stopRowOf(t, w)
+	if err == nil || !strings.Contains(err.Error(), "older-1") {
+		t.Errorf("answer = %v", err)
+	}
+	if during != named || row.FailureReason != named || row.CurrentStep != domain.RestoreStepRestoreStopped {
+		t.Errorf("while replacing %q; after: %s %q", during, row.CurrentStep, row.FailureReason)
+	}
+}
