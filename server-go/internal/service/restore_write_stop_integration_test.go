@@ -30,7 +30,7 @@ func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	project := fmt.Sprintf("it-ws-%d", time.Now().UnixNano()%1_000_000)
 	prov := provisioner.NewDockerPostgreSQLProvisioner(docker)
@@ -98,6 +98,19 @@ func failedPostgresRestoreKeepsRows(t *testing.T, documentDB bool) {
 		}
 	}
 	jobs()
+	run.openCopy = func(ctx context.Context, source *domain.DatabaseInstance, backupID string) string {
+		copyID := project + "-copy"
+		t.Cleanup(func() {
+			_ = docker.RemoveContainer(context.Background(), provisioner.DocumentDBGatewayName(copyID))
+			_ = prov.Deprovision(context.Background(), provisioner.DatabaseContainerName(copyID), copyID)
+		})
+		adapter.SetProjectRegistrar(&fakeRegistrar{store: world.instances})
+		adapter.SetDatabaseProbe(alwaysAnswers{})
+		if _, err := adapter.Restore(ctx, source, domain.RestoreRequest{BackupID: backupID, TargetProjectID: copyID, NewProjectName: "saved-copy"}); err != nil {
+			t.Fatalf("open the copy %s: %v", backupID, err)
+		}
+		return provisioner.DatabaseContainerName(copyID)
+	}
 	runFailedRestore(ctx, t, world, restorer, run)
 	// And on the database the restore built.
 	jobs()
@@ -196,7 +209,7 @@ func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	project := fmt.Sprintf("it-wsm-%d", time.Now().UnixNano()%1_000_000)
 	mysqlProv := provisioner.NewDockerMySQLProvisioner(docker)
@@ -225,9 +238,10 @@ func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
 		return docker.ExecInContainerStdin(ctx, container, []string{"mysql", "-h127.0.0.1", "-u" + provisioner.MySQLUserApp, "-p" + passwords.App,
 			"--batch", "--skip-column-names", "shop"}, statement)
 	}
-	root := func(statement string) (string, error) {
-		return docker.ExecInContainerStdin(ctx, container, mysqlRootBatch(), statement)
+	rootOf := func(name, statement string) (string, error) {
+		return docker.ExecInContainerStdin(ctx, name, mysqlRootBatch(), statement)
 	}
+	root := func(statement string) (string, error) { return rootOf(container, statement) }
 	if out, err := customer("CREATE TABLE written (id INT PRIMARY KEY);"); err != nil {
 		t.Fatalf("setup: %v: %s", err, out)
 	}
@@ -248,8 +262,8 @@ func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
 		}
 		return nil
 	}
-	run.stored = func(string) map[int]bool {
-		out, err := root("SELECT id FROM shop.written;")
+	run.stored = func(name string) map[int]bool {
+		out, err := rootOf(name, "SELECT id FROM shop.written;")
 		if err != nil {
 			t.Fatalf("read the rows: %v: %s", err, out)
 		}
@@ -260,6 +274,16 @@ func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
 		return err
 	}
 	run.whileStopped = readOnlyMySQLCheck(t, customer, asBoss)
+	run.openCopy = func(ctx context.Context, source *domain.DatabaseInstance, backupID string) string {
+		copyID := project + "-copy"
+		t.Cleanup(func() { _ = mysqlProv.RemoveData(context.Background(), copyID) })
+		adapter.SetProjectRegistrar(&fakeRegistrar{store: world.instances})
+		adapter.SetDatabaseProbe(alwaysAnswers{})
+		if _, err := adapter.Restore(ctx, source, domain.RestoreRequest{BackupID: backupID, TargetProjectID: copyID, NewProjectName: "saved-copy"}); err != nil {
+			t.Fatalf("open the copy %s: %v", backupID, err)
+		}
+		return provisioner.MySQLContainerName(copyID)
+	}
 	runFailedRestore(ctx, t, world, restorer, run)
 }
 
