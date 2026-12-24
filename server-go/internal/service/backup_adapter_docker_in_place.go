@@ -220,7 +220,8 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 }
 
 // ReviveDatabase starts a stopped database container before anything else, so
-// that its data can be copied. A container that is gone took its data with it.
+// that its data can be copied. A removed one is set up again over its data volume; one without a volume of
+// its own took its data with it.
 // See DatabaseReviver.
 func (a *DockerBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.DatabaseInstance) error {
 	a.mu.RLock()
@@ -230,8 +231,11 @@ func (a *DockerBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.D
 		return errDockerRestoreNotConfigured
 	}
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
-	if err != nil || !state.Found {
+	if err != nil {
 		return err
+	}
+	if !state.Found {
+		return a.bringBackRemoved(ctx, dc, inst)
 	}
 	if err := a.followContainer(ctx, dc, inst, state.ID); err != nil {
 		return err

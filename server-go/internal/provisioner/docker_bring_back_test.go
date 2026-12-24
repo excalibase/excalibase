@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -66,7 +67,11 @@ func TestBringBackLeavesWhatNeedsNoBringingBack(t *testing.T) {
 	present.containers[name] = &fakeContainer{}
 	// An earlier database has no named volume: nothing here can bring it back.
 	for label, engine := range map[string]*fakeEngine{"container there": present, "no volume": newFakeEngine()} {
-		id, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier)
+		inst := pausedProject(false)
+		if label == "container there" {
+			inst.Namespace = name
+		}
+		id, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), inst, testTier)
 		if err != nil || id != "" || slices.ContainsFunc(engine.calls, func(c string) bool { return strings.HasPrefix(c, "create:") }) {
 			t.Errorf("%s: id %q err %v calls %v", label, id, err, engine.calls)
 		}
@@ -90,5 +95,50 @@ func TestBringBackThatFailsKeepsTheData(t *testing.T) {
 	}
 	if engine.indexOf("keepdata:") < 0 || !engine.volumes[volume] || len(engine.containers) != 0 {
 		t.Fatalf("calls %v, volumes %v", engine.calls, engine.volumes)
+	}
+}
+
+// A bring-back cut short after the create, or before the new id was recorded, leaves the row naming a
+// container that is gone: the next resume takes the one standing under the project's name.
+func TestBringBackAdoptsTheContainerAnEarlierOneMade(t *testing.T) {
+	name := DatabaseContainerName("shop-1a2b")
+	volume := DataVolumeNames("shop-1a2b")[0]
+	engine := newFakeEngine().holding(volume)
+	engine.containers[name] = &fakeContainer{}
+	id, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier)
+	if err != nil || id != name {
+		t.Fatalf("id %q: %v", id, err)
+	}
+	seeded, started := engine.indexOf("copy:"+name), engine.indexOf("start:"+name)
+	if seeded < 0 || started < seeded || engine.indexOf("create:") >= 0 {
+		t.Fatalf("calls %v", engine.calls)
+	}
+}
+
+// A container that was not made now is never removed: its data may be in an unnamed volume.
+func TestBringBackNeverRemovesAContainerItAdopts(t *testing.T) {
+	name := DatabaseContainerName("shop-1a2b")
+	engine := newFakeEngine().holding(DataVolumeNames("shop-1a2b")[0])
+	engine.containers[name] = &fakeContainer{}
+	engine.failOn = "start:" + name
+	if _, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier); err == nil {
+		t.Fatal("want the start's failure")
+	}
+	if _, there := engine.containers[name]; !there || engine.indexOf("remove:") >= 0 {
+		t.Fatalf("calls %v", engine.calls)
+	}
+}
+
+// The operator has to know which volumes to look at.
+func TestTwoDataVolumesAreNamed(t *testing.T) {
+	names := DataVolumeNames("shop-1a2b")
+	engine := newFakeEngine().holding(names[0], names[1])
+	_, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier)
+	if err == nil || !strings.Contains(err.Error(), names[0]) || !strings.Contains(err.Error(), names[1]) {
+		t.Fatalf("got %v", err)
+	}
+	_, err = CreateOnNewDataVolume(context.Background(), engine, ContainerSpec{Project: "shop-1a2b"})
+	if !errors.Is(err, ErrDataVolumesTaken) || !strings.Contains(err.Error(), names[0]) {
+		t.Fatalf("got %v", err)
 	}
 }

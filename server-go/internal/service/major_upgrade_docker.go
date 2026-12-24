@@ -187,7 +187,7 @@ func checkFreeDataVolume(ctx context.Context, dc provisioner.DockerClient, inst 
 	if len(existing) < len(provisioner.DataVolumeNames(inst.ProjectID)) {
 		return UpgradeOutcome{}, true
 	}
-	outcome := nothingChanged(run, provisioner.ErrDataVolumesTaken)
+	outcome := nothingChanged(run, fmt.Errorf(namedFormat, provisioner.ErrDataVolumesTaken, strings.Join(existing, ", ")))
 	outcome.Public = noFreeDataVolumePublic
 	return outcome, false
 }

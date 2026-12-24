@@ -74,7 +74,7 @@ func CreateOnNewDataVolume(ctx context.Context, docker DockerClient, spec Contai
 	}
 	names := DataVolumeNames(spec.Project)
 	if len(existing) == len(names) {
-		return "", ErrDataVolumesTaken
+		return "", fmt.Errorf("%w: %s", ErrDataVolumesTaken, strings.Join(existing, ", "))
 	}
 	spec.DataVolumeName = names[0]
 	if len(existing) == 1 && existing[0] == names[0] {

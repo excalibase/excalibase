@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -19,21 +20,26 @@ var errTwoDataVolumes = errors.New("the database's container is gone and the pro
 	"the server's operator has to remove the one that is not current")
 
 // BringBack creates and starts the project's database over its data volume when its container was removed.
-// It answers the new container's id, or "" when there was nothing to bring back: the container is there, or
-// the database keeps its data in no named volume.
+// It answers the new container's id, or "" when there was nothing to bring back: the recorded container is
+// there, or the database keeps its data in no named volume.
 func (p *DockerPostgreSQLProvisioner) BringBack(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) (string, error) {
-	for _, container := range []string{DatabaseContainerName(inst.ProjectID), inst.Namespace} {
-		status, err := p.docker.ContainerStatus(ctx, container)
-		if err != nil || status != containerNotFound {
-			return "", err
-		}
+	status, err := p.docker.ContainerStatus(ctx, inst.Namespace)
+	if err != nil || status != containerNotFound {
+		return "", err
 	}
 	volumes, err := ExistingDataVolumes(ctx, p.docker, inst.ProjectID)
 	if err != nil || len(volumes) == 0 {
 		return "", err
 	}
+	status, err = p.docker.ContainerStatus(ctx, DatabaseContainerName(inst.ProjectID))
+	if err != nil {
+		return "", err
+	}
+	if status != containerNotFound {
+		return p.adopt(ctx, inst, plan)
+	}
 	if len(volumes) > 1 {
-		return "", errTwoDataVolumes
+		return "", fmt.Errorf("%w: %s", errTwoDataVolumes, strings.Join(volumes, ", "))
 	}
 	id, err := p.createOverVolume(ctx, inst, plan, volumes[0])
 	if err != nil {
@@ -45,6 +51,19 @@ func (p *DockerPostgreSQLProvisioner) BringBack(ctx context.Context, inst *domai
 		return "", errors.Join(err, data.RemoveContainerKeepingData(context.WithoutCancel(ctx), id))
 	}
 	return id, nil
+}
+
+// adopt finishes the container an earlier bring-back made and did not record. It is never removed: what
+// stands under the project's name may hold its data in a volume of its own.
+func (p *DockerPostgreSQLProvisioner) adopt(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) (string, error) {
+	state, err := p.docker.ContainerState(ctx, DatabaseContainerName(inst.ProjectID))
+	if err != nil {
+		return "", err
+	}
+	if err := p.startBroughtBack(ctx, inst, plan, state.ID); err != nil {
+		return "", err
+	}
+	return state.ID, nil
 }
 
 func (p *DockerPostgreSQLProvisioner) createOverVolume(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig, volume string) (string, error) {

@@ -151,7 +151,7 @@ func (f *fakeEngine) ContainerState(_ context.Context, id string) (ContainerStat
 	if !ok {
 		return ContainerState{}, nil
 	}
-	return ContainerState{Found: true, Running: c.running, StartedAt: c.startedAt}, nil
+	return ContainerState{ID: id, Found: true, Running: c.running, StartedAt: c.startedAt}, nil
 }
 
 func (f *fakeEngine) WaitForHealthy(context.Context, string) error { return nil }

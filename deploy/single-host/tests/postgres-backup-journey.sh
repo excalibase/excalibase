@@ -134,6 +134,49 @@ case "$st $out" in ACTIVE*" 5") ok "resumed with its rows" ;; *) ko "resume afte
 archived "$PID" && ok "archiving goes on in the new container" || ko "no WAL shipped from the new container"
 kept_port "the container was set up again"
 
+data_volumes() { $DOCKER volume ls -q --filter label=excalibase.project="$PID" | wc -l; }
+recorded_container() {
+  $DOCKER exec excalibase-postgres psql -qtAX -U excalibase -d excalibase_platform \
+    -c "SELECT namespace FROM database_instances WHERE project_id = '$PID'"
+}
+
+echo "== a resume cut off before it recorded the new container is finished by the next one"
+papi -X POST "$PAPI/provision/$PID/pause" -o /dev/null
+st=$(pwait "$PID" PAUSED)
+$DOCKER rm "excalibase-$PID-postgres" >/dev/null
+papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null &
+for i in $(seq 300); do made=$($DOCKER inspect "excalibase-$PID-postgres" --format '{{.Id}}' 2>/dev/null) && break; sleep 0.2; done
+$DOCKER kill excalibase-provisioning >/dev/null
+wait
+[ -n "$made" ] && [ "$(recorded_container)" != "$made" ] && ok "cut off: a new container stands and the project does not name it" || ko "the resume was not cut off: made '$made', recorded '$(recorded_container)'"
+$DOCKER start excalibase-provisioning >/dev/null
+for i in $(seq 90); do
+  st=$(papi "$PAPI/provision/$PID/" | pjson 'd.get("status","")')
+  [ "$st" = ACTIVE ] && break
+  [ $((i % 6)) = 0 ] && papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null
+  sleep 5
+done
+out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
+case "$st $out" in "ACTIVE 5") ok "the next resume finished it, with its rows" ;; *) ko "after the cut: $st ${out:0:200}" ;; esac
+[ "$(recorded_container)" = "$($DOCKER inspect "excalibase-$PID-postgres" --format '{{.Id}}')" ] && [ "$(data_volumes)" = 1 ] \
+  && ok "the project names the container that stands, on one data volume" || ko "recorded '$(recorded_container)', $(data_volumes) volumes"
+
+echo "== an active database whose container was removed is restored in place without leaving a volume"
+pg_backup_now "$PID" >/dev/null
+psql_on "$PID" "INSERT INTO ledger (body) VALUES ('r')" >/dev/null
+sleep 2; RPOINT=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
+psql_on "$PID" "INSERT INTO ledger (body) VALUES ('s')" >/dev/null
+archived "$PID" && ok "WAL shipped before the removal" || ko "no WAL reached the bucket"
+$DOCKER rm -f "excalibase-$PID-postgres" >/dev/null
+removed_at=$(restore_mark)
+IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$RPOINT\",\"confirmReplace\":true}")
+js=$(pg_restore_job "$PID" "$IJ")
+st=$(pwait "$PID" ACTIVE)
+out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
+case "$js $st $out" in COMPLETED*ACTIVE*" 6") ok "restored in place to $RPOINT: 6 rows" ;; *) ko "restore of the removed database: $js / $st / ${out:0:200}"; restore_why "$removed_at" ;; esac
+[ "$(data_volumes)" = 1 ] && ok "one data volume: a later major upgrade has its second" || ko "$(data_volumes) data volumes"
+kept_port "the restore of a removed database"
+
 echo "== postgres delete purges backups"
 pg_backup_now "$PRPID" >/dev/null
 keys=$(pg_keys "$PRPID" /)
