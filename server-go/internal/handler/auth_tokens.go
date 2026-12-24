@@ -594,6 +594,11 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A session is opened only by signing in: it has no successor to end later.
+	if auth.IsSessionToken(tok) {
+		httpError(w, "a sign-in session cannot be rotated; sign in again for a new one", http.StatusBadRequest)
+		return
+	}
 	// A metrics key is renewed by its project's Admins, not by its owner (EXC-657).
 	if auth.IsMetricsKey(tok) {
 		httpError(w, "a metrics key is renewed from its project: revoke it and create another", http.StatusForbidden)
