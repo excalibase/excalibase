@@ -33,6 +33,11 @@ const MAX_SUBREQUESTS = 10000;
 // KV's minimum: an unrouted host keeps serving for at most this long. KV bills
 // each get the same whether it is answered from cache or not.
 const LOOKUP_CACHE_SECONDS = 30;
+// What a browser asks for as a part of a page; a start page is never the answer to one (EXC-1229).
+const FILE_DESTINATIONS = new Set(["audio", "audioworklet", "font", "image", "json", "manifest", "paintworklet",
+  "script", "serviceworker", "sharedworker", "style", "track", "video", "worker", "xslt"]);
+// For a client that says no destination. A page address may hold a dot, so only these endings count.
+const FILE_PATH = /\.(js|mjs|cjs|css|map|json|wasm|webmanifest|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp3|mp4|webm|ogg|wav)$/i;
 
 export function siteLabel(hostname, baseDomain) {
   const suffix = `.${baseDomain}`;
@@ -96,9 +101,24 @@ export default {
       console.error(`sites router: ${hostname}: ${err?.stack ?? err}`);
       return plainError(502, "This site could not be reached.");
     }
+    // A server site's code answers for itself; only a static site falls back to its start page.
+    if (!entry.limits && isStartPageForMissingFile(request, response)) {
+      await response.body?.cancel();
+      response = plainError(404, "Not found.");
+    }
     return withSiteHeaders(response, hostname, previewLabel(hostname, baseDomain) !== null, entry.limits !== undefined);
   },
 };
+
+// A single-page site answers a file it does not have with its start page and 200: during a deploy a browser
+// would take that for the script it asked for, and may keep it. No static file of these kinds is served as HTML.
+function isStartPageForMissingFile(request, response) {
+  if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("text/html")) {
+    return false;
+  }
+  const destination = request.headers.get("sec-fetch-dest");
+  return destination === null ? FILE_PATH.test(new URL(request.url).pathname) : FILE_DESTINATIONS.has(destination);
+}
 
 // OpenNext ships its pre-rendered pages as assets under this prefix; the site's own code reads them through
 // the ASSETS binding, and no visitor should (EXC-661). Cloudflare reserves /cdn-cgi/ but that is not
