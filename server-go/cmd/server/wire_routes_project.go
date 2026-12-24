@@ -254,6 +254,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
+		// The sign-in service does not know a project without a database (EXC-1253).
+		r.Use(custommw.RequireProjectDatabase(store))
 		d.sdkKeysHandler.Routes(r) // a secret (service-role) key is Admin-only, checked in Create
 	})
 	mountMetricsEndpoint(r, sqlStore, store, d)
