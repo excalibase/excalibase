@@ -12,6 +12,7 @@ import type { BackupInfo, DatabaseInstance } from '../../../types';
 import { StatusBadge } from '../../shared/StatusBadge';
 import { RestoreForm } from '../../backups/RestoreForm';
 import { CopyDatabaseForm } from '../../backups/CopyDatabaseForm';
+import { backupName, shownBackupId } from '../../../utils/backupName';
 import { formatWhen } from '../../containers/appCopy';
 import { Spinner } from '../../containers/ContainerBits';
 import { Notice, Section } from './sections';
@@ -19,12 +20,12 @@ import { Notice, Section } from './sections';
 function BackupRow({ backup, onRestore }: { readonly backup: BackupInfo; readonly onRestore: (id: string) => void }) {
   return (
     <tr data-testid={`backup-row-${backup.id}`} className="border-t border-border-primary max-md:flex max-md:flex-wrap max-md:items-center">
-      <td className="px-3 py-[9px] max-md:w-full">{formatWhen(backup.timestamp)}<span className="block break-all font-mono text-[11px] text-text-tertiary">{backup.id}</span></td>
+      <td className="px-3 py-[9px] max-md:w-full">{formatWhen(backup.timestamp)}<span className="block break-all font-mono text-[11px] text-text-tertiary">{shownBackupId(backup.id)}</span></td>
       <td className="px-3 py-[9px]">{backup.type ?? 'MANUAL'}</td>
       <td className="px-3 py-[9px]"><StatusBadge status={backup.status} /></td>
       <td className="px-3 py-[9px] text-text-tertiary">{formatBytes(backup.sizeBytes ?? 0)}</td>
       <td className="px-3 py-[9px] text-right max-md:ml-auto">
-        {backup.status === 'COMPLETED' && <button type="button" className="text-purple-400 hover:underline" aria-label={`Restore ${backup.id}`} onClick={() => onRestore(backup.id)}>Restore</button>}
+        {backup.status === 'COMPLETED' && <button type="button" className="text-purple-400 hover:underline" aria-label={`Restore ${shownBackupId(backup.id) ?? backupName(backup.id, backup.timestamp)}`} onClick={() => onRestore(backup.id)}>Restore</button>}
       </td>
     </tr>
   );
@@ -32,7 +33,7 @@ function BackupRow({ backup, onRestore }: { readonly backup: BackupInfo; readonl
 
 function PausedNote({ newest, isPauseBackup }: { readonly newest?: BackupInfo; readonly isPauseBackup: boolean }) {
   const lead = isPauseBackup ? '; the pause took a final backup' : '; the latest completed backup is';
-  const detail = newest ? `${lead} ${newest.id}` : '';
+  const detail = newest ? `${lead} ${shownBackupId(newest.id) ?? backupName(newest.id, newest.timestamp)}` : '';
   return <Notice testId="paused-backups">Paused: nightly backups stop while paused{detail}</Notice>;
 }
 
@@ -103,7 +104,7 @@ function RestoreSections({ project, backupId, onUseLatest }: { readonly project:
       <Section id="db-restore" title="Restore">
         {backupId && (
           <p className="flex flex-wrap items-center gap-2 text-sm text-text-secondary">
-            Restoring from backup {backupId}.
+            Restoring from {backupName(backupId, data?.backups.find((b) => b.id === backupId)?.timestamp)}.
             <button type="button" className="btn" onClick={onUseLatest}>Use the latest backup instead</button>
           </p>
         )}
