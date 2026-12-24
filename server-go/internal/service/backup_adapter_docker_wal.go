@@ -103,7 +103,11 @@ func (a *DockerBackupAdapter) uploadArchived(ctx context.Context, dc provisioner
 	if streamer == nil {
 		return nil, ErrNoStreamer
 	}
-	prefix, err := a.walsPrefix(ctx, inst)
+	replaced, err := a.replacements(ctx, inst.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	prefix, err := a.walsPrefix(ctx, inst, replaced.latest())
 	if err != nil {
 		return nil, err
 	}

@@ -192,6 +192,7 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	}
 	way := namedWayBack(inst)
 	err = r.run(ctx, cluster, inst, target)
+	r.backUpReplaced(ctx, cluster, projectID)
 	// The answer names what the project page names by now.
 	if row, rerr := r.projectRow(projectID); way != "" && rerr == nil && namedWayBack(row) != "" {
 		way = namedWayBack(row)

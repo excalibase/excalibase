@@ -93,8 +93,15 @@ func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.
 	if err := provisioner.RequireHostFirewall(ctx, dc); err != nil {
 		return notReplaced(err)
 	}
-	if err := a.retireContainer(ctx, dc, inst); err != nil {
-		return keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
+	forget, err := a.retireContainer(ctx, dc, inst)
+	if err != nil {
+		kept := keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
+		if errors.Is(kept, ErrDatabaseNotReplaced) && forget != nil {
+			if err := forget(); err != nil {
+				log.Printf("in-place restore %s: forget the rebuild that did not happen: %v", inst.ProjectID, err)
+			}
+		}
+		return kept
 	}
 	seeded, err := a.recoverContainer(ctx, dc, inst, req, recoveryTarget{
 		projectID:     inst.ProjectID,
@@ -174,16 +181,20 @@ func startGateway(ctx context.Context, dc provisioner.DockerClient, projectID st
 }
 
 // retireContainer ships what the running database archived since the safety
-// backup, then removes its container and data.
-func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) error {
+// backup, records the rebuild, then removes its container and data. forget
+// takes the record back, and is nil where none was made.
+func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) (forget func() error, err error) {
 	state, err := dc.ContainerState(ctx, inst.Namespace)
 	if err != nil {
-		return fmt.Errorf("inspect the project's database: %w", err)
+		return nil, fmt.Errorf("inspect the project's database: %w", err)
 	}
 	if state.Running && backupsOn(inst) {
 		if err := a.RefreshWALArchive(ctx, inst); err != nil {
-			return fmt.Errorf("ship the database's last WAL before replacing it: %w", err)
+			return nil, fmt.Errorf("ship the database's last WAL before replacing it: %w", err)
 		}
+	}
+	if forget, err = a.noteReplaced(ctx, inst.ProjectID); err != nil {
+		return nil, err
 	}
 	// Podman refuses to remove a container another joined: the gateway first.
 	containers := []string{inst.Namespace, provisioner.DatabaseContainerName(inst.ProjectID)}
@@ -194,10 +205,10 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 	defer cancel()
 	for _, container := range containers {
 		if err := dc.RemoveContainer(removal, container); err != nil {
-			return fmt.Errorf("remove the project's database: %w", err)
+			return forget, fmt.Errorf("remove the project's database: %w", err)
 		}
 	}
-	return nil
+	return forget, nil
 }
 
 // ReviveDatabase starts a stopped database container before anything else, so

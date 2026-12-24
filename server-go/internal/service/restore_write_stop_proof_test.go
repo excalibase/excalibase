@@ -67,6 +67,7 @@ type hostParts interface {
 	DatabaseIdentifier
 	DatabaseReviver
 	HostFirewallWaiter
+	ReplacedDatabaseBackupper
 }
 
 // asItsAdapter gives the restore the wrapper with every optional part the adapter under it has, as the server

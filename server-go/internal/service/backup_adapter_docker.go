@@ -106,15 +106,20 @@ func (a *DockerBackupAdapter) majorArchives() *MajorUpgradeArchives {
 }
 
 // walsPrefix is where WAL of inst's database, on inst.PostgresVersion, goes.
-func (a *DockerBackupAdapter) walsPrefix(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
+func (a *DockerBackupAdapter) walsPrefix(ctx context.Context, inst *domain.DatabaseInstance, history time.Time) (string, error) {
 	archive, err := a.majorArchives().Archive(ctx, inst, inst.PostgresVersion)
 	if err != nil {
 		return "", err
 	}
-	if archive == "" {
-		return fmt.Sprintf("%s%s/wals/", a.keyPrefix, inst.ProjectID), nil
+	root := a.keyPrefix + inst.ProjectID + "/"
+	if archive != "" {
+		root += archive + "/"
 	}
-	return fmt.Sprintf("%s%s/%s/wals/", a.keyPrefix, inst.ProjectID, archive), nil
+	// A rebuilt database writes beside its earlier ones, never over their WAL.
+	if !history.IsZero() {
+		root += fmt.Sprintf("rebuilt-%d/", history.UnixNano())
+	}
+	return root + "wals/", nil
 }
 
 // BackupMajor is the major a base backup was taken on; "" for a record that

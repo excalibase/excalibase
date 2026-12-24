@@ -417,6 +417,9 @@ func (f *fakeDockerClientForAdapter) StartContainer(_ context.Context, _ string)
 }
 func (f *fakeDockerClientForAdapter) StopContainer(_ context.Context, _ string) error { return nil }
 func (f *fakeDockerClientForAdapter) RemoveContainer(_ context.Context, id string) error {
+	if f.failOn == "remove" {
+		return errors.New("removal failed")
+	}
 	f.removed = append(f.removed, id)
 	return nil
 }
