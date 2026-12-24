@@ -47,7 +47,7 @@ function WayOut({ projectId }: { readonly projectId: string }) {
       To delete data, start your SQL in the <Link to={`/project/${projectId}/sql`} className="font-medium underline">SQL Editor</Link> with{' '}
       <code className="rounded bg-black/30 px-1">SET TRANSACTION READ WRITE;</code> DROP and TRUNCATE give the space back at once. The
       database takes writes again by itself after some minutes, once there is room. Backup files waiting to be uploaded can
-      take part of the disk too; that room comes back as they upload.
+      take part of the disk too; that room comes back as they upload. This needs you: nothing is deleted for you.
     </span>
   );
 }

@@ -181,15 +181,13 @@ func uploadsMessage(problem UploadProblem) string {
 	return "Backups of this database cannot be uploaded. The files waiting to be uploaded pile up on the database disk, and a full disk stops the database. Your data is safe; point-in-time recovery stops at the last upload"
 }
 
-// diskContents is what fills the volume besides the data: a Postgres disk holds the WAL files waiting
-// for upload, a MySQL disk its binary logs.
-// diskMessage is the warning at a level. A full Postgres disk stops the database; a full MySQL one refuses
-// writes and goes on reading (EXC-1244).
+// diskMessage is the warning at a level. What a full Postgres disk does depends on the plan; a full MySQL one
+// refuses writes and goes on reading (EXC-1244).
 func diskMessage(inst *domain.DatabaseInstance, at float64) string {
 	if inst.DBType == domain.MySQL {
 		return fmt.Sprintf(mysqlDiskMessage, at)
 	}
-	return fmt.Sprintf(databaseDiskMessage, at)
+	return fmt.Sprintf(databaseDiskMessage, at, whatAFullDiskDoes(inst))
 }
 
 // FlushAsync runs the mail pass beside the caller, so a mailer that does not answer never holds the
