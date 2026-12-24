@@ -103,7 +103,8 @@ func (s *ProvisioningService) requireStorageRoom(ctx context.Context, class stri
 }
 
 // RequireDiskSpread refuses a new database unless as many untainted servers as it has copies each
-// have room for a volume of its disk. One copy has nothing to spread but still needs one such server.
+// have room for a volume of its disk and, on that same server, for a copy's CPU and memory: the pod
+// needs all three in one place. One copy has nothing to spread but still needs one such server.
 func (s *ProvisioningService) RequireDiskSpread(ctx context.Context, class string, tier config.TierConfig) error {
 	size, err := resource.ParseQuantity(tier.StorageSize)
 	if err != nil {
@@ -117,18 +118,38 @@ func (s *ProvisioningService) RequireDiskSpread(ctx context.Context, class strin
 	if err != nil {
 		return withDetail(ErrNodePlacementUnknown, "%v", err)
 	}
+	holdsCopy := s.copyFits(tier)
 	ask := diskAsk{Class: class, Want: size.Value()}
 	roomy := 0
 	for _, node := range capacity.Nodes {
-		if !node.Tainted && noDiskBecause(room, node.Name, false, ask) == "" {
+		if !node.Tainted && noDiskBecause(room, node.Name, false, ask) == "" && holdsCopy(node) {
 			roomy++
 		}
 	}
 	if want := max(tier.Instances, 1); roomy < want {
-		log.Printf("INFO: provision refused (per-server disk room): class=%s copies=%d disk=%s servers with room=%d", class, want, tier.StorageSize, roomy)
+		log.Printf("INFO: provision refused (per-server room): class=%s copies=%d cpu=%s memory=%s disk=%s servers with room=%d", class, want, tier.CPU, tier.Memory, tier.StorageSize, roomy)
 		return ErrNotEnoughCapacity
 	}
 	return nil
+}
+
+// warnTierParse logs a plan size nothing could read; the check that needed it asks nothing.
+const warnTierParse = "WARN: tier resource parse failed (proceeding anyway): %v"
+
+// copyFits says whether a server has the CPU and memory of one copy of the tier. A server that reports
+// no size is unknown, not full, and a size that cannot be read asks nothing (as requireSlotsAndOneServer).
+func (s *ProvisioningService) copyFits(tier config.TierConfig) func(k8s.NodeCapacity) bool {
+	cpu, memory, err := quantities(tier.CPU, tier.Memory)
+	if err != nil {
+		log.Printf(warnTierParse, err)
+		return func(k8s.NodeCapacity) bool { return true }
+	}
+	return func(node k8s.NodeCapacity) bool {
+		if node.AllocatableCPUMilli == 0 || node.AllocatableMemBytes == 0 {
+			return true
+		}
+		return node.Fits(cpu, memory, s.capacityHeadroomPercent)
+	}
 }
 
 // diskHosts is the servers holding a copy of the database: where its pods run and where its volumes are. A
