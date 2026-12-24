@@ -56,7 +56,7 @@ func (h *FunctionHandler) invokeLogged(ctx context.Context, client *edgefn.Runti
 }
 
 func (h *FunctionHandler) logFailedCall(ctx context.Context, projectID, reason string) {
-	pods := "unknown"
+	pods := "not read"
 	if namer, ok := h.k8sClient.(runtimePodNamer); ok {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
