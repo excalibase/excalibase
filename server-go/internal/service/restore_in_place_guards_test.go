@@ -35,7 +35,9 @@ func (c *identified) DatabaseIdentity(context.Context, *domain.DatabaseInstance)
 	return read.id, read.found, read.err
 }
 
-type alerts struct{ raised, closed, uncopiable []string }
+type alerts struct{ raised, closed, uncopiable, unopened []string }
+
+func (a *alerts) DatabaseUnopened(_ context.Context, id string) { a.unopened = append(a.unopened, id) }
 
 func (a *alerts) DatabaseUncopiable(_ context.Context, id string) {
 	a.uncopiable = append(a.uncopiable, id)

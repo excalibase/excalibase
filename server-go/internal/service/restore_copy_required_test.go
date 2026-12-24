@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -74,5 +75,59 @@ func TestInPlaceRestore_AStoppedProjectIsToldThatThereIsNoRoomForTheCopy(t *test
 	}
 	if restoreSteps(w, "replace") != 0 || len(told.uncopiable) != 0 {
 		t.Errorf("calls %v, staff %v", w.calls, told.uncopiable)
+	}
+}
+
+// A refusal tells nothing to do that it would refuse: the answer and the
+// project page name the copies and give no instruction.
+func TestInPlaceRestore_ARefusalForWantOfACopyGivesNoRestoreInstruction(t *testing.T) {
+	for name, format := range map[string]string{
+		"not put back": RestoreNotPutBackFormat, "firewall": RestoreFirewallDownFormat, "stopped": RestoreStoppedReason + "%.0s",
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := stoppedProject()
+			project.FailureReason = fmt.Sprintf(format, "older-1")
+			w, restorer := newInPlaceWorld(t, project)
+			w.backupErr = errInjectedStop
+
+			err := restorer.Restore(context.Background(), &identified{inPlaceWorld: w, reads: []identityRead{original}}, "proj-a", restoreAt())
+
+			var outcome *InPlaceRestoreError
+			if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) {
+				t.Fatalf("answer = %v", err)
+			}
+			for where, said := range map[string]string{"answer": outcome.Public, "page": stopRowOf(t, w).FailureReason} {
+				for _, order := range []string{"restore that backup", "restore backup", "restore again"} {
+					if strings.Contains(said, order) {
+						t.Errorf("%s tells to %q: %q", where, order, said)
+					}
+				}
+				if name != "stopped" && !strings.Contains(said, "older-1") {
+					t.Errorf("%s lost the copy: %q", where, said)
+				}
+			}
+		})
+	}
+}
+
+// A database left closed to its customer needs a person at once.
+func TestInPlaceRestore_StaffHearAtOnceOfADatabaseThatCannotBeOpened(t *testing.T) {
+	for name, arrange := range map[string]func(*inPlaceWorld){
+		"the copy failed":     func(w *inPlaceWorld) { w.backupErr = errInjectedStop },
+		"nothing was swapped": func(w *inPlaceWorld) { w.replaceErrs = []error{notReplaced(errInjectedStop)} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, restorer := newInPlaceWorld(t, inPlaceProject())
+			told := &alerts{}
+			restorer.alerter = told
+			arrange(w)
+			w.resumeErrs = []error{errInjectedStop, errInjectedStop, errInjectedStop}
+
+			_ = restorer.Restore(context.Background(), w, "proj-a", restoreAt())
+
+			if stopRowOf(t, w).FailureReason != RestoreWritesStillStopped || len(told.unopened) != 1 {
+				t.Errorf("page %q, staff %v", stopRowOf(t, w).FailureReason, told.unopened)
+			}
+		})
 	}
 }

@@ -110,6 +110,13 @@ func (e *RetryEscalator) DatabaseUncopiable(ctx context.Context, projectID strin
 		"Every further try is refused until a person acts. The cause is in the server log")
 }
 
+// DatabaseUnopened raises the same alert, saying that the database is closed.
+// See RestoreAlerter.
+func (e *RetryEscalator) DatabaseUnopened(ctx context.Context, projectID string) {
+	e.restoreAlert(ctx, projectID, "A restore of project %s replaced nothing and its database could not be opened again. "+
+		"It is closed to its customer. The cause is in the server log")
+}
+
 // DatabaseVerified closes that alert once a restore has replaced the database.
 func (e *RetryEscalator) DatabaseVerified(ctx context.Context, projectID string) {
 	if e == nil {

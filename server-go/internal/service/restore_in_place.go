@@ -130,6 +130,9 @@ type RestoreAlerter interface {
 	// DatabaseUncopiable tells staff that every further try is refused until
 	// someone acts on the database that is there.
 	DatabaseUncopiable(ctx context.Context, projectID string)
+	// DatabaseUnopened tells staff that a database is still closed to its
+	// customer after a restore that replaced nothing.
+	DatabaseUnopened(ctx context.Context, projectID string)
 	DatabaseVerified(ctx context.Context, projectID string)
 }
 
@@ -262,7 +265,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		defer func() { _ = release() }()
 		if err != nil {
 			log.Printf(restoreLogLine, inst.ProjectID, err)
-			return r.reopen(inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}, release)
+			return r.reopen(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}, release)
 		}
 	}
 	var rollback *safetyBackup
@@ -273,7 +276,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 			// it: one that cannot be copied is never replaced (EXC-1228).
 			err = r.refuseUncopied(ctx, inst, err)
 			if running {
-				return r.reopen(inst, err, release)
+				return r.reopen(ctx, inst, err, release)
 			}
 			return err
 		}
@@ -292,7 +295,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	}
 	if err != nil {
 		if release() != nil && running {
-			return r.stop(inst, RestoreWritesStillStopped, err)
+			return r.stopClosed(ctx, inst, err)
 		}
 		r.returnUntouched(ctx, inst)
 		return err
@@ -346,7 +349,27 @@ func (r *InPlaceRestore) refuseUncopied(ctx context.Context, inst *domain.Databa
 	if r.alerter != nil {
 		r.alerter.DatabaseUncopiable(ctx, inst.ProjectID)
 	}
+	// What the page said before may tell to restore, which is now refused.
+	inst.FailureReason = copiesNamed(inst.FailureReason)
+	if serr := r.setStatus(inst.ProjectID, domain.StatusRestoring, inst.CurrentStep, inst.FailureReason); serr != nil {
+		log.Printf("in-place restore %s: record the refusal: %v", inst.ProjectID, serr)
+	}
 	return &InPlaceRestoreError{Public: RestoreUncopied, Cause: outcome.Cause}
+}
+
+// copiesNamed is the sentence of a refused project: the copies reason names,
+// the first and the newest, and nothing to do with them.
+func copiesNamed(reason string) string {
+	named := rowBackupPattern.FindAllStringSubmatch(reason, -1)
+	if len(named) == 0 {
+		return RestoreUncopied
+	}
+	first, newest := strings.TrimSuffix(named[0][1], "."), strings.TrimSuffix(named[len(named)-1][1], ".")
+	said := fmt.Sprintf(RestoreHeldFormat, first)
+	if newest != first {
+		said += fmt.Sprintf(RestoreAlsoCopiedFormat, newest)
+	}
+	return said
 }
 
 // finished closes a restore that replaced the database.
@@ -496,7 +519,7 @@ func (r *InPlaceRestore) returnUntouched(ctx context.Context, inst *domain.Datab
 // recovery pass has opened it.
 func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.DatabaseInstance, cause error, release func() error) error {
 	if err := release(); err != nil && inst.Status == string(domain.StatusActive) {
-		return r.stop(inst, RestoreWritesStillStopped, errors.Join(cause, err))
+		return r.stopClosed(ctx, inst, errors.Join(cause, err))
 	}
 	status, step, reason := domain.StatusActive, "", ""
 	if inst.Status != string(domain.StatusActive) {
@@ -513,9 +536,9 @@ func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.Datab
 // reopen ends a restore that replaced nothing of a running project: the
 // database is opened and the project returns to service. One that cannot be
 // opened reads stopped, and says so, until the recovery pass has opened it.
-func (r *InPlaceRestore) reopen(inst *domain.DatabaseInstance, cause error, release func() error) error {
+func (r *InPlaceRestore) reopen(ctx context.Context, inst *domain.DatabaseInstance, cause error, release func() error) error {
 	if err := release(); err != nil {
-		return r.stop(inst, RestoreWritesStillStopped, errors.Join(cause, err))
+		return r.stopClosed(ctx, inst, errors.Join(cause, err))
 	}
 	// A write that fails leaves the row at the closing step, which the recovery pass returns.
 	if err := r.closeAs(inst.ProjectID, domain.StatusActive, "", ""); err != nil {
@@ -639,6 +662,15 @@ func (r *InPlaceRestore) stopAsItWas(inst *domain.DatabaseInstance, cause error)
 // data from before the restore.
 func (r *InPlaceRestore) stopNotPutBack(inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
 	return r.stop(inst, fmt.Sprintf(RestoreNotPutBackFormat, safety.id), cause)
+}
+
+// stopClosed leaves stopped a project whose database could not be opened
+// again, and tells staff at once.
+func (r *InPlaceRestore) stopClosed(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
+	if r.alerter != nil {
+		r.alerter.DatabaseUnopened(context.WithoutCancel(ctx), inst.ProjectID)
+	}
+	return r.stop(inst, RestoreWritesStillStopped, cause)
 }
 
 // stop leaves the project stopped with reason, which is also what is said.
