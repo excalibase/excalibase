@@ -57,8 +57,8 @@ for bad in "0 2" "3 2" "x 2" "1 0" "1"; do
 done
 
 # The real tree: every regex stays far under the per-argument limit.
-for i in 1 2 3 4; do
-  longest=$("$shard" "$i" 4 "$here/.." | awk -F'\t' '$1 == "run" { if (length($3) > m) m = length($3) } END { print m + 0 }')
+for i in 1 2 3 4 5 6 7 8; do
+  longest=$("$shard" "$i" 8 "$here/.." | awk -F'\t' '$1 == "run" { if (length($3) > m) m = length($3) } END { print m + 0 }')
   [[ $longest -lt 65536 ]] || fail "shard $i has a $longest byte regex"
 done
 
