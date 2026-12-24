@@ -286,7 +286,9 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		}
 		if err != nil {
 			log.Printf(restoreLogLine, inst.ProjectID, err)
-			return r.leaveAsItWas(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}, running, release)
+			// A stopped project has no other way on: staff are told.
+			refusal := r.refuseUncopied(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err})
+			return r.leaveAsItWas(ctx, inst, refusal, running, release)
 		}
 	}
 	var rollback *safetyBackup
@@ -300,6 +302,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		if unanswered != nil {
 			// It was copied, so it runs, and it was copied open.
 			log.Printf(restoreLogLine, inst.ProjectID, unanswered)
+			r.keepCopyName(inst.ProjectID, rollback)
 			return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: unanswered}
 		}
 	}

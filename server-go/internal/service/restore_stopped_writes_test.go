@@ -68,21 +68,43 @@ func TestStoppedProjectIsOpenedAgainWhenTheRestoreDoesNotReplaceIt(t *testing.T)
 	}
 }
 
-// A database that runs and cannot be closed is not copied or replaced.
+// A database that runs and cannot be closed is not copied or replaced. Every
+// further try meets the same, so staff are told.
 func TestStoppedProjectThatCannotBeClosedIsLeftAlone(t *testing.T) {
 	w, restorer := newInPlaceWorld(t, stoppedProject())
+	told := &alerts{}
+	restorer.alerter = told
 	w.stopErr = errInjectedStop
 
 	err := restoreStopped(w, restorer)
 
 	var outcome *InPlaceRestoreError
-	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreNotStarted) {
+	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) {
 		t.Fatalf("answer = %v", err)
+	}
+	if len(told.uncopiable) != 1 {
+		t.Errorf("staff told %v", told.uncopiable)
 	}
 	if restoreSteps(w, "safety-backup") != 0 || restoreSteps(w, "replace") != 0 {
 		t.Errorf("calls %v", w.calls)
 	}
 	requireOpenAndUnrecorded(t, w)
+}
+
+// requireNamedAndUnrecorded wants no stop record left, and a copy that was
+// made named, or the customer never learns of it.
+func requireNamedAndUnrecorded(t *testing.T, row *domain.DatabaseInstance, copied bool) {
+	t.Helper()
+	want := 0
+	if copied {
+		want = 1
+	}
+	if saved := SavedCopies(row.RollbackLog); len(saved) != want {
+		t.Errorf("saved copies %v, want %d", saved, want)
+	}
+	if writesStoppedOn(row) {
+		t.Errorf("record stays: %q", row.RollbackLog)
+	}
 }
 
 // Nothing answered the close: the copy settles it. One that works proves the
@@ -100,9 +122,7 @@ func TestStoppedProjectThatDidNotAnswerTheCloseIsNotReplacedOpen(t *testing.T) {
 			if restoreSteps(w, "safety-backup") != 1 || restoreSteps(w, "replace") != 0 {
 				t.Errorf("calls %v", w.calls)
 			}
-			if writesStoppedOn(stopRowOf(t, w)) {
-				t.Errorf("record stays: %q", stopRowOf(t, w).RollbackLog)
-			}
+			requireNamedAndUnrecorded(t, stopRowOf(t, w), copyErr == nil)
 		})
 	}
 }

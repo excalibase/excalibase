@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -64,6 +65,21 @@ func SavedCopiesOf(records []provisioner.CleanupResult) []domain.SavedCopy {
 		copies = append(copies, domain.SavedCopy{BackupID: id, WrittenUntil: until})
 	}
 	return copies
+}
+
+// keepCopyName names with the project a copy taken by a restore that then
+// replaced nothing. The copy is in the backup list whether this lands or not.
+func (r *InPlaceRestore) keepCopyName(projectID string, kept *safetyBackup) {
+	row, err := r.projectRow(projectID)
+	if err == nil {
+		row.RollbackLog, err = withSavedCopy(row.RollbackLog, kept.id, kept.takenAt.Format(time.RFC3339))
+	}
+	if err == nil {
+		err = r.instances.UpdateIfStatus(row, row.Status)
+	}
+	if err != nil {
+		log.Printf("in-place restore %s: name the saved copy %s: %v", projectID, kept.id, err)
+	}
 }
 
 // stoppedToReplacing is toReplacing of a project that was not running. One
