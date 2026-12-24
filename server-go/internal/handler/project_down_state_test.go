@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,7 @@ func infoAnswer(t *testing.T, c downCase, id string, caller context.Context) *ht
 	h := NewProvisioningHandler(service.NewProvisioningService(store, nil, nil),
 		&adminOrgStore{org: &domain.Org{ID: "o1", Slug: "acme", Name: "Acme"}})
 	h.SetServingGuard(suspensionOf(store, c.suspended))
+	h.SetCorsStore(&memCorsStore{origins: map[string][]string{"p1": {"https://app.example.com"}}})
 	r := chi.NewRouter()
 	r.Get("/api/projects/{projectId}/info", h.GetProjectInfo)
 	w := httptest.NewRecorder()
@@ -86,6 +88,10 @@ func TestInfoOfAProjectThatIsDownSaysSoToAService(t *testing.T) {
 			if w.Code != http.StatusNotFound || got[0] != c.want || got[1] != key || got[2] != org {
 				t.Fatalf("%d, headers %v; want 404 %q %q %q", w.Code, got, c.want, key, org)
 			}
+			// The allowlist goes with the mark, so a browser app can read the 503.
+			if listed := strings.Contains(w.Body.String(), "https://app.example.com"); listed != (c.want != "") {
+				t.Fatalf("allowlist in %q: %v, want %v", w.Body.String(), listed, c.want != "")
+			}
 		})
 	}
 }
@@ -97,7 +103,7 @@ func TestInfoSaysNothingOfAStateToAnyoneElse(t *testing.T) {
 	}
 	for name, answer := range answers {
 		if answer.Code != http.StatusNotFound || answer.Header().Get(projectStateHeader) != "" ||
-			answer.Header().Get(projectOrgHeader) != "" {
+			answer.Header().Get(projectOrgHeader) != "" || strings.Contains(answer.Body.String(), "https://") {
 			t.Errorf("%s: %d %v", name, answer.Code, answer.Header())
 		}
 	}

@@ -663,8 +663,9 @@ func (h *ProvisioningHandler) GetProjectInfo(w http.ResponseWriter, r *http.Requ
 	// project it may not serve — under teardown, or restored but not yet
 	// confirmed — reads the same as an unknown one.
 	if domain.IsNotServable(inst.Status) {
-		h.sayInfoDownState(w, r, inst)
-		httpError(w, "project not found", http.StatusNotFound)
+		if !h.answerInfoDownState(w, r, inst) {
+			httpError(w, "project not found", http.StatusNotFound)
+		}
 		return
 	}
 	// A suspended owner's project reads as unknown too, so the auth service
