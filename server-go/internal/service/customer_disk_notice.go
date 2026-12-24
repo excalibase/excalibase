@@ -139,7 +139,7 @@ func (n *CustomerDiskNotices) track(open []domain.Alert, inst *domain.DatabaseIn
 		return domain.Alert{
 			ID:       fmt.Sprintf(diskAlertIDFormat, metric, inst.ProjectID, time.Now().UnixNano()),
 			Severity: severity, Value: &percent, Threshold: float64Ptr(at),
-			Message: fmt.Sprintf("The database disk is over %.0f%% full, counting %s. At 100%% the database stops", at, diskContents(inst)),
+			Message: diskMessage(inst, at),
 		}
 	})
 }
@@ -183,11 +183,13 @@ func uploadsMessage(problem UploadProblem) string {
 
 // diskContents is what fills the volume besides the data: a Postgres disk holds the WAL files waiting
 // for upload, a MySQL disk its binary logs.
-func diskContents(inst *domain.DatabaseInstance) string {
+// diskMessage is the warning at a level. A full Postgres disk stops the database; a full MySQL one refuses
+// writes and goes on reading (EXC-1244).
+func diskMessage(inst *domain.DatabaseInstance, at float64) string {
 	if inst.DBType == domain.MySQL {
-		return "your data and the binary logs kept on it"
+		return fmt.Sprintf(mysqlDiskMessage, at)
 	}
-	return "your data and the files waiting to be uploaded as backups"
+	return fmt.Sprintf(databaseDiskMessage, at)
 }
 
 // FlushAsync runs the mail pass beside the caller, so a mailer that does not answer never holds the
@@ -448,7 +450,7 @@ func (n *CustomerDiskNotices) body(inst *domain.DatabaseInstance, alert domain.A
 	if n.stillOpen(alert) {
 		fmt.Fprintf(&b, "This was first raised %s ago and is still the case.\n\n", sinceText(n.now().Sub(alert.Timestamp.Time)))
 	}
-	text := noticeText(alert, inst.DocumentDB)
+	text := noticeText(alert, inst)
 	if text.now != "" {
 		b.WriteString(text.now + "\n\n")
 	}

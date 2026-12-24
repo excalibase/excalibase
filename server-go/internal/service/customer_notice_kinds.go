@@ -33,6 +33,11 @@ const (
 	dailyClaimPrefix   = "daily:"
 	outOfMemoryMessage = "Your database ran out of memory and restarted; your data is kept. " +
 		"Run fewer connections or heavy queries at once, or move to a bigger size"
+	databaseDiskMessage = "The database disk is over %.0f%% full, counting your data and the files waiting " +
+		"to be uploaded as backups. At 100%% the database stops"
+	mysqlDiskMessage = "Your MySQL database disk is over %.0f%% full (data and change logs). When it is full, " +
+		"writes fail; reading still works. To avoid this, delete data you do not need, or move to a bigger plan. " +
+		"Need help? Contact support"
 	oomReason = "OOMKilled"
 )
 
@@ -186,7 +191,8 @@ func rescueSentenceFor(documentDB bool) string {
 	return rescueSentence
 }
 
-func noticeText(alert domain.Alert, documentDB bool) noticeWords {
+func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
+	documentDB := inst.DocumentDB
 	readOnly := readOnlyAdvice
 	if documentDB {
 		readOnly = documentReadOnlyAdvice
@@ -235,6 +241,10 @@ func noticeText(alert domain.Alert, documentDB bool) noticeWords {
 	diskNow := ""
 	if alert.Threshold != nil {
 		diskNow = fmt.Sprintf("The disk is over %.0f%% full now.", *alert.Threshold)
+	}
+	// The MySQL warning says itself what a full disk does and what to do.
+	if inst.DBType == domain.MySQL {
+		return noticeWords{now: diskNow, footer: onceAtTheLevel}
 	}
 	return noticeWords{now: diskNow, advice: diskAdvice, footer: onceAtTheLevel}
 }

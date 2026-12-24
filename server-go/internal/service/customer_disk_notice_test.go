@@ -465,11 +465,14 @@ func TestSampleAllTellsTheCustomerWhenTheirDiskFillsUp(t *testing.T) {
 	}
 }
 
-func TestCustomerDisk_AMySQLDiskNamesItsBinaryLogsNotWAL(t *testing.T) {
+func TestCustomerDisk_AMySQLDiskNamesItsChangeLogsNotWAL(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
 	lab.inst.DBType = domain.MySQL
+	if err := lab.instances.Update(lab.inst); err != nil {
+		t.Fatal(err)
+	}
 	lab.pass(85)
-	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "binary logs") || strings.Contains(body, "uploaded") {
+	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "change logs") || strings.Contains(body, "uploaded") {
 		t.Fatalf("mail:\n%s", body)
 	}
 }
