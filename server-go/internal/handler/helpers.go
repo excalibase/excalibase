@@ -198,6 +198,15 @@ func safeErrorIn(err error, namespaces ...string) string {
 	return msg
 }
 
+// roomText is what a refusal for lack of room reads as: the restore's sentence for a restore, else the
+// refusal's own.
+func roomText(err, refusal error) string {
+	if errors.Is(err, service.ErrNoRoomToRestore) {
+		return service.ErrNoRoomToRestore.Error()
+	}
+	return refusal.Error()
+}
+
 // writeProjectCreationError answers the refusals every path that creates a
 // project shares, and reports whether it wrote the response. A full
 // organisation conflicts with the caller's current state (409) and is told the
@@ -232,9 +241,9 @@ func writeProjectCreationError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, storagebudget.ErrExceeded):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrNoPodSlots):
-		httpError(w, service.ErrNoPodSlots.Error(), http.StatusServiceUnavailable)
+		httpError(w, roomText(err, service.ErrNoPodSlots), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrNotEnoughCapacity):
-		writeNotEnoughCapacity(w)
+		httpError(w, roomText(err, service.ErrNotEnoughCapacity), capacityRefusalStatus)
 	case isCopiesConflict(err):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled):

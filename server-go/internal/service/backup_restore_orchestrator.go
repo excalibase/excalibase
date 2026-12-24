@@ -688,6 +688,9 @@ func publicRestoreFailure(err error) string {
 	if errors.As(err, &limit) {
 		return limit.Error()
 	}
+	if errors.Is(err, ErrNoRoomToRestore) {
+		return ErrNoRoomToRestore.Error()
+	}
 	// A refusal for lack of the platform's room reads as the one sentence; its figures are in the log.
 	var exceeded *storagebudget.ExceededError
 	if errors.As(err, &exceeded) {
