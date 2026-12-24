@@ -16,21 +16,21 @@ import (
 // grow what an org reserves. A new writer that is in neither list fails this
 // test, so a growth path cannot be added without a decision about admission.
 var admittedWriters = map[string]string{
-	"storage/postgres/pg_instances.go:insertInstance":                     "admitted by admitInsert, in the create transaction",
-	"storage/postgres/pg_budget.go:admitInsert":                           "is the gate: admits the row's reservation, then writes it",
-	"storage/postgres/pg_instances_write.go:update":                       "admits through admitStatusChange under the org lock while the budget is on",
-	"storage/postgres/pg_instances_limit.go:UpdateIfStatusWithinOrgLimit": "admits through admitStatusChange under the org lock",
-	"storage/postgres/pg_projects.go:UpdateDatabase":                      "admitted by admitStatusChange under the org lock",
-	"storage/postgres/pg_instances.go:updateInstance":                     "admitted by update and UpdateIfStatusWithinOrgLimit",
-	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus":          "admits the disk it grows",
-	"storage/postgres/pg_instances_no_database.go:recordChoices":          "admits the database being added",
-	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":                "admits the functions runtime",
-	"apphost/postgres_store.go:insert":                                    "admits the new app, or the hidden app of a preview",
-	"apphost/postgres_store.go:Update":                                    "admits a replica, tier or disk change, through updateAppInTx",
-	"apphost/postgres_store.go:updateAppInTx":                             "is the app write: admits the change's growth, then writes the record",
-	"apphost/postgres_deploy_store.go:RecordSwitch":                       "writes a switch back's app record through updateAppInTx, which admits it",
-	"apphost/postgres_store.go:Transition":                                "admits a status that starts the app again",
-	"apphost/postgres_deploy_store.go:RecordResize":                       "admits the size a plan change gives the app",
+	"storage/postgres/pg_instances.go:insertInstance":            "admitted by admitInsert, in the create transaction",
+	"storage/postgres/pg_budget.go:admitInsert":                  "is the gate: admits the row's reservation, then writes it",
+	"storage/postgres/pg_instances_write.go:update":              "admits through admitStatusChange under the org lock while the budget is on",
+	"storage/postgres/pg_instances_limit.go:writeWithinOrgLimit": "admits through admitStatusChange under the org lock",
+	"storage/postgres/pg_projects.go:UpdateDatabase":             "admitted by admitStatusChange under the org lock",
+	"storage/postgres/pg_instances.go:updateInstance":            "admitted by update and writeWithinOrgLimit",
+	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus": "admits the disk it grows",
+	"storage/postgres/pg_instances_no_database.go:recordChoices": "admits the database being added",
+	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":       "admits the functions runtime",
+	"apphost/postgres_store.go:insert":                           "admits the new app, or the hidden app of a preview",
+	"apphost/postgres_store.go:Update":                           "admits a replica, tier or disk change, through updateAppInTx",
+	"apphost/postgres_store.go:updateAppInTx":                    "is the app write: admits the change's growth, then writes the record",
+	"apphost/postgres_deploy_store.go:RecordSwitch":              "writes a switch back's app record through updateAppInTx, which admits it",
+	"apphost/postgres_store.go:Transition":                       "admits a status that starts the app again",
+	"apphost/postgres_deploy_store.go:RecordResize":              "admits the size a plan change gives the app",
 }
 
 var neverGrowWriters = map[string]string{
@@ -188,6 +188,7 @@ var mustAdmit = map[string]bool{
 	"storage/postgres/pg_instances.go:Create":                             true,
 	"storage/postgres/pg_instances_limit.go:CreateWithinOrgLimit":         true,
 	"storage/postgres/pg_instances_limit.go:UpdateIfStatusWithinOrgLimit": true,
+	"storage/postgres/pg_instances_limit.go:writeWithinOrgLimit":          true,
 	"storage/postgres/pg_instances_no_database.go:recordChoices":          true,
 	"storage/postgres/pg_container_database.go:InsertContainerDatabase":   true,
 	"storage/postgres/pg_instances_no_database.go:admitAddedDatabase":     true,
@@ -211,7 +212,8 @@ var admissionCalls = map[string]bool{"Admit": true, "admitApp": true, "admitInse
 // gate through one only while the helper itself calls the gate, so removing it from the helper fails the helper and
 // every function that relied on it.
 var admittingHelpers = map[string]string{
-	"updateAppInTx": "apphost/postgres_store.go:updateAppInTx",
+	"updateAppInTx":       "apphost/postgres_store.go:updateAppInTx",
+	"writeWithinOrgLimit": "storage/postgres/pg_instances_limit.go:writeWithinOrgLimit",
 }
 
 func TestEveryAdmittingWriterReallyCallsTheGate(t *testing.T) {
@@ -250,8 +252,13 @@ func callsAdmittingHelper(node ast.Node) bool {
 	if !ok {
 		return false
 	}
-	name, ok := call.Fun.(*ast.Ident)
-	return ok && admittingHelpers[name.Name] != ""
+	switch fn := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		return admittingHelpers[fn.Sel.Name] != ""
+	case *ast.Ident:
+		return admittingHelpers[fn.Name] != ""
+	}
+	return false
 }
 
 func isAdmissionCall(node ast.Node) bool {
