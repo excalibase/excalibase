@@ -153,6 +153,7 @@ func TestMySQLSweepRetriesTheBackupUntilOneStarts(t *testing.T) {
 	before := lab.backupsAsked(t)
 	sweep.Sweep(context.Background())
 	lab.cronJob()
+	sweep.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	sweep.Sweep(context.Background())
 	sweep.Sweep(context.Background())
 	if asked := lab.backupsAsked(t) - before; asked != 1 {
@@ -228,4 +229,86 @@ func (p *pacedReader) Read(b []byte) (int, error) {
 	case <-time.After(p.pace):
 	}
 	return p.r.Read(b[:1])
+}
+
+// stuckTail is a pod whose file read sends of the file, then nothing, and ends only
+// when it is given up on.
+type stuckTail struct {
+	*fakeMOCOPods
+	sends int
+}
+
+func (s stuckTail) StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	if cmd[0] == "tail" {
+		if _, err := io.WriteString(stdout, binlogContent("x")[:s.sends]); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return s.fakeMOCOPods.StreamExecInPod(ctx, namespace, pod, container, cmd, stdin, stdout)
+}
+
+func TestMySQLSweepGivesUpOnAPodReadThatStandsStill(t *testing.T) {
+	for name, sends := range map[string]int{"never a byte": 0, "some bytes then nothing": 7} {
+		t.Run(name, func(t *testing.T) {
+			lab := newMySQLShipLab(t)
+			lab.adapter.SetPodStreamer(stuckTail{lab.pods, sends})
+			lab.adapter.storeStallLimit = 100 * time.Millisecond
+			alerts := NewAlertingService(t.TempDir())
+			sweep := lab.sweep(t)
+			sweep.SetAlerts(alerts, nil)
+			for pass := 1; pass <= 3; pass++ {
+				if raised := alerts.GetActiveAlerts(); len(raised) != 0 {
+					t.Fatalf("alerted before pass %d: %+v", pass, raised)
+				}
+				sweep.Sweep(context.Background())
+				// Each turn ended within the pass, so the next one runs.
+				if lab.pods.flushes != pass {
+					t.Fatalf("pass %d: %d flushes", pass, lab.pods.flushes)
+				}
+			}
+			if raised := alerts.GetActiveAlerts(); len(raised) != 1 {
+				t.Fatalf("alerts %+v", raised)
+			}
+		})
+	}
+}
+
+// Failed tries leave nothing in the customer's backup list, and wait longer each time.
+func TestMySQLSweepBacksOffABackupThatCannotStart(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.pods.oldest = 5
+	lab.cronJob()
+	lab.mock.CRDError = errors.New("the api server refused")
+	now := at(13, 0)
+	sweep := lab.sweep(t)
+	sweep.now = func() time.Time { return now }
+	tries := func() (n int) {
+		for _, call := range lab.mock.Calls {
+			if strings.HasPrefix(call, "ApplyCRD:") && strings.Contains(call, "-manual-") {
+				n++
+			}
+		}
+		return n
+	}
+	for _, step := range []struct {
+		wait time.Duration
+		want int
+	}{{0, 1}, {30 * time.Second, 1}, {time.Minute, 2}, {4 * time.Minute, 2}, {time.Minute, 3},
+		{15 * time.Minute, 4}, {29 * time.Minute, 4}, {time.Minute, 5}, {30 * time.Minute, 6}} {
+		now = now.Add(step.wait)
+		sweep.Sweep(context.Background())
+		if got := tries(); got != step.want {
+			t.Fatalf("after %s: %d tries, want %d", step.wait, got, step.want)
+		}
+	}
+	for range 4 {
+		now = now.Add(31 * time.Minute)
+		sweep.Sweep(context.Background())
+	}
+	records, err := lab.records.ListByProject(context.Background(), lab.source.ProjectID)
+	if err != nil || len(records) != 0 {
+		t.Fatalf("%d tries left %d entries, %v", tries(), len(records), err)
+	}
 }

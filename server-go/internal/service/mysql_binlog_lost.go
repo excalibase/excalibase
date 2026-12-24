@@ -26,6 +26,15 @@ const (
 	mysqlStuckMessage = "MySQL project %s: one file of its change log failed to upload three times; point-in-time restore stops before it"
 )
 
+// mysqlBackupRetries are the waits after each try in a row that did not start a backup.
+var mysqlBackupRetries = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
+
+// backupTries counts the tries in a row that did not start, and when the next is due.
+type backupTries struct {
+	failed int
+	next   time.Time
+}
+
 // unshippedFile is a binlog that was not stored.
 type unshippedFile struct {
 	file string
@@ -130,20 +139,27 @@ func (s *MySQLBinlogSweep) track(ctx context.Context, inst *domain.DatabaseInsta
 	}
 }
 
-// backupNow starts a backup, asked again on every pass until one starts; the gap to the next
-// counts from a start that worked.
+// backupNow starts a backup, asked again until one starts, waiting longer after each try; the gap
+// to the next backup counts from a start that worked.
 func (s *MySQLBinlogSweep) backupNow(ctx context.Context, inst *domain.DatabaseInstance) {
 	s.mu.Lock()
-	since := s.now().Sub(s.started[inst.ProjectID])
+	now := s.now()
+	due := now.Sub(s.started[inst.ProjectID]) >= mysqlLostBackupGap && !now.Before(s.tries[inst.ProjectID].next)
 	s.mu.Unlock()
-	if since < mysqlLostBackupGap {
+	if !due {
 		return
 	}
-	if _, err := s.adapter.TriggerManual(ctx, inst); err != nil {
-		log.Printf("ERROR: mysql binlog sweep %s: backup after lost logs: %v", inst.ProjectID, err)
-		return
-	}
+	err := s.adapter.TriggerAfterLoss(ctx, inst)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.started[inst.ProjectID] = s.now()
+	if err == nil {
+		s.started[inst.ProjectID] = now
+		delete(s.tries, inst.ProjectID)
+		return
+	}
+	tries := s.tries[inst.ProjectID]
+	tries.next = now.Add(mysqlBackupRetries[min(tries.failed, len(mysqlBackupRetries)-1)])
+	tries.failed++
+	s.tries[inst.ProjectID] = tries
+	log.Printf("ERROR: mysql binlog sweep %s: backup after lost logs: %v", inst.ProjectID, err)
 }

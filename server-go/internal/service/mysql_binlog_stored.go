@@ -75,6 +75,8 @@ func (c *byteCounter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+var errStoodStill = errors.New("the transfer stood still")
+
 // shipFile streams one file out of the pod, gzipped, into key, and reads it back. A short file is
 // removed; one that cannot be read back stays, uncounted, and is sent again on the next pass.
 func (a *MySQLBackupAdapter) shipFile(ctx context.Context, target mysqlShipTarget, file podFile, key string) error {
@@ -90,7 +92,15 @@ func (a *MySQLBackupAdapter) shipFile(ctx context.Context, target mysqlShipTarge
 		writer.CloseWithError(err)
 		done <- err
 	}()
-	_, uploadErr := target.objects.Upload(ctx, target.bucket, key, reader)
+	// Nothing arriving from the pod leaves the upload waiting in a read, which only closing the
+	// pipe ends.
+	limit := a.stallLimit()
+	still := time.AfterFunc(limit, func() {
+		stopReading()
+		_ = reader.CloseWithError(errStoodStill)
+	})
+	_, uploadErr := target.objects.Upload(ctx, target.bucket, key, &movingReader{r: reader, watch: still, limit: limit})
+	still.Stop()
 	_ = reader.CloseWithError(uploadErr)
 	if uploadErr != nil {
 		stopReading()
@@ -138,11 +148,14 @@ type boundedStore struct {
 }
 
 func (a *MySQLBackupAdapter) bounded(objects mysqlObjectStore) mysqlObjectStore {
-	limit := boundedStore{mysqlObjectStore: objects, call: mysqlStoreCallLimit, stall: mysqlStallLimit}
+	return boundedStore{mysqlObjectStore: objects, call: mysqlStoreCallLimit, stall: a.stallLimit()}
+}
+
+func (a *MySQLBackupAdapter) stallLimit() time.Duration {
 	if a.storeStallLimit > 0 {
-		limit.stall = a.storeStallLimit
+		return a.storeStallLimit
 	}
-	return limit
+	return mysqlStallLimit
 }
 
 func (s boundedStore) ListKeys(ctx context.Context, bucket, prefix, token string, maxKeys int32) ([]string, string, error) {

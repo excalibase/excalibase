@@ -37,7 +37,7 @@ func (a *MySQLBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.
 	if err := a.RequireBackupRoom(ctx, inst); err != nil {
 		return "", restoreRoomRefusal(err)
 	}
-	ref, err := a.triggerRun(ctx, inst, max(minSafetyBackupDeadline, 2*a.poller.Timeout))
+	ref, err := a.triggerRun(ctx, inst, max(minSafetyBackupDeadline, 2*a.poller.Timeout), false)
 	if err != nil {
 		return "", err
 	}
