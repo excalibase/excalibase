@@ -71,8 +71,8 @@ func patchOrgTierWith(t *testing.T, nodes *fakeNodes, tier string) *httptest.Res
 
 func TestUpdateOrgTier_RefusedWhenThePlatformCannotSpreadThePlan(t *testing.T) {
 	w := patchOrgTierWith(t, &fakeNodes{nodes: 1}, "STANDARD")
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "We can't create this right now") || strings.Contains(w.Body.String(), "machine") {
-		t.Fatalf("got %d %s, want 409 with the one capacity sentence and no machine count", w.Code, w.Body.String())
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), domain.MsgNoRoomForCopies) || strings.Contains(w.Body.String(), "machine") {
+		t.Fatalf("got %d %s, want 409 with the sentence about copies and no machine count", w.Code, w.Body.String())
 	}
 	if w := patchOrgTierWith(t, &fakeNodes{nodes: 3}, "STANDARD"); w.Code != http.StatusOK {
 		t.Fatalf("3 nodes take the standard plan: got %d %s", w.Code, w.Body.String())
