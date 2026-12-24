@@ -1,0 +1,46 @@
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RestoreForm } from './RestoreForm';
+import { useProjectRoom } from './useProjectRoom';
+
+vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('./useProjectRoom', () => ({ useProjectRoom: vi.fn() }));
+
+function renderForm() {
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <RestoreForm projectId="p1" initialMode="in_place" />
+    </QueryClientProvider>,
+  );
+}
+
+// The owner's rule: the two ways to restore differ in downtime and cost, and both are said before the choice.
+describe('the choice of where to restore', () => {
+  beforeEach(() => vi.mocked(useProjectRoom).mockReturnValue({ full: false }));
+
+  test('says for each what it costs and what happens to the data, this project first and selected', () => {
+    renderForm();
+
+    const [first, second] = screen.getAllByRole('radio');
+    expect(first).toBeChecked();
+    expect(first).toHaveAccessibleName(/This project\s*Offline for a few minutes, no extra charge\. Your current data is replaced; address, keys and apps stay the same\./);
+    expect(second).toHaveAccessibleName(/A new project\s*No downtime\. A new database beside this one, counted and charged like any other\. Move your app over, then delete the old one\./);
+    expect(second).toHaveAccessibleName(/Changes made in the old database after the restore point are not in the new one\./);
+    expect(second).toHaveAccessibleName(/Needs a free project on your plan\./);
+  });
+
+  test('a plan that seems full is said before the click, and the server still decides', async () => {
+    vi.mocked(useProjectRoom).mockReturnValue({ full: true, used: 1, limit: 1 });
+    renderForm();
+
+    const second = screen.getByRole('radio', { name: /A new project/ });
+    expect(second).toHaveAccessibleName(/Your plan seems to have no free project \(1 of 1 in use\)/);
+    await userEvent.click(second);
+    await userEvent.type(screen.getByLabelText(/New project name/i), 'copy');
+
+    expect(screen.getByRole('button', { name: /Restore Latest Backup/i })).toBeEnabled();
+  });
+});

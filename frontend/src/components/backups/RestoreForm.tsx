@@ -13,6 +13,7 @@ import { Button } from '../Button';
 import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
 import { formatInstant } from '../../utils/instant';
+import { useProjectRoom, type ProjectRoom } from './useProjectRoom';
 
 type RestoreTone = 'pending' | 'ok' | 'error';
 
@@ -89,7 +90,22 @@ function RefusalPanel({ refusal, onReplaceInstead }: { readonly refusal: Refusal
   );
 }
 
-function ModeChoice({ mode, onChange }: { readonly mode: RestoreMode; readonly onChange: (mode: RestoreMode) => void }) {
+const IN_PLACE_HINT = 'Offline for a few minutes, no extra charge. Your current data is replaced; address, keys and apps stay the same.';
+const NEW_PROJECT_HINT = 'No downtime. A new database beside this one, counted and charged like any other. Move your app over, then delete the old one. Changes made in the old database after the restore point are not in the new one.';
+
+function newProjectRoom({ full, used, limit }: ProjectRoom): string {
+  return full
+    ? `Your plan seems to have no free project (${used} of ${limit} in use): restore into this project, or free a project first.`
+    : 'Needs a free project on your plan.';
+}
+
+interface ModeChoiceProps {
+  readonly mode: RestoreMode;
+  readonly room: ProjectRoom;
+  readonly onChange: (mode: RestoreMode) => void;
+}
+
+function ModeChoice({ mode, room, onChange }: ModeChoiceProps) {
   const option = (value: RestoreMode, label: string, hint: string) => (
     <label className="flex items-start gap-2 text-sm text-text-primary cursor-pointer">
       <input type="radio" name="restore-mode" value={value} checked={mode === value} onChange={() => onChange(value)} className="mt-1" />
@@ -102,8 +118,8 @@ function ModeChoice({ mode, onChange }: { readonly mode: RestoreMode; readonly o
   return (
     <fieldset className="space-y-2">
       <legend className="text-xs text-text-secondary mb-1">Restore into</legend>
-      {option('new_project', 'A new project', 'A copy beside this one. Needs a free project on your plan.')}
-      {option('in_place', 'This project', "Replaces this project's data. Its address, keys and apps stay the same.")}
+      {option('in_place', 'This project', IN_PLACE_HINT)}
+      {option('new_project', 'A new project', `${NEW_PROJECT_HINT} ${newProjectRoom(room)}`)}
     </fieldset>
   );
 }
@@ -211,6 +227,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
   const running = restore.isPending || result?.status === RESTORE_RUNNING;
   const isPitr = !backupId && targetTime.trim() !== '';
   const inPlace = mode === 'in_place';
+  const room = useProjectRoom(projectId);
   const understood = confirmName === undefined ? confirmed : typedName !== '' && typedName === confirmName;
   // With no time and no backup chosen, the restore needs a completed backup to go back to.
   const leftToLatest = !backupId && !isPitr;
@@ -250,7 +267,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
       )}
 
       <div className="space-y-4">
-        <ModeChoice mode={mode} onChange={chooseMode} />
+        <ModeChoice mode={mode} room={room} onChange={chooseMode} />
 
         {!inPlace && (
           <div>
