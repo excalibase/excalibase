@@ -185,13 +185,3 @@ func (a *MySQLBackupAdapter) primaryPod(ctx context.Context, inst *domain.Databa
 	}
 	return k8s.MySQLPrimaryPod(cluster), nil
 }
-
-// DatabaseAnswers asks the primary. See DatabaseWriteStopper.
-func (a *MySQLBackupAdapter) DatabaseAnswers(ctx context.Context, inst *domain.DatabaseInstance) bool {
-	run, err := a.primaryBatch(ctx, inst)
-	if err != nil {
-		return !errors.Is(err, errNoRunningCluster)
-	}
-	_, err = run(ctx, mysqlAnswersSQL)
-	return err == nil
-}

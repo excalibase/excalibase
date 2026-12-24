@@ -114,13 +114,3 @@ func (a *K8sBackupAdapter) primarySQL(ctx context.Context, inst *domain.Database
 		return a.k8sClient.ExecInPodStdin(ctx, inst.Namespace, pod, postgresContainer, superuserScriptCommand, script)
 	}, nil
 }
-
-// DatabaseAnswers asks the primary. See DatabaseWriteStopper.
-func (a *K8sBackupAdapter) DatabaseAnswers(ctx context.Context, inst *domain.DatabaseInstance) bool {
-	run, err := a.primarySQL(ctx, inst)
-	if err != nil {
-		return !errors.Is(err, errNoRunningCluster)
-	}
-	_, err = run(ctx, answersSQL)
-	return err == nil
-}

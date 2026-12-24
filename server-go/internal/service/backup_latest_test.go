@@ -222,5 +222,3 @@ func TestLatestRestorePointNamesTheBackupStudioShows(t *testing.T) {
 		t.Fatalf("got %+v %v", got, err)
 	}
 }
-
-func (w *inPlaceWatch) DatabaseAnswers(context.Context, *domain.DatabaseInstance) bool { return true }

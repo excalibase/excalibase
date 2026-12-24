@@ -34,17 +34,3 @@ func (a *HostMySQLBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.
 	}
 	return resumeMySQLWrites(ctx, a.rootBatch(state.ID), mysqlHostResumeWritesSQL)
 }
-
-// DatabaseAnswers asks the server under the project's name. See
-// DatabaseWriteStopper.
-func (a *HostMySQLBackupAdapter) DatabaseAnswers(ctx context.Context, inst *domain.DatabaseInstance) bool {
-	state, err := a.docker.ContainerState(ctx, provisioner.MySQLContainerName(inst.ProjectID))
-	if err != nil {
-		return true
-	}
-	if !state.Found || !state.Running {
-		return false
-	}
-	_, err = a.rootBatch(state.ID)(ctx, mysqlAnswersSQL)
-	return err == nil
-}

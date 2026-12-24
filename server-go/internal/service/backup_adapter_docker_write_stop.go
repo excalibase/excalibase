@@ -93,21 +93,3 @@ func isOpen(ctx context.Context, run superuserSQL) (bool, error) {
 	out, err := run(ctx, hbaOpenSQL)
 	return strings.TrimSpace(out) == "t", err
 }
-
-// DatabaseAnswers asks the container standing under the project's name: the
-// row can still name one a failed restore removed. See DatabaseWriteStopper.
-func (a *DockerBackupAdapter) DatabaseAnswers(ctx context.Context, inst *domain.DatabaseInstance) bool {
-	dc, err := a.dockerClient()
-	if err != nil {
-		return true
-	}
-	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
-	if err != nil {
-		return true
-	}
-	if !state.Found || !state.Running {
-		return false
-	}
-	_, err = containerSQL(dc, state.ID)(ctx, answersSQL)
-	return err == nil
-}

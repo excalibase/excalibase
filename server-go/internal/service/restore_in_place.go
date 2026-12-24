@@ -244,7 +244,7 @@ func stillNaming(err error, way string) error {
 
 // run is the restore itself, under the lease, with a target the backups reach.
 func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, target map[string]interface{}) error {
-	before, ours, err := r.databaseToReplace(ctx, cluster, inst)
+	before, err := r.databaseToReplace(ctx, cluster, inst)
 	if err != nil {
 		return err
 	}
@@ -269,15 +269,13 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	// With no database left there is nothing to back up or to roll back to.
 	if !before.gone {
 		if rollback, err = r.safetyPoint(ctx, cluster, inst); err != nil {
-			// One a restore built goes uncopied only while it answers nothing.
-			if !ours || r.answers(ctx, cluster, inst) {
-				err = r.refuseUncopied(ctx, inst, err)
-				if running {
-					return r.reopen(inst, err, release)
-				}
-				return err
+			// Whatever is there may hold rows applications wrote, whoever built
+			// it: one that cannot be copied is never replaced (EXC-1228).
+			err = r.refuseUncopied(ctx, inst, err)
+			if running {
+				return r.reopen(inst, err, release)
 			}
-			log.Printf("in-place restore %s: the database a restore built cannot be copied, replacing it: %v", inst.ProjectID, err)
+			return err
 		}
 	}
 
@@ -320,50 +318,16 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	if rollback != nil && errors.Is(cause, ErrDatabaseNotReplaced) {
 		return r.resumeUnchanged(ctx, &row, cause, release)
 	}
-	outcome := r.rollBack(ctx, cluster, &row, rollback, before, cause, release)
-	r.noteBuiltDatabase(ctx, cluster, inst, before, cause)
-	return outcome
+	return r.rollBack(ctx, cluster, &row, rollback, before, cause, release)
 }
 
-// databaseToReplace is the database as it stands, started where it has to be,
-// and whether a failed restore of ours built it.
-func (r *InPlaceRestore) databaseToReplace(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, bool, error) {
-	found, ours, err := ourBuild(ctx, cluster, inst)
-	if err != nil {
-		return found, false, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
-	}
+// databaseToReplace is the database as it stands, started where it has to be.
+func (r *InPlaceRestore) databaseToReplace(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, error) {
 	before, err := databaseBefore(ctx, cluster, inst)
-	switch {
-	case err == nil:
-		return before, ours, nil
-	case ours:
-		log.Printf("in-place restore %s: the database a restore built does not start: %v", inst.ProjectID, err)
-		return found, true, nil
+	if err != nil {
+		return before, r.refuseUncopied(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err})
 	}
-	return before, false, r.refuseUncopied(ctx, inst, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err})
-}
-
-// A database is taken for silent only after every one of these tries.
-const answerTries = 3
-
-const (
-	answerTryWait = 2 * time.Second
-	answerLimit   = 30 * time.Second
-)
-
-// answers reports that the database may hold data: only one that was asked,
-// every time within its limit, and said nothing is taken for silent. A run that
-// is out of time has asked nothing.
-func (r *InPlaceRestore) answers(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) bool {
-	ctx, cancel := context.WithTimeout(ctx, answerLimit)
-	defer cancel()
-	for range answerTries {
-		if cluster.DatabaseAnswers(ctx, inst) {
-			return true
-		}
-		<-r.after(answerTryWait)
-	}
-	return ctx.Err() != nil
+	return before, nil
 }
 
 // refuseUncopied is a restore that stops because the database that is there
@@ -375,6 +339,10 @@ func (r *InPlaceRestore) refuseUncopied(ctx context.Context, inst *domain.Databa
 		return err
 	}
 	log.Printf("ERROR: in-place restore %s: the database cannot be copied, nothing was replaced: %v", inst.ProjectID, outcome.Cause)
+	// Want of backup room keeps its own words: freeing room is the way on.
+	if _, noRoom := backupRoomWords(outcome.Cause); noRoom {
+		return outcome
+	}
 	if r.alerter != nil {
 		r.alerter.DatabaseUncopiable(ctx, inst.ProjectID)
 	}
