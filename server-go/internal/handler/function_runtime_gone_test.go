@@ -198,3 +198,25 @@ func TestInvoke_ARemakeThatFailsIsUnavailableNotAnInternalError(t *testing.T) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }
+
+// The new runtime is empty, so the function is deployed again first: that wait counts too.
+func TestScheduledCall_NotSentWhenDeployingAgainTookTooLong(t *testing.T) {
+	f := goneRuntime(t)
+	var calls atomic.Int32
+	f.runtime.onDeploy = func() { time.Sleep(300 * time.Millisecond) }
+	rollout := f.k8s.DenoRolloutFunc
+	f.k8s.DenoRolloutFunc = func(namespace string) (k8s.DenoRolloutState, error) {
+		calls.Add(1)
+		return rollout(namespace)
+	}
+	invoker := f.handler.SchedulerInvoker()
+	invoker.sendWithin = 200 * time.Millisecond
+
+	err := invoker.Invoke(t.Context(), testRestartProject, "hello", "default", nil)
+	if !errors.Is(err, errNoTimeToRun) || calls.Load() == 0 {
+		t.Fatalf("got %v after %d rollout reads, want the call left unsent", err, calls.Load())
+	}
+	if !f.runtime.has(testRestartProject + "__hello") {
+		t.Fatal("the test never reached the deploy it is about")
+	}
+}
