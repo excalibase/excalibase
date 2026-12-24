@@ -223,7 +223,7 @@ func (a *DockerBackupAdapter) bringUp(ctx context.Context, dc provisioner.Docker
 		return fmt.Errorf("start restored container: %w", err)
 	}
 	if err := dc.WaitForHealthy(ctx, containerID); err != nil {
-		return fmt.Errorf("restored container did not become healthy: %w", err)
+		return fmt.Errorf("restored container did not become healthy: %w: %w", ErrNeverReady, err)
 	}
 	if err := a.waitForPromotedPostgres(ctx, dc, containerID, dbName); err != nil {
 		return err

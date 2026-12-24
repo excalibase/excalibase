@@ -416,10 +416,13 @@ func hasEntry(list []string, want string) bool {
 // A failure after the swap is rolled back like a failed swap; a watcher that
 // cannot be stopped does not stop the restore.
 func TestInPlaceRestore_AFailedCheckAfterTheSwapIsRolledBack(t *testing.T) {
-	for _, failing := range []string{"reapply-credentials", "restart-replication"} {
+	for _, failing := range []string{"reapply-credentials", "probe", "restart-replication"} {
 		t.Run(failing, func(t *testing.T) {
 			w, restorer := newInPlaceWorld(t, inPlaceProject())
 			w.failOnce = map[string]error{failing: errors.New("boom"), "stop-replication": errors.New("not running")}
+			if failing == "probe" {
+				w.probeErrs = []error{errors.New("boom")}
+			}
 
 			err := restorer.Restore(context.Background(), w, "proj-a", restoreAt())
 			var public *InPlaceRestoreError
@@ -457,7 +460,7 @@ func TestInPlaceRestore_ARollbackSaysWhichCopyTheDatabaseIsBackTo(t *testing.T) 
 	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); !errors.As(err, &public) {
 		t.Fatalf("got %v", err)
 	}
-	said := regexp.MustCompile(`^the restore did not complete\. The database is back as it was when writes were stopped for the restore, at (\S+) \(safety backup safety-1\)$`).FindStringSubmatch(public.Public)
+	said := regexp.MustCompile(`^the restore did not complete\. The database is back as it was when writes were stopped for the restore, at (\S+) \(safety backup safety-1\)\. Rows saved while the restored database was being checked are in backup safety-1$`).FindStringSubmatch(public.Public)
 	if said == nil {
 		t.Fatalf("says %q", public.Public)
 	}

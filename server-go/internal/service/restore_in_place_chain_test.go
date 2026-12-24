@@ -212,23 +212,27 @@ func TestInPlaceRestore_ManyFailedRetriesNameTheFirstCopyAndTheNewest(t *testing
 	for name, start := range map[string]struct {
 		project  *domain.DatabaseInstance
 		firstEnd []error
+		// The copies named after the first try, and after three more.
+		first, last []string
 	}{
-		"not put back":            {inPlaceProject(), []error{errors.New("never ready"), errors.New("never ready")}},
-		"unverified":              {inPlaceProject(), []error{unverified(errRestoreCut)}},
-		"stopped with none named": {stoppedProject(), []error{errors.New("never ready")}},
+		"not put back": {inPlaceProject(), []error{errors.New("never ready"), errors.New("never ready")},
+			// safety-2 is the copy of the database the rollback removed.
+			[]string{"safety-1", "safety-2"}, []string{"safety-1", "safety-2", "safety-5"}},
+		"unverified":              {inPlaceProject(), []error{unverified(errRestoreCut)}, []string{"safety-1"}, []string{"safety-1", "safety-4"}},
+		"stopped with none named": {stoppedProject(), []error{errors.New("never ready")}, []string{"safety-1"}, []string{"safety-1", "safety-4"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, restorer := newInPlaceWorld(t, start.project)
 			numbered := &numberedCopies{inPlaceWorld: w}
 			w.replaceErrs = start.firstEnd
 			_ = restorer.Restore(context.Background(), numbered, "proj-a", restoreAt())
-			requireNames(t, w, "safety-1")
+			requireNames(t, w, start.first...)
 			var last error
 			for range 3 {
 				w.replaceErrs = []error{errors.New("never ready")}
 				last = restorer.Restore(context.Background(), numbered, "proj-a", restoreAt())
 			}
-			row := requireNames(t, w, "safety-1", "safety-4")
+			row := requireNames(t, w, start.last...)
 			var outcome *InPlaceRestoreError
 			if !errors.As(last, &outcome) || outcome.Public != row {
 				t.Errorf("answer %v, row %q", last, row)

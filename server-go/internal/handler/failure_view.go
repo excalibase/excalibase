@@ -54,10 +54,14 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestorePutBackFormatBefore),
 	exactSentence(service.RestoreHeldFormat),
 	exactSentence(service.MySQLUpgradeUnfinishedFormat),
+	exactSentence(service.RestoreKeptFormat),
 }
 
 // alsoCopiedPattern splits what a failed retry added from the sentence before it.
 var alsoCopiedPattern = regexp.MustCompile(`^(.+)` + strings.Replace(regexp.QuoteMeta(service.RestoreAlsoCopiedFormat), "%s", backupIDPattern, 1) + `$`)
+
+// checkedCopyPattern splits what a rollback added about the database it removed.
+var checkedCopyPattern = regexp.MustCompile(`^(.+)` + strings.Replace(regexp.QuoteMeta(service.RestoreCheckedCopyFormat), "%s", backupIDPattern, 1) + `$`)
 
 // exactSentence anchors format, with each %s as a backup id or a time.
 func exactSentence(format string) *regexp.Regexp {
@@ -67,7 +71,11 @@ func exactSentence(format string) *regexp.Regexp {
 
 // publicFailureMessage is text when it is one of our own sentences, else "".
 func publicFailureMessage(text string) string {
-	if also := alsoCopiedPattern.FindStringSubmatch(text); also != nil {
+	for _, added := range []*regexp.Regexp{alsoCopiedPattern, checkedCopyPattern} {
+		also := added.FindStringSubmatch(text)
+		if also == nil {
+			continue
+		}
 		if publicFailureMessage(also[1]) == "" {
 			return ""
 		}

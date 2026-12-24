@@ -46,9 +46,14 @@ const (
 	RestoreHeldFormat          = "this restore has not succeeded; the data from just before it is in backup %s"
 	RestoreUncopied            = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
 	RestoreAlsoCopiedFormat    = restoreAlsoCopiedMark + " is in backup %s"
+	RestoreKeptFormat          = "the restore did not complete and the restored database could not be copied, so it was kept; the data from just before the restore is in backup %s. Our team has been told"
+	RestoreCheckedCopyFormat   = restoreCheckedCopyMark + " are in backup %s"
 	RestoreUnverified          = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
 	RestoreWritesStillStopped  = "the restore did not start and nothing was changed, but the database is not open yet. Opening it is tried again every minute"
 )
+
+// restoreCheckedCopyMark starts what a rollback adds about its copy of the database it removed.
+const restoreCheckedCopyMark = ". Rows saved while the restored database was being checked"
 
 // restoreAlsoCopiedMark starts what a failed retry adds about its own copy.
 const restoreAlsoCopiedMark = ". What the database held before this try"
@@ -353,34 +358,6 @@ func (r *InPlaceRestore) refuseUncopied(ctx context.Context, inst *domain.Databa
 	return &InPlaceRestoreError{Public: RestoreUncopied, Cause: outcome.Cause}
 }
 
-// dropRestoreOrder rewrites a sentence that may tell to restore, which is now
-// refused. The one of a database still closed stays: the recovery pass returns
-// the project to service by it.
-func (r *InPlaceRestore) dropRestoreOrder(inst *domain.DatabaseInstance) {
-	if inst.FailureReason == RestoreWritesStillStopped {
-		return
-	}
-	inst.FailureReason = copiesNamed(inst.FailureReason)
-	if err := r.setStatus(inst.ProjectID, domain.StatusRestoring, inst.CurrentStep, inst.FailureReason); err != nil {
-		log.Printf("in-place restore %s: record the refusal: %v", inst.ProjectID, err)
-	}
-}
-
-// copiesNamed is the sentence of a refused project: the copies reason names,
-// the first and the newest, and nothing to do with them.
-func copiesNamed(reason string) string {
-	named := rowBackupPattern.FindAllStringSubmatch(reason, -1)
-	if len(named) == 0 {
-		return RestoreUncopied
-	}
-	first, newest := strings.TrimSuffix(named[0][1], "."), strings.TrimSuffix(named[len(named)-1][1], ".")
-	said := fmt.Sprintf(RestoreHeldFormat, first)
-	if newest != first {
-		said += fmt.Sprintf(RestoreAlsoCopiedFormat, newest)
-	}
-	return said
-}
-
 // finished closes a restore that replaced the database.
 func (r *InPlaceRestore) finished(ctx context.Context, inst *domain.DatabaseInstance, safety *safetyBackup) error {
 	if r.alerter != nil {
@@ -641,18 +618,26 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	if err := awaitFirewall(ctx, cluster, cause); err != nil {
 		return r.stop(inst, fmt.Sprintf(RestoreFirewallDownFormat, safety.id), errors.Join(cause, err))
 	}
-	if err := r.replace(ctx, cluster, inst, safety.target); errors.Is(err, ErrDatabaseUnverified) {
+	kept, err := r.keepRebuilt(ctx, cluster, inst, cause)
+	switch {
+	case errors.Is(err, errRunLost):
+		return unfinished(safety, errors.Join(cause, err))
+	case err != nil:
+		return r.stopKept(ctx, inst, safety, errors.Join(cause, err))
+	}
+	err = r.replace(ctx, cluster, inst, safety.target)
+	if errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	} else if errors.Is(err, errRunLost) {
 		return unfinished(safety, errors.Join(cause, err))
 	} else if err != nil {
-		return r.stopNotPutBack(inst, safety, errors.Join(cause, err))
+		return r.stopNotPutBack(inst, safety, kept, errors.Join(cause, err))
 	}
 	if err := r.finished(ctx, inst, safety); err != nil {
 		return err
 	}
 	return &InPlaceRestoreError{
-		Public: fmt.Sprintf(RestorePutBackFormat, safety.takenAt.Format(time.RFC3339), safety.id),
+		Public: withCheckedCopy(fmt.Sprintf(RestorePutBackFormat, safety.takenAt.Format(time.RFC3339), safety.id), kept),
 		Cause:  cause,
 	}
 }
@@ -669,8 +654,8 @@ func (r *InPlaceRestore) stopAsItWas(inst *domain.DatabaseInstance, cause error)
 
 // stopNotPutBack leaves the project stopped, naming the backup that holds its
 // data from before the restore.
-func (r *InPlaceRestore) stopNotPutBack(inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
-	return r.stop(inst, fmt.Sprintf(RestoreNotPutBackFormat, safety.id), cause)
+func (r *InPlaceRestore) stopNotPutBack(inst *domain.DatabaseInstance, safety *safetyBackup, kept string, cause error) error {
+	return r.stop(inst, withCheckedCopy(fmt.Sprintf(RestoreNotPutBackFormat, safety.id), kept), cause)
 }
 
 // stopClosed leaves stopped a project whose database could not be opened
