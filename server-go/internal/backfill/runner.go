@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/dbconn"
 )
 
 // Status of a backfill.
@@ -115,8 +118,17 @@ func step(ctx context.Context, target Target, store Store, progress Progress, ba
 		waited, next, waitErr := waitForLock(ctx, store, progress, backoff, opts)
 		return waited, next, waitErr != nil, waitErr
 	}
-	failed, failErr := finish(ctx, store, progress, StatusFailed, err.Error(), err)
+	failed, failErr := finish(ctx, store, progress, StatusFailed, failureMessage(err), err)
 	return failed, backoff, true, failErr
+}
+
+// failureMessage is what the backfill's record says stopped it; the caller is given err itself.
+func failureMessage(err error) string {
+	if text, ok := dbconn.Connection(err); ok {
+		log.Printf("backfill: database connection failed: %v", err)
+		return text
+	}
+	return err.Error()
 }
 
 // afterBatch saves progress, then pauses before the next batch.

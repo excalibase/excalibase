@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/dbconn"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/go-chi/chi/v5"
 )
@@ -89,8 +91,8 @@ func TestRealtimeHandler_EnableTable_DialFailure(t *testing.T) {
 	req := httptest.NewRequest("PUT", "/api/projects/proj-known/realtime/tables/public/posts", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != 400 && w.Code != 500 {
-		t.Errorf("EnableTable dial-fail: got %d, want 400 or 500", w.Code)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), dbconn.NotRun) {
+		t.Errorf("EnableTable dial-fail: got %d %s", w.Code, w.Body)
 	}
 }
 
@@ -102,8 +104,8 @@ func TestRealtimeHandler_DisableTable_DialFailure(t *testing.T) {
 	req := httptest.NewRequest("DELETE", "/api/projects/proj-known/realtime/tables/public/posts", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
-	if w.Code != 400 && w.Code != 500 {
-		t.Errorf("DisableTable dial-fail: got %d, want 400 or 500", w.Code)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), dbconn.NotRun) {
+		t.Errorf("DisableTable dial-fail: got %d %s", w.Code, w.Body)
 	}
 }
 

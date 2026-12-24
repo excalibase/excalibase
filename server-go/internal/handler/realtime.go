@@ -3,6 +3,7 @@ package handler
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -74,7 +75,7 @@ func (h *RealtimeHandler) EnableTable(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 	if err := svc.EnableTable(r.Context(), sch, tbl); err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
+		writeToggleError(w, err)
 		return
 	}
 	writeJSON(w, map[string]interface{}{"schema": sch, "table": tbl, "enabled": true})
@@ -90,7 +91,7 @@ func (h *RealtimeHandler) DisableTable(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 	if err := svc.DisableTable(r.Context(), sch, tbl); err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
+		writeToggleError(w, err)
 		return
 	}
 	writeJSON(w, map[string]interface{}{"schema": sch, "table": tbl, "enabled": false})
@@ -130,6 +131,15 @@ func (h *RealtimeHandler) DisableAll(w http.ResponseWriter, r *http.Request) {
 // and opens a short-lived connection. The caller must close the *sql.DB.
 // Connection pooling is intentionally minimal — Realtime ops are rare
 // (one click per toggle), so re-dialing per request is fine.
+// writeToggleError answers a failed switch of a table's live updates.
+func writeToggleError(w http.ResponseWriter, err error) {
+	if writeIfDatabaseUnable(w, err, http.StatusBadRequest) {
+		log.Printf("realtime: %v", err)
+		return
+	}
+	httpError(w, safeError(err), http.StatusBadRequest)
+}
+
 func (h *RealtimeHandler) dial(r *http.Request) (*service.RealtimeService, *sql.DB, error) {
 	projectID := chi.URLParam(r, "projectId")
 	if !isValidID(projectID) {

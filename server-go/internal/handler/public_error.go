@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/dbconn"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -114,6 +115,16 @@ func writePublicError(w http.ResponseWriter, err error, status int) {
 	httpError(w, genericText(status), status)
 }
 
+// writeIfDatabaseUnable answers for a project's database when the trouble is not the caller's
+// statement (EXC-1070); code is the status the caller would answer with. The caller logs the error.
+func writeIfDatabaseUnable(w http.ResponseWriter, err error, code int) bool {
+	text, status, ok := dbconn.Unable(err, code)
+	if ok {
+		httpError(w, text, status)
+	}
+	return ok
+}
+
 // writeCustomerWords answers an error our own code built from the caller's own input (a migration's
 // version and checksum), where the caller needs those words to act. Scrubbed; nothing else may use it.
 func writeCustomerWords(w http.ResponseWriter, err error, status int) {
@@ -123,5 +134,9 @@ func writeCustomerWords(w http.ResponseWriter, err error, status int) {
 // httpSQLFailure answers a failure of the customer's own SQL (a function's schema migration):
 // the database's words about their statement are the answer, scrubbed.
 func httpSQLFailure(w http.ResponseWriter, what string, err error, status int) {
+	if writeIfDatabaseUnable(w, err, status) {
+		log.Printf("%s: %s", safeLog(what), safeLog(err.Error()))
+		return
+	}
 	httpError(w, what+": "+safeError(err), status)
 }
