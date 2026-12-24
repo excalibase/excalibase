@@ -62,7 +62,7 @@ func (h *FunctionHandler) beginCronSync(
 	if err != nil {
 		return nil, noop, fmt.Errorf("begin cron tx: %w", err)
 	}
-	if err := scheduler.SyncCronJobs(ctx, tx, projectID, functionID, rows); err != nil {
+	if err := scheduler.SyncCronJobs(ctx, tx, projectID, functionID, rows, h.cronOwnerGone(projectID)); err != nil {
 		_ = tx.Rollback()
 		return nil, noop, fmt.Errorf("sync cron jobs: %w", err)
 	}
@@ -75,6 +75,35 @@ func (h *FunctionHandler) beginCronSync(
 	}
 	return tx, commit, nil
 }
+
+// cronOwnerGone says whether a function that owns a job name has been deleted.
+func (h *FunctionHandler) cronOwnerGone(projectID string) scheduler.OwnerGone {
+	return func(functionID string) (bool, error) {
+		fn, err := h.store.Get(projectID, functionID)
+		if err != nil {
+			return false, fmt.Errorf("read function %s: %w", functionID, err)
+		}
+		return fn == nil, nil
+	}
+}
+
+// forgetDeleted drops what is kept of a deleted function, its scheduled jobs included. The function is gone by now,
+// so a job table that cannot be written is only logged: its names are free for the next deploy that asks.
+func (h *FunctionHandler) forgetDeleted(ctx context.Context, projectID, functionID string) {
+	h.loads.forget(projectID + "/" + functionID)
+	ctx, cancel := context.WithTimeout(ctx, cronCleanupWait)
+	defer cancel()
+	_, commit, err := h.beginCronSync(ctx, projectID, functionID, nil)
+	if err == nil {
+		err = commit()
+	}
+	if err != nil {
+		log.Printf("WARN: remove the scheduled jobs of %s/%s: %v", safeLog(projectID), safeLog(functionID), err)
+	}
+}
+
+// cronCleanupWait bounds the removal of a deleted function's jobs.
+const cronCleanupWait = 5 * time.Second
 
 // wakeCron marks the project's cron row due now after a deploy that declares
 // jobs, so the first run is not left to the safety interval. The deploy has

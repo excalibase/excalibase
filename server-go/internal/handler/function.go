@@ -871,7 +871,7 @@ func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
-	h.loads.forget(projectID + "/" + fnID)
+	h.forgetDeleted(r.Context(), projectID, fnID)
 	writeJSON(w, map[string]string{"status": "deleted", "id": fnID})
 }
 

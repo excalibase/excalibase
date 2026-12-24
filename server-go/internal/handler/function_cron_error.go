@@ -21,6 +21,10 @@ func cronSyncFailure(err error) (string, int) {
 		}
 		return msg, http.StatusBadRequest
 	}
+	var taken *scheduler.CronNameTakenError
+	if errors.As(err, &taken) {
+		return "The scheduled job name " + taken.Name + " is already used by another function", http.StatusBadRequest
+	}
 	if errors.Is(err, domain.ErrPostgresOnly) {
 		return "scheduled functions are not available for MySQL projects yet", http.StatusConflict
 	}
