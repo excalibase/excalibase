@@ -21,6 +21,9 @@ type guardDisk struct {
 	garbled bool
 	// sizeKiB is the volume's size as df reads it; zero is a Free database's own disk.
 	sizeKiB int64
+	// archiver is what pg_stat_archiver reads: seconds since the last upload, failures, whether the
+	// latest was a failure. Empty is no answer.
+	archiver string
 }
 
 const guardDiskSizeKiB = 4_900_000
@@ -29,6 +32,12 @@ const guardDiskSizeKiB = 4_900_000
 func kib(gib float64) int64 { return int64(gib * 1024 * 1024) }
 
 func (d *guardDisk) answer(cmd []string) (string, error) {
+	if strings.Contains(strings.Join(cmd, " "), "pg_stat_archiver") {
+		if d.archiver == "" {
+			return "", errors.New("psql: no connection")
+		}
+		return d.archiver + "\n", nil
+	}
 	if cmd[0] != "sh" {
 		return "", nil
 	}
@@ -256,6 +265,7 @@ func TestADiskFilledByWaitingBackupsIsOurs(t *testing.T) {
 	lab := newGuardLab(t)
 	lab.disk.availableKiB = kib(0.3)
 	lab.disk.waiting = 100 // 1.6 GiB of WAL waiting for upload
+	lab.disk.archiver = "900|40|t"
 	lab.looks(1)
 	if state, _ := lab.held(); !state.Uploads {
 		t.Fatal("not marked as an upload problem")

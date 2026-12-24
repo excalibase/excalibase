@@ -161,3 +161,35 @@ func TestReadOnlyNotice_ADocumentDatabaseIsSentToUsNotToSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyNotice_AHoldThatChangesItsCauseIsToldAgain(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.readOnly(true, true)
+	lab.inst.StorageSize = "6Gi"
+	lab.readOnly(true, false)
+	lab.readOnly(true, false)
+	open := lab.open()
+	if len(open) != 1 || len(lab.sender.sent) != 2 {
+		t.Fatalf("open %v, sent %d", open, len(lab.sender.sent))
+	}
+	body := lab.sender.sent[1].TextBody
+	if !strings.Contains(body, "SET TRANSACTION READ WRITE") || strings.Contains(body, "problem on our side") {
+		t.Errorf("the second mail does not give the way out:\n%s", body)
+	}
+}
+
+// The cause may be unclear after a crash, so the advice holds for both: backup files free their room by themselves.
+func TestReadOnlyNotice_SaysEachThingOnce(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.StorageSize = "6Gi"
+	lab.readOnly(true, false)
+	body := lab.sender.sent[0].TextBody
+	for _, once := range []string{"We added 1 GB", "Your plan is not bigger", "because its disk is nearly full"} {
+		if got := strings.Count(body, once); got != 1 {
+			t.Errorf("%q said %d times:\n%s", once, got, body)
+		}
+	}
+	if !strings.Contains(body, "Backup files waiting to be uploaded") {
+		t.Errorf("says nothing of backup files:\n%s", body)
+	}
+}
