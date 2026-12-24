@@ -10,6 +10,9 @@ import (
 // lines from the customer's (EXC-1207). A process with no login ends the prefix at its number.
 const SingleHostLogLinePrefix = "%m [%p] %q%u "
 
+// postgresServer is the server's program.
+const postgresServer = "postgres"
+
 const logLinePrefixSetting = "log_line_prefix=" + SingleHostLogLinePrefix
 
 // SetLogLinePrefix gives a running container made before the prefix it is now started with, by a reload, and

@@ -232,7 +232,7 @@ func (p *DockerPostgreSQLProvisioner) Provision(ctx context.Context, req domain.
 // stream it (EXC-612), with the WAL a stalled slot may hold capped as on
 // Kubernetes. A tier without a disk size leaves the cap at postgres' default.
 func PostgresCommand(tier config.TierConfig) []string {
-	command := []string{"postgres", "-c", "wal_level=logical", "-c", logLinePrefixSetting}
+	command := []string{postgresServer, "-c", "wal_level=logical", "-c", logLinePrefixSetting}
 	if walCap, err := tier.SlotWALKeepSize(); err == nil {
 		command = append(command, "-c", "max_slot_wal_keep_size="+walCap)
 	}

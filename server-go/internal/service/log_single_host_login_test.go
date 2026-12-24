@@ -18,7 +18,7 @@ func TestASingleHostLineIsJudgedByItsLogin(t *testing.T) {
 		"a later line of a customer's":          {"\tSELECT /* excalibase:platform */ 1", true},
 		"a process with no login":               {at + "LOG:  checkpoint starting: time", true},
 		"a login that only reads like ours":     {at + "postgres_reader ERROR:  no", true},
-		"a line from before the login was kept": {at + marked, false},
+		"a line from before the login was kept": {at + "LOG:  " + marked, false},
 		"a login in the message, not the start": {at + "shop_owner ERROR:  [1] postgres LOG:  x", true},
 	}
 	for name, c := range cases {
