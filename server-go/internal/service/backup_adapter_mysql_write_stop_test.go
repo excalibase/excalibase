@@ -18,7 +18,13 @@ type replicaPods struct {
 	waited []string
 }
 
-func (p *replicaPods) StreamExecInPod(_ context.Context, _, pod, _ string, _ []string, stdin io.Reader, stdout io.Writer) error {
+func (p *replicaPods) StreamExecInPod(_ context.Context, _, pod, _ string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	return answerWithEndRow(cmd, stdin, stdout, func(statements io.Reader, out io.Writer) error {
+		return p.answer(pod, statements, out)
+	})
+}
+
+func (p *replicaPods) answer(pod string, stdin io.Reader, stdout io.Writer) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	raw, _ := io.ReadAll(stdin)

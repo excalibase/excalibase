@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,6 +36,8 @@ type MySQLBackupAdapter struct {
 	stamps    backupStamps
 	// storeStallLimit is how long a transfer of a shipped binlog may stand still; 0 is the default.
 	storeStallLimit time.Duration
+	// absent are the binlogs one list did not have, by when it was read.
+	absent sync.Map
 	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
 	nameLock func(key int64) storage.LeaderLock
 }

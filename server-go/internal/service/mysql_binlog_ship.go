@@ -296,8 +296,12 @@ func (a *MySQLBackupAdapter) shipClosed(ctx context.Context, target mysqlShipTar
 	for _, file := range files {
 		size, present := sizes[file]
 		if !present {
+			if !a.missingTwice(target.dir + file) {
+				return fmt.Errorf("%s does not list %s; looking again on the next pass", target.pod, file)
+			}
 			return fmt.Errorf("%w: %s no longer holds %s", errBinlogLost, target.pod, file)
 		}
+		a.absent.Delete(target.dir + file)
 		if err := a.shipFile(ctx, target, podFile{path: flushed.dir + "/" + file, size: size}, target.dir+file+".gz"); err != nil {
 			return &unshippedFile{file: file, err: err}
 		}
@@ -327,10 +331,10 @@ func (a *MySQLBackupAdapter) mysqlBatch(ctx context.Context, namespace, pod, sta
 	defer cancel()
 	var out bytes.Buffer
 	cmd := []string{"mysql", "--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names"}
-	if err := a.streamer.StreamExecInPod(ctx, namespace, pod, provisioner.MOCOMySQLContainer, cmd, strings.NewReader(statements), &out); err != nil {
+	if err := a.streamer.StreamExecInPod(ctx, namespace, pod, provisioner.MOCOMySQLContainer, cmd, strings.NewReader(statements+mysqlEndSQL), &out); err != nil {
 		return "", err
 	}
-	return out.String(), nil
+	return wholeAnswer(out.String())
 }
 
 func readMySQLShipMark(ctx context.Context, objects objectReadWriter, bucket, key string) (mysqlShipMark, error) {

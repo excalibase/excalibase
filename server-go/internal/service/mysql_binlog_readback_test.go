@@ -151,7 +151,7 @@ func TestMySQLSweepRetriesTheBackupUntilOneStarts(t *testing.T) {
 	sweep := lab.sweep(t)
 	sweep.SetAlerts(NewAlertingService(t.TempDir()), nil)
 	before := lab.backupsAsked(t)
-	sweep.Sweep(context.Background())
+	lab.lose(sweep)
 	lab.cronJob()
 	sweep.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	sweep.Sweep(context.Background())
@@ -170,7 +170,7 @@ func TestMySQLSweepTellsStaffAndBacksUpWhenLogsAreLost(t *testing.T) {
 	sweep := lab.sweep(t)
 	sweep.SetAlerts(alerts, nil)
 	before := lab.backupsAsked(t)
-	sweep.Sweep(context.Background())
+	lab.lose(sweep)
 	sweep.Sweep(context.Background())
 	if raised := alerts.GetActiveAlerts(); len(raised) != 1 {
 		t.Fatalf("alerts %+v", raised)
@@ -292,6 +292,9 @@ func TestMySQLSweepBacksOffABackupThatCannotStart(t *testing.T) {
 		}
 		return n
 	}
+	// The first list without the file only starts the count.
+	sweep.Sweep(context.Background())
+	lab.now = lab.now.Add(time.Minute)
 	for _, step := range []struct {
 		wait time.Duration
 		want int
@@ -311,4 +314,11 @@ func TestMySQLSweepBacksOffABackupThatCannotStart(t *testing.T) {
 	if err != nil || len(records) != 0 {
 		t.Fatalf("%d tries left %d entries, %v", tries(), len(records), err)
 	}
+}
+
+// lose sweeps until a missing file counts as lost: two lists, a pass apart.
+func (lab *mysqlShipLab) lose(sweep *MySQLBinlogSweep) {
+	sweep.Sweep(context.Background())
+	lab.now = lab.now.Add(time.Minute)
+	sweep.Sweep(context.Background())
 }

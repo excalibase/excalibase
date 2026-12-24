@@ -99,7 +99,13 @@ type fakeMOCOPods struct {
 
 func binlogContent(file string) string { return "events of " + file }
 
-func (p *fakeMOCOPods) StreamExecInPod(_ context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+func (p *fakeMOCOPods) StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	return answerWithEndRow(cmd, stdin, stdout, func(statements io.Reader, out io.Writer) error {
+		return p.answer(ctx, namespace, pod, container, cmd, statements, out)
+	})
+}
+
+func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if container != "mysqld" {
@@ -448,4 +454,21 @@ func TestMySQLShipBinlogsStoresNoCutOffFile(t *testing.T) {
 			t.Fatalf("stored %s", key)
 		}
 	}
+}
+
+// answerWithEndRow is a mysqld answering the row every batch ends with.
+func answerWithEndRow(cmd []string, stdin io.Reader, stdout io.Writer, answer func(io.Reader, io.Writer) error) error {
+	if cmd[0] != "mysql" || stdin == nil {
+		return answer(stdin, stdout)
+	}
+	statements, err := io.ReadAll(stdin)
+	if err != nil {
+		return err
+	}
+	rest, ours := strings.CutSuffix(string(statements), mysqlEndSQL)
+	if err := answer(strings.NewReader(rest), stdout); err != nil || !ours {
+		return err
+	}
+	_, err = io.WriteString(stdout, mysqlEndRow)
+	return err
 }
