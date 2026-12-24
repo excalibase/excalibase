@@ -718,7 +718,7 @@ func (s *ProvisioningService) admitDatabase(ctx context.Context, req *domain.Pro
 	if err := s.RequireNodeSpread(ctx, tierType, tier); err != nil {
 		return nil, "", err
 	}
-	if err := s.requireStorageRoom(ctx, req.StorageClass, req.DBType, tier); err != nil {
+	if err := s.requireStorageRoom(ctx, req.StorageClass, tier); err != nil {
 		return nil, "", err
 	}
 	if s.k8sClient != nil {

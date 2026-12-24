@@ -50,12 +50,9 @@ func askedDisksOf(s *ProvisioningService, instances []*domain.DatabaseInstance) 
 	return disks
 }
 
-// volumeSize is the volume a new database gets for a plan disk: a Postgres one has room above it
-// (EXC-1260). A size nothing can read is left for the check that parses it to refuse.
-func volumeSize(dbType domain.DatabaseType, planDisk string) string {
-	if dbType == domain.MySQL {
-		return planDisk
-	}
+// volumeSize is the volume a new database gets for a plan disk: it has room above it (EXC-1260).
+// A size nothing can read is left for the check that parses it to refuse.
+func volumeSize(planDisk string) string {
 	room, err := config.DiskRoom(planDisk)
 	if err != nil {
 		return planDisk
@@ -68,7 +65,7 @@ func volumeSize(dbType domain.DatabaseType, planDisk string) string {
 // newVolume is the volume a database not yet made gets for its recorded disk. Which of the running ones
 // have the room their claims say, so no cluster is read here.
 func newVolume(inst *domain.DatabaseInstance, disk resource.Quantity) int64 {
-	volume, err := resource.ParseQuantity(volumeSize(inst.DBType, inst.StorageSize))
+	volume, err := resource.ParseQuantity(volumeSize(inst.StorageSize))
 	if err != nil {
 		return disk.Value()
 	}

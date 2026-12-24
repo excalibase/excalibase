@@ -39,7 +39,7 @@ func (s *ProvisioningService) RequireRestoreDiskFits(ctx context.Context, source
 	if err != nil {
 		return err
 	}
-	return s.RequireStorageForDatabase(ctx, instances, volumeSize(source.DBType, disk))
+	return s.RequireStorageForDatabase(ctx, instances, volumeSize(disk))
 }
 
 // restoreInstances is how many volumes a restore of source takes: the copies its source runs when copies
