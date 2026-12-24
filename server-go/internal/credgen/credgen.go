@@ -1,6 +1,6 @@
 // Package credgen ties every credential a Studio account makes to the
-// account's credential generation (EXC-988). An undo of a change of address
-// bumps the generation in the commit that revokes the account's credentials;
+// account's credential generation (EXC-988). A new password, and an undo of a
+// change of address, bump the generation in the commit that makes the change;
 // a request that authenticated before the bump can no longer make one.
 package credgen
 

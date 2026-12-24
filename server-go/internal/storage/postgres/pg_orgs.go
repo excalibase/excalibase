@@ -461,7 +461,8 @@ func (s *Store) GetProjectMember(ctx context.Context, projectID, userID string) 
 // RestorePendingInvite files a spent invite again, but never over one that
 // exists for the address: an admin's newer invite wins.
 // It keeps the time the invite was first sent, and is refused once the
-// inviter's credential generation moved on since the invite was accepted.
+// inviter's credential generation moved on (a new password, or an undone change
+// of address) since the invite was accepted.
 func (s *Store) RestorePendingInvite(ctx context.Context, invite *domain.PendingInvite) error {
 	if invite.TokenHash == "" || invite.ExpiresAt == nil {
 		return errors.New("pending invite needs a token hash and an expiry")

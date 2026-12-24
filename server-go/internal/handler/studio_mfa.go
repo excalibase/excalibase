@@ -169,7 +169,7 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 	}
 	raw, expiry, err := h.auth.startSession(r, w, user, sessionMethodTwoStep)
 	if err != nil {
-		httpError(w, "token creation failed", http.StatusInternalServerError)
+		writeSignInFailure(w, err, msgTokenCreationFailed)
 		return
 	}
 	http.SetCookie(w, auth.NewCookie(studioMFACookie, "", -1, http.SameSiteStrictMode))
