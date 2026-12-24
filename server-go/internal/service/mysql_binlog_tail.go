@@ -116,6 +116,8 @@ func (a *MySQLBackupAdapter) replayTail(ctx context.Context, namespace, projectI
 	if err != nil {
 		return err
 	}
+	restored := &domain.DatabaseInstance{ProjectID: projectID, Namespace: namespace, Infra: domain.NewInfraNames(projectID)}
+	defer a.keepReplayRoom(ctx, restored, cluster)()
 	reader, writer := io.Pipe()
 	go func() { writer.CloseWithError(writeMySQLTailArchive(ctx, objects, store.Bucket, tail.files, writer)) }()
 	cmd := []string{"bash", "-c", mysqlReplayScript(tail)}
