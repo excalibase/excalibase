@@ -98,17 +98,38 @@ type replayStore interface {
 	Download(ctx context.Context, bucket, key string) (io.ReadCloser, error)
 }
 
-// firstOversized is the earliest statement over limit that a replay of sources
-// stopping before stopAt would apply, nil when there is none.
-func firstOversized(ctx context.Context, store replayStore, bucket string, sources []replaySource, stopAt time.Time, limit int64) (*replayStatement, error) {
+// replayRange is what one restore replays: the statements of sources committed
+// from since on, up to stopAt. A zero since is all of them.
+type replayRange struct {
+	sources []replaySource
+	since   time.Time
+	stopAt  time.Time
+}
+
+// dumpClockSlack is how far the server's commit clock may differ from the
+// platform's time of a backup.
+const dumpClockSlack = 5 * time.Second
+
+// heldByDumpAt is the time before which a commit is surely in the dump of the
+// backup taken at when.
+func heldByDumpAt(when time.Time) time.Time { return when.Add(-dumpClockSlack) }
+
+// sends is whether the replay hands statement to the server.
+func (r replayRange) sends(statement replayStatement) bool {
+	return statement.At.Before(r.stopAt) && !statement.Committed.Before(r.since)
+}
+
+// firstOversized is the earliest statement over limit that the replay sends,
+// nil when there is none.
+func firstOversized(ctx context.Context, store replayStore, bucket string, replay replayRange, limit int64) (*replayStatement, error) {
 	var first *replayStatement
-	for _, source := range sources {
+	for _, source := range replay.sources {
 		record, err := measuredRecord(ctx, store, bucket, source)
 		if err != nil {
 			return nil, fmt.Errorf("measure %s: %w", source.key, err)
 		}
 		for _, statement := range record.Large {
-			if statement.Bytes > limit && statement.At.Before(stopAt) && (first == nil || statement.At.Before(first.At)) {
+			if statement.Bytes > limit && replay.sends(statement) && (first == nil || statement.At.Before(first.At)) {
 				found := statement
 				first = &found
 			}

@@ -198,7 +198,8 @@ gunzip -c ` + dir + `/` + hostMySQLDumpFile + ` | "${client[@]}"
 			files = append(files, dir+"/"+strings.TrimSuffix(path.Base(object.Key), ".gz"))
 		}
 		script += `gunzip ` + dir + `/` + binlogBase + `*.gz
-mysqlbinlog --stop-datetime='` + load.stopAt + `' ` + strings.Join(files, " ") + ` | "${client[@]}"
+` + mysqlExecutedShell + `
+mysqlbinlog --exclude-gtids="$executed" --stop-datetime='` + load.stopAt + `' ` + strings.Join(files, " ") + ` | "${client[@]}"
 `
 	}
 	return script + `rm -rf ` + dir + "\n"

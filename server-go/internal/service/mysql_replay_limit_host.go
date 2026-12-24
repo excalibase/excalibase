@@ -9,30 +9,30 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-// replaySources are the shipped binlogs a single host's restore to point reads.
-func (a *HostMySQLBackupAdapter) replaySources(ctx context.Context, projectID string, point hostMySQLPoint) ([]replaySource, error) {
+// replayOf is what a single host's restore to point replays of the shipped binlogs.
+func (a *HostMySQLBackupAdapter) replayOf(ctx context.Context, projectID string, point hostMySQLPoint) (replayRange, error) {
+	replay := replayRange{since: heldByDumpAt(point.Base.At), stopAt: point.Point}
 	if !point.Replay {
-		return nil, nil
+		return replay, nil
 	}
 	load, err := a.planLoad(ctx, projectID, point)
 	if err != nil {
-		return nil, err
+		return replay, err
 	}
 	// Kept apart from the shipped files, whose directory shipping and retention read.
 	records := a.projectPrefix(projectID) + replayRecordDir + "/" + point.Base.Server + "/"
-	sources := make([]replaySource, 0, len(load.binlogs))
 	for _, object := range load.binlogs {
-		sources = append(sources, replaySource{key: object.Key, size: object.SizeBytes, record: records + path.Base(object.Key) + replayRecordSuffix})
+		replay.sources = append(replay.sources, replaySource{key: object.Key, size: object.SizeBytes, record: records + path.Base(object.Key) + replayRecordSuffix})
 	}
-	return sources, nil
+	return replay, nil
 }
 
 // requireReplayFits refuses a restore to point that would replay a change the
 // server it builds cannot hold, naming the points that can be restored.
 func (a *HostMySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *domain.DatabaseInstance, runs []hostMySQLRun,
 	marks map[string]hostMySQLShipMark, point hostMySQLPoint) error {
-	sources, err := a.replaySources(ctx, inst.ProjectID, point)
-	if err != nil || len(sources) == 0 {
+	replay, err := a.replayOf(ctx, inst.ProjectID, point)
+	if err != nil || len(replay.sources) == 0 {
 		return err
 	}
 	if a.plans == nil {
@@ -50,7 +50,7 @@ func (a *HostMySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *do
 	if err != nil {
 		return err
 	}
-	big, err := firstOversized(ctx, a.uploader, a.bucket, sources, point.Point, limit)
+	big, err := firstOversized(ctx, a.uploader, a.bucket, replay, limit)
 	if err != nil {
 		return replayUnchecked(err)
 	}
@@ -69,11 +69,11 @@ func (a *HostMySQLBackupAdapter) momentBefore(ctx context.Context, projectID str
 	if err != nil {
 		return time.Time{}
 	}
-	sources, err := a.replaySources(ctx, projectID, point)
+	replay, err := a.replayOf(ctx, projectID, point)
 	if err != nil {
 		return time.Time{}
 	}
-	if big, err := firstOversized(ctx, a.uploader, a.bucket, sources, moment, limit); err != nil || big != nil {
+	if big, err := firstOversized(ctx, a.uploader, a.bucket, replay, limit); err != nil || big != nil {
 		return time.Time{}
 	}
 	return moment

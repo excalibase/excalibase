@@ -259,15 +259,10 @@ func TestHostMySQLRestoreRefusesAChangeTooLargeToReplay(t *testing.T) {
 // storeBinlog replaces what the store holds of a shipped binlog.
 func (f *hostBackupFixture) storeBinlog(t *testing.T, file string, content []byte) {
 	t.Helper()
-	var packed bytes.Buffer
-	writer := gzip.NewWriter(&packed)
-	_, _ = writer.Write(content)
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
+	packed := bytes.NewBuffer(gzipped(string(content)))
 	for _, key := range f.keys("backups/p1/mysql/binlogs/") {
 		if strings.HasSuffix(key, "/"+file+".gz") {
-			if _, err := f.store.Upload(context.Background(), hostBucket, key, &packed); err != nil {
+			if _, err := f.store.Upload(context.Background(), hostBucket, key, packed); err != nil {
 				t.Fatal(err)
 			}
 			return
@@ -336,5 +331,35 @@ func TestMySQLReplayMeasureOfAReplacedFileIsNotReused(t *testing.T) {
 
 	if kept {
 		t.Fatal("the record of another object was used")
+	}
+}
+
+// The shipped replay leaves out what the dump holds, so a large change from before the backup does
+// not count; MOCO's own replay sends it all the same.
+func TestMySQLReplayIgnoresWhatTheBaseBackupHoldsOnlyWhereItIsNotSent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		made time.Time
+		fits bool
+	}{"before the backup": {at(11, 0), true}, "after the backup": {at(12, 10), false}} {
+		lab := newMySQLShipLab(t)
+		lab.restoreReady(t)
+		lab.ship(t)
+		lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(binlogWithChange(tc.made, 9*mib))))
+
+		_, err := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(12, 30))}))
+
+		if tc.fits != (err == nil) {
+			t.Errorf("%s: err %v", name, err)
+		}
+	}
+}
+
+func TestMySQLReplayScriptsLeaveOutWhatTheServerHasExecuted(t *testing.T) {
+	cluster := mysqlReplayScript(&mysqlTail{stopAt: at(12, 30), files: []StoredObject{{Key: "a/binlog.000004.gz"}}})
+	host := hostMySQLLoadScript(hostMySQLLoad{stopAt: "2026-10-11 12:30:00", binlogs: []S3Object{{Key: "a/binlog.000004.gz"}}})
+	for name, script := range map[string]string{"cluster": cluster, "single host": host} {
+		if !strings.Contains(script, "@@GLOBAL.gtid_executed") || !strings.Contains(script, `mysqlbinlog --exclude-gtids="$executed"`) {
+			t.Errorf("%s replay sends what the dump holds:\n%s", name, script)
+		}
 	}
 }

@@ -9,17 +9,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-// mysqlReplay is what a restore to a point would replay: nothing for a
-// backup's own time, MOCO's saved binlogs of the run, or the shipped ones.
-type mysqlReplay struct {
-	sources []replaySource
-	stopAt  time.Time
-}
-
-func mysqlReplayOf(inst *domain.DatabaseInstance, backups []mysqlBackup, marks map[string]mysqlShipMark, wanted time.Time) (mysqlReplay, error) {
+// mysqlReplayOf is what a restore to wanted replays: nothing for a backup's own
+// time, MOCO's saved binlogs of the run, or the shipped ones.
+func mysqlReplayOf(inst *domain.DatabaseInstance, backups []mysqlBackup, marks map[string]mysqlShipMark, wanted time.Time) (replayRange, error) {
 	point, tail, err := mysqlRestoreAt(backups, marks, wanted)
 	if err != nil {
-		return mysqlReplay{}, err
+		return replayRange{}, err
 	}
 	var base mysqlBackup
 	for _, backup := range completedMySQLBackups(backups) {
@@ -28,21 +23,22 @@ func mysqlReplayOf(inst *domain.DatabaseInstance, backups []mysqlBackup, marks m
 		}
 	}
 	if tail != nil {
-		replay := mysqlReplay{stopAt: tail.stopAt}
+		// The platform's replay leaves out what the dump holds; MOCO's sends all of its file.
+		replay := replayRange{stopAt: tail.stopAt, since: heldByDumpAt(base.At)}
 		for _, object := range tail.files {
 			replay.sources = append(replay.sources, replaySource{key: object.Key, size: object.Size, record: shippedRecordKey(object.Key)})
 		}
 		return replay, nil
 	}
 	if base.At.Equal(point) {
-		return mysqlReplay{}, nil
+		return replayRange{}, nil
 	}
 	prefix := k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra)
 	key := prefix + base.ID + "/" + k8s.MOCOBinlogFile
 	// Kept apart from MOCO's run, whose directory its restore reads.
 	record := prefix + replayRecordDir + "/" + base.ID + "/" + k8s.MOCOBinlogFile + replayRecordSuffix
 	// A run's binlogs are written once, so their record needs no size to match.
-	return mysqlReplay{sources: []replaySource{{key: key, size: base.BinlogSize, record: record, archive: true}}, stopAt: point}, nil
+	return replayRange{sources: []replaySource{{key: key, size: base.BinlogSize, record: record, archive: true}}, stopAt: point}, nil
 }
 
 // requireReplayFits refuses a restore to wanted that would replay a change the
@@ -66,7 +62,7 @@ func (a *MySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *domain
 		return err
 	}
 	bounded := a.bounded(objects)
-	big, err := firstOversized(ctx, bounded, store.Bucket, replay.sources, replay.stopAt, limit)
+	big, err := firstOversized(ctx, bounded, store.Bucket, replay, limit)
 	if err != nil {
 		return replayUnchecked(err)
 	}
@@ -99,7 +95,7 @@ func momentBefore(ctx context.Context, objects replayStore, bucket string, inst 
 	if err != nil {
 		return time.Time{}
 	}
-	if big, err := firstOversized(ctx, objects, bucket, replay.sources, replay.stopAt, limit); err != nil || big != nil {
+	if big, err := firstOversized(ctx, objects, bucket, replay, limit); err != nil || big != nil {
 		return time.Time{}
 	}
 	return moment

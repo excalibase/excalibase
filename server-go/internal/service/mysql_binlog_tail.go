@@ -154,6 +154,11 @@ func writeMySQLTailArchive(ctx context.Context, objects objectReadWriter, bucket
 	return archive.Close()
 }
 
+// mysqlExecutedShell reads what the server has executed, so that a replay does
+// not send it the transactions the dump holds, which it would take into memory
+// only to skip (EXC-1289).
+const mysqlExecutedShell = `executed=$("${client[@]}" --batch --skip-column-names -e "SELECT REPLACE(@@GLOBAL.gtid_executed, CHAR(10), '')")`
+
 // mysqlReplayScript unpacks the archive on stdin and replays it to the point
 // as MOCO's own restore replays binlogs: mysqlbinlog in UTC into mysql. File
 // names were checked as binlog names when the catalog was read.
@@ -170,8 +175,10 @@ mkdir -p "$dir"
 trap 'rm -rf "$dir"' EXIT
 tar -x -C "$dir"
 gunzip "$dir"/` + binlogBase + `*.gz
-TZ=Etc/UTC mysqlbinlog --stop-datetime='` + tail.stopAt.UTC().Format(mysqlbinlogTimeFormat) + `' ` + strings.Join(files, " ") +
-		` | mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + ` --binary-mode
+client=(mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + `)
+` + mysqlExecutedShell + `
+TZ=Etc/UTC mysqlbinlog --exclude-gtids="$executed" --stop-datetime='` + tail.stopAt.UTC().Format(mysqlbinlogTimeFormat) + `' ` + strings.Join(files, " ") +
+		` | "${client[@]}" --binary-mode
 `
 }
 
