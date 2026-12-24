@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthGuard } from './components/auth/AuthGuard';
 import { VaultGuard } from './components/auth/VaultGuard';
 import { PlatformLayoutSwitch } from './components/layout/v2/LayoutSwitch';
@@ -63,6 +63,12 @@ function AdminPageFrame({ children }: { readonly children: ReactNode }) {
   return <div className="p-4 md:p-6">{children}</div>;
 }
 
+// An address typed by hand leads to the page it means, keeping what it carried.
+function LeadTo({ path }: { readonly path: string }) {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: path, search }} replace />;
+}
+
 function PageLoader() {
   return (
     <div className="flex items-center justify-center h-full">
@@ -85,6 +91,10 @@ export default function App() {
           <Route element={<AuthLayoutV2 />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/signup" element={<LeadTo path="/register" />} />
+            <Route path="/sign-up" element={<LeadTo path="/register" />} />
+            <Route path="/signin" element={<LeadTo path="/login" />} />
+            <Route path="/sign-in" element={<LeadTo path="/login" />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />

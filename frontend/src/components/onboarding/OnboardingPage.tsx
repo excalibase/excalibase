@@ -19,7 +19,7 @@ import { firstTable, onboardingSteps, type StepKey } from './onboardingModel';
 const COPY: Record<StepKey, [string, string]> = {
   project: ['Create a project', 'Your database is running.'],
   table: ['Create a table', 'The API is made from your tables.'],
-  access: ['Let a role read it through the API', 'Nothing can read a new table until you allow it. The code on the right uses the publishable key, so it reads as anon.'],
+  access: ['Let a role read it through the API', 'Nothing can read a new table until you allow it. The code on the right uses the publishable key, so it reads as anon. anon is anyone: the same read works with no key at all.'],
   key: ['Create a publishable key', 'Safe to ship in a browser. It reaches only what your access rules allow.'],
   origin: ["Allow your site's origin", 'Browsers need your site’s address on the allow list (CORS), e.g. http://localhost:5173.'],
   call: ['Make your first call', 'We tick this when your first request arrives.'],

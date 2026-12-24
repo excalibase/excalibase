@@ -116,7 +116,7 @@ describe('API keys page', () => {
     await open();
     await userEvent.click(within(screen.getByTestId('sdk-key-7')).getByRole('button', { name: 'Revoke' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('No new sign-ins with this key from now on. Apps that already hold a token keep working until it expires, up to an hour.');
+    expect(dialog).toHaveTextContent('No new sign-ins with this key from now on. Apps that already hold a token keep working until it expires, up to an hour. What anon may do stays open to anyone, with or without a key.');
     expect(dialog).not.toHaveTextContent('immediately');
   });
 

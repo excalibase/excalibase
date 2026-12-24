@@ -19,7 +19,7 @@ export function apiBadges(doc: PermissionDocument | undefined, schema: string, t
       ? { label: 'API: user can read', tone: 'ok', title: 'Signed-in end users can read this table through the API' }
       : { label: 'API: user no access', tone: 'warn', title: 'Signed-in end users cannot see this table through the API' },
     anon
-      ? { label: 'anon: can read', tone: 'bad', title: 'Anyone with the publishable key can read this table' }
-      : { label: 'anon: no access', tone: 'warn', title: 'Callers with only the publishable key cannot see this table' },
+      ? { label: 'anon: can read', tone: 'bad', title: 'Anyone can read this table, with or without a key' }
+      : { label: 'anon: no access', tone: 'warn', title: 'Requests with no sign-in cannot read this table' },
   ];
 }

@@ -154,7 +154,7 @@ export function ApiAccessView({ projectId, tables, only = '' }: { readonly proje
       </div>
       <div className="flex flex-col gap-2 border-t border-border-primary px-3.5 py-3 text-xs text-text-tertiary">
         <AddRole roles={roles} onAdd={(role) => setAdded((current) => [...current, role])} />
-        <span><b className="text-text-primary">anon</b> = callers with only the publishable key. <b className="text-text-primary">user</b> = signed-in end users of your app; <code>jwt.sub</code> is their id.</span>
+        <span><b className="text-text-primary">anon</b> = anyone: a request with no sign-in, with or without a key. <b className="text-text-primary">user</b> = signed-in end users of your app; <code>jwt.sub</code> is their id.</span>
         <span>A role&apos;s rules that exist are listed in the last column: pick Read, Insert, Update or Delete there to edit its row filter, columns or check. View as file shows every rule, read-only. Changes apply on save, no restart.</span>
       </div>
       {editing && <RuleEditor key={`${editing.table.schema}.${editing.table.name}|${editing.role}|${editing.operation}`} projectId={projectId} editing={editing} onClose={() => setEditing(null)} />}

@@ -46,13 +46,13 @@ func anonFindings(entry domain.TablePermissions) []Finding {
 	selectOpen := selected >= reachValued
 	if selectOpen {
 		findings = append(findings, anonFinding(entry.Table, domain.PermissionSelect, LevelWarning,
-			"Anyone, without signing in, can read "+rowsOf(selected)+" of "+entry.Table+": anon's select permission filters nothing out.",
+			"Anyone, with no sign-in or key, can read "+rowsOf(selected)+" of "+entry.Table+": anon's select permission filters nothing out.",
 			"Expected for public data such as a product catalogue. Otherwise give anon's select permission a filter, "+
 				"or remove it and grant select to the user role with a filter such as "+ownerFilterExample+"."))
 	}
 	if openInsert(anonRole, entry.Insert) >= reachValued {
 		findings = append(findings, anonFinding(entry.Table, domain.PermissionInsert, LevelInfo,
-			"Anyone, without signing in, can add rows to "+entry.Table+": anon's insert permission has no check.",
+			"Anyone, with no sign-in or key, can add rows to "+entry.Table+": anon's insert permission has no check.",
 			"Expected for a public form. Otherwise add a check that new rows must pass, or a column preset, to anon's insert permission."))
 	}
 	// An update or delete reaches only rows the select filter also reaches.
@@ -67,7 +67,7 @@ func anonFindings(entry domain.TablePermissions) []Finding {
 		written := min(selected, openRows(anonRole, write.definition, filterKey))
 		if write.definition != nil && written >= reachValued {
 			findings = append(findings, anonFinding(entry.Table, write.op, LevelError,
-				fmt.Sprintf("Anyone, without signing in, can %s %s of %s: anon's %s and select permissions filter nothing out.",
+				fmt.Sprintf("Anyone, with no sign-in or key, can %s %s of %s: anon's %s and select permissions filter nothing out.",
 					write.verb, rowsOf(written), entry.Table, write.op),
 				fmt.Sprintf("Remove anon's %s permission, or grant it to the user role with a filter such as %s.", write.op, ownerFilterExample)))
 		}

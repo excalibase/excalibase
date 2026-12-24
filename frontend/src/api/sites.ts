@@ -240,21 +240,21 @@ export const useCreateSite = (projectId: string) => {
 // A deploy or rollback moves the live deploy, so the site and its history are read again.
 const useSiteChange = <T>(
   projectId: string,
-  siteId: string,
   change: (input: T) => Promise<unknown>,
 ) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: change,
-    onSettled: () => qc.invalidateQueries({ queryKey: siteKey(projectId, siteId) }),
+    // The list too: the card of a site reads its live deploy from there.
+    onSettled: () => qc.invalidateQueries({ queryKey: sitesKey(projectId) }),
   });
 };
 
 export const useDeploySite = (projectId: string, siteId: string) =>
-  useSiteChange(projectId, siteId, (archive: Blob) => deploySite(projectId, siteId, archive));
+  useSiteChange(projectId, (archive: Blob) => deploySite(projectId, siteId, archive));
 
 export const useRollbackSite = (projectId: string, siteId: string) =>
-  useSiteChange(projectId, siteId, (deployId: string) => rollbackSite(projectId, siteId, deployId));
+  useSiteChange(projectId, (deployId: string) => rollbackSite(projectId, siteId, deployId));
 
 export const useSetSpaFallback = (projectId: string, siteId: string) => {
   const qc = useQueryClient();
