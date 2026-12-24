@@ -136,7 +136,7 @@ func BuildBackupObjectStore(projectID, namespace string, store ObjectStoreOpts, 
 	if err != nil {
 		return nil, err
 	}
-	configuration["wal"] = map[string]interface{}{"compression": "gzip", "maxParallel": int64(2)}
+	configuration[walUploadKey] = map[string]interface{}{"compression": "gzip", maxParallelKey: parallelWALUploads}
 	configuration["data"] = map[string]interface{}{"compression": "gzip"}
 	spec := map[string]interface{}{
 		"configuration": configuration,
@@ -161,7 +161,7 @@ func BuildRecoverySourceObjectStore(opts RestoreClusterOpts) (*unstructured.Unst
 		return nil, err
 	}
 	configuration["destinationPath"] = ArchiveDestinationPath(opts.Store.Bucket, opts.SourceProjectID, opts.SourceArchive)
-	configuration["wal"] = map[string]interface{}{"maxParallel": int64(8)}
+	configuration[walUploadKey] = map[string]interface{}{maxParallelKey: int64(8)}
 	name := RecoverySourceObjectStoreName(domain.NewInfraNames(opts.Cluster.ProjectID))
 	return objectStore(name, opts.Cluster.Namespace, map[string]interface{}{"configuration": configuration}), nil
 }
