@@ -1,9 +1,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"strings"
 	"testing"
+
+	"github.com/containerd/errdefs"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -34,4 +40,17 @@ func TestOnlyADatabaseThatNeverHadAnArchiveIsReplacedWithoutShippingIt(t *testin
 			t.Errorf("%s: %v, removed %v, want it kept", name, err, f.dc.removed)
 		}
 	}
+}
+
+func (f *fakeDockerClientForAdapter) CopyFromContainer(_ context.Context, _, _ string) (io.ReadCloser, error) {
+	if f.neverArchived {
+		return nil, fmt.Errorf("no such path: %w", errdefs.ErrNotFound)
+	}
+	if f.failOn == "copyFrom" {
+		return nil, errors.New("copy from failed")
+	}
+	if f.walArchive == nil {
+		return io.NopCloser(strings.NewReader("")), nil
+	}
+	return io.NopCloser(bytes.NewReader(walArchiveTar(f.walArchive))), nil
 }

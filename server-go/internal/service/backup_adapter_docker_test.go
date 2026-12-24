@@ -6,8 +6,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"fmt"
-	"github.com/containerd/errdefs"
 	"io"
 	"strings"
 	"sync"
@@ -457,18 +455,6 @@ func (f *fakeDockerClientForAdapter) CopyToContainer(_ context.Context, _ string
 
 func (f *fakeDockerClientForAdapter) ContainerState(context.Context, string) (provisioner.ContainerState, error) {
 	return provisioner.ContainerState{Found: true, Running: true}, nil
-}
-func (f *fakeDockerClientForAdapter) CopyFromContainer(_ context.Context, _ string, _ string) (io.ReadCloser, error) {
-	if f.neverArchived {
-		return nil, fmt.Errorf("no such path: %w", errdefs.ErrNotFound)
-	}
-	if f.failOn == "copyFrom" {
-		return nil, errors.New("copy from failed")
-	}
-	if f.walArchive == nil {
-		return io.NopCloser(strings.NewReader("")), nil
-	}
-	return io.NopCloser(bytes.NewReader(walArchiveTar(f.walArchive))), nil
 }
 
 // minimalGzippedTar produces a one-entry tar.gz so tests have a real
