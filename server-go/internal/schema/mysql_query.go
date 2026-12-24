@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+
+	"github.com/excalibase/provisioning-poc/internal/dbconn"
 )
 
 // killGrace bounds the KILL QUERY sent for a statement past its deadline.
@@ -285,6 +287,10 @@ func execScript(ctx context.Context, conn *sql.Conn, query string) (int64, error
 
 // mysqlMessage is a MySQL refusal as the user reads it, with its error number.
 func mysqlMessage(err error) string {
+	if text, ok := dbconn.Connection(err); ok {
+		log.Printf("database connection failed: %v", err)
+		return text
+	}
 	var refusal *mysql.MySQLError
 	if errors.As(err, &refusal) {
 		return fmt.Sprintf("%s (MySQL error %d)", ScrubMySQLClientHost(refusal.Number, refusal.Message), refusal.Number)

@@ -554,6 +554,9 @@ func (h *SchemaHandler) handleDBError(w http.ResponseWriter, err error) {
 		httpError(w, errDatabaseLoginMissing, http.StatusNotFound)
 	default:
 		log.Printf("schema db error: %v", err)
+		if writeIfDatabaseUnable(w, err, http.StatusInternalServerError) {
+			return
+		}
 		writePublicError(w, err, http.StatusInternalServerError)
 	}
 }

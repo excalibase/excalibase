@@ -3,11 +3,14 @@ package schema
 import (
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"unicode"
 
 	"github.com/lib/pq"
+
+	"github.com/excalibase/provisioning-poc/internal/dbconn"
 )
 
 // MaxIdentifierBytes is Postgres's NAMEDATALEN-1: a longer name is silently cut.
@@ -103,6 +106,10 @@ const readOnlyDatabaseHint = "If the database is read-only because its disk is n
 	"To delete data, start your SQL with SET TRANSACTION READ WRITE;"
 
 func userMessage(err error) string {
+	if text, ok := dbconn.Connection(err); ok {
+		log.Printf("database connection failed: %v", err)
+		return text
+	}
 	msg := err.Error()
 	var pgErr *pq.Error
 	if errors.As(err, &pgErr) {
