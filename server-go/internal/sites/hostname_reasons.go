@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"regexp"
@@ -115,14 +116,24 @@ func shown(hostname *CustomHostname) *CustomHostname {
 	return &read
 }
 
-var nameNotAllowed = regexp.MustCompile(`(?i)not allowed|prohibited|banned|high risk|reserved|not permitted`)
+var (
+	nameNotAllowed = regexp.MustCompile(`(?i)not allowed|prohibited|banned|high risk|reserved|not permitted`)
+	// ourAccount marks a "not allowed" that is about our plan or account rather than the name.
+	ourAccount = regexp.MustCompile(`(?i)\b(plan|account|quota|token|subscription|entitle\w*)\b`)
+)
 
-// refusalReason is why the CDN would not take a domain. Only a refusal of the name itself is the
-// customer's to fix; our own credential, plan or setup is not.
-func refusalReason(refusal *cfworkers.APIError) string {
-	credential := refusal.Status == http.StatusUnauthorized || refusal.Status == http.StatusForbidden
-	if !credential && nameNotAllowed.MatchString(refusal.Message) {
-		return reasonNameRefused
+// refusesTheName is the CDN refusing this domain name, the only refusal the customer can fix. Our own
+// token, plan, quota or setup being refused, a rate limit or an outage says nothing about the domain:
+// its proof stays and a later check tries again.
+func refusesTheName(err error) bool {
+	var refusal *cfworkers.APIError
+	if !errors.As(err, &refusal) || refusal.Status < 400 || refusal.Status >= 500 {
+		return false
 	}
-	return apphost.OurFaultReason
+	switch refusal.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		return false
+	}
+	return !cfworkers.IsDuplicateCustomHostname(err) && nameNotAllowed.MatchString(refusal.Message) &&
+		!ourAccount.MatchString(refusal.Message)
 }
