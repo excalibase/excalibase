@@ -18,7 +18,10 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const msgInvalidAppID = "invalid appId"
+const (
+	msgInvalidAppID           = "invalid appId"
+	errSwitchBackNoSuchDeploy = "not found: no deploy of this app has that id"
+)
 
 // AppSwitcher sends an app's traffic back to the deploy kept warm in its other slot (EXC-918).
 type AppSwitcher interface {
@@ -109,8 +112,10 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, service.ErrSwitchBackOff), errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, apphost.ErrDeployNotFound):
+	case errors.Is(err, service.ErrSwitchBackOff), errors.Is(err, apphost.ErrAppNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
+	case errors.Is(err, apphost.ErrDeployNotFound):
+		httpError(w, errSwitchBackNoSuchDeploy, http.StatusNotFound)
 	case errors.Is(err, apphost.ErrAppVersionConflict):
 		httpError(w, err.Error(), http.StatusPreconditionFailed)
 	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired), errors.Is(err, service.ErrSwitchBackTooOften), errors.Is(err, service.ErrSwitchBackInvalid),

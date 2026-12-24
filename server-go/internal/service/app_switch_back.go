@@ -170,11 +170,13 @@ func (s *AppDeployService) readStandbyPair(ctx context.Context, app *apphost.App
 	if err != nil {
 		return standbyPair{}, fmt.Errorf("look up the version that serves: %w", err)
 	}
-	pair := standbyPair{state: state, serving: newest, slots: slots}
-	if err := pair.locate(targetID); err != nil {
+	// Before the slots are searched: an id of no deploy is a wrong id, not a missing standby.
+	warm, err := s.deployByID(app, targetID)
+	if err != nil {
 		return standbyPair{}, err
 	}
-	if pair.warm, err = s.deployByID(app, targetID); err != nil {
+	pair := standbyPair{state: state, serving: newest, slots: slots, warm: warm}
+	if err := pair.locate(targetID); err != nil {
 		return standbyPair{}, err
 	}
 	if pair, err = pair.checked(now); err != nil {

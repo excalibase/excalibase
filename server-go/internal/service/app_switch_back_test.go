@@ -486,6 +486,18 @@ func TestSwitchBack_AnUnknownTargetDeployIsNotFound(t *testing.T) {
 	}
 }
 
+// A wrong id is said to be wrong, not answered "no standby" while a standby runs (EXC-1241).
+func TestSwitchBack_AWrongDeployIdIsNotFoundAndNotNoStandby(t *testing.T) {
+	svc, _, kube, app, _, _ := switchedApp(t, true)
+	_, err := switchBack(svc, app, "dep-nobody-has")
+	if !errors.Is(err, apphost.ErrDeployNotFound) || errors.Is(err, ErrSwitchBackNoStandby) {
+		t.Fatalf("err = %v", err)
+	}
+	if called(kube, "Slot:flip") {
+		t.Error("traffic moved")
+	}
+}
+
 func TestSwitchBack_AnAppWithADiskOrNoSlotRuntimeHasNoStandby(t *testing.T) {
 	svc, _, kube, app, first, _ := switchedApp(t, true)
 	svc.runtime = runtimeWithoutSlots{svc.runtime}
