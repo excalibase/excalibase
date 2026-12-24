@@ -473,14 +473,22 @@ func TestInPlaceRestore_ARollbackSaysWhichCopyTheDatabaseIsBackTo(t *testing.T) 
 // recovery, so the answer says it, and that the database is back.
 func TestInPlaceRestore_ARecoveryThatNeverFoundThePointSaysSo(t *testing.T) {
 	w, restorer := newInPlaceWorld(t, inPlaceProject())
-	w.replaceErrs = []error{fmt.Errorf("%w: %w", ErrNeverReady, ErrRestoreTargetNotReached)}
+	// As a single host answers it: the recovery stopped, and the database that never opened cannot be closed or
+	// copied any more.
+	w.replaceErrs = []error{fmt.Errorf("%w: the restored database stopped during recovery", ErrRestoreTargetNotReached)}
+	stops := 0
+	w.onStop = func(context.Context) {
+		if stops++; stops > 1 {
+			w.stopErr = errors.New("exit code 137")
+		}
+	}
 
 	var public *InPlaceRestoreError
 	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); !errors.As(err, &public) {
 		t.Fatalf("got %v", err)
 	}
 	said := regexp.MustCompile(`^the restore did not complete\. The database is back as it was when writes were stopped for the restore, ` +
-		`at \S+ \(safety backup safety-1\)\. The point you asked for was not found in the backup that was used\.`)
+		`at \S+ \(safety backup safety-1\)\. The point you asked for was not found in the backup that was used$`)
 	if !said.MatchString(public.Public) {
 		t.Fatalf("says %q", public.Public)
 	}
