@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../../api/client';
 import { API_BASE } from '../../api/base';
 import { AuthAlert, AuthDivider } from './v2/AuthParts';
@@ -32,7 +32,9 @@ export function ProviderRefusal({ reason }: { readonly reason: string | null }) 
 
 // ProviderButtons shows one link per provider the platform has configured.
 // The whole exchange happens on the server; the browser only follows links.
-export function ProviderButtons({ invite, creditTerms }: { readonly invite?: string; readonly creditTerms?: string }) {
+export function ProviderButtons({ invite, creditTerms, note }: {
+  readonly invite?: string; readonly creditTerms?: string; readonly note?: ReactNode;
+}) {
   const [providers, setProviders] = useState<string[]>([]);
 
   useEffect(() => {
@@ -58,6 +60,7 @@ export function ProviderButtons({ invite, creditTerms }: { readonly invite?: str
             Continue with {labels[provider] ?? provider}
           </a>
         ))}
+        {note}
       </div>
       <AuthDivider>or use your email</AuthDivider>
     </>
