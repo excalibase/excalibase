@@ -65,7 +65,7 @@ func (c *RuntimeClient) send(ctx context.Context, method, path string, body []by
 			return nil, fmt.Errorf(errCreateRequest, err)
 		}
 		c.setHeaders(req)
-		resp, err := c.http.Do(req)
+		resp, err := c.do(req)
 		if err == nil {
 			return resp, nil
 		}

@@ -72,7 +72,7 @@ func (i *RuntimeInvoker) Invoke(
 		Body:    string(body),
 	}
 	seen := i.handler.loads.current(projectID + "/" + moduleName)
-	resp, err := client.Invoke(ctx, runtimeID, req)
+	resp, client, err := i.handler.invokeRuntime(ctx, projectID, client, runtimeID, req)
 	if errors.Is(err, edgefn.ErrFunctionNotDeployed) {
 		resp, err = i.invokeStored(ctx, client, projectID, moduleName, req, err, seen)
 	}

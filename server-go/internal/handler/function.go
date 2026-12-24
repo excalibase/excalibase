@@ -344,12 +344,12 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 		// Torn down by another pod (EXC-916): the cold path below reads the row and refuses.
 		delete(h.clients, projectID)
 	}
-	if c, ok := h.clients[projectID]; ok {
-		h.clientMu.Unlock()
-		return c, nil
-	}
+	cached, isCached := h.clients[projectID]
 	shared, hasShared := h.clients[sharedClientKey]
 	h.clientMu.Unlock()
+	if isCached && !h.runtimeRemoved(ctx, projectID, cached) {
+		return cached, nil
+	}
 	if hasShared && h.host() == nil {
 		// Shared-runtime (docker) mode. Nothing here had looked at the
 		// project, so a project the platform must not serve kept running its
