@@ -6,6 +6,8 @@
 # kernel's per-argument limit (128 KiB). A regex over 64 KiB fails loudly.
 # Shards are balanced by cost (integration-shard-costs.txt, ms per test), and a
 # package is also cut so a piece costs about SHARD_PIECE_MS (default 200000).
+# Shard 1 also runs the project-image extension step and compiles the packages
+# without tests, so it starts with SHARD_FIRST_MS (default 200000) of load.
 # Plan lines, tab separated:
 #   pkgs <TAB> ./internal/a ./internal/b <TAB> TEST_COUNT
 #   run  <TAB> ./internal/big <TAB> ^(TestA|TestB)$ <TAB> TEST_COUNT
@@ -17,9 +19,10 @@ shard=$1 total=$2 root=${3:-$(cd "$(dirname "$0")/.." && pwd)}
 ((total >= 1 && shard >= 1 && shard <= total)) || usage
 split_over=${SHARD_SPLIT_OVER:-800}
 piece_ms=${SHARD_PIECE_MS:-200000}
+first_ms=${SHARD_FIRST_MS:-200000}
 costs_file=$(cd "$(dirname "$0")" && pwd)/integration-shard-costs.txt
 max_regex=${SHARD_MAX_REGEX:-65536}
-[[ $split_over =~ ^[0-9]+$ && $split_over -ge 1 && $max_regex =~ ^[0-9]+$ && $piece_ms =~ ^[0-9]+$ && $piece_ms -ge 1 ]] || usage
+[[ $split_over =~ ^[0-9]+$ && $split_over -ge 1 && $max_regex =~ ^[0-9]+$ && $piece_ms =~ ^[0-9]+$ && $piece_ms -ge 1 && $first_ms =~ ^[0-9]+$ ]] || usage
 
 cost_table=$(grep -vE '^\s*(#|$)' "$costs_file" | awk '{ printf "%s=%s,", $1, $2 }')
 cd "$root"
@@ -29,7 +32,7 @@ cd "$root"
       | sed -E 's/^func //; s/\($//' | grep -vx TestMain | sort -u \
       | sed "s|^|./$dir |"
   done
-} | awk -v shard="$shard" -v total="$total" -v over="$split_over" -v maxre="$max_regex" -v piece_ms="$piece_ms" -v cost_table="$cost_table" '
+} | awk -v shard="$shard" -v total="$total" -v over="$split_over" -v maxre="$max_regex" -v piece_ms="$piece_ms" -v first_ms="$first_ms" -v cost_table="$cost_table" '
   BEGIN { m = split(cost_table, kv, ","); for (i = 1; i < m; i++) { split(kv[i], c, "="); perTest[c[1]] = c[2] } }
   { n[$1]++; name[$1, n[$1]] = $2; if (!($1 in seen)) { seen[$1] = 1; dirs[++nd] = $1 } }
   END {
@@ -56,6 +59,7 @@ cd "$root"
     for (i = 1; i <= u; i++) for (j = i + 1; j <= u; j++)
       if (ucost[order[j]] > ucost[order[i]]) { t = order[i]; order[i] = order[j]; order[j] = t }
     for (s = 1; s <= total; s++) load[s] = 0
+    load[1] = first_ms
     for (k = 1; k <= u; k++) {
       x = order[k]; best = 1
       for (s = 2; s <= total; s++) if (load[s] < load[best]) best = s

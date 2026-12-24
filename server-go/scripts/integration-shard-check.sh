@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Proves the integration shards cover the suite: every test function of the
-# tree runs in exactly one of the TOTAL shards (default 4), none twice, none
+# tree runs in exactly one of the TOTAL shards (default 8), none twice, none
 # invented, and no run regex nears the argument limit. Usage: [TOTAL] [DIR].
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-total=${1:-4} root=${2:-$here/..}
+total=${1:-8} root=${2:-$here/..}
 cd "$root"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
