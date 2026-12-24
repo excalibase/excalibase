@@ -38,6 +38,8 @@ type MySQLBackupAdapter struct {
 	storeStallLimit time.Duration
 	// absent are the binlogs one list did not have, by when it was read.
 	absent sync.Map
+	// verified are the stored binlogs a restore has checked, so it reads each once.
+	verified sync.Map
 	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
 	nameLock func(key int64) storage.LeaderLock
 }

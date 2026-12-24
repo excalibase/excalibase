@@ -73,8 +73,8 @@ type mysqlShipMark struct {
 	Checked string `json:"checkedTo,omitempty"`
 	// Unread are files before Checked that could not be checked yet; Gap says one was not whole and
 	// is gone from the server, so the run ends before NextBinlog.
-	Unread []string `json:"unread,omitempty"`
-	Gap    bool     `json:"gap,omitempty"`
+	Unread []unreadFile `json:"unread,omitempty"`
+	Gap    bool         `json:"gap,omitempty"`
 }
 
 // errBinlogLost is a run whose logs can no longer be saved: only a new backup goes further.

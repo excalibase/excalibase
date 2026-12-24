@@ -26,7 +26,7 @@ const (
 	mysqlStuckMetric  = "database.backup.binlog-stuck"
 	mysqlStuckMessage = "MySQL project %s: one file of its change log failed to upload three times; point-in-time restore stops before it"
 	mysqlCutMetric    = "database.backup.binlog-unusable"
-	mysqlCutMessage   = "MySQL project %s: a stored file of its change log is not whole and the database no longer has it; some times cannot be restored"
+	mysqlCutMessage   = "MySQL project %s: a stored file of its change log is not whole or cannot be read; some times may not be restorable"
 )
 
 // mysqlBackupRetries are the waits after each try in a row that did not start a backup.
@@ -99,16 +99,36 @@ func (s *MySQLBinlogSweep) tend(ctx context.Context, inst *domain.DatabaseInstan
 // checkStored checks old files, of stopped projects too. A cut is told to staff, stays open until
 // they close it, and a running database is backed up at once.
 func (s *MySQLBinlogSweep) checkStored(ctx context.Context, inst *domain.DatabaseInstance) {
-	cut, err := s.adapter.CheckStoredBinlogs(ctx, inst)
-	if err != nil {
-		log.Printf(sweepFailedLog, inst.ProjectID, err)
+	var report checkReport
+	if !s.allChecked(inst.ProjectID) {
+		var err error
+		report, err = s.adapter.CheckStoredBinlogs(ctx, inst)
+		if err != nil {
+			log.Printf(sweepFailedLog, inst.ProjectID, err)
+		} else if !report.Pending {
+			s.rememberChecked(inst.ProjectID)
+		}
 	}
-	if cut {
+	if report.Lost {
 		s.track(ctx, inst, mysqlCutMetric, mysqlCutMessage, true)
 	}
-	if s.backupOwed(inst.ProjectID, cut) && runningKubeMySQLWithBackups(inst) {
+	if s.backupOwed(inst.ProjectID, report.Lost) && runningKubeMySQLWithBackups(inst) {
 		s.backupNow(ctx, inst)
 	}
+}
+
+// allChecked is whether every old mark of the project has been checked. New marks are written
+// checked, so it stays true.
+func (s *MySQLBinlogSweep) allChecked(projectID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checked[projectID]
+}
+
+func (s *MySQLBinlogSweep) rememberChecked(projectID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checked[projectID] = true
 }
 
 // backupOwed is whether a cut still waits for its backup to start.

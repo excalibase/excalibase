@@ -24,8 +24,12 @@ const mysqlRestorePointKey = "restorePoint"
 
 // InPlaceRecoveryTarget resolves req against the project's own runs.
 func (a *MySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) (map[string]interface{}, error) {
-	_, _, point, err := a.restorePoint(ctx, inst, req)
+	backups, marks, point, err := a.restorePoint(ctx, inst, req)
 	if err != nil {
+		return nil, err
+	}
+	// Before writes close and before the safety copy: a range that cannot be used costs no downtime.
+	if _, _, err := a.restoreAt(ctx, inst, backups, marks, point); err != nil {
 		return nil, err
 	}
 	return map[string]interface{}{mysqlRestorePointKey: point.UTC().Format(time.RFC3339)}, nil
