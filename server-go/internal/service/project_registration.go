@@ -180,6 +180,10 @@ func (s *ProvisioningService) RegisterProject(ctx context.Context, inst *domain.
 		}
 	} else {
 		markProjectActive(inst)
+		if opts.AddingDatabase {
+			// A new database is protected, whatever the project without one was.
+			inst.DeletionProtection = boolPtr(true)
+		}
 	}
 	if err := s.writeRegisteredRow(ctx, inst, opts, pc); err != nil {
 		return rollbackIfOwned(ctx, pc, owned, err)
