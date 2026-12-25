@@ -56,3 +56,38 @@ func TestUpdatingADatabaseClusterNotesWhenItWasChanged(t *testing.T) {
 		t.Fatal("the caller's object was changed")
 	}
 }
+
+// EXC-1241: CloudNativePG reloads the login rules and reconciles the roles in a running database, so none of
+// them may start the wait during which "no copy up" is not counted.
+func TestAChangeThatRestartsNothingIsNotNoted(t *testing.T) {
+	cluster := func() *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
+			"metadata": map[string]any{"name": "pg", "namespace": "ns"},
+			"spec": map[string]any{"instances": int64(1), "postgresql": map[string]any{
+				"pg_hba": []any{"host all all all scram-sha-256"}, "parameters": map[string]any{"max_connections": "60"}}},
+		}}
+	}
+	for name, c := range map[string]struct {
+		value []string
+		noted bool
+		set   any
+	}{
+		"login rules":  {value: []string{"spec", "postgresql", "pg_hba"}, set: []any{"hostssl all all all scram-sha-256"}},
+		"name map":     {value: []string{"spec", "postgresql", "pg_ident"}, set: []any{"gateway postgres shop"}},
+		"roles":        {value: []string{"spec", "managed", "roles"}, set: []any{map[string]any{"name": "reader"}}},
+		"a parameter":  {value: []string{"spec", "postgresql", "parameters", "max_connections"}, set: "100", noted: true},
+		"the database": {value: []string{"spec", "imageName"}, set: "postgres:18", noted: true},
+	} {
+		live := cluster()
+		client := &Client{dynamicClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{CNPGClusterGVR: "ClusterList"}, live.DeepCopy())}
+		if err := unstructured.SetNestedField(live.Object, c.set, c.value...); err != nil {
+			t.Fatal(err)
+		}
+		written := client.noteChange(context.Background(), CNPGClusterGVR, "ns", live)
+		if got := !ClusterChangedAt(written).IsZero(); got != c.noted {
+			t.Errorf("%s: noted %v, want %v", name, got, c.noted)
+		}
+	}
+}
