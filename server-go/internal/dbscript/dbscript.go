@@ -25,13 +25,14 @@ func Psql(ctx context.Context, script string, run Run) (string, error) {
 	return finished(ctx, ended(script)+";\n\\echo "+Done+"\n", run)
 }
 
-// MySQL runs script in the mysql client without --force and with no column names.
+// MySQL runs script in the mysql client without --force and with no column names. It commits at the end: the
+// cluster operator's client file turns autocommit off, and rows changed without a commit are lost when the client ends.
 func MySQL(ctx context.Context, script string, run Run) (string, error) {
 	script = strings.TrimRight(script, " \n")
 	if !strings.HasSuffix(script, ";") {
 		script += ";"
 	}
-	return finished(ctx, script+"\nSELECT '"+Done+"';\n", run)
+	return finished(ctx, script+"\nCOMMIT;\nSELECT '"+Done+"';\n", run)
 }
 
 func ended(script string) string {

@@ -28,7 +28,7 @@ func TestAScriptThatReachesItsLastLineSucceedsWithoutTheMarkerInItsAnswer(t *tes
 		t.Fatalf("sent %q", sent)
 	}
 	out, err = MySQL(context.Background(), "KILL 4;\n", answering(Done+"\n", nil, &sent))
-	if err != nil || out != "" || !strings.HasSuffix(sent, "KILL 4;\nSELECT '"+Done+"';\n") {
+	if err != nil || out != "" || !strings.HasSuffix(sent, "KILL 4;\nCOMMIT;\nSELECT '"+Done+"';\n") {
 		t.Fatalf("%q, %v, sent %q", out, err, sent)
 	}
 }
