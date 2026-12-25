@@ -41,8 +41,10 @@ const (
 	databaseDiskMessage = "The database disk is over %.0f%% full, counting your data and the files waiting " +
 		"to be uploaded as backups. %s"
 	mysqlDiskMessage = "Your MySQL database disk is over %.0f%% full (data and change logs). When it is full, " +
-		"writes fail; reading still works. To avoid this, delete data you do not need, %sor move to a bigger plan. " +
-		"Need help? Contact support"
+		"writes fail; reading still works. Rows removed with DELETE give no disk space back: MySQL keeps their room " +
+		"inside the table. To free disk space, drop tables you do not need or empty them with TRUNCATE TABLE, or " +
+		"rebuild a table with OPTIMIZE TABLE after deleting its rows, while there is still room for a second copy of " +
+		"it. You can also %smove to a bigger plan. Need help? Contact support"
 	oomReason = "OOMKilled"
 )
 
@@ -177,10 +179,11 @@ func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool
 type noticeWords struct{ now, advice, footer string }
 
 const (
-	mysqlReadOnlyWayOut = ". Deleting, truncating and dropping what you no longer need still work"
-	onceAtTheLevel      = "We send each of these once when the level is crossed, not on every check."
-	oneADay             = "We send at most one of these a day for each database, not on every check."
-	readOnlyStillWorks  = "What still works\nReading your data, exporting it and signing in to your application. " +
+	mysqlReadOnlyWayOut = ". DROP TABLE and TRUNCATE TABLE still work and give disk space back; DELETE works too " +
+		"but gives no disk space back"
+	onceAtTheLevel     = "We send each of these once when the level is crossed, not on every check."
+	oneADay            = "We send at most one of these a day for each database, not on every check."
+	readOnlyStillWorks = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Writing is refused until there is room again.\n\n"
 	// needsYou follows what still works where the room is the customer's to make, not on a failure of ours.
 	needsYou = "This needs you: nothing is deleted for you. If the disk fills up completely, the database can stop " +
@@ -197,9 +200,11 @@ const (
 		"read-only, drop or empty tables, move to a bigger disk or write to support. " + secondOpening + " " + backupFilesNote
 	// A MySQL database is held by its logins' rights: DELETE and DROP need no setting.
 	mysqlReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
-		"Adding and changing data is refused until there is room again.\n\nWhat to do\nDelete, truncate or drop what you " +
-		"no longer need, or move the database to a plan with a bigger disk. These work as they are, with no setting to " +
-		"change. If a table has a trigger that writes on delete, drop the trigger first. The database takes writes again " +
+		"Adding and changing data is refused until there is room again.\n\nWhat to do\nDrop or empty (TRUNCATE TABLE) " +
+		"whole tables you no longer need, or move the database to a plan with a bigger disk. These work as they are, " +
+		"with no setting to change. DELETE works too, but gives no disk space back: MySQL keeps the room inside the " +
+		"table for new rows, so deleting rows may not be enough to take writes again. OPTIMIZE TABLE cannot be run " +
+		"while the database is read-only. If a table has a trigger that writes on delete, drop the trigger first. The database takes writes again " +
 		"by itself after some minutes, once there is room.\n"
 	// A MongoDB client cannot switch the hold off, and Studio has no SQL editor that would help with documents.
 	documentReadOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nWrites and deletes through your MongoDB client are refused " +

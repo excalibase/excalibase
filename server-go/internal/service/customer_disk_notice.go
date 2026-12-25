@@ -260,7 +260,7 @@ func dataDiskMessage(_ *domain.DatabaseInstance, at float64) string {
 func diskMessage(inst *domain.DatabaseInstance, at float64) string {
 	if inst.DBType == domain.MySQL {
 		// The Free plan's disk is fixed.
-		grow := "make the disk larger in Project settings, "
+		grow := "make the disk larger in Project settings, or "
 		if inst.Tier == domain.Free {
 			grow = ""
 		}

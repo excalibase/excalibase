@@ -55,7 +55,10 @@ describe('ProjectDiskBanner', () => {
         <MemoryRouter><ProjectDiskBanner projectId="p1" /></MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/Delete, truncate or drop/)).toHaveTextContent('Your MySQL client works as it is');
+    const wayOut = await screen.findByText(/Drop or empty \(TRUNCATE TABLE\)/);
+    expect(wayOut).toHaveTextContent('Your MySQL client works as it is');
+    expect(wayOut).toHaveTextContent('gives no disk space back');
+    expect(wayOut).toHaveTextContent('OPTIMIZE TABLE cannot be run while it is read-only');
     expect(screen.queryByText(/SET TRANSACTION/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
   });

@@ -21,7 +21,7 @@ func TestReadOnlyNotice_AMySQLOwnerIsToldWhatStillWorks(t *testing.T) {
 			t.Fatalf("%s: sent %d", tier, len(lab.sender.sent))
 		}
 		body := lab.sender.sent[0].TextBody
-		for _, want := range []string{"Delete, truncate or drop", wayOut} {
+		for _, want := range []string{"Drop or empty (TRUNCATE TABLE)", "no disk space back", "OPTIMIZE TABLE cannot be run", wayOut} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: the mail lacks %q:\n%s", tier, want, body)
 			}
