@@ -201,6 +201,8 @@ func (e *runnerEnv) crashPod(t *testing.T, version, script string) (*MigrationSe
 func TestReaperOnARealDatabase_AfterAPodDiesTheStatementIsEndedAndTheRecordSaysRolledBack(t *testing.T) {
 	env := newRunnerEnv(t)
 	_, rec := env.crashPod(t, "V1", "CREATE TABLE doomed (id int); SELECT pg_sleep(60)")
+	// The request answers after a set wait, however far the script has got: the statement running is what is needed.
+	env.waitForSessions(t, rec.ID, "PgSleep")
 	if env.taggedSessions(t, rec.ID) < 2 {
 		t.Fatal("the dead pod's sessions are not there to be ended")
 	}
@@ -210,7 +212,7 @@ func TestReaperOnARealDatabase_AfterAPodDiesTheStatementIsEndedAndTheRecordSaysR
 		_, err := other.Exec("SELECT set_config('application_name','excalibase-migration:someone-else',false), pg_sleep(30)")
 		bystander.Store(err != nil)
 	}()
-	time.Sleep(500 * time.Millisecond)
+	env.waitForSessions(t, "someone-else", "PgSleep")
 
 	reaper := env.pod("pod-b")
 	clock := &migClock{now: time.Now().Add(5 * time.Minute)}
@@ -239,8 +241,13 @@ func TestReaperOnARealDatabase_AfterAPodDiesTheStatementIsEndedAndTheRecordSaysR
 		t.Errorf("a session with another tag was touched: %d left, ended=%v", others, bystander.Load())
 	}
 	next, err := apply(reaper, domain.MigrationRequest{Version: "V1", Name: "again", SQL: "CREATE TABLE doomed (id int)"})
-	if err != nil || next.Status != migrationStatusApplied {
-		t.Fatalf("the version and the lock are free again: %+v err=%v", next, err)
+	if err != nil {
+		t.Fatalf("the version and the lock are free again: %v", err)
+	}
+	// RUNNING is an answer too: the request's wait can end before a slow database has finished.
+	env.waitStatus(t, next.ID, migrationStatusApplied)
+	if !env.tableExists(t, "doomed") {
+		t.Error("the version run again did not apply")
 	}
 }
 
