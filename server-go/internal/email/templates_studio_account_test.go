@@ -100,6 +100,23 @@ func TestBuildStudioEmailRevertedEmail_SaysToSetANewPassword(t *testing.T) {
 	bodiesContain(t, removed, "two-step sign-in set up since the change was removed")
 }
 
+func TestStudioEmailRevertedNamesTheOrganizationsGivenBack(t *testing.T) {
+	data := StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password", ProductName: studioProduct}
+	without, err := BuildStudioEmailRevertedEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(without.TextBody, "owner again") || strings.Contains(without.HTMLBody, "owner again") {
+		t.Fatal("the mail speaks of ownership although none was given back")
+	}
+	data.OwnershipReturned = []string{"Team", "Shop"}
+	returned, err := BuildStudioEmailRevertedEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, returned, "You are the owner again of: Team, Shop.")
+}
+
 func TestStudioAccountMail_RefusesABadAddressOrLink(t *testing.T) {
 	cases := map[string]func() (Message, error){
 		"display name": func() (Message, error) {

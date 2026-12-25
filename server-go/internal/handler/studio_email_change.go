@@ -294,7 +294,8 @@ func revertDetails(undone *domain.StudioEmailRevert) string {
 		"storageKeysRevoked": undone.StorageKeysRevoked, "deployTokensRevoked": undone.DeployTokensRevoked,
 		"invitesDropped": undone.InvitesDropped, "secondStepRemoved": undone.SecondStepRemoved, "membersRemoved": undone.MembersRemoved,
 		"sdkKeysRevoked": len(undone.SDKKeys) - undone.SDKKeysNotRevoked, "sdkKeysNotRevoked": undone.SDKKeysNotRevoked,
-		"sdkKeyIds": sdkKeyIDs(undone.SDKKeys), "logDrainsRemoved": undone.LogDrainsRemoved, "listed": undone.Listed})
+		"sdkKeyIds": sdkKeyIDs(undone.SDKKeys), "logDrainsRemoved": undone.LogDrainsRemoved, "listed": undone.Listed,
+		"ownershipReturned": undone.OwnershipReturned})
 	if err != nil {
 		return ""
 	}

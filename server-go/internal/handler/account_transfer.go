@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/go-chi/chi/v5"
 )
@@ -63,8 +64,19 @@ func (h *AccountDeleteHandler) TransferOwnership(w http.ResponseWriter, r *http.
 	writeJSON(w, map[string]string{statusKey: "transferred", iamOrgParam: moved.OrgID, "ownerId": body.UserID})
 }
 
+// ownershipHeldText says why a transfer is held back and from when it works.
+func ownershipHeldText(until time.Time) string {
+	return "Your password, email or two-step sign-in changed recently. To protect the organization, you can transfer ownership from " +
+		until.UTC().Format("2 January 2006, 15:04") + " UTC."
+}
+
 func writeTransferError(w http.ResponseWriter, err error) {
+	var held *accountdelete.OwnershipHeldError
 	switch {
+	case errors.As(err, &held):
+		httpError(w, ownershipHeldText(held.Until), http.StatusConflict)
+	case errors.Is(err, credgen.ErrStale):
+		httpError(w, staleSignIn, http.StatusUnauthorized)
 	case errors.Is(err, accountdelete.ErrNotAccountableOwner):
 		httpError(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, accountdelete.ErrTargetNotEligible):
