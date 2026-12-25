@@ -83,3 +83,27 @@ func TestCheckPlatformHostRefusesOwnAddresses(t *testing.T) {
 		}
 	}
 }
+
+// A refusal never suggests a name that would be refused in turn.
+func TestNormalizeCustomDomainSuggestsOnlyUsableNames(t *testing.T) {
+	for raw, want := range map[string]string{
+		"localhost":         "is not a full domain name",
+		"https://example/x": "is not a full domain name",
+		"excalibase.io":     "this is a platform address",
+		"excalibase.com":    "this is a platform address",
+		"apps.example.net":  "under the platform's own domain",
+		"example.org":       "use a subdomain such as www.example.org",
+	} {
+		platform := "apps.excalibase.io"
+		if raw == "apps.example.net" {
+			platform = "apps.example.net"
+		}
+		_, err := apphost.NormalizeCustomDomain(raw, platform)
+		if !errors.Is(err, apphost.ErrInvalidDomain) || !strings.Contains(err.Error(), want) {
+			t.Errorf("NormalizeCustomDomain(%q) = %v, want %q", raw, err, want)
+		}
+		if err != nil && raw != "example.org" && strings.Contains(err.Error(), "use a subdomain") {
+			t.Errorf("NormalizeCustomDomain(%q) suggests a name: %v", raw, err)
+		}
+	}
+}

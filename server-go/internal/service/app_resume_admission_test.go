@@ -237,3 +237,56 @@ func TestResumeApp_UnreadableHistoryRefuses(t *testing.T) {
 		t.Fatalf("err = %v, resumed = %v", err, f.resumed())
 	}
 }
+
+// A deploy takes the pause off the workload at once, while the app still reads as
+// stopped until the rollout finishes. A resume in between is told that in plain words.
+func TestResumeApp_WhileADeployIsStartingTheApp(t *testing.T) {
+	for name, guarded := range map[string]bool{"with the app rules": true, "without them": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newNotPausedFixture(t, guarded)
+			deploy := &apphost.Deploy{ID: "d1", AppID: f.app.ID, ProjectID: f.app.ProjectID,
+				Status: apphost.DeployStatusRolling, Config: apphost.ConfigFromApp(f.app)}
+			if err := f.deploys.Create(deploy); err != nil {
+				t.Fatal(err)
+			}
+
+			assertNotPausedAnswer(t, f, "a deploy is already starting this app; wait for it to finish")
+
+			if newest, _ := f.deploys.GetLatest(f.app.ProjectID, f.app.ID); newest.Status != apphost.DeployStatusRolling {
+				t.Errorf("the refused resume left the running deploy %q", newest.Status)
+			}
+		})
+	}
+}
+
+// With no deploy running the answer is the plain one, with nothing internal in front of it.
+func TestResumeApp_NotPausedReadsPlainly(t *testing.T) {
+	for name, guarded := range map[string]bool{"with the app rules": true, "without them": false} {
+		t.Run(name, func(t *testing.T) {
+			assertNotPausedAnswer(t, newNotPausedFixture(t, guarded), "the app is not paused")
+		})
+	}
+}
+
+// newNotPausedFixture is a stopped app whose workload is not paused.
+func newNotPausedFixture(t *testing.T, guarded bool) *lifecycleFixture {
+	t.Helper()
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	if guarded {
+		f.svc.SetProxyGuard(proxyGuardOn(&proxyAudit{}))
+		f.kube.PausedImagesErr = k8s.ErrAppNotPaused
+	}
+	f.kube.PausedReplicasErr = k8s.ErrAppNotPaused
+	return f
+}
+
+func assertNotPausedAnswer(t *testing.T, f *lifecycleFixture, want string) {
+	t.Helper()
+	_, err := f.svc.ResumeApp(context.Background(), f.app.ProjectID, f.app.ID, "dev")
+	if !errors.Is(err, k8s.ErrAppNotPaused) || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	if f.resumed() || f.status() != apphost.StatusStopped {
+		t.Error("the refused resume changed the app")
+	}
+}

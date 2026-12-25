@@ -39,7 +39,9 @@ export function bareDomain(raw: string): string | null {
   const labels = typedHost(raw).split('.').filter(Boolean);
   if (labels.length < 2 || labels.some((label) => !/^[a-z0-9-]+$/.test(label))) return null;
   const suffixLabels = TWO_PART_SUFFIXES.has(labels.slice(-2).join('.')) ? 2 : 1;
-  return labels.length === suffixLabels + 1 ? labels.join('.') : null;
+  // Every excalibase.* domain is the platform's: its www form is refused too.
+  const bare = labels.length === suffixLabels + 1 && labels[0] !== 'excalibase';
+  return bare ? labels.join('.') : null;
 }
 
 export function SubdomainOnlyNotice({ testId }: { readonly testId: string }) {

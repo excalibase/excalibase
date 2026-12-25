@@ -14,10 +14,41 @@ import (
 	"github.com/google/uuid"
 )
 
+const errLookUpNewestDeploy = "look up the newest deploy: %w"
+
 var resumeRefusals = []error{ErrAppOverPlan, ErrOrgTierUnresolved, ErrAppCapacity, ErrAppNoSandboxNode, k8s.ErrAppNotPaused, k8s.ErrAppNotDeployed}
 
 // diskRefusals leave a resume undone: the app stays as it was, on its old disk.
 var diskRefusals = []error{ErrAppDiskUsageAbovePlan, apphost.ErrDiskAbovePlan, ErrOrgTierUnresolved, k8s.ErrAppDiskJob, storagebudget.ErrExceeded}
+
+// ErrAppDeployStarting answers a resume that arrives while a deploy is already bringing the app up: the
+// deploy lifts the pause at once, and the app reads as stopped until its rollout finishes.
+var ErrAppDeployStarting error = deployStartingError{}
+
+type deployStartingError struct{}
+
+func (deployStartingError) Error() string {
+	return "a deploy is already starting this app; wait for it to finish"
+}
+
+func (deployStartingError) Unwrap() error { return k8s.ErrAppNotPaused }
+
+// refuseResumeDuringDeploy refuses before anything is changed: moving the app to RESUMING would
+// supersede the deploy that is running.
+func (s *AppDeployService) refuseResumeDuringDeploy(ctx context.Context, namespace string, app *apphost.App) error {
+	newest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
+	if err != nil {
+		return fmt.Errorf(errLookUpNewestDeploy, err)
+	}
+	if newest == nil || (newest.Status != apphost.DeployStatusPending && newest.Status != apphost.DeployStatusRolling) {
+		return nil
+	}
+	// Any other answer about the workload is left to the steps that follow.
+	if _, err := s.runtime.PausedAppReplicas(ctx, namespace, app.ID, app.Name); errors.Is(err, k8s.ErrAppNotPaused) {
+		return ErrAppDeployStarting
+	}
+	return nil
+}
 
 // resumeSize is what a resume brings back: the paused copies at the plan's size now.
 type resumeSize struct {

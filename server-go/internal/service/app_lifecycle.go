@@ -188,6 +188,9 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 	if err != nil {
 		return nil, s.noWorkload(err)
 	}
+	if err := s.refuseResumeDuringDeploy(ctx, namespace, app); err != nil {
+		return nil, err
+	}
 	if err := s.refuseProxyOnResume(ctx, namespace, app, actor); err != nil {
 		return nil, err
 	}
