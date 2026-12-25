@@ -1,64 +1,97 @@
 # Edge function isolation — what survives between requests
 
-Each invocation of an edge function runs in its **own fresh worker**. Whatever
-a request leaves in a module variable, in `globalThis` or in an in-memory cache
-is gone when the request ends. The next request, from the same end user or any
-other, starts from a clean module, and two requests that overlap never share
-state.
+A function's worker is **reused**: it loads the module once and then answers
+the function's calls, one after another and side by side. Whatever the code keeps
+in a module variable, in `globalThis` or in an in-memory cache is still there for
+the next call, **whoever makes it**.
+
+> **Warning.** Do not keep one user's data in a module variable. A token, a user
+> id, a claim, a response built from one user's data, or a cache that is not keyed
+> by everything that decides who may see the value, is read by later calls and by
+> calls that run at the same time. Keep per-call data in local variables.
 
 ```ts
-let lastToken: string | null = null; // reset for every request
+let lastToken: string | null = null; // NOT reset between calls
 
 export default async (req: Request) => {
-  const previous = lastToken;
+  const previous = lastToken; // may be another caller's token: never do this
   lastToken = req.headers.get("authorization");
-  return Response.json({ previous }); // always { previous: null }
+  return new Response("ok");
 };
 ```
 
-This is the default and needs no setting. Module top-level code runs on every
-request, so keep it cheap.
+What the runtime hands to a handler (the request, its headers and arguments,
+`ctx.auth`, the scheduled calls of a mutation) belongs to that call alone.
+What your own code, or a package it imports, stores outside the handler does not.
 
-## Cost
+## A fresh worker per call
 
-A fresh worker has to boot before it can answer. Measured locally (Deno 2.7.14,
-whole `/invoke` round trip, median of 40, p95 41 to 63 ms):
+A function that wants every call to start from a clean module says so in its own
+source:
 
-| Function | Warm worker | Fresh worker per request |
-|---|---|---|
-| tiny handler | 0.7 ms | 31 ms |
-| 200 KB bundle | 0.8 ms | 43 ms |
-| v2 handler with `@excalibase/server` and zod | 0.7 ms | 35 ms |
+```ts
+export const isolation = "request";
+```
 
-How many fresh workers run at once follows the runtime container's memory
-limit (each is budgeted 24 MB, measured about 22 MB for a 200 KB bundle), at
-least one, so a 128Mi Free pod runs only a few at a time. Set
-`EXCALIBASE_MAX_REQUEST_WORKERS` to override it. One function never takes the
-last free slot while others exist. Further requests wait up to 10 s for a slot,
-and at most `EXCALIBASE_MAX_QUEUED_REQUESTS` (default 4 per slot) may wait; past
-either the runtime answers `503` with `Retry-After: 1`. A bigger bundle costs
-more memory per worker.
+Each call then gets a new worker, stopped when the call ends, together with any
+`setTimeout` or promise still running in it. Only the exact string `"request"`
+does this. `"warm"`, no export, or anything else means the worker is reused. The
+setting is read from the module's exports at deploy, so `export * from "dep"` can
+bring it in from a dependency.
 
-A warm function's worker does not stay forever. After `EXCALIBASE_WARM_IDLE_TTL_MS`
-(default 600000, ten minutes) with no request running and nothing heard from the
-worker (a log line or a call it makes counts), the runtime stops it, writes a line
-to the function's logs, and boots a new one on the next request, which starts with
-empty module state like a fresh deploy. A busy worker is never stopped. `0` turns
-eviction off for the whole runtime; a value that is not zero or a positive number
-stops the runtime from starting.
+## When a reused worker is replaced
 
-A warm function that does quiet background work (a `setInterval` that fetches, an
-open outgoing WebSocket) looks idle and is stopped. To keep it running, declare it
-the way you declare `isolation`, with exactly this export:
+Module state can be gone at any call. The runtime starts a new worker:
+
+| When | Calls on the old worker |
+|---|---|
+| a new version is deployed | those running finish on the old version; those still waiting run on the new one |
+| it has answered `EXCALIBASE_WORKER_MAX_CALLS` calls (10000) | finish |
+| after a call, its heap and buffers are over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (24 MiB, or an eighth of the container's spare memory if that is more) | finish |
+| a call reaches the 30 s limit and the worker still answers a ping | the others finish |
+| it does not answer the ping in 2 s, or never began a call within the limit | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
+| it crashes (an uncaught error) | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
+| no call for `EXCALIBASE_WARM_IDLE_TTL_MS` (ten minutes; `0` turns this off) | none are running |
+| another function needs its place and it has no call | none are running |
+
+A function that is deleted stops its workers and its running calls fail.
+
+A function that does quiet background work (a `setInterval` that fetches, an open
+outgoing WebSocket) looks idle. A line in the function's logs says when its idle
+worker was stopped. To turn the idle limit off for one function:
 
 ```js
-export const isolation = "warm";
 export const idleEviction = false;
 ```
 
-Any other value is ignored. If the new worker fails to start, the failure is
-logged and requests get it for 3 seconds before another start is tried; deploying
-again clears the wait.
+It does not protect against the other rows of the table. If a new worker fails to
+start, the failure is logged and calls get it for 3 seconds before another start
+is tried.
+
+## Limits
+
+How many workers live at once, reused or per call, follows the runtime
+container's memory limit (each is budgeted 24 MiB), at least one;
+`EXCALIBASE_MAX_REQUEST_WORKERS` overrides it. One function never takes the last
+place while others exist. A call that needs a worker waits up to 10 s for one,
+and at most `EXCALIBASE_MAX_QUEUED_REQUESTS` (default 4 per place) wait; past
+either the runtime answers `503` with `Retry-After: 1`. One reused worker holds
+up to `EXCALIBASE_WORKER_MAX_IN_FLIGHT` calls (64); four times as many wait, for
+up to 10 s, then the same `503`.
+
+The memory mark is looked at **between** calls. Calls that run side by side add
+up their memory, and a single call, or many at once, that allocates a lot can
+still pass the container's limit and restart the runtime.
+
+## Cost
+
+Calls per second with 4 callers, in a container limited to 128 MiB on a developer
+PC (not a server; your numbers will differ):
+
+| Function | Reused worker | `isolation = "request"` |
+|---|---|---|
+| tiny handler | 2500 | 34 |
+| handler that imports zod | 1400 | 27 |
 
 The Cache API (`caches`) and nested workers (`Worker`) are not available in
 functions. Deleting a global is not a sandbox boundary, though: a worker made
@@ -97,33 +130,5 @@ it from the container's own limit; when you run the image yourself, pass the
 limit you give the container.
 
 Work started but not finished when the response is sent (a `setTimeout`, a
-floating promise) is stopped with the worker. Await what you need before you
-return.
-
-## Opting in to a warm worker
-
-If the boot cost matters and the function keeps nothing that belongs to a
-single caller, it can ask to stay warm. Export the exact string `"warm"`:
-
-```ts
-export const isolation = "warm";
-
-const rates = new Map<string, number>(); // shared by EVERY caller of this function
-
-export default async (req: Request) => { /* ... */ };
-```
-
-> **Warning.** A warm worker is shared by every end user of the function, and by
-> requests that overlap. A module variable, `globalThis` property or cache
-> written while serving one end user is visible to the next end user. Never
-> keep a token, a user id, a claim, a response built from one user's data or a
-> cache keyed by anything other than the full request identity in module scope
-> of a warm function. Keep per-request data in local variables.
-
-The setting is read from the module's exports, so `export * from "dep"` where
-`dep` exports `isolation = "warm"` turns warm mode on too. Check what a
-dependency re-exports.
-
-Any other value (a missing export, `"request"`, `"Warm"`, a typo) means a fresh
-worker per request. The setting is read at deploy time from the function's own
-source, so it shows up in code review.
+floating promise) may be cut short: the worker can be replaced at any time. Await
+what you need before you return.
