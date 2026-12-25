@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -153,8 +154,11 @@ func (g *DiskGuard) reusableBytes(ctx context.Context, inst *domain.DatabaseInst
 	}
 	command := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser,
 		"-d", conninfoWith(dbName, 0, pgroles.QuietSessionOptions()), "-f", "-"}
-	output, err := g.projects.k8sClient.ExecInPodStdin(ctx, inst.Namespace, pod, postgresContainer, command,
-		fmt.Sprintf(reusableScript, fmt.Sprintf("excalibase_probe_%x", suffix)))
+	// psql exits 0 on half a script, which would add up fewer batches.
+	output, err := dbscript.Psql(ctx, fmt.Sprintf(reusableScript, fmt.Sprintf("excalibase_probe_%x", suffix)),
+		func(ctx context.Context, script string) (string, error) {
+			return g.projects.k8sClient.ExecInPodStdin(ctx, inst.Namespace, pod, postgresContainer, command, script)
+		})
 	if err != nil {
 		return 0, err
 	}

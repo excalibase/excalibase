@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -63,6 +65,29 @@ func TestALookThatFailsChangesNothing(t *testing.T) {
 	lab.disk.reusableKiB, lab.disk.probeErr = kib(1), errors.New("canceling statement due to lock timeout")
 	lab.looks(4)
 	lab.wantHeld(true)
+}
+
+// cutLooks is a psql that ends early: it answers without the script's last line, and exits 0.
+type cutLooks struct{ k8s.KubeClient }
+
+func (c cutLooks) ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error) {
+	out, err := c.KubeClient.ExecInPodStdin(ctx, namespace, pod, container, cmd, stdin)
+	if strings.Contains(stdin, "pg_freespacemap") {
+		out = strings.ReplaceAll(out, dbscript.Done+"\n", "")
+	}
+	return out, err
+}
+
+// psql exits 0 on a script cut short, so its figures count only when its last line ran.
+func TestALookWhoseScriptWasCutShortChangesNothing(t *testing.T) {
+	lab := newCleanupLab(t)
+	lab.disk.reusableKiB = kib(1)
+	lab.guard.projects.k8sClient = cutLooks{lab.guard.projects.k8sClient}
+	lab.looks(4)
+	lab.wantHeld(true)
+	if lab.disk.probes == 0 {
+		t.Fatal("never looked")
+	}
 }
 
 func TestTheFilesAreLookedIntoOnlyWhileHeldAndAtMostEveryTenMinutes(t *testing.T) {
