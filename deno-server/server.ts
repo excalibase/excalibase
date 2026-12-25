@@ -322,8 +322,11 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     const __keys = Object.keys;
     const __assign = Object.assign;
     const __isArray = Array.isArray;
+    const __isInteger = Number.isInteger;
     const __own = (value, key) =>
       value !== null && typeof value === 'object' && __hasOwn(value, key) ? value[key] : undefined;
+    // A nesting depth is a whole number of 0 or more; anything else counts as 0.
+    const __depth = (value) => __isInteger(value) && value >= 0 ? value : 0;
     // A plain copy at every depth: a field a token does not carry stays absent.
     const __bare = (value) => {
       if (value === null || typeof value !== 'object') return value;
@@ -861,7 +864,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         // envelope's depth must ride alongside reqData.runDepth (the
         // gateway forwards it that way for internal invocations).
         // Public traffic has no depth, so default to 0.
-        const incomingDepth = typeof __own(reqData, 'runDepth') === 'number' ? reqData.runDepth : 0;
+        const incomingDepth = __depth(__own(reqData, 'runDepth'));
         // http* handlers own no scope (action-equivalent boundary). Forward
         // any incoming ref so a nested ctx.runMutation routes correctly.
         const call = { txnRefId: typeof txnRefId === 'string' ? txnRefId : '', depth: incomingDepth };
@@ -980,7 +983,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         // for cross-function calls; absent on top-level public traffic).
         // The gateway sets it to 0 for top-level public calls; runX bumps
         // it for each nested call so the chain is end-to-end bounded.
-        const incomingDepth = typeof __own(body, 'runDepth') === 'number' ? body.runDepth : 0;
+        const incomingDepth = __depth(__own(body, 'runDepth'));
         // The scope ref the main thread stamped on this invocation; empty
         // outside a mutation (query, action or v1 fetch handler).
         const call = { txnRefId: typeof txnRefId === 'string' ? txnRefId : '', depth: incomingDepth };
