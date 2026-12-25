@@ -611,7 +611,7 @@ func (s *PauseService) resume(ctx context.Context, projectID string, retry *stuc
 	ctx = context.WithoutCancel(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run, err := s.beginResume(ctx, projectID, retry)
+	run, err := s.beginResume(ctx, projectID, retry, false)
 	if err != nil || run == nil {
 		return err
 	}
@@ -621,19 +621,13 @@ func (s *PauseService) resume(ctx context.Context, projectID string, retry *stuc
 // StartResume admits the resume and records RESUMING, then runs the rest
 // detached from the request, as StartPause does.
 func (s *PauseService) StartResume(ctx context.Context, projectID string, done func(error)) (bool, error) {
-	ctx = context.WithoutCancel(ctx)
-	run, err := s.beginResume(ctx, projectID, nil)
-	if err != nil || run == nil {
-		return false, err
-	}
-	s.startInBackground(run, done)
-	return true, nil
+	return s.startResume(ctx, projectID, done, false)
 }
 
 // SetOrgGuard makes a resume refuse an organisation whose owner is suspended.
 func (s *PauseService) SetOrgGuard(guard *orgguard.Guard) { s.orgGuard = guard }
 
-func (s *PauseService) beginResume(ctx context.Context, projectID string, retry *stuckRetry) (func() error, error) {
+func (s *PauseService) beginResume(ctx context.Context, projectID string, retry *stuckRetry, dropped bool) (func() error, error) {
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return nil, err
 	}
@@ -645,7 +639,7 @@ func (s *PauseService) beginResume(ctx context.Context, projectID string, retry 
 		release()
 		return nil, err
 	}
-	run, err := s.admitResume(ctx, projectID)
+	run, err := s.admitResume(ctx, projectID, dropped)
 	if err != nil || run == nil {
 		release()
 		return nil, err
@@ -656,7 +650,7 @@ func (s *PauseService) beginResume(ctx context.Context, projectID string, retry 
 	}, nil
 }
 
-func (s *PauseService) admitResume(ctx context.Context, projectID string) (func() error, error) {
+func (s *PauseService) admitResume(ctx context.Context, projectID string, dropped bool) (func() error, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
@@ -677,7 +671,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		return nil, err
 	}
 
-	asked := *inst
+	asked := givenBackIfRefused(*inst, dropped)
 	kept := takeDeletionBack(inst)
 	inst.Status = string(domain.StatusResuming)
 	inst.CurrentStep = resumeStepStartWorkload
@@ -688,7 +682,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 	return func() error {
 		brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
 		if errors.Is(err, domain.ErrDatabaseDataGone) {
-			return s.refuseResume(inst, &asked, domain.ErrDatabaseDataGone)
+			return s.refuseResumeAndTell(ctx, inst, &asked, kept && dropped)
 		}
 		// Told once the resume is known to go on: a refused one gives the deletion back.
 		if kept {
