@@ -49,6 +49,7 @@ import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
 import { isStuckWarmWorker, keepWhenWarm, leaseWorker, reviveWarmWorker, type WorkerLease } from "./runtime/worker_lease.ts";
 import { createIdleTimer, evictionNotice, type IdleTimer, warmIdleTtlMs } from "./runtime/idle_timer.ts";
 import { busyResponse } from "./runtime/worker_slots.ts";
+import { verifiedClaims } from "./runtime/verified_claims.ts";
 import { bootWorker, deployTimeoutReason, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, WorkerInitTimeout, wireWorker } from "./runtime/worker_boot.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
 import type { InvokeResponse } from "./runtime/invoke_errors.ts";
@@ -314,6 +315,25 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
   // exports nothing.
   const secretsJSON = JSON.stringify(secrets);
   return String.raw`
+    // --- built-ins kept for the platform's own reads ---
+    // Taken before the function's module loads, so each call is read as sent.
+    const __hasOwn = Object.hasOwn;
+    const __create = Object.create;
+    const __keys = Object.keys;
+    const __assign = Object.assign;
+    const __isArray = Array.isArray;
+    const __own = (value, key) =>
+      value !== null && typeof value === 'object' && __hasOwn(value, key) ? value[key] : undefined;
+    // A plain copy at every depth: a field a token does not carry stays absent.
+    const __bare = (value) => {
+      if (value === null || typeof value !== 'object') return value;
+      const array = __isArray(value);
+      const keys = __keys(value);
+      const copy = array ? [] : __create(null);
+      for (let i = 0; i < keys.length; i++) copy[keys[i]] = __bare(value[keys[i]]);
+      return copy;
+    };
+
     // --- console interceptor ---
     // Proxy console.* so user log output is streamed back to the runtime
     // and stored in a per-function ring buffer. Original console.* is still
@@ -353,8 +373,8 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     (function() {
       const __secrets = ${secretsJSON};
       const __envApi = {
-        get(key) { return __secrets[key]; },
-        has(key) { return Object.prototype.hasOwnProperty.call(__secrets, key); },
+        get(key) { return __hasOwn(__secrets, key) ? __secrets[key] : undefined; },
+        has(key) { return __hasOwn(__secrets, key); },
         toObject() { return { ...__secrets }; },
         set() { /* read-only inside the worker */ },
         delete() { /* read-only */ },
@@ -523,36 +543,6 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       return true;
     }
 
-    // __decodeJwtClaims — base64url-decode the JWT payload segment. The Go
-    // gateway has already verified the signature before forwarding; this
-    // worker only reads claims for ctx.auth. Returns null on a malformed
-    // or absent token so the handler can still run unauthenticated.
-    function __decodeJwtClaims(authHeader) {
-      if (typeof authHeader !== 'string') return null;
-      if (!authHeader.toLowerCase().startsWith('bearer ')) return null;
-      const token = authHeader.slice(7).trim();
-      if (!token) return null;
-      const parts = token.split('.');
-      if (parts.length !== 3) return null;
-      try {
-        // base64url → base64 (atob is base64 only)
-        let p = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const pad = p.length % 4;
-        if (pad === 2) p += '==';
-        else if (pad === 3) p += '=';
-        else if (pad !== 0) return null;
-        const json = atob(p);
-        return JSON.parse(json);
-      } catch (_) {
-        return null;
-      }
-    }
-
-    // __verifiedClaims — claims only from a token the gateway verified. The
-    // gateway sets X-Excalibase-Auth-Verified: 1 after checking the token's
-    // signature and project, and drops any marker the caller sent. A function
-    // that skips verification still sees the Authorization header itself,
-    // never as ctx.auth (EXC-518).
     // __postThrown answers a handler's throw. A FunctionError (matched by name,
     // as the lib's class lives in the bundle) refuses with its 4xx status;
     // anything else is a crash: logged here, and marked failed so the caller
@@ -569,12 +559,6 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       self.postMessage({ type: 'success', reqId, status: 500, failed: true,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ error: String(err && err.message || err) }) });
-    }
-
-    function __verifiedClaims(headers) {
-      const marker = headers['X-Excalibase-Auth-Verified'] || headers['x-excalibase-auth-verified'];
-      if (marker !== '1') return null;
-      return __decodeJwtClaims(headers['Authorization'] || headers['authorization'] || '');
     }
 
     // __buildAuthCtx — Phase 12: typed ctx.auth surface mirroring Convex's
@@ -601,7 +585,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
           // the Convex-shape rename / type-coerced versions of the
           // standard OIDC slots. The spread is shallow — that's enough
           // because OIDC claims are scalar.
-          return Object.assign({}, claims, {
+          return __assign(__create(null), claims, {
             tokenIdentifier: iss + '|' + sub,
             subject: sub,
             issuer: iss,
@@ -870,15 +854,14 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     // For an httpAction the default export's handler runs every time.
     // For an httpRouter we look up the matching (path, method) row in
     // the bundled __excalibase_route_handlers map; misses return 404.
-    async function __dispatchHttp(reqId, reqData, fnDef, txnRefId) {
+    async function __dispatchHttp(reqId, reqData, fnDef, txnRefId, claims) {
       try {
-        const headers = reqData.headers || {};
-        const claims = __verifiedClaims(headers);
+        const headers = __own(reqData, 'headers') || {};
         // httpAction/httpRouter don't have an args envelope, so the runX
         // envelope's depth must ride alongside reqData.runDepth (the
         // gateway forwards it that way for internal invocations).
         // Public traffic has no depth, so default to 0.
-        const incomingDepth = typeof reqData.runDepth === 'number' ? reqData.runDepth : 0;
+        const incomingDepth = typeof __own(reqData, 'runDepth') === 'number' ? reqData.runDepth : 0;
         // http* handlers own no scope (action-equivalent boundary). Forward
         // any incoming ref so a nested ctx.runMutation routes correctly.
         const call = { txnRefId: typeof txnRefId === 'string' ? txnRefId : '', depth: incomingDepth };
@@ -975,11 +958,8 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       return { ok: false, issues };
     }
 
-    async function __dispatchV2(reqId, reqData, fnDef, txnRefId) {
+    async function __dispatchV2(reqId, reqData, fnDef, txnRefId, claims) {
       try {
-        const headers = reqData.headers || {};
-        const claims = __verifiedClaims(headers);
-
         let body = {};
         if (reqData.body) {
           try { body = JSON.parse(reqData.body); } catch (_) {
@@ -989,7 +969,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
             return;
           }
         }
-        if (!body || typeof body !== 'object' || !('args' in body)) {
+        if (!body || typeof body !== 'object' || !__hasOwn(body, 'args')) {
           self.postMessage({ type: 'success', reqId, status: 400,
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ error: "request body must contain 'args' field" }) });
@@ -1000,7 +980,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         // for cross-function calls; absent on top-level public traffic).
         // The gateway sets it to 0 for top-level public calls; runX bumps
         // it for each nested call so the chain is end-to-end bounded.
-        const incomingDepth = typeof body.runDepth === 'number' ? body.runDepth : 0;
+        const incomingDepth = typeof __own(body, 'runDepth') === 'number' ? body.runDepth : 0;
         // The scope ref the main thread stamped on this invocation; empty
         // outside a mutation (query, action or v1 fetch handler).
         const call = { txnRefId: typeof txnRefId === 'string' ? txnRefId : '', depth: incomingDepth };
@@ -1103,17 +1083,17 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         const pending = __runXPending.get(msg.rpcId);
         if (!pending) return;
         __runXPending.delete(msg.rpcId);
-        if (msg.result && msg.result.ok === true) {
-          pending.resolve(msg.result.data);
+        if (__own(msg.result, 'ok') === true) {
+          pending.resolve(__own(msg.result, 'data'));
         } else {
-          const err = new Error(msg.result && msg.result.error || 'runX error');
-          if (msg.result && msg.result.issues) {
+          const err = new Error(__own(msg.result, 'error') || 'runX error');
+          if (__own(msg.result, 'issues')) {
             err.issues = msg.result.issues;
-            err.name = msg.result.errorName || 'ValidationError';
-          } else if (msg.result && msg.result.errorName) {
+            err.name = __own(msg.result, 'errorName') || 'ValidationError';
+          } else if (__own(msg.result, 'errorName')) {
             err.name = msg.result.errorName;
           }
-          if (msg.result && typeof msg.result.status === 'number') err.status = msg.result.status;
+          if (typeof __own(msg.result, 'status') === 'number') err.status = msg.result.status;
           pending.reject(err);
         }
         return;
@@ -1123,10 +1103,10 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         const pending = __schedPending.get(msg.rpcId);
         if (!pending) return;
         __schedPending.delete(msg.rpcId);
-        if (msg.result && msg.result.ok === true) {
-          pending.resolve(msg.result.data);
+        if (__own(msg.result, 'ok') === true) {
+          pending.resolve(__own(msg.result, 'data'));
         } else {
-          pending.reject(new Error(msg.result && msg.result.error || 'scheduler error'));
+          pending.reject(new Error(__own(msg.result, 'error') || 'scheduler error'));
         }
         return;
       }
@@ -1135,20 +1115,21 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         const pending = __storagePending.get(msg.rpcId);
         if (!pending) return;
         __storagePending.delete(msg.rpcId);
-        if (msg.result && msg.result.ok === true) {
-          pending.resolve(msg.result.data);
+        if (__own(msg.result, 'ok') === true) {
+          pending.resolve(__own(msg.result, 'data'));
         } else {
-          pending.reject(new Error(msg.result && msg.result.error || 'storage error'));
+          pending.reject(new Error(__own(msg.result, 'error') || 'storage error'));
         }
         return;
       }
       if (msg && msg.type === 'invoke') {
         const reqId = msg.reqId;
         const reqData = msg.data;
+        const claims = __bare(__own(msg, 'claims') ?? null);
         // The main thread stamps the mutation-scope ref onto every invoke
         // envelope so this worker's scheduler/runX RPCs can echo it back.
         // Empty outside a mutation.
-        const txnRefId = typeof msg.txnRefId === 'string' ? msg.txnRefId : '';
+        const txnRefId = typeof __own(msg, 'txnRefId') === 'string' ? msg.txnRefId : '';
 
         // v2 path — only if the flag is on AND the export matches the
         // tagged FunctionDef shape. Anything else falls through to legacy.
@@ -1156,10 +1137,10 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         if (__V2_ENABLED && __isV2Export(exp)) {
           // Phase 7: httpAction / httpRouter take the raw-Request path.
           if (exp.kind === 'httpAction' || exp.kind === 'httpRouter') {
-            await __dispatchHttp(reqId, reqData, exp, txnRefId);
+            await __dispatchHttp(reqId, reqData, exp, txnRefId, claims);
             return;
           }
-          await __dispatchV2(reqId, reqData, exp, txnRefId);
+          await __dispatchV2(reqId, reqData, exp, txnRefId, claims);
           return;
         }
 
@@ -1726,7 +1707,7 @@ class FunctionRuntime {
           }
         }, INVOKE_TIMEOUT_MS);
         script.pending.set(reqId, { resolve, reject, timeout, worker });
-        worker.postMessage({ type: "invoke", reqId, data: req, txnRefId: activeTxnRefId });
+        worker.postMessage({ type: "invoke", reqId, data: req, txnRefId: activeTxnRefId, claims: verifiedClaims(req.headers) });
       });
     } catch (err) {
       await finalize("error");
