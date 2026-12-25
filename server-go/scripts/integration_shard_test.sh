@@ -46,6 +46,22 @@ plan=$(SHARD_SPLIT_OVER=2 "$shard" 1 1 "$work")
 grep -qP '^pkgs\t.*\./internal/b/c' <<< "$plan" || fail "small packages are not listed whole: $plan"
 grep -q TestMain <<< "$plan" && fail "TestMain is not a test and must not be selected"
 
+# A test with its own measured cost is not dealt by position: two long tests of
+# one package never share a piece while there is another to take one.
+mkdir -p "$work/long/internal/s" "$work/long/pkg"
+printf 'func Test%s(t *testing.T) {}\n' A B C D E F > "$work/long/internal/s/s_test.go"
+printf './internal/s 100\n./internal/s:TestA 5000\n./internal/s:TestC 4000\n' > "$work/costs"
+long=$(SHARD_COSTS_FILE="$work/costs" SHARD_SPLIT_OVER=3 SHARD_PIECE_MS=100000 "$shard" 1 1 "$work/long")
+together=$(awk -F'\t' '$1 == "run" && $3 ~ /TestA[|)]/ && $3 ~ /TestC[|)]/' <<< "$long")
+[[ -z $together ]] || fail "two long tests share a piece: $together"
+SHARD_COSTS_FILE="$work/costs" SHARD_SPLIT_OVER=3 "$check" 3 "$work/long" >/dev/null || fail "a tree with long tests is not covered once"
+
+# Each long test the costs file names still exists, or its cost silently counts for nothing.
+while read -r key _; do
+  [[ $key == *:* ]] || continue
+  grep -qsE "^func ${key#*:}\(" "$here/../${key%%:*}"/*_test.go || fail "the costs file names $key, which is not there"
+done < "$here/integration-shard-costs.txt"
+
 # The guard fails loudly when a regex would be too long.
 if SHARD_SPLIT_OVER=2 SHARD_MAX_REGEX=10 "$shard" 1 1 "$work" >/dev/null 2>&1; then fail "an over-long regex was accepted"; fi
 msg=$(SHARD_SPLIT_OVER=2 SHARD_MAX_REGEX=10 "$shard" 1 1 "$work" 2>&1 || true)

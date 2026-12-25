@@ -4,8 +4,9 @@
 # A package with more than SHARD_SPLIT_OVER tests (default 800) is cut into
 # pieces by test name, each piece a small -run regex, so no argument nears the
 # kernel's per-argument limit (128 KiB). A regex over 64 KiB fails loudly.
-# Shards are balanced by cost (integration-shard-costs.txt, ms per test), and a
-# package is also cut so a piece costs about SHARD_PIECE_MS (default 200000).
+# Shards are balanced by cost (integration-shard-costs.txt, ms per test; a line
+# "package:TestName" gives one long test its own), and a package is also cut so
+# a piece costs about SHARD_PIECE_MS (default 200000).
 # Shard 1 also runs the project-image extension step and compiles the packages
 # without tests, so it starts with SHARD_FIRST_MS (default 200000) of load.
 # Plan lines, tab separated:
@@ -20,7 +21,7 @@ shard=$1 total=$2 root=${3:-$(cd "$(dirname "$0")/.." && pwd)}
 split_over=${SHARD_SPLIT_OVER:-800}
 piece_ms=${SHARD_PIECE_MS:-200000}
 first_ms=${SHARD_FIRST_MS:-200000}
-costs_file=$(cd "$(dirname "$0")" && pwd)/integration-shard-costs.txt
+costs_file=${SHARD_COSTS_FILE:-$(cd "$(dirname "$0")" && pwd)/integration-shard-costs.txt}
 max_regex=${SHARD_MAX_REGEX:-65536}
 [[ $split_over =~ ^[0-9]+$ && $split_over -ge 1 && $max_regex =~ ^[0-9]+$ && $piece_ms =~ ^[0-9]+$ && $piece_ms -ge 1 && $first_ms =~ ^[0-9]+$ ]] || usage
 
@@ -38,17 +39,34 @@ cd "$root"
   END {
     for (d = 1; d <= nd; d++) {
       dir = dirs[d]; per = (dir in perTest) ? perTest[dir] : 300
+      sum = 0
+      for (i = 1; i <= n[dir]; i++) {
+        key = dir ":" name[dir, i]; cost[i] = (key in perTest) ? perTest[key] + 0 : per
+        sum += cost[i]
+      }
       pieces = int((n[dir] + over - 1) / over)
-      byCost = int((n[dir] * per + piece_ms - 1) / piece_ms)
+      byCost = int((sum + piece_ms - 1) / piece_ms)
       if (byCost > pieces) pieces = byCost
       if (pieces > n[dir]) pieces = n[dir]
+      # Costliest first onto the lightest piece, so tests with their own cost
+      # are spread; with equal costs this deals them in turn.
+      for (i = 1; i <= n[dir]; i++) {
+        for (j = i; j > 1 && cost[byrank[j - 1]] < cost[i]; j--) byrank[j] = byrank[j - 1]
+        byrank[j] = i
+      }
+      for (p = 0; p < pieces; p++) pload[p] = 0
+      for (k = 1; k <= n[dir]; k++) {
+        i = byrank[k]; best = 0
+        for (p = 1; p < pieces; p++) if (pload[p] < pload[best]) best = p
+        pload[best] += cost[i]; piece[i] = best
+      }
       for (p = 0; p < pieces; p++) {
         u++; udir[u] = dir; ucount[u] = 0; ure[u] = ""
-        if (pieces > 1) for (i = 1; i <= n[dir]; i++) if ((i - 1) % pieces == p) {
+        if (pieces > 1) for (i = 1; i <= n[dir]; i++) if (piece[i] == p) {
           ure[u] = ure[u] (ure[u] == "" ? "" : "|") name[dir, i]; ucount[u]++
         }
         if (pieces == 1) ucount[u] = n[dir]
-        ucost[u] = ucount[u] * per
+        ucost[u] = pload[p]
         if (pieces > 1) {
           ure[u] = "^(" ure[u] ")$"
           if (length(ure[u]) > maxre) { print "regex for " dir " is " length(ure[u]) " bytes, over " maxre > "/dev/stderr"; exit 1 }

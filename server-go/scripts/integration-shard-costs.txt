@@ -33,3 +33,11 @@
 ./internal/engineproxy 190
 ./internal/warmpool 130
 ./internal/sitebuilds 120
+# Long tests with a cost of their own (25 Dec 2026): the Postgres walks from the
+# red main and pull request runs and a local run, the MySQL ones an upper bound
+# from the green group that held both.
+./internal/service:TestARestoreToAMomentFollowsTheLiveHistory_Postgres 310000
+./internal/service:TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_Postgres 280000
+./internal/service:TestARestoreThatFailedBeforeItsArchiveExistsGoesBack_Postgres 90000
+./internal/service:TestARestoreToAMomentFollowsTheLiveHistory_MySQL 150000
+./internal/service:TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL 150000
