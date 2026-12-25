@@ -48,7 +48,8 @@ import { platformRefusal } from "./runtime/platform_refusal.ts";
 import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
 import { keepWhenWarm, leaseWorker, reviveWarmWorker, type WorkerLease } from "./runtime/worker_lease.ts";
 import { createIdleTimer, evictionNotice, type IdleTimer, warmIdleTtlMs } from "./runtime/idle_timer.ts";
-import { BusyError, busyResponse } from "./runtime/worker_slots.ts";
+import { BusyError, busyResponse, type WorkerSlots } from "./runtime/worker_slots.ts";
+import { pickToLeave } from "./runtime/rotation.ts";
 import { verifiedClaims } from "./runtime/verified_claims.ts";
 import { ReusedWorker, reuseLimits } from "./runtime/reused_worker.ts";
 import { bootWorker, deployTimeoutReason, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, WorkerInitTimeout, wireWorker } from "./runtime/worker_boot.ts";
@@ -99,6 +100,16 @@ interface PendingRequest {
   started?: boolean;
 }
 
+// The worker a nested call was made from, and how deep that call is.
+interface Caller {
+  meta: ScriptMetadata;
+  worker: Worker;
+}
+interface Nested {
+  caller: Caller;
+  depth: number;
+}
+
 interface LogEntry {
   level: string;
   msg: string;
@@ -115,6 +126,10 @@ interface ScriptMetadata {
   reviveFailure: { until: number; error: unknown } | null;
   // Requests between taking the worker and giving it back; an idle worker has none.
   leased: number;
+  // When the kept worker took its place.
+  since: number;
+  // Calls of this function that wait for a call they made themselves.
+  nesting: number;
   // Evicts the kept worker when it sits idle; null for a function without one.
   idle: IdleTimer | null;
   // When the kept worker is given up; null for a function that asks for one per call.
@@ -1277,7 +1292,8 @@ interface RunXMessage {
 // For Phase 7 the in-process path is the only one wired here. Cross-runtime
 // hops can be added in Phase 8 (scheduler) when separate pods need to
 // compose — the gateway's /internal/invoke route is ready to receive them.
-async function dispatchRunX(callerRuntimeID: string, msg: RunXMessage): Promise<unknown> {
+async function dispatchRunX(caller: Caller, msg: RunXMessage): Promise<unknown> {
+  const callerRuntimeID = caller.meta.id;
   if (msg.depth > RUN_MAX_DEPTH) {
     throw new Error(`ctx.${msg.op}: run depth limit exceeded (${RUN_MAX_DEPTH})`);
   }
@@ -1335,7 +1351,10 @@ async function dispatchRunX(callerRuntimeID: string, msg: RunXMessage): Promise<
   };
   let res: InvokeResponse;
   try {
-    res = await runtime.invoke(targetID, invokeReq);
+    // Said by the worker, so held to what a nested call can be.
+    const depth = Number.isInteger(msg.depth) && msg.depth > 0 ? msg.depth : 1;
+    caller.meta.nesting++;
+    res = await runtime.invoke(targetID, invokeReq, { caller, depth }).finally(() => caller.meta.nesting--);
   } catch (err) {
     throw err instanceof Error ? err : new Error(String(err));
   }
@@ -1544,7 +1563,7 @@ class FunctionRuntime {
     const attach = (target: Worker): void => wireWorker(target, route, onCrash);
     const meta: ScriptMetadata = {
       id,
-      worker: null, warming: null, reviveFailure: null, leased: 0, idle: null, spec, attach, reuse: null,
+      worker: null, warming: null, reviveFailure: null, leased: 0, since: 0, nesting: 0, idle: null, spec, attach, reuse: null,
       lastUsed: Date.now(),
       createdAt: new Date(),
       invocations: 0,
@@ -1605,7 +1624,7 @@ class FunctionRuntime {
         // pod) falls back to an HTTP self-call to the gateway's
         // /internal/invoke route. Out of scope for the in-process tests;
         // the gateway side already supports the route.
-        if (typeof msg.rpcId === "number") void serveRpc(worker, "runXResult", msg.rpcId, () => dispatchRunX(meta.id, msg as RunXMessage), runXFailure);
+        if (typeof msg.rpcId === "number") void serveRpc(worker, "runXResult", msg.rpcId, () => dispatchRunX({ meta, worker }, msg as RunXMessage), runXFailure);
         return;
       }
 
@@ -1630,8 +1649,6 @@ class FunctionRuntime {
 
       settleReply(meta.pending, msg, metrics, worker);
       meta.reuse?.settled(worker);
-      // A worker nobody is using gives its slot to whoever waits for one.
-      if (requestWorkers.contended && meta.pending.size === 0 && meta.worker === worker) meta.reuse?.retire(worker);
     };
 
     // Permanent error handler: a crash fails the worker's in-flight requests.
@@ -1671,6 +1688,7 @@ class FunctionRuntime {
     if (requestWorkers.adopt(meta.id, booted)) {
       meta.attach(booted);
       meta.worker = booted;
+      meta.since = Date.now();
     } else {
       terminateQuietly(booted, "boot worker");
     }
@@ -1685,18 +1703,24 @@ class FunctionRuntime {
         onFailure: onReviveFailure,
         discard: (worker) => requestWorkers.end(meta.id, worker),
       }).then((worker) => {
+        // The first of the calls that waited for it.
+        if (meta.nesting === 0 && meta.pending.size === 0) meta.since = meta.lastUsed = Date.now();
         meta.idle?.start();
         return worker;
       });
     if (evictWhenIdle && WARM_IDLE_TTL_MS > 0) this.watchIdle(meta);
   }
 
-  // Frees one slot: the kept worker that has had no call for the longest.
-  reclaimIdleWorker(): void {
-    const idle = [...this.scripts.values()]
-      .filter((s) => s.worker && s.reuse && s.leased === 0 && s.pending.size === 0)
-      .sort((a, b) => a.lastUsed - b.lastUsed)[0];
-    if (idle?.worker) idle.reuse?.retire(idle.worker);
+  // Calls wait for a place: kept workers give theirs up. One that has calls takes
+  // no new ones and leaves when they are done.
+  reclaimWorkers(wanted: number): void {
+    const holders = [...this.scripts.values()]
+      .filter((s) => s.worker && s.reuse)
+      .map((s) => ({ meta: s, since: s.since, lastUsed: s.lastUsed, busy: s.leased > 0 || s.pending.size > 0, waiting: s.nesting > 0 }));
+    for (const { meta } of pickToLeave(holders, wanted, Date.now())) {
+      requestWorkers.noteAsked();
+      if (meta.worker) meta.reuse?.retire(meta.worker);
+    }
   }
 
   // EXC-339: gives up a warm worker nobody used for the TTL. A request starting after
@@ -1724,10 +1748,14 @@ class FunctionRuntime {
     if (replaced.worker) replaced.reuse?.retire(replaced.worker);
   }
 
-  async invoke(id: string, req: InvokeRequest): Promise<InvokeResponse> {
+  // `nested` is given only for a call that a function made, never from a request.
+  async invoke(id: string, req: InvokeRequest, nested?: Nested): Promise<InvokeResponse> {
     const script = this.scripts.get(id);
     if (!script) throw new Error(`function not found: ${id}`);
-    return await this.invokeOnce(script, req, extractInheritedTxnRefId(req));
+    // A function that calls itself is answered by the worker that asked, which
+    // is there until that call is done, whatever replaces it for others.
+    const own = nested?.caller.meta.id === id && nested.caller.meta.reuse ? nested.caller : null;
+    return await this.invokeOnce(own?.meta ?? script, req, extractInheritedTxnRefId(req), nested?.depth ?? 0, own?.worker);
   }
 
   /**
@@ -1738,6 +1766,8 @@ class FunctionRuntime {
     script: ScriptMetadata,
     req: InvokeRequest,
     inheritedTxnRefId: string,
+    depth: number,
+    callerWorker?: Worker,
   ): Promise<InvokeResponse> {
     const id = script.id;
     script.invocations++;
@@ -1767,20 +1797,31 @@ class FunctionRuntime {
     script.leased++;
     script.idle?.touch();
     script.lastUsed = Date.now();
-    let turn = false;
+    let turns: WorkerSlots | null = null;
+    // Redeployed or deleted while this call waited: it runs on what is there now.
+    const movedOn = async (): Promise<InvokeResponse> => {
+      await finalize("error");
+      const current = this.scripts.get(id);
+      if (!current) throw new Error(`function not found: ${id}`);
+      return await this.invokeOnce(current, req, inheritedTxnRefId, depth);
+    };
+    const replaced = () => !callerWorker && this.scripts.get(id) !== script;
     try {
       if (script.reuse) {
-        await script.reuse.turns.acquire(TURN_WAIT_MS);
-        turn = true;
-        // Redeployed or deleted while this call waited for its turn.
-        const current = this.scripts.get(id);
-        if (current !== script) {
-          await finalize("error");
-          if (!current) throw new Error(`function not found: ${id}`);
-          return await this.invokeOnce(current, req, inheritedTxnRefId);
-        }
+        const slots = script.reuse.turns(depth);
+        await slots.acquire(TURN_WAIT_MS);
+        turns = slots;
+        if (replaced()) return await movedOn();
       }
-      lease = await leaseWorker(script, requestWorkers);
+      if (callerWorker) {
+        lease = { worker: callerWorker, release: () => {} };
+      } else {
+        lease = await leaseWorker(script, requestWorkers).catch((err: unknown) => {
+          if (script.reuse && replaced()) return null;
+          throw err;
+        });
+        if (!lease) return await movedOn();
+      }
       const worker = lease.worker;
       res = await new Promise<InvokeResponse>((resolve, reject) => {
         const timeout = setTimeout(() => {
@@ -1802,8 +1843,9 @@ class FunctionRuntime {
       throw err;
     } finally {
       lease?.release();
-      if (turn) script.reuse?.turns.release();
+      turns?.release();
       script.leased--;
+      script.lastUsed = Date.now();
       script.idle?.touch();
     }
 
@@ -1917,7 +1959,7 @@ const MEMORY = memoryBudget(Deno.env);
 const requestWorkers = createRequestWorkers(Deno.env, bootWorker, MEMORY);
 const REUSE_LIMITS = reuseLimits(Deno.env, MEMORY);
 const runtime = new FunctionRuntime();
-requestWorkers.reclaim = () => runtime.reclaimIdleWorker();
+requestWorkers.reclaim = (wanted) => runtime.reclaimWorkers(wanted);
 
 // Reactive subscriptions live in graphql now (Phase 15a). This runtime is
 // pure RPC: HTTP /invoke + the Phase 15b `{result, reads}` envelope is

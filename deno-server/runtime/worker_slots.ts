@@ -29,8 +29,9 @@ export class WorkerSlots {
     return this.held >= this.limit;
   }
 
-  get contended(): boolean {
-    return this.waiters.length > 0;
+  /** How many wait for a slot. */
+  get waiting(): number {
+    return this.waiters.length;
   }
 
   /** A slot at once, or none. */

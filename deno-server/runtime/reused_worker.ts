@@ -55,14 +55,23 @@ const CRASH_SETTLE_MS = 100;
 const NOT_RUN = "runtime busy: the function's worker was restarted before this call ran, try again";
 
 export class ReusedWorker {
-  /** Turns for calls on the one worker. */
-  readonly turns: WorkerSlots;
+  // Turns by nesting depth, so that a call made by a call never waits for a turn
+  // its caller holds. The depth limit bounds how many there can be.
+  private readonly byDepth = new Map<number, WorkerSlots>();
   private readonly calls = new WeakMap<Worker, number>();
   private readonly draining = new Set<Worker>();
   private readonly pings = new Map<Worker, number>();
 
-  constructor(private readonly fn: Host, private readonly pool: Pool, private readonly limits: ReuseLimits) {
-    this.turns = new WorkerSlots(limits.maxInFlight, limits.maxInFlight * 4);
+  constructor(private readonly fn: Host, private readonly pool: Pool, private readonly limits: ReuseLimits) {}
+
+  /** Turns for calls on the one worker; `depth` 0 is a call from outside. */
+  turns(depth: number): WorkerSlots {
+    let turns = this.byDepth.get(depth);
+    if (!turns) {
+      turns = new WorkerSlots(this.limits.maxInFlight, this.limits.maxInFlight * 4);
+      this.byDepth.set(depth, turns);
+    }
+    return turns;
   }
 
   /** No new calls go to `worker`; it is stopped once those it holds are done. */

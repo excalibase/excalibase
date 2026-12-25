@@ -5,6 +5,7 @@
 import { requestWorkerCap } from "./worker_budget.ts";
 import { type BootedWorker, terminateQuietly, type WorkerSpec } from "./worker_boot.ts";
 import { WorkerSlots } from "./worker_slots.ts";
+import { IDLE_GRACE_MS, MIN_HOLD_MS } from "./rotation.ts";
 
 export class RequestWorkers {
   private readonly slots: WorkerSlots;
@@ -16,8 +17,11 @@ export class RequestWorkers {
   // still booting at that moment can tell it is no longer wanted.
   private readonly stoppedAt = new Map<string, number>();
   private clock = 0;
-  // Stops one kept worker that has no call, when a slot is wanted; see ReusedWorker.
-  reclaim: () => void = () => {};
+  // Asks up to `wanted` kept workers to give up their places; see pickToLeave.
+  reclaim: (wanted: number) => void = () => {};
+  // When kept workers were asked to leave for calls that are still waiting.
+  private asked: number[] = [];
+  private watching = false;
 
   constructor(
     private readonly limit: number,
@@ -40,9 +44,10 @@ export class RequestWorkers {
       this.forgetIfIdle(owner);
       throw err;
     });
-    this.makeRoom();
     try {
-      await this.slots.acquire(this.waitMs);
+      const slot = this.slots.acquire(this.waitMs);
+      this.watchWaiting();
+      await slot;
     } catch (err) {
       this.giveBack(owner, false);
       throw err;
@@ -64,9 +69,33 @@ export class RequestWorkers {
     return booted.worker;
   }
 
-  /** With no slot free, ask for an idle kept worker to be stopped. */
+  /** With no slot free, ask for a kept worker to be stopped, for a boot that takes no slot. */
   makeRoom(): void {
-    if (this.slots.full) this.reclaim();
+    if (this.slots.full) this.reclaim(1);
+  }
+
+  // While calls wait for a slot, kept workers are asked to leave, one for each.
+  // One asked a while ago and still finishing its calls no longer counts.
+  private watchWaiting(): void {
+    if (this.watching || this.slots.waiting === 0) return;
+    this.watching = true;
+    const look = () => {
+      if (this.slots.waiting === 0) {
+        this.asked = [];
+        this.watching = false;
+        return;
+      }
+      const now = Date.now();
+      this.asked = this.asked.filter((at) => now - at < MIN_HOLD_MS);
+      this.reclaim(this.slots.waiting - this.asked.length);
+      setTimeout(look, IDLE_GRACE_MS);
+    };
+    look();
+  }
+
+  /** A kept worker was asked to leave for a waiting call. */
+  noteAsked(): void {
+    if (this.slots.waiting > 0) this.asked.push(Date.now());
   }
 
   /** Count a worker booted elsewhere (at deploy) if there is room for it now. */
@@ -79,11 +108,6 @@ export class RequestWorkers {
     own.tryAcquire();
     this.track(owner, worker);
     return true;
-  }
-
-  /** Whether a request is waiting for a slot of the pool. */
-  get contended(): boolean {
-    return this.slots.contended;
   }
 
   private track(owner: string, worker: Worker): void {

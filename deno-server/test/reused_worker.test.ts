@@ -5,6 +5,7 @@ import { assertEquals, assertNotEquals } from "https://deno.land/std@0.224.0/ass
 import { makeUnsignedJwt, type RuntimeHandle, startRuntime } from "./harness.ts";
 import { ReusedWorker, reuseLimits } from "../runtime/reused_worker.ts";
 import { BusyError } from "../runtime/worker_slots.ts";
+import { pickToLeave } from "../runtime/rotation.ts";
 
 const NO_SANITIZE = { sanitizeOps: false, sanitizeResources: false };
 
@@ -292,4 +293,99 @@ Deno.test({
     }
   },
   ...NO_SANITIZE,
+});
+
+// Callers that keep a function busy: each sends its next call as soon as one is answered.
+function keepBusy(rt: RuntimeHandle, id: string, callers: number, wait: number) {
+  const seen: Answer[] = [];
+  let on = true;
+  const loops = Array.from({ length: callers }, async (_, i) => {
+    await sleep(i * wait / callers);
+    while (on) seen.push(await call(rt, id, { wait }));
+  });
+  return { seen, stop: async () => { on = false; await Promise.all(loops); } };
+}
+
+reuseTest("functions that are busy all the time give up their places to another", { maxRequestWorkers: 2 }, async (rt) => {
+  for (const id of ["p__a", "p__b", "p__c"]) assertEquals((await rt.deploy(id, PROBE)).status, 201);
+  const busy = [keepBusy(rt, "p__a", 3, 900), keepBusy(rt, "p__b", 3, 900)];
+  await sleep(1500);
+  const others = [];
+  for (let i = 0; i < 4; i++) others.push((await call(rt, "p__c")).status);
+  for (const b of busy) await b.stop();
+  assertEquals(others, [200, 200, 200, 200]);
+  assertEquals(busy.flatMap((b) => b.seen).filter((a) => a.status !== 200), []);
+});
+
+reuseTest("more busy functions than places are all answered, many calls to a worker", { maxRequestWorkers: 2 }, async (rt) => {
+  const ids = ["p__a", "p__b", "p__c", "p__d", "p__e"];
+  for (const id of ids) assertEquals((await rt.deploy(id, PROBE)).status, 201);
+  const busy = ids.map((id) => keepBusy(rt, id, 2, 5));
+  await sleep(6000);
+  for (const b of busy) await b.stop();
+  const all = busy.flatMap((b) => b.seen);
+  assertEquals(all.filter((a) => a.status !== 200), []);
+  assertEquals(busy.filter((b) => b.seen.length < 20).length, 0, `${busy.map((b) => b.seen.length)}`);
+  const workers = new Set(all.map((a) => a.body.boot)).size;
+  assertEquals(all.length / workers > 20, true, `${all.length} calls on ${workers} workers`);
+});
+
+Deno.test("workers leave idle first, then busy ones, those waiting for their own calls last, oldest first", () => {
+  const holder = (name: string, since: number, busy: boolean, waiting = false) => ({ name, since, lastUsed: 0, busy, waiting });
+  const all = [holder("young", 900, true), holder("waits", 0, true, true), holder("busy", 100, true), holder("old", 0, true), holder("idle", 900, false)];
+  assertEquals(pickToLeave(all, 9, 1000).map((h) => h.name), ["idle", "old", "busy", "waits"]);
+  assertEquals(pickToLeave(all, 1, 1000).map((h) => h.name), ["idle"]);
+  assertEquals(pickToLeave(all, -1, 1000), []);
+});
+
+// `levels` calls deep into itself.
+const SELF = `
+globalThis.__excalibase_default = {
+  kind: "action",
+  args: { parse: (a) => a },
+  handler: async (ctx, { levels, wide }) => {
+    if (levels === 0) return 1;
+    const next = () => ctx.runAction({ moduleName: "self", exportName: "default" }, { levels: levels - 1, wide: 1 });
+    const all = await Promise.all(Array.from({ length: wide ?? 1 }, next));
+    return all.reduce((sum, n) => sum + n, 0);
+  },
+};`;
+
+for (const [name, env] of [
+  ["its turns are all taken", { EXCALIBASE_WORKER_MAX_IN_FLIGHT: "2" }],
+  ["its worker is due to be replaced", { EXCALIBASE_WORKER_MAX_CALLS: "1" }],
+] as const) {
+  Deno.test({
+    name: `a function calls itself when ${name}`,
+    async fn() {
+      const rt = await startRuntime({ v2Enabled: true, maxRequestWorkers: 2, env });
+      try {
+        assertEquals((await rt.deploy("p__self", SELF)).status, 201);
+        const started = performance.now();
+        const all = await Promise.all([1, 2].map(() => rt.invoke("p__self", { args: { levels: 3 } })));
+        assertEquals(all.map((r) => r.body), ['{"data":1}', '{"data":1}']);
+        const wide = await rt.invoke("p__self", { args: { levels: 1, wide: 8 } });
+        assertEquals(wide.body, '{"data":8}');
+        // Calls made by calls are bounded too: past the turns and their queue they are refused.
+        if ("EXCALIBASE_WORKER_MAX_IN_FLIGHT" in env) {
+          assertEquals((await rt.invoke("p__self", { args: { levels: 1, wide: 40 } })).body, '{"error":"internal error"}');
+        }
+        assertEquals(performance.now() - started < 8000, true, "a call waited for a turn its caller held");
+      } finally {
+        await rt.stop();
+      }
+    },
+    ...NO_SANITIZE,
+  });
+}
+
+reuseTest("a call waiting for a worker to start at a redeploy runs on the new version", { warmIdleTtlMs: 300 }, async (rt) => {
+  const slowStart = `await new Promise((r) => setTimeout(r, 1500));\n${PROBE}`;
+  assertEquals((await rt.deploy("p__probe", slowStart, { WHO: "one" })).status, 201);
+  await sleep(900);
+  const waiting = call(rt, "p__probe");
+  await sleep(200);
+  assertEquals((await rt.deploy("p__probe", PROBE, { WHO: "two" })).status, 201);
+  const answer = await waiting;
+  assertEquals([answer.status, answer.body.env], [200, "two"]);
 });
