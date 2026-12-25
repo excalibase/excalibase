@@ -161,6 +161,7 @@ func TestAClusterNeverGuessesTheBackupOfATransactionOrName(t *testing.T) {
 func backupOfMajor(name string, major int64, barmanID string) *unstructured.Unstructured {
 	obj := cnpgBackup(name, "src-postgres", "completed", barmanID)
 	_ = unstructured.SetNestedField(obj.Object, major, "status", "majorVersion")
+	_ = unstructured.SetNestedField(obj.Object, "0/4000100", "status", "endLSN")
 	return obj
 }
 
@@ -175,5 +176,29 @@ func TestAClusterCountsOnlyBackupsOfTheMajorItRuns(t *testing.T) {
 	target, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
 	if err != nil || target["backupID"] != "20261007T120000" {
 		t.Errorf("got %v %v, want the backup of the running major", target, err)
+	}
+}
+
+// EXC-1291: the position staging was asked for, older than each of several backups, is refused before anything
+// is touched. CloudNativePG starts from a backup only if it ended strictly before the position, so one that
+// ended at it is no start either; naming that backup stays open.
+func TestAClusterRefusesAnLSNNoBackupEndedBefore(t *testing.T) {
+	ctx := context.Background()
+	adapter, mock := inPlaceAdapter(t, "completed")
+	for name, end := range map[string]string{"first": "0/4000100", "second": "0/6000100"} {
+		backup := backupOfMajor(name, 17, "20261007T120000")
+		_ = unstructured.SetNestedField(backup.Object, end, "status", "endLSN")
+		withSourceBackup(mock, backup)
+	}
+	for _, lsn := range []string{"0/3000000", "0/4000100"} {
+		req := domain.RestoreRequest{TargetLSN: lsn}
+		requireRefusedPosition(t, "check "+lsn, adapter.CheckRestoreTarget(ctx, backedUpSource(), req), positionBackupTooNew)
+		_, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
+		requireRefusedPosition(t, "in place "+lsn, err, positionBackupTooNew)
+	}
+	for _, req := range []domain.RestoreRequest{{TargetLSN: "0/4000101"}, {TargetLSN: "0/4000100", BackupID: "first"}} {
+		if _, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req); err != nil {
+			t.Errorf("%s from %q: %v", req.TargetLSN, req.BackupID, err)
+		}
 	}
 }
