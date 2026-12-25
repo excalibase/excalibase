@@ -7,7 +7,6 @@ import (
 	"log"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -264,28 +263,6 @@ func (p *MySQLProvisioner) ForgetEndUserSessions(ctx context.Context, namespace,
 func (p *MySQLProvisioner) SetUserPassword(ctx context.Context, namespace, projectID, user, password string) error {
 	if err := p.execSecret(ctx, namespace, projectID, MySQLAlterUserSQL(user, password), password); err != nil {
 		return fmt.Errorf("set the %s password: %w", user, err)
-	}
-	return nil
-}
-
-// SetUserPasswords sets several platform users' passwords in one batch, and
-// takes away excalibase_app's old auth read grant (EXC-628).
-func (p *MySQLProvisioner) SetUserPasswords(ctx context.Context, namespace, projectID string, passwords map[string]string) error {
-	users := make([]string, 0, len(passwords))
-	for user := range passwords {
-		users = append(users, user)
-	}
-	sort.Strings(users)
-	var statements strings.Builder
-	secrets := make([]string, 0, len(users))
-	for _, user := range users {
-		statements.WriteString(MySQLAlterUserSQL(user, passwords[user]) + "\n")
-		secrets = append(secrets, passwords[user])
-	}
-	// This is the in-place restore's reset; the backup may predate EXC-628.
-	statements.WriteString(MySQLAppAuthRevokeSQL + "\n")
-	if err := p.execSecret(ctx, namespace, projectID, statements.String(), secrets...); err != nil {
-		return fmt.Errorf("set the platform users' passwords: %w", err)
 	}
 	return nil
 }

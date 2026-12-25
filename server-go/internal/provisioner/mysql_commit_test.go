@@ -77,9 +77,6 @@ func TestUserStatementsAreNotSentWhileTheCopiesFill(t *testing.T) {
 		"set one password": func(p *MySQLProvisioner) error {
 			return p.SetUserPassword(context.Background(), mysqlTestNS, mysqlTestProject, MySQLUserAuthAdmin, "pw")
 		},
-		"set passwords": func(p *MySQLProvisioner) error {
-			return p.SetUserPasswords(context.Background(), mysqlTestNS, mysqlTestProject, map[string]string{MySQLUserApp: "pw"})
-		},
 		"create the platform users": func(p *MySQLProvisioner) error {
 			return p.EnsurePlatformUsers(context.Background(), mysqlTestNS, mysqlTestProject, "app", MySQLPasswords{Admin: "a", App: "b", AuthAdmin: "c", Watcher: "d"})
 		},

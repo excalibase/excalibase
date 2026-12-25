@@ -208,26 +208,6 @@ func TestDockerMySQLPlatformUsersGoOnStdinAndAFailureIsScrubbed(t *testing.T) {
 	}
 }
 
-func TestDockerMySQLSetsSeveralPasswordsInOneBatch(t *testing.T) {
-	engine := newFakeEngine()
-	p := newTestDockerMySQL(engine)
-	result := provisionDockerMySQL(t, engine)
-	before := len(engine.stdin)
-	if err := p.SetUserPasswords(context.Background(), result.Namespace, "p1", map[string]string{"admin": "a1", "excalibase_app": "b2"}); err != nil {
-		t.Fatalf("SetUserPasswords: %v", err)
-	}
-	if len(engine.stdin) != before+1 {
-		t.Fatalf("want one batch, got %d", len(engine.stdin)-before)
-	}
-	if batch := engine.stdin[before]; !strings.Contains(batch, "'admin'@'%' IDENTIFIED BY 'a1'") || !strings.Contains(batch, "'excalibase_app'@'%' IDENTIFIED BY 'b2'") {
-		t.Fatalf("batch:\n%s", batch)
-	}
-	// EXC-628: the restore's batch also takes away an old auth read grant.
-	if batch := engine.stdin[before]; !strings.Contains(batch, MySQLAppAuthRevokeSQL) {
-		t.Fatalf("batch keeps excalibase_app's auth access:\n%s", batch)
-	}
-}
-
 func TestDockerMySQLClientWorkIsReadOverTheSocket(t *testing.T) {
 	engine := newFakeEngine()
 	p := newTestDockerMySQL(engine)

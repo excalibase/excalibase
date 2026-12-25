@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -188,9 +189,9 @@ func mysqlVerifyConfig(inst *domain.DatabaseInstance, username, password string,
 	return config, nil
 }
 
-// reapplyMySQLCredentials sets every filed platform login back to its vault
-// password after the database was replaced by a backup of another time, and
-// refiles the server CA, which a replaced single-host volume issues anew.
+// reapplyMySQLCredentials puts the filed platform logins back after the database was replaced by a backup of
+// another time, and refiles the server CA, which a replaced single-host volume issues anew. The backup may lack
+// a login made since, or hold it locked, so each is created, set, unlocked and granted as vault has it.
 func (s *ProvisioningService) reapplyMySQLCredentials(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if _, err := s.refileMySQLServerCA(ctx, inst); err != nil {
 		return err
@@ -199,33 +200,25 @@ func (s *ProvisioningService) reapplyMySQLCredentials(ctx context.Context, inst 
 	if err != nil {
 		return err
 	}
-	passwords := map[string]string{}
-	for _, role := range []string{roleAdmin, roleAuthAdmin, roleApp, roleWatcher, roleReader, roleRuntime} {
-		path := vaultCredentialPath(inst.ProjectID, role)
-		if !filed[path] {
-			continue
-		}
-		record, err := s.vault.Get(path)
-		if err != nil {
-			return fmt.Errorf("read %s credential: %w", role, err)
-		}
-		if record["password"] == "" {
-			return fmt.Errorf("the filed %s credential has no password", role)
-		}
-		passwords[record["username"]] = record["password"]
-	}
-	if len(passwords) == 0 {
+	if len(filed) == 0 {
 		return nil
+	}
+	passwords, _, err := s.filedMySQLPasswords(inst.ProjectID, filed)
+	if err != nil {
+		return err
+	}
+	// These are created whatever their password is, so an empty one must stop here.
+	if passwords.App == "" || passwords.AuthAdmin == "" || passwords.Watcher == "" {
+		return errors.New("a platform login has no password filed")
 	}
 	mysql, err := s.mysqlServerOf()
 	if err != nil {
 		return err
 	}
-	if err := mysql.SetUserPasswords(ctx, inst.Namespace, inst.ProjectID, passwords); err != nil {
+	if err := mysql.EnsurePlatformUsers(ctx, inst.Namespace, inst.ProjectID, inst.DatabaseName, passwords); err != nil {
 		return err
 	}
-	// The backup's grants may predate escaping: the next reconcile sets them again.
-	return s.clearMySQLGrantsMark(inst.ProjectID)
+	return s.markMySQLGrantsEscaped(inst.ProjectID)
 }
 
 // ownerPasswordOrNew is the password the customer's create request carried, or a new one.

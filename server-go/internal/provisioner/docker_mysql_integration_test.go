@@ -62,23 +62,15 @@ func TestDockerMySQLProjectServesTLSClientsFromTheHost(t *testing.T) {
 	assertAuthAdminIsConfinedToAuth(ctx, t, docker, result.Namespace, passwords.AuthAdmin, verified)
 	assertAppCannotReadAuth(ctx, t, docker, result.Namespace, passwords.App, verified)
 	// EXC-628: a cluster restored from before EXC-628 carries the old read
-	// grant. The in-place restore's password reset and a re-registration
-	// each take it away.
-	oldGrant := "GRANT SELECT ON `auth`.* TO 'excalibase_app'@'%';"
-	for name, reapply := range map[string]func() error{
-		"restore password reset": func() error {
-			return p.SetUserPasswords(ctx, result.Namespace, projectID, map[string]string{MySQLUserApp: passwords.App})
-		},
-		"re-registration": func() error { return p.EnsurePlatformUsers(ctx, result.Namespace, projectID, "shop", passwords) },
-	} {
-		if err := p.runSecret(ctx, result.Namespace, oldGrant); err != nil {
-			t.Fatalf("plant the old grant: %v", err)
-		}
-		if err := reapply(); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		assertAppCannotReadAuth(ctx, t, docker, result.Namespace, passwords.App, verified)
+	// grant. Setting the platform users again, as an in-place restore does,
+	// takes it away.
+	if err := p.runSecret(ctx, result.Namespace, "GRANT SELECT ON `auth`.* TO 'excalibase_app'@'%';"); err != nil {
+		t.Fatalf("plant the old grant: %v", err)
 	}
+	if err := p.EnsurePlatformUsers(ctx, result.Namespace, projectID, "shop", passwords); err != nil {
+		t.Fatalf("set the platform users again: %v", err)
+	}
+	assertAppCannotReadAuth(ctx, t, docker, result.Namespace, passwords.App, verified)
 
 	plain := mysqlFromHost(ctx, t, docker, result.Namespace, passwords.Admin, nil)
 	if err := plain.PingContext(ctx); err == nil {
