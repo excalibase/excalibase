@@ -167,6 +167,18 @@ func (t *MigrationHistoryTable) Resolve(ctx context.Context, record domain.Migra
 	return rows == 1, err
 }
 
+// SaveTransaction sets only the transaction of a RUNNING row, so it never undoes a settlement made in between.
+func (t *MigrationHistoryTable) SaveTransaction(ctx context.Context, projectID, id, transactionID, database string) (bool, error) {
+	res, err := t.db.ExecContext(ctx,
+		`UPDATE migration_history_records SET record = record || jsonb_build_object('transactionId', $3::text, 'transactionDatabase', $4::text) WHERE project_id = $1 AND id = $2 AND record->>'status' = 'RUNNING'`,
+		projectID, id, transactionID, database)
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows == 1, err
+}
+
 // Heartbeat sets only heartbeatAt of a RUNNING row, so it never undoes a settlement made in between.
 func (t *MigrationHistoryTable) Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error) {
 	stamp, err := json.Marshal(domain.UTCTime{Time: at})

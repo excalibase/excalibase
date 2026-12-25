@@ -309,6 +309,10 @@ func (alwaysTaken) Insert(context.Context, domain.MigrationRecord) (bool, error)
 
 type failingTable struct{ err error }
 
+func (f failingTable) SaveTransaction(context.Context, string, string, string, string) (bool, error) {
+	return false, f.err
+}
+
 func (f failingTable) Insert(context.Context, domain.MigrationRecord) (bool, error) {
 	return false, f.err
 }

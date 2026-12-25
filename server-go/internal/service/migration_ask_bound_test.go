@@ -119,7 +119,7 @@ func TestPostgresSession_ALostCommitIsNotAskedAboutOnTheRunsConnection(t *testin
 	defer session.runDB.Close()
 
 	err := answeredSoon(t, func() error {
-		return session.Exec(context.Background(), domain.MigrationRequest{Version: "V1", SQL: "SELECT 1"}, time.Minute)
+		return session.Exec(context.Background(), domain.MigrationRequest{Version: "V1", SQL: "SELECT 1"}, time.Minute, nil)
 	})
 
 	var unknown *schema.CommitUnknownError

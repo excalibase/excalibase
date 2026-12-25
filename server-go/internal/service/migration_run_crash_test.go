@@ -21,11 +21,11 @@ type panicking struct {
 	inExec, inClose bool
 }
 
-func (p panicking) Exec(ctx context.Context, req domain.MigrationRequest, limit time.Duration) error {
+func (p panicking) Exec(ctx context.Context, req domain.MigrationRequest, limit time.Duration, save saveTransaction) error {
 	if p.inExec {
 		panic(panicText)
 	}
-	return p.fakeSession.Exec(ctx, req, limit)
+	return p.fakeSession.Exec(ctx, req, limit, save)
 }
 
 func (p panicking) Close() {

@@ -50,6 +50,8 @@ type LockPolicy struct {
 	Backoff time.Duration
 	// askOn opens the pool a lost COMMIT is asked about on; nil asks on the run's own.
 	askOn func() (*sql.DB, error)
+	// beforeCommit, when set, keeps the TransactionRef somewhere lasting; its error stops the COMMIT.
+	beforeCommit func(context.Context, TransactionRef) error
 }
 
 // AskingOn is the policy with a pool of its own for asking about a lost COMMIT, closed after the question. lib/pq does

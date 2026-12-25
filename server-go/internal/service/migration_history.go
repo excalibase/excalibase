@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/security"
 )
 
@@ -39,6 +40,9 @@ type MigrationHistoryStore interface {
 	// Settle replaces a RUNNING record by its final form. It reports false, writing nothing, when the row is
 	// missing or no longer RUNNING: the first settlement stays.
 	Settle(ctx context.Context, record domain.MigrationRecord) (bool, error)
+	// SaveTransaction writes on a RUNNING record the transaction whose COMMIT is about to be sent, and nothing else;
+	// false means the record is no longer RUNNING.
+	SaveTransaction(ctx context.Context, projectID, id string, transactionID, database string) (bool, error)
 	// Resolve replaces a record whose outcome is unknown with what the database has since said; false means it no
 	// longer is unknown.
 	Resolve(ctx context.Context, record domain.MigrationRecord) (bool, error)
@@ -210,6 +214,11 @@ func (h *MigrationHistory) Get(ctx context.Context, projectID, id string) (*doma
 // Settle saves the final form of a RUNNING record; false means another settler was first.
 func (h *MigrationHistory) Settle(ctx context.Context, record domain.MigrationRecord) (bool, error) {
 	return h.table.Settle(ctx, record)
+}
+
+// SaveTransaction keeps the transaction of a RUNNING record; false means it is no longer RUNNING.
+func (h *MigrationHistory) SaveTransaction(ctx context.Context, projectID, id string, ref schema.TransactionRef) (bool, error) {
+	return h.table.SaveTransaction(ctx, projectID, id, ref.ID, ref.Database)
 }
 
 // Resolve saves what the database said about a record whose outcome was unknown; false means another was first.

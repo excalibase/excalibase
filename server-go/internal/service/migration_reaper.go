@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/schema"
 )
 
 // reapAttemptTimeout bounds one look into a project's database for a dead run's sessions.
@@ -106,31 +107,70 @@ func (s *MigrationService) reap(ctx context.Context, listed domain.MigrationReco
 	if err != nil || record == nil || record.Status != migrationStatusRunning || !s.orphaned(*record) {
 		return false, err
 	}
-	ended, err := s.endSessions(ctx, *record)
+	inst, ended, err := s.endSessions(ctx, *record)
 	if err != nil {
 		return false, err
 	}
-	rolledBack := record.Atomic && slices.ContainsFunc(ended, reapedBackend.working)
-	final := *record
-	final.Status = migrationStatusFailed
-	sentence := "The migration was interrupted when the service restarted. " + interruptedPartial
-	if rolledBack {
-		sentence = "The migration was interrupted when the service restarted. " + interruptedRolledBack
+	// The owner may have saved its transaction since the read above; with its sessions gone this read is the last word.
+	record, err = s.history.Get(ctx, listed.ProjectID, listed.ID)
+	if err != nil || record == nil || record.Status != migrationStatusRunning {
+		return false, err
 	}
-	final.ErrorMessage, final.Output = sentence, sentence
-	return s.history.Settle(ctx, final)
+	return s.history.Settle(ctx, s.interrupted(ctx, inst, *record, ended))
 }
 
-// endSessions ends what a dead run left in its project's database. A project that no longer exists has nothing to end.
-func (s *MigrationService) endSessions(ctx context.Context, record domain.MigrationRecord) ([]reapedBackend, error) {
+const interruptedByRestart = "The migration was interrupted when the service restarted. "
+
+// interrupted is the final record of a dead run. A run that saved its transaction may have sent COMMIT, so only the
+// database says what became of it. One without never sent it, and ending a working session rolls it back; a record
+// of a release that saved nothing cannot tell the two apart, so no rollback is claimed for it.
+func (s *MigrationService) interrupted(ctx context.Context, inst *domain.DatabaseInstance, record domain.MigrationRecord, ended []reapedBackend) domain.MigrationRecord {
+	final := record
+	final.Status = migrationStatusFailed
+	outcome := interruptedPartial
+	switch {
+	case record.TransactionID != "":
+		return s.askedAfterInterrupt(ctx, inst, final)
+	case record.Atomic && record.SavesTransaction && slices.ContainsFunc(ended, reapedBackend.working):
+		outcome = interruptedRolledBack
+	}
+	final.ErrorMessage, final.Output = interruptedByRestart+outcome, interruptedByRestart+outcome
+	return final
+}
+
+// askedAfterInterrupt settles by the database's answer. Without one the record keeps the transaction, to be asked
+// about again when its version is planned or run.
+func (s *MigrationService) askedAfterInterrupt(ctx context.Context, inst *domain.DatabaseInstance, final domain.MigrationRecord) domain.MigrationRecord {
+	answer := schema.TransactionUnknown
+	if inst != nil {
+		answer = s.ask(ctx, inst, schema.TransactionRef{ID: final.TransactionID, Database: final.TransactionDatabase})
+	}
+	switch answer {
+	case schema.TransactionCommitted:
+		applyOutcome(&final, answer)
+	case schema.TransactionAborted:
+		final.ErrorMessage, final.Output = interruptedByRestart+interruptedRolledBack, interruptedByRestart+interruptedRolledBack
+	default:
+		final.OutcomeUnknown = true
+		final.ErrorMessage, final.Output = interruptedByRestart+commitUnanswered, interruptedByRestart+commitUnanswered
+		return final
+	}
+	final.TransactionID, final.TransactionDatabase = "", ""
+	return final
+}
+
+// endSessions ends what a dead run left in its project's database, and answers that database: nil for a project that
+// no longer exists, which has nothing to end.
+func (s *MigrationService) endSessions(ctx context.Context, record domain.MigrationRecord) (*domain.DatabaseInstance, []reapedBackend, error) {
 	inst, err := s.store.FindByProjectID(record.ProjectID)
 	if err != nil {
-		return nil, fmt.Errorf(readProjectFailed, record.ProjectID, err)
+		return nil, nil, fmt.Errorf(readProjectFailed, record.ProjectID, err)
 	}
 	if inst == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return s.terminate(ctx, inst, migrationTag(record.ID))
+	ended, err := s.terminate(ctx, inst, migrationTag(record.ID))
+	return inst, ended, err
 }
 
 // ReapLeader says whether this replica leads: only the leader reaps.

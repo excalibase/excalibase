@@ -44,6 +44,8 @@ type migrationRun struct {
 
 	mu     sync.Mutex
 	record domain.MigrationRecord
+	// commitOf is the transaction saved for a COMMIT about to be sent; only the run's own goroutine touches it.
+	commitOf schema.TransactionRef
 	// done closes when the result is saved (or given up on) and the lock is released.
 	done      chan struct{}
 	saveError error
@@ -173,7 +175,7 @@ func (r *migrationRun) execute(ctx context.Context) {
 		log.Printf("ERROR: migration %s of %s could not name its database session: %v", r.record.ID, r.record.ProjectID, execErr)
 		execErr = errors.New("The migration could not be started and nothing was run. Run it again.")
 	} else {
-		execErr = r.session.Exec(capped, r.req, s.statementTimeout)
+		execErr = r.session.Exec(capped, r.req, s.statementTimeout, r.saveBeforeCommit)
 		scriptReturned = true
 	}
 	execErr = r.explain(capped, runCtx, execErr)
@@ -181,6 +183,37 @@ func (r *migrationRun) execute(ctx context.Context) {
 		return
 	}
 	r.settle(runCtx, execErr, time.Since(start))
+}
+
+// How often a run tries to keep its transaction before it gives up on the COMMIT.
+const transactionSaveTries = 3
+
+var errCommitNotRecorded = errors.New("The migration was stopped before its commit because the service could not " +
+	"record it. Nothing was applied. Run it again.")
+
+// saveBeforeCommit puts the run's transaction on its RUNNING record, so that whoever settles the run after this
+// process is gone asks the database and does not guess. An error means COMMIT must not be sent.
+func (r *migrationRun) saveBeforeCommit(ctx context.Context, ref schema.TransactionRef) error {
+	s := r.svc
+	wait := s.recordBackoff
+	for try := 1; ; try++ {
+		attemptCtx, cancel := context.WithTimeout(ctx, s.recordTimeout)
+		running, err := s.history.SaveTransaction(attemptCtx, r.projectID, r.id, ref)
+		cancel()
+		switch {
+		case err == nil && running:
+			r.commitOf = ref
+			return nil
+		case err == nil:
+			log.Printf("WARN: migration %s of %s was settled before its COMMIT, which is not sent", r.id, r.projectID)
+			return errCommitNotRecorded
+		case try >= transactionSaveTries || ctx.Err() != nil:
+			log.Printf("ERROR: migration %s of %s: its transaction could not be saved, so it is not committed: %v", r.id, r.projectID, err)
+			return errCommitNotRecorded
+		}
+		time.Sleep(wait)
+		wait *= 2
+	}
 }
 
 // explain turns what stopped a run into a sentence a customer can act on.
@@ -256,7 +289,8 @@ func (r *migrationRun) save(runCtx context.Context, final domain.MigrationRecord
 }
 
 // crashed records a run that panicked as FAILED, in our own words: the panic is for the log only. A script that had
-// returned may have committed, so no rollback is claimed for it. The advice is dropped rather than worked out again,
+// returned may have committed, so no rollback is claimed for it, and one that panicked after its transaction was
+// saved may have sent COMMIT, so it is left to be asked about. The advice is dropped rather than worked out again,
 // since that may be what panicked.
 func (r *migrationRun) crashed(ctx context.Context, cause any, scriptReturned bool) {
 	log.Printf(crashLogFormat, r.id, r.projectID, cause, debug.Stack())
@@ -269,6 +303,11 @@ func (r *migrationRun) crashed(ctx context.Context, cause any, scriptReturned bo
 	final.ErrorMessage = stoppedByOurFault + outcome
 	final.Output = final.ErrorMessage
 	final.AppliedAt, final.Advice, final.SafeSQL, final.Guide = nil, nil, "", ""
+	if !scriptReturned && r.commitOf.ID != "" {
+		final.OutcomeUnknown = true
+		final.TransactionID, final.TransactionDatabase = r.commitOf.ID, r.commitOf.Database
+		final.ErrorMessage, final.Output = stoppedByOurFault+commitUnanswered, stoppedByOurFault+commitUnanswered
+	}
 	// A store that panics again leaves the row RUNNING for the reaper.
 	defer func() {
 		if again := recover(); again != nil {

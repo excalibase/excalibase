@@ -616,9 +616,12 @@ type MigrationRecord struct {
 	HeartbeatAt *UTCTime `json:"heartbeatAt,omitempty"`
 	Replica     string   `json:"replica,omitempty"`
 	Atomic      bool     `json:"atomic,omitempty"`
+	// SavesTransaction is a run that writes TransactionID before it sends COMMIT: without an id it never sent one.
+	SavesTransaction bool `json:"savesTransaction,omitempty"`
 	// OutcomeUnknown is a run whose COMMIT got no answer: its version is not run again by itself.
 	OutcomeUnknown bool `json:"outcomeUnknown,omitempty"`
-	// TransactionID and TransactionDatabase name that run's transaction, so the database can still be asked.
+	// TransactionID and TransactionDatabase name the transaction of a run at or past COMMIT, so the database can
+	// still be asked.
 	TransactionID       string `json:"transactionId,omitempty"`
 	TransactionDatabase string `json:"transactionDatabase,omitempty"`
 }
@@ -626,6 +629,7 @@ type MigrationRecord struct {
 // Public is the record as a customer sees it: without the service's own bookkeeping.
 func (r MigrationRecord) Public() MigrationRecord {
 	r.HeartbeatAt, r.Replica, r.Atomic, r.OutcomeUnknown = nil, "", false, false
+	r.SavesTransaction = false
 	r.TransactionID, r.TransactionDatabase = "", ""
 	return r
 }

@@ -41,7 +41,7 @@ func (p LockPolicy) ExecPostgresAtomicWithin(ctx context.Context, db *sql.DB, sc
 	var affected int64
 	err = p.runExec(ctx, !setsOwnPostgresLockTimeout(script), PostgresSchemaChangeGuide, isPostgresLockTimeout, func() error {
 		var execErr error
-		affected, execErr = execInTx(ctx, conn, settings, script)
+		affected, execErr = execInTx(ctx, conn, settings, script, p.beforeCommit)
 		return execErr
 	})
 	var lost *CommitUnknownError
@@ -71,7 +71,8 @@ func (p LockPolicy) atomicSettings(script string, limit time.Duration) []string 
 	return settings
 }
 
-func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script string) (int64, error) {
+func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script string,
+	save func(context.Context, TransactionRef) error) (int64, error) {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf(beginTxFormat, err)
@@ -90,7 +91,7 @@ func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script str
 		return 0, err
 	}
 	affected, _ := result.RowsAffected()
-	return affected, commitTx(ctx, tx)
+	return affected, commitTx(ctx, tx, save)
 }
 
 const resetAtomicSessionSQL = "RESET lock_timeout; RESET standard_conforming_strings"

@@ -262,6 +262,7 @@ func (s *MigrationService) begin(ctx context.Context, inst *domain.DatabaseInsta
 	record.HeartbeatAt = &domain.UTCTime{Time: now}
 	record.Replica = s.replica
 	record.Atomic = req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL)
+	record.SavesTransaction = record.Atomic
 	if err := s.recordWithRetry(ctx, now, record); err != nil {
 		return nil, nil, fmt.Errorf("save the running migration record: %w", err)
 	}

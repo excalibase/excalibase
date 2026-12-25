@@ -97,12 +97,24 @@ func AskTransaction(ctx context.Context, db *sql.DB, ref TransactionRef) Transac
 	}
 }
 
+// SavingBeforeCommit is the policy that hands the transaction's ref to save before an atomic script's COMMIT is sent,
+// so that whoever outlives this process can still ask the database. When save fails, COMMIT is not sent.
+func (p LockPolicy) SavingBeforeCommit(save func(context.Context, TransactionRef) error) LockPolicy {
+	p.beforeCommit = save
+	return p
+}
+
 // commitTx commits, and marks an error that leaves the outcome unknown with what names the transaction. The id is
 // read first: after a lost answer there is no connection left to read it from.
-func commitTx(ctx context.Context, tx *sql.Tx) error {
+func commitTx(ctx context.Context, tx *sql.Tx, save func(context.Context, TransactionRef) error) error {
 	var ref TransactionRef
 	if err := tx.QueryRowContext(ctx, transactionRefSQL).Scan(&ref.ID, &ref.Database); err != nil {
 		return fmt.Errorf("read the transaction id before COMMIT: %w", err)
+	}
+	if save != nil {
+		if err := save(ctx, ref); err != nil {
+			return err
+		}
 	}
 	err := commitOutcome(tx.Commit())
 	var unknown *CommitUnknownError

@@ -106,6 +106,18 @@ func (m *MemoryMigrationHistoryStore) Resolve(_ context.Context, record domain.M
 	return true, nil
 }
 
+func (m *MemoryMigrationHistoryStore) SaveTransaction(_ context.Context, projectID, id, transactionID, database string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held, ok := m.rows[projectID][id]
+	if !ok || held.Status != migrationStatusRunning {
+		return false, nil
+	}
+	held.TransactionID, held.TransactionDatabase = transactionID, database
+	m.rows[projectID][id] = held
+	return true, nil
+}
+
 func (m *MemoryMigrationHistoryStore) Heartbeat(_ context.Context, projectID, id string, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

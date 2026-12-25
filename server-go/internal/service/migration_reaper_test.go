@@ -48,7 +48,7 @@ func reaperEnv(t *testing.T, atomic bool, age time.Duration) (*asyncEnv, *fakeTe
 	beat := env.clock.Now().Add(-age)
 	rec := domain.MigrationRecord{
 		ID: "mig-1", ProjectID: asyncProject, Version: "V1", SQL: "SELECT 1", Status: migrationStatusRunning,
-		Replica: "pod-dead", Atomic: atomic, StartedAt: &domain.UTCTime{Time: beat}, HeartbeatAt: &domain.UTCTime{Time: beat},
+		Replica: "pod-dead", Atomic: atomic, SavesTransaction: atomic, StartedAt: &domain.UTCTime{Time: beat}, HeartbeatAt: &domain.UTCTime{Time: beat},
 	}
 	if _, err := env.table.Insert(context.Background(), rec); err != nil {
 		t.Fatal(err)
