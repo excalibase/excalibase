@@ -356,7 +356,8 @@ func TestADeletionRefusedByItsBackupBringsSitesAndFunctionsBack(t *testing.T) {
 // A retry by the pause sweep that fails its backup drops the deletion too.
 func TestADeletionDroppedByThePauseSweepBringsSitesAndFunctionsBack(t *testing.T) {
 	l, kept := servingLab(t)
-	l.pauser.pauseErr = errClusterCut
+	// The try before it failed ahead of the database's stop, so the database is still up.
+	l.pauser.stopErr, l.pauser.notStopped = errClusterCut, true
 	_, _ = l.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{})
 	row := l.row(t)
 	row.PauseBackupID, row.PauseBackupAt = "", nil

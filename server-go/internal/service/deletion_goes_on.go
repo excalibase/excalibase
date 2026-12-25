@@ -70,7 +70,9 @@ func deletionRecorded(inst *domain.DatabaseInstance) bool {
 // orGoesOn says that a failed schedule is finished by the platform, when it is.
 func (s *ProvisioningService) orGoesOn(projectID string, err error) error {
 	inst, readErr := s.store.FindByProjectID(projectID)
-	if readErr != nil || inst == nil || !deletionRecorded(inst) {
+	// A deletion that waits for the customer's choice does not go on by itself.
+	var choose *LastBackupError
+	if readErr != nil || inst == nil || !deletionRecorded(inst) || errors.As(err, &choose) {
 		return err
 	}
 	return fmt.Errorf("%w: %w: %w", ErrDeletionStopFailed, ErrDeletionContinues, err)

@@ -38,6 +38,8 @@ var customerSafeFailures = []string{
 	service.LastBackupSentences()[1],
 	service.LastBackupSentences()[2],
 	service.LastBackupSentences()[3],
+	service.LastBackupSentences()[4],
+	service.LastBackupSentences()[5],
 	domain.MsgNoRoomForDatabase,
 	domain.MsgSpaceUncheckedForDatabase,
 	domain.MsgNoRoomForAddedDatabase,

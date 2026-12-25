@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -19,7 +20,7 @@ import (
 const (
 	lastBackupFailedStart = "The project was not deleted: a last backup could not be made. "
 	LastBackupOldFormat   = lastBackupFailedStart + "Your newest backup is from %s. " + lastBackupChoices
-	lastBackupNone        = lastBackupFailedStart + "There is no earlier backup of this database. " + lastBackupChoices
+	lastBackupNone        = lastBackupFailedStart + "No completed backup of this database is listed. " + lastBackupChoices
 	lastBackupUnknown     = lastBackupFailedStart + "We could not check when the newest backup was made. " + lastBackupChoices
 	lastBackupChoices     = "To delete it anyway, delete again and choose to delete without a last backup, " +
 		"which keeps the backups there are, or choose to delete the backups too."
@@ -29,13 +30,17 @@ const (
 	keptEnd   = " To get everything back, cancel the deletion before it is due."
 	// KeptOldFormat names the newest completed backup's time.
 	KeptOldFormat = keptStart + "Your newest backup is from %s." + keptEnd
-	keptNone      = keptStart + "There is no backup of this database." + keptEnd
+	keptNone      = keptStart + "No completed backup of this database is listed." + keptEnd
 	keptUnknown   = keptStart + "We could not check when the newest backup was made." + keptEnd
 )
 
+// lastBackupStopped is for a deletion whose database an earlier try may already have stopped.
+const lastBackupStopped = lastBackupFailedStart + "The database is stopped or stopping. Resume the project to " +
+	"keep it, or delete again. " + lastBackupChoices
+
 // LastBackupSentences are the fixed forms of those words.
 func LastBackupSentences() []string {
-	return []string{lastBackupNone, lastBackupUnknown, keptNone, keptUnknown}
+	return []string{lastBackupNone, lastBackupUnknown, keptNone, keptUnknown, lastBackupStopped, pauseStoppedNoBackup}
 }
 
 // LastBackupError is a deletion given up because no last backup could be made; its text is the customer's.
@@ -169,4 +174,48 @@ func (s *ProvisioningService) sayWhetherALastBackupIsKept(ctx context.Context, i
 	if ok && !inst.DeletionDeleteBackups {
 		inst.FailureReason = teller.KeptWithoutLastBackup(ctx, inst.ProjectID)
 	}
+}
+
+// pauseStoppedNoBackup is the same for a pause that is no deletion's.
+const pauseStoppedNoBackup = "The pause did not complete and the database is stopped or stopping. Resume the " +
+	"project to use it again."
+
+// stopWasAsked reports a recorded step past the point where the database was asked to stop.
+func stopWasAsked(step string) bool {
+	return step == pauseStepStopWorkload || step == pauseStepWithdrawEndpoint || step == pauseStepRestoreReplication
+}
+
+// mayBeStopped reports a retried pause whose database cannot be called running: an earlier try asked it to
+// stop, it is observed stopped, or nothing can say.
+func (s *PauseService) mayBeStopped(pauser provisioner.Pauser, inst *domain.DatabaseInstance) bool {
+	if stopWasAsked(inst.CurrentStep) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), abandonBackupTimeout)
+	defer cancel()
+	stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
+	if err != nil {
+		log.Printf("pause %s: read whether the database is stopped: %v", inst.ProjectID, err)
+	}
+	return stopped || err != nil
+}
+
+// failStoppedWithoutBackup keeps the row PAUSING: the customer resumes, or deletes without a last backup.
+func (s *PauseService) failStoppedWithoutBackup(inst *domain.DatabaseInstance, cause error) error {
+	if errors.Is(cause, storage.ErrProjectDeleting) {
+		return cause
+	}
+	var said error = &automaticRetry{ErrPauseNotObserved, pauseStoppedNoBackup}
+	if inst.PauseReason == PauseReasonDeletion {
+		said = &LastBackupError{Text: lastBackupStopped}
+		if s.lastBackupStillRuns(inst) {
+			said = errDeletionWaitsForBackup
+		}
+	}
+	log.Printf("pause %s: no backup of a database that may be stopped: %v", inst.ProjectID, cause)
+	inst.FailureReason = said.Error()
+	if err := s.persistFrom(inst, string(domain.StatusPausing)); err != nil {
+		return err
+	}
+	return said
 }

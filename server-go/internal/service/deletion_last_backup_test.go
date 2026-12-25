@@ -108,7 +108,7 @@ func TestDeletingTheBackupsTooGoesOnWithoutOneThatFails(t *testing.T) {
 func TestKeepingTheBackupsAfterAllSaysThereIsNoLastOne(t *testing.T) {
 	for name, tc := range map[string]struct{ newest, says string }{
 		"an older backup": {"2026-12-24T03:00:05Z", "Your newest backup is from 2026-12-24 03:00 UTC."},
-		"no backup":       {"", "There is no backup of this database."},
+		"no backup":       {"", "No completed backup of this database is listed."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			backups := &unmakeableBackups{outcome: backupStatusFailed, newest: tc.newest}
@@ -142,8 +142,8 @@ func TestAFailedLastBackupSaysTheNewestOneAndLetsTheCustomerDecide(t *testing.T)
 		triggerErr   error
 	}{
 		"an older backup":     {newest: "2026-12-24T03:00:05Z", says: "Your newest backup is from 2026-12-24 03:00 UTC."},
-		"no backup":           {says: "There is no earlier backup of this database."},
-		"one cannot be begun": {says: "There is no earlier backup of this database.", triggerErr: errClusterCut},
+		"no backup":           {says: "No completed backup of this database is listed."},
+		"one cannot be begun": {says: "No completed backup of this database is listed.", triggerErr: errClusterCut},
 	} {
 		t.Run(name, func(t *testing.T) {
 			backups := &unmakeableBackups{outcome: backupStatusFailed, newest: tc.newest, triggerErr: tc.triggerErr}
@@ -250,4 +250,55 @@ func requireToldThereIsNoLastBackup(t *testing.T, svc *ProvisioningService, stor
 	if row := requireStatus(t, store, domain.StatusPaused); row.FailureReason != "" {
 		t.Fatalf("still says %q after the cancel", row.FailureReason)
 	}
+}
+
+// The last backup failed, then the stop did too: the database may be stopped or stopping. A second delete that
+// keeps the backups must not show the project as running when its backup fails against that database.
+func TestAHalfStoppedProjectIsNotShownAsRunning(t *testing.T) {
+	backups := &unmakeableBackups{outcome: backupStatusFailed}
+	svc, store := newUnmakeableBackupLab(t, backups)
+	pauses := svc.deletionPauser.(*PauseService)
+	pauser := pauses.pausers[domain.ModeK8s].(*fakePauser)
+	// Not yet observed stopped: the pods of a stop that failed may still be going.
+	pauser.pauseErr, pauser.notStopped = errClusterCut, true
+	purge, keep := true, false
+	if _, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &purge}); !errors.Is(err, ErrDeletionContinues) {
+		t.Fatalf("err = %v, want the deletion to go on", err)
+	}
+
+	_, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &keep})
+
+	var failed *LastBackupError
+	if !errors.As(err, &failed) || errors.Is(err, ErrDeletionContinues) || !strings.Contains(failed.Error(), "Resume the project") {
+		t.Fatalf("err = %v, want the customer asked to decide", err)
+	}
+	requireStatus(t, store, domain.StatusPausing)
+	// The platform's own retry does not turn it into a running project either.
+	if err := pauses.PauseStuck(context.Background(), graceProject, PauseReasonDeletion, func() error { return nil }); err == nil {
+		t.Fatal("the retry passed without a backup")
+	}
+	requireStatus(t, store, domain.StatusPausing)
+
+	pauser.pauseErr = nil
+	if _, err := svc.ScheduleDeletion(context.Background(), graceProject,
+		DeprovisionOptions{DeleteBackups: &keep, WithoutLastBackup: true}); err != nil {
+		t.Fatalf("delete without a last backup: %v", err)
+	}
+	requireStatus(t, store, domain.StatusPendingDeletion)
+}
+
+// A retried stop whose database is observed stopped never goes back to running, whatever step it recorded.
+func TestARetryOverAStoppedDatabaseIsNotShownAsRunning(t *testing.T) {
+	backups := &unmakeableBackups{outcome: backupStatusFailed}
+	svc, store := newUnmakeableBackupLab(t, backups)
+	pauses := svc.deletionPauser.(*PauseService)
+	row := requireStatus(t, store, domain.StatusActive)
+	row.Status, row.PauseReason, row.CurrentStep = string(domain.StatusPausing), PauseReasonDeletion, pauseStepStopReplication
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = pauses.PauseStuck(context.Background(), graceProject, PauseReasonDeletion, func() error { return nil })
+
+	requireStatus(t, store, domain.StatusPausing)
 }

@@ -44,7 +44,10 @@ func (s *PauseService) enterPausing(ctx context.Context, inst *domain.DatabaseIn
 	before := *inst
 	inst.Status = string(domain.StatusPausing)
 	inst.PauseReason = reason
-	inst.CurrentStep = pauseStepStopReplication
+	// A retry keeps the step of a stop already asked for: a backup that fails now must not forget it.
+	if !stopWasAsked(before.CurrentStep) {
+		inst.CurrentStep = pauseStepStopReplication
+	}
 	inst.FailureReason = ""
 	if err := s.persist(inst); err != nil {
 		return err

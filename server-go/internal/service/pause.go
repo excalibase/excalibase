@@ -374,12 +374,16 @@ func (s *PauseService) admitPause(ctx context.Context, projectID, reason string,
 		// business rewriting. A deletion is recorded on a PAUSED one before its apps stop.
 		return nil, s.recordDeletionOnPaused(ctx, inst, stopApps)
 	}
+	again := inst.Status == string(domain.StatusPausing)
 	if err := s.enterPausing(ctx, inst, reason, stopApps); err != nil {
 		return nil, err
 	}
 	return func() error {
 		step, err := s.runPause(ctx, pauser, inst)
 		if err != nil {
+			if step == pauseStepBackup && again && s.mayBeStopped(pauser, inst) {
+				return s.failStoppedWithoutBackup(inst, err)
+			}
 			return s.failPause(inst, step, err)
 		}
 		return s.finishPause(ctx, inst)
