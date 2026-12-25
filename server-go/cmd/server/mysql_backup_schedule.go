@@ -45,11 +45,16 @@ func startMySQLStatementBudgetSweep(lock storage.LeaderLock, mode domain.Deploym
 }
 
 // startMySQLBackupSweeps starts the sweeps that tend MOCO's backups of every
-// MySQL project: the egress wait of their runs and their daily schedule.
-func startMySQLBackupSweeps(sqlStore storage.PlatformStore, mysql *provisioner.MySQLProvisioner, store storage.InstanceStore) {
+// MySQL project: the egress wait of their runs, their daily schedule and the statement limit, which the
+// single host has too.
+func startMySQLBackupSweeps(sqlStore storage.PlatformStore, mysql *provisioner.MySQLProvisioner,
+	host *provisioner.DockerMySQLProvisioner, store storage.InstanceStore) {
 	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), mysql, store)
 	startMySQLBackupScheduleSweep(leaderLock(sqlStore, mysqlBackupScheduleLockID), mysql, store)
 	if mysql != nil {
 		startMySQLStatementBudgetSweep(leaderLock(sqlStore, mysqlStatementBudgetLockID), domain.ModeK8s, mysql, store)
+	}
+	if host != nil {
+		startMySQLStatementBudgetSweep(leaderLock(sqlStore, mysqlStatementBudgetLockID), domain.ModeDocker, host, store)
 	}
 }

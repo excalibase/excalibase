@@ -11,7 +11,7 @@ import (
 
 // StatementBudgetHealer frees one running MySQL database's backups from the statement limit.
 type StatementBudgetHealer interface {
-	HealStatementBudget(ctx context.Context, namespace, projectID string) error
+	HealStatementBudget(ctx context.Context, namespace string, names domain.InfraNames) error
 }
 
 // MySQLStatementBudgetSweep keeps running MySQL databases without a server-wide statement limit (EXC-1260):
@@ -61,7 +61,7 @@ func (s *MySQLStatementBudgetSweep) Sweep(ctx context.Context) {
 		if healer == nil || inst.DBType != domain.MySQL || inst.NoDatabase || !domain.IsActive(inst.Status) {
 			continue
 		}
-		if err := healer.HealStatementBudget(ctx, inst.Namespace, inst.ProjectID); err != nil {
+		if err := healer.HealStatementBudget(ctx, inst.Namespace, inst.Infra); err != nil {
 			log.Printf("mysql statement budget sweep %s: %v", inst.ProjectID, err)
 		}
 	}

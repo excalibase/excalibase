@@ -27,7 +27,7 @@ const mysqlReplicasField = "replicas"
 const statementBudgetHealLimit = 30 * time.Second
 
 // HealStatementBudget heals the single host's mysqld.
-func (p *DockerMySQLProvisioner) HealStatementBudget(ctx context.Context, namespace, _ string) error {
+func (p *DockerMySQLProvisioner) HealStatementBudget(ctx context.Context, namespace string, _ domain.InfraNames) error {
 	ctx, cancel := context.WithTimeout(ctx, statementBudgetHealLimit)
 	defer cancel()
 	_, err := dbscript.MySQL(ctx, MySQLStatementBudgetHealSQL, p.into(namespace))
@@ -35,10 +35,9 @@ func (p *DockerMySQLProvisioner) HealStatementBudget(ctx context.Context, namesp
 }
 
 // HealStatementBudget heals every instance: MOCO dumps from a replica where there is one.
-func (p *MySQLProvisioner) HealStatementBudget(ctx context.Context, namespace, projectID string) error {
+func (p *MySQLProvisioner) HealStatementBudget(ctx context.Context, namespace string, names domain.InfraNames) error {
 	ctx, cancel := context.WithTimeout(ctx, statementBudgetHealLimit)
 	defer cancel()
-	names := domain.NewInfraNames(projectID)
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(names))
 	if err != nil {
 		return fmt.Errorf(readClusterFmt, err)

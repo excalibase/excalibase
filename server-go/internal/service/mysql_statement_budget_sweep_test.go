@@ -7,17 +7,19 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 type healed struct {
-	ids  []string
-	fail string
+	clusters []string
+	fail     string
 }
 
-func (h *healed) HealStatementBudget(_ context.Context, _, projectID string) error {
-	h.ids = append(h.ids, projectID)
-	if projectID == h.fail {
+func (h *healed) HealStatementBudget(_ context.Context, _ string, names domain.InfraNames) error {
+	cluster := k8s.MySQLClusterName(names)
+	h.clusters = append(h.clusters, cluster)
+	if cluster == h.fail {
 		return errors.New("pod is gone")
 	}
 	return nil
@@ -40,12 +42,12 @@ func TestTheSweepHealsEveryRunningMySQLDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	healer := &healed{fail: "my-a"}
+	healer := &healed{fail: "my-a-mysql"}
 	NewMySQLStatementBudgetSweep(map[domain.DeploymentMode]StatementBudgetHealer{domain.ModeK8s: healer},
 		store, NewLeadership(AlwaysLeader{})).Sweep(context.Background())
 
-	slices.Sort(healer.ids)
-	if !slices.Equal(healer.ids, []string{"my-a", "my-b"}) {
-		t.Fatalf("healed %v", healer.ids)
+	slices.Sort(healer.clusters)
+	if !slices.Equal(healer.clusters, []string{"my-a-mysql", "my-b-mysql"}) {
+		t.Fatalf("healed %v", healer.clusters)
 	}
 }

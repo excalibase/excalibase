@@ -22,7 +22,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/credits"
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/dockerapps"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
@@ -772,10 +771,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
-	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), store)
-	if host := provSvc.SingleHostMySQL(); host != nil {
-		startMySQLStatementBudgetSweep(leaderLock(sqlStore, mysqlStatementBudgetLockID), domain.ModeDocker, host, store)
-	}
+	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), provSvc.SingleHostMySQL(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.

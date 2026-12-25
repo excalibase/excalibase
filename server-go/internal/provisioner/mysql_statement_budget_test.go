@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/dbscript"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -25,7 +26,7 @@ func TestEveryInstanceIsHealed(t *testing.T) {
 		scripts++
 		return dbscript.Done + "\n", nil
 	}
-	if err := prov.HealStatementBudget(context.Background(), mysqlTestNS, mysqlTestProject); err != nil {
+	if err := prov.HealStatementBudget(context.Background(), mysqlTestNS, domain.NewInfraNames(mysqlTestProject)); err != nil {
 		t.Fatal(err)
 	}
 	if scripts != mysqlStandard.Instances {

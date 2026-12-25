@@ -139,7 +139,7 @@ func (a *MySQLBackupAdapter) triggerRun(ctx context.Context, inst *domain.Databa
 	// A database that still has the server-wide statement limit cannot be dumped (EXC-1260); the run says so
 	// itself if it could not be healed.
 	if a.mysql != nil {
-		if err := a.mysql.HealStatementBudget(ctx, inst.Namespace, inst.ProjectID); err != nil {
+		if err := a.mysql.HealStatementBudget(ctx, inst.Namespace, inst.Infra); err != nil {
 			log.Printf("backup of %s: lift the server-wide statement limit: %v", inst.ProjectID, err)
 		}
 	}
