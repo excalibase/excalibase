@@ -3,6 +3,7 @@ package docbrowser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -21,6 +22,8 @@ type Options struct {
 	Timeout   time.Duration
 	SampleTTL time.Duration
 	Now       func() time.Time
+	// Hold reads the platform's record of its disk hold; nil where it holds none.
+	Hold HoldReader
 }
 
 // FindRequest is a find as the API receives it: each document part is
@@ -46,6 +49,7 @@ type Service struct {
 	connector Connector
 	timeout   time.Duration
 	samples   *sampleCache
+	hold      HoldReader
 }
 
 func NewService(connector Connector, o Options) *Service {
@@ -58,7 +62,7 @@ func NewService(connector Connector, o Options) *Service {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Service{connector: connector, timeout: o.Timeout, samples: newSampleCache(o.SampleTTL, o.Now)}
+	return &Service{connector: connector, timeout: o.Timeout, samples: newSampleCache(o.SampleTTL, o.Now), hold: o.Hold}
 }
 
 // run opens the project's store and calls fn under the request deadline.
@@ -75,7 +79,11 @@ func (s *Service) run(ctx context.Context, projectID string, fn func(context.Con
 // change is run for a call that changes something: its failures say whether it
 // may have happened.
 func (s *Service) change(ctx context.Context, projectID string, fn func(context.Context, Store) error) error {
-	return mayHaveApplied(s.run(ctx, projectID, fn))
+	err := s.run(ctx, projectID, fn)
+	if errors.Is(err, ErrReadOnly) {
+		err = s.whyReadOnly(ctx, projectID, err)
+	}
+	return mayHaveApplied(err)
 }
 
 func (s *Service) ListDatabases(ctx context.Context, projectID string) ([]string, error) {

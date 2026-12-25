@@ -82,6 +82,10 @@ func classify(err error) error {
 	if err == nil || errors.Is(err, ErrDocumentNotFound) {
 		return err
 	}
+	// Before the timeouts: the driver reads this answer's code as one.
+	if refusedAsReadOnly(err) {
+		return fmt.Errorf(causedBy, ErrReadOnly, err)
+	}
 	if errors.Is(err, context.DeadlineExceeded) || mongo.IsTimeout(err) {
 		return fmt.Errorf(causedBy, ErrTimeout, err)
 	}
@@ -159,7 +163,7 @@ func mayHaveApplied(err error) error {
 	if errors.Is(err, ErrOutcomeUnknown) {
 		return err
 	}
-	if neverSent(err) || errors.Is(err, ErrGatewayNotReady) {
+	if neverSent(err) || errors.Is(err, ErrGatewayNotReady) || errors.Is(err, ErrReadOnly) {
 		return &changeFailure{reason: err, after: errNothingChanged}
 	}
 	if !errors.Is(err, ErrTimeout) && !errors.Is(err, ErrUnavailable) {
@@ -187,7 +191,7 @@ func PublicMessage(err error) string {
 	if errors.As(err, &queryErr) {
 		return queryErr.Message
 	}
-	for _, known := range []error{ErrOutcomeUnknown, ErrDatabaseFailed, ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
+	for _, known := range []error{ErrOutcomeUnknown, ErrDiskFullOurs, ErrDiskFull, ErrReadOnly, ErrDatabaseFailed, ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

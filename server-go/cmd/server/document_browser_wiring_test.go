@@ -198,3 +198,13 @@ func TestTheBuiltSnapshotServiceHoldsDumpsToTheExportCap(t *testing.T) {
 	close(client.release)
 	<-done
 }
+
+// Only Kubernetes databases are held by the disk guard, so only there is a hold to read.
+func TestTheDocumentBrowserReadsTheDiskHoldOnKubernetes(t *testing.T) {
+	if documentHold(k8s.NewMockClient(), nil, nil) == nil {
+		t.Fatal("no hold is read on Kubernetes")
+	}
+	if documentHold(nil, &stubEngine{}, nil) != nil || documentHold(k8s.NewMockClient(), &stubEngine{}, nil) != nil {
+		t.Fatal("a single host has no hold to read")
+	}
+}
