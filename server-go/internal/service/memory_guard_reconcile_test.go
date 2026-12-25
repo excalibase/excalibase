@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -231,5 +232,93 @@ func TestReconcileMemoryGuards_SingleHostGivesALargerPlanItsDefaultsBack(t *test
 	}
 	if got := docker.current["ctr-std"]["hash_mem_multiplier"]; got != "1" {
 		t.Errorf("hash_mem_multiplier = %q: a setting the platform did not write was reset", got)
+	}
+}
+
+// seedOlderClusters stores count Free projects whose clusters run the
+// platform's earlier work_mem.
+func (h *rotationHarness) seedOlderClusters(t *testing.T, count int) (names []string) {
+	t.Helper()
+	for i := range count {
+		id := fmt.Sprintf("paced-%02d", i)
+		infra := domain.NewInfraNames(id)
+		if err := h.store.Create(&domain.DatabaseInstance{ProjectID: id, OrgID: "org1", Namespace: "ns-" + id, Infra: infra,
+			DBType: domain.PostgreSQL, Tier: domain.Free, Status: "ACTIVE"}); err != nil {
+			t.Fatalf("seed project: %v", err)
+		}
+		cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: id, Infra: infra, Namespace: "ns-" + id,
+			Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"}})
+		if err := unstructured.SetNestedField(cluster.Object, "2MB", "spec", "postgresql", "parameters", "work_mem"); err != nil {
+			t.Fatal(err)
+		}
+		name := "ns-" + id + "/" + infra.PostgresCluster()
+		h.kube.CRDs[name] = cluster
+		names = append(names, name)
+	}
+	return names
+}
+
+func (h *rotationHarness) onWorkMem(names []string, value string) (n int) {
+	for _, name := range names {
+		if got, _, _ := unstructured.NestedString(h.kube.CRDs[name].Object, "spec", "postgresql", "parameters", "work_mem"); got == value {
+			n++
+		}
+	}
+	return n
+}
+
+// A changed default reaches the databases that already run a few per pass, never
+// all of them at once, and all of them in the end.
+func TestReconcileMemoryGuards_MovesAFewDatabasesPerPass(t *testing.T) {
+	h := newRotationHarness(t)
+	names := h.seedOlderClusters(t, 12)
+
+	total := 0
+	for pass, want := range []int{5, 5, 2, 0} {
+		report := h.svc.ReconcileMemoryGuards(context.Background())
+		total += want
+		if report.Updated != want || len(report.Failed) != 0 || h.onWorkMem(names, "1MB") != total {
+			t.Fatalf("pass %d: report = %+v, on 1MB %d, want %d updated", pass+1, report, h.onWorkMem(names, "1MB"), want)
+		}
+	}
+}
+
+// A database that cannot be read takes no place of the few, so it never holds
+// the others back.
+func TestReconcileMemoryGuards_AFailingDatabaseDoesNotHoldTheOthersBack(t *testing.T) {
+	h := newRotationHarness(t)
+	names := h.seedOlderClusters(t, 12)
+	for _, name := range names[:6] {
+		delete(h.kube.CRDs, name)
+	}
+
+	// The store lists the projects in no fixed order, so only what was changed is
+	// the same on every run, not how many failures a pass came across.
+	for pass, want := range []int{5, 1, 0} {
+		if report := h.svc.ReconcileMemoryGuards(context.Background()); report.Updated != want {
+			t.Fatalf("pass %d: report = %+v, want %d updated", pass+1, report, want)
+		}
+	}
+	if got := h.onWorkMem(names[6:], "1MB"); got != 6 {
+		t.Errorf("%d of the 6 readable databases are on 1MB", got)
+	}
+}
+
+func TestReconcileMemoryGuards_SingleHostMovesAFewContainersPerPass(t *testing.T) {
+	docker := &guardDocker{fromAlt: map[string]map[string]bool{}, current: map[string]map[string]string{}}
+	var projects []*domain.DatabaseInstance
+	for i := range 7 {
+		project := hostGuardProject(fmt.Sprintf("host-%d", i), domain.Free, "ACTIVE")
+		docker.current[project.Namespace] = map[string]string{"work_mem": "2MB"}
+		docker.fromAlt[project.Namespace] = map[string]bool{"work_mem": true}
+		projects = append(projects, project)
+	}
+	svc := hostArchiveSvc(t, features.NewStatic(), &archiveDocker{}, projects...)
+	svc.SetDockerClient(docker)
+
+	for pass, want := range []int{5, 2, 0} {
+		if report := svc.ReconcileMemoryGuards(context.Background()); report.Updated != want || len(report.Failed) != 0 {
+			t.Fatalf("pass %d: report = %+v, want %d updated", pass+1, report, want)
+		}
 	}
 }

@@ -17,9 +17,11 @@ const (
 	guardDatabase = "postgres"
 )
 
-// guardSettingsSQL reads each guard setting's value and where it comes from.
+// guardSettingsSQL reads each guard setting's value and where it comes from:
+// the file that sets it, else what else does (command line, database, user),
+// and nothing for Postgres's default.
 // pg_catalog is named in full: the container's own superuser runs it.
-const guardSettingsSQL = `SELECT name OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) pg_catalog.current_setting(name) OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) COALESCE(sourcefile, '') FROM pg_catalog.pg_settings WHERE name OPERATOR(pg_catalog.=) ANY (ARRAY['%s']) ORDER BY name;`
+const guardSettingsSQL = `SELECT name OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) pg_catalog.current_setting(name) OPERATOR(pg_catalog.||) '=' OPERATOR(pg_catalog.||) COALESCE(sourcefile, NULLIF(source, 'default'), '') FROM pg_catalog.pg_settings WHERE name OPERATOR(pg_catalog.=) ANY (ARRAY['%s']) ORDER BY name;`
 
 // creationSettings are what a new container is started with that a running one
 // is not given: the plan's max_connections, which Postgres reads only at start
@@ -72,8 +74,9 @@ func (p *DockerPostgreSQLProvisioner) setCreationSettings(ctx context.Context, c
 // SetMemoryGuard gives a running project the settings its plan names (bug 56)
 // and reports whether it had to change any. A plan of 2Gi or more takes back
 // Postgres's own, but only where an earlier pass wrote the setting. Every
-// setting reloads, so the container is not restarted, and a setting the
-// container was started with on its command line is left as it is.
+// setting reloads, so the container is not restarted. A work_mem or jit that
+// somebody else set, in a file, on the command line or for a database or user,
+// is left as it is.
 func (p *DockerPostgreSQLProvisioner) SetMemoryGuard(ctx context.Context, containerID string, tier config.TierConfig) (bool, error) {
 	psql := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser, "-d", guardDatabase, "-f", "-"}
 	read := fmt.Sprintf(guardSettingsSQL, strings.Join(k8s.MemoryGuardNames, "','"))
@@ -91,6 +94,9 @@ func (p *DockerPostgreSQLProvisioner) SetMemoryGuard(ctx context.Context, contai
 	var statements []string
 	for _, name := range k8s.MemoryGuardNames {
 		now, found := have[name]
+		if now.file != "" && config.TenantTunableParameter(name) && !k8s.MemoryGuardWrote(name, now.value) {
+			continue
+		}
 		switch value, named := want[name]; {
 		case named && (!found || now.value != value):
 			statements = append(statements, "ALTER SYSTEM SET "+name+" = "+quoteSQLString(value)+";")

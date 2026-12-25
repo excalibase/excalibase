@@ -37,7 +37,7 @@ func alteredBy(docker *mockDockerClient) string {
 func TestDockerNewSmallPlanContainerStartsWith60ConnectionsAndTheMemoryGuard(t *testing.T) {
 	docker := provisionedWith(t, config.TierConfig{Memory: "512Mi", CPU: "0.5", MaxConnections: 60}, false)
 	altered := alteredBy(docker)
-	for _, want := range []string{"max_connections = '60'", "jit = 'off'", "max_parallel_workers_per_gather = '0'", "hash_mem_multiplier = '1'", "work_mem = '2MB'"} {
+	for _, want := range []string{"max_connections = '60'", "jit = 'off'", "max_parallel_workers_per_gather = '0'", "hash_mem_multiplier = '1'", "work_mem = '1MB'"} {
 		if !strings.Contains(altered, want) {
 			t.Errorf("no ALTER SYSTEM SET %s in:\n%s", want, altered)
 		}

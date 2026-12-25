@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -217,11 +218,11 @@ func TestThePlatformDefaultsNoteKeepsOtherAnnotations(t *testing.T) {
 }
 
 // Bug 56, second half: with 60 connections the heavy load was still killed in
-// some runs, so a small plan also runs with a work_mem of 2MB, a default of the
+// some runs, so a small plan also runs with a lower work_mem, a default of the
 // tenant's list like jit.
-func TestASmallPlanDefaultsWorkMemTo2MB(t *testing.T) {
+func TestASmallPlanDefaultsWorkMemTo1MB(t *testing.T) {
 	cluster := clusterOf(smallPostgresPlan, nil)
-	wantSetting(t, cluster, "work_mem", "2MB")
+	wantSetting(t, cluster, "work_mem", "1MB")
 	if got := platformDefaults(cluster); len(got) != 2 || got[0] != jitParameter || got[1] != "work_mem" {
 		t.Errorf("platform defaults = %v, want jit and work_mem", got)
 	}
@@ -232,7 +233,7 @@ func TestASmallPlanDefaultsWorkMemTo2MB(t *testing.T) {
 }
 
 func TestATenantsOwnWorkMemAlwaysWins(t *testing.T) {
-	for _, own := range []string{"4MB", "1MB", "16MB"} {
+	for _, own := range []string{"4MB", "2MB", "1MB", "16MB"} {
 		built := clusterOf(smallPostgresPlan, map[string]string{"work_mem": own})
 		wantSetting(t, built, "work_mem", own)
 		wantSetting(t, WithTier(built, smallPostgresPlan, "5Gi"), "work_mem", own)
@@ -252,7 +253,7 @@ func TestAnOlderSmallClusterGetsWorkMemWithoutARestart(t *testing.T) {
 	if !changed {
 		t.Fatal("the reconcile pass did not add work_mem")
 	}
-	wantSetting(t, guarded, "work_mem", "2MB")
+	wantSetting(t, guarded, "work_mem", "1MB")
 	if _, again := WithClusterMemoryGuard(guarded); again {
 		t.Error("a second pass changed the cluster again")
 	}
@@ -261,7 +262,7 @@ func TestAnOlderSmallClusterGetsWorkMemWithoutARestart(t *testing.T) {
 func TestAPlanChangeToALargerPlanTakesTheDefaultWorkMemBack(t *testing.T) {
 	grown := WithTier(clusterOf(smallPostgresPlan, nil), largePostgresPlan, "50Gi")
 	wantSetting(t, grown, "work_mem", "")
-	wantSetting(t, WithTier(grown, smallPostgresPlan, "5Gi"), "work_mem", "2MB")
+	wantSetting(t, WithTier(grown, smallPostgresPlan, "5Gi"), "work_mem", "1MB")
 }
 
 func TestTheTenantsOwnChoiceReplacesThePlatformsWorkMem(t *testing.T) {
@@ -269,7 +270,7 @@ func TestTheTenantsOwnChoiceReplacesThePlatformsWorkMem(t *testing.T) {
 	chosen := WithTenantParameters(cluster, map[string]string{"work_mem": "8MB"})
 	wantSetting(t, chosen, "work_mem", "8MB")
 	cleared := WithTenantParameters(chosen, map[string]string{})
-	wantSetting(t, cleared, "work_mem", "2MB")
+	wantSetting(t, cleared, "work_mem", "1MB")
 }
 
 // The tenant bound is a sixteenth of the plan's memory: 32MB on 512Mi. The
@@ -281,5 +282,43 @@ func TestTheTenantWorkMemBoundStillHolds(t *testing.T) {
 	}
 	if err := config.ValidateTenantParameters(map[string]string{"work_mem": "33MB"}, plan); err == nil {
 		t.Error("33MB is accepted on 512Mi")
+	}
+}
+
+// A database that already runs with the platform's earlier 2MB is moved by a
+// change of that one setting, which Postgres takes with a reload.
+func TestAClusterOnTheEarlierWorkMemIsMovedByThatSettingAlone(t *testing.T) {
+	earlier := clusterOf(smallPostgresPlan, nil)
+	_ = unstructured.SetNestedField(earlier.Object, "2MB", "spec", "postgresql", "parameters", workMemParameter)
+
+	moved, changed := WithClusterMemoryGuard(earlier)
+	if !changed {
+		t.Fatal("the pass left the platform's 2MB")
+	}
+	wantSetting(t, moved, workMemParameter, "1MB")
+	if got := TenantParameters(moved); len(got) != 0 {
+		t.Errorf("the platform's work_mem is shown as the tenant's: %v", got)
+	}
+	_ = unstructured.SetNestedField(moved.Object, "2MB", "spec", "postgresql", "parameters", workMemParameter)
+	if !reflect.DeepEqual(moved.Object, earlier.Object) {
+		t.Errorf("more than work_mem changed:\n%v\n%v", moved.Object, earlier.Object)
+	}
+}
+
+func TestThePlatformKnowsItsOwnGuardValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        bool
+	}{
+		{workMemParameter, smallPlanWorkMem, true},
+		{workMemParameter, earlierSmallPlanWorkMem, true},
+		{workMemParameter, "8MB", false},
+		{jitParameter, "off", true},
+		{jitParameter, "on", false},
+		{"max_connections", "60", false},
+	} {
+		if got := MemoryGuardWrote(tc.name, tc.value); got != tc.want {
+			t.Errorf("MemoryGuardWrote(%q, %q) = %v, want %v", tc.name, tc.value, got, tc.want)
+		}
 	}
 }
