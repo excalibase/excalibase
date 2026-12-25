@@ -20,13 +20,23 @@ import (
 
 // The build's deadline is what ends a hung exec, since neither the client nor
 // the role SQL's session has a timeout of its own: pin that the real client
-// returns when its context ends, wherever the API server is holding it.
+// returns when its context ends, wherever the API server is holding it. The
+// context ends once the server holds the request: a fixed time can pass before
+// a busy machine has even sent it, and then there is nothing held to test.
 func TestExecInPod_ReturnsWhenItsContextEnds(t *testing.T) {
 	disconnected := make(chan struct{}, 1)
+	held := make(chan struct{}, 1)
+	hold := func() {
+		select {
+		case held <- struct{}{}:
+		default:
+		}
+	}
 	servers := map[string]func(release <-chan struct{}) http.HandlerFunc{
 		"before the upgrade is answered": func(release <-chan struct{}) http.HandlerFunc {
 			return func(_ http.ResponseWriter, r *http.Request) {
 				// The connection must close too, or the hung read leaks for good.
+				hold()
 				select {
 				case <-r.Context().Done():
 					disconnected <- struct{}{}
@@ -39,7 +49,8 @@ func TestExecInPod_ReturnsWhenItsContextEnds(t *testing.T) {
 				if _, err := httpstream.Handshake(r, w, []string{"v4.channel.k8s.io"}); err != nil {
 					return
 				}
-				acceptAll := func(httpstream.Stream, <-chan struct{}) error { return nil }
+				// A stream from the client says it has the upgrade and is streaming.
+				acceptAll := func(httpstream.Stream, <-chan struct{}) error { hold(); return nil }
 				conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, acceptAll)
 				if conn == nil {
 					return
@@ -59,7 +70,7 @@ func TestExecInPod_ReturnsWhenItsContextEnds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
 			returned := make(chan error, 1)
@@ -67,6 +78,15 @@ func TestExecInPod_ReturnsWhenItsContextEnds(t *testing.T) {
 				_, err := client.ExecInPodStdin(ctx, "ns", "pod", "c", []string{"true"}, "SELECT 1")
 				returned <- err
 			}()
+
+			select {
+			case <-held:
+			case err := <-returned:
+				t.Fatalf("exec ended before the server held it: %v", err)
+			case <-time.After(30 * time.Second):
+				t.Fatal("the request never reached the server")
+			}
+			cancel()
 
 			select {
 			case err := <-returned:
