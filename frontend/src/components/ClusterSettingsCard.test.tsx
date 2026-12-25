@@ -215,9 +215,46 @@ describe('ClusterSettingsCard', () => {
   });
 
   test('is closed on a project that is not active', async () => {
-    renderCard(project({ status: 'PAUSED' }));
+    renderCard(project({ status: 'PROVISIONING' }));
     expect(await screen.findByTestId('cluster-settings-inactive')).toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalled();
+  });
+
+  // EXC-1305: a planned move still runs after a resume, so a paused project shows it and lets it be cancelled.
+  const planned = { tier: 'STANDARD', at: '2026-10-05T03:00:00Z', missed: false };
+
+  test('a paused project shows its planned move and cancels it', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({ data: settings } as never);
+    renderCard(project({ status: 'PAUSED' }), { ...settings, orgTier: 'STANDARD', scheduledPlanChange: planned });
+
+    expect(await screen.findByTestId('planned-change')).toHaveTextContent('The database moves onto STANDARD on');
+    // Nothing else can change while paused.
+    expect(screen.getByTestId('cluster-settings-inactive')).toBeInTheDocument();
+    expect(screen.queryByTestId('tier-apply-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('params-save-btn')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel the planned move' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/provision/p-1/tier', { tier: 'STANDARD', cancelScheduled: true }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('planned-change')).not.toBeInTheDocument());
+  });
+
+  test('a paused project with a missed move does not offer to move now', async () => {
+    renderCard(project({ status: 'PAUSED' }), { ...settings, scheduledPlanChange: { ...planned, missed: true } });
+    const note = await screen.findByTestId('planned-change');
+    expect(note).toHaveTextContent('was not made. Choose a new time or move when the project is active.');
+    expect(screen.getByRole('button', { name: 'Dismiss the missed move' })).toBeInTheDocument();
+  });
+
+  test('a paused project shows why a cancel was refused', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('cancel refused'));
+    renderCard(project({ status: 'PAUSED' }), { ...settings, scheduledPlanChange: planned });
+    await user.click(await screen.findByRole('button', { name: 'Cancel the planned move' }));
+    expect(await screen.findByText('cancel refused')).toBeInTheDocument();
+    expect(screen.getByTestId('planned-change')).toBeInTheDocument();
   });
 });
 

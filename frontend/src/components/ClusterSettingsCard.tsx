@@ -14,7 +14,7 @@ import { formatBytes } from '../utils/formatBytes';
 import { PlanBudgetLeft } from './PlanBudgetLeft';
 import { ClusterCopies } from './ClusterCopies';
 import { ClusterServerless } from './ClusterServerless';
-import { ClusterPlan } from './ClusterPlan';
+import { ClusterPlan, PausedPlan } from './ClusterPlan';
 import { COMPACT_INPUT_CLASS } from './ui/inputStyles';
 
 interface ClusterSettingsCardProps {
@@ -42,7 +42,9 @@ export function ClusterSettingsCard({ project }: ClusterSettingsCardProps) {
 
 function ClusterSettingsPanel({ project }: ClusterSettingsCardProps) {
   const active = project.status === 'ACTIVE';
-  const settings = useClusterSettings(project.projectId, active);
+  // A paused project is read too: a move planned before the pause still waits, and can be cancelled.
+  const paused = project.status === 'PAUSED';
+  const settings = useClusterSettings(project.projectId, active || paused);
 
   return (
     <div
@@ -57,6 +59,10 @@ function ClusterSettingsPanel({ project }: ClusterSettingsCardProps) {
           The project must be active before its disk, plan or settings can change.
         </p>
       )}
+      {paused && settings.isError && (
+        <p className="text-xs text-color-error">{refusalMessage(settings.error)}</p>
+      )}
+      {paused && settings.data && <PausedPlan projectId={project.projectId} settings={settings.data} />}
       {active && settings.isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
       {active && settings.isError && (
         <p className="text-xs text-color-error">{refusalMessage(settings.error)}</p>
