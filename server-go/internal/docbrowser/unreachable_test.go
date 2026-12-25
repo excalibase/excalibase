@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 )
 
@@ -149,4 +151,36 @@ func TestAnUnavailableDatabaseIsSaidInPlainWordsWhateverTheCode(t *testing.T) {
 			}
 		}
 	}
+}
+
+// pausedPool is what the driver answers while its connections are paused: a pool error, under a command error.
+type pausedPool struct{}
+
+func (pausedPool) Error() string   { return "connection pool was cleared" }
+func (pausedPool) Retryable() bool { return true }
+
+// After one failed connection the driver pauses its pool, and a change that finds it paused was never sent.
+func TestAChangeThatFoundThePoolPausedChangedNothing(t *testing.T) {
+	paused := mongo.CommandError{Message: "connection pool was cleared", Labels: []string{"TransientTransactionError"}, Wrapped: pausedPool{}}
+	for name, change := range changes(newTestService(&fakeStore{err: paused})) {
+		if got := PublicMessage(change()); !strings.Contains(got, cannotReach) || !strings.HasSuffix(got, unchanged) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestChangesSideBySideWithAFailedLoginChangedNothing(t *testing.T) {
+	lost := func(string, bson.Raw) bson.D { return nil }
+	svc := realService(t, gatewayThat(t, lost), true)
+	var all sync.WaitGroup
+	for range 8 {
+		for name, change := range changes(svc) {
+			all.Go(func() {
+				if got := PublicMessage(change()); !strings.HasSuffix(got, unchanged) {
+					t.Errorf("%s: %q", name, got)
+				}
+			})
+		}
+	}
+	all.Wait()
 }

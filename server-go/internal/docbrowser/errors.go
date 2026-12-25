@@ -173,12 +173,14 @@ func mayHaveApplied(err error) error {
 }
 
 // neverSent is a failure from before the command was written: no gateway to
-// send to, no free connection, one that could not be opened, or a failed login.
+// send to, no free connection, one that could not be opened, a failed login, or
+// a pool the driver paused after one.
 func neverSent(err error) bool {
 	var unreached topology.ServerSelectionError
 	var queued topology.WaitQueueTimeoutError
+	var paused driver.RetryablePoolError
 	var network *net.OpError
-	return loginFailed(err) || errors.As(err, &unreached) || errors.As(err, &queued) || (errors.As(err, &network) && network.Op == "dial")
+	return loginFailed(err) || errors.As(err, &unreached) || errors.As(err, &queued) || errors.As(err, &paused) || (errors.As(err, &network) && network.Op == "dial")
 }
 
 // PublicMessage is what a caller may be told about err.
