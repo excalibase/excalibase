@@ -15,6 +15,9 @@ import (
 // EXC-1268: a restore copies the database before replacing it. Such a copy is restored only when it is
 // named, and "latest backup" is one taken of the database that stands now.
 
+// listBackupsFailed wraps a backup list that could not be read.
+const listBackupsFailed = "list backups of %s: %w"
+
 // restoreCopyName names the record, kept with the project's cleanup results, of one backup a restore took.
 const restoreCopyName = "restore-copy"
 
@@ -113,7 +116,7 @@ func backUpSinceRestore(ctx context.Context, adapter BackupAdapter, inst *domain
 	}
 	refs, err := adapter.List(ctx, inst)
 	if err != nil {
-		return fmt.Errorf("list backups of %s: %w", inst.ProjectID, err)
+		return fmt.Errorf(listBackupsFailed, inst.ProjectID, err)
 	}
 	covered := slices.ContainsFunc(refs, func(ref BackupRef) bool {
 		_, copied := copies[ref.ID]

@@ -253,7 +253,7 @@ func (a *K8sBackupAdapter) BackupsConfigured() bool {
 func (a *K8sBackupAdapter) List(ctx context.Context, inst *domain.DatabaseInstance) ([]BackupRef, error) {
 	objects, err := a.k8sClient.ListCRDs(ctx, k8s.CNPGBackupGVR, inst.Namespace)
 	if err != nil {
-		return nil, fmt.Errorf("list backups of %s: %w", inst.ProjectID, err)
+		return nil, fmt.Errorf(listBackupsFailed, inst.ProjectID, err)
 	}
 	cluster := inst.Infra.PostgresCluster()
 	refs := make([]BackupRef, 0, len(objects))

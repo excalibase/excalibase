@@ -76,7 +76,7 @@ func (s *BackupService) PinLatestBackup(ctx context.Context, inst *domain.Databa
 	}
 	refs, err := adapter.List(ctx, inst)
 	if err != nil {
-		return req, fmt.Errorf("list backups of %s: %w", inst.ProjectID, err)
+		return req, fmt.Errorf(listBackupsFailed, inst.ProjectID, err)
 	}
 	newest, ok := newestLiveBackup(refs, inst.RollbackLog)
 	if !ok {
