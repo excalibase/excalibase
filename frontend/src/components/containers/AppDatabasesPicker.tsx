@@ -1,7 +1,11 @@
+import type { SharedNames } from '../../api/projectDatabases';
 import { emptyEnvRow, type EnvRow } from './appFormModel';
+import { databaseLabel } from './databaseLabel';
 
 interface AppDatabasesPickerProps {
+  // What a variable writes to read each database, the first database first.
   readonly databases: readonly string[];
+  readonly shared?: SharedNames;
   // The project's first database: a reference that names none reads it.
   readonly firstDatabase?: string;
   readonly rows: EnvRow[];
@@ -15,25 +19,24 @@ const readsDatabase = (row: EnvRow, database: string, firstDatabase?: string) =>
   row.kind === 'reference' && sourceOf(row, firstDatabase) === database;
 
 // The first database keeps the plain DATABASE_URL; another gets its own name in front.
-function variableFor(database: string, firstDatabase: string | undefined, taken: ReadonlySet<string>): string {
-  const base = database === firstDatabase
-    ? DEFAULT_VARIABLE
-    : `${database.toUpperCase().replace(/\W/g, '_')}_${DEFAULT_VARIABLE}`;
+function variableFor(name: string, first: boolean, taken: ReadonlySet<string>): string {
+  const base = first ? DEFAULT_VARIABLE : `${name.toUpperCase().replace(/\W/g, '_')}_${DEFAULT_VARIABLE}`;
   if (!taken.has(base)) return base;
   let suffix = 2;
   while (taken.has(`${base}_${suffix}`)) suffix += 1;
   return `${base}_${suffix}`;
 }
 
-// Which of the project's databases the app reads, by name (EXC-946). Each tick is one variable of the
+// Which of the project's databases the app reads (EXC-946). Each tick is one variable of the
 // app, the same as a row added by hand, so the variables below stay the one place to see them all.
-export function AppDatabasesPicker({ databases, firstDatabase, rows, onChange }: AppDatabasesPickerProps) {
+export function AppDatabasesPicker({ databases, shared, firstDatabase, rows, onChange }: AppDatabasesPickerProps) {
   const toggle = (database: string, on: boolean) => {
     if (!on) {
       onChange(rows.filter((row) => !readsDatabase(row, database, firstDatabase)));
       return;
     }
-    const name = variableFor(database, firstDatabase, new Set(rows.map((row) => row.name)));
+    const name = variableFor(shared?.[database]?.name ?? database, database === firstDatabase,
+      new Set(rows.map((row) => row.name)));
     onChange([...rows, { ...emptyEnvRow(), name, kind: 'reference', variable: DEFAULT_VARIABLE, source: database }]);
   };
   return (
@@ -47,7 +50,7 @@ export function AppDatabasesPicker({ databases, firstDatabase, rows, onChange }:
             checked={rows.some((row) => readsDatabase(row, database, firstDatabase))}
             onChange={(event) => toggle(database, event.target.checked)}
           />
-          {database}
+          {databaseLabel(database, shared)}
         </label>
       ))}
     </fieldset>

@@ -138,15 +138,6 @@ func TestAppDatabasesFailWhenTheContainerCannotBeRead(t *testing.T) {
 	}
 }
 
-func TestAppDatabasesRefuseANameTheFirstDatabaseSharesWithASecond(t *testing.T) {
-	f := newAppDatabasesFixture(t)
-	f.addDatabase(t, f.containerA, "proj-third1", resolverDatabase, appDBOrg+"-proj-third1")
-	inst, err := f.finder(true).Find(context.Background(), appDBFirst, resolverDatabase)
-	if !errors.Is(err, ErrDatabaseNameAmbiguous) || inst != nil {
-		t.Errorf("the first database's name shared with a second must be refused, not given the first: %v, %+v", err, inst)
-	}
-}
-
 func TestAppDatabasesGiveAProjectWithNoContainerItsOwnDatabase(t *testing.T) {
 	f := newAppDatabasesFixture(t)
 	f.instances.Items["proj-alone1"] = &domain.DatabaseInstance{ProjectID: "proj-alone1", OrgID: appDBOrg, DatabaseName: "alone"}

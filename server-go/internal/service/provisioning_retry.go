@@ -245,12 +245,12 @@ func rollbackProven(inst *domain.DatabaseInstance, removal string) bool {
 }
 
 // retryRequest is the request the row recorded; a caller cannot widen it. The
-// database name, owner login, pooler and parameter group are not on the row and
-// take their defaults.
+// owner login, pooler and parameter group are not on the row and take their
+// defaults.
 func retryRequest(inst *domain.DatabaseInstance, ownerPassword string) domain.ProvisioningRequest {
 	req := domain.ProvisioningRequest{
 		DBType: inst.DBType, DocumentDB: inst.DocumentDB, StorageClass: inst.StorageClass,
-		Parameters: maps.Clone(inst.Parameters), OwnerPassword: ownerPassword,
+		Parameters: maps.Clone(inst.Parameters), OwnerPassword: ownerPassword, DatabaseName: inst.DatabaseName,
 	}
 	if inst.DBType == domain.MySQL {
 		req.MySQLVersion = inst.MySQLVersion

@@ -200,6 +200,9 @@ func (s *ProvisioningService) checkContainerAddRequest(req domain.ProvisioningRe
 	if err := validateDatabaseName(req.ProjectName); err != nil {
 		return err
 	}
+	if domain.ReservedDatabaseName(req.DatabaseName) {
+		return fmt.Errorf("%w: databaseName %q is reserved", ErrDatabaseRequestInvalid, req.DatabaseName)
+	}
 	req.ProjectName = ""
 	return s.checkAddRequest(req)
 }
@@ -267,7 +270,8 @@ func (s *ProvisioningService) admitNewContainerDatabase(ctx context.Context, con
 		release()
 		return nil, nil, err
 	}
-	req.ProjectName = inst.ProjectID
+	// The insert settled the name, under the lock that keeps the project's names apart.
+	req.ProjectName, req.DatabaseName = inst.ProjectID, inst.DatabaseName
 	if inst.DeploymentMode == domain.ModeK8s {
 		req.ContainerID = container.ID
 	}
@@ -305,6 +309,7 @@ func (s *ProvisioningService) prepareContainerDatabase(ctx context.Context, cont
 	}
 	inst := newDatabaseRow(databaseID, name, container.OrgID, req.OwnerID, tierType, s.deploymentMode())
 	applyDatabaseChoices(inst, *req, tier, major)
+	inst.DatabaseName = req.DatabaseName
 	return inst, prov, tier, nil
 }
 
@@ -348,7 +353,8 @@ func (s *ProvisioningService) insertContainerDatabase(ctx context.Context, inst 
 	case errors.Is(err, storage.ErrContainerNotFound):
 		return fmt.Errorf(namedFormat, ErrProjectNotFound, containerID)
 	case errors.Is(err, storage.ErrProjectHasDatabase), errors.Is(err, storage.ErrProjectExists),
-		errors.Is(err, storage.ErrProjectDeleting), errors.Is(err, ErrProjectOperationRunning), isPlanBudgetRefusal(err):
+		errors.Is(err, storage.ErrProjectDeleting), errors.Is(err, ErrDatabaseNameTaken),
+		errors.Is(err, ErrProjectOperationRunning), isPlanBudgetRefusal(err):
 		return err
 	default:
 		return withDetail(ErrProjectStoreUnavailable, "add database to %s: %v", containerID, err)

@@ -10,7 +10,7 @@ import {
 } from '../api/apps';
 import { isTrustRequired } from '../api/trust';
 import { VerifyAccountCard } from '../components/trust/VerifyAccountCard';
-import { useDatabaseNamesOf } from '../api/projectDatabases';
+import { useDatabaseChoicesOf, type DatabaseChoices } from '../api/projectDatabases';
 import { useInstance } from '../hooks/useProvisioning';
 import { isMySQLProject } from '../utils/engine';
 import { AppForm } from '../components/containers/AppForm';
@@ -26,11 +26,11 @@ interface FormProps {
   readonly tier?: TierType;
   readonly databaseName?: string;
   // Every database of the project, by name, when it has several (EXC-946).
-  readonly databases?: readonly string[];
+  readonly choices?: DatabaseChoices;
   readonly mysql?: boolean;
 }
 
-function CreateForm({ projectId, tier, databaseName, databases, mysql, headless }: FormProps) {
+function CreateForm({ projectId, tier, databaseName, choices, mysql, headless }: FormProps) {
   const navigate = useNavigate();
   const create = useCreateApp(projectId);
   const submit = (submission: AppSubmission) =>
@@ -54,7 +54,8 @@ function CreateForm({ projectId, tier, databaseName, databases, mysql, headless 
         registryCredentialsHref={`/project/${projectId}/containers#registry-credentials`}
         tier={tier}
         databaseName={databaseName}
-        databases={databases}
+        databases={choices?.refs}
+        sharedNames={choices?.shared}
         mysql={mysql}
         submitLabel="Create container"
         submitting={create.isPending}
@@ -70,7 +71,7 @@ function CreateForm({ projectId, tier, databaseName, databases, mysql, headless 
   );
 }
 
-function EditForm({ projectId, app, databaseName, databases, mysql }: FormProps & { readonly app: App }) {
+function EditForm({ projectId, app, databaseName, choices, mysql }: FormProps & { readonly app: App }) {
   const navigate = useNavigate();
   const update = useUpdateApp(projectId, app.id);
   const detailPath = `/project/${projectId}/containers/${app.id}`;
@@ -90,7 +91,8 @@ function EditForm({ projectId, app, databaseName, databases, mysql }: FormProps 
         registryCredentialsHref={`/project/${projectId}/containers#registry-credentials`}
         tier={app.tier}
         databaseName={databaseName}
-        databases={databases}
+        databases={choices?.refs}
+        sharedNames={choices?.shared}
         mysql={mysql}
         initial={app}
         submitLabel="Save changes"
@@ -105,11 +107,11 @@ function EditForm({ projectId, app, databaseName, databases, mysql }: FormProps 
   );
 }
 
-function EditLoader({ projectId, appId, databaseName, databases, mysql }: FormProps & { readonly appId: string }) {
+function EditLoader({ projectId, appId, databaseName, choices, mysql }: FormProps & { readonly appId: string }) {
   const { data: app, isLoading, error, refetch } = useApp(projectId, appId);
   if (isLoading) return <Spinner />;
   if (error || !app) return <ReadFailed what="This container" error={error} onRetry={() => { void refetch(); }} />;
-  return <EditForm projectId={projectId} app={app} databaseName={databaseName} databases={databases} mysql={mysql} />;
+  return <EditForm projectId={projectId} app={app} databaseName={databaseName} choices={choices} mysql={mysql} />;
 }
 
 export const NEW_CONTAINER_NOTE = 'An image, the port it listens on, and any variables it needs.';
@@ -118,8 +120,8 @@ export const NEW_CONTAINER_NOTE = 'An image, the port it listens on, and any var
 export function ContainerFormPage({ headless = false }: { readonly headless?: boolean } = {}) {
   const { projectId = '', appId } = useParams<{ projectId: string; appId?: string }>();
   const { data: instance } = useInstance(projectId);
-  const databaseName = instance?.databaseName || undefined;
-  const databases = useDatabaseNamesOf(projectId);
+  const choices = useDatabaseChoicesOf(projectId);
+  const databaseName = choices?.own || instance?.databaseName || undefined;
   const mysql = isMySQLProject(instance);
 
   return (
@@ -134,9 +136,9 @@ export function ContainerFormPage({ headless = false }: { readonly headless?: bo
         <HostingGate>
           <RoleGate projectId={projectId} need="developer" what="changing containers" className="block">
             {appId ? (
-              <EditLoader projectId={projectId} appId={appId} databaseName={databaseName} databases={databases} mysql={mysql} />
+              <EditLoader projectId={projectId} appId={appId} databaseName={databaseName} choices={choices} mysql={mysql} />
             ) : (
-              <CreateForm projectId={projectId} tier={instance?.tier} databaseName={databaseName} databases={databases} mysql={mysql} headless={headless} />
+              <CreateForm projectId={projectId} tier={instance?.tier} databaseName={databaseName} choices={choices} mysql={mysql} headless={headless} />
             )}
           </RoleGate>
         </HostingGate>

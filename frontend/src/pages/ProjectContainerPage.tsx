@@ -92,7 +92,7 @@ function databaseOf(
   service: ContainerService,
 ): Pick<ServiceRowProps, 'database' | 'readers' | 'readersFailed'> {
   const database = usage.databases.find((candidate) => candidate.id === service.id);
-  return { database, readers: database ? usage.appsReading(database.databaseName) : undefined, readersFailed: usage.appsError };
+  return { database, readers: database ? usage.appsReading(database.ref) : undefined, readersFailed: usage.appsError };
 }
 
 function ServiceRow({ service, database, readers, readersFailed }: ServiceRowProps) {

@@ -59,7 +59,7 @@ func (p projectSources) HasSource(projectID string, kind apphost.SourceKind, nam
 		domain.IsNotServable(inst.Status) || domain.IsBuildingStatus(inst.Status) {
 		return false, nil
 	}
-	return inst.DatabaseName == name, nil
+	return inst.DatabaseName == name || inst.ProjectID == name, nil
 }
 
 // findDatabase is the database a reference names: the project's own row, or with a container lookup the one

@@ -18,12 +18,13 @@ import (
 type Projects struct {
 	mu        sync.Mutex
 	projects  map[string]domain.Project
-	databases map[string]string               // database id to container id
-	replicas  map[string]bool                 // database ids that are read replicas
-	stubs     map[string]bool                 // database ids that are database-less stubs
-	namespace map[string]string               // database id to the namespace its row holds
-	backups   map[string]bool                 // containers a service backup still belongs to
-	retained  map[string]storage.BackupChoice // containers deleted with backups, and what was chosen for them
+	databases map[string]string                   // database id to container id
+	replicas  map[string]bool                     // database ids that are read replicas
+	stubs     map[string]bool                     // database ids that are database-less stubs
+	namespace map[string]string                   // database id to the namespace its row holds
+	rows      map[string]*domain.DatabaseInstance // database id to the row it was inserted with
+	backups   map[string]bool                     // containers a service backup still belongs to
+	retained  map[string]storage.BackupChoice     // containers deleted with backups, and what was chosen for them
 	minted    int
 }
 
@@ -44,7 +45,7 @@ func (p *Projects) RetainedChoice(containerID string) (storage.BackupChoice, boo
 
 // NewProjects returns an empty store.
 func NewProjects() *Projects {
-	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, namespace: map[string]string{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, namespace: map[string]string{}, rows: map[string]*domain.DatabaseInstance{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
 }
 
 // FindProject reads one container.
@@ -114,7 +115,7 @@ func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]dom
 func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, namespace: map[string]string{}, live: true}
+	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, namespace: map[string]string{}, rows: map[string]*domain.DatabaseInstance{}, live: true}
 	for id, project := range p.projects {
 		scratch.projects[id] = project
 	}
@@ -130,11 +131,15 @@ func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter
 	for id, namespace := range p.namespace {
 		scratch.namespace[id] = namespace
 	}
+	for id, row := range p.rows {
+		scratch.rows[id] = row
+	}
 	scratch.minted = p.minted
 	if err := fn(scratch); err != nil {
 		return err
 	}
 	p.projects, p.databases, p.replicas, p.stubs, p.namespace, p.minted = scratch.projects, scratch.databases, scratch.replicas, scratch.stubs, scratch.namespace, scratch.minted
+	p.rows = scratch.rows
 	return nil
 }
 
@@ -149,6 +154,7 @@ type fakeWriter struct {
 	replicas  map[string]bool
 	stubs     map[string]bool
 	namespace map[string]string
+	rows      map[string]*domain.DatabaseInstance
 	minted    int
 }
 
@@ -282,7 +288,26 @@ func (w *fakeWriter) InsertContainerDatabase(ctx context.Context, inst *domain.D
 		inst.Namespace = w.namespace[stub]
 		return stub, nil
 	}
+	if !inst.IsReadReplica() {
+		var others []string
+		for id, container := range w.databases {
+			if container == containerID && !w.replicas[id] {
+				others = append(others, w.databaseName(id))
+			}
+		}
+		if err := inst.NameBesideOthers(others); err != nil {
+			return "", err
+		}
+	}
 	return inst.ProjectID, w.InsertDatabase(ctx, inst, containerID)
+}
+
+// databaseName is the name the row holds now.
+func (w *fakeWriter) databaseName(id string) string {
+	if row, ok := w.rows[id]; ok {
+		return row.DatabaseName
+	}
+	return ""
 }
 
 func (w *fakeWriter) InsertDatabase(_ context.Context, inst *domain.DatabaseInstance, projectID string) error {
@@ -298,6 +323,7 @@ func (w *fakeWriter) InsertDatabase(_ context.Context, inst *domain.DatabaseInst
 	w.databases[inst.ProjectID] = projectID
 	w.replicas[inst.ProjectID] = inst.IsReadReplica()
 	w.namespace[inst.ProjectID] = inst.Namespace
+	w.rows[inst.ProjectID] = inst
 	if inst.NoDatabase {
 		w.stubs[inst.ProjectID] = true
 	}

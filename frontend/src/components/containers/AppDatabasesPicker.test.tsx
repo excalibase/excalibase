@@ -50,4 +50,16 @@ describe('AppDatabasesPicker', () => {
     fireEvent.click(screen.getByLabelText('ledger'));
     expect((onChange.mock.calls[0][0] as EnvRow[]).map((row) => row.name)).toEqual(['MODE', 'SHOP_URL']);
   });
+
+  // EXC-1185: two databases named alike are offered apart, the newer one bound by its id.
+  test('tells two databases of one name apart and binds the newer by its id', () => {
+    const onChange = vi.fn();
+    render(<AppDatabasesPicker databases={['app', 'proj-2']} firstDatabase="app"
+      shared={{ app: { name: 'shop', databaseName: 'app' }, 'proj-2': { name: 'Order events', databaseName: 'app' } }}
+      rows={[reference('DATABASE_URL', 'app')]} onChange={onChange} />);
+    expect(screen.getByLabelText('shop (app)')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('Order events (app)'));
+    const rows = onChange.mock.calls[0][0] as EnvRow[];
+    expect(rows[1]).toMatchObject({ name: 'ORDER_EVENTS_DATABASE_URL', source: 'proj-2' });
+  });
 });

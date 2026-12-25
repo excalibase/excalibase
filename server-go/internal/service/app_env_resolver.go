@@ -136,14 +136,14 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 	return login, nil
 }
 
-// containerDatabase is another database of the app's project container, named by its database name.
+// containerDatabase is another database of the app's project container, by its database name or its id.
 func (r *AppEnvResolver) containerDatabase(projectID, databaseName string) (*domain.DatabaseInstance, error) {
 	if r.databases == nil {
 		return nil, fmt.Errorf("the project has no database named %q", databaseName)
 	}
 	inst, err := r.databases.Find(context.Background(), projectID, databaseName)
 	if errors.Is(err, ErrDatabaseNameAmbiguous) {
-		return nil, fmt.Errorf("more than one database of the project is named %q", databaseName)
+		return nil, fmt.Errorf("more than one database of the project is named %q; choose the database again in the app's variables", databaseName)
 	}
 	if err != nil {
 		log.Printf("app env: look up database %q of project %s: %v", databaseName, projectID, err)
