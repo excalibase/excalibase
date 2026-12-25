@@ -48,8 +48,8 @@ func TestReconcileMemoryGuards_NeverMovesAnExistingDatabasesConnectionLimit(t *t
 	if got, _ := h.clusterSetting("max_connections"); got != "100" {
 		t.Errorf("max_connections = %q after the pass, want 100", got)
 	}
-	if got, _ := h.clusterSetting("work_mem"); got != "2MB" {
-		t.Errorf("work_mem = %q, want the platform's 2MB", got)
+	if got, _ := h.clusterSetting("work_mem"); got != "1MB" {
+		t.Errorf("work_mem = %q, want the platform's 1MB", got)
 	}
 }
 

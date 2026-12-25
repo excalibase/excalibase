@@ -40,11 +40,27 @@ const (
 	resourceMemory = "memory"
 )
 
-// smallPlanWorkMem is the work_mem a small plan starts with, half of
-// Postgres's 4MB. With max_connections 60 neither was killed in 15 runs each,
-// but 4MB peaked at 391 of the 512 MiB and 2MB at 246, so this is the margin
-// (bug 56). One big hash aggregate takes about a quarter longer with it.
-const smallPlanWorkMem = "2MB"
+// smallPlanWorkMem is the work_mem a small plan starts with, a quarter of
+// Postgres's 4MB (EXC-1027). With 2MB and a full shared buffer cache, 57
+// sessions sorting at once were still killed for memory; with 1MB they were
+// not. A query that does not fit it spills to disk and takes longer.
+const smallPlanWorkMem = "1MB"
+
+// earlierSmallPlanWorkMem is what small plans had before; a single host has no
+// note of who wrote a value, so this is how the platform knows its own.
+const earlierSmallPlanWorkMem = "2MB"
+
+// MemoryGuardWrote says whether value is one the platform has written for a
+// setting of the tenant's list. Any other value is somebody's own choice.
+func MemoryGuardWrote(name, value string) bool {
+	switch name {
+	case workMemParameter:
+		return value == smallPlanWorkMem || value == earlierSmallPlanWorkMem
+	case jitParameter:
+		return value == "off"
+	}
+	return false
+}
 
 // MemoryGuardNames are every setting the guard may write, for a caller that
 // puts a running database back on its plan's settings.

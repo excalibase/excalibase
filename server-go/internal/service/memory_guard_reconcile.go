@@ -14,6 +14,10 @@ import (
 
 const errUpdateClusterFmt = "update cluster %s: %w"
 
+// memoryGuardsPerPass is how many databases one pass changes, so a new default
+// reaches the running ones a few at a time and a bad one can still be stopped.
+const memoryGuardsPerPass = 5
+
 // MemoryGuardReport is what one pass over the Postgres projects did.
 type MemoryGuardReport struct {
 	// Updated counts databases the pass moved to their plan's memory guard.
@@ -28,7 +32,8 @@ type MemoryGuardReport struct {
 // Kubernetes the cluster's spec gains settings that all reload (CloudNativePG
 // rolls pods only for a setting that needs a restart), on a single host the
 // running server is sent ALTER SYSTEM and a reload. A tenant's own jit is never
-// overwritten. Plans of 2Gi or more are not touched.
+// overwritten. Plans of 2Gi or more are not touched. A pass changes at most
+// memoryGuardsPerPass databases; the rest follow at later passes.
 func (s *ProvisioningService) ReconcileMemoryGuards(ctx context.Context) MemoryGuardReport {
 	var report MemoryGuardReport
 	if s.dockerClient == nil && s.k8sClient == nil {
@@ -40,6 +45,9 @@ func (s *ProvisioningService) ReconcileMemoryGuards(ctx context.Context) MemoryG
 		return report
 	}
 	for _, inst := range instances {
+		if report.Updated == memoryGuardsPerPass {
+			break
+		}
 		var updated bool
 		var err error
 		switch {
