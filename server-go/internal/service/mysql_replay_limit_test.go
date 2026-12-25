@@ -184,6 +184,19 @@ func TestMySQLRestoreOfExactlyABackupReadsNoBinlog(t *testing.T) {
 	}
 }
 
+// Reading the logs can take minutes, so the request that files a restore never does: the job's first step does.
+func TestMySQLSubmittingARestoreReadsNoBinlog(t *testing.T) {
+	lab := newMySQLAdapterLab(t, sourceKeys()...)
+	lab.restoreReady(t)
+	lab.files.data = map[string][]byte{}
+
+	err := lab.adapter.CheckRestoreTarget(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(7, 30))}))
+
+	if err != nil {
+		t.Fatalf("submission read the logs: %v", err)
+	}
+}
+
 // What cannot be read is not guessed to be small.
 func TestMySQLRestoreRefusesAChangeLogItCannotMeasure(t *testing.T) {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)

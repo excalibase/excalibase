@@ -64,7 +64,7 @@ func (a *HostMySQLBackupAdapter) unneededBinlogs(ctx context.Context, projectID 
 		prefix := a.projectPrefix(projectID) + directory
 		objects, err := a.uploader.List(ctx, a.bucket, prefix)
 		if err != nil {
-			return nil, fmt.Errorf("list shipped binlogs: %w", err)
+			return nil, fmt.Errorf("list %s: %w", directory, err)
 		}
 		for _, object := range objects {
 			if binlogUnneeded(strings.TrimPrefix(object.Key, prefix), oldest) {
