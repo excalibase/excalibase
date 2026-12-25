@@ -64,3 +64,39 @@ func TestOsPatchDockerfileHoldsEveryPgdgPackageAndDropsRoot(t *testing.T) {
 		t.Error("dist-upgrade can remove packages; the layer must use upgrade")
 	}
 }
+
+// The layer moves the server and its client to the catalogue's minor, and says
+// so in the version label the vulnerability watch reads.
+func TestOsPatchDockerfileMovesOnlyTheServerToTheCatalogueMinor(t *testing.T) {
+	dockerfile := readFileOrFail(t, osPatchDockerfile)
+
+	for _, want := range []string{
+		"ARG SERVER_VERSION",
+		"--only-upgrade",
+		`"postgresql-${PG_MAJOR}=${SERVER_VERSION}-*"`,
+		`"postgresql-client-${PG_MAJOR}=${SERVER_VERSION}-*"`,
+		`LABEL org.opencontainers.image.version="${SERVER_VERSION}"`,
+	} {
+		if !strings.Contains(dockerfile, want) {
+			t.Errorf("Dockerfile.os-patch lacks %q", want)
+		}
+	}
+}
+
+// Both builds take the catalogue's version, and a pull request stays red while
+// the catalogue names a minor its pinned image does not run.
+func TestOsPatchWorkflowHoldsThePinnedImageToTheCatalogueVersion(t *testing.T) {
+	workflow := readFileOrFail(t, osPatchWorkflow)
+
+	if got := strings.Count(workflow, "SERVER_VERSION=${{ matrix.entry.serverVersion }}"); got != 2 {
+		t.Errorf("both builds must pass SERVER_VERSION, found %d", got)
+	}
+	at := strings.Index(workflow, "- name: The pinned image runs the catalogue's server version")
+	if at < 0 {
+		t.Fatal("the pinned image is never compared with the catalogue's version")
+	}
+	step, _, _ := strings.Cut(workflow[at+1:], "\n      - ")
+	if !strings.Contains(step, "if: github.event_name == 'pull_request'") {
+		t.Error("the comparison must not stop the dispatch that publishes the new image")
+	}
+}

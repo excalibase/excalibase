@@ -95,6 +95,9 @@ type BuildMatrixEntry struct {
 	// skips a published major: rebuilding pushes a new digest and its own
 	// pinning gate then fails (EXC-433).
 	Image string `json:"image,omitempty"`
+	// ServerVersion is the minor release the patch workflow moves the pinned
+	// image to.
+	ServerVersion string `json:"serverVersion,omitempty"`
 }
 
 // RenderBuildMatrix renders the image publish workflow's matrix as JSON. The
@@ -107,7 +110,7 @@ func RenderBuildMatrix() ([]byte, error) {
 func renderBuildMatrix(catalog PostgresCatalog) ([]byte, error) {
 	entries := make([]BuildMatrixEntry, 0, len(catalog.Majors))
 	for _, entry := range catalog.Majors {
-		row := BuildMatrixEntry{Major: entry.Major, Base: entry.BaseImage, Image: entry.Image}
+		row := BuildMatrixEntry{Major: entry.Major, Base: entry.BaseImage, Image: entry.Image, ServerVersion: entry.ServerVersion}
 		if entry.DocumentDB {
 			row.DocumentDBRef = catalog.DocumentDBRef
 		}

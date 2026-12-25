@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -24,6 +25,9 @@ type PostgresMajorEntry struct {
 	// major has not been published yet; callers must refuse rather than
 	// substitute anything.
 	Image string `json:"image,omitempty"`
+	// ServerVersion is the minor release Image runs, e.g. "17.12". The image
+	// patch workflow builds it and checks the pinned image against it.
+	ServerVersion string `json:"serverVersion,omitempty"`
 	// DocumentDB reports whether Image carries the DocumentDB extension.
 	DocumentDB bool `json:"documentdb,omitempty"`
 }
@@ -85,6 +89,9 @@ func parsePostgresCatalog(raw []byte) (PostgresCatalog, error) {
 		if entry.Image != "" && !digestRef.MatchString(entry.Image) {
 			return PostgresCatalog{}, fmt.Errorf("major %s: image %q is not pinned by digest", entry.Major, entry.Image)
 		}
+		if !validServerVersion(entry) {
+			return PostgresCatalog{}, fmt.Errorf("major %s: serverVersion %q is not a minor release of that major", entry.Major, entry.ServerVersion)
+		}
 		if entry.DocumentDB && catalog.DocumentDBRef == "" {
 			return PostgresCatalog{}, fmt.Errorf("major %s claims DocumentDB support but documentDBRef is not pinned", entry.Major)
 		}
@@ -98,6 +105,17 @@ func parsePostgresCatalog(raw []byte) (PostgresCatalog, error) {
 		}
 	}
 	return catalog, nil
+}
+
+// validServerVersion accepts an absent version or "<major>.<minor>": the value
+// reaches a build argument of the image workflow.
+func validServerVersion(entry PostgresMajorEntry) bool {
+	if entry.ServerVersion == "" {
+		return true
+	}
+	major, minor, _ := strings.Cut(entry.ServerVersion, ".")
+	_, err := strconv.ParseUint(minor, 10, 16)
+	return major == entry.Major && err == nil
 }
 
 // PostgresMajors returns the supported majors in catalogue order.

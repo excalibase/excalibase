@@ -1,18 +1,20 @@
-name: Patch Postgres images (OS security)
+name: Patch Postgres images (security)
 
-# EXC-1053. Takes the image each major pins in postgres_catalog.yaml and adds the Debian
-# security updates on top (charts/excalibase-postgres/Dockerfile.os-patch), without moving
-# the server, any extension or any pgdg package. See that file for why this is a layer and
-# not a rebuild.
+# EXC-1053. Takes the image each major pins in postgres_catalog.yaml, moves its server to the
+# catalogue's serverVersion and adds the Debian security updates
+# (charts/excalibase-postgres/Dockerfile.os-patch), without moving any extension. See that file
+# for why this is a layer and not a rebuild.
 #
 # Pull request: build and prove, never push. Per major, the same job
 #   1. dumps what the pinned image carries (server, every extension version, pgdg packages),
-#   2. builds the patched image and dumps it again; any difference fails the job,
+#   2. builds the patched image and dumps it again; any difference other than the server and its
+#      client fails the job, and so does a server other than serverVersion,
 #   3. runs the extension and DocumentDB tests against the patched image,
-#   4. counts Criticals before and after in the job summary. Counts only: this log is public.
+#   4. counts Criticals before and after in the job summary. Counts only: this log is public,
+#   5. fails while the pinned image is not yet on serverVersion (publish and pin first).
 # Manual run with publish=true: also pushes the patched image and prints the digest to pin in
-# server-go/internal/config/postgres_catalog.yaml. That change rolls every tenant database on
-# the major, so it is a decision for the lead, not something a pull request does.
+# server-go/internal/config/postgres_catalog.yaml. Running databases then take it in their
+# maintenance window, so it is a decision for the lead, not something a pull request does.
 
 on:
   pull_request:
@@ -101,16 +103,22 @@ jobs:
           file: charts/excalibase-postgres/Dockerfile.os-patch
           push: false
           load: true
-          build-args: IMAGE=${{ matrix.entry.image }}
+          build-args: |
+            IMAGE=${{ matrix.entry.image }}
+            PG_MAJOR=${{ matrix.entry.major }}
+            SERVER_VERSION=${{ matrix.entry.serverVersion }}
           tags: ${{ env.CANDIDATE }}
           platforms: linux/amd64
 
-      # The whole point: nothing a tenant depends on moved.
-      - name: Server, extensions and pgdg packages are identical
+      # The whole point: nothing a tenant depends on moved except the server's minor.
+      - name: Only the server moved
+        env:
+          SERVER_VERSION: ${{ matrix.entry.serverVersion }}
         run: |
           bash scripts/postgres-image-inventory.sh "$CANDIDATE" > "$RUNNER_TEMP/after.txt"
-          diff -u "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
-          echo "identical: $(grep -c . "$RUNNER_TEMP/after.txt") inventory lines"
+          server="^(server: |postgresql-$MAJOR |postgresql-client-$MAJOR )"
+          diff -u <(grep -Ev "$server" "$RUNNER_TEMP/before.txt") <(grep -Ev "$server" "$RUNNER_TEMP/after.txt")
+          grep -F "server: postgres (PostgreSQL) $SERVER_VERSION " "$RUNNER_TEMP/after.txt"
 
       - name: Extension and DocumentDB tests on the patched image
         working-directory: server-go
@@ -134,10 +142,19 @@ jobs:
             echo "| pinned image | $before_all | $before_fixable |"
             echo "| patched candidate | $after_all | $after_fixable |"
             echo ''
-            echo "Server, extensions and pgdg packages: identical (diff of the inventory is empty)."
+            echo "Extensions and their packages: identical. Server: ${{ matrix.entry.serverVersion }}."
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "fixable Critical after: $after_fixable"
           [ "$after_fixable" -eq 0 ] || { echo "::error::$after_fixable fixable Critical remain after the patch"; exit 1; }
+
+      # The catalogue must not claim a minor its pinned image does not run.
+      - name: The pinned image runs the catalogue's server version
+        if: github.event_name == 'pull_request'
+        env:
+          SERVER_VERSION: ${{ matrix.entry.serverVersion }}
+        run: |
+          grep -F "server: postgres (PostgreSQL) $SERVER_VERSION " "$RUNNER_TEMP/before.txt" ||
+            { echo "::error::publish the patched image and pin its digest in the catalogue"; exit 1; }
 
       - name: Docker Hub login
         if: github.event_name == 'workflow_dispatch' && inputs.publish
@@ -155,7 +172,10 @@ jobs:
           context: charts/excalibase-postgres
           file: charts/excalibase-postgres/Dockerfile.os-patch
           push: true
-          build-args: IMAGE=${{ matrix.entry.image }}
+          build-args: |
+            IMAGE=${{ matrix.entry.image }}
+            PG_MAJOR=${{ matrix.entry.major }}
+            SERVER_VERSION=${{ matrix.entry.serverVersion }}
           tags: excalibase/postgresql:${{ matrix.entry.major }}
           platforms: linux/amd64
 
