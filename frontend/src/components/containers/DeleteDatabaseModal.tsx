@@ -14,7 +14,8 @@ interface DeleteDatabaseModalProps {
   // lastDatabase is what this modal told the user; undefined when it said nothing of the project's other databases.
   // confirmDeleteBackups is the checkbox: false unless the user ticked it.
   // deleteNow is present, and true, only when the person chose to skip the 7-day wait (EXC-1111b).
-  readonly onConfirm: (told: { readonly lastDatabase?: boolean; readonly confirmDeleteBackups: boolean; readonly deleteNow?: true }) => void | Promise<unknown>;
+  // withoutLastBackup is present, and true, only when a last backup failed and the person chose to go without one.
+  readonly onConfirm: (told: { readonly lastDatabase?: boolean; readonly confirmDeleteBackups: boolean; readonly deleteNow?: true; readonly withoutLastBackup?: true }) => void | Promise<unknown>;
   readonly loading: boolean;
 }
 
@@ -76,6 +77,28 @@ function BackupsChoice({ checked, onChange, leavesApps, locked = false }: Readon
   );
 }
 
+// The server's words for a deletion it gave up because no last backup could be made.
+const LAST_BACKUP_FAILED = 'a last backup could not be made';
+
+interface LastBackupChoiceProps {
+  readonly checked: boolean;
+  readonly onChange: (checked: boolean) => void;
+  readonly failure: string;
+}
+
+// What the server said of the failed backup, and the choice to delete without one.
+function LastBackupChoice({ checked, onChange, failure }: Readonly<LastBackupChoiceProps>) {
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-text-secondary">{failure}</p>
+      <label className="flex items-start gap-2 text-sm text-text-primary">
+        <input type="checkbox" className="mt-1" data-testid="delete-without-last-backup" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        <span>Delete without a last backup. The backups there are stay.</span>
+      </label>
+    </div>
+  );
+}
+
 interface TimingChoiceProps {
   readonly now: boolean;
   readonly onChange: (now: boolean) => void;
@@ -120,13 +143,20 @@ export function DeleteDatabaseModal({
   const atOnce = isRestoreInterrupted(project);
   const [deleteBackups, setDeleteBackups] = useState(false);
   const [deleteNow, setDeleteNow] = useState(false);
+  const [withoutBackup, setWithoutBackup] = useState(false);
+  const failure = project.failureMessage?.includes(LAST_BACKUP_FAILED) ? project.failureMessage : undefined;
   // The choices are made again each time the window opens.
   useEffect(() => {
     if (!open) {
       setDeleteBackups(false);
       setDeleteNow(false);
+      setWithoutBackup(false);
     }
   }, [open]);
+  // Deleting the backups too needs no last backup, so there is nothing to choose then.
+  const offered = failure !== undefined && !deleteBackups && !deleteNow;
+  const lastBackup = offered ? <LastBackupChoice checked={withoutBackup} onChange={setWithoutBackup} failure={failure} /> : null;
+  const chosen = offered && withoutBackup ? { withoutLastBackup: true as const } : {};
   if (found.state === 'loading' || found.state === 'error') {
     return (
       <Unknown
@@ -143,7 +173,7 @@ export function DeleteDatabaseModal({
       <ConfirmModal
         open={open}
         onClose={onClose}
-        onConfirm={() => onConfirm({ lastDatabase: false, confirmDeleteBackups: deleteBackups })}
+        onConfirm={() => onConfirm({ lastDatabase: false, confirmDeleteBackups: deleteBackups, ...chosen })}
         title={`Delete database ${siblings.self.name}`}
         message={severalMessage(siblings, project.projectId, atOnce)}
         confirmText={siblings.self.name}
@@ -151,7 +181,10 @@ export function DeleteDatabaseModal({
         destructive
         loading={loading}
       >
-        <BackupsChoice checked={deleteBackups} onChange={setDeleteBackups} leavesApps />
+        <div className="space-y-3">
+          <BackupsChoice checked={deleteBackups} onChange={setDeleteBackups} leavesApps />
+          {lastBackup}
+        </div>
       </ConfirmModal>
     );
   }
@@ -166,7 +199,7 @@ export function DeleteDatabaseModal({
       key={deleteNow ? 'now' : 'wait'}
       open={open}
       onClose={onClose}
-      onConfirm={() => onConfirm(deleteNow ? { ...told(true), deleteNow: true } : told(deleteBackups))}
+      onConfirm={() => onConfirm(deleteNow ? { ...told(true), deleteNow: true } : { ...told(deleteBackups), ...chosen })}
       title="Delete Project"
       message={deleteNow ? nowMessage(project.projectId) : message}
       confirmText={project.projectId}
@@ -177,6 +210,7 @@ export function DeleteDatabaseModal({
       <div className="space-y-3">
         {!atOnce && <TimingChoice now={deleteNow} onChange={setDeleteNow} />}
         <BackupsChoice checked={deleteNow || deleteBackups} onChange={setDeleteBackups} leavesApps={false} locked={deleteNow} />
+        {lastBackup}
       </div>
     </ConfirmModal>
   );

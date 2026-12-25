@@ -32,7 +32,12 @@ var customerSafeFailures = []string{
 	service.HeldRestoreInterruptedReason,
 	service.ReplicaInterruptedReason,
 	service.DeletionContinuesNotice,
+	service.DeletionWaitsForBackup,
 	service.DeletionDroppedReason,
+	service.LastBackupSentences()[0],
+	service.LastBackupSentences()[1],
+	service.LastBackupSentences()[2],
+	service.LastBackupSentences()[3],
 	domain.MsgNoRoomForDatabase,
 	domain.MsgSpaceUncheckedForDatabase,
 	domain.MsgNoRoomForAddedDatabase,
@@ -57,6 +62,14 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestoreHeldFormat),
 	exactSentence(service.MySQLUpgradeUnfinishedFormat),
 	exactSentence(service.RestoreKeptFormat),
+	backupTimeSentence(service.LastBackupOldFormat),
+	backupTimeSentence(service.KeptOldFormat),
+}
+
+// backupTimeSentence anchors a sentence that names the newest backup, with only its time free.
+func backupTimeSentence(format string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + strings.Replace(regexp.QuoteMeta(format), "%s",
+		`\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC`, 1) + `$`)
 }
 
 // alsoCopiedPattern splits what a failed retry added from the sentence before it.

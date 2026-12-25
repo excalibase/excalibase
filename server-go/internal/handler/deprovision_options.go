@@ -22,6 +22,8 @@ type deprovisionBody struct {
 	// DeleteNow skips the 7-day wait (EXC-1111b). It needs Confirm, the project's id as the person typed it.
 	DeleteNow *bool  `json:"deleteNow"`
 	Confirm   string `json:"confirm"`
+	// WithoutLastBackup deletes with no last backup, the person's choice once one could not be made (EXC-1260).
+	WithoutLastBackup bool `json:"withoutLastBackup"`
 }
 
 // decodeDeprovisionOptions reads the optional deprovision body. An absent
@@ -49,5 +51,6 @@ func decodeDeprovisionBody(r *http.Request) (deprovisionBody, error) {
 }
 
 func (b deprovisionBody) options() service.DeprovisionOptions {
-	return service.DeprovisionOptions{DeleteBackups: b.ConfirmDeleteBackups, ExpectLastDatabase: b.LastDatabase}
+	return service.DeprovisionOptions{DeleteBackups: b.ConfirmDeleteBackups, ExpectLastDatabase: b.LastDatabase,
+		WithoutLastBackup: b.WithoutLastBackup}
 }

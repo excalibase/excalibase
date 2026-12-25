@@ -16,6 +16,14 @@ func (h *ProvisioningHandler) writeDeletionFailure(w http.ResponseWriter, projec
 	}
 }
 
+// goesOnWords is why a deletion is still going on, as the project says it.
+func goesOnWords(reason string) string {
+	if reason == service.DeletionWaitsForBackup {
+		return reason
+	}
+	return service.DeletionContinuesNotice
+}
+
 // answeredDeletionContinues answers a DELETE that failed part way and that the platform finishes by itself.
 func (h *ProvisioningHandler) answeredDeletionContinues(w http.ResponseWriter, projectID string, err error) bool {
 	if !errors.Is(err, service.ErrDeletionContinues) {
@@ -30,7 +38,7 @@ func (h *ProvisioningHandler) answeredDeletionContinues(w http.ResponseWriter, p
 		statusKey:           inst.Status,
 		"deletionContinues": true,
 		deleteBackupsKey:    inst.DeletionDeleteBackups,
-		keyMessage:          service.DeletionContinuesNotice,
+		keyMessage:          goesOnWords(inst.FailureReason),
 	})
 	return true
 }

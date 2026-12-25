@@ -56,12 +56,16 @@ func (h *ProvisioningHandler) delete(w http.ResponseWriter, r *http.Request, pro
 	}
 	if scheduled != nil {
 		log.Printf("tenant=%s action=deprovision status=scheduled", tenant)
-		writeJSONStatus(w, http.StatusAccepted, map[string]interface{}{
+		answer := map[string]interface{}{
 			projectParam:     projectID,
 			statusKey:        scheduled.Status,
 			"deletionDueAt":  scheduled.DeletionDueAt,
 			deleteBackupsKey: scheduled.DeletionDeleteBackups || (opts.DeleteBackups != nil && *opts.DeleteBackups),
-		})
+		}
+		if said := publicFailureMessage(scheduled.FailureReason); said != "" {
+			answer[keyMessage] = said
+		}
+		writeJSONStatus(w, http.StatusAccepted, answer)
 		return
 	}
 	log.Printf("tenant=%s action=deprovision status=ok", tenant)

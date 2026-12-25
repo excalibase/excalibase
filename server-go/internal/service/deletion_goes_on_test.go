@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -347,7 +348,7 @@ func TestADeletionRefusedByItsBackupBringsSitesAndFunctionsBack(t *testing.T) {
 		t.Fatalf("order = %v, want the running apps recorded before anything stops", kept.order)
 	}
 	row := l.row(t)
-	if row.FailureReason != DeletionDroppedReason || row.DeletionScheduledAt != nil {
+	if !strings.HasPrefix(row.FailureReason, lastBackupFailedStart) || row.DeletionScheduledAt != nil {
 		t.Fatalf("row says %q, recorded %v", row.FailureReason, row.DeletionScheduledAt)
 	}
 }
@@ -367,7 +368,7 @@ func TestADeletionDroppedByThePauseSweepBringsSitesAndFunctionsBack(t *testing.T
 	_ = l.pauses.PauseStuck(context.Background(), graceProject, PauseReasonDeletion, func() error { return nil })
 
 	kept.requireBack(t)
-	if got := l.row(t); got.Status != "ACTIVE" || got.FailureReason != DeletionDroppedReason {
+	if got := l.row(t); got.Status != "ACTIVE" || !strings.HasPrefix(got.FailureReason, lastBackupFailedStart) {
 		t.Fatalf("row = %s %q", got.Status, got.FailureReason)
 	}
 }

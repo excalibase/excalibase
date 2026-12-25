@@ -94,14 +94,14 @@ function install() {
   });
 }
 
-function open(projectId: string, onConfirm = vi.fn(), onClose = vi.fn()) {
+function open(projectId: string, onConfirm = vi.fn(), onClose = vi.fn(), failureMessage?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <DeleteDatabaseModal
           open
-          project={{ projectId, projectName: projectId } as DatabaseInstance}
+          project={{ projectId, projectName: projectId, failureMessage } as DatabaseInstance}
           legacyMessage={LEGACY_MESSAGE}
           onClose={onClose}
           onConfirm={onConfirm}
@@ -176,6 +176,38 @@ describe('DeleteDatabaseModal', () => {
     fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
     fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
     expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false });
+  });
+
+  const lastBackupFailed = 'The project was not deleted: a last backup could not be made. There is no earlier backup of this database.';
+
+  test('after a last backup failed: the person can choose to delete without one', async () => {
+    world.services = [two[0]];
+    const onConfirm = open('db-1', vi.fn(), vi.fn(), lastBackupFailed);
+    await screen.findByText(LEGACY_MESSAGE);
+    const choice = screen.getByTestId('delete-without-last-backup') as HTMLInputElement;
+    expect(choice.checked).toBe(false);
+    fireEvent.click(choice);
+    fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true, confirmDeleteBackups: false, withoutLastBackup: true });
+  });
+
+  test('after a last backup failed: several databases offer the same choice, and deleting the backups hides it', async () => {
+    const onConfirm = open('db-2', vi.fn(), vi.fn(), lastBackupFailed);
+    await screen.findByPlaceholderText('ledger');
+    fireEvent.click(screen.getByTestId('delete-without-last-backup'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Also delete the backups/ }));
+    expect(screen.queryByTestId('delete-without-last-backup')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('ledger'), { target: { value: 'ledger' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete database' }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false, confirmDeleteBackups: true });
+  });
+
+  test('with no failed backup there is no such choice', async () => {
+    world.services = [two[0]];
+    open('db-1');
+    await screen.findByText(LEGACY_MESSAGE);
+    expect(screen.queryByTestId('delete-without-last-backup')).toBeNull();
   });
 
   test('several databases: there is no delete now choice for one database of a project', async () => {

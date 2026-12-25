@@ -418,7 +418,7 @@ func (s *PauseService) startInBackground(run func() error, done func(error)) {
 // backup, which is the step most likely to fail. Replication stops only once
 // there is a recovery point and the shutdown is the next thing to happen.
 func (s *PauseService) runPause(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (string, error) {
-	if err := s.awaitPrePauseBackup(ctx, inst); err != nil {
+	if err := s.takeLastBackup(ctx, inst); err != nil {
 		return pauseStepBackup, err
 	}
 	return s.stopServing(ctx, pauser, inst)
@@ -530,8 +530,8 @@ func (s *PauseService) awaitPrePauseBackup(ctx context.Context, inst *domain.Dat
 
 // episodeBackup returns the backup already taken for the pause episode in
 // flight, or "" when a fresh one is needed. It is reused only while it is
-// still the project's newest backup and still inside the reuse window —
-// anything else is not the recovery point a pause now would produce.
+// still the project's newest backup, still inside the reuse window and has
+// not failed — anything else is not the recovery point a pause now would produce.
 func (s *PauseService) episodeBackup(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
 	if inst.PauseBackupID == "" || inst.PauseBackupAt == nil {
 		return "", nil
@@ -548,6 +548,13 @@ func (s *PauseService) episodeBackup(ctx context.Context, inst *domain.DatabaseI
 	if latest != inst.PauseBackupID {
 		log.Printf("pause %s: the episode's backup %s is no longer the newest; taking a fresh one",
 			inst.ProjectID, inst.PauseBackupID)
+		return "", nil
+	}
+	status, err := s.backups.BackupStatus(ctx, inst.ProjectID, inst.PauseBackupID)
+	if err != nil {
+		return "", fmt.Errorf("read backup status: %w", err)
+	}
+	if status == backupStatusFailed {
 		return "", nil
 	}
 	return inst.PauseBackupID, nil
@@ -570,8 +577,14 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 		return cause
 	}
 	clientErr, dropped := pauseRetryingError(inst.PauseReason), false
-	if step == pauseStepBackup {
+	switch {
+	case step == pauseStepBackup && inst.PauseReason == PauseReasonDeletion && s.lastBackupStillRuns(inst):
+		clientErr = errDeletionWaitsForBackup
+	case step == pauseStepBackup:
 		clientErr, dropped = backToRunning(inst)
+		if dropped {
+			clientErr = s.lastBackupFailure(context.Background(), inst.ProjectID)
+		}
 	}
 	log.Printf("pause %s stopped at %s: %v", inst.ProjectID, step, cause)
 	inst.CurrentStep = step
@@ -589,7 +602,11 @@ func (s *PauseService) markPaused(inst *domain.DatabaseInstance) error {
 	inst.Status = string(domain.StatusPaused)
 	inst.CurrentStep = ""
 	inst.FailureReason = ""
+	mark := inst.PauseBackupID
 	clearPauseRetryBackoff(inst)
+	if lacksLastBackup(mark) {
+		inst.PauseBackupID = mark
+	}
 	return s.persistFrom(inst, string(domain.StatusPausing))
 }
 

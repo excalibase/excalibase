@@ -510,6 +510,7 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 		return nil, fmt.Errorf("%w: %s is %s", storage.ErrProjectStatusChanged, inst.ProjectID, inst.Status)
 	}
 	inst.DeletionDeleteBackups = *opts.DeleteBackups
+	s.sayWhetherALastBackupIsKept(ctx, inst)
 	if err := s.store.UpdateIfStatus(inst, string(domain.StatusPendingDeletion)); err != nil {
 		return nil, err
 	}
@@ -600,6 +601,9 @@ func (s *ProvisioningService) clearScheduledDeletion(inst *domain.DatabaseInstan
 	inst.DeletionDueAt = nil
 	inst.DeletionDeleteBackups = false
 	inst.DeletionHeldBy = ""
+	if lacksLastBackup(inst.PauseBackupID) {
+		inst.PauseBackupID, inst.FailureReason = "", ""
+	}
 	// The pause the schedule started with is the deletion's: a cancelled one must not refuse adds.
 	inst.PauseReason = ""
 	inst.DeletionProtection = boolPtr(true)

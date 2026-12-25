@@ -388,6 +388,9 @@ const errPauseReasonReserved = "that pause reason is used by the platform only"
 // deletion starts with does not complete; the cause stays in the server log.
 const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; the apps that were running are being started again; check them, then retry the request"
 
+// codeLastBackupFailed tells a page to offer the delete without a last backup.
+const codeLastBackupFailed = "LAST_BACKUP_FAILED"
+
 // writeDeprovisionError separates a refused request — the caller asked for
 // something the platform will not do — from a teardown that started and did
 // not finish. The latter is a 500 with a fixed message: the underlying cause
@@ -397,6 +400,7 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 	if writeIfPoolBusy(w, err) {
 		return
 	}
+	var lastBackup *service.LastBackupError
 	switch {
 	case errors.Is(err, service.ErrProjectNotFound):
 		httpError(w, "project not found", http.StatusNotFound)
@@ -412,6 +416,8 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDeletionGraceUnavailable):
 		httpError(w, safeError(err), http.StatusServiceUnavailable)
+	case errors.As(err, &lastBackup):
+		writeJSONStatus(w, http.StatusConflict, map[string]interface{}{"error": lastBackup.Text, "code": codeLastBackupFailed})
 	case errors.Is(err, service.ErrDeletionStopFailed):
 		httpError(w, errDeletionStopFailed, http.StatusInternalServerError)
 	case errors.Is(err, storage.ErrProjectBusy):
