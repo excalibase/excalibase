@@ -23,6 +23,40 @@ func (s *PauseService) refuseResume(inst, before *domain.DatabaseInstance, why e
 	return why
 }
 
+// refuseResumeAndTell is refuseResume for a database with no data, bringing back the sites and functions when the
+// deletion that had taken them offline is gone for good.
+func (s *PauseService) refuseResumeAndTell(ctx context.Context, inst, before *domain.DatabaseInstance, gone bool) error {
+	err := s.refuseResume(inst, before, domain.ErrDatabaseDataGone)
+	if gone {
+		s.tellDeletionDropped(ctx, inst.ProjectID)
+	}
+	return err
+}
+
+// StartResumeDroppingDeletion is StartResume for a deletion that no longer stands, its account deletion having
+// been cancelled: a refused resume does not give it back.
+func (s *PauseService) StartResumeDroppingDeletion(ctx context.Context, projectID string, done func(error)) (bool, error) {
+	return s.startResume(ctx, projectID, done, true)
+}
+
+func (s *PauseService) startResume(ctx context.Context, projectID string, done func(error), dropped bool) (bool, error) {
+	ctx = context.WithoutCancel(ctx)
+	run, err := s.beginResume(ctx, projectID, nil, dropped)
+	if err != nil || run == nil {
+		return false, err
+	}
+	s.startInBackground(run, done)
+	return true, nil
+}
+
+// givenBackIfRefused is what a refused resume puts back: the row as it was, without a deletion already dropped.
+func givenBackIfRefused(asked domain.DatabaseInstance, dropped bool) domain.DatabaseInstance {
+	if dropped {
+		takeDeletionBack(&asked)
+	}
+	return asked
+}
+
 // databaseReturner is a pauser that can set a removed database up again over its data (EXC-1273). It
 // answers the new container, or "" when there was nothing to bring back.
 type databaseReturner interface {

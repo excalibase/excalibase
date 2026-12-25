@@ -146,7 +146,7 @@ func (s *ProvisioningService) dueByTheAccountsDay(projectID string, now, due tim
 
 // deletionResumer starts the resume that takes a recorded deletion back (PauseService).
 type deletionResumer interface {
-	StartResume(ctx context.Context, projectID string, done func(error)) (bool, error)
+	StartResumeDroppingDeletion(ctx context.Context, projectID string, done func(error)) (bool, error)
 }
 
 // CancelAccountsDeletion takes back a project's deletion that a cancelled account deletion asked for: a scheduled
@@ -154,7 +154,7 @@ type deletionResumer interface {
 func (s *ProvisioningService) CancelAccountsDeletion(ctx context.Context, projectID string) error {
 	inst, err := s.store.FindByProjectID(projectID)
 	if resumer, ok := s.deletionPauser.(deletionResumer); ok && err == nil && inst != nil && deletionRecorded(inst) {
-		_, err := resumer.StartResume(ctx, projectID, nil)
+		_, err := resumer.StartResumeDroppingDeletion(ctx, projectID, nil)
 		return err
 	}
 	return s.CancelDeletion(ctx, projectID)
