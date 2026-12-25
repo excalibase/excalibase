@@ -789,8 +789,6 @@ jobs:
       - run: go vet ./...
       # Tagged tests only run in their own jobs; compile them on every PR.
       - run: go vet -tags=integration ./... && go vet -tags=live ./...
-      - name: Integration shard scripts
-        run: scripts/integration_shard_test.sh && scripts/integration-shard-check.sh 8
       - name: Integration test images are in the pre-pull list
         working-directory: .
         run: sh deploy/ci/third-party-images.sh check
@@ -809,11 +807,17 @@ jobs:
         working-directory: excalibase-vault
         run: go vet ./... && go build ./... && go test ./...
 
+  # Tests that need nothing.
   go-test:
     name: Go Test
     runs-on: ubuntu-24.04
     needs: [changes, go-lint]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true'
+    # deno-server/** counts too: some of these tests run the Deno scripts.
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
+    env:
+      # A test that skips for a missing tool fails here.
+      EXCALIBASE_REQUIRE_DENO: '1'
+      EXCALIBASE_REQUIRE_TOOLS: '1'
     defaults:
       run:
         working-directory: server-go
@@ -823,14 +827,23 @@ jobs:
         with:
           go-version: '1.26.12'
           cache-dependency-path: server-go/go.sum
-      # Fast unit smoke (default build tags, no Docker). The 70% coverage gate
-      # + coverage artifact live in the go-integration job, which runs the full
-      # suite (-tags integration) where the store + handler tests execute — that
-      # is the true total. Measuring coverage here would see only ~52% because
-      # those suites are integration-tagged.
-      - run: go test ./internal/... -race -cover -timeout 10m
-      # The route, role and feature-flag guards live here; no shard runs cmd.
-      - run: go test ./cmd/... -timeout 10m
+      # The Deno of the runtime image, read from its Dockerfile like the Deno Unit job does.
+      - name: Install the Deno version of the runtime image
+        working-directory: .
+        run: |
+          DENO_VERSION="$(sed -n 's/^FROM .*denoland\/deno:alpine-\([0-9][0-9.]*\).*/\1/p' deno-server/Dockerfile)"
+          test -n "$DENO_VERSION"
+          curl -fsSL https://deno.land/install.sh | sh -s "v$DENO_VERSION"
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          "$HOME/.deno/bin/deno" --version
+      - name: Run the unit tests
+        run: scripts/test-group.sh unit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: go-coverage-unit
+          path: server-go/coverage-unit.out
+          if-no-files-found: error
 
   frontend-lint:
     name: Frontend Lint and Type Check
@@ -1043,7 +1056,7 @@ jobs:
         # tool advisory, Vitest, not shipped in the app bundle).
         run: cd frontend && npm ci && npm audit --audit-level=critical
 
-  # EXC-880: the shards' testcontainers images are pulled once here, not eight times at once.
+  # EXC-880: the images of the integration tests are pulled here, with retries.
   go-integration-images:
     name: Go Integration images
     runs-on: ubuntu-24.04
@@ -1079,8 +1092,9 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  go-integration-shard:
-    name: Go Integration shard ${{ matrix.shard }}/8
+  # Every test that needs a container or a database.
+  go-integration-tests:
+    name: Go Integration Tests
     runs-on: ubuntu-24.04
     needs: [changes, go-lint, go-integration-images]
     permissions:
@@ -1093,13 +1107,10 @@ jobs:
     # CI cost down.
     # deno-server/** counts too: the handler suites start deno-server/server.ts.
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       # The handler suites that start the real Deno runtime fail, not skip, without it (EXC-1054).
       EXCALIBASE_REQUIRE_DENO: '1'
+      EXCALIBASE_REQUIRE_TOOLS: '1'
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       MIRROR_REGISTRY_USER: ${{ github.actor }}
       MIRROR_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1143,17 +1154,16 @@ jobs:
           curl -fsSL https://deno.land/install.sh | sh -s "v$DENO_VERSION"
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
           "$HOME/.deno/bin/deno" --version
-      - name: Run integration shard
-        # Packages are dealt across eight jobs by measured cost; a costly one is
-        # cut into pieces by test name, so no -run regex nears the argument limit.
-        # -tags integration is the only build that runs the store + handler
-        # suites, so coverage is measured here (coverage-N.out, merged per shard).
-        run: scripts/integration-run.sh ${{ matrix.shard }} 8
+      # EXC-1287: each MySQL server takes thousands of these; the machine's limit is too low for the tests side by side.
+      - name: Allow more asynchronous disk requests
+        run: sudo sysctl -w fs.aio-max-nr=1048576
+      - name: Run the integration tests
+        # What a developer runs too: four packages side by side.
+        run: scripts/test-group.sh integration
       # EXC-1083: the superuser's extension installs, on the published project
       # image of the catalogue's major 17. The other image tests stay with the
       # image publish workflow.
       - name: Platform extensions on the project image
-        if: matrix.shard == 1
         run: |
           EXCALIBASE_POSTGRES_IMAGE_REF="$(awk '$1 == "-" && $2 == "major:" { current = $3; gsub(/"/, "", current) }
             $1 == "image:" && current == "17" { print $2 }' internal/config/postgres_catalog.yaml)"
@@ -1166,24 +1176,25 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: go-coverage-shard-${{ matrix.shard }}
-          path: server-go/coverage-${{ matrix.shard }}.out
+          name: go-coverage-integration
+          path: server-go/coverage-integration.out
+          if-no-files-found: error
 
   go-integration:
-    # The required check: passes only when every shard passed, and gates the
-    # coverage of the shards together.
+    # The required check: passes only when the unit and integration jobs
+    # passed, and gates the coverage of both together.
     name: Go Integration (testcontainers)
     runs-on: ubuntu-24.04
-    needs: [changes, go-integration-shard]
-    # !cancelled(): a failed shard must fail this check, not skip it.
+    needs: [changes, go-test, go-integration-tests]
+    # !cancelled(): a failed job must fail this check, not skip it.
     if: ${{ !cancelled() && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true') }}
     defaults:
       run:
         working-directory: server-go
     steps:
-      - name: Every shard passed
-        if: needs.go-integration-shard.result != 'success'
-        run: echo "integration shards ${{ needs.go-integration-shard.result }}" && exit 1
+      - name: Every test job passed
+        if: needs.go-test.result != 'success' || needs.go-integration-tests.result != 'success'
+        run: echo "unit ${{ needs.go-test.result }}, integration ${{ needs.go-integration-tests.result }}" && exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -1191,11 +1202,11 @@ jobs:
           cache-dependency-path: server-go/go.sum
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: go-coverage-shard-*
+          pattern: go-coverage-*
           merge-multiple: true
           path: server-go
-      - name: Merge shard coverage
-        run: scripts/merge-coverprofiles.sh coverage.out coverage-*.out
+      - name: Merge the coverage of the groups
+        run: scripts/merge-coverprofiles.sh coverage.out coverage-unit.out coverage-integration.out
       - name: Check coverage threshold
         run: |
           total=$(go tool cover -func=coverage.out | grep "^total:" | awk '{print $3}' | tr -d '%')
