@@ -31,12 +31,12 @@ func TestMOCOBackupOutlastsTheStatementLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := raw.WithProjectAccess(k8s.ProjectAccess{ClusterRole: "cluster-admin", ServiceAccount: "default", Namespace: "default"})
-	lab := newMOCOLabNamed(t, client, "mydel2", config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: "1Gi",
-		StatementTimeout: "100ms"})
+	lab := newMOCOLabNamed(t, client, "mydel2", config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "1", Memory: "1Gi",
+		StatementTimeout: "20ms"})
 	primary := k8s.MySQLPodName(lab.inst.Infra, 0)
 	lab.sql(ctx, t, lab.namespace, lab.project, "CREATE TABLE app.slow (body VARCHAR(1000))",
 		"INSERT INTO app.slow VALUES (HEX(RANDOM_BYTES(500)))")
-	for range 18 {
+	for range 16 {
 		lab.sql(ctx, t, lab.namespace, lab.project, "INSERT INTO app.slow SELECT body FROM app.slow")
 	}
 	lab.sql(ctx, t, lab.namespace, lab.project, "CREATE USER 'cust'@'%' IDENTIFIED BY 'cust'", "GRANT ALL ON app.* TO 'cust'@'%'")
@@ -49,21 +49,38 @@ func TestMOCOBackupOutlastsTheStatementLimit(t *testing.T) {
 		return strings.TrimSpace(out)
 	}
 
-	if got := customerLimit(); got != "100" {
-		t.Fatalf("a new database gives the customer's login %s ms, want 100", got)
+	if got := customerLimit(); got != "20" {
+		t.Fatalf("a new database gives the customer's login %s ms, want 20", got)
 	}
 	if err := lab.backupOnce(ctx, t); err != nil {
 		t.Fatalf("a new database: %v", err)
 	}
 
-	lab.sql(ctx, t, lab.namespace, lab.project, "SET GLOBAL init_connect = ''", "SET GLOBAL max_execution_time = 100")
-	if err := lab.mysql.HealStatementBudget(ctx, lab.namespace, lab.project); err != nil {
-		t.Fatalf("heal: %v", err)
+	// As a database made before the fix runs: the limit on the server, none on the logins.
+	lab.sql(ctx, t, lab.namespace, lab.project, "SET GLOBAL init_connect = ''", "SET GLOBAL max_execution_time = 20")
+	server := func() string {
+		out, err := client.ExecInPod(ctx, lab.namespace, primary, provisioner.MOCOMySQLContainer,
+			[]string{"sh", "-c", "stat -c %Y /proc/1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
 	}
-	if got := customerLimit(); got != "100" {
-		t.Fatalf("after the heal the customer's login has %s ms, want 100", got)
+	started := server()
+	healer := lab.adapter.mysql
+	lab.adapter.mysql = nil
+	if err := lab.backupOnce(ctx, t); err == nil {
+		t.Fatal("a database with the server-wide limit was backed up: the test proves nothing")
 	}
+	// A backup the platform starts heals the server first, as the one before a deletion does.
+	lab.adapter.mysql = healer
 	if err := lab.backupOnce(ctx, t); err != nil {
-		t.Fatalf("a healed database: %v", err)
+		t.Fatalf("a database made before: %v", err)
+	}
+	if got := customerLimit(); got != "20" {
+		t.Fatalf("after the heal the customer's login has %s ms, want 20", got)
+	}
+	if now := server(); now != started {
+		t.Fatalf("the server restarted: started %s, now %s", started, now)
 	}
 }
