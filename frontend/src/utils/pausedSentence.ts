@@ -8,10 +8,19 @@ export function deletionUnfinished({ status, pauseReason, deletionScheduledAt }:
   return pauseReason === 'deletion' && Boolean(deletionScheduledAt) && (status === 'PAUSING' || status === 'PAUSED');
 }
 
+// The reasons a customer is told, in plain words. Any other word is the platform's own and is left out.
+const PAUSE_REASON: Record<string, string> = { idle: 'idle', idle_7d: 'idle', manual: 'manual', tier_limit: 'plan limit', credits: 'credit used up' };
+
+export function pauseReasonWords(reason: string | undefined): string | undefined {
+  return reason && Object.hasOwn(PAUSE_REASON, reason) ? PAUSE_REASON[reason] : undefined;
+}
+
 // What a paused project says of itself. A deletion that was asked for and not yet scheduled is finished by the platform.
 export function pausedSentence({ pauseReason, deletionScheduledAt }: Pick<DatabaseInstance, 'pauseReason' | 'deletionScheduledAt'>): string {
   if (pauseReason === 'deletion' && deletionScheduledAt) {
     return "This project's deletion is not finished yet; it goes on by itself. Resume the project to keep it.";
   }
-  return `This project is paused ${pauseReason ? `(${pauseReason})` : ''}. Click Resume to bring it back online.`;
+  const words = pauseReasonWords(pauseReason);
+  const because = words ? ` (${words})` : '';
+  return `This project is paused${because}. Click Resume to bring it back online.`;
 }
