@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -373,6 +374,23 @@ func TestMySQLReplayScriptsLeaveOutWhatTheServerHasExecuted(t *testing.T) {
 	for name, script := range map[string]string{"cluster": cluster, "single host": host} {
 		if !strings.Contains(script, "@@GLOBAL.gtid_executed") || !strings.Contains(script, `mysqlbinlog --exclude-gtids="$executed"`) {
 			t.Errorf("%s replay sends what the dump holds:\n%s", name, script)
+		}
+	}
+}
+
+// A restore runs as a job: the refusal and the way out it names must be what the job tells the customer.
+func TestARestoreJobTellsTheCustomerTheRefusal(t *testing.T) {
+	lab := newMySQLAdapterLab(t, sourceKeys()...)
+	lab.restoreReady(t)
+	lab.withChange(t, 9*mib)
+	_, refused := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(7, 30))}))
+	lab.sourceMemory(t, "1Gi")
+	_, inPlace := lab.adapter.InPlaceRecoveryTarget(context.Background(), lab.source, domain.RestoreRequest{TargetTime: zoned(at(7, 30))})
+
+	for name, err := range map[string]error{"new project": refused, "in place": inPlace} {
+		reason := publicRestoreFailure(fmt.Errorf("restore %s: %w", mysqlSourceProject, err))
+		if !strings.Contains(reason, "backup "+backupAfterIt) || !strings.Contains(reason, "nothing was changed") {
+			t.Errorf("%s: the job says %q", name, reason)
 		}
 	}
 }

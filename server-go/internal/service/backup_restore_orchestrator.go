@@ -704,6 +704,12 @@ func publicRestoreFailure(err error) string {
 	if errors.Is(err, ErrNoRoomToRestore) {
 		return ErrNoRoomToRestore.Error()
 	}
+	// A target the backups cannot reach, or whose changes the server cannot
+	// replay, says what can be restored instead: its text is written for them.
+	var unreachable *RestoreTargetError
+	if errors.As(err, &unreachable) {
+		return unreachable.Message
+	}
 	// The refusal of a time carries the times that work.
 	var refused *refusedTime
 	if errors.As(err, &refused) {
