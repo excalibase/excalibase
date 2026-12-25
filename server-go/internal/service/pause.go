@@ -62,6 +62,7 @@ type PauseService struct {
 	// project's engine picks here first, its deployment mode only for Postgres.
 	enginePausers map[domain.DatabaseType]provisioner.Pauser
 	backups       PrePauseBackup
+	accounts      accountDeletions
 	replication   ReplicationRestarter
 	poller        provisioner.Poller
 	// claimer serialises lifecycle operations per project across replicas.
