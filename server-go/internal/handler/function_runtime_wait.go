@@ -43,6 +43,8 @@ const (
 	msgRuntimeUnavailable    = "the function runtime is unavailable"
 	msgRuntimeDidNotAnswer   = "the function runtime did not answer"
 	runtimeRetryAfter        = "5"
+	busyRetryAfter           = "1"
+	msgRuntimeBusy           = "the function runtime is busy and did not run this call; try again in a moment"
 	runtimeStatusRestart     = "restarting"
 	runtimeStatusStarting    = "starting"
 	runtimeStatusUnavailable = "unavailable"
@@ -242,6 +244,10 @@ func writeRuntimeFailure(w http.ResponseWriter, action string, err error) bool {
 		httpError(w, "project is being restored", http.StatusConflict)
 	case isStartRefusal(err):
 		writeStartRefusal(w, err)
+	case errors.Is(err, edgefn.ErrRuntimeBusy):
+		log.Printf("WARN: %s: %v", action, err)
+		w.Header().Set(headerRetryAfter, busyRetryAfter)
+		httpError(w, msgRuntimeBusy, http.StatusServiceUnavailable)
 	case errors.Is(err, edgefn.ErrRuntimeUnreachable), errors.Is(err, errRuntimeNotRolledOut):
 		log.Printf("ERROR: %s: %v", action, err)
 		w.Header().Set("Retry-After", runtimeRetryAfter)
