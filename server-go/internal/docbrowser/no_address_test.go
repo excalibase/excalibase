@@ -99,7 +99,7 @@ func TestNoMessageNamesTheGatewaysAddress(t *testing.T) {
 		"refused dial":    {address: "127.0.0.1:1", want: ErrTimeout.Error()},
 		"login refused":   {address: gatewayThat(t, refusal("Authentication failed", 18)), auth: true},
 		"login lost":      {address: gatewayThat(t, lost), auth: true},
-		"gateway's words": {address: gatewayThat(t, refusal("cannot reach 10.1.2.3:9712 (proj-x-postgres-rw.ns.svc.cluster.local)", 2)), want: "cannot reach (address) ((address))"},
+		"gateway's words": {address: gatewayThat(t, refusal("cannot reach 10.1.2.3:9712 (proj-x-postgres-rw.ns.svc.cluster.local)", 1)), want: "cannot reach (address) ((address))"},
 	}
 	for name, c := range cases {
 		for call, message := range messages(realService(t, c.address, c.auth)) {

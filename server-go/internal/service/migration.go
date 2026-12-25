@@ -48,7 +48,9 @@ type MigrationService struct {
 	queueWait     time.Duration
 	recordBackoff time.Duration
 	recordTimeout time.Duration
-	locks         schema.LockPolicy
+	// transactionSaveLimit is all the time a run has to save its transaction, tries together, before its COMMIT.
+	transactionSaveLimit time.Duration
+	locks                schema.LockPolicy
 	// statementTimeout is how long one statement of a migration, and the whole run, may take.
 	statementTimeout time.Duration
 	syncWait         time.Duration
@@ -63,6 +65,8 @@ type MigrationService struct {
 	// open takes the lock on a project's database; terminate ends the backends a run left behind. Tests replace both.
 	open      func(ctx context.Context, inst *domain.DatabaseInstance) (migrationSession, error)
 	terminate func(ctx context.Context, inst *domain.DatabaseInstance, tag string) ([]reapedBackend, error)
+	// ask is what a project's database says happened to a transaction. Tests replace it.
+	ask func(ctx context.Context, inst *domain.DatabaseInstance, ref schema.TransactionRef) schema.TransactionOutcome
 
 	runsMu  sync.Mutex
 	runs    map[string]*migrationRun
@@ -83,14 +87,15 @@ type dsnOverrides struct {
 func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultClient, history *MigrationHistory) *MigrationService {
 	host, _ := os.Hostname()
 	s := &MigrationService{
-		store:         store,
-		vault:         vault,
-		history:       history,
-		now:           time.Now,
-		queueWait:     migrationQueueWait,
-		recordBackoff: recordWait,
-		recordTimeout: recordAttemptTimeout,
-		locks:         schema.DefaultLockPolicy(),
+		store:                store,
+		vault:                vault,
+		history:              history,
+		now:                  time.Now,
+		queueWait:            migrationQueueWait,
+		recordBackoff:        recordWait,
+		recordTimeout:        recordAttemptTimeout,
+		transactionSaveLimit: commitSaveLimit,
+		locks:                schema.DefaultLockPolicy(),
 
 		statementTimeout: MigrationBackgroundTimeout,
 		syncWait:         MigrationSyncWait,
@@ -109,6 +114,7 @@ func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultCli
 	}
 	s.open = s.openPostgresSession
 	s.terminate = s.terminatePostgresBackends
+	s.ask = s.askPostgres
 	return s
 }
 
@@ -145,6 +151,12 @@ func buildTenantDSN(creds map[string]string, o dsnOverrides) (string, error) {
 // migrations work) but is NOT a superuser, so COPY ... TO PROGRAM and other
 // OS-level escapes are rejected by Postgres (SEC-C2).
 func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance, appName string) (*sql.DB, error) {
+	// The migration sets its own statement timeout (MigrationBackgroundTimeout); the read bound is longer still.
+	return s.openTenantDBWithin(inst, appName, s.readBound())
+}
+
+// openTenantDBWithin is openTenantDB with its own limit on each read and write.
+func (s *MigrationService) openTenantDBWithin(inst *domain.DatabaseInstance, appName string, ioTimeout time.Duration) (*sql.DB, error) {
 	projectID := inst.ProjectID
 	creds, err := s.vault.Get(fmt.Sprintf("projects/%s/credentials/excalibase_app", projectID))
 	if err != nil {
@@ -156,8 +168,7 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance, appName s
 	if err != nil {
 		return nil, err
 	}
-	// The migration sets its own statement timeout (MigrationBackgroundTimeout); the read bound is longer still.
-	db, err := projectdb.OpenPostgres(dsn, s.readBound())
+	db, err := projectdb.OpenPostgres(dsn, ioTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("open tenant connection: %w", err)
 	}
@@ -242,7 +253,7 @@ func (s *MigrationService) begin(ctx context.Context, inst *domain.DatabaseInsta
 	if held, err := s.attachRunning(ctx, inst.ProjectID, req); held != nil || err != nil {
 		return nil, held, err
 	}
-	if err := s.refuseRepeat(ctx, inst.ProjectID, req); err != nil {
+	if err := s.refuseRepeat(ctx, inst, req); err != nil {
 		return nil, nil, err
 	}
 	now := s.now()
@@ -254,6 +265,7 @@ func (s *MigrationService) begin(ctx context.Context, inst *domain.DatabaseInsta
 	record.HeartbeatAt = &domain.UTCTime{Time: now}
 	record.Replica = s.replica
 	record.Atomic = req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL)
+	record.SavesTransaction = record.Atomic
 	if err := s.recordWithRetry(ctx, now, record); err != nil {
 		return nil, nil, fmt.Errorf("save the running migration record: %w", err)
 	}
@@ -328,11 +340,11 @@ func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) 
 	}
 }
 
-func (s *MigrationService) refuseRepeat(ctx context.Context, projectID string, req domain.MigrationRequest) error {
+func (s *MigrationService) refuseRepeat(ctx context.Context, inst *domain.DatabaseInstance, req domain.MigrationRequest) error {
 	if req.Version == "" {
 		return nil
 	}
-	history, err := s.history.List(ctx, projectID)
+	history, err := s.explainedHistory(ctx, inst, req.Version)
 	if err != nil {
 		return err
 	}

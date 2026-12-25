@@ -128,10 +128,12 @@ type DatabaseInstance struct {
 	FailureKind FailureKind `json:"failureKind,omitempty"`
 	// FailureMessage is FailureReason when it is one of our own customer-safe
 	// sentences; a customer reads it where the raw text is withheld.
-	FailureMessage string            `json:"failureMessage,omitempty"`
-	FailureStage   ProvisioningStage `json:"failureStage,omitempty"`
-	FailureStep    string            `json:"failureStep,omitempty"`
-	RollbackLog    string            `json:"rollbackLog,omitempty"` // JSON array of cleanup results
+	FailureMessage string `json:"failureMessage,omitempty"`
+	// CanResume is set on an answer when a resume would act on the project as it stands; it is never stored.
+	CanResume    bool              `json:"canResume,omitempty"`
+	FailureStage ProvisioningStage `json:"failureStage,omitempty"`
+	FailureStep  string            `json:"failureStep,omitempty"`
+	RollbackLog  string            `json:"rollbackLog,omitempty"` // JSON array of cleanup results
 	// SavedCopies is worked out from RollbackLog for an answer (EXC-1286).
 	SavedCopies []SavedCopy `json:"savedCopies,omitempty"`
 

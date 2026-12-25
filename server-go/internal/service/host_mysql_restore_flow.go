@@ -139,6 +139,11 @@ func (a *HostMySQLBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *dom
 	return ref.ID, nil
 }
 
+// AdmitCustomers has nothing to open: ReplaceDatabase holds no customer out of a MySQL database.
+func (a *HostMySQLBackupAdapter) AdmitCustomers(context.Context, *domain.DatabaseInstance) error {
+	return nil
+}
+
 // ReplaceDatabase removes the project's container, its data with it, and
 // builds it again under the same name from target. The safety backup taken
 // before is what a failure is rolled back to.

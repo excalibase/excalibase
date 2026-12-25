@@ -126,6 +126,7 @@ export function MigrationsView({ project }: { readonly project: DatabaseInstance
         if (ticket !== submission.current) return;
         if (item.state === 'applied') setRefusal(`${item.version} is already applied. Pick a new version.`);
         else if (item.state === 'drifted') setRefusal(`${item.version} was applied with different SQL. An applied migration is never edited: add a new version.`);
+        else if (item.state === 'outcome unknown') setRefusal(`${item.version} may or may not have been applied by an earlier run, and the database cannot say which right now. Try again later. If it stays so, look at your schema and data: if the change is not there, pick a new version.`);
         else if (item.advice?.some((finding) => finding.severity !== 'note')) { setHeld({ text: request.sql, advice: item.advice, safeQuery: item.safeSql }); setReviewed(request); }
         else setReviewed(request);
       },

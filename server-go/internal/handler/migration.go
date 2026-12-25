@@ -143,7 +143,8 @@ func migrationFailure(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrMigrationInvalid):
 		httpError(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, service.ErrMigrationApplied), errors.Is(err, service.ErrMigrationDrift), errors.Is(err, service.ErrMigrationBusy):
+	case errors.Is(err, service.ErrMigrationApplied), errors.Is(err, service.ErrMigrationDrift), errors.Is(err, service.ErrMigrationBusy),
+		errors.Is(err, service.ErrMigrationOutcomeUnknown):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrMigrationTooManyRuns):
 		w.Header().Set(headerRetryAfter, retryAfterSeconds)

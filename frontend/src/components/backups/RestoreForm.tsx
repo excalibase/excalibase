@@ -135,6 +135,8 @@ export interface LatestBackup {
 export interface RestoreWindow {
   readonly earliest: string;
   readonly latest: string;
+  // Stretches inside the window whose changes were not saved.
+  readonly gaps?: readonly { readonly from: string; readonly to: string }[];
 }
 
 interface RestoreFormProps {
@@ -157,7 +159,7 @@ interface RestoreFormProps {
 // Says, before the click, which backup the restore goes back to.
 function LatestBackupNote({ latest, inPlace }: { readonly latest: LatestBackup | null; readonly inPlace: boolean }) {
   if (latest === null) {
-    return <p data-testid="restore-latest-none" role="alert" className="text-sm text-red-400">No backup has completed yet, so there is nothing to go back to. Take a backup first, or restore to a time.</p>;
+    return <p data-testid="restore-latest-none" role="alert" className="text-sm text-red-400">No completed backup of the database as it is now, so there is nothing to go back to. Take a backup first, restore to a time, or choose a backup from the list.</p>;
   }
   return (
     <p data-testid="restore-latest" className="text-sm text-text-primary">
@@ -177,11 +179,17 @@ function TimeNote({ mysql, window }: { readonly mysql: boolean; readonly window?
   );
 }
 
+function unsavedStretches(window: RestoreWindow): string {
+  return (window.gaps ?? [])
+    .map((gap) => ` Not restorable: after ${formatInstant(gap.from)} and before ${formatInstant(gap.to)}.`)
+    .join('');
+}
+
 function MySQLWindowNote({ window }: { readonly window?: RestoreWindow }) {
   return (
     <p data-testid="restore-window" className="text-sm text-text-secondary">
       {window
-        ? `Point-in-time within the backup window: ${formatInstant(window.earliest)} – ${formatInstant(window.latest)}. Leave the target time blank to restore the latest backup.`
+        ? `Point-in-time within the backup window: ${formatInstant(window.earliest)} – ${formatInstant(window.latest)}.${unsavedStretches(window)} Leave the target time blank to restore the latest backup.`
         : 'No backup has completed yet, so there is nothing to restore.'}
     </p>
   );

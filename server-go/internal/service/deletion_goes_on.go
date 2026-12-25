@@ -53,6 +53,9 @@ func (s *ProvisioningService) recordDeletionRequest(projectID string, opts Depro
 		return fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
 	}
 	at := s.deletionClock().UTC()
+	if first := s.keptAccountRequest(inst); first != nil {
+		at = *first
+	}
 	inst.DeletionScheduledAt = &at
 	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
 	recordLastBackupChoice(inst, opts.WithoutLastBackup)
@@ -206,14 +209,25 @@ func takeDeletionBack(inst *domain.DatabaseInstance) bool {
 	return true
 }
 
+// ResumeOffered reports a project the customer can be offered a resume of, judged on the row alone: paused, or
+// stopped part way by a run that has ended and told them to resume. A run still under way has said nothing yet.
+func ResumeOffered(inst *domain.DatabaseInstance) bool {
+	if inst.Status == string(domain.StatusPaused) {
+		return true
+	}
+	return inst.Status == string(domain.StatusPausing) && inst.FailureReason != "" &&
+		(deletionRecorded(inst) || toldToResume(inst))
+}
+
 // resumable decides whether a resume has work to do, from observation rather
 // than from the label. PAUSED and RESUMING are plainly resumable. PAUSING is
 // the interesting one: a pause that failed after the database was already
 // down leaves that label on a project whose workload is stopped, and without
 // asking the provisioner there is no way to tell it from a pause that failed
 // before anything was stopped — which must not be "resumed" into starting a
-// database that never went away. A project whose deletion is unfinished is the
-// exception: resuming it is how the customer keeps it, stopped or not.
+// database that never went away. The exceptions, stopped or not, are where the
+// customer is told to resume: a deletion that is unfinished or left to them, and
+// a pause that could not be backed up after the stop may have been asked for.
 func (s *PauseService) resumable(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (bool, error) {
 	if deletionRecorded(inst) {
 		return true, nil
@@ -222,6 +236,9 @@ func (s *PauseService) resumable(ctx context.Context, pauser provisioner.Pauser,
 	case string(domain.StatusPaused), string(domain.StatusResuming):
 		return true, nil
 	case string(domain.StatusPausing):
+		if toldToResume(inst) {
+			return true, nil
+		}
 		stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
 		if err != nil {
 			return false, fmt.Errorf("read workload state for %s: %w", inst.ProjectID, err)

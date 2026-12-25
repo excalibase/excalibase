@@ -171,8 +171,10 @@ func hostMySQLPointInWindow(completed []hostMySQLRun, marks map[string]hostMySQL
 		return hostMySQLPoint{}, &RestoreTargetError{fmt.Sprintf("%s is outside the %s", point.Format(time.RFC3339), window)}
 	}
 	var base hostMySQLRun
+	var next time.Time
 	for _, run := range completed {
 		if run.At.After(point) {
+			next = run.At
 			break
 		}
 		base = run
@@ -188,9 +190,11 @@ func hostMySQLPointInWindow(completed []hostMySQLRun, marks map[string]hostMySQL
 	if mark, ok := marks[base.Server]; ok && !mark.Through.Before(point) {
 		return hostMySQLPoint{Point: point, Base: base, Cover: base, Replay: true, ShippedTo: mark.NextBinlog}, nil
 	}
-	return hostMySQLPoint{}, &RestoreTargetError{fmt.Sprintf(
-		"%s cannot be reached: the binlogs of the database that took backup %s are not shipped that far; restore to a backup time instead (%s)",
-		point.Format(time.RFC3339), base.ID, window)}
+	through := base.At
+	if mark, ok := marks[base.Server]; ok && mark.Through.After(through) {
+		through = mark.Through
+	}
+	return hostMySQLPoint{}, unsavedRefusal(point, through, next)
 }
 
 // expiredHostMySQLRuns are the runs retention removes: everything older than

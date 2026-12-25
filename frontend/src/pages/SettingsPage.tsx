@@ -1,4 +1,4 @@
-import { DELETION_CONTINUES, deletionUnfinished, pausedSentence } from '../utils/pausedSentence';
+import { DELETION_CONTINUES, deletionUnfinished, pausedSentence, stoppedPartWay } from '../utils/pausedSentence';
 import { failureHeadline } from '../utils/stageLabels';
 import { ProvisionFailure } from '../components/shared/ProvisionFailure';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -244,6 +244,7 @@ function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
   const pauseProject = usePauseProject();
   const resumeProject = useResumeProject();
   const failure = pauseProject.error ?? resumeProject.error;
+  const stopped = stoppedPartWay(project);
   return (
     <div className="rounded-lg border border-border-primary bg-surface-card p-4" data-testid="lifecycle-section">
       <h4 className="text-sm font-medium text-text-primary mb-2">Lifecycle</h4>
@@ -259,10 +260,10 @@ function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
           {projectOperationMessage(failure, 'The project could not be changed')}
         </p>
       )}
-      {project.status === 'PAUSED' ? (
+      {project.status === 'PAUSED' || stopped !== undefined ? (
         <>
           <p className="text-xs text-text-secondary mb-3">
-            {pausedSentence(project)}
+            {stopped ?? pausedSentence(project)}
             {project.lastActiveAt && (
               <> Last active: {formatInstant(project.lastActiveAt)}.</>
             )}

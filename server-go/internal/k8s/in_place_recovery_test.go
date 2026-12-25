@@ -65,6 +65,9 @@ func TestBuildInPlaceRecoveryKeepsTheClusterAsItWas(t *testing.T) {
 	}
 	liveSpec := live.Object["spec"].(map[string]interface{})
 	spec := got.Object["spec"].(map[string]interface{})
+	// Shut at first (EXC-1293); apart from that line, as it was.
+	opened, _ := WithoutUnmatchedHold(got)
+	spec = opened.Object["spec"].(map[string]interface{})
 	for _, field := range []string{"resources", "postgresql", "storage", "plugins", "imageName", "instances", "certificates", "maintenanceWindow"} {
 		if !reflect.DeepEqual(spec[field], liveSpec[field]) {
 			t.Errorf("%s changed:\n got %v\nwant %v", field, spec[field], liveSpec[field])
@@ -161,5 +164,41 @@ func TestBuildInPlaceRecoveryNeedsAnArchive(t *testing.T) {
 	delete(live.Object["spec"].(map[string]interface{}), "plugins")
 	if _, err := BuildInPlaceRecovery(live, nil); !errors.Is(err, ErrClusterHasNoArchive) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// EXC-1293: the rebuilt database lets no one in over the network until a restore has matched its logins.
+func TestBuildInPlaceRecoveryStartsShutToTheNetwork(t *testing.T) {
+	live := WithRestoreClosed(liveCluster(t))
+	before, _, _ := unstructured.NestedStringSlice(liveCluster(t).Object, "spec", "postgresql", "pg_hba")
+
+	got, err := BuildInPlaceRecovery(live, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, _, _ := unstructured.NestedStringSlice(got.Object, "spec", "postgresql", "pg_hba")
+	want := append([]string{"host all all 0.0.0.0/0 reject", "host all all ::/0 reject"}, before...)
+	if !reflect.DeepEqual(lines, want) {
+		t.Fatalf("pg_hba:\n got %v\nwant %v", lines, want)
+	}
+	again, err := BuildInPlaceRecovery(got, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines, _, _ = unstructured.NestedStringSlice(again.Object, "spec", "postgresql", "pg_hba"); !reflect.DeepEqual(lines, want) {
+		t.Errorf("built again from a shut cluster: %v", lines)
+	}
+	// A restore's own close and reopen of a shut database leaves it shut.
+	reopened, _ := WithoutRestoreClosed(WithRestoreClosed(got))
+	if lines, _, _ = unstructured.NestedStringSlice(reopened.Object, "spec", "postgresql", "pg_hba"); !reflect.DeepEqual(lines, want) {
+		t.Errorf("after a close and reopen: %v", lines)
+	}
+	open, had := WithoutUnmatchedHold(got)
+	lines, _, _ = unstructured.NestedStringSlice(open.Object, "spec", "postgresql", "pg_hba")
+	if !had || !reflect.DeepEqual(lines, before) {
+		t.Errorf("admitted: had %v, %v", had, lines)
+	}
+	if _, had = WithoutUnmatchedHold(open); had {
+		t.Error("an open cluster has nothing to take out")
 	}
 }

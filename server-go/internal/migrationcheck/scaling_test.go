@@ -1,16 +1,20 @@
 package migrationcheck
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Every rule reads a statement end to end, so a script's cost must grow in step with its length. A rule that
 // rescans the statement for each of its parts grows with the square: four times the script takes sixteen times as
 // long. The check times the same hostile shape at one length and at four times it, takes the best of a few runs of
-// each so a busy runner does not spoil it, and fails when four times the input costs far more than four times the
-// time. No wall-clock limit is involved, so -race and a slow machine do not change the verdict.
+// each, and fails when four times the input costs far more than four times the time. The time is the CPU time of the
+// analyzing thread: time that passes also counts the waits for a CPU, which on a busy machine fall on the long run
+// far more often than on the short one.
 const (
 	scalingBase    = 16 << 10
 	scalingGrowth  = 4
@@ -35,12 +39,22 @@ var hostileShapes = map[string]string{
 
 func bestOf(runs int, engine Engine, script string) time.Duration {
 	best := time.Duration(1<<63 - 1)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	for range runs {
-		started := time.Now()
+		started := threadCPUTime()
 		_ = analyze(engine, script)
-		best = min(best, time.Since(started))
+		best = min(best, threadCPUTime()-started)
 	}
 	return best
+}
+
+func threadCPUTime() time.Duration {
+	var spent unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &spent); err != nil {
+		panic(err)
+	}
+	return time.Duration(spent.Nano())
 }
 
 func TestRulesScaleLinearlyOnHostileShapes(t *testing.T) {

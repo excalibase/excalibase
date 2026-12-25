@@ -60,7 +60,8 @@ func BuildInPlaceRecovery(live *unstructured.Unstructured, target map[string]int
 	// the data brought back is not what filled it.
 	replacement, _ = WithoutRestoreClosed(replacement)
 	// Nor the line a cleaned-up database was given: the files are new.
-	return WithoutDiskLine(WithoutDiskReadOnly(replacement)), nil
+	// Shut until the restore has matched its logins to the records (EXC-1293).
+	return WithUnmatchedHold(WithoutDiskLine(WithoutDiskReadOnly(replacement))), nil
 }
 
 // walArchiveParameters are the archiving plugin's store and server name.

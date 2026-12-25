@@ -18,8 +18,9 @@ func TestCustomerDisk_AMySQLWarningSaysWhatAFullDiskDoesAndWhatToDo(t *testing.T
 
 	want := "Your MySQL database disk is over 80% full (data and change logs). When it is full, writes fail; reading still works. " +
 		"Rows removed with DELETE give no disk space back: MySQL keeps their room inside the table. " +
-		"To free disk space, drop tables you do not need or empty them with TRUNCATE TABLE, or rebuild a table with " +
-		"OPTIMIZE TABLE after deleting its rows, while there is still room for a second copy of it. " +
+		"A very large DELETE first needs more disk. To free space, drop tables you do not need, or empty them " +
+		"with TRUNCATE TABLE. Dropping and emptying are both refused for a table that other tables refer to. OPTIMIZE TABLE rebuilds " +
+		"a table smaller after deleting rows from it. It needs room for a second copy of that table. " +
 		"You can also move to a bigger plan. Need help? Contact support"
 	alerts := lab.alerts.GetActiveAlertsForProject("p1")
 	if len(alerts) != 1 || alerts[0].Message != want {

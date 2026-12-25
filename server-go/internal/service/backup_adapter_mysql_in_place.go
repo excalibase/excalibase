@@ -18,7 +18,10 @@ import (
 // cluster under the same name from its own prefix: the endpoint, vault
 // records and backup policy stay; restore_in_place.go drives the contract.
 
-var _ InPlaceCluster = (*MySQLBackupAdapter)(nil)
+var (
+	_ InPlaceCluster            = (*MySQLBackupAdapter)(nil)
+	_ ReplacedDatabaseBackupper = (*MySQLBackupAdapter)(nil)
+)
 
 const mysqlRestorePointKey = "restorePoint"
 
@@ -61,6 +64,34 @@ func (a *MySQLBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.
 	return ref.ID, nil
 }
 
+// BackupReplaced takes a run of a rebuilt server now (EXC-1268): MOCO takes none before the next scheduled
+// one, and nothing written meanwhile could be restored to. It waits for the schedule MOCO makes after the
+// restore. A server that has noted a backup of its own was not rebuilt and is left alone.
+func (a *MySQLBackupAdapter) BackupReplaced(ctx context.Context, inst *domain.DatabaseInstance) error {
+	return a.poller.WaitUntilReady(ctx, "first backup of the rebuilt database", func(ctx context.Context) (bool, error) {
+		err := a.backUpUnnoted(ctx, inst)
+		if err != nil {
+			log.Printf("in-place restore %s: back up the rebuilt database: %v; trying again", inst.ProjectID, err)
+		}
+		return err == nil, nil
+	})
+}
+
+// backUpUnnoted starts a run of a server that has noted none and has none running.
+func (a *MySQLBackupAdapter) backUpUnnoted(ctx context.Context, inst *domain.DatabaseInstance) error {
+	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil {
+		return fmt.Errorf(readMySQLClusterOfFailed, inst.ProjectID, err)
+	}
+	if at, _, _ := unstructured.NestedString(cluster.Object, cnpgStatusField, mocoBackupField, "time"); at != "" {
+		return nil
+	}
+	if running, err := a.backupRunning(ctx, inst); err != nil || running {
+		return err
+	}
+	return a.TriggerAfterLoss(ctx, inst)
+}
+
 // runOfJob is the run a finished backup Job wrote: the one it started and
 // finished around.
 func (a *MySQLBackupAdapter) runOfJob(ctx context.Context, inst *domain.DatabaseInstance, jobName string) (string, error) {
@@ -79,6 +110,11 @@ func (a *MySQLBackupAdapter) runOfJob(ctx context.Context, inst *domain.Database
 		}
 	}
 	return "", fmt.Errorf("backup job %s finished but its run is not in the bucket", jobName)
+}
+
+// AdmitCustomers has nothing to open: ReplaceDatabase holds no customer out of a MySQL database.
+func (a *MySQLBackupAdapter) AdmitCustomers(context.Context, *domain.DatabaseInstance) error {
+	return nil
 }
 
 // ReplaceDatabase deletes the project's cluster, waits until its pods and

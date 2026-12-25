@@ -36,6 +36,9 @@ func (a *MySQLBackupAdapter) catalog(ctx context.Context, inst *domain.DatabaseI
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := a.markDiscarded(ctx, inst, backups); err != nil {
+		return nil, nil, err
+	}
 	marks := map[string]mysqlShipMark{}
 	var store *domain.S3Credentials
 	var objects mysqlObjectStore
@@ -60,12 +63,41 @@ func (a *MySQLBackupAdapter) catalog(ctx context.Context, inst *domain.DatabaseI
 	return backups, marks, nil
 }
 
+// markDiscarded marks the runs that copied a database a restore then removed.
+func (a *MySQLBackupAdapter) markDiscarded(ctx context.Context, inst *domain.DatabaseInstance, backups []mysqlBackup) error {
+	copies, _ := sinceRestore(inst.RollbackLog)
+	removed := false
+	for _, kind := range copies {
+		removed = removed || kind == restoreCopyChecked
+	}
+	if !removed {
+		return nil
+	}
+	jobs, err := a.backupJobs(ctx, inst)
+	if err != nil {
+		return err
+	}
+	listed, err := a.manualRuns(ctx, inst.ProjectID, completedMySQLBackups(backups), jobs)
+	if err != nil {
+		return err
+	}
+	for i := range backups {
+		backups[i].Discarded = copies[listed[backups[i].ID]] == restoreCopyChecked
+	}
+	return nil
+}
+
 // mysqlRestoreAt is where MOCO restores to for point and the tail replayed
 // after it, nil when MOCO reaches the point itself.
 func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point time.Time) (time.Time, *mysqlTail, error) {
 	var base mysqlBackup
+	var next time.Time
 	for _, backup := range completedMySQLBackups(backups) {
+		if backup.Discarded && !backup.At.Equal(point) {
+			continue
+		}
 		if backup.At.After(point) {
+			next = backup.At
 			break
 		}
 		base = backup
@@ -78,11 +110,10 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 	}
 	mark, ok := marks[base.ID]
 	if ok && mark.Gap && mark.Through.Before(point) {
-		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the change log after %s cannot be used; choose an earlier time or a later backup",
-			mark.Through.UTC().Format(time.RFC3339))}
+		return time.Time{}, nil, unsavedRefusal(point, mark.Through, next)
 	}
 	if !ok || mark.Through.Before(point) {
-		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the binlogs after backup %s do not reach %s", base.ID, point.UTC().Format(time.RFC3339))}
+		return time.Time{}, nil, unsavedRefusal(point, mysqlSavedThrough(base, marks), next)
 	}
 	names, err := binlogRange(mark.FirstBinlog, mark.NextBinlog)
 	if err != nil {
@@ -92,8 +123,8 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 	for _, name := range names {
 		object, ok := base.Shipped[name]
 		if !ok {
-			return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("shipped binlog %s after backup %s is missing, so %s cannot be reached; restore to a backup time instead",
-				name, base.ID, point.UTC().Format(time.RFC3339))}
+			log.Printf("restore to %s: uploaded binlog %s after backup %s is missing", point.UTC().Format(time.RFC3339), name, base.ID)
+			return time.Time{}, nil, unsavedRefusal(point, base.At, next)
 		}
 		tail.files = append(tail.files, object)
 	}
@@ -201,7 +232,7 @@ type MySQLBinlogSweep struct {
 	tries   map[string]backupTries
 	owed    map[string]bool
 	checked map[string]bool
-	// firstTried and stuckSince are by project, under mu: the first backup asked for, and since
+	// firstTried (by project and server) and stuckSince (by project), under mu: the first backup asked for, and since
 	// when the logs could not be removed.
 	firstTried map[string]time.Time
 	stuckSince map[string]time.Time

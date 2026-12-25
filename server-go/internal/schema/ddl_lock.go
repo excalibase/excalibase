@@ -2,6 +2,7 @@ package schema
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -47,6 +48,17 @@ type LockPolicy struct {
 	Timeout time.Duration
 	Retries int
 	Backoff time.Duration
+	// askOn opens the pool a lost COMMIT is asked about on; nil asks on the run's own.
+	askOn func() (*sql.DB, error)
+	// beforeCommit, when set, keeps the TransactionRef somewhere lasting; its error stops the COMMIT.
+	beforeCommit func(context.Context, TransactionRef) error
+}
+
+// AskingOn is the policy with a pool of its own for asking about a lost COMMIT, closed after the question. lib/pq does
+// not end a read when its context ends, so that pool's I/O limit is what bounds the question.
+func (p LockPolicy) AskingOn(open func() (*sql.DB, error)) LockPolicy {
+	p.askOn = open
+	return p
 }
 
 func DefaultLockPolicy() LockPolicy {
@@ -66,12 +78,36 @@ func (p LockPolicy) run(ctx context.Context, retry bool, guide string, attempt f
 			return result
 		}
 		result.Guide = guide
-		if !retry || tries > p.Retries || !sleepBackoff(ctx, p.Backoff<<(tries-1)) {
-			if retry {
-				result.Error = p.busyMessage(tries)
-			}
+		if !retry {
 			return result
 		}
+		if tries > p.Retries {
+			result.Error = p.busyMessage(tries)
+			return result
+		}
+		if !sleepBackoff(ctx, p.Backoff<<(tries-1)) {
+			result.Error = stoppedMessage(ctx, tries)
+			return result
+		}
+	}
+}
+
+// stoppedMessage is what a run reads that ended between two tries: the table may have been free by the next one, so it
+// is the stop that is named, not the table.
+func stoppedMessage(ctx context.Context, tries int) string {
+	return fmt.Sprintf("The run was stopped because %s while it waited to try again for a lock another session holds. "+
+		"It was not applied (tries made: %d).", stopReason(ctx), tries)
+}
+
+func stopReason(ctx context.Context) string {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, context.DeadlineExceeded):
+		return "its time limit was reached"
+	case cause == nil, errors.Is(cause, context.Canceled):
+		return "the request was cancelled"
+	default:
+		// A cause of our own is worded for the log, not for the customer.
+		return "the service stopped it"
 	}
 }
 

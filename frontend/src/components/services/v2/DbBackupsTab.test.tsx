@@ -113,6 +113,18 @@ describe('backups tab', () => {
     expect(within(rows[1]).getByRole('button', { name: 'Restore b-old' })).toBeInTheDocument();
   });
 
+  test('a copy a restore took is named as one', async () => {
+    plane.routes['/provision/p1/backup/list'] = { ...LIST, backups: [
+      { id: 'b-before', timestamp: '2026-10-02T02:00:00Z', status: 'COMPLETED', type: 'MANUAL', restoreCopy: 'BEFORE_RESTORE' },
+      { id: 'b-check', timestamp: '2026-10-01T02:00:00Z', status: 'COMPLETED', type: 'MANUAL', restoreCopy: 'DURING_RESTORE_CHECK' },
+    ] };
+    plane.routes['/provision/p1'] = database();
+    renderTab(<DbBackupsTab project={database()} />);
+    const rows = await screen.findAllByTestId(/^backup-row-/);
+    expect(rows[0]).toHaveTextContent('Copy from before a restore');
+    expect(rows[1]).toHaveTextContent('Copy of a restore that was undone');
+  });
+
   test('Restore on a row restores from that backup and can be turned back to the latest', async () => {
     open({ projectName: 'Shop' });
     await userEvent.click(await screen.findByRole('button', { name: 'Restore b-old' }));

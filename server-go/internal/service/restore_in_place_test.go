@@ -147,6 +147,9 @@ func (w *inPlaceWorld) TakeSafetyBackup(context.Context, *domain.DatabaseInstanc
 	return "safety-1", nil
 }
 
+// AdmitCustomers: this cluster shuts nothing; shutUntilAdmitted is the one that does.
+func (w *inPlaceWorld) AdmitCustomers(context.Context, *domain.DatabaseInstance) error { return nil }
+
 func (w *inPlaceWorld) ReplaceDatabase(_ context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
 	w.record("replace")
 	w.mu.Lock()

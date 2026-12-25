@@ -94,6 +94,41 @@ func (m *MemoryMigrationHistoryStore) Settle(_ context.Context, record domain.Mi
 	return true, nil
 }
 
+// Resolve replaces a record whose outcome is unknown; false means it no longer is.
+func (m *MemoryMigrationHistoryStore) Resolve(_ context.Context, record domain.MigrationRecord) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held, ok := m.rows[record.ProjectID][record.ID]
+	if !ok || !held.OutcomeUnknown {
+		return false, nil
+	}
+	m.rows[record.ProjectID][record.ID] = record
+	return true, nil
+}
+
+func (m *MemoryMigrationHistoryStore) SettleRead(_ context.Context, record domain.MigrationRecord, readTransactionID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held, ok := m.rows[record.ProjectID][record.ID]
+	if !ok || held.Status != migrationStatusRunning || held.TransactionID != readTransactionID {
+		return false, nil
+	}
+	m.rows[record.ProjectID][record.ID] = record
+	return true, nil
+}
+
+func (m *MemoryMigrationHistoryStore) SaveTransaction(_ context.Context, projectID, id, transactionID, database string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held, ok := m.rows[projectID][id]
+	if !ok || held.Status != migrationStatusRunning {
+		return false, nil
+	}
+	held.TransactionID, held.TransactionDatabase = transactionID, database
+	m.rows[projectID][id] = held
+	return true, nil
+}
+
 func (m *MemoryMigrationHistoryStore) Heartbeat(_ context.Context, projectID, id string, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

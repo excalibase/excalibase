@@ -20,6 +20,8 @@ type BackupRef struct {
 	SizeBytes  int64  `json:"sizeBytes,omitempty"`
 	// Error is why the backup failed, as the engine reported it.
 	Error string `json:"error,omitempty"`
+	// RestoreCopy marks a copy a restore took: BEFORE_RESTORE or DURING_RESTORE_CHECK.
+	RestoreCopy string `json:"restoreCopy,omitempty"`
 }
 
 // BackupAdapter routes backup/restore lifecycle to the deployment-mode

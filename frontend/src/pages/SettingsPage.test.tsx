@@ -197,6 +197,20 @@ describe('SettingsPage — lifecycle', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p-1/resume', undefined, RESPOND_ASYNC));
   });
 
+  test('a project stopped part way says what the server says and can be resumed', async () => {
+    const said = 'The pause did not complete and the database is stopped or stopping. Resume the project to use it again.';
+    renderSettings(false, { status: 'PAUSING', canResume: true, failureMessage: said });
+    expect(await screen.findByText(said, { exact: false, selector: '[data-testid="lifecycle-section"] p' })).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('resume-project-btn'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p-1/resume', undefined, RESPOND_ASYNC));
+  });
+
+  test('words alone offer no resume: the server says where one acts', async () => {
+    renderSettings(false, { status: 'PAUSING', failureMessage: 'Resume the project to keep it.' });
+    expect(await screen.findByTestId('pause-project-btn')).toBeDisabled();
+    expect(screen.queryByTestId('resume-project-btn')).not.toBeInTheDocument();
+  });
+
   test('copying the project ref puts it on the clipboard', async () => {
     renderSettings(false);
     const button = await screen.findByRole('button', { name: 'Copy Project ID' });

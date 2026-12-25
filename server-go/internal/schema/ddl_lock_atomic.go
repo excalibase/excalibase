@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
 	"time"
@@ -36,13 +37,19 @@ func (p LockPolicy) ExecPostgresAtomicWithin(ctx context.Context, db *sql.DB, sc
 	if named <= 0 {
 		named = serverStatementTimeout(conn)
 	}
-	settings := p.atomicSettings(script)
+	settings := p.atomicSettings(script, limit)
 	var affected int64
 	err = p.runExec(ctx, !setsOwnPostgresLockTimeout(script), PostgresSchemaChangeGuide, isPostgresLockTimeout, func() error {
 		var execErr error
-		affected, execErr = execInTx(ctx, conn, settings, script, limit)
+		affected, execErr = execInTx(ctx, conn, settings, script, p.beforeCommit)
 		return execErr
 	})
+	var lost *CommitUnknownError
+	if errors.As(err, &lost) {
+		// The commit was ours and has closed or spoiled conn: give its place back before asking on another.
+		_ = conn.Close()
+		return affected, p.settleCommit(ctx, db, lost)
+	}
 	if err != nil {
 		return affected, AsStatementTimeout(err, named)
 	}
@@ -51,16 +58,21 @@ func (p LockPolicy) ExecPostgresAtomicWithin(ctx context.Context, db *sql.DB, sc
 	return affected, nil
 }
 
-// atomicSettings is what the script's transaction sets before the script, for itself only.
-func (p LockPolicy) atomicSettings(script string) []string {
+// atomicSettings is what the script's transaction sets before the script, for itself only. Each is a SET, which is not
+// a query to Postgres, so the script may still begin with SET TRANSACTION ISOLATION LEVEL.
+func (p LockPolicy) atomicSettings(script string, limit time.Duration) []string {
 	settings := []string{"SET LOCAL standard_conforming_strings = on"}
 	if millis, set := p.postgresLockLimit(script); set {
 		settings = append(settings, fmt.Sprintf(setLocalLockTimeoutSQL, millis))
 	}
+	if limit > 0 {
+		settings = append(settings, "SET LOCAL statement_timeout = "+timeoutMillis(limit))
+	}
 	return settings
 }
 
-func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script string, limit time.Duration) (int64, error) {
+func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script string,
+	save func(context.Context, TransactionRef) error) (int64, error) {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf(beginTxFormat, err)
@@ -74,17 +86,12 @@ func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script str
 			return 0, fmt.Errorf("prepare the script's transaction: %w", err)
 		}
 	}
-	if limit > 0 {
-		if _, err := tx.ExecContext(ctx, setStatementTimeoutSQL, timeoutMillis(limit), true); err != nil {
-			return 0, fmt.Errorf(setStatementTimeoutFormat, err)
-		}
-	}
 	result, err := tx.ExecContext(ctx, script)
 	if err != nil {
 		return 0, err
 	}
 	affected, _ := result.RowsAffected()
-	return affected, tx.Commit()
+	return affected, commitTx(ctx, tx, save)
 }
 
 const resetAtomicSessionSQL = "RESET lock_timeout; RESET standard_conforming_strings"

@@ -1,6 +1,7 @@
 import type { DatabaseInstance } from '../../types';
 import { parseInstant } from '../../utils/instant';
 import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../../utils/restoreState';
+import { pauseReasonWords, stoppedPartWay } from '../../utils/pausedSentence';
 
 // What Home and the Projects list work out from the data the Studio already loads.
 // Nothing here is estimated: a number that cannot be known is left out by the caller.
@@ -60,8 +61,6 @@ function expiryOf(token: TokenInfo): number | null {
 const isFailed = (project: DatabaseInstance): boolean =>
   project.status === 'FAILED' || (project.currentStage === 'FAILED' && (!project.status || project.status === 'PROVISIONING'));
 
-const PAUSE_REASON: Record<string, string> = { idle_7d: 'idle', manual: 'manual', tier_limit: 'plan limit', credits: 'credit used up' };
-
 function tokenItem(token: TokenInfo, kind: 'token-expired' | 'token-expiring', expiry: number): AttentionItem {
   const reach = token.projectId ? '' : ' It can reach all your projects.';
   return {
@@ -74,8 +73,17 @@ function tokenItem(token: TokenInfo, kind: 'token-expired' | 'token-expiring', e
   };
 }
 
+const resumeAndDelete = (project: DatabaseInstance, mayDelete: boolean): AttentionItem['actions'] => [
+  { label: 'Resume', resumeProjectId: project.projectId },
+  ...(mayDelete ? [{ label: 'Delete', to: `/project/${project.projectId}/settings` }] : []),
+];
+
+function stoppedItem(project: DatabaseInstance, said: string, mayDelete: boolean): AttentionItem {
+  return { id: `project-paused:${project.projectId}`, kind: 'project-paused', before: '', subject: nameOf(project), after: `: ${said}`, actions: resumeAndDelete(project, mayDelete) };
+}
+
 function pausedItem(project: DatabaseInstance, mayDelete: boolean): AttentionItem {
-  const reason = PAUSE_REASON[project.pauseReason ?? ''];
+  const reason = pauseReasonWords(project.pauseReason);
   const since = project.lastActiveAt ?? project.updatedAt;
   const pausedSince = since ? ` since ${formatDate(since)}` : '';
   const pausedReason = reason ? ` (${reason})` : '';
@@ -85,10 +93,7 @@ function pausedItem(project: DatabaseInstance, mayDelete: boolean): AttentionIte
     before: '',
     subject: nameOf(project),
     after: ` has been paused${pausedSince}${pausedReason}.`,
-    actions: [
-      { label: 'Resume', resumeProjectId: project.projectId },
-      ...(mayDelete ? [{ label: 'Delete', to: `/project/${project.projectId}/settings` }] : []),
-    ],
+    actions: resumeAndDelete(project, mayDelete),
   };
 }
 
@@ -104,6 +109,9 @@ export function attentionItems(input: { projects: readonly DatabaseInstance[]; t
       items.push({ id: `project-failed:${project.projectId}`, kind: 'project-failed', before: '', subject: nameOf(project), after: ' has a database that is down.', actions: [{ label: 'Open', to: `/project/${project.projectId}` }] });
     } else if (project.status === 'PAUSED') {
       items.push(pausedItem(project, mayDelete));
+    } else {
+      const said = stoppedPartWay(project);
+      if (said) items.push(stoppedItem(project, said, mayDelete));
     }
   }
   for (const app of apps) {
@@ -198,7 +206,7 @@ export function projectStatus(project: DatabaseInstance, services: ProjectServic
   if (isFailed(project)) return { key: 'failed', label: 'Failed', tone: 'red' };
   if (isRestoreInterrupted(project)) return { key: 'failed', label: 'Restore interrupted', tone: 'red' };
   if (project.status === 'PAUSED') {
-    const reason = PAUSE_REASON[project.pauseReason ?? ''];
+    const reason = pauseReasonWords(project.pauseReason);
     return { key: 'paused', label: reason ? `Paused · ${reason}` : 'Paused', tone: 'amber' };
   }
   if (project.databaseState === 'DOWN') return { key: 'failed', label: 'Down', tone: 'red' };
@@ -213,7 +221,7 @@ export function projectStatus(project: DatabaseInstance, services: ProjectServic
 export function rowAction(project: DatabaseInstance, status: ProjectStatus): AttentionAction {
   const to = `/project/${project.projectId}`;
   if (isRestoreInterrupted(project)) return { label: 'Backups', to: backupsPath(project.projectId) };
-  if (status.key === 'paused') return { label: 'Resume', resumeProjectId: project.projectId };
+  if (status.key === 'paused' || stoppedPartWay(project)) return { label: 'Resume', resumeProjectId: project.projectId };
   if (status.key === 'empty') return { label: 'Add service', to };
   return { label: 'Open', to };
 }

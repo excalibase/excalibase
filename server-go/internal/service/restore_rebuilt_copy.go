@@ -57,9 +57,14 @@ func (r *InPlaceRestore) keepRebuilt(ctx context.Context, cluster InPlaceCluster
 	// Not SAFETY_BACKUP: the database has been replaced, and a job left there
 	// by this copy would say it had not (EXC-1268).
 	ReportRestoreProgress(ctx, domain.RestoreStepRollingBack)
+	takenAt := time.Now().UTC()
 	id, err := cluster.TakeSafetyBackup(ctx, inst)
 	if err != nil {
 		return "", fmt.Errorf("copy the restored database: %w", err)
+	}
+	// A record that cannot be written does not keep the customer's data from being put back.
+	if err := r.recordRestoreCopy(inst, id, restoreCopyChecked, takenAt); err != nil {
+		log.Printf(restoreLogLine, inst.ProjectID, err)
 	}
 	// Proven restorable like the first copy, before the database is removed.
 	if _, err := cluster.InPlaceRecoveryTarget(ctx, inst, domain.RestoreRequest{BackupID: id}); err != nil {

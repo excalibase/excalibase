@@ -28,7 +28,7 @@ type migrationArgs struct {
 	SQL         string `json:"sql" jsonschema:"the migration's SQL"`
 	Version     string `json:"version,omitempty" jsonschema:"an optional version, e.g. a timestamp"`
 	Description string `json:"description,omitempty"`
-	CheckOnly   bool   `json:"check_only,omitempty" jsonschema:"true reads the migration against the history (needs a version): pending, applied, or drifted when that version was applied with other SQL, plus the checker's advice; nothing runs"`
+	CheckOnly   bool   `json:"check_only,omitempty" jsonschema:"true reads the migration against the history (needs a version): pending, applied, drifted when that version was applied with other SQL, or outcome unknown when the database cannot say whether an earlier run committed, plus the checker's advice; nothing runs"`
 }
 
 type permissionArgs struct {

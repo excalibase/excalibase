@@ -287,3 +287,45 @@ func TestReplaceDatabaseDoesNotDeleteWhenTheSecretsCannotBeKept(t *testing.T) {
 		t.Error("deleting the cluster would take the CA every client certificate is signed by")
 	}
 }
+
+// A replace after a failed one is built from the cluster as it stands, not as it stood before that one.
+func TestReplaceDatabaseKeepsAChangeMadeSinceTheDefinitionWasSaved(t *testing.T) {
+	adapter, mock := inPlaceAdapter(t, "completed")
+	saved, _ := json.Marshal(mock.CRDs[srcCluster].Object)
+	mock.Secrets["org-src/"+inPlaceTemplateSecret(domain.NewInfraNames("src"))] = map[string][]byte{inPlaceTemplateKey: saved}
+	changed := mock.CRDs[srcCluster].DeepCopy()
+	changed.SetUID("rebuilt-since")
+	changed.SetAnnotations(map[string]string{"changed-since": "yes"})
+	mock.CRDs[srcCluster] = changed
+
+	if err := adapter.ReplaceDatabase(context.Background(), backedUpSource(), nil); err != nil {
+		t.Fatalf("ReplaceDatabase: %v", err)
+	}
+	if got := mock.CRDs[srcCluster].GetAnnotations()["changed-since"]; got != "yes" {
+		t.Errorf("the change is gone: %v", mock.CRDs[srcCluster].GetAnnotations())
+	}
+}
+
+// EXC-1268: recovery to a time needs a commit after it. The history a restore leaves gets one once its writes
+// are stopped, so every time before that stays reachable on it.
+func TestTakeSafetyBackupCommitsOnTheDatabaseFirst(t *testing.T) {
+	adapter, mock := inPlaceAdapter(t, "completed")
+	if _, err := adapter.TakeSafetyBackup(context.Background(), backedUpSource()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(mock.ExecCommands, func(script string) bool { return strings.Contains(script, "txid_current()") }) {
+		t.Fatalf("no commit before the copy: %q", mock.ExecCommands)
+	}
+}
+
+// The database is closed while it is committed on: a commit that waited for standbys that are down would hold
+// the restore there.
+func TestTheCommitBeforeTheCopyWaitsForNoStandby(t *testing.T) {
+	adapter, mock := inPlaceAdapter(t, "completed")
+	if _, err := adapter.TakeSafetyBackup(context.Background(), backedUpSource()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(mock.ExecCommands, func(cmd string) bool { return strings.Contains(cmd, "synchronous_commit = local") }) {
+		t.Fatalf("the commit waits for standbys: %q", mock.ExecCommands)
+	}
+}

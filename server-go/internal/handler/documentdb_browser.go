@@ -137,6 +137,7 @@ func browserErrorStatus(err error) int {
 		{docbrowser.ErrNotDocumentDB, http.StatusNotFound},
 		{docbrowser.ErrDocumentNotFound, http.StatusNotFound},
 		{docbrowser.ErrNotServable, http.StatusConflict},
+		{docbrowser.ErrReadOnly, http.StatusConflict},
 		{docbrowser.ErrGatewayNotReady, http.StatusServiceUnavailable},
 		{docbrowser.ErrSingleHostUnwired, http.StatusServiceUnavailable},
 		// 503, not 502 or 504: a proxy in front replaces the body of those two

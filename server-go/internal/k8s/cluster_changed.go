@@ -5,7 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
+	"slices"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -59,8 +63,22 @@ func (c *Client) noteChange(ctx context.Context, gvr schema.GroupVersionResource
 const pgIdentField = "pg_ident"
 
 // reloadedInPlace is what CloudNativePG applies to a running database without restarting a copy: the login
-// rules and the name map are reloaded, and managed roles and services are reconciled beside it (EXC-1241).
-var reloadedInPlace = [][]string{{postgresqlField, pgHBAField}, {postgresqlField, pgIdentField}, {"managed"}}
+// rules, the name map and the certificate's names are reloaded, and managed roles and services are reconciled
+// beside it (EXC-1241).
+var reloadedInPlace = [][]string{
+	{postgresqlField, pgHBAField}, {postgresqlField, pgIdentField}, {"managed"},
+	{certificatesField, serverAltDNSNamesField},
+	// A disk is grown under the running database.
+	{storageField, "size"},
+}
+
+// reloadedSettings are the platform's settings Postgres takes without a restart, beside every one a tenant
+// may choose. One not named here counts as a restart; so does a pgaudit or pg_stat_statements setting,
+// whose library CloudNativePG may have to preload first.
+var reloadedSettings = []string{
+	archiveTimeoutParameter, "statement_timeout", "idle_in_transaction_session_timeout",
+	"max_slot_wal_keep_size", "hash_mem_multiplier", "max_parallel_workers_per_gather",
+}
 
 // whatRuns is the parts of a cluster whose change restarts copies, in one comparable form.
 func whatRuns(cluster *unstructured.Unstructured) []byte {
@@ -75,12 +93,33 @@ func whatRuns(cluster *unstructured.Unstructured) []byte {
 	}
 	if spec, ok := parts[0].(map[string]any); ok {
 		for _, path := range reloadedInPlace {
-			unstructured.RemoveNestedField(spec, path...)
+			removeAndPrune(spec, path)
 		}
+		removeReloadedSettings(spec)
 	}
 	trimmed, err := json.Marshal(parts)
 	if err != nil {
 		return nil
 	}
 	return trimmed
+}
+
+func removeReloadedSettings(spec map[string]any) {
+	params, _, _ := unstructured.NestedFieldNoCopy(spec, postgresqlField, pluginParametersKey)
+	set, ok := params.(map[string]any)
+	if !ok {
+		return
+	}
+	maps.DeleteFunc(set, func(name string, _ any) bool {
+		return config.TenantTunableParameter(name) || slices.Contains(reloadedSettings, name)
+	})
+}
+
+// removeAndPrune removes path, and the object holding it when that leaves it empty: adding the first
+// certificate name must compare equal to having none.
+func removeAndPrune(spec map[string]any, path []string) {
+	unstructured.RemoveNestedField(spec, path...)
+	if holder, ok := spec[path[0]].(map[string]any); ok && len(holder) == 0 {
+		delete(spec, path[0])
+	}
 }

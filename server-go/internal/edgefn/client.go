@@ -212,6 +212,10 @@ func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeR
 	}
 	defer resp.Body.Close()
 
+	// The function's own status travels inside a 200 answer, so this one is the runtime's refusal.
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return nil, fmt.Errorf("invoke %s: %w", id, ErrRuntimeBusy)
+	}
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if notDeployed(resp.StatusCode, b, id) {

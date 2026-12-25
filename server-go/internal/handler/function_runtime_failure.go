@@ -47,6 +47,8 @@ func (h *FunctionHandler) invokeLogged(ctx context.Context, client *edgefn.Runti
 	resp, err := h.invokeDeployed(ctx, client, fn, req)
 	var refused *edgefn.CodeRejectedError
 	switch {
+	// A busy runtime is no rollout fault, and reading the pods for every refused call of a burst would be its own load.
+	case errors.Is(err, edgefn.ErrRuntimeBusy):
 	case err != nil && !errors.As(err, &refused):
 		h.logFailedCall(ctx, fn.ProjectID, runtimeFailureReason(err))
 	case err == nil && resp.Status >= http.StatusInternalServerError && h.runtimeRestarting(ctx, fn.ProjectID):

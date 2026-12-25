@@ -89,6 +89,9 @@ type InPlaceCluster interface {
 	// target under the same name, certificates and credentials, returning
 	// once it is up.
 	ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error
+	// AdmitCustomers opens a database ReplaceDatabase left shut to customers, once its logins match the
+	// records (EXC-1293). A run that ends before that leaves it shut, and the next restore rebuilds it.
+	AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error
 	DatabaseWriteStopper
 }
 
@@ -199,10 +202,11 @@ func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, pr
 	err = r.run(ctx, cluster, inst, target)
 	r.backUpReplaced(ctx, cluster, projectID)
 	// The answer names what the project page names by now.
-	if row, rerr := r.projectRow(projectID); way != "" && rerr == nil && namedWayBack(row) != "" {
-		way = namedWayBack(row)
+	if row, rerr := r.projectRow(projectID); way != "" && rerr == nil && namedWayBack(row) != "" && namedWayBack(row) != way {
+		return stillNaming(err, namedWayBack(row))
 	}
-	return stillNaming(err, way)
+	// This try added nothing to it, so it is said of the earlier one.
+	return stillNaming(err, ofAnEarlierRestore(way))
 }
 
 // rowBackupPattern finds the backups a project's sentence names.
@@ -529,6 +533,9 @@ func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster
 		}
 		return nil, &InPlaceRestoreError{Public: public, Cause: err}
 	}
+	if err := r.recordRestoreCopy(inst, id, restoreCopyBefore, takenAt); err != nil {
+		return nil, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+	}
 	target, err := cluster.InPlaceRecoveryTarget(ctx, inst, domain.RestoreRequest{BackupID: id})
 	if err != nil {
 		return nil, &InPlaceRestoreError{
@@ -561,12 +568,18 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := cluster.ReplaceDatabase(ctx, inst, target); err != nil {
 		return fmt.Errorf("replace database: %w", err)
 	}
+	// From here: a backup begun earlier is of the database that was replaced.
+	r.recordReplaced(inst, time.Now().UTC())
 	ReportRestoreProgress(ctx, domain.RestoreStepChecking)
 	if err := r.projects.ReapplyAccess(ctx, inst); errors.Is(err, ErrPreviewLoginPurge) {
 		// The passwords are set back and the stray preview logins are locked; the next restore drops them.
 		log.Printf(restoreLogLine, inst.ProjectID, err)
 	} else if err != nil {
 		return fmt.Errorf("reapply access: %w", err)
+	}
+	// Only now that its logins match may customers sign in; the probe signs in as one (EXC-1293).
+	if err := cluster.AdmitCustomers(ctx, inst); err != nil {
+		return fmt.Errorf("open the replaced database: %w", err)
 	}
 	if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {
 		return fmt.Errorf("probe replaced database: %w", err)
@@ -593,6 +606,8 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	} else if err != nil {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	}
+	// The replace failed, but the database it was to replace is gone all the same.
+	r.recordReplaced(inst, time.Now().UTC())
 	// A copy of a stopped project's database is not proven to be the
 	// customer's own, so it is kept and named but never put back.
 	if inst.Status != string(domain.StatusActive) {

@@ -103,6 +103,8 @@ export interface DatabaseInstance {
   failureKind?: string;
   // The failure when it is one of the server's own sentences, which a customer may read as it is.
   failureMessage?: string;
+  // Set when a resume would act on a project that is not simply paused.
+  canResume?: boolean;
   // The backups restores took of a stopped project's database before replacing it.
   savedCopies?: { backupId: string; writtenUntil: string }[];
   // A teardown that stopped: the step it stopped at and why.
@@ -137,7 +139,7 @@ export interface DatabaseInstance {
   // Pause-related (set when project is PAUSED or has been tracked)
   deploymentMode?: 'k8s' | 'docker';
   lastActiveAt?: string;
-  pauseReason?: 'idle_7d' | 'manual' | 'tier_limit' | 'credits' | 'deletion' | '';
+  pauseReason?: 'idle' | 'idle_7d' | 'manual' | 'tier_limit' | 'credits' | 'deletion' | 'left_to_customer' | '';
   // The backup the pause took, while the server still records it.
   pauseBackupId?: string;
   // Last successful project-scoped call seen by the platform (project_activity); absent when never seen.
@@ -202,6 +204,8 @@ export interface BackupInfo {
   type?: string;
   // Why a failed backup failed, as the engine reported it.
   error?: string;
+  // A copy a restore took; it is restored only when chosen.
+  restoreCopy?: 'BEFORE_RESTORE' | 'DURING_RESTORE_CHECK';
 }
 
 export interface PodMetrics {

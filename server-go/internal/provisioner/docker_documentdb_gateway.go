@@ -63,9 +63,32 @@ type GatewayTLS struct{ material gatewayTLS }
 // StartDocumentDBGatewayWithTLS is StartDocumentDBGateway presenting kept
 // material, so a rebuilt project's clients keep the CA they saved (EXC-594).
 func StartDocumentDBGatewayWithTLS(ctx context.Context, docker DockerClient, projectID, databaseContainer string, limits ContainerLimits, kept GatewayTLS) error {
+	id, err := launchDocumentDBGateway(ctx, docker, projectID, databaseContainer, limits, kept)
+	if err != nil {
+		return err
+	}
+	return waitForGateway(ctx, docker, id)
+}
+
+// StartShutDocumentDBGateway starts the gateway of a database still shut to the network (EXC-1293), which does
+// not listen until that opens: RestartDocumentDBGateway then. A nil kept takes a new certificate.
+func StartShutDocumentDBGateway(ctx context.Context, docker DockerClient, projectID, databaseContainer string, limits ContainerLimits, kept *GatewayTLS) error {
+	if kept == nil {
+		material, err := newGatewayTLS(DatabaseContainerName(projectID), time.Now())
+		if err != nil {
+			return err
+		}
+		kept = &GatewayTLS{material}
+	}
+	_, err := launchDocumentDBGateway(ctx, docker, projectID, databaseContainer, limits, *kept)
+	return err
+}
+
+// launchDocumentDBGateway creates and starts the gateway container and answers its id.
+func launchDocumentDBGateway(ctx context.Context, docker DockerClient, projectID, databaseContainer string, limits ContainerLimits, kept GatewayTLS) (string, error) {
 	name := DocumentDBGatewayName(projectID)
 	if err := docker.RemoveContainer(ctx, name); err != nil {
-		return fmt.Errorf("remove earlier gateway: %w", err)
+		return "", fmt.Errorf("remove earlier gateway: %w", err)
 	}
 	material := kept.material
 	id, err := docker.CreateContainerSpec(ctx, ContainerSpec{
@@ -78,19 +101,19 @@ func StartDocumentDBGatewayWithTLS(ctx context.Context, docker DockerClient, pro
 		NetnsOf:    databaseContainer,
 	})
 	if err != nil {
-		return fmt.Errorf("create gateway: %w", err)
+		return "", fmt.Errorf("create gateway: %w", err)
 	}
 	archive, err := material.tarball("tls", documentDBGatewayOwner)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := docker.CopyToContainer(ctx, id, documentDBGatewayHome, archive); err != nil {
-		return fmt.Errorf("write gateway certificate: %w", err)
+		return "", fmt.Errorf("write gateway certificate: %w", err)
 	}
 	if err := docker.StartContainer(ctx, id); err != nil {
-		return fmt.Errorf("start gateway: %w", err)
+		return "", fmt.Errorf("start gateway: %w", err)
 	}
-	return waitForGateway(ctx, docker, id)
+	return id, nil
 }
 
 // waitForGateway probes the gateway's port from inside its own namespace.

@@ -19,6 +19,7 @@ func TestMigrationFailure_RefusalsAre409AndABadRequestIs400(t *testing.T) {
 		{fmt.Errorf("%w: V1", service.ErrMigrationApplied), http.StatusConflict},
 		{fmt.Errorf("%w: V1", service.ErrMigrationDrift), http.StatusConflict},
 		{service.ErrMigrationBusy, http.StatusConflict},
+		{fmt.Errorf("%w: V1", service.ErrMigrationOutcomeUnknown), http.StatusConflict},
 		{fmt.Errorf("%w: needs a version", service.ErrMigrationInvalid), http.StatusBadRequest},
 		{fmt.Errorf("dial tcp 10.0.0.7:5432: refused"), http.StatusInternalServerError},
 	} {

@@ -92,7 +92,7 @@ func TestARestoreInPlaceMakesTheMongoUsersTheOnesOnRecord(t *testing.T) {
 	}
 
 	platform := platformLogins{t: t, svc: svc, docker: docker, world: world, project: project}
-	oldBrowser, oldEngine := platform.make(ctx)
+	platform.make(ctx)
 	oldRotated := create("rotated", MongoRoleReadWrite)
 	create("deleted", MongoRoleReadWrite)
 	inst, err := world.instances.FindByProjectID(project)
@@ -103,6 +103,7 @@ func TestARestoreInPlaceMakesTheMongoUsersTheOnesOnRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the backup to go back to: %v", err)
 	}
+	atBackup := db.verifiers("rotated", DocBrowserLogin, domain.DocumentEngineLogin)
 	rotated, err := svc.RotateMongoUser(ctx, project, "rotated")
 	if err != nil {
 		t.Fatal(err)
@@ -114,11 +115,16 @@ func TestARestoreInPlaceMakesTheMongoUsersTheOnesOnRecord(t *testing.T) {
 	// Both platform logins get a new password after the restore point.
 	browser, engine := platform.make(ctx)
 
-	// The control: before the step, the backup's users are what the database holds.
 	restorer.projects = &accessWhole{inPlaceWorld: world, svc: svc, restored: func() {
-		db.holdsTheBackupsLogins(t, map[string][2]string{
-			"rotated": {oldRotated, rotated.Password}, DocBrowserLogin: {oldBrowser, browser}, domain.DocumentEngineLogin: {oldEngine, engine},
-		})
+		// The control: before the step, the backup's users are what the database holds.
+		db.holdsTheBackupsLogins(t, atBackup)
+		// EXC-1293: the database opens, directly and through the gateway, after this step.
+		if db.opens("rotated", oldRotated) {
+			t.Error("the database took a login before it was opened")
+		}
+		if platform.signsIn(ctx, "rotated", oldRotated) {
+			t.Error("the gateway took a login before the database was opened")
+		}
 	}}
 	if err := restorer.Restore(ctx, adapter, project, domain.RestoreRequest{BackupID: backup}); err != nil {
 		t.Fatalf("Restore: %v", err)
@@ -148,10 +154,18 @@ func (m mongoRoles) exists(user string) bool {
 }
 
 // holdsTheBackupsLogins is the control: each login takes the backup's password and not today's.
-func (m mongoRoles) holdsTheBackupsLogins(t *testing.T, passwords map[string][2]string) {
+func (m mongoRoles) verifiers(users ...string) map[string]string {
+	held := map[string]string{}
+	for _, user := range users {
+		held[user] = m.admin("SELECT rolpassword FROM pg_authid WHERE rolname = '" + user + "';")
+	}
+	return held
+}
+
+func (m mongoRoles) holdsTheBackupsLogins(t *testing.T, atBackup map[string]string) {
 	t.Helper()
-	for user, was := range passwords {
-		if !m.opens(user, was[0]) || m.opens(user, was[1]) {
+	for user, was := range atBackup {
+		if m.verifiers(user)[user] != was {
 			t.Errorf("%s does not have the backup's password before the step: the test proves nothing", user)
 		}
 	}
@@ -221,8 +235,21 @@ func (p platformLogins) make(ctx context.Context) (browser, engine string) {
 	return browser, record[recordPasswordKey]
 }
 
+// signsIn reports whether the gateway takes the login, waiting only a few seconds for one.
+func (p platformLogins) signsIn(ctx context.Context, username, password string) bool {
+	p.t.Helper()
+	return p.read(ctx, username, password, 8*time.Second) == nil
+}
+
 // serve signs in through the gateway as a Mongo client does, and reads a collection.
 func (p platformLogins) serve(ctx context.Context, username, password string) {
+	p.t.Helper()
+	if err := p.read(ctx, username, password, time.Minute); err != nil {
+		p.t.Errorf("%s is not served through the gateway: %v", username, err)
+	}
+}
+
+func (p platformLogins) read(ctx context.Context, username, password string, wait time.Duration) error {
 	p.t.Helper()
 	inst := p.instance()
 	state, err := p.docker.ContainerState(ctx, inst.Namespace)
@@ -240,12 +267,11 @@ func (p platformLogins) serve(ctx context.Context, username, password string) {
 		SetDirect(true).
 		SetAuth(options.Credential{AuthMechanism: "SCRAM-SHA-256", Username: username, Password: password}).
 		SetTLSConfig(&tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}).
-		SetServerSelectionTimeout(time.Minute))
+		SetServerSelectionTimeout(wait))
 	if err != nil {
 		p.t.Fatal(err)
 	}
 	defer func() { _ = client.Disconnect(ctx) }()
-	if _, err := client.Database("shop").Collection("items").CountDocuments(ctx, bson.M{}); err != nil {
-		p.t.Errorf("%s is not served through the gateway: %v", username, err)
-	}
+	_, err = client.Database("shop").Collection("items").CountDocuments(ctx, bson.M{})
+	return err
 }

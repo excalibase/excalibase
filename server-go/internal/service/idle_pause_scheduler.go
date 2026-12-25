@@ -368,7 +368,7 @@ func (s *IdlePauseScheduler) retryIfStuck(ctx context.Context, inst *domain.Data
 // PAUSED. Left alone it would sit in PAUSING forever: the sweep's ordinary
 // path only looks at ACTIVE projects, and nothing else calls pause for it.
 func (s *IdlePauseScheduler) retryStuckPause(ctx context.Context, inst *domain.DatabaseInstance, now time.Time, report *IdlePauseReport) {
-	if !s.retryDue(inst, now) {
+	if inst.PauseReason == pauseReasonLeftToCustomer || !s.retryDue(inst, now) {
 		return
 	}
 	reason := inst.PauseReason

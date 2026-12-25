@@ -24,7 +24,9 @@ type liveCluster struct {
 	*k8s.MockClient
 	onRoleSQL func()
 	hang      bool
-	once      sync.Once
+	// roleSQLContext sees the context role SQL runs on.
+	roleSQLContext func(context.Context)
+	once           sync.Once
 }
 
 func (c *liveCluster) gate(ctx context.Context, command string) error {
@@ -34,6 +36,9 @@ func (c *liveCluster) gate(ctx context.Context, command string) error {
 				c.onRoleSQL()
 			}
 		})
+		if c.roleSQLContext != nil {
+			c.roleSQLContext(ctx)
+		}
 		if c.hang {
 			<-ctx.Done()
 		}
@@ -205,11 +210,8 @@ func TestBuild_ADeadlineAtRoleCreationFailsTheBuildAndRollsBack(t *testing.T) {
 func requireCreateEndsAtTheDeadline(t *testing.T, create func(*ProvisioningService) (*domain.ProvisioningResponse, error)) {
 	t.Helper()
 	svc, store, cluster := liveClusterService(t)
-	svc.buildTimeout = 50 * time.Millisecond
-	cluster.hang = true
-	var resp *domain.ProvisioningResponse
-	var err error
-	within(t, 5*time.Second, "build", func() { resp, err = create(svc) })
+	passDeadlineAtRoleSQL(t, svc, cluster)
+	resp, err := create(svc)
 	if err != nil {
 		t.Fatalf("provision: %v", err)
 	}
@@ -230,10 +232,8 @@ func requireAddEndsAtTheDeadline(t *testing.T, add func(*ProvisioningService, st
 	t.Helper()
 	svc, store, cluster := liveClusterService(t)
 	created := createWithoutDatabase(t, svc)
-	svc.buildTimeout = 50 * time.Millisecond
-	cluster.hang = true
-	var err error
-	within(t, 5*time.Second, "add", func() { _, err = add(svc, created.ProjectID) })
+	passDeadlineAtRoleSQL(t, svc, cluster)
+	_, err := add(svc, created.ProjectID)
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -250,6 +250,53 @@ func requireAddEndsAtTheDeadline(t *testing.T, add func(*ProvisioningService, st
 	}
 	if !cluster.Namespaces[row.Namespace] {
 		t.Error("the rollback removed the project's namespace; its apps live there")
+	}
+}
+
+// passDeadlineAtRoleSQL lets the build's time run out as role SQL starts, however long the build took to get there:
+// the statement never answers by itself, and ends only if it runs under the build's limit.
+func passDeadlineAtRoleSQL(t *testing.T, svc *ProvisioningService, cluster *liveCluster) {
+	t.Helper()
+	var pass func()
+	svc.buildClock = func(parent context.Context, _ time.Duration, passed error) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancelCause(parent)
+		pass = func() { cancel(passed) }
+		return ctx, func() { cancel(nil) }
+	}
+	reached := false
+	cluster.roleSQLContext = func(ctx context.Context) {
+		if reached {
+			return
+		}
+		reached = true
+		if pass == nil {
+			t.Fatal("role SQL ran before the build had a time limit")
+		}
+		pass()
+		// Cancelling reaches every context derived from the build's at once.
+		if ctx.Err() == nil {
+			t.Fatal("role SQL does not run under the build's time limit: it would wait for good")
+		}
+	}
+}
+
+// The limit the tests above pass at will is a real one: role SQL runs on a context that ends by itself.
+func TestBuild_RoleSQLHasTheBuildsTimeLimit(t *testing.T) {
+	svc, _, cluster := liveClusterService(t)
+	svc.buildTimeout = time.Hour
+	var remaining time.Duration
+	cluster.roleSQLContext = func(ctx context.Context) {
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining = time.Until(deadline)
+		}
+	}
+
+	if _, err := svc.Provision(context.Background(), newProjectRequest()); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+
+	if remaining <= 0 || remaining > time.Hour {
+		t.Fatalf("role SQL had %s left, want the build's limit of an hour", remaining)
 	}
 }
 

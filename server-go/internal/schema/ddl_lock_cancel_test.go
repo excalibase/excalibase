@@ -105,7 +105,7 @@ func TestExecPostgresAtomic_SetsItsSettingsForTheTransactionAndCleansUpAfterACom
 		{"the script's own", "SET lock_timeout = '9s'", []string{"SET LOCAL standard_conforming_strings = on"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := &fakesql.DB{Query: func(string) ([]driver.Value, error) { return []driver.Value{"off"}, nil }}
+			server := &fakesql.DB{Query: answering(nil)}
 			db := server.Open()
 			defer db.Close()
 
@@ -135,7 +135,7 @@ func TestExecPostgresAtomic_AConnectionThatCannotBeResetIsNotPooled(t *testing.T
 			}
 			return nil
 		},
-		Query: func(string) ([]driver.Value, error) { return []driver.Value{"off"}, nil },
+		Query: answering(nil),
 	}
 	db := server.Open()
 	defer db.Close()

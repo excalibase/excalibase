@@ -117,6 +117,7 @@ func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.
 		limits:        limits,
 		ports:         ports,
 		command:       provisioner.PostgresCommand(plan.Config),
+		shut:          true,
 	})
 	if err != nil {
 		return err
@@ -182,6 +183,10 @@ func rebuildGateway(ctx context.Context, dc provisioner.DockerClient, inst *doma
 
 func startGateway(ctx context.Context, dc provisioner.DockerClient, projectID string, seeded recovered, kept *provisioner.GatewayTLS) error {
 	limits := seeded.spec.gatewayLimits()
+	// A shut database is not listened for: AdmitCustomers starts the gateway again once it opens (EXC-1293).
+	if seeded.spec.shut {
+		return provisioner.StartShutDocumentDBGateway(ctx, dc, projectID, seeded.containerID, limits, kept)
+	}
 	if kept == nil {
 		return provisioner.StartDocumentDBGateway(ctx, dc, projectID, seeded.containerID, limits)
 	}

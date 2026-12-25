@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -17,16 +18,21 @@ const asyncProject = "async"
 
 // fakeSession stands in for the tenant database: Exec blocks until the test lets it end or its context is cancelled.
 type fakeSession struct {
-	started chan struct{}
-	finish  chan error
-	closed  atomic.Int32
-	tagged  atomic.Value
-	once    sync.Once
-	tagErr  error
+	// saves is the transaction Exec hands over before it "commits"; what the save answered goes to saveAnswered.
+	saves        *schema.TransactionRef
+	saveAnswered chan error
+	started      chan struct{}
+	finish       chan error
+	closed       atomic.Int32
+	tagged       atomic.Value
+	once         sync.Once
+	tagErr       error
+	// stopped, when set, is what Exec returns once its context ends.
+	stopped error
 }
 
 func newFakeSession() *fakeSession {
-	return &fakeSession{started: make(chan struct{}), finish: make(chan error, 1)}
+	return &fakeSession{started: make(chan struct{}), finish: make(chan error, 1), saveAnswered: make(chan error, 1)}
 }
 
 func (f *fakeSession) Tag(_ context.Context, tag string) error {
@@ -34,12 +40,22 @@ func (f *fakeSession) Tag(_ context.Context, tag string) error {
 	return f.tagErr
 }
 
-func (f *fakeSession) Exec(ctx context.Context, _ domain.MigrationRequest, _ time.Duration) error {
+func (f *fakeSession) Exec(ctx context.Context, _ domain.MigrationRequest, _ time.Duration, save saveTransaction) error {
+	if f.saves != nil {
+		err := save(ctx, *f.saves)
+		f.saveAnswered <- err
+		if err != nil {
+			return err
+		}
+	}
 	f.once.Do(func() { close(f.started) })
 	select {
 	case err := <-f.finish:
 		return err
 	case <-ctx.Done():
+		if f.stopped != nil {
+			return f.stopped
+		}
 		return ctx.Err()
 	}
 }

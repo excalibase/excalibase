@@ -147,7 +147,7 @@ func (p projectLifecycle) DeleteProjectNow(ctx context.Context, projectID string
 }
 
 func (p projectLifecycle) CancelProjectDeletion(ctx context.Context, projectID string) error {
-	return p.prov.CancelDeletion(ctx, projectID)
+	return p.prov.CancelAccountsDeletion(ctx, projectID)
 }
 
 func (p projectLifecycle) ProjectDeletion(_ context.Context, projectID string) (scheduledAt, dueAt *time.Time, err error) {

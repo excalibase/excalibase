@@ -95,7 +95,7 @@ func TestMySQLRestorePastTheBackupNeedsEveryShippedFile(t *testing.T) {
 	}
 	lab.restoreReady(t)
 	_, err = lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(12, 30))}))
-	if !errors.Is(err, ErrRestoreTargetInvalid) || !strings.Contains(err.Error(), "binlog.000004") {
+	if !errors.Is(err, ErrRestoreTargetInvalid) || !strings.Contains(err.Error(), "changes made after 2026-10-11T12:00:00Z") || strings.Contains(err.Error(), "binlog") {
 		t.Fatalf("a restore without binlog.000004: %v", err)
 	}
 	if _, created := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(domain.NewInfraNames(restoredProject))]; created {

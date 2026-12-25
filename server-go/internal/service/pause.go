@@ -62,6 +62,7 @@ type PauseService struct {
 	// project's engine picks here first, its deployment mode only for Postgres.
 	enginePausers map[domain.DatabaseType]provisioner.Pauser
 	backups       PrePauseBackup
+	accounts      accountDeletions
 	replication   ReplicationRestarter
 	poller        provisioner.Poller
 	// claimer serialises lifecycle operations per project across replicas.
@@ -374,12 +375,16 @@ func (s *PauseService) admitPause(ctx context.Context, projectID, reason string,
 		// business rewriting. A deletion is recorded on a PAUSED one before its apps stop.
 		return nil, s.recordDeletionOnPaused(ctx, inst, stopApps)
 	}
+	again := inst.Status == string(domain.StatusPausing)
 	if err := s.enterPausing(ctx, inst, reason, stopApps); err != nil {
 		return nil, err
 	}
 	return func() error {
 		step, err := s.runPause(ctx, pauser, inst)
 		if err != nil {
+			if step == pauseStepBackup && again && s.mayBeStopped(pauser, inst) {
+				return s.failStoppedWithoutBackup(inst, err)
+			}
 			return s.failPause(inst, step, err)
 		}
 		return s.finishPause(ctx, inst)
@@ -440,7 +445,11 @@ func (s *PauseService) stopServing(ctx context.Context, pauser provisioner.Pause
 	if err := pauser.StopReplication(ctx, inst.Namespace, inst.ProjectID); err != nil {
 		return pauseStepStopReplication, err
 	}
-	if err := pauser.Pause(ctx, inst.Namespace, inst.ProjectID); err != nil {
+	err := s.recordStopAsked(inst)
+	if err == nil {
+		err = pauser.Pause(ctx, inst.Namespace, inst.ProjectID)
+	}
+	if err != nil {
 		// The database is still up and its watcher is gone: put replication
 		// back before reporting, or the project runs on with its slot
 		// retaining WAL that nothing consumes.
@@ -540,6 +549,8 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 	switch {
 	case step == pauseStepBackup && inst.PauseReason == PauseReasonDeletion && s.lastBackupStillRuns(inst):
 		clientErr = errDeletionWaitsForBackup
+	case step == pauseStepBackup && inst.PauseReason == PauseReasonDeletion && s.accountIsLeaving(inst.ProjectID):
+		clientErr = errDeletionRetriesBackup
 	case step == pauseStepBackup:
 		clientErr, dropped = backToRunning(inst)
 		if dropped {

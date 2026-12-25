@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/auth"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 )
 
@@ -20,7 +22,7 @@ var (
 	ErrNotServable      = errors.New("the project's database is not running")
 	ErrUnavailable      = errors.New("The database cannot be reached right now.")                                            //nolint:staticcheck // shown to the user as written
 	ErrTimeout          = errors.New("The database did not answer in time. It may not be reachable right now.")              //nolint:staticcheck // shown to the user as written
-	ErrDatabaseFailed   = errors.New("The database cannot be reached right now, or it failed while answering.")              //nolint:staticcheck // shown to the user as written
+	ErrDatabaseFailed   = errors.New("The database could not do this. It may be unreachable right now, or it hit an error.") //nolint:staticcheck // shown to the user as written
 	errNothingChanged   = errors.New("Nothing was changed.")                                                                 //nolint:staticcheck // shown to the user as written
 	ErrOutcomeUnknown   = errors.New("The change may or may not have been applied. Reload and check before doing it again.") //nolint:staticcheck // shown to the user as written
 )
@@ -34,9 +36,30 @@ type QueryError struct {
 
 func (e *QueryError) Error() string { return e.Message }
 
-// gatewayInternalError is the code the gateway answers with when it failed
-// itself, which is what it does while the database behind it is down.
-const gatewayInternalError = 1
+// The gateway's codes for a database that is not there: its host cannot be reached, or it is shutting down.
+const (
+	gatewayHostUnreachable    = 6
+	gatewayShutdownInProgress = 91
+)
+
+// The gateway marks its internal errors with the request they were, and says
+// the second text when it has no reason to give.
+var activityID = regexp.MustCompile(`^\[ActivityId=[^\]]*\]\s*`)
+
+const gatewayNoReason = "An unexpected internal error has occurred"
+
+// noReasonGiven is an error that could be anything, the database being down included, whatever its code: the
+// gateway also sends it for a full connection pool. One with words of its own, such as a program limit, is a
+// refusal of what was asked.
+func noReasonGiven(err error) bool {
+	return strings.HasPrefix(activityID.ReplaceAllString(rawServerMessage(err), ""), gatewayNoReason)
+}
+
+// loginFailed is the driver not getting past its own login, before any command.
+func loginFailed(err error) bool {
+	var login *auth.Error
+	return errors.As(err, &login)
+}
 
 // changeFailure is a change that was not made or not answered: the reason,
 // then what that means for the change.
@@ -59,8 +82,16 @@ func classify(err error) error {
 	if err == nil || errors.Is(err, ErrDocumentNotFound) {
 		return err
 	}
+	// Before the timeouts: the driver reads this answer's code as one.
+	if refusedAsReadOnly(err) {
+		return fmt.Errorf(causedBy, ErrReadOnly, err)
+	}
 	if errors.Is(err, context.DeadlineExceeded) || mongo.IsTimeout(err) {
 		return fmt.Errorf(causedBy, ErrTimeout, err)
+	}
+	// Before the gateway's verdicts: a refused login says nothing about the query.
+	if loginFailed(err) {
+		return fmt.Errorf(causedBy, ErrUnavailable, err)
 	}
 	if lostConnection(err) {
 		return fmt.Errorf(causedBy, ErrUnavailable, err)
@@ -70,7 +101,10 @@ func classify(err error) error {
 	}
 	var serverErr mongo.ServerError
 	answered := errors.As(err, &serverErr)
-	if answered && serverErr.HasErrorCode(gatewayInternalError) {
+	if answered && (serverErr.HasErrorCode(gatewayHostUnreachable) || serverErr.HasErrorCode(gatewayShutdownInProgress)) {
+		return fmt.Errorf(causedBy, ErrUnavailable, err)
+	}
+	if answered && noReasonGiven(err) {
 		return fmt.Errorf("%w %w: %w", ErrDatabaseFailed, ErrUnavailable, err)
 	}
 	if mongo.IsDuplicateKeyError(err) {
@@ -108,7 +142,7 @@ var addresses = regexp.MustCompile(`(\b(\d{1,3}\.){3}\d{1,3}|\[[0-9a-fA-F]*:[0-9
 	`\b[\w-]+\.[\w-]+\.svc(\.cluster\.local)?\b|\blocalhost\b)(:\d+)?`)
 
 func serverMessage(err error) string {
-	return addresses.ReplaceAllString(rawServerMessage(err), "(address)")
+	return addresses.ReplaceAllString(activityID.ReplaceAllString(rawServerMessage(err), ""), "(address)")
 }
 
 func rawServerMessage(err error) string {
@@ -129,7 +163,7 @@ func mayHaveApplied(err error) error {
 	if errors.Is(err, ErrOutcomeUnknown) {
 		return err
 	}
-	if neverSent(err) || errors.Is(err, ErrGatewayNotReady) {
+	if neverSent(err) || errors.Is(err, ErrGatewayNotReady) || errors.Is(err, ErrReadOnly) {
 		return &changeFailure{reason: err, after: errNothingChanged}
 	}
 	if !errors.Is(err, ErrTimeout) && !errors.Is(err, ErrUnavailable) {
@@ -139,12 +173,12 @@ func mayHaveApplied(err error) error {
 }
 
 // neverSent is a failure from before the command was written: no gateway to
-// send to, no free connection, or one that could not be opened.
+// send to, no free connection, one that could not be opened, or a failed login.
 func neverSent(err error) bool {
 	var unreached topology.ServerSelectionError
 	var queued topology.WaitQueueTimeoutError
 	var network *net.OpError
-	return errors.As(err, &unreached) || errors.As(err, &queued) || (errors.As(err, &network) && network.Op == "dial")
+	return loginFailed(err) || errors.As(err, &unreached) || errors.As(err, &queued) || (errors.As(err, &network) && network.Op == "dial")
 }
 
 // PublicMessage is what a caller may be told about err.
@@ -157,7 +191,7 @@ func PublicMessage(err error) string {
 	if errors.As(err, &queryErr) {
 		return queryErr.Message
 	}
-	for _, known := range []error{ErrOutcomeUnknown, ErrDatabaseFailed, ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
+	for _, known := range []error{ErrOutcomeUnknown, ErrDiskFullOurs, ErrDiskFull, ErrReadOnly, ErrDatabaseFailed, ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

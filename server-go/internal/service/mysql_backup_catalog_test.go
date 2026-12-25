@@ -84,7 +84,7 @@ func TestResolveMySQLRestorePoint_Refusals(t *testing.T) {
 		"after":        {domain.RestoreRequest{TargetTime: zoned(at(12, 1))}, backups, "backup window"},
 		"unknown id":   {domain.RestoreRequest{BackupID: "20261011-030000"}, backups, "20261011-030000"},
 		"none yet":     {domain.RestoreRequest{}, nil, "no completed backup"},
-		"binlogs lost": {domain.RestoreRequest{TargetTime: zoned(at(3, 0))}, withoutBinlog(backups, 0), "binlogs"},
+		"changes lost": {domain.RestoreRequest{TargetTime: zoned(at(3, 0))}, withoutBinlog(backups, 0), "after 2026-10-11T00:00:00Z"},
 	} {
 		_, err := resolveMySQLRestorePoint(tc.backups, nil, tc.req)
 		if !errors.Is(err, ErrRestoreTargetInvalid) || !strings.Contains(err.Error(), tc.contains) {
@@ -113,5 +113,55 @@ func TestExpiredMySQLBackups(t *testing.T) {
 	}
 	if expired := expiredMySQLBackups(backups, at(0, 0).Add(-time.Hour)); len(expired) != 0 {
 		t.Errorf("nothing is old enough: %+v", expired)
+	}
+}
+
+// EXC-1268: a refusal shows no window that holds the refused time, and uses no word of the server's.
+func TestMySQLTimeInAStretchThatWasNotSavedSaysWhereToGo(t *testing.T) {
+	backups := withoutBinlog(readMySQLBackups(catalogKeys(), catalogPrefix), 0)
+	_, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{TargetTime: zoned(at(3, 0))})
+	want := "2026-10-11T03:00:00Z cannot be reached: the changes made after 2026-10-11T00:00:00Z were not saved. " +
+		"Choose a time up to 2026-10-11T00:00:00Z, or from 2026-10-11T06:00:00Z on"
+	if err == nil || err.Error() != want {
+		t.Fatalf("%v, want %q", err, want)
+	}
+}
+
+func TestMySQLWindowNamesTheStretchesThatWereNotSaved(t *testing.T) {
+	backups := withoutBinlog(readMySQLBackups(catalogKeys(), catalogPrefix), 0)
+	marks := map[string]mysqlShipMark{"20261011-000000": {Through: at(2, 0)}}
+	window, _ := mysqlRestoreWindow(backups, marks)
+	if len(window.Gaps) != 1 || !window.Gaps[0].From.Equal(at(2, 0)) || !window.Gaps[0].To.Equal(at(6, 0)) {
+		t.Fatalf("gaps %+v", window.Gaps)
+	}
+	if !strings.HasSuffix(window.String(), ", except after 2026-10-11T02:00:00Z and before 2026-10-11T06:00:00Z") {
+		t.Fatal(window.String())
+	}
+	if whole, _ := mysqlRestoreWindow(readMySQLBackups(catalogKeys(), catalogPrefix), nil); len(whole.Gaps) != 0 {
+		t.Fatalf("gaps %+v where everything was saved", whole.Gaps)
+	}
+}
+
+// EXC-1268: the copy of a restored database that was then removed holds nothing of the database that stands. No
+// time leads to it and the window does not reach it; named, it is still restored.
+func TestMySQLDiscardedCopyIsRestoredOnlyByName(t *testing.T) {
+	backups := readMySQLBackups(catalogKeys(), catalogPrefix)
+	backups[2].Discarded = true
+	window, _ := mysqlRestoreWindow(backups, nil)
+	if !window.Latest.Equal(at(6, 0)) {
+		t.Fatalf("the window reaches %s, into the removed database", window.Latest)
+	}
+	if got, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{}); err != nil || !got.Equal(at(6, 0)) {
+		t.Fatalf("latest %v %v", got, err)
+	}
+	if _, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{TargetTime: zoned(at(12, 0))}); err == nil {
+		t.Fatal("a time led to the removed database")
+	}
+	got, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{BackupID: "20261011-120000"})
+	if err != nil || !got.Equal(at(12, 0)) {
+		t.Fatalf("by name %v %v", got, err)
+	}
+	if point, tail, err := mysqlRestoreAt(backups, nil, got); err != nil || tail != nil || !point.Equal(at(12, 0)) {
+		t.Fatalf("by name restores at %v %v %v", point, tail, err)
 	}
 }

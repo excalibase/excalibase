@@ -18,13 +18,17 @@ const migrationTagPrefix = "excalibase-migration:"
 // which another session could have taken since.
 func migrationTag(id string) string { return migrationTagPrefix + id }
 
+// saveTransaction keeps the transaction of a run before its COMMIT is sent.
+type saveTransaction func(context.Context, schema.TransactionRef) error
+
 // migrationSession is a project's database held for one run: its migration lock, and the connections the script
 // runs on. Tests replace it with one that needs no database.
 type migrationSession interface {
 	// Tag names the lock's session and the script's, so the reaper can end them.
 	Tag(ctx context.Context, tag string) error
-	// Exec runs the script, each statement under limit.
-	Exec(ctx context.Context, req domain.MigrationRequest, limit time.Duration) error
+	// Exec runs the script, each statement under limit. A script run as one transaction hands it to save before
+	// its COMMIT, and does not commit when save fails.
+	Exec(ctx context.Context, req domain.MigrationRequest, limit time.Duration, save saveTransaction) error
 	// Close gives the lock back and closes the connections.
 	Close()
 }
@@ -71,13 +75,14 @@ func (p *postgresSession) Tag(ctx context.Context, tag string) error {
 // unversioned one runs as it always has. Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a
 // simple query, so a multi-statement script is one implicit transaction, and waits for locks as SQL run from Studio
 // does (EXC-934).
-func (p *postgresSession) Exec(ctx context.Context, req domain.MigrationRequest, limit time.Duration) error {
+func (p *postgresSession) Exec(ctx context.Context, req domain.MigrationRequest, limit time.Duration, save saveTransaction) error {
 	if p.runDB == nil {
 		return errors.New("the migration session was not named")
 	}
 	var err error
 	if req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL) {
-		_, err = p.svc.locks.ExecPostgresAtomicWithin(ctx, p.runDB, req.SQL, limit)
+		locks := p.svc.locks.AskingOn(func() (*sql.DB, error) { return p.svc.openAskingDB(p.inst) }).SavingBeforeCommit(save)
+		_, err = locks.ExecPostgresAtomicWithin(ctx, p.runDB, req.SQL, limit)
 	} else {
 		_, err = p.svc.locks.ExecPostgresWithin(ctx, p.runDB, req.SQL, limit)
 	}

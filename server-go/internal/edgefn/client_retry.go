@@ -36,6 +36,10 @@ var ErrRuntimeTransport = errors.New("function runtime connection failed")
 // is deployed to it again.
 var ErrFunctionNotDeployed = errors.New("function not deployed in the runtime")
 
+// ErrRuntimeBusy means the runtime refused the call because every worker was taken. It refuses before the
+// function runs, so the caller may send the call again (EXC-1298).
+var ErrRuntimeBusy = errors.New("function runtime busy: the call was not run")
+
 // retryPolicy says which transport failures a call may be sent again after.
 type retryPolicy int
 

@@ -136,7 +136,8 @@ test.describe('Project Pause / Resume', () => {
     // The Pause button must NOT be visible when project is paused —
     // mutually exclusive UI.
     await expect(page.getByTestId('pause-project-btn')).not.toBeVisible();
-    await expect(page.getByText('idle_7d', { exact: false })).toBeVisible();
+    await expect(page.getByText('This project is paused (idle).', { exact: false })).toBeVisible();
+    await expect(page.getByText('idle_7d', { exact: false })).toHaveCount(0);
   });
 
   test('Pause button disabled when status is not ACTIVE (e.g. PAUSING in flight)', async ({ page }) => {

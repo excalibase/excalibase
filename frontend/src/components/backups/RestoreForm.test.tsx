@@ -181,7 +181,7 @@ describe('RestoreForm progress', () => {
 describe('RestoreForm on a MySQL project', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  function renderMySQL(window?: { earliest: string; latest: string }) {
+  function renderMySQL(window?: { earliest: string; latest: string; gaps?: { from: string; to: string }[] }) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
@@ -201,6 +201,14 @@ describe('RestoreForm on a MySQL project', () => {
     expect(time).toHaveAttribute('min', toLocalInput(window.earliest));
     expect(time).toHaveAttribute('max', toLocalInput(window.latest));
     expect(screen.queryByText(/Point-in-Time Recovery \(PITR\)/)).not.toBeInTheDocument();
+  });
+
+  test('names the stretches inside the window that cannot be restored to', () => {
+    const gap = { from: '2026-10-11T02:00:00Z', to: '2026-10-11T06:00:00Z' };
+    renderMySQL({ earliest: '2026-10-11T00:00:00Z', latest: '2026-10-11T12:00:00Z', gaps: [gap] });
+    expect(screen.getByTestId('restore-window')).toHaveTextContent(
+      `Not restorable: after ${new Date(gap.from).toLocaleString()} and before ${new Date(gap.to).toLocaleString()}.`,
+    );
   });
 
   test('says when no backup has completed yet', () => {

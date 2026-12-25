@@ -139,6 +139,16 @@ describe('migrations', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  test('a version whose earlier run cannot be explained is refused and not applied', async () => {
+    plane.routes['/provision/p1/migrations'] = HISTORY;
+    post({ version: 'V3', state: 'outcome unknown', checksum: 'c' });
+    renderTab(<MigrationsView project={database()} />);
+    await fill('V3');
+    await userEvent.click(screen.getByRole('button', { name: 'Review and apply' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('V3 may or may not have been applied');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   test('risky SQL is held with the advice; Run anyway still needs no second dialog and a safe version can be taken', async () => {
     plane.routes['/provision/p1/migrations'] = [];
     post({ version: 'V1', state: 'pending', checksum: 'c', safeSql: 'safe;', advice: [{ statement: 1, code: 'lock', severity: 'warning', message: 'takes a table lock' }] }, { ...HISTORY[0], status: 'APPLIED', executionTimeMs: 5 });

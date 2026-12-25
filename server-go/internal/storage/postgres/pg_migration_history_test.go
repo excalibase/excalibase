@@ -204,3 +204,75 @@ func TestMigrationHistoryTable_ListRunningIsEveryProjectsRunningRecordsOnly(t *t
 		t.Fatalf("got %d running, %v", len(got), err)
 	}
 }
+
+func TestMigrationHistoryTable_ResolveReplacesOnlyARecordWhoseOutcomeIsUnknownOnce(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	record := domain.MigrationRecord{ProjectID: "p", ID: "mig-1", Version: "V1", Status: "FAILED", OutcomeUnknown: true, TransactionID: "742"}
+	if _, err := table.Insert(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	settled := record
+	settled.Status, settled.OutcomeUnknown = "APPLIED", false
+
+	first, err := table.Resolve(ctx, settled)
+	if err != nil || !first {
+		t.Fatalf("resolve = %v, %v", first, err)
+	}
+	late := settled
+	late.Status = "FAILED"
+	if again, err := table.Resolve(ctx, late); err != nil || again {
+		t.Fatalf("a second resolve = %v, %v", again, err)
+	}
+	if got, _ := table.Get(ctx, "p", "mig-1"); got == nil || got.Status != "APPLIED" || got.TransactionID != "742" {
+		t.Errorf("record = %+v", got)
+	}
+}
+
+func TestMigrationHistoryTable_SaveTransactionMarksOnlyARunningRecordAndKeepsTheRest(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	_, _ = table.Insert(ctx, runningRow("p", "m1"))
+	_, _ = table.Insert(ctx, migrationRow("p", "m2", "x"))
+
+	saved, err := table.SaveTransaction(ctx, "p", "m1", "742", "cluster/00000001/5")
+	if err != nil || !saved {
+		t.Fatalf("saved=%v err=%v", saved, err)
+	}
+	got, err := table.Get(ctx, "p", "m1")
+	if err != nil || got.TransactionID != "742" || got.TransactionDatabase != "cluster/00000001/5" {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+	want := runningRow("p", "m1")
+	if got.Status != want.Status || got.Version != want.Version || got.Replica != want.Replica {
+		t.Errorf("the rest changed: %+v", got)
+	}
+	for _, id := range []string{"m2", "missing"} {
+		if saved, err := table.SaveTransaction(ctx, "p", id, "743", "d"); err != nil || saved {
+			t.Errorf("%s: saved=%v err=%v", id, saved, err)
+		}
+	}
+}
+
+func TestMigrationHistoryTable_SettleReadWritesOnlyOverTheTransactionItRead(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	_, _ = table.Insert(ctx, runningRow("p", "m1"))
+	_, _ = table.Insert(ctx, runningRow("p", "m2"))
+	if _, err := table.SaveTransaction(ctx, "p", "m1", "742", "d"); err != nil {
+		t.Fatal(err)
+	}
+	final := func(id string) domain.MigrationRecord {
+		record := runningRow("p", id)
+		record.Status = "FAILED"
+		return record
+	}
+	for _, tc := range []struct {
+		id, read string
+		want     bool
+	}{{"m1", "", false}, {"m1", "741", false}, {"m2", "742", false}, {"m2", "", true}, {"m1", "742", true}, {"m1", "742", false}} {
+		if settled, err := table.SettleRead(ctx, final(tc.id), tc.read); err != nil || settled != tc.want {
+			t.Errorf("%s read %q: settled=%v err=%v", tc.id, tc.read, settled, err)
+		}
+	}
+}

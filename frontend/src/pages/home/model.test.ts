@@ -143,3 +143,18 @@ describe('last used reads the server clock correctly', () => {
     expect(relativeTime(zoneless, NOW)).toBe('');
   });
 });
+
+describe('a project stopped part way', () => {
+  const said = 'The pause did not complete and the database is stopped or stopping. Resume the project to use it again.';
+  const stopped = project('p1', { projectName: 'Reading list', status: 'PAUSING', canResume: true, failureMessage: said });
+
+  test('needs attention, in the server words, with Resume', () => {
+    const [item] = attentionItems({ projects: [stopped], tokens: [], apps: [], now: NOW });
+    expect(item.after).toBe(`: ${said}`);
+    expect(item.actions).toContainEqual({ label: 'Resume', resumeProjectId: 'p1' });
+  });
+
+  test('says nothing of a pause still under way', () => {
+    expect(attentionItems({ projects: [project('p2', { status: 'PAUSING' })], tokens: [], apps: [], now: NOW })).toEqual([]);
+  });
+});

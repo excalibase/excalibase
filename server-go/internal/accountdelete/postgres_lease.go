@@ -30,7 +30,7 @@ const (
 	// The schedule's own deletion keeps the due date it set, for a cancel's restore to match.
 	recordQueuedDueSQL = `UPDATE account_deletions SET restore_due = CASE WHEN $3::timestamptz IS NULL THEN restore_due - $2::text ELSE restore_due || jsonb_build_object($2::text, $3::timestamptz) END WHERE user_id = $1`
 	// With no row, or only an unfinished confirmation, a restore is opened for the project.
-	openRestoreSQL = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, restore_due, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], CASE WHEN $4::timestamptz IS NULL THEN '{}'::jsonb ELSE jsonb_build_object($3::text, $4::timestamptz) END, now()) ON CONFLICT (user_id) DO UPDATE SET status = 'restoring', confirm_hash = NULL, queued_projects = EXCLUDED.queued_projects, restore_due = EXCLUDED.restore_due, busy_until = now() WHERE account_deletions.status = 'confirming'`
+	openRestoreSQL = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, restored_at, restore_due, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], now(), CASE WHEN $4::timestamptz IS NULL THEN '{}'::jsonb ELSE jsonb_build_object($3::text, $4::timestamptz) END, now()) ON CONFLICT (user_id) DO UPDATE SET status = 'restoring', confirm_hash = NULL, queued_projects = EXCLUDED.queued_projects, restored_at = EXCLUDED.restored_at, restore_due = EXCLUDED.restore_due, busy_until = now() WHERE account_deletions.status = 'confirming'`
 )
 
 // SetLease replaces DefaultLease.

@@ -129,18 +129,23 @@ func (p projectArchive) liveAt(ctx context.Context, files []timelineFile, target
 			live = file
 		}
 	}
-	if live.key == "" {
-		return lineage{timeline: live.timeline}, nil
+	return p.lineageOf(ctx, live)
+}
+
+// lineageOf is the history of the timeline file records; a file with no key is the first timeline.
+func (p projectArchive) lineageOf(ctx context.Context, file timelineFile) (lineage, error) {
+	if file.key == "" {
+		return lineage{timeline: file.timeline}, nil
 	}
-	data, err := p.read(ctx, live.key)
+	data, err := p.read(ctx, file.key)
 	if err != nil {
 		return lineage{}, err
 	}
 	left, err := parseTimelineHistory(data)
 	if err != nil {
-		return lineage{}, fmt.Errorf(whatFailedFormat, live.key, err)
+		return lineage{}, fmt.Errorf(whatFailedFormat, file.key, err)
 	}
-	return lineage{timeline: live.timeline, left: left}, nil
+	return lineage{timeline: file.timeline, left: left}, nil
 }
 
 // backup reads one base backup's backup.info.
@@ -169,6 +174,47 @@ func (p projectArchive) backupKeys(ctx context.Context) (map[string]string, erro
 		}
 	}
 	return keys, nil
+}
+
+// timelineHolding is the timeline to recover along to target when lived was live then. Postgres reaches a
+// time only by replaying a later commit, and a timeline a restore left may have none (EXC-1268). The current
+// one is used where it is proven to hold everything lived did at target: it holds a backup of that history
+// which ended after target. Otherwise lived stands.
+func (p projectArchive) timelineHolding(ctx context.Context, files []timelineFile, lived int, target time.Time) (int, error) {
+	current, then := timelineFile{timeline: 1}, timelineFile{timeline: 1}
+	for _, file := range files {
+		if file.timeline > current.timeline {
+			current = file
+		}
+		if file.timeline == lived {
+			then = file
+		}
+	}
+	if current.timeline == lived {
+		return lived, nil
+	}
+	now, err := p.lineageOf(ctx, current)
+	if err != nil {
+		return 0, err
+	}
+	old, err := p.lineageOf(ctx, then)
+	if err != nil {
+		return 0, err
+	}
+	keys, err := p.backupKeys(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(keys)) {
+		backup, done, err := p.backup(ctx, keys[id])
+		if err != nil {
+			return 0, err
+		}
+		if done && !backup.endTime.Before(target) && old.holds(backup) && now.holds(backup) {
+			return current.timeline, nil
+		}
+	}
+	return lived, nil
 }
 
 // latestBackup is the id of the newest backup on live that ended before target.
@@ -278,6 +324,11 @@ func (a *K8sBackupAdapter) onLiveHistory(ctx context.Context, src *domain.Databa
 	}
 	if err != nil {
 		return nil, err
+	}
+	if req.TargetTime != nil {
+		if timeline, err = source.timelineHolding(ctx, files, timeline, req.TargetTime.Time); err != nil {
+			return nil, err
+		}
 	}
 	pinned := maps.Clone(target)
 	pinned["backupID"], pinned["targetTLI"] = id, strconv.Itoa(timeline)

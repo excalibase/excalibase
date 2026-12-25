@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,10 +32,42 @@ func (e *RestoreTargetError) Is(target error) bool { return target == ErrRestore
 type RestoreWindow struct {
 	Earliest time.Time `json:"earliest"`
 	Latest   time.Time `json:"latest"`
+	// Gaps are the stretches inside the span that no time can be restored to (EXC-1268).
+	Gaps []RestoreGap `json:"gaps,omitempty"`
+}
+
+// RestoreGap is a stretch after From and before To whose changes were not saved.
+type RestoreGap struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
 }
 
 func (w RestoreWindow) String() string {
-	return "point-in-time within the backup window: " + w.Earliest.UTC().Format(time.RFC3339) + " – " + w.Latest.UTC().Format(time.RFC3339)
+	said := "point-in-time within the backup window: " + w.Earliest.UTC().Format(time.RFC3339) + " – " + w.Latest.UTC().Format(time.RFC3339)
+	for _, gap := range w.Gaps {
+		said += ", except after " + gap.From.UTC().Format(time.RFC3339) + " and before " + gap.To.UTC().Format(time.RFC3339)
+	}
+	return said
+}
+
+// unsavedRefusal refuses a time whose changes were not saved: they were saved up to through, and
+// next, zero where there is none, is the first time after it that can be restored to.
+func unsavedRefusal(point, through, next time.Time) *RestoreTargetError {
+	saved := through.UTC().Format(time.RFC3339)
+	said := fmt.Sprintf("%s cannot be reached: the changes made after %s were not saved. Choose a time up to %s",
+		point.UTC().Format(time.RFC3339), saved, saved)
+	if !next.IsZero() {
+		said += ", or from " + next.UTC().Format(time.RFC3339) + " on"
+	}
+	return &RestoreTargetError{said}
+}
+
+// mysqlSavedThrough is how far the changes after a run were saved.
+func mysqlSavedThrough(run mysqlBackup, marks map[string]mysqlShipMark) time.Time {
+	if mark, ok := marks[run.ID]; ok && mark.Through.After(run.At) {
+		return mark.Through
+	}
+	return run.At
 }
 
 // mysqlBackup is one MOCO run.
@@ -52,6 +85,8 @@ type mysqlBackup struct {
 	// name, and ShipMark the key of how far they reach (EXC-587).
 	Shipped  map[string]StoredObject
 	ShipMark string
+	// Discarded is a copy of a database a restore removed: it is restored only by name (EXC-1268).
+	Discarded bool
 }
 
 // readMySQLBackups groups the keys under prefix into runs, oldest first.
@@ -156,17 +191,25 @@ func completedMySQLBackups(backups []mysqlBackup) []mysqlBackup {
 	return completed
 }
 
+// keptMySQLBackups are the runs a time can lead to.
+func keptMySQLBackups(backups []mysqlBackup) []mysqlBackup {
+	return slices.DeleteFunc(slices.Clone(backups), func(backup mysqlBackup) bool { return backup.Discarded })
+}
+
 // mysqlRestoreWindow reaches from the first run to the newest run or, past
 // it, to the last ship of that run's binlogs (EXC-587).
 func mysqlRestoreWindow(backups []mysqlBackup, marks map[string]mysqlShipMark) (RestoreWindow, bool) {
-	completed := completedMySQLBackups(backups)
+	completed := keptMySQLBackups(completedMySQLBackups(backups))
 	if len(completed) == 0 {
 		return RestoreWindow{}, false
 	}
 	newest := completed[len(completed)-1]
-	window := RestoreWindow{Earliest: completed[0].At, Latest: newest.At}
-	if mark, ok := marks[newest.ID]; ok && mark.Through.After(window.Latest) {
-		window.Latest = mark.Through
+	window := RestoreWindow{Earliest: completed[0].At, Latest: mysqlSavedThrough(newest, marks)}
+	for i, run := range completed[:len(completed)-1] {
+		through, next := mysqlSavedThrough(run, marks), completed[i+1].At
+		if !run.Binlog && through.Before(next) {
+			window.Gaps = append(window.Gaps, RestoreGap{From: through, To: next})
+		}
 	}
 	return window, true
 }
@@ -179,7 +222,7 @@ func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipM
 	}
 	completed := completedMySQLBackups(backups)
 	window, ok := mysqlRestoreWindow(completed, marks)
-	if !ok {
+	if !ok && req.BackupID == "" {
 		return time.Time{}, &RestoreTargetError{"this project has no completed backup to restore from yet"}
 	}
 	switch {
@@ -191,7 +234,7 @@ func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipM
 		}
 		return time.Time{}, unknownBackup(req.BackupID)
 	case req.TargetTime != nil:
-		return pointInWindow(completed, marks, window, req.TargetTime.Time)
+		return pointInWindow(keptMySQLBackups(completed), marks, window, req.TargetTime.Time)
 	}
 	return window.Latest, nil
 }
@@ -205,8 +248,10 @@ func pointInWindow(completed []mysqlBackup, marks map[string]mysqlShipMark, wind
 		return time.Time{}, &RestoreTargetError{fmt.Sprintf("%s is outside the %s", point.Format(time.RFC3339), window)}
 	}
 	var base mysqlBackup
+	var next time.Time
 	for _, backup := range completed {
 		if backup.At.After(point) {
+			next = backup.At
 			break
 		}
 		base = backup
@@ -217,9 +262,7 @@ func pointInWindow(completed []mysqlBackup, marks map[string]mysqlShipMark, wind
 	if mark, ok := marks[base.ID]; ok && !mark.Through.Before(point) {
 		return point, nil
 	}
-	return time.Time{}, &RestoreTargetError{fmt.Sprintf(
-		"the binlogs after backup %s are missing, so %s cannot be reached; restore to a backup time instead (%s)",
-		base.ID, point.Format(time.RFC3339), window)}
+	return time.Time{}, unsavedRefusal(point, mysqlSavedThrough(base, marks), next)
 }
 
 // expiredMySQLBackups are the runs retention removes: everything older than

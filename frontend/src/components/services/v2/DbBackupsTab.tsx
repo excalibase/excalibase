@@ -17,11 +17,16 @@ import { formatWhen } from '../../containers/appCopy';
 import { Spinner } from '../../containers/ContainerBits';
 import { Notice, Section } from './sections';
 
+const RESTORE_COPY_NAMES = {
+  BEFORE_RESTORE: 'Copy from before a restore',
+  DURING_RESTORE_CHECK: 'Copy of a restore that was undone',
+} as const;
+
 function BackupRow({ backup, onRestore }: { readonly backup: BackupInfo; readonly onRestore: (id: string) => void }) {
   return (
     <tr data-testid={`backup-row-${backup.id}`} className="border-t border-border-primary max-md:flex max-md:flex-wrap max-md:items-center">
       <td className="px-3 py-[9px] max-md:w-full">{formatWhen(backup.timestamp)}<span className="block break-all font-mono text-[11px] text-text-tertiary">{shownBackupId(backup.id)}</span></td>
-      <td className="px-3 py-[9px]">{backup.type ?? 'MANUAL'}</td>
+      <td className="px-3 py-[9px]">{backup.restoreCopy ? RESTORE_COPY_NAMES[backup.restoreCopy] : (backup.type ?? 'MANUAL')}</td>
       <td className="px-3 py-[9px]"><StatusBadge status={backup.status} /></td>
       <td className="px-3 py-[9px] text-text-tertiary">{formatBytes(backup.sizeBytes ?? 0)}</td>
       <td className="px-3 py-[9px] text-right max-md:ml-auto">
