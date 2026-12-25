@@ -29,7 +29,7 @@
 ./internal/handler 360
 ./pkg/vault 360
 ./internal/service 330
-./internal/k8s 230
+./internal/k8s 1030
 ./internal/engineproxy 190
 ./internal/warmpool 130
 ./internal/sitebuilds 120
