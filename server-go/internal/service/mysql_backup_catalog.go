@@ -189,7 +189,7 @@ func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipM
 				return backup.At, nil
 			}
 		}
-		return time.Time{}, &RestoreTargetError{fmt.Sprintf("backup %s is not one of this project's completed backups", req.BackupID)}
+		return time.Time{}, unknownBackup(req.BackupID)
 	case req.TargetTime != nil:
 		return pointInWindow(completed, marks, window, req.TargetTime.Time)
 	}

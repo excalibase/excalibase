@@ -71,7 +71,7 @@ func (h *restoreModesHarness) post(body string) (*httptest.ResponseRecorder, map
 
 func backedUpProject() *domain.DatabaseInstance {
 	on := true
-	return &domain.DatabaseInstance{ProjectID: "p1", OrgID: "o", DeploymentMode: domain.ModeK8s, Status: "ACTIVE", BackupEnabled: &on}
+	return &domain.DatabaseInstance{ProjectID: "p1", Infra: domain.NewInfraNames("p1"), OrgID: "o", DeploymentMode: domain.ModeK8s, Status: "ACTIVE", BackupEnabled: &on}
 }
 
 // On a plan with no free slot a copy is refused with a code Studio can
@@ -170,7 +170,7 @@ func TestRestoreInPlaceInTheRequestAnswersItsFailure(t *testing.T) {
 	if err := store.Create(backedUpProject()); err != nil {
 		t.Fatal(err)
 	}
-	bh := NewBackupHandler(service.NewBackupService(store, k8s.NewMockClient(), dir, testBackupStorage()))
+	bh := NewBackupHandler(service.NewBackupService(store, holdsBackup(t, backedUpProject(), "b1"), dir, testBackupStorage()))
 	router := chi.NewRouter()
 	router.Route("/api/provision/{projectId}/backup", func(r chi.Router) { bh.Routes(r) })
 	req := httptest.NewRequest("POST", "/api/provision/p1/backup/restore", strings.NewReader(`{"mode":"in_place","confirmReplace":true,"backupId":"b1"}`))

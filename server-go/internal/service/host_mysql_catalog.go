@@ -156,7 +156,7 @@ func resolveHostMySQLPoint(runs []hostMySQLRun, marks map[string]hostMySQLShipMa
 				return hostMySQLPoint{Point: run.At, Base: run, Cover: run}, nil
 			}
 		}
-		return hostMySQLPoint{}, &RestoreTargetError{fmt.Sprintf("backup %s is not one of this project's completed backups", req.BackupID)}
+		return hostMySQLPoint{}, unknownBackup(req.BackupID)
 	case req.TargetTime != nil:
 		return hostMySQLPointInWindow(completed, marks, window, req.TargetTime.Time)
 	}

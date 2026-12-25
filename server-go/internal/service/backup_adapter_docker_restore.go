@@ -425,7 +425,7 @@ func (a *DockerBackupAdapter) resolveSourceBackup(ctx context.Context, source *d
 				return &r, a.requireOnHistory(ctx, source.ProjectID, r, req.TargetTime)
 			}
 		}
-		return nil, fmt.Errorf("backup %q not found or not COMPLETED", req.BackupID)
+		return nil, unknownBackup(req.BackupID)
 	}
 	if req.TargetTime == nil {
 		return pickLatestCompletedBackup(records)

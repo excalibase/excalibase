@@ -11,7 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -40,7 +39,7 @@ func newCopyHarness(t *testing.T, project *domain.DatabaseInstance, plan service
 	t.Helper()
 	dir := t.TempDir()
 	store, _ := storage.NewFileSystemStore(dir)
-	backupSvc := service.NewBackupService(store, k8s.NewMockClient(), dir, testBackupStorage())
+	backupSvc := service.NewBackupService(store, holdsBackup(t, project, "b1"), dir, testBackupStorage())
 	backupSvc.SetOrgProjectCapacity(plan)
 	if err := store.Create(project); err != nil {
 		t.Fatal(err)

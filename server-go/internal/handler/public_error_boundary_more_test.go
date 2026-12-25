@@ -103,11 +103,12 @@ func TestRestoreFailuresAnswerTheGenericSentence(t *testing.T) {
 	t.Run("restore into a new project", func(t *testing.T) {
 		dir := t.TempDir()
 		store, _ := storage.NewFileSystemStore(dir)
-		svc := service.NewBackupService(store, k8s.NewMockClient(), dir, testBackupStorage())
+		on := true
+		source := &domain.DatabaseInstance{ProjectID: "p1", Infra: domain.NewInfraNames("p1"), OrgID: "o", DeploymentMode: domain.ModeK8s, Status: "ACTIVE", BackupEnabled: &on}
+		svc := service.NewBackupService(store, holdsBackup(t, source, "b1"), dir, testBackupStorage())
 		svc.SetBackupCredentials(testBackupCredentials(t))
 		svc.SetOrgProjectCapacity(unlimitedCapacity{})
-		on := true
-		store.Create(&domain.DatabaseInstance{ProjectID: "p1", OrgID: "o", DeploymentMode: domain.ModeK8s, Status: "ACTIVE", BackupEnabled: &on})
+		store.Create(source)
 		r := chi.NewRouter()
 		r.Route("/api/provision/{projectId}/backup", NewBackupHandler(svc).Routes)
 		// The service has no project registrar wired, so creating the copy fails inside it.

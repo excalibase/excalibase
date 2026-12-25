@@ -147,9 +147,15 @@ func noteSegment(name string) (uint64, bool) {
 
 var _ RestoreTargetChecker = (*K8sBackupAdapter)(nil)
 
-// CheckRestoreTarget refuses, before a restore is filed, a position on a project restored in place and one
-// that does not say which backup it follows.
+// CheckRestoreTarget refuses, before a restore is filed, a backup the project does not have, a position on a
+// project restored in place and one that does not say which backup it follows.
 func (a *K8sBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) error {
+	if err := a.refusePositionAfterRebuild(ctx, inst.ProjectID, req); err != nil {
+		return err
+	}
+	if err := a.refuseUnknownBackup(ctx, inst, req.BackupID); err != nil {
+		return err
+	}
 	_, err := a.positionRequest(ctx, inst, req)
 	return err
 }
@@ -253,4 +259,27 @@ func (a *K8sBackupAdapter) refuseLSNBeforeEveryBackup(ctx context.Context, src *
 		}
 	}
 	return &RestoreTargetError{Message: positionBackupTooNew}
+}
+
+// refuseUnknownBackup refuses a named backup that is not a completed one of this project (EXC-1284). One
+// that belongs to another project is not listed here, so it is answered like one that does not exist. A
+// project with backups off is refused further on, in its own words.
+func (a *K8sBackupAdapter) refuseUnknownBackup(ctx context.Context, inst *domain.DatabaseInstance, id string) error {
+	if id == "" || !backupsOn(inst) {
+		return nil
+	}
+	listed, err := a.List(ctx, inst)
+	if err != nil {
+		return err
+	}
+	for _, backup := range listed {
+		if backup.ID == id && backup.Status == backupStatusCompleted {
+			return nil
+		}
+	}
+	return unknownBackup(id)
+}
+
+func unknownBackup(id string) error {
+	return &RestoreTargetError{Message: fmt.Sprintf("backup %s is not one of this project's completed backups", id)}
 }

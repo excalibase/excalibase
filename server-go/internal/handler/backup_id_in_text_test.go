@@ -60,7 +60,7 @@ func namedBackupRouter(t *testing.T, mode domain.DeploymentMode, engine domain.D
 	t.Helper()
 	dir := t.TempDir()
 	store, _ := storage.NewFileSystemStore(dir)
-	backupSvc := service.NewBackupService(store, k8s.NewMockClient(), dir, testBackupStorage())
+	backupSvc := service.NewBackupService(store, holdsBackup(t, &domain.DatabaseInstance{Namespace: namedNamespace, Infra: domain.NewInfraNames(namedProject)}, backupID), dir, testBackupStorage())
 	backupSvc.SetOrgProjectCapacity(unlimitedCapacity{})
 	backupSvc.RegisterEngineAdapter(mode, engine, oneBackupAdapter{id: backupID})
 	enabled := true
