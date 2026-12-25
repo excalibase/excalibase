@@ -85,6 +85,9 @@ describe('appDisplayStatus', () => {
     [app, withStatus('rolling'), 'Deploying'],
     [app, withStatus('succeeded'), 'Running'],
     [app, withStatus('failed'), 'Failed'],
+    // EXC-1305: a canary has its own word, and an aborted one leaves the version before it serving.
+    [app, withStatus('canary'), 'Canary'],
+    [app, withStatus('aborted'), 'Running'],
     [{ replicas: 1, status: 'PAUSED' } as App, withStatus('succeeded'), 'Paused'],
     [{ replicas: 1, status: 'PAUSING' } as App, withStatus('succeeded'), 'Pausing'],
     [{ replicas: 1, status: 'RESUMING' } as App, withStatus('succeeded'), 'Resuming'],
