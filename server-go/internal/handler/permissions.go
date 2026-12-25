@@ -256,9 +256,18 @@ func (h *PermissionHandler) matchesLiveSchema(w http.ResponseWriter, r *http.Req
 		httpError(w, domain.ErrNoDatabase.Error(), http.StatusConflict)
 	default:
 		log.Printf("permissions: read schema of %s for %s: %v", perm.ProjectID, perm.Table, err)
-		httpError(w, "could not read the project database's schema", http.StatusBadGateway)
+		databaseReadFailed(w, err, "could not read the project database's schema")
 	}
 	return false
+}
+
+// databaseReadFailed answers a read of the project's database that failed before anything was saved: as the SQL
+// editor does when it cannot be reached, else with otherwise. 503, not 502: a proxy in front replaces the body of
+// a 502 with its own page.
+func databaseReadFailed(w http.ResponseWriter, err error, otherwise string) {
+	if !writeIfDatabaseUnable(w, err, http.StatusServiceUnavailable) {
+		httpError(w, otherwise, http.StatusServiceUnavailable)
+	}
 }
 
 func readPermissionBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
@@ -360,7 +369,7 @@ func inspectFailed(w http.ResponseWriter, projectID, function string, err error)
 		httpError(w, domain.ErrNoDatabase.Error(), http.StatusConflict)
 	default:
 		log.Printf("permissions: inspect function %s in %s: %v", function, projectID, err)
-		httpError(w, "could not inspect the function in the project database", http.StatusBadGateway)
+		databaseReadFailed(w, err, "could not inspect the function in the project database")
 	}
 }
 

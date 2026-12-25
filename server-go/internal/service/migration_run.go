@@ -263,7 +263,7 @@ func (r *migrationRun) explain(capped, runCtx context.Context, execErr error) er
 	case errors.Is(capped.Err(), context.DeadlineExceeded) && runCtx.Err() == nil:
 		return &migrationTooLongError{limit: r.svc.statementTimeout}
 	}
-	return execErr
+	return runFailure(r.id, r.projectID, execErr)
 }
 
 func (r *migrationRun) outcomeSentence() string {

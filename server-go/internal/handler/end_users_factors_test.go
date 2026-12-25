@@ -40,7 +40,7 @@ func TestEndUserResetFactorsRefusalsAreRelayedAndAudited(t *testing.T) {
 		t.Fatalf("audit %v", details)
 	}
 	f = newEndUsersFixture(t, http.StatusBadGateway, `{"error":"db at 10.0.0.4"}`)
-	if w := f.studioRequest("DELETE", endUserSevenFactors, ""); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "10.0.0.4") {
+	if w := f.studioRequest("DELETE", endUserSevenFactors, ""); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "10.0.0.4") {
 		t.Fatalf("auth down: %d %s", w.Code, w.Body.String())
 	}
 }
