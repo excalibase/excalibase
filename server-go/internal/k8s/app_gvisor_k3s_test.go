@@ -194,7 +194,7 @@ func assertUnschedulableFailsFast(t *testing.T, g *gvisorCluster, namespace stri
 func TestK3sGVisorStockNginx(t *testing.T) {
 	g := startGVisorK3s(t, gvisorPlatformSystrap)
 	namespace := g.createNamespace(t, "org1-proj1")
-	app := liveApp("web", testimages.Nginx129Alpine, 80)
+	app := liveApp("web", testimages.Nginx130Alpine, 80)
 	app.HealthCheckPath = "/"
 	if err := g.deployApp(t, namespace, app, 4*time.Minute); err != nil {
 		t.Logf("nginx log: %s", g.podLog(t, namespace, "web"))
