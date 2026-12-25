@@ -269,9 +269,11 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string, del
 		return false
 	}
 	queued := Queued{}
-	if deleteNow {
+	switch {
+	case !s.stillOwns(ctx, userID, projectID):
+	case deleteNow:
 		s.deleteProjectNow(ctx, projectID)
-	} else {
+	default:
 		queued = s.queue(ctx, claim, projectID)
 	}
 	pending, err := s.release(context.WithoutCancel(ctx), claim, queued)
@@ -280,6 +282,17 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string, del
 		return false
 	}
 	return pending
+}
+
+// stillOwns says the project's organization is still the account's. One an undo gave back to someone else is
+// not this deletion's to touch (EXC-1301); when it cannot be read, the sweep tries again.
+func (s *Service) stillOwns(ctx context.Context, userID, projectID string) bool {
+	owns, err := s.deps.Store.OwnsProject(ctx, userID, projectID)
+	if err != nil {
+		log.Printf("account deletion: read the owner of project %s: %v", projectID, err)
+		return false
+	}
+	return owns
 }
 
 // deleteProjectNow deletes one project of a deletion with no grace period. One that is gone, or whose teardown

@@ -286,6 +286,8 @@ type Store interface {
 	// ClaimScheduling leases the pending deletion for one project's schedule; nil when it is no longer
 	// pending or another schedule holds it. Each step is a short transaction: no connection is kept.
 	ClaimScheduling(ctx context.Context, userID string) (*SchedulingClaim, error)
+	// OwnsProject is false for a project whose organization belongs to another account.
+	OwnsProject(ctx context.Context, userID, projectID string) (bool, error)
 	// SetQueued records, or takes back, that the deletion moved the project toward deletion.
 	SetQueued(ctx context.Context, claim *SchedulingClaim, projectID string, queued bool) error
 	// ReleaseScheduling ends the claim's own lease and records the due date the schedule set; pending is false

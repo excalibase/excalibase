@@ -102,6 +102,9 @@ type StudioEmailRevert struct {
 	SecondStepRemoved         bool
 	// OwnershipReturned names the organizations the account had handed over, which are its own again.
 	OwnershipReturned []string
+	// DatabasesRestoring says another account's deletion had scheduled databases of those organizations,
+	// which are being brought back.
+	DatabasesRestoring bool
 	// SDKKeys are the account's SDK keys and those of the members it removed; the auth service holds them,
 	// so they are revoked there after the commit. Each stays on the ledger, pending, until auth revokes it.
 	SDKKeys []SDKKeyMade
