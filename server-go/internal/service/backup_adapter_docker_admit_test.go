@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 )
 
 func backupTarOf(t *testing.T, files map[string]string) *bytes.Buffer {
@@ -68,4 +69,29 @@ func TestABackupWithoutPgHBAIsNotExtractedOpen(t *testing.T) {
 	if _, err := io.ReadAll(out); !errors.Is(err, errBackupHasNoHBA) {
 		t.Errorf("err %v", err)
 	}
+}
+
+// heldRead is a backup whose read is under way until it is let go.
+type heldRead struct{ reading, letGo chan struct{} }
+
+func (h heldRead) Read([]byte) (int, error) {
+	close(h.reading)
+	<-h.letGo
+	return 0, io.EOF
+}
+
+// An extraction that ends early closes the backup right after, so nothing may still be reading it by then.
+func TestAnEndedExtractionNoLongerReadsTheBackup(t *testing.T) {
+	backup := heldRead{reading: make(chan struct{}), letGo: make(chan struct{})}
+	out := shutBackup(backup)
+	<-backup.reading
+	closed := make(chan struct{})
+	go func() { out.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Error("closed while the backup was still being read")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(backup.letGo)
+	<-closed
 }

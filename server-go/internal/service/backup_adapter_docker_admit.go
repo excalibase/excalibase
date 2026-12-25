@@ -89,8 +89,25 @@ func toExtract(spec restoreContainerSpec, backup io.Reader) io.ReadCloser {
 // backup has no such file.
 func shutBackup(backup io.Reader) io.ReadCloser {
 	out, in := io.Pipe()
-	go func() { in.CloseWithError(rewriteShut(tar.NewWriter(in), tar.NewReader(backup))) }()
-	return out
+	rewrite := &shutRewrite{PipeReader: out, done: make(chan struct{})}
+	go func() {
+		defer close(rewrite.done)
+		in.CloseWithError(rewriteShut(tar.NewWriter(in), tar.NewReader(backup)))
+	}()
+	return rewrite
+}
+
+// shutRewrite is a backup being rewritten as it is read.
+type shutRewrite struct {
+	*io.PipeReader
+	done chan struct{}
+}
+
+// Close ends the rewrite and waits for it, so that the caller may close the backup underneath.
+func (r *shutRewrite) Close() error {
+	err := r.PipeReader.Close()
+	<-r.done
+	return err
 }
 
 func rewriteShut(to *tar.Writer, from *tar.Reader) error {
