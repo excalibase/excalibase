@@ -49,9 +49,9 @@ Module state can be gone at any call. The runtime starts a new worker:
 
 | When | Calls on the old worker |
 |---|---|
-| a new version is deployed | those running finish on the old version; those still waiting run on the new one |
+| a new version is deployed | those running finish on the old version, with the calls they make to their own function (see below); others still waiting run on the new one |
 | it has answered `EXCALIBASE_WORKER_MAX_CALLS` calls (10000) | finish |
-| after a call, its heap and buffers are over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (20 MiB, or an eighth of the container's spare memory if that is more) | finish |
+| after a call, its heap and buffers are over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (20 MiB, or an eighth of the container's spare memory if that is more), and over what the worker held before its first call plus 4 MiB | finish |
 | a call reaches the 30 s limit and the worker still answers a ping | the others finish |
 | it does not answer the ping in 2 s, or never began a call within the limit | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
 | it crashes (an uncaught error) | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
@@ -83,8 +83,10 @@ either the runtime answers `503` with `Retry-After: 1`. One reused worker holds
 up to `EXCALIBASE_WORKER_MAX_IN_FLIGHT` calls (64); four times as many wait, for
 up to 10 s, then the same `503`. Calls a function makes with `ctx.run*` are
 counted apart for each nesting depth, with the same numbers, so they never wait
-for a turn their caller holds. A function that calls itself is answered by the
-worker that made the call.
+for a turn their caller holds. A reused function that calls itself is answered by
+the worker that made the call, so by the same version even after a deploy. With
+`isolation = "request"` such a call is like any other: it needs a place of its
+own and runs the version that is live when it gets one.
 
 ### More busy functions than places
 
@@ -93,8 +95,22 @@ half a second (or has no call) takes no new calls, finishes the ones it has and
 stops; that function's next calls wait for a place in the same line. So the
 module state of such functions is lost often, and a long call keeps the place,
 and the new calls of its function, waiting until it ends; a call that waits more
-than 10 s gets `503`. A worker waiting for a `ctx.run*` call it made is left
-alone. More memory gives the runtime more places.
+than 10 s gets `503`. A worker waiting for a `ctx.run*` call it made is asked to
+leave only after the others. More memory gives the runtime more places.
+
+### Chains of calls
+
+Each function in a chain (`a` calls `b` calls `c`) holds a place while it waits
+for the next, and calls made in parallel each need their turn. So a long or wide
+chain can be refused when all places are taken: after 10 s it answers `503` with
+`Retry-After: 1`, unless a handler catches the error and answers something else.
+The functions earlier in the chain have already run up to that call, so make sure
+that trying again is safe.
+
+A function whose calls take it over the memory mark, by what they allocate or by
+what they load on first use and keep, gets a new worker every one or few calls:
+slower, but not an error. Data loaded at the top of the module is counted before
+the first call and does not have this effect.
 
 The memory mark is looked at **between** calls. Calls that run side by side add
 up their memory, and a single call, or many at once, that allocates a lot can

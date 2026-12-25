@@ -221,7 +221,7 @@ curl -X POST http://localhost:24006/invoke/hello \
 | Worker idle TTL | 10 min (`EXCALIBASE_WARM_IDLE_TTL_MS`: milliseconds, `0` turns it off, anything else that is not a positive number stops the runtime from starting) | A reused worker is stopped after that long with no request running and no message from it; the next request boots a new one, so module state starts empty. A line in the function's logs says so. A module opts out with `export const idleEviction = false` (that exact value). A failed restart is logged and answered with the same error for 3 s before booting is tried again; a redeploy clears the wait |
 | Workers at once | as many as the container memory holds (override `EXCALIBASE_MAX_REQUEST_WORKERS`) | A call waits up to 10 s for one and the queue is bounded; past either: 503 with `Retry-After` |
 | Calls on one worker | 64 at once (`EXCALIBASE_WORKER_MAX_IN_FLIGHT`) | Further calls wait up to 10 s, then 503 |
-| Worker replaced | after `EXCALIBASE_WORKER_MAX_CALLS` calls (10000), or over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (20 MiB, or an eighth of spare memory if more) | Calls it holds finish on it |
+| Worker replaced | after `EXCALIBASE_WORKER_MAX_CALLS` calls (10000), or over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (20 MiB, or an eighth of spare memory if more; never less than what it held before its first call plus 4 MiB) | Calls it holds finish on it |
 
 ### Worker permissions (per-script V8 isolate)
 
