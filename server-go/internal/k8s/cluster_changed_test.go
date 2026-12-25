@@ -73,11 +73,17 @@ func TestAChangeThatRestartsNothingIsNotNoted(t *testing.T) {
 		noted bool
 		set   any
 	}{
-		"login rules":  {value: []string{"spec", "postgresql", "pg_hba"}, set: []any{"hostssl all all all scram-sha-256"}},
-		"name map":     {value: []string{"spec", "postgresql", "pg_ident"}, set: []any{"gateway postgres shop"}},
-		"roles":        {value: []string{"spec", "managed", "roles"}, set: []any{map[string]any{"name": "reader"}}},
-		"a parameter":  {value: []string{"spec", "postgresql", "parameters", "max_connections"}, set: "100", noted: true},
-		"the database": {value: []string{"spec", "imageName"}, set: "postgres:18", noted: true},
+		"login rules":      {value: []string{"spec", "postgresql", "pg_hba"}, set: []any{"hostssl all all all scram-sha-256"}},
+		"name map":         {value: []string{"spec", "postgresql", "pg_ident"}, set: []any{"gateway postgres shop"}},
+		"roles":            {value: []string{"spec", "managed", "roles"}, set: []any{map[string]any{"name": "reader"}}},
+		"certificate name": {value: []string{"spec", "certificates", "serverAltDNSNames"}, set: []any{"db.example.test"}},
+		"disk":             {value: []string{"spec", "storage", "size"}, set: "6Gi"},
+		"WAL disk":         {value: []string{"spec", "walStorage", "size"}, set: "2Gi"},
+		"reloaded setting": {value: []string{"spec", "postgresql", "parameters", "work_mem"}, set: "8MB"},
+		"archive timeout":  {value: []string{"spec", "postgresql", "parameters", "archive_timeout"}, set: "5min"},
+		"a preloaded one":  {value: []string{"spec", "postgresql", "parameters", "pgaudit.log"}, set: "ddl", noted: true},
+		"a parameter":      {value: []string{"spec", "postgresql", "parameters", "max_connections"}, set: "100", noted: true},
+		"the database":     {value: []string{"spec", "imageName"}, set: "postgres:18", noted: true},
 	} {
 		live := cluster()
 		client := &Client{dynamicClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
