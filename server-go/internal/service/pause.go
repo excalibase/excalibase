@@ -549,6 +549,8 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 	switch {
 	case step == pauseStepBackup && inst.PauseReason == PauseReasonDeletion && s.lastBackupStillRuns(inst):
 		clientErr = errDeletionWaitsForBackup
+	case step == pauseStepBackup && inst.PauseReason == PauseReasonDeletion && s.accountIsLeaving(inst.ProjectID):
+		clientErr = errDeletionRetriesBackup
 	case step == pauseStepBackup:
 		clientErr, dropped = backToRunning(inst)
 		if dropped {

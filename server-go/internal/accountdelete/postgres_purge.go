@@ -29,10 +29,10 @@ const (
 	lockRestoreSQL   = `SELECT queued_projects, busy_token IS NULL OR busy_since < now() - make_interval(secs => 2 * $2) FROM account_deletions WHERE user_id = $1 AND status = 'restoring' FOR UPDATE`
 	finishRestoreSQL = `DELETE FROM account_deletions WHERE user_id = $1 AND status = 'restoring'`
 	// The lease ends now, so the sweep's next pass retries what did not come back.
-	keepRestoringSQL       = `UPDATE account_deletions SET queued_projects = $2, restore_due = restore_due - $3::text[], busy_until = now() WHERE user_id = $1 AND status = 'restoring'`
-	staleRestoresSQL       = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects, restore_due, GREATEST(restored_at, busy_since + make_interval(secs => 2 * $1))`
-	accountBeingDeletedSQL = `SELECT EXISTS (SELECT 1 FROM database_instances d JOIN orgs o ON o.id = d.org_id JOIN account_deletions a ON a.user_id = o.owner_id WHERE d.project_id = $1 AND a.status = 'pending')`
-	pendingListSQL         = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
+	keepRestoringSQL          = `UPDATE account_deletions SET queued_projects = $2, restore_due = restore_due - $3::text[], busy_until = now() WHERE user_id = $1 AND status = 'restoring'`
+	staleRestoresSQL          = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects, restore_due, GREATEST(restored_at, busy_since + make_interval(secs => 2 * $1))`
+	accountDeletionRequestSQL = `SELECT a.requested_at FROM database_instances d JOIN orgs o ON o.id = d.org_id JOIN account_deletions a ON a.user_id = o.owner_id WHERE d.project_id = $1 AND a.status = 'pending'`
+	pendingListSQL            = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	// The database's clock ends the grace, as it does for the cancel.
 	// An admin delete has no grace, so a host clock ahead of the database never holds it back.
 	purgeClaimSQL = `SELECT u.email, d.requested_by, d.delete_now FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND (d.requested_by <> 'self' OR d.delete_now OR (d.due_at <= now() AND d.cancel_hash IS NOT NULL AND NOT d.link_owed)) FOR UPDATE`
@@ -300,11 +300,16 @@ func restoreKeptDates(ctx context.Context, tx *sql.Tx, userID string) error {
 	return nil
 }
 
-// AccountBeingDeleted says whether the project belongs to an account whose deletion is pending (EXC-1260).
-func (s *PostgresStore) AccountBeingDeleted(ctx context.Context, projectID string) (bool, error) {
-	var going bool
-	if err := s.db.QueryRowContext(ctx, accountBeingDeletedSQL, projectID).Scan(&going); err != nil {
-		return false, fmt.Errorf("read the account deletion of %s: %w", projectID, err)
+// AccountDeletionDay answers, for a project of an account whose deletion is pending, the day the account was
+// promised to be gone: the grace period after the request (EXC-1260).
+func (s *PostgresStore) AccountDeletionDay(ctx context.Context, projectID string) (time.Time, bool, error) {
+	var requestedAt time.Time
+	err := s.db.QueryRowContext(ctx, accountDeletionRequestSQL, projectID).Scan(&requestedAt)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, false, nil
+	case err != nil:
+		return time.Time{}, false, fmt.Errorf("read the account deletion of %s: %w", projectID, err)
 	}
-	return going, nil
+	return requestedAt.Add(GracePeriod), true, nil
 }

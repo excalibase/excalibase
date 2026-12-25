@@ -53,6 +53,9 @@ func (s *ProvisioningService) recordDeletionRequest(projectID string, opts Depro
 		return fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
 	}
 	at := s.deletionClock().UTC()
+	if first := s.keptAccountRequest(inst); first != nil {
+		at = *first
+	}
 	inst.DeletionScheduledAt = &at
 	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
 	recordLastBackupChoice(inst, opts.WithoutLastBackup)

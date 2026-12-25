@@ -33,6 +33,7 @@ var customerSafeFailures = []string{
 	service.ReplicaInterruptedReason,
 	service.DeletionContinuesNotice,
 	service.DeletionWaitsForBackup,
+	service.DeletionRetriesBackup,
 	service.DeletionDroppedReason,
 	service.LastBackupSentences()[0],
 	service.LastBackupSentences()[1],

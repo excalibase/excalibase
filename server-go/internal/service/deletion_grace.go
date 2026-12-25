@@ -443,7 +443,7 @@ func (s *ProvisioningService) writePendingDeletion(ctx context.Context, inst *do
 	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
 	scheduledAt := now.UTC()
 	inst.DeletionScheduledAt = &scheduledAt
-	dueAt := now.Add(DeletionGracePeriod).UTC()
+	dueAt := s.dueByTheAccountsDay(inst.ProjectID, now, now.Add(DeletionGracePeriod).UTC())
 	inst.DeletionDueAt = &dueAt
 	inst.UpdatedAt = &domain.FlexTime{Time: now}
 	if err := s.store.UpdateIfStatus(inst, expected); err != nil {

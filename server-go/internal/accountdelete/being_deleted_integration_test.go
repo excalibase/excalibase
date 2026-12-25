@@ -5,27 +5,33 @@ package accountdelete_test
 import (
 	"context"
 	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 )
 
-func TestAccountBeingDeleted_OnlyWhilePendingAndOnlyItsProjects(t *testing.T) {
+func TestAccountDeletionDay_OnlyWhilePendingAndOnlyItsProjects(t *testing.T) {
 	w := newWorld(t)
 	seedTeam(w)
 	ctx := context.Background()
-	going := func(project string) bool {
+	leaving := func(project string) bool {
 		t.Helper()
-		got, err := w.store.AccountBeingDeleted(ctx, project)
+		_, pending, err := w.store.AccountDeletionDay(ctx, project)
 		if err != nil {
 			t.Fatalf("read %s: %v", project, err)
 		}
-		return got
+		return pending
 	}
-	if going(projSolo) {
+	if leaving(projSolo) {
 		t.Fatal("no deletion was asked for")
 	}
 	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	if !going(projSolo) || going(projTeam) || going("proj-none") {
-		t.Fatalf("solo %t, team %t", going(projSolo), going(projTeam))
+	day, _, err := w.store.AccountDeletionDay(ctx, projSolo)
+	if err != nil || !day.Equal(baseTime.Add(accountdelete.GracePeriod)) {
+		t.Fatalf("day = %s err %v", day, err)
+	}
+	if leaving(projTeam) || leaving("proj-none") {
+		t.Fatal("another org's project counts as leaving")
 	}
 }

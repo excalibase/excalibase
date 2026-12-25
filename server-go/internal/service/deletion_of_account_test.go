@@ -7,83 +7,159 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// EXC-1260: an account deletion has nobody left to ask, so a last backup that cannot be made does not hold it.
+// EXC-1260: an account deletion has nobody left to ask, so a last backup that cannot be made does not hold it
+// past a day of tries, nor past the day the account was promised to be gone.
 
-type deletingAccounts struct{ deleting bool }
-
-func (a deletingAccounts) AccountBeingDeleted(context.Context, string) (bool, error) {
-	return a.deleting, nil
+type leavingAccount struct {
+	day     time.Time
+	pending bool
 }
 
-func newAccountGoesLab(t *testing.T, backups *unmakeableBackups) (*ProvisioningService, *PauseService, func(domain.ProvisioningStage) *domain.DatabaseInstance) {
+func (a leavingAccount) AccountDeletionDay(context.Context, string) (time.Time, bool, error) {
+	return a.day, a.pending, nil
+}
+
+type accountLab struct {
+	t       *testing.T
+	svc     *ProvisioningService
+	pauses  *PauseService
+	store   *storage.FileSystemStore
+	backups *unmakeableBackups
+	day     time.Time
+}
+
+func newAccountLab(t *testing.T, backups *unmakeableBackups, left time.Duration) *accountLab {
 	t.Helper()
 	svc, store := newUnmakeableBackupLab(t, backups)
-	pauses := svc.deletionPauser.(*PauseService)
-	pauses.SetAccountDeletions(deletingAccounts{deleting: true})
-	return svc, pauses, func(want domain.ProvisioningStage) *domain.DatabaseInstance { return requireStatus(t, store, want) }
+	lab := &accountLab{t: t, svc: svc, pauses: svc.deletionPauser.(*PauseService), store: store, backups: backups,
+		day: time.Now().Add(left).UTC()}
+	lab.pauses.SetAccountDeletions(leavingAccount{day: lab.day, pending: true})
+	return lab
 }
 
-func TestAnAccountDeletionGoesOnWhenTheLastBackupFails(t *testing.T) {
-	backups := &unmakeableBackups{outcome: backupStatusFailed, newest: "2026-12-20T01:00:00Z"}
-	svc, _, status := newAccountGoesLab(t, backups)
+// pass is one pass of the account deletion's sweep over the project.
+func (l *accountLab) pass() error {
+	_, err := l.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{})
+	return err
+}
 
-	if _, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{}); err != nil {
-		t.Fatalf("schedule: %v", err)
+// age moves the first try back, as time passing would.
+func (l *accountLab) age(by time.Duration) {
+	l.t.Helper()
+	row := requireStatus(l.t, l.store, domain.StatusPausing)
+	first := row.DeletionScheduledAt.Add(-by)
+	row.DeletionScheduledAt = &first
+	if err := l.store.Update(row); err != nil {
+		l.t.Fatal(err)
 	}
+}
 
-	row := status(domain.StatusPendingDeletion)
-	if row.DeletionDeleteBackups || backups.triggers != 1 {
-		t.Fatalf("deleteBackups %t, backups started %d, want the existing ones kept after one try", row.DeletionDeleteBackups, backups.triggers)
+func (l *accountLab) waits() {
+	l.t.Helper()
+	if err := l.pass(); !errors.Is(err, ErrDeletionContinues) {
+		l.t.Fatalf("err = %v, want it to go on by itself", err)
+	}
+}
+
+func (l *accountLab) scheduled() *domain.DatabaseInstance {
+	l.t.Helper()
+	if err := l.pass(); err != nil {
+		l.t.Fatalf("schedule: %v", err)
+	}
+	return requireStatus(l.t, l.store, domain.StatusPendingDeletion)
+}
+
+func (l *accountLab) goneOnTheDay() {
+	l.t.Helper()
+	l.svc.deletionNow = func() time.Time { return l.day.Add(time.Second) }
+	if got := l.svc.RunDueDeletions(context.Background()); len(got.Deleted) != 1 {
+		l.t.Fatalf("deleted = %v on the promised day", got.Deleted)
+	}
+}
+
+func TestOneShortErrorDoesNotCostTheLastBackup(t *testing.T) {
+	backups := &unmakeableBackups{outcome: backupStatusCompleted, triggerErr: errors.New("storage answered 503")}
+	lab := newAccountLab(t, backups, 7*24*time.Hour)
+
+	lab.waits()
+	if said := requireStatus(t, lab.store, domain.StatusPausing).FailureReason; said != DeletionRetriesBackup {
+		t.Fatalf("says %q", said)
+	}
+	backups.triggerErr = nil
+	row := lab.scheduled()
+	if row.PauseBackupID == noLastBackupMark || backups.triggers != 2 {
+		t.Fatalf("backup %q after %d tries, want one made", row.PauseBackupID, backups.triggers)
+	}
+}
+
+func TestAnAccountDeletionGoesOnAfterADayOfFailedBackups(t *testing.T) {
+	backups := &unmakeableBackups{outcome: backupStatusFailed}
+	lab := newAccountLab(t, backups, 7*24*time.Hour)
+
+	lab.waits()
+	lab.age(23 * time.Hour)
+	lab.waits()
+	lab.age(2 * time.Hour)
+	row := lab.scheduled()
+
+	if row.PauseBackupID != noLastBackupMark || row.DeletionDeleteBackups {
+		t.Fatalf("mark %q deleteBackups %t, want no last backup and the others kept", row.PauseBackupID, row.DeletionDeleteBackups)
+	}
+	if !row.DeletionDueAt.Equal(lab.day) {
+		t.Fatalf("due %s, want the promised day %s", row.DeletionDueAt, lab.day)
+	}
+	lab.goneOnTheDay()
+}
+
+func TestThePromisedDayWinsOverTheDayOfTries(t *testing.T) {
+	lab := newAccountLab(t, &unmakeableBackups{outcome: backupStatusFailed}, 30*time.Minute)
+
+	row := lab.scheduled()
+
+	// No grace period is cut to make up for a day already that close.
+	if row.DeletionDueAt.Before(time.Now().Add(DeletionGracePeriod - time.Hour)) {
+		t.Fatalf("due %s", row.DeletionDueAt)
 	}
 }
 
 func TestAnAccountDeletionWaitsForABackupStillRunning(t *testing.T) {
 	backups := &unmakeableBackups{outcome: "running"}
-	svc, pauses, status := newAccountGoesLab(t, backups)
+	lab := newAccountLab(t, backups, 7*24*time.Hour)
 
-	_, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{})
-	if !errors.Is(err, ErrDeletionContinues) {
-		t.Fatalf("err = %v, want it to go on by itself", err)
-	}
-	if said := status(domain.StatusPausing).FailureReason; said != DeletionWaitsForBackup {
+	lab.waits()
+	lab.age(25 * time.Hour)
+	lab.waits()
+	if said := requireStatus(t, lab.store, domain.StatusPausing).FailureReason; said != DeletionWaitsForBackup {
 		t.Fatalf("says %q", said)
 	}
-
-	// The running backup then fails: the platform's own retry goes on, and nothing is left to a customer.
 	backups.outcome = backupStatusFailed
-	err = pauses.PauseStuck(context.Background(), graceProject, PauseReasonDeletion, func() error { return nil })
-	if err != nil {
-		t.Fatalf("retry: %v", err)
-	}
-	svc.RunDueDeletions(context.Background())
-	status(domain.StatusPendingDeletion)
+	lab.scheduled()
 }
 
 // A project an earlier delete left to the customer, and possibly stopped, goes with the account all the same.
 func TestAProjectLeftToTheCustomerGoesWithTheirAccount(t *testing.T) {
 	backups := &unmakeableBackups{outcome: backupStatusFailed}
-	svc, pauses, status := newAccountGoesLab(t, backups)
-	pauses.SetAccountDeletions(deletingAccounts{})
-	pauser := pauses.pausers[domain.ModeK8s].(*fakePauser)
+	lab := newAccountLab(t, backups, 7*24*time.Hour)
+	lab.pauses.SetAccountDeletions(leavingAccount{})
+	pauser := lab.pauses.pausers[domain.ModeK8s].(*fakePauser)
 	pauser.pauseErr, pauser.notStopped = errClusterCut, true
 	purge, keep := true, false
-	_, _ = svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &purge})
+	_, _ = lab.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &purge})
 	pauser.pauseErr = nil
-	_, _ = svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &keep})
-	if row := status(domain.StatusPausing); row.PauseReason != pauseReasonLeftToCustomer {
+	_, _ = lab.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &keep})
+	if row := requireStatus(t, lab.store, domain.StatusPausing); row.PauseReason != pauseReasonLeftToCustomer {
 		t.Fatalf("not left to the customer: %q", row.PauseReason)
 	}
 
-	pauses.SetAccountDeletions(deletingAccounts{deleting: true})
-	if _, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{}); err != nil {
-		t.Fatalf("schedule: %v", err)
+	lab.pauses.SetAccountDeletions(leavingAccount{day: lab.day, pending: true})
+	lab.waits()
+	if row := requireStatus(t, lab.store, domain.StatusPausing); row.PauseReason != PauseReasonDeletion {
+		t.Fatalf("left to a customer who is leaving: %q", row.PauseReason)
 	}
-	status(domain.StatusPendingDeletion)
-
-	svc.deletionNow = func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }
-	if got := svc.RunDueDeletions(context.Background()); len(got.Deleted) != 1 {
-		t.Fatalf("deleted = %v", got.Deleted)
-	}
+	lab.age(25 * time.Hour)
+	lab.scheduled()
+	lab.goneOnTheDay()
 }

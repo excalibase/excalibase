@@ -212,9 +212,12 @@ func (s *PauseService) failStoppedWithoutBackup(inst *domain.DatabaseInstance, c
 	var said error = &automaticRetry{ErrPauseNotObserved, pauseStoppedNoBackup}
 	dropped := false
 	if inst.PauseReason == PauseReasonDeletion {
-		if s.lastBackupStillRuns(inst) {
+		switch {
+		case s.lastBackupStillRuns(inst):
 			said = errDeletionWaitsForBackup
-		} else {
+		case s.accountIsLeaving(inst.ProjectID):
+			said = errDeletionRetriesBackup
+		default:
 			// The customer is told it was not deleted and decides: the request does not stay on record.
 			said, dropped = &LastBackupError{Text: lastBackupStopped}, true
 			forgetDeletionRequest(inst)
@@ -249,38 +252,4 @@ func (s *PauseService) recordStopAsked(inst *domain.DatabaseInstance) error {
 	}
 	inst.CurrentStep = pauseStepStopWorkload
 	return s.persistFrom(inst, string(domain.StatusPausing))
-}
-
-// accountDeletions says whether a project goes because its owner's account is being deleted.
-type accountDeletions interface {
-	AccountBeingDeleted(ctx context.Context, projectID string) (bool, error)
-}
-
-// SetAccountDeletions lets a deletion that belongs to an account deletion go on without a last backup: the
-// customer has decided, and nobody is left to ask.
-func (s *PauseService) SetAccountDeletions(accounts accountDeletions) { s.accounts = accounts }
-
-// goesWithItsAccount reports a failed last backup of a project whose account is being deleted. One still
-// running, or whose state cannot be read, is waited for.
-func (s *PauseService) goesWithItsAccount(inst *domain.DatabaseInstance, cause error) bool {
-	if s.accounts == nil {
-		return false
-	}
-	// The wait's own context may have ended.
-	ctx, cancel := context.WithTimeout(context.Background(), abandonBackupTimeout)
-	defer cancel()
-	going, err := s.accounts.AccountBeingDeleted(ctx, inst.ProjectID)
-	if err != nil {
-		log.Printf("pause %s: read whether the account is being deleted: %v", inst.ProjectID, err)
-	}
-	if !going {
-		return false
-	}
-	if inst.PauseBackupID != "" {
-		if status, err := s.backups.BackupStatus(ctx, inst.ProjectID, inst.PauseBackupID); err != nil || status != backupStatusFailed {
-			return false
-		}
-	}
-	log.Printf("pause %s: no last backup, the account is being deleted; the existing backups are kept: %v", inst.ProjectID, cause)
-	return true
 }
