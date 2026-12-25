@@ -41,7 +41,7 @@ func (p *MySQLProvisioner) HealStatementBudget(ctx context.Context, namespace, p
 	names := domain.NewInfraNames(projectID)
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(names))
 	if err != nil {
-		return fmt.Errorf("read MySQL cluster: %w", err)
+		return fmt.Errorf(readClusterFmt, err)
 	}
 	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mysqlReplicasField)
 	var failures []error

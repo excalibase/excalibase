@@ -113,28 +113,12 @@ func TestKeepingTheBackupsAfterAllSaysThereIsNoLastOne(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			backups := &unmakeableBackups{outcome: backupStatusFailed, newest: tc.newest}
 			svc, store := newUnmakeableBackupLab(t, backups)
-			purge, keep := true, false
+			purge := true
 			if _, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &purge}); err != nil {
 				t.Fatalf("delete: %v", err)
 			}
 
-			answered, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &keep})
-
-			if err != nil {
-				t.Fatalf("keep the backups: %v", err)
-			}
-			row := requireStatus(t, store, domain.StatusPendingDeletion)
-			for _, part := range []string{"no last backup", tc.says, "cancel the deletion"} {
-				if !strings.Contains(answered.FailureReason, part) || row.FailureReason != answered.FailureReason {
-					t.Fatalf("answer %q, row %q, want %q", answered.FailureReason, row.FailureReason, part)
-				}
-			}
-			if err := svc.CancelDeletion(context.Background(), graceProject); err != nil {
-				t.Fatalf("cancel: %v", err)
-			}
-			if row := requireStatus(t, store, domain.StatusPaused); row.FailureReason != "" {
-				t.Fatalf("still says %q after the cancel", row.FailureReason)
-			}
+			requireToldThereIsNoLastBackup(t, svc, store, tc.says)
 		})
 	}
 }
@@ -243,5 +227,27 @@ func TestTheChoiceToGoWithoutALastBackupSurvivesARetry(t *testing.T) {
 	requireStatus(t, store, domain.StatusPendingDeletion)
 	if backups.triggers != 0 {
 		t.Fatalf("backups started = %d, want none", backups.triggers)
+	}
+}
+
+// requireToldThereIsNoLastBackup keeps the backups after all, reads the answer and cancels.
+func requireToldThereIsNoLastBackup(t *testing.T, svc *ProvisioningService, store *storage.FileSystemStore, says string) {
+	t.Helper()
+	keep := false
+	answered, err := svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &keep})
+	if err != nil {
+		t.Fatalf("keep the backups: %v", err)
+	}
+	row := requireStatus(t, store, domain.StatusPendingDeletion)
+	for _, part := range []string{"no last backup", says, "cancel the deletion"} {
+		if !strings.Contains(answered.FailureReason, part) || row.FailureReason != answered.FailureReason {
+			t.Fatalf("answer %q, row %q, want %q", answered.FailureReason, row.FailureReason, part)
+		}
+	}
+	if err := svc.CancelDeletion(context.Background(), graceProject); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if row := requireStatus(t, store, domain.StatusPaused); row.FailureReason != "" {
+		t.Fatalf("still says %q after the cancel", row.FailureReason)
 	}
 }
