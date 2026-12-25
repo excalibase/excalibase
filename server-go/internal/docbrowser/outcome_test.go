@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -36,7 +37,7 @@ func TestALostAnswerToAChangeSaysItMayHaveBeenApplied(t *testing.T) {
 	for cause, kind := range map[error]error{io.ErrUnexpectedEOF: ErrUnavailable, context.DeadlineExceeded: ErrTimeout} {
 		for name, change := range changes(newTestService(&fakeStore{err: cause})) {
 			err := change()
-			if PublicMessage(err) != unsure {
+			if !strings.HasSuffix(PublicMessage(err), unsure) {
 				t.Errorf("%s after %v: %q", name, cause, PublicMessage(err))
 			}
 			if !errors.Is(err, kind) {
@@ -49,7 +50,7 @@ func TestALostAnswerToAChangeSaysItMayHaveBeenApplied(t *testing.T) {
 func TestAChangeThatNeverLeftAndAReadKeepTheirMessages(t *testing.T) {
 	unreached := topology.ServerSelectionError{Wrapped: context.DeadlineExceeded}
 	for name, change := range changes(newTestService(&fakeStore{err: unreached})) {
-		if got := PublicMessage(change()); got == unsure {
+		if got := PublicMessage(change()); strings.Contains(got, unsure) {
 			t.Errorf("%s never reached the gateway, yet: %q", name, got)
 		}
 	}
@@ -64,7 +65,7 @@ func TestTheRealDriversLostAnswerIsNotARefusal(t *testing.T) {
 	lost := gatewayThat(t, func(string, bson.Raw) bson.D { return nil })
 	for name, change := range changes(realService(t, lost, false)) {
 		err := change()
-		if PublicMessage(err) != unsure || !errors.Is(err, ErrUnavailable) {
+		if !strings.HasSuffix(PublicMessage(err), unsure) || !errors.Is(err, ErrUnavailable) {
 			t.Errorf("%s: %q (%v)", name, PublicMessage(err), err)
 		}
 	}
@@ -72,7 +73,7 @@ func TestTheRealDriversLostAnswerIsNotARefusal(t *testing.T) {
 
 func TestTheRealDriversRefusedDialIsNotUnsure(t *testing.T) {
 	for name, change := range changes(realService(t, "127.0.0.1:1", false)) {
-		if got := PublicMessage(change()); got == unsure || got == "" {
+		if got := PublicMessage(change()); strings.Contains(got, unsure) || got == "" {
 			t.Errorf("%s never left, yet: %q", name, got)
 		}
 	}
@@ -86,7 +87,7 @@ func TestAFailureBeforeSendingIsNeverUnsure(t *testing.T) {
 		topology.ServerSelectionError{Wrapped: context.DeadlineExceeded},
 	} {
 		for name, change := range changes(newTestService(&fakeStore{err: unsent})) {
-			if got := PublicMessage(change()); got == unsure {
+			if got := PublicMessage(change()); strings.Contains(got, unsure) {
 				t.Errorf("%s after %T: %q", name, unsent, got)
 			}
 		}

@@ -239,10 +239,11 @@ func TestDocumentBrowserErrorStatuses(t *testing.T) {
 		{docbrowser.ErrDocumentNotFound, 404, "document not found"},
 		{fmt.Errorf("%w (PAUSED)", docbrowser.ErrNotServable), 409, "not running"},
 		{docbrowser.ErrGatewayNotReady, 503, "not serving"},
+		{fmt.Errorf("%w: %w", docbrowser.ErrDatabaseFailed, docbrowser.ErrUnavailable), 503, "cannot be reached"},
 		{&docbrowser.QueryError{Message: "unknown operator: $x"}, 400, "unknown operator"},
 		{&docbrowser.QueryError{Message: "E11000 duplicate key", Conflict: true}, 409, "duplicate"},
-		{fmt.Errorf("%w: dial 10.0.0.1", docbrowser.ErrUnavailable), 502, "did not answer"},
-		{fmt.Errorf("%w: ctx", docbrowser.ErrTimeout), 504, "in time"},
+		{fmt.Errorf("%w: dial 10.0.0.1", docbrowser.ErrUnavailable), 503, "cannot be reached"},
+		{fmt.Errorf("%w: ctx", docbrowser.ErrTimeout), 503, "in time"},
 		{errors.New("vault: secret projects/x missing"), 500, "document browser failed"},
 	}
 	for _, tc := range cases {

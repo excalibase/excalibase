@@ -114,7 +114,7 @@ func readBrowserBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 // browser does not classify is logged and reported without detail.
 func writeBrowserError(w http.ResponseWriter, err error) {
 	status := browserErrorStatus(err)
-	if status == http.StatusInternalServerError || status == http.StatusBadGateway || status == http.StatusGatewayTimeout {
+	if status == http.StatusInternalServerError || status == http.StatusServiceUnavailable {
 		log.Printf("document browser: %s", safeLog(err.Error()))
 	}
 	httpError(w, docbrowser.PublicMessage(err), status)
@@ -139,8 +139,10 @@ func browserErrorStatus(err error) int {
 		{docbrowser.ErrNotServable, http.StatusConflict},
 		{docbrowser.ErrGatewayNotReady, http.StatusServiceUnavailable},
 		{docbrowser.ErrSingleHostUnwired, http.StatusServiceUnavailable},
-		{docbrowser.ErrTimeout, http.StatusGatewayTimeout},
-		{docbrowser.ErrUnavailable, http.StatusBadGateway},
+		// 503, not 502 or 504: a proxy in front replaces the body of those two
+		// with its own page, and the reason is lost.
+		{docbrowser.ErrTimeout, http.StatusServiceUnavailable},
+		{docbrowser.ErrUnavailable, http.StatusServiceUnavailable},
 	}
 	for _, candidate := range statuses {
 		if errors.Is(err, candidate.err) {
