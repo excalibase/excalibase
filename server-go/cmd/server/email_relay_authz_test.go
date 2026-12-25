@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -48,6 +49,25 @@ func (s *countingSender) Send(_ context.Context, _ email.Message) (string, error
 	return "msg-1", nil
 }
 
+// relayProjects is a project with room left in every mail limit.
+type relayProjects struct{}
+
+func (relayProjects) SignInMailProject(context.Context, string) (domain.SignInMailProject, error) {
+	return domain.SignInMailProject{Exists: true, Name: "Acme"}, nil
+}
+
+func (relayProjects) TakeSignInMail(context.Context, string, string, int) (bool, error) {
+	return true, nil
+}
+
+func (relayProjects) TakeConfirmMail(context.Context, string, domain.ConfirmMailLimits) (domain.ConfirmMailTake, error) {
+	return domain.ConfirmMailTake{Taken: true, Used: 1, PlatformUsed: 1}, nil
+}
+
+func (relayProjects) ReturnConfirmMail(context.Context, int64) error {
+	return nil
+}
+
 // relayRouter builds the production router with the mail relay wired, and
 // returns the raw bearer token of each caller class.
 func relayRouter(t *testing.T, sender email.Sender, tweaks ...func(*handlerDeps)) (http.Handler, callers) {
@@ -76,7 +96,7 @@ func relayRouter(t *testing.T, sender email.Sender, tweaks ...func(*handlerDeps)
 		Name: "svc-auth", Permissions: chartPermissions[svcAuth]})
 
 	deps := matrixDeps(t, instances)
-	deps.internalEmail = handler.NewInternalEmailHandler(sender)
+	deps.internalEmail = handler.NewInternalEmailHandler(sender).WithSignInMail(features.NewStatic(), relayProjects{})
 	for _, tweak := range tweaks {
 		tweak(deps)
 	}

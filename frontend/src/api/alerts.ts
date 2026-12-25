@@ -25,5 +25,6 @@ export function alertName(metric: string | undefined): string {
   if (metric === 'databaseMemoryRestart') return 'Database restarted, out of memory';
   if (metric.startsWith('disk.usage.') || metric.startsWith('database.readOnly')) return 'Disk';
   if (metric.startsWith('uploads.')) return 'Backups';
+  if (metric.startsWith('mail.')) return 'Email';
   return 'Other';
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -236,7 +237,7 @@ func contractRouterWith(t *testing.T, status string, lists map[string][]string) 
 	deps := matrixDeps(t, instances)
 	deps.vaultHandler = handler.NewVaultHandler(localVault)
 	deps.vaultHandler.SetInstanceStore(instances)
-	deps.internalEmail = handler.NewInternalEmailHandler(&countingSender{})
+	deps.internalEmail = handler.NewInternalEmailHandler(&countingSender{}).WithSignInMail(features.NewStatic(), relayProjects{})
 	wake, err := handler.NewProjectWakeHandler(contractWaker{}, time.Second)
 	if err != nil {
 		t.Fatalf("NewProjectWakeHandler: %v", err)

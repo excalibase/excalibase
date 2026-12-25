@@ -56,7 +56,7 @@ func (s *recordingEmailSender) last() (email.Message, bool) {
 // tests in cmd/server), so these tests cover rendering and dispatch only.
 func newInternalEmailRouter(sender email.Sender) *chi.Mux {
 	r := chi.NewRouter()
-	NewInternalEmailHandler(sender).Routes(r)
+	NewInternalEmailHandler(sender).WithSignInMail(features.NewStatic(), signInMailOn()).Routes(r)
 	return r
 }
 
@@ -130,6 +130,30 @@ type fakeSignInMail struct {
 	// kinds is the budget each send drew on; spent lists budgets with none left.
 	kinds []string
 	spent map[string]bool
+
+	// confirmTake is what taking a verification or reset mail finds; nil takes it.
+	confirmTake   *domain.ConfirmMailTake
+	confirmLimits domain.ConfirmMailLimits
+	returned      []int64
+}
+
+func (f *fakeSignInMail) TakeConfirmMail(_ context.Context, _ string, limits domain.ConfirmMailLimits) (domain.ConfirmMailTake, error) {
+	if f.takeErr != nil {
+		return domain.ConfirmMailTake{}, f.takeErr
+	}
+	f.confirmLimits = limits
+	if f.confirmTake != nil {
+		return *f.confirmTake, nil
+	}
+	return domain.ConfirmMailTake{ID: 7, Taken: true}, nil
+}
+
+func (f *fakeSignInMail) ReturnConfirmMail(ctx context.Context, id int64) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	f.returned = append(f.returned, id)
+	return nil
 }
 
 func (f *fakeSignInMail) SignInMailProject(context.Context, string) (domain.SignInMailProject, error) {

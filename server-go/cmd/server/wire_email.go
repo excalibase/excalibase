@@ -11,17 +11,21 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
 // newInternalEmailHandler wires the relay; sign-in mails need the platform
 // store's project names and daily budget, so a store without them refuses
-// sign-in mail.
-func newInternalEmailHandler(sender email.Sender, flags features.Flags, platform storage.PlatformStore) *handler.InternalEmailHandler {
+// sign-in mail. A reached daily limit is raised as an alert.
+func newInternalEmailHandler(sender email.Sender, flags features.Flags, platform storage.PlatformStore, alerts *service.AlertingService, notifier service.AlertNotifier) *handler.InternalEmailHandler {
 	relay := handler.NewInternalEmailHandler(sender)
 	if source, ok := platform.(handler.SignInMailSource); ok {
 		relay.WithSignInMail(flags, source)
+	}
+	if alerts != nil {
+		relay.WithMailAlerts(service.NewMailLimitAlerts(alerts, notifier))
 	}
 	return relay
 }

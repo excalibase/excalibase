@@ -1084,7 +1084,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		storageSvc:             storageSvc,
 		// EXC-11: server-to-server mail relay for excalibase-auth. Its
 		// authorization is the capability gate, wired at the mount below.
-		internalEmail: newInternalEmailHandler(emailSender, cfg.Features(), sqlStore),
+		internalEmail: newInternalEmailHandler(emailSender, cfg.Features(), sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)),
 	}
 }
 
