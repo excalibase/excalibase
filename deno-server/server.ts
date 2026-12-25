@@ -1821,6 +1821,12 @@ class FunctionRuntime {
           throw err;
         });
         if (!lease) return await movedOn();
+        // It waited for a place: the version it was meant for may be gone.
+        if (replaced()) {
+          lease.release();
+          lease = null;
+          return await movedOn();
+        }
       }
       const worker = lease.worker;
       res = await new Promise<InvokeResponse>((resolve, reject) => {

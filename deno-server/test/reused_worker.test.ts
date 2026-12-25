@@ -389,3 +389,15 @@ reuseTest("a call waiting for a worker to start at a redeploy runs on the new ve
   const answer = await waiting;
   assertEquals([answer.status, answer.body.env], [200, "two"]);
 });
+
+reuseTest("a call with isolation \"request\" that waited through a redeploy runs the new version", { maxRequestWorkers: 1 }, async (rt) => {
+  const fresh = `export const isolation = "request";\n${PROBE}`;
+  assertEquals((await rt.deploy("p__fresh", fresh, { WHO: "one" })).status, 201);
+  const held = call(rt, "p__fresh", { wait: 2000 });
+  await sleep(300);
+  const waiting = call(rt, "p__fresh");
+  await sleep(300);
+  assertEquals((await rt.deploy("p__fresh", fresh, { WHO: "two" })).status, 201);
+  assertEquals((await waiting).body.env, "two");
+  assertEquals((await held).body.env, "one");
+});
