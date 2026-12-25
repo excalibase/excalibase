@@ -33,6 +33,9 @@ func (roomlessAdapter) TakeSafetyBackup(context.Context, *domain.DatabaseInstanc
 }
 func (roomlessAdapter) StopWrites(context.Context, *domain.DatabaseInstance) error   { return nil }
 func (roomlessAdapter) ResumeWrites(context.Context, *domain.DatabaseInstance) error { return nil }
+func (roomlessAdapter) AdmitCustomers(context.Context, *domain.DatabaseInstance) error {
+	return nil
+}
 func (roomlessAdapter) ReplaceDatabase(context.Context, *domain.DatabaseInstance, map[string]interface{}) error {
 	return nil
 }

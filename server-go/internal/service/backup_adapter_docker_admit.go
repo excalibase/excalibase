@@ -34,9 +34,7 @@ var admitHBASQL = fmt.Sprintf(hbaEditFormat, dropRejectEdit) + fmt.Sprintf(hbaEd
 
 var errBackupHasNoHBA = errors.New("the backup holds no pg_hba.conf to shut the database with")
 
-var _ CustomerAdmitter = (*DockerBackupAdapter)(nil)
-
-// AdmitCustomers opens the rebuilt database. See CustomerAdmitter.
+// AdmitCustomers opens the rebuilt database. See InPlaceCluster.
 func (a *DockerBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error {
 	dc, err := a.dockerClient()
 	if err != nil {

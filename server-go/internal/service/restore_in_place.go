@@ -89,6 +89,9 @@ type InPlaceCluster interface {
 	// target under the same name, certificates and credentials, returning
 	// once it is up.
 	ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error
+	// AdmitCustomers opens a database ReplaceDatabase left shut to customers, once its logins match the
+	// records (EXC-1293). A run that ends before that leaves it shut, and the next restore rebuilds it.
+	AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error
 	DatabaseWriteStopper
 }
 
@@ -575,7 +578,7 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 		return fmt.Errorf("reapply access: %w", err)
 	}
 	// Only now that its logins match may customers sign in; the probe signs in as one (EXC-1293).
-	if err := admitCustomers(ctx, cluster, inst); err != nil {
+	if err := cluster.AdmitCustomers(ctx, inst); err != nil {
 		return fmt.Errorf("open the replaced database: %w", err)
 	}
 	if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {

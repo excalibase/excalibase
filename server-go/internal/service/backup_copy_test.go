@@ -50,6 +50,8 @@ func (a *copyAdapter) ReplaceDatabase(context.Context, *domain.DatabaseInstance,
 	return nil
 }
 
+func (a *copyAdapter) AdmitCustomers(context.Context, *domain.DatabaseInstance) error { return nil }
+
 func (a *copyAdapter) Restore(_ context.Context, _ *domain.DatabaseInstance, req domain.RestoreRequest) (*domain.ProvisioningResponse, error) {
 	a.restored = append(a.restored, req)
 	return &domain.ProvisioningResponse{ProjectID: req.TargetProjectID}, nil

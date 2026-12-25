@@ -28,6 +28,7 @@ type lateFailure struct {
 	mu                                   sync.Mutex
 	replaced                             int
 	stoppedAt                            time.Time
+	failedLate                           atomic.Bool
 }
 
 func (f *lateFailure) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
@@ -55,8 +56,17 @@ func (f *lateFailure) ReplaceDatabase(ctx context.Context, inst *domain.Database
 	} else {
 		f.beforeRollback()
 	}
-	err := f.InPlaceCluster.ReplaceDatabase(ctx, inst, target)
-	if first && err == nil {
+	return f.InPlaceCluster.ReplaceDatabase(ctx, inst, target)
+}
+
+// AdmitCustomers fails the restore once the first rebuilt database is open: nobody writes to it before that.
+// The rollback's own database is never made to fail.
+func (f *lateFailure) AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error {
+	err := f.InPlaceCluster.AdmitCustomers(ctx, inst)
+	f.mu.Lock()
+	first := f.replaced == 1
+	f.mu.Unlock()
+	if err == nil && first && f.failedLate.CompareAndSwap(false, true) {
 		f.afterReplace()
 		return errors.New("made to fail after the replace")
 	}
@@ -80,11 +90,25 @@ func asItsAdapter(f *lateFailure) InPlaceCluster {
 			hostParts
 		}{f, parts}
 	}
-	if identifier, ok := f.InPlaceCluster.(DatabaseIdentifier); ok {
+	identifier, identifies := f.InPlaceCluster.(DatabaseIdentifier)
+	backupper, backsUp := f.InPlaceCluster.(ReplacedDatabaseBackupper)
+	switch {
+	case identifies && backsUp:
+		return struct {
+			*lateFailure
+			DatabaseIdentifier
+			ReplacedDatabaseBackupper
+		}{f, identifier, backupper}
+	case identifies:
 		return struct {
 			*lateFailure
 			DatabaseIdentifier
 		}{f, identifier}
+	case backsUp:
+		return struct {
+			*lateFailure
+			ReplacedDatabaseBackupper
+		}{f, backupper}
 	}
 	return f
 }
@@ -163,6 +187,8 @@ type restoreRun struct {
 	container func() string
 	// whileStopped looks at the database with writes stopped.
 	whileStopped func()
+	// reached says the injected failure happened; nil is the late failure.
+	reached func() bool
 	// session holds one connection open: it writes row 900001, waits, and
 	// writes row 900002.
 	session func() error
@@ -263,6 +289,15 @@ func runFailedRestore(ctx context.Context, t *testing.T, world *inPlaceWorld, re
 	ended := time.Now()
 	stop()
 
+	// First: with the failure never injected, nothing below says anything.
+	reached := run.reached
+	if reached == nil {
+		reached = cluster.failedLate.Load
+	}
+	if !reached() {
+		t.Fatalf("the restore never reached the step made to fail (it answered: %v)", err)
+	}
+
 	var outcome *InPlaceRestoreError
 	if !errors.As(err, &outcome) || !strings.Contains(outcome.Public, "when writes were stopped") {
 		t.Fatalf("the restore should have failed and gone back: %v", err)
@@ -315,4 +350,22 @@ func storedIDs(out string) map[int]bool {
 		}
 	}
 	return ids
+}
+
+// A part of the adapter the wrapper hides is a step the restore under test never takes.
+func TestTheFailureWrapperHidesNoPartOfItsAdapter(t *testing.T) {
+	parts := map[string]func(InPlaceCluster) bool{
+		"DatabaseIdentifier":        func(c InPlaceCluster) bool { _, ok := c.(DatabaseIdentifier); return ok },
+		"DatabaseReviver":           func(c InPlaceCluster) bool { _, ok := c.(DatabaseReviver); return ok },
+		"HostFirewallWaiter":        func(c InPlaceCluster) bool { _, ok := c.(HostFirewallWaiter); return ok },
+		"ReplacedDatabaseBackupper": func(c InPlaceCluster) bool { _, ok := c.(ReplacedDatabaseBackupper); return ok },
+	}
+	for _, adapter := range []InPlaceCluster{&DockerBackupAdapter{}, &K8sBackupAdapter{}, &MySQLBackupAdapter{}, &HostMySQLBackupAdapter{}} {
+		wrapped := asItsAdapter(&lateFailure{InPlaceCluster: adapter})
+		for name, has := range parts {
+			if has(adapter) && !has(wrapped) {
+				t.Errorf("%T is a %s, and its wrapper is not", adapter, name)
+			}
+		}
+	}
 }

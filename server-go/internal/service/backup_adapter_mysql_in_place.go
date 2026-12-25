@@ -112,6 +112,11 @@ func (a *MySQLBackupAdapter) runOfJob(ctx context.Context, inst *domain.Database
 	return "", fmt.Errorf("backup job %s finished but its run is not in the bucket", jobName)
 }
 
+// AdmitCustomers has nothing to open: ReplaceDatabase holds no customer out of a MySQL database.
+func (a *MySQLBackupAdapter) AdmitCustomers(context.Context, *domain.DatabaseInstance) error {
+	return nil
+}
+
 // ReplaceDatabase deletes the project's cluster, waits until its pods and
 // volumes are gone, and recreates it under the same name restored to target.
 func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
