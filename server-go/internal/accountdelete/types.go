@@ -227,6 +227,10 @@ type Cancelled struct {
 	// UnrecordedBefore bounds a project with no recorded date, whose schedule died before its release: a deletion
 	// scheduled by then is the account deletion's. It is the cancel's time, or later while a schedule could still run.
 	UnrecordedBefore time.Time
+	// RequestedAt and RestoredAt bound what the account deletion asked for: a deletion recorded between them and
+	// not yet scheduled is its, and is dropped. One asked for before is the customer's own and stays.
+	RequestedAt time.Time
+	RestoredAt  time.Time
 }
 
 // Queued is the project a schedule moved toward deletion, if any, and the due date it set.

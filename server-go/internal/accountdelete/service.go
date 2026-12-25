@@ -409,10 +409,31 @@ func (s *Service) restore(ctx context.Context, cancelled *Cancelled, projectID s
 		return fmt.Errorf("%w: it is gone", errNotRestorable)
 	case domain.IsDeletionStatus(status):
 		return fmt.Errorf("%w: it is %s", errNotRestorable, status)
-	case status == string(domain.StatusPausing):
+	case status == string(domain.StatusPausing), status == string(domain.StatusPaused):
+		return s.dropUnscheduled(ctx, cancelled, projectID, status)
+	}
+	return nil
+}
+
+// dropUnscheduled takes back a deletion of the account's that has not been scheduled yet, stopped or stopping. A
+// stop still running holds the project, so the drop fails and is retried; the store refuses its schedule meanwhile.
+func (s *Service) dropUnscheduled(ctx context.Context, cancelled *Cancelled, projectID, status string) error {
+	asked, _, err := s.deps.Projects.ProjectDeletion(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if cancelled.askedByTheDeletion(asked) {
+		return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
+	}
+	if status == string(domain.StatusPausing) {
 		return fmt.Errorf("project is %s", status)
 	}
 	return nil
+}
+
+func (c *Cancelled) askedByTheDeletion(asked *time.Time) bool {
+	return asked != nil && !c.RequestedAt.IsZero() && !asked.Before(c.RequestedAt) &&
+		(c.RestoredAt.IsZero() || !asked.After(c.RestoredAt))
 }
 
 // cancelProjectDeletion cancels only the deletion the account deletion set. Any other is a deletion the user

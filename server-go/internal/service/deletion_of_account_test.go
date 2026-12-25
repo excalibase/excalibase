@@ -52,6 +52,9 @@ func (l *accountLab) age(by time.Duration) {
 	row := requireStatus(l.t, l.store, domain.StatusPausing)
 	first := row.DeletionScheduledAt.Add(-by)
 	row.DeletionScheduledAt = &first
+	if row.PauseBackupAt != nil {
+		row.PauseBackupAt = &domain.FlexTime{Time: row.PauseBackupAt.Add(-by)}
+	}
 	if err := l.store.Update(row); err != nil {
 		l.t.Fatal(err)
 	}
@@ -89,6 +92,7 @@ func TestOneShortErrorDoesNotCostTheLastBackup(t *testing.T) {
 		t.Fatalf("says %q", said)
 	}
 	backups.triggerErr = nil
+	lab.age(16 * time.Minute)
 	row := lab.scheduled()
 	if row.PauseBackupID == noLastBackupMark || backups.triggers != 2 {
 		t.Fatalf("backup %q after %d tries, want one made", row.PauseBackupID, backups.triggers)
@@ -162,4 +166,26 @@ func TestAProjectLeftToTheCustomerGoesWithTheirAccount(t *testing.T) {
 	lab.age(25 * time.Hour)
 	lab.scheduled()
 	lab.goneOnTheDay()
+}
+
+// The tries grow further apart: a backup that fails for good is not started every pass of the sweep.
+func TestAFailingBackupIsTriedAtMostEightTimes(t *testing.T) {
+	backups := &unmakeableBackups{outcome: backupStatusFailed}
+	lab := newAccountLab(t, backups, 7*24*time.Hour)
+	lab.waits()
+	lab.age(10 * time.Minute)
+	lab.waits()
+	if backups.triggers != 1 {
+		t.Fatalf("tried %d times within 15 minutes", backups.triggers)
+	}
+	for passes := 0; lab.pass() != nil; passes++ {
+		if passes > 100 {
+			t.Fatal("never went on")
+		}
+		lab.age(15 * time.Minute)
+	}
+	requireStatus(t, lab.store, domain.StatusPendingDeletion)
+	if backups.triggers < 6 || backups.triggers > 8 {
+		t.Fatalf("tried %d times", backups.triggers)
+	}
 }

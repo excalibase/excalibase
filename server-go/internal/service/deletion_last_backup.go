@@ -103,6 +103,9 @@ func (s *PauseService) takeLastBackup(ctx context.Context, inst *domain.Database
 	if deleting && inst.PauseBackupID == chosenNoLastBackup {
 		return nil
 	}
+	if deleting && !inst.DeletionDeleteBackups && s.waitsForNextTry(inst) {
+		return errNextTryLater
+	}
 	err := s.awaitPrePauseBackup(ctx, inst)
 	if err == nil || !deleting || errors.Is(err, storage.ErrProjectDeleting) {
 		return err
@@ -110,6 +113,7 @@ func (s *PauseService) takeLastBackup(ctx context.Context, inst *domain.Database
 	if inst.DeletionDeleteBackups {
 		log.Printf("pause %s: no last backup, and the deletion takes the backups: %v", inst.ProjectID, err)
 	} else if !s.goesWithItsAccount(inst, err) {
+		s.noteFailedTry(inst)
 		return err
 	}
 	inst.PauseBackupID, inst.PauseBackupAt = noLastBackupMark, nil

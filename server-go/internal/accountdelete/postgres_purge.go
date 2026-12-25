@@ -23,14 +23,14 @@ const (
 	// The token is spent and the row kept, restoring, under a lease, until the projects are back. A queued project
 	// pending deletion now, with no date its schedule recorded, keeps today's date: the account was off since the
 	// request, so only the deletion set it. The last value bounds the deletions a schedule that died could have set.
-	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, link_owed = false, restored_at = now(), busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due, GREATEST(d.restored_at, d.busy_since + make_interval(secs => 2 * $2))`
+	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, link_owed = false, restored_at = now(), busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due, GREATEST(d.restored_at, d.busy_since + make_interval(secs => 2 * $2)), d.requested_at, d.restored_at`
 	// free is false while a schedule of the cancelled deletion may still run: its lease token is set and it
 	// was taken less than two leases ago.
 	lockRestoreSQL   = `SELECT queued_projects, busy_token IS NULL OR busy_since < now() - make_interval(secs => 2 * $2) FROM account_deletions WHERE user_id = $1 AND status = 'restoring' FOR UPDATE`
 	finishRestoreSQL = `DELETE FROM account_deletions WHERE user_id = $1 AND status = 'restoring'`
 	// The lease ends now, so the sweep's next pass retries what did not come back.
 	keepRestoringSQL          = `UPDATE account_deletions SET queued_projects = $2, restore_due = restore_due - $3::text[], busy_until = now() WHERE user_id = $1 AND status = 'restoring'`
-	staleRestoresSQL          = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects, restore_due, GREATEST(restored_at, busy_since + make_interval(secs => 2 * $1))`
+	staleRestoresSQL          = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects, restore_due, GREATEST(restored_at, busy_since + make_interval(secs => 2 * $1)), requested_at, restored_at`
 	accountDeletionRequestSQL = `SELECT a.requested_at FROM database_instances d JOIN orgs o ON o.id = d.org_id JOIN account_deletions a ON a.user_id = o.owner_id WHERE d.project_id = $1 AND a.status = 'pending'`
 	pendingListSQL            = `SELECT user_id, requested_by, due_at, scheduled_projects, delete_now FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	// The database's clock ends the grace, as it does for the cancel.
@@ -78,11 +78,11 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 		return nil, err
 	}
 	var restoreDue []byte
-	var unrecordedBefore sql.NullTime
-	if err := tx.QueryRowContext(ctx, startRestoreSQL, cancelled.UserID, s.leaseSeconds()).Scan(&restoreDue, &unrecordedBefore); err != nil {
+	var unrecordedBefore, restoredAt sql.NullTime
+	if err := tx.QueryRowContext(ctx, startRestoreSQL, cancelled.UserID, s.leaseSeconds()).Scan(&restoreDue, &unrecordedBefore, &cancelled.RequestedAt, &restoredAt); err != nil {
 		return nil, fmt.Errorf("start the restore: %w", err)
 	}
-	cancelled.UnrecordedBefore = unrecordedBefore.Time
+	cancelled.UnrecordedBefore, cancelled.RestoredAt = unrecordedBefore.Time, restoredAt.Time
 	if cancelled.RestoreDue, err = decodeRestoreDue(restoreDue); err != nil {
 		return nil, err
 	}
@@ -153,11 +153,11 @@ func (s *PostgresStore) StaleRestores(ctx context.Context) ([]Cancelled, error) 
 	for rows.Next() {
 		var cancelled Cancelled
 		var restoreDue []byte
-		var unrecordedBefore sql.NullTime
-		if err := rows.Scan(&cancelled.UserID, pq.Array(&cancelled.Queued), &restoreDue, &unrecordedBefore); err != nil {
+		var unrecordedBefore, restoredAt sql.NullTime
+		if err := rows.Scan(&cancelled.UserID, pq.Array(&cancelled.Queued), &restoreDue, &unrecordedBefore, &cancelled.RequestedAt, &restoredAt); err != nil {
 			return nil, err
 		}
-		cancelled.UnrecordedBefore = unrecordedBefore.Time
+		cancelled.UnrecordedBefore, cancelled.RestoredAt = unrecordedBefore.Time, restoredAt.Time
 		if cancelled.RestoreDue, err = decodeRestoreDue(restoreDue); err != nil {
 			return nil, err
 		}

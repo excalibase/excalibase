@@ -48,6 +48,9 @@ var recordingDeletion = []string{string(domain.StatusPausing), string(domain.Sta
 func guardDeletionWrite(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance) error {
 	switch {
 	case inst.Status == string(domain.StatusPendingDeletion):
+		if err := guardCancelledAccountDeletion(ctx, tx, inst.ProjectID); err != nil {
+			return err
+		}
 		return guardDeletionSchedule(ctx, tx, inst.ProjectID)
 	case inst.PauseReason == pauseReasonDeletion && slices.Contains(recordingDeletion, inst.Status):
 		return guardPauseForDeletion(ctx, tx, inst.ProjectID)
@@ -285,4 +288,24 @@ func (s *Store) SiblingStays(ctx context.Context, projectID string) (bool, error
 		return false, fmt.Errorf("check the databases beside %s: %w", projectID, err)
 	}
 	return stays, nil
+}
+
+// cancelledAccountDeletionSQL reads whether the deletion recorded on a project is one an account deletion asked for
+// that has since been cancelled. It locks the account's row, so it orders with a cancel under way.
+const cancelledAccountDeletionSQL = `SELECT a.status = 'restoring' AND COALESCE(d.deletion_scheduled_at <= a.restored_at, true) FROM database_instances d JOIN orgs o ON o.id = d.org_id JOIN account_deletions a ON a.user_id = o.owner_id WHERE d.project_id = $1 AND d.status <> 'PENDING_DELETION' AND d.deletion_scheduled_at >= a.requested_at FOR SHARE OF a`
+
+// guardCancelledAccountDeletion refuses to schedule what a cancelled account deletion asked for, however late the
+// run that would schedule it is (EXC-1260).
+func guardCancelledAccountDeletion(ctx context.Context, tx *sql.Tx, projectID string) error {
+	var cancelled bool
+	err := tx.QueryRowContext(ctx, cancelledAccountDeletionSQL, projectID).Scan(&cancelled)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the account deletion of %s: %w", projectID, err)
+	case cancelled:
+		return fmt.Errorf("%w: the account deletion that asked to delete %s was cancelled", storage.ErrProjectStatusChanged, projectID)
+	}
+	return nil
 }

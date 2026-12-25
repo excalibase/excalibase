@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -18,6 +19,46 @@ const (
 	// accountDayLead is how long before the promised day the deletion stops waiting, so a pass can still make it.
 	accountDayLead = time.Hour
 )
+
+// accountBackupTryAfter is when a failed last backup is tried again, counted from the first try. One more try is
+// made when the day of tries ends or the promised day comes: eight in all at most.
+var accountBackupTryAfter = []time.Duration{15 * time.Minute, time.Hour, 5 * time.Hour, 10 * time.Hour, 15 * time.Hour, 20 * time.Hour}
+
+var errNextTryLater = errors.New("the next try of the last backup is not due yet")
+
+// waitsForNextTry reports a leaving account's project whose last try failed and whose next one is not due.
+func (s *PauseService) waitsForNextTry(inst *domain.DatabaseInstance) bool {
+	first, last := inst.DeletionScheduledAt, inst.PauseBackupAt
+	if first == nil || last == nil || lacksLastBackup(inst.PauseBackupID) {
+		return false
+	}
+	day, leaving := s.accountDeletionDay(inst.ProjectID)
+	now := time.Now()
+	if !leaving || now.Sub(*first) >= accountBackupTries || !now.Before(day.Add(-accountDayLead)) {
+		return false
+	}
+	if inst.PauseBackupID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), abandonBackupTimeout)
+		defer cancel()
+		// One still running, or that cannot be read, is looked at now.
+		if status, err := s.backups.BackupStatus(ctx, inst.ProjectID, inst.PauseBackupID); err != nil || status != backupStatusFailed {
+			return false
+		}
+	}
+	for _, after := range accountBackupTryAfter {
+		if due := first.Add(after); due.After(last.Time) {
+			return now.Before(due)
+		}
+	}
+	return true
+}
+
+// noteFailedTry records when a leaving account's last backup was last tried, which the wait counts from.
+func (s *PauseService) noteFailedTry(inst *domain.DatabaseInstance) {
+	if s.accountIsLeaving(inst.ProjectID) {
+		inst.PauseBackupAt = &domain.FlexTime{Time: time.Now()}
+	}
+}
 
 // DeletionRetriesBackup is what a project of a leaving account says while its last backup is still tried.
 const DeletionRetriesBackup = "The last backup of the database could not be made yet. It is tried again, and the deletion goes on."
@@ -101,4 +142,20 @@ func (s *ProvisioningService) dueByTheAccountsDay(projectID string, now, due tim
 		return day.UTC()
 	}
 	return due
+}
+
+// deletionResumer starts the resume that takes a recorded deletion back (PauseService).
+type deletionResumer interface {
+	StartResume(ctx context.Context, projectID string, done func(error)) (bool, error)
+}
+
+// CancelAccountsDeletion takes back a project's deletion that a cancelled account deletion asked for: a scheduled
+// one is cancelled, and one still stopping or stopped is dropped by resuming the project.
+func (s *ProvisioningService) CancelAccountsDeletion(ctx context.Context, projectID string) error {
+	inst, err := s.store.FindByProjectID(projectID)
+	if resumer, ok := s.deletionPauser.(deletionResumer); ok && err == nil && inst != nil && deletionRecorded(inst) {
+		_, err := resumer.StartResume(ctx, projectID, nil)
+		return err
+	}
+	return s.CancelDeletion(ctx, projectID)
 }
