@@ -29,7 +29,7 @@ var refusalBodies = map[int]string{
 	http.StatusServiceUnavailable: `{"error":"service temporarily unavailable","code":"unavailable"}`,
 }
 
-const forbiddenBody = `{"error":"forbidden"}`
+const forbiddenBody = `{"error":"You do not have permission to do this with this sign-in, token or key.","code":"forbidden"}`
 
 func refuse(w http.ResponseWriter, status int) {
 	body, known := refusalBodies[status]
