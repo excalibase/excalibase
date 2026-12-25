@@ -30,6 +30,7 @@ func (e *iamEnv) attachInFlight(account, managed, custom string) *sql.Tx {
 
 // The delete of the account commits first: the attach, which waited for it, finds no account.
 func TestAttachWaitsForAnAccountDeleteInFlight(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	account := env.account("doomed")
 	deletion := env.mustBegin()
@@ -47,6 +48,7 @@ func TestAttachWaitsForAnAccountDeleteInFlight(t *testing.T) {
 
 // An attach that holds the account makes the delete wait; the delete then takes the new attachment with it.
 func TestAccountDeleteWaitsForAnAttachInFlight(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	account := env.account("doomed")
 	attach := env.attachInFlight(account, viewerPolicy, "")
@@ -85,6 +87,7 @@ func TestServiceAccountAttachAgainstItsDelete(t *testing.T) {
 // The Owner's attach of OwnerAccess is open when an Admin edits a policy the account holds: the edit waits
 // for it and then refuses, because the account now reaches owner level.
 func TestPolicyEditWaitsForAnAttachToAHolderInFlight(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	admin := env.member("u-adm", domain.OrgRoleAdmin)
 	account := env.account("holder")
@@ -104,6 +107,7 @@ const denyFreeDocument = `{"version":1,"statements":[{"effect":"allow","actions"
 
 // A policy delete waits for an attach to an account that already holds the policy and then refuses it.
 func TestPolicyDeleteWaitsForAnAccountAttachInFlight(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	account := env.account("holder")
 	held := env.policy("held", true)

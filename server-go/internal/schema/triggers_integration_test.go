@@ -44,6 +44,7 @@ func setupTriggerDB(t *testing.T) (*Introspector, *sql.DB, context.Context, func
 }
 
 func TestIntegration_Triggers_Create(t *testing.T) {
+	t.Parallel()
 	introspector, appDB, ctx, cleanup := setupTriggerDB(t)
 	defer cleanup()
 

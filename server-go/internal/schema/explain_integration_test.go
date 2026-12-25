@@ -12,6 +12,7 @@ import (
 // EXC-739: a plan is asked for to see why a statement is slow. It never runs the statement, never takes ANALYZE,
 // and plans under the caller's own role in a read-only transaction.
 func TestIntegration_ExplainQueryPlansAndNeverRuns(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ctx := context.Background()

@@ -13,6 +13,7 @@ import (
 // The address MySQL sees is the one the platform dials from, never the customer's:
 // a real server must refuse, and the text the customer reads must not carry it.
 func TestMySQLRefusalsHideTheClientAddress(t *testing.T) {
+	t.Parallel()
 	_, _, address := mysqlServer(t)
 	ctx := context.Background()
 	root, _ := openMySQL(t, address, "root", "root-pw", true)
@@ -59,6 +60,7 @@ func TestMySQLRefusalsHideTheClientAddress(t *testing.T) {
 
 // A login the server refuses (1045) goes through the same text.
 func TestMySQLWrongPasswordHidesTheClientAddress(t *testing.T) {
+	t.Parallel()
 	_, _, address := mysqlServer(t)
 	wrong, _ := openMySQL(t, address, "excalibase_app", "not-the-password", true)
 	got := NewMySQLCatalog().ExecuteQuery(context.Background(), wrong, "SELECT 1").Error
@@ -71,6 +73,7 @@ func TestMySQLWrongPasswordHidesTheClientAddress(t *testing.T) {
 // Without the scrub the same refusals do carry the address; this pins that the test above
 // can fail (the paired control: the raw driver text from the same server).
 func TestMySQLRefusalCarriesTheAddressBeforeTheScrub(t *testing.T) {
+	t.Parallel()
 	_, _, address := mysqlServer(t)
 	ctx := context.Background()
 	root, _ := openMySQL(t, address, "root", "root-pw", true)

@@ -76,6 +76,7 @@ func TestPlatformAccess_AnOwnerTableIsVisibleToTheAppRole(t *testing.T) {
 
 // The control: the same steps without the platform access SQL are refused.
 func TestPlatformAccess_WithoutItTheOwnerTableIsHidden(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.registerWithoutPlatformAccess(t)
 
@@ -88,6 +89,7 @@ func TestPlatformAccess_WithoutItTheOwnerTableIsHidden(t *testing.T) {
 // An existing project: the probe asks for the reconcile, and the reconcile's
 // SQL shares what the owner had already created.
 func TestReconcile_GivesTheAppRoleTheTablesAnOwnerAlreadyCreated(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.registerWithoutPlatformAccess(t)
 	createOwnerTables(t, c.ownerDB(t))
@@ -112,6 +114,7 @@ func TestReconcile_GivesTheAppRoleTheTablesAnOwnerAlreadyCreated(t *testing.T) {
 }
 
 func TestPlatformAccess_AfterDropAndCreateSchemaPublicTheAppRoleCanStillCreateTables(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	owner := c.ownerDB(t)
@@ -126,6 +129,7 @@ func TestPlatformAccess_AfterDropAndCreateSchemaPublicTheAppRoleCanStillCreateTa
 
 // A project whose public schema is gone still registers and gets it back.
 func TestPlatformAccess_RegistrationPutsBackADroppedPublicSchema(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	owner := c.ownerDB(t)
@@ -143,6 +147,7 @@ func TestPlatformAccess_RegistrationPutsBackADroppedPublicSchema(t *testing.T) {
 
 // Running the grants must never stop the owner's own statement.
 func TestPlatformAccess_TheOwnerCanCreateASchemaForAnotherRole(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	owner := c.ownerDB(t)

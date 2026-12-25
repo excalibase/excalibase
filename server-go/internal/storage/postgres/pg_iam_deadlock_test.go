@@ -123,6 +123,7 @@ func requireClean(t *testing.T, what string, err error) {
 
 // The delete holds the parent before the reconcile starts, and reaches the member after.
 func TestReconcileBesideADeleteThatHoldsTheParentFirst(t *testing.T) {
+	ownServer(t)
 	for _, c := range parentCases() {
 		t.Run(c.name, func(t *testing.T) {
 			store, owner := setupOrgTest(t)
@@ -164,6 +165,7 @@ func deleteAndCommit(t *testing.T, tx *sql.Tx, deleteSQL string) {
 
 // The reconcile holds its locks, then the delete starts and queues behind them.
 func TestReconcileBesideADeleteThatStartsWhileItHoldsItsLocks(t *testing.T) {
+	ownServer(t)
 	for _, c := range parentCases() {
 		t.Run(c.name, func(t *testing.T) {
 			store, owner := setupOrgTest(t)

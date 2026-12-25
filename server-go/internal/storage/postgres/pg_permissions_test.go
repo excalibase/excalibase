@@ -230,6 +230,7 @@ func tableExists(t *testing.T, store *Store, name string) bool {
 }
 
 func TestPermissions_MigrationDownAndUp(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	tables := []string{"api_permissions", "tracked_functions", "function_permissions", "permission_versions"}
 	if err := store.migrateTo(migrationBeforePermissions); err != nil {
@@ -263,6 +264,7 @@ func TestPermissions_LegacyAccessStoresAreGone(t *testing.T) {
 }
 
 func TestPermissions_LegacyDropDownRecreatesEmptyStores(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if err := store.migrateTo(migrationPermissions); err != nil {
 		t.Fatalf("migrate down to %d: %v", migrationPermissions, err)

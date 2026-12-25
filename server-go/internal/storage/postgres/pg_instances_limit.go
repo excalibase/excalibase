@@ -189,7 +189,7 @@ func (s *Store) OrgSlotHolders(orgID string) ([]storage.SlotHolder, error) {
 // literal on purpose: no part of it is built from input.
 const orgSlotHoldersSQL = `
 	SELECT c.name,
-	       COALESCE((SELECT o.status FROM database_instances o
+	       COALESCE((SELECT CASE WHEN o.no_database AND o.status = 'ACTIVE' THEN '' ELSE o.status END FROM database_instances o
 	                 WHERE o.container_id = c.id AND o.kind <> 'READ_REPLICA'
 	                 ORDER BY o.created_at, o.project_id LIMIT 1), '')
 	FROM projects c
@@ -204,7 +204,8 @@ const orgSlotHoldersSQL = `
 	           AND NOT EXISTS (SELECT 1 FROM apps a WHERE a.container_id = c.id)
 	           AND NOT EXISTS (SELECT 1 FROM sites s WHERE s.container_id = c.id))
 	UNION ALL
-	SELECT COALESCE(d.project_name, ''), d.status FROM database_instances d
+	SELECT COALESCE(d.project_name, ''), CASE WHEN d.no_database AND d.status = 'ACTIVE' THEN '' ELSE d.status END
+	FROM database_instances d
 	WHERE d.org_id = $1 AND d.kind <> 'READ_REPLICA'
 	  AND (d.status <> ALL($2) OR (d.status = $7 AND EXISTS (SELECT 1 FROM database_major_upgrades u WHERE u.project_id = d.project_id)))
 	  AND NOT EXISTS (SELECT 1 FROM projects p

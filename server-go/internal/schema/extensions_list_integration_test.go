@@ -18,6 +18,7 @@ import (
 // EXC-1083 against a real server: trusted, installed, owner and requirement
 // come from the catalogs, read as a login that is not a superuser.
 func TestExtensionListFollowsWhatTheLoginCanDo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	image := testimages.Postgres16Alpine
 	if err := imagepull.EnsureLocal(ctx, image); err != nil {

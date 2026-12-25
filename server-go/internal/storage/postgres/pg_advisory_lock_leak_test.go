@@ -25,6 +25,7 @@ func advisoryLocksHeld(t *testing.T, store *Store) int {
 // lock ended in, the pool must get every connection back and the key must be
 // free again, or the next caller is told "busy" forever.
 func TestAdvisoryLock_CancelledCallersLeakNeitherConnectionsNorLocks(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	store.DB().SetMaxOpenConns(3)
 	baseline := inUse(t, store)
@@ -69,6 +70,7 @@ func TestAdvisoryLock_CancelledCallersLeakNeitherConnectionsNorLocks(t *testing.
 // A release that cannot run its unlock (caller's context already done) must
 // not hand the connection back to the pool still holding the session lock.
 func TestAdvisoryLock_ReleaseWithDeadContextStillFreesTheKey(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	lock := NewAdvisoryLock(store.DB(), testLockKeyB)
 	lease, got, err := lock.Acquire(context.Background())

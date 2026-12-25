@@ -41,6 +41,7 @@ func assertAuthTablesRefused(t *testing.T, db *sql.DB) {
 }
 
 func TestAuthTables_OnlyAuthAdminReachesThem(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthServiceTables(t)
@@ -61,6 +62,7 @@ func TestAuthTables_OnlyAuthAdminReachesThem(t *testing.T) {
 // startup reconcile both do, takes them away, and the reconcile's probe sees
 // the project as pending until it has.
 func TestAuthTables_ReregistrationRevokesAnOlderProjectsGrants(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthServiceTables(t)

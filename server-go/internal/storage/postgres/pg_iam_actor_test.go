@@ -34,6 +34,7 @@ func wantRefusal(t *testing.T, what string, got, want error) {
 // An Admin is demoted and the demotion commits while the Admin's own request waits: the request
 // is decided on the right the Admin holds now.
 func TestDemotedAdminsRequestIsRefusedInsideTheTransaction(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	admin := env.member("u-adm", domain.OrgRoleAdmin)
 	target := env.member("u-dev", domain.OrgRoleDeveloper)

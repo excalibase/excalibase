@@ -74,6 +74,7 @@ func TestApplyMigration_BehindALockSaysBusyAndLinksTheGuide(t *testing.T) {
 }
 
 func TestApplyMigration_RetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	t.Parallel()
 	svc, release := lockedMigrationService(t)
 	svc.WithLockPolicy(schema.LockPolicy{Timeout: 200 * time.Millisecond, Retries: 10, Backoff: 100 * time.Millisecond})
 	time.AfterFunc(500*time.Millisecond, release)

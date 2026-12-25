@@ -22,15 +22,17 @@ import (
 // counted afterwards.
 
 func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_Postgres(t *testing.T) {
+	t.Parallel()
 	for _, documentDB := range []bool{false, true} {
-		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { failedPostgresRestoreKeepsRows(t, documentDB, false) })
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { t.Parallel(); failedPostgresRestoreKeepsRows(t, documentDB, false) })
 	}
 }
 
 // A restore that fails before the database it built has an archive is put back all the same.
 func TestARestoreThatFailedBeforeItsArchiveExistsGoesBack_Postgres(t *testing.T) {
+	t.Parallel()
 	for _, documentDB := range []bool{false, true} {
-		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { failedPostgresRestoreKeepsRows(t, documentDB, true) })
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { t.Parallel(); failedPostgresRestoreKeepsRows(t, documentDB, true) })
 	}
 }
 
@@ -236,6 +238,7 @@ func requireNoCustomerJobs(t *testing.T, container, ownerName, ownerPassword str
 }
 
 func TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)

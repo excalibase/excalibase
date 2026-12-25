@@ -44,6 +44,7 @@ func columnShape(t *testing.T, store *Store, table string) map[string]string {
 // The migration meets prod's hand-made table: it keeps every row, changes no
 // column, and the console works over it (EXC-757).
 func TestAdminConsoleMigrationConvergesOnProdsHandMadeTable(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	ctx := context.Background()
 	if err := store.migrateTo(migrationBeforeAdminConsole); err != nil {

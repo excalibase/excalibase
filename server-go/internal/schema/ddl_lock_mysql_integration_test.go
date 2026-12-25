@@ -50,6 +50,7 @@ func mysqlKV(t *testing.T) (single, script *sql.DB) {
 }
 
 func TestIntegration_MySQL_DDLBehindALockFailsFast(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	holdKVLock(t, single)
 
@@ -70,6 +71,7 @@ func TestIntegration_MySQL_DDLBehindALockFailsFast(t *testing.T) {
 }
 
 func TestIntegration_MySQL_RetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	release := holdKVLock(t, single)
 	time.AfterFunc(1500*time.Millisecond, release)
@@ -83,6 +85,7 @@ func TestIntegration_MySQL_RetrySucceedsOnceTheLockIsReleased(t *testing.T) {
 }
 
 func TestIntegration_MySQL_TheUsersOwnLockWaitTimeoutIsRespected(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	holdKVLock(t, single)
 
@@ -100,6 +103,7 @@ func TestIntegration_MySQL_TheUsersOwnLockWaitTimeoutIsRespected(t *testing.T) {
 }
 
 func TestIntegration_MySQL_ARetryDoesNotRerunAScript(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	holdKVLock(t, single)
 
@@ -118,6 +122,7 @@ func TestIntegration_MySQL_ARetryDoesNotRerunAScript(t *testing.T) {
 // A procedure that commits part of its work and then times out on a lock must
 // not be run again: its committed insert would repeat.
 func TestIntegration_MySQL_ACallThatCommitsPartIsNotRetried(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	for _, statement := range []string{
 		"CREATE TABLE audit_log (n int)",
@@ -176,6 +181,7 @@ func holdKVRow(t *testing.T, single, script *sql.DB) (release func()) {
 }
 
 func TestIntegration_MySQL_RowLockedDMLFailsFast(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	holdKVRow(t, single, script)
 
@@ -192,6 +198,7 @@ func TestIntegration_MySQL_RowLockedDMLFailsFast(t *testing.T) {
 }
 
 func TestIntegration_MySQL_RowLockedDMLRetrySucceedsOnceReleased(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	release := holdKVRow(t, single, script)
 	time.AfterFunc(1500*time.Millisecond, release)

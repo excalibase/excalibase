@@ -11,6 +11,7 @@ import (
 
 // EXC-1266: a real Loki takes the query's filters, and lines shipped with their newline come back without blanks.
 func TestRealLokiCountsTheDatabasesLinesOnly(t *testing.T) {
+	t.Parallel()
 	lokiURL := startCustomerLinesLoki(t)
 	quoting := strings.Replace(customerRecord(20), `"message":"mine 20"`, `"message":"\"user_name\":\"cnpg_metrics_exporter\" \"logger\":\"x\""`, 1)
 	var shipped []string

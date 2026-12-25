@@ -15,6 +15,7 @@ import (
 // probe finds it, and registering again takes the grants away; the owner keeps
 // them, since role management runs as the owner's login.
 func TestRoleFunctions_ReregistrationRevokesAnOlderProjectsAppGrants(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 
@@ -49,6 +50,7 @@ func TestRoleFunctions_ReregistrationRevokesAnOlderProjectsAppGrants(t *testing.
 // login's memberships as they were made there, with SET. The reconcile's probe
 // finds them and the registration SQL, run again, takes SET away.
 func TestRuntimeLogin_ProbeFindsAMembershipThatCanSetRole(t *testing.T) {
+	t.Parallel()
 	t.Run("postgres 16", func(t *testing.T) {
 		c, runtimeSQL := runtimeProbeCase(t, testimages.Postgres16)
 		// A role the owner's customers gave it is not what the check is about.

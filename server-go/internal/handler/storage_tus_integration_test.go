@@ -34,6 +34,7 @@ import (
 // AND records the metadata row, so it is indistinguishable from a presigned
 // upload on list/download. Gated behind the `integration` build tag.
 func TestTus_ResumableMultipartUpload_LandsObjectAndMetadata(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 

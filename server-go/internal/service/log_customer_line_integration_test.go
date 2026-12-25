@@ -85,6 +85,7 @@ func pushContainerLines(t *testing.T, lokiURL, container string, at time.Time, l
 
 // EXC-1080: against a real Loki, the Logs page and a drain read PostgreSQL's own text only.
 func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
+	t.Parallel()
 	lokiURL := startCustomerLinesLoki(t)
 	at := time.Now().Add(-time.Minute)
 	pushContainerLines(t, lokiURL, "postgres", at, sampleWarning, sampleManager, sampleError)
@@ -121,6 +122,7 @@ func TestRealLokiGivesTheCustomerOnlyTheDatabasesLines(t *testing.T) {
 // Against a real Loki, neither the Logs page, a search nor a drain carries a password, the operator's command, the
 // platform's records and statements, or the gateway's output.
 func TestRealLokiLinesHidePasswordsAndThePlatform(t *testing.T) {
+	t.Parallel()
 	lokiURL := startCustomerLinesLoki(t)
 	at := time.Now().Add(-time.Minute)
 	pushContainerLines(t, lokiURL, "postgres", at, alterRoleRecord, archiveFailed)

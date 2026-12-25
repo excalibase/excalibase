@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -24,6 +25,8 @@ func TestEmptyProjectCreateAtTheLimitNamesTheProjectsHoldingTheSlots(t *testing.
 	provSvc.SetOrgStore(world.store)
 	provSvc.SetProjectCap(func(context.Context, domain.TierType) (int, bool) { return 1, true })
 	deps := world.deps()
+	// As the real server: one service for the create route and the project containers, so one limit.
+	deps.provHandler = handler.NewProvisioningHandler(provSvc, world.store)
 	deps.containerProjects = buildContainerProjects(world.store, provSvc)
 	world.router = buildRouter(config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}, world.store, world.store, deps)
 

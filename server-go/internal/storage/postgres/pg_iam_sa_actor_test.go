@@ -62,6 +62,7 @@ func TestServiceAccountPolicyChangeReadsTheActorsAttachments(t *testing.T) {
 
 // The demotion of an Admin commits while the Admin's request waits: the request is decided on the right held now.
 func TestDemotedAdminsServiceAccountChangeIsRefusedInsideTheTransaction(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	admin := env.member("u-adm", domain.OrgRoleAdmin)
 	account := env.account("deployer")

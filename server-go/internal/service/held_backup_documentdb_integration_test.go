@@ -36,6 +36,7 @@ SELECT 'plain=' || count(*) FROM plain_table;
 //
 // Run: go test -tags=integration ./internal/service/ -run TestAHeldBackupOfARealDocumentDBDatabase -v
 func TestAHeldBackupOfARealDocumentDBDatabase(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)

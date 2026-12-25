@@ -102,6 +102,7 @@ func logLeakImages(t *testing.T, run func(t *testing.T, start func(*testing.T) *
 }
 
 func TestRoleSQLFailureLeavesNoPasswordInTheServerLog(t *testing.T) {
+	t.Parallel()
 	logLeakImages(t, func(t *testing.T, start func(*testing.T) *rolePostgres) {
 		pg := start(t)
 		c := newPlatformSchemaCaseOn(t, pg)
@@ -132,6 +133,7 @@ func TestRoleSQLFailureLeavesNoPasswordInTheServerLog(t *testing.T) {
 // the statement, to the server log and to the client, whose error becomes the
 // project's failure reason.
 func TestRoleSQLFailureInTheSettingBlockNamesNothing(t *testing.T) {
+	t.Parallel()
 	logLeakImages(t, func(t *testing.T, start func(*testing.T) *rolePostgres) {
 		pg := start(t)
 		password := generatePassword(32)
@@ -155,6 +157,7 @@ func TestRoleSQLFailureInTheSettingBlockNamesNothing(t *testing.T) {
 // An operator who turned statement logging on must not get the role SQL in it,
 // on a run that succeeds as much as on one that fails.
 func TestRoleSQLStaysOutOfALogThatRecordsEveryStatement(t *testing.T) {
+	t.Parallel()
 	logLeakImages(t, func(t *testing.T, start func(*testing.T) *rolePostgres) {
 		pg := start(t)
 		c := newPlatformSchemaCaseOn(t, pg)
@@ -187,6 +190,7 @@ func TestRoleSQLStaysOutOfALogThatRecordsEveryStatement(t *testing.T) {
 // so what the failed attempt logged are the passwords the project keeps. One
 // holder stops a GRANT, the other the very block that names a verifier.
 func TestRoleSQLLockTimeoutRetryLeavesNoPasswordInTheServerLog(t *testing.T) {
+	t.Parallel()
 	for name, holder := range map[string]struct {
 		statement  string
 		resetAdmin bool
@@ -260,6 +264,7 @@ func rotationOn(t *testing.T, pg *rolePostgres) (*ProvisioningService, *domain.D
 }
 
 func TestRotationLeavesNothingInALogThatRecordsEveryStatement(t *testing.T) {
+	t.Parallel()
 	logLeakImages(t, func(t *testing.T, start func(*testing.T) *rolePostgres) {
 		pg := start(t)
 		pg.psql(t, "CREATE ROLE rotated LOGIN PASSWORD 'old'")
@@ -427,6 +432,7 @@ func blockedRoleScript(t *testing.T, major string) (*rolePostgres, *platformSche
 // The customer's backend is the deadlock victim, under the customer's settings,
 // and its DETAIL prints what the other process is running.
 func TestDeadlockVictimDoesNotLogTheRoleScript(t *testing.T) {
+	t.Parallel()
 	pg, c, tx, done := blockedRoleScript(t, testimages.Postgres14)
 	waitForBlockedScript(t, c.admin)
 	time.Sleep(1300 * time.Millisecond) // past the script's own deadlock check

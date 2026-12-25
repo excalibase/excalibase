@@ -33,6 +33,7 @@ import (
 // LocalStack S3 endpoint. The S3 object is then downloaded and
 // verified to be a valid pg_basebackup tar (PG version banner check).
 func TestDockerBackupAdapter_IntegrationE2E(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker CLI required for integration test")
 	}

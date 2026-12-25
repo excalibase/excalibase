@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"sync"
@@ -85,4 +86,13 @@ func (s *Store) SeedDB() (*sql.DB, error) {
 	}
 	seedPools.Store(s, pool)
 	return pool, nil
+}
+
+// CloseForTests closes the store and the seed pool opened on it.
+func (s *Store) CloseForTests() error {
+	var seeds error
+	if pool, opened := seedPools.LoadAndDelete(s); opened {
+		seeds = pool.(*sql.DB).Close()
+	}
+	return errors.Join(seeds, s.Close())
 }

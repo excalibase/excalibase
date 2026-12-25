@@ -43,6 +43,7 @@ func setupConstraintShapes(t *testing.T) (*sql.DB, func()) {
 }
 
 func TestIntegration_GetColumns_AColumnInTwoUniqueConstraints(t *testing.T) {
+	t.Parallel()
 	appDB, cleanup := setupConstraintShapes(t)
 	defer cleanup()
 
@@ -68,6 +69,7 @@ func TestIntegration_GetColumns_AColumnInTwoUniqueConstraints(t *testing.T) {
 }
 
 func TestIntegration_GetColumns_CompositePrimaryKeyColumns(t *testing.T) {
+	t.Parallel()
 	appDB, cleanup := setupConstraintShapes(t)
 	defer cleanup()
 
@@ -86,6 +88,7 @@ func TestIntegration_GetColumns_CompositePrimaryKeyColumns(t *testing.T) {
 }
 
 func TestIntegration_GetRelationships_CompositeForeignKeyPairsColumns(t *testing.T) {
+	t.Parallel()
 	appDB, cleanup := setupConstraintShapes(t)
 	defer cleanup()
 

@@ -55,6 +55,7 @@ func hasColumn(t *testing.T, db *sql.DB, column string) bool {
 }
 
 func TestIntegration_ExecuteQuery_DDLBehindALockFailsFast(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -77,6 +78,7 @@ func TestIntegration_ExecuteQuery_DDLBehindALockFailsFast(t *testing.T) {
 }
 
 func TestIntegration_ExecuteQuery_RetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -95,6 +97,7 @@ func TestIntegration_ExecuteQuery_RetrySucceedsOnceTheLockIsReleased(t *testing.
 }
 
 func TestIntegration_ExecuteQuery_TheUsersOwnLockTimeoutIsRespected(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -128,6 +131,7 @@ func TestIntegration_ExecuteQuery_WithoutALockTheStatementRunsOnce(t *testing.T)
 }
 
 func TestIntegration_ExecuteDDL_BehindALockFailsFast(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -148,6 +152,7 @@ func TestIntegration_ExecuteDDL_BehindALockFailsFast(t *testing.T) {
 }
 
 func TestIntegration_ExecuteDDL_RetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -163,6 +168,7 @@ func TestIntegration_ExecuteDDL_RetrySucceedsOnceTheLockIsReleased(t *testing.T)
 }
 
 func TestIntegration_ExecuteDDL_TheUsersOwnLockTimeoutIsRespected(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -201,6 +207,7 @@ func TestIntegration_ExecuteDDL_LeavesNoLockTimeoutOnTheConnection(t *testing.T)
 }
 
 func TestIntegration_ExecuteDDL_ConcurrentIndexIsNotRetried(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -237,6 +244,7 @@ func holdWidgetsWrite(t *testing.T, superDB *sql.DB) (release func()) {
 // A concurrent build cut short by a lock timeout leaves an invalid index, so
 // it waits for older transactions however long the pool's own wait is.
 func TestIntegration_ExecuteDDL_ConcurrentIndexWaitsForAnOlderTransaction(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	appDB.SetMaxOpenConns(1)

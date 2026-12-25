@@ -11,6 +11,7 @@ import (
 // A DATE column is a day, not an instant: it leaves as 2026-01-02, while the
 // timestamp columns beside it keep their time (EXC-1104).
 func TestIntegration_ScanQueryRowsADateColumnIsADate(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -35,6 +36,7 @@ func TestIntegration_ScanQueryRowsADateColumnIsADate(t *testing.T) {
 // MySQL's pool reads temporal values as text, so its DATE is already a day;
 // this keeps it one.
 func TestIntegration_MySQLADateColumnIsADate(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlProject(t)
 	ctx := context.Background()
 

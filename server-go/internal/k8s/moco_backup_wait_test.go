@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -176,7 +177,7 @@ func runEgressWait(t *testing.T, store, database string) (string, error) {
 // database instance answer, and fails, naming what never answered, at its deadline.
 func TestMySQLEgressWaitScript(t *testing.T) {
 	if _, err := exec.LookPath("getent"); err != nil {
-		t.Skip("getent is not installed")
+		missingTool(t, "getent is not installed")
 	}
 	store, database := "127.0.0.1:"+answerOnLoopback(t), "localhost:"+answerOnLoopback(t)
 	if out, err := runEgressWait(t, store, database); err != nil || !strings.Contains(out, "egress answers") {
@@ -193,7 +194,7 @@ func TestMySQLEgressWaitScript(t *testing.T) {
 // A database that starts answering within the deadline is waited for.
 func TestMySQLEgressWaitScript_WaitsForALateAnswer(t *testing.T) {
 	if _, err := exec.LookPath("getent"); err != nil {
-		t.Skip("getent is not installed")
+		missingTool(t, "getent is not installed")
 	}
 	port := closedPort(t)
 	late := make(chan net.Listener, 1)
@@ -220,4 +221,14 @@ func TestMySQLEgressWaitScript_WaitsForALateAnswer(t *testing.T) {
 	if err != nil {
 		t.Errorf("late answer: err=%v out=%q", err, out)
 	}
+}
+
+// missingTool skips the test on a developer's machine and fails it in CI
+// (EXCALIBASE_REQUIRE_TOOLS), so a test cannot drop out of a run unnoticed.
+func missingTool(t *testing.T, message string) {
+	t.Helper()
+	if os.Getenv("EXCALIBASE_REQUIRE_TOOLS") == "1" {
+		t.Fatalf("%s (EXCALIBASE_REQUIRE_TOOLS is set)", message)
+	}
+	t.Skip(message)
 }

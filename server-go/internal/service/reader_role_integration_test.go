@@ -24,7 +24,10 @@ import (
 
 const readerPassword = "Reader-Password-1"
 
-func TestReaderRoleOnPostgres14(t *testing.T) { readerRoleSuite(t, testimages.Postgres14Alpine) }
+func TestReaderRoleOnPostgres14(t *testing.T) {
+	t.Parallel()
+	readerRoleSuite(t, testimages.Postgres14Alpine)
+}
 
 func TestReaderRoleOnPostgres17(t *testing.T) { readerRoleSuite(t, testimages.Postgres17Alpine) }
 
@@ -283,6 +286,7 @@ func TestTerminateRoleSessionsEndsOnlyThatRole(t *testing.T) {
 // On a standby, the script waits until it has replayed past the change and
 // then ends the role's sessions there; a position it never reaches fails.
 func TestAwaitReplayThenTerminateOnAStandby(t *testing.T) {
+	t.Parallel()
 	pg := startRolePostgresImage(t, testimages.Postgres16Alpine)
 	pg.psql(t, "CREATE ROLE held LOGIN PASSWORD 'Held-1'")
 	pg.startStandby(t)

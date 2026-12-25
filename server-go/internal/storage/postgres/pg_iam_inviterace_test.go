@@ -62,6 +62,7 @@ func (e *iamEnv) assertQuiet(person string) {
 
 // The invite's insert is open when the store reads the person: the store waits, then sees the member row.
 func TestAttachWaitsForAnInviteInFlight(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	person := env.rowTwoPerson("u-race-a")
 	second := env.policy("second", true)
@@ -81,6 +82,7 @@ func TestAttachWaitsForAnInviteInFlight(t *testing.T) {
 // The store's change is open when the invite inserts the row: the insert waits, so its clearing of
 // leftovers sees the store's rows.
 func TestInviteWaitsForAStoreChangeInFlight(t *testing.T) {
+	ownServer(t)
 	for name := range newIAMEnv(t).inviteWriters() {
 		t.Run(name, func(t *testing.T) {
 			env := newIAMEnv(t)
@@ -115,6 +117,7 @@ func TestInviteWaitsForAStoreChangeInFlight(t *testing.T) {
 
 // Whoever inserts a member row waits for a store change in flight, even one that then inserts nothing.
 func TestInviteOfAMemberWaitsAndThenAnswersAlreadyAMember(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	person := env.member("u-race-c", domain.OrgRoleDeveloper)
 	change := env.mustBegin()

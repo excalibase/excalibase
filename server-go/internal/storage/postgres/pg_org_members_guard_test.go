@@ -89,6 +89,7 @@ func TestChangeOrgMemberRefusesANonOwnerActingOnAnOwner(t *testing.T) {
 // change waits for the demotion and is then refused, because the roles are
 // read under the same row locks the demotion holds.
 func TestOwnerBeingDemotedWaitsAndIsThenRefusedOnAnotherOwner(t *testing.T) {
+	ownServer(t)
 	store, alice := setupOrgTest(t)
 	ctx := uncheckedCtx()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {

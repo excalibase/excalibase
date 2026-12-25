@@ -68,6 +68,7 @@ func (p *publicSchemaProject) ownerReadsIt() error {
 }
 
 func TestSchemaChange_PutsBackADroppedPublicSchema(t *testing.T) {
+	t.Parallel()
 	for name, image := range map[string]string{"16": testimages.Postgres16Alpine, "15": testimages.Postgres15Alpine} {
 		t.Run(name, func(t *testing.T) {
 			p := startPublicSchemaProject(t, image, true)

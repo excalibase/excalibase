@@ -116,6 +116,7 @@ func (c *standbyCase) promote(t *testing.T) {
 }
 
 func TestPlatformPasses_LeaveAStandbyAloneAndReachItOncePromoted(t *testing.T) {
+	t.Parallel()
 	c := newStandbyCase(t)
 	ctx := context.Background()
 

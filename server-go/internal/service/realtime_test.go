@@ -37,6 +37,7 @@ CREATE TABLE auth.users (id int PRIMARY KEY, password_hash text);
 // listing reflects an empty-publication start state: every user table
 // shows enabled=false because Phase 1 made the publication empty by default.
 func TestRealtimeService_ListTables_AllDisabledInitially(t *testing.T) {
+	t.Parallel()
 	db := realtimeTestDB(t)
 	svc := NewRealtimeService(db)
 

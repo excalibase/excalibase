@@ -15,6 +15,7 @@ import (
 // minutes, and one that leaked its connection would drain the pool the rest
 // of the control plane shares.
 func TestLifecycleLeaseReturnsItsConnection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := startPlatformPostgres(ctx, t)
 	claimer := NewAdvisoryOperationClaimer(
@@ -38,6 +39,7 @@ func TestLifecycleLeaseReturnsItsConnection(t *testing.T) {
 // first holds it — and a claim that loses must hold no connection, however
 // many times it loses.
 func TestASecondLifecycleOperationIsRefusedAndHoldsNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := startPlatformPostgres(ctx, t)
 	claimer := NewAdvisoryOperationClaimer(

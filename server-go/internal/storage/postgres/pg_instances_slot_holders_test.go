@@ -292,3 +292,40 @@ func TestASlotIsHeldByTheProjectBesideAFailedOneUntilThatOneIsDeleted(t *testing
 		t.Fatalf("a deleted project must not hold the slot: %v", err)
 	}
 }
+
+// EXC-1267: a project without a database is stored as ACTIVE with the no_database mark. It holds its slot, and
+// is named as holding one without a status, so the customer is not told an empty project is running.
+func TestOrgSlotHoldersNameAProjectWithoutADatabaseWithoutAStatus(t *testing.T) {
+	store := testStore(t)
+	const org = "org-empty-named"
+	empty := instanceRow("proj-empty001", org)
+	empty.NoDatabase = true
+	running := instanceRow("proj-running1", org)
+	for _, row := range []*domain.DatabaseInstance{empty, running} {
+		if err := store.Create(row); err != nil {
+			t.Fatalf("seed %s: %v", row.ProjectID, err)
+		}
+	}
+	want := []string{"proj-empty001|", "proj-running1|ACTIVE"}
+	assertHolders(t, store, org, want)
+
+	// The same for rows no live container counts.
+	mustExec(t, store, `UPDATE projects SET deleted_at = now() WHERE org_id = 'org-empty-named'`)
+	assertHolders(t, store, org, want)
+}
+
+func assertHolders(t *testing.T, store *Store, org string, want []string) {
+	t.Helper()
+	holders, err := store.OrgSlotHolders(org)
+	if err != nil {
+		t.Fatalf("OrgSlotHolders: %v", err)
+	}
+	var got []string
+	for _, h := range holders {
+		got = append(got, h.Name+"|"+h.Status)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("holders = %v, want %v", got, want)
+	}
+}

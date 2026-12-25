@@ -103,6 +103,7 @@ func TestCancellingOneDatabaseOfARunningProjectOnAFullPlan(t *testing.T) {
 }
 
 func TestCancellingADeletionNeverNeedsASecondSlotForTheSameProject(t *testing.T) {
+	t.Parallel()
 	for _, native := range []bool{false, true} {
 		kind := map[bool]string{false: "mirrored", true: "native"}[native]
 		for name, run := range map[string]func(*testing.T, *ProvisioningService, *postgres.Store, string, string){

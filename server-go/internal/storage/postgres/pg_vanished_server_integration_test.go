@@ -99,6 +99,7 @@ func execOn(db *sql.DB, query string) func() error {
 // up. Every pool must give up within the bound, and a statement already sent
 // must not be sent again: the server may commit it.
 func TestPlatformPools_AVanishedServerEndsEveryWait(t *testing.T) {
+	ownServer(t)
 	rig := startOnOwnNetwork(t)
 	ctx := context.Background()
 	store, err := New(rig.dsn)

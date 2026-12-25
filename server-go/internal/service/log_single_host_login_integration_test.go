@@ -19,6 +19,7 @@ import (
 // EXC-1207: on a real Postgres made before, the reload puts the login in each line, and what is then shown is
 // the customer's statement and not the platform's.
 func TestSingleHostLogsAreJudgedByLoginAfterAReload(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	sdk, docker, id := startPostgresAsBefore(ctx, t)

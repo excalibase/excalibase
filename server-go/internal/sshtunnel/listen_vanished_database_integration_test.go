@@ -15,6 +15,7 @@ import (
 // EXC-1039: keepalives do not run while sent bytes are unacknowledged, so a
 // listener that sends to a database that vanished waited about 16 minutes.
 func TestListener_ASendToAVanishedDatabaseGivesUp(t *testing.T) {
+	t.Parallel() // Waits out a real timeout on a network and servers of its own.
 	if runtime.GOOS != "linux" {
 		t.Skip("dials a container address, which only a Linux host routes to")
 	}

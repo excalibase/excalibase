@@ -19,6 +19,7 @@ import (
 //
 // Run: go test -tags=integration ./internal/service/ -run TestHostMySQLRestoredCopy -v
 func TestHostMySQLRestoredCopyHasNoSessionsFromTheSource(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)

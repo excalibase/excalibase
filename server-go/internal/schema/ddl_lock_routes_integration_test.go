@@ -29,6 +29,7 @@ func assertBusy(t *testing.T, err error, guide string, started time.Time) {
 }
 
 func TestIntegration_StructuredRoutesBehindALockSayBusy(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -61,6 +62,7 @@ func TestIntegration_StructuredRoutesBehindALockSayBusy(t *testing.T) {
 }
 
 func TestIntegration_StructuredRouteRetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ownedTable(t, appDB)
@@ -77,6 +79,7 @@ func TestIntegration_StructuredRouteRetrySucceedsOnceTheLockIsReleased(t *testin
 
 // The route's lock timeout must not stay on a pooled connection for the next caller.
 func TestIntegration_StructuredRouteLeavesNoLockTimeoutOnTheConnection(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	appDB.SetMaxOpenConns(1)
@@ -96,6 +99,7 @@ func TestIntegration_StructuredRouteLeavesNoLockTimeoutOnTheConnection(t *testin
 }
 
 func TestIntegration_MySQL_StructuredRouteBehindALockSaysBusy(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	holdKVLock(t, single)
 

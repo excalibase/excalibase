@@ -119,6 +119,7 @@ func (d *workDB) restart() {
 }
 
 func TestPostgresClientWorkOnARealPostgres(t *testing.T) {
+	t.Parallel()
 	for name, image := range map[string]struct{ ref, schema string }{
 		"18, extension in public":         {testimages.Postgres18, "public"},
 		"14, extension in its own schema": {testimages.Postgres14, "excalibase_stats"},
@@ -192,6 +193,7 @@ func (d *workDB) clientWorkCounts(before int64) int64 {
 
 // A statement still running is not counted yet; it moves every reading.
 func TestPostgresClientWorkSeesARunningStatement(t *testing.T) {
+	t.Parallel()
 	db := startWorkDB(t, testimages.Postgres18, "public")
 	done := make(chan error, 1)
 	go func() {
@@ -218,6 +220,7 @@ func TestPostgresClientWorkNeedsTheExtension(t *testing.T) {
 // The whole sweep on a test clock over a real database: daily direct work
 // keeps the project, a week with only the platform's work pauses it.
 func TestPostgresClientWorkDrivesTheSweep(t *testing.T) {
+	t.Parallel()
 	db := startWorkDB(t, testimages.Postgres18, "public")
 	f := newIdleFixture(t)
 	svc := NewProvisioningService(f.instances, provisioner.NewFactory(), nil)

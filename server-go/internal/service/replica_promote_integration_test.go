@@ -30,6 +30,7 @@ func replicationOf(t *testing.T, c *platformSchemaCase, role string) bool {
 // Only a login the source's replicas used is closed: a customer role that merely looks like one is not. Neither
 // "replicator" (the underscore would be a wildcard) nor a "replica_" role that cannot replicate is touched.
 func TestCloseCarriedLogins_ClosesOnlyAReplicationRoleOfThePrefix(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	mustExec(t, c.admin, `CREATE ROLE replica_streamer LOGIN REPLICATION PASSWORD 'carried-from-the-source'`)
 	mustExec(t, c.admin, `CREATE ROLE replicator LOGIN REPLICATION PASSWORD 'customer-owned'`)
@@ -104,6 +105,7 @@ func (c *platformSchemaCase) subscriptionEnabled(t *testing.T, database, name st
 // The promotion connects to one database, and a subscription belongs to the database it was made in. A
 // subscription in a customer database must be disabled where it lives, and one in another must not stop the rest.
 func TestCloseCarriedLogins_DisablesSubscriptionsInEveryDatabaseThroughThePromotionsOwnExec(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	mustExec(t, c.admin, `CREATE DATABASE "shop ""db"" -x"`)
 	mustExec(t, c.admin, `CREATE DATABASE "dbname=postgres"`)

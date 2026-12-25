@@ -104,6 +104,7 @@ func apply(svc *MigrationService, req domain.MigrationRequest) (*domain.Migratio
 // A script that outlasts the wait answers RUNNING, holds the lock and its tagged sessions while it runs, and ends
 // APPLIED with its time; a retry of its version in between gets the same run, and another version is busy.
 func TestRunner_ASlowScriptAnswersRunningThenEndsApplied(t *testing.T) {
+	t.Parallel()
 	env := newRunnerEnv(t)
 	svc := env.pod("pod-a")
 	script := "CREATE TABLE slow_done (id int); SELECT pg_sleep(3)"
@@ -147,6 +148,7 @@ func TestRunner_ASlowScriptAnswersRunningThenEndsApplied(t *testing.T) {
 }
 
 func TestRunner_APastTheLimitRunEndsFailedWithThePlainSentence(t *testing.T) {
+	t.Parallel()
 	env := newRunnerEnv(t)
 	svc := env.pod("pod-a")
 	svc.statementTimeout = time.Second
@@ -166,6 +168,7 @@ func TestRunner_APastTheLimitRunEndsFailedWithThePlainSentence(t *testing.T) {
 
 // Each statement is under the limit but the migration as a whole is not: the whole run has its cap too.
 func TestRunner_TheWholeRunHasTheLimitToo(t *testing.T) {
+	t.Parallel()
 	env := newRunnerEnv(t)
 	svc := env.pod("pod-a")
 	svc.statementTimeout = 2 * time.Second
@@ -245,6 +248,7 @@ func TestReaperOnARealDatabase_AfterAPodDiesTheStatementIsEndedAndTheRecordSaysR
 }
 
 func TestReaperOnARealDatabase_AnUnversionedRunSaysItMayBePartlyApplied(t *testing.T) {
+	t.Parallel()
 	env := newRunnerEnv(t)
 	_, rec := env.crashPod(t, "", "CREATE TABLE doomed_u (id int); SELECT pg_sleep(60)")
 	reaper := env.pod("pod-b")
@@ -259,6 +263,7 @@ func TestReaperOnARealDatabase_AnUnversionedRunSaysItMayBePartlyApplied(t *testi
 
 // Another pod's reaper leaves a run whose owner is beating alone, and the lock keeps the second pod out.
 func TestReaperOnARealDatabase_APodThatStillBeatsIsNotTouchedAndTwoPodsAreSerialised(t *testing.T) {
+	t.Parallel()
 	env := newRunnerEnv(t)
 	podA := env.pod("pod-a")
 	rec, err := apply(podA, domain.MigrationRequest{Version: "V1", SQL: "CREATE TABLE alive (id int); SELECT pg_sleep(4)"})
@@ -284,6 +289,7 @@ func TestReaperOnARealDatabase_APodThatStillBeatsIsNotTouchedAndTwoPodsAreSerial
 // Cut off from the platform database, a pod stops its own statement: the database rolls it back before another pod
 // would call it dead.
 func TestRunner_TwoFailedHeartbeatsEndTheStatementAndLeaveNoPartialDDL(t *testing.T) {
+	t.Parallel()
 	env := newRunnerEnv(t)
 	svc := env.pod("pod-a")
 	svc.history = NewMigrationHistory(&heartbeatFails{MigrationHistoryStore: env.table}, env.root)
