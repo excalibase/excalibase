@@ -69,17 +69,19 @@ func (s *MySQLBinlogSweep) holdFirst(ctx context.Context, inst *domain.DatabaseI
 // firstBackup backs a database never backed up: nothing is uploaded, and so nothing removed,
 // until there is a backup to upload after.
 func (s *MySQLBinlogSweep) firstBackup(ctx context.Context, inst *domain.DatabaseInstance) {
-	s.mu.Lock()
-	tried, asked := s.firstTried[inst.ProjectID]
-	s.mu.Unlock()
-	if asked && s.now().Sub(tried) < mysqlFirstBackupRetry {
-		return
-	}
 	cluster, err := s.adapter.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil || !k8s.HasDiskRoom(cluster) {
 		return
 	}
 	if at, _, _ := unstructured.NestedString(cluster.Object, cnpgStatusField, mocoBackupField, "time"); at != "" {
+		return
+	}
+	// The wait is for one server: a restore builds another under the same name, which is asked at once (EXC-1268).
+	server := inst.ProjectID + "/" + string(cluster.GetUID())
+	s.mu.Lock()
+	tried, asked := s.firstTried[server]
+	s.mu.Unlock()
+	if asked && s.now().Sub(tried) < mysqlFirstBackupRetry {
 		return
 	}
 	if _, err := s.adapter.TriggerManual(ctx, inst); err != nil {
@@ -88,7 +90,7 @@ func (s *MySQLBinlogSweep) firstBackup(ctx context.Context, inst *domain.Databas
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.firstTried[inst.ProjectID] = s.now()
+	s.firstTried[server] = s.now()
 }
 
 // watchPile keeps the staff alert in step with a project whose logs stay.

@@ -201,7 +201,7 @@ type MySQLBinlogSweep struct {
 	tries   map[string]backupTries
 	owed    map[string]bool
 	checked map[string]bool
-	// firstTried and stuckSince are by project, under mu: the first backup asked for, and since
+	// firstTried (by project and server) and stuckSince (by project), under mu: the first backup asked for, and since
 	// when the logs could not be removed.
 	firstTried map[string]time.Time
 	stuckSince map[string]time.Time
