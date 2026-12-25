@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
@@ -28,15 +29,20 @@ type stallRig struct {
 	server *httptest.Server
 	// routes are the three download routes of the one object: signed, public and public origin.
 	routes map[string]string
+	// storeAsked closes when the store gets the GET.
+	storeAsked chan struct{}
 	// storeDone closes when the store's GET handler returns, which it does once the platform gives the read up.
 	storeDone chan struct{}
+	// answered gets the status of the first download the platform has finished serving.
+	answered chan int
 }
 
 func newStallRig(t *testing.T, stall time.Duration, get func(w http.ResponseWriter, r *http.Request)) *stallRig {
 	t.Helper()
-	rig := &stallRig{storeDone: make(chan struct{})}
+	rig := &stallRig{storeAsked: make(chan struct{}), storeDone: make(chan struct{}), answered: make(chan int, 1)}
 	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(rig.storeDone)
+		close(rig.storeAsked)
 		get(w, r)
 	}))
 	t.Cleanup(objects.Close)
@@ -76,8 +82,20 @@ func newStallRig(t *testing.T, stall time.Duration, get func(w http.ResponseWrit
 		"public":        "/storage/v1/object/public/" + stalledProject + "/files/" + stalledKey,
 		"public origin": "/storage/v1/public-origin/projects/" + stalledProject + "/buckets/" + bucket.ID + "/" + stalledKey,
 	}
-	rig.server = behindTheRouterMiddleware(t, r)
+	rig.server = behindTheRouterMiddleware(t, reportingStatus(r, rig.answered))
 	return rig
+}
+
+// reportingStatus sends the status next answered with, once it has returned.
+func reportingStatus(next http.Handler, answered chan<- int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wrapped := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(wrapped, r)
+		select {
+		case answered <- wrapped.Status():
+		default:
+		}
+	})
 }
 
 // storeSends answers a GET with size bytes, for as long as they are taken.
@@ -154,34 +172,71 @@ func TestAFileDownloadLetsASlowClientFinish(t *testing.T) {
 }
 
 func TestAFileDownloadCutsAStoreThatGoesSilent(t *testing.T) {
-	for silence, get := range map[string]func(http.ResponseWriter, *http.Request){
-		"mid body": func(w http.ResponseWriter, r *http.Request) {
+	for silence, store := range map[string]silentStore{
+		"mid body": {answersFirst: true, get: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Length", "10")
 			_, _ = w.Write([]byte("1"))
 			_ = http.NewResponseController(w).Flush()
 			<-r.Context().Done()
-		},
-		"before the answer": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		}},
+		"before the answer": {get: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }},
 	} {
 		t.Run(silence, func(t *testing.T) {
 			forEachDownloadRoute(t, func(t *testing.T, name string) {
-				rig := newStallRig(t, 200*time.Millisecond, get)
-				// The client waits for as long as the test runs, so only the platform can give the store up.
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, rig.server.URL+rig.routes[name], nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				go func() {
-					resp, err := http.DefaultClient.Do(req)
-					if err == nil {
-						_, _ = io.Copy(io.Discard, resp.Body)
-						_ = resp.Body.Close()
+				// A busy machine can spend the whole stall time before the store is asked or has answered. That
+				// attempt cuts no store gone silent, so it is made again with more time.
+				for stall := 200 * time.Millisecond; stall < 5*time.Second; stall *= 2 {
+					if cutsSilentStore(t, name, stall, store) {
+						return
 					}
-				}()
-				awaitStoreGivenUp(t, rig, "a silent store holds the download open")
+					t.Logf("stall %s ran out before the store had done its part", stall)
+				}
+				t.Fatal("setup: the store never got to go silent")
 			})
 		})
 	}
+}
+
+type silentStore struct {
+	get func(http.ResponseWriter, *http.Request)
+	// answersFirst is set when the store answers before it goes silent: the platform must have got that answer.
+	answersFirst bool
+}
+
+// cutsSilentStore downloads once through a store that goes silent and fails the test unless the platform gives the
+// store up. It answers false when the stall time ran out before the store had done its part.
+func cutsSilentStore(t *testing.T, name string, stall time.Duration, store silentStore) bool {
+	t.Helper()
+	rig := newStallRig(t, stall, store.get)
+	// The client waits for as long as the test runs, so only the platform can give the store up.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rig.server.URL+rig.routes[name], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}()
+	var status int
+	select {
+	case status = <-rig.answered:
+	case <-time.After(stall + 10*time.Second):
+		t.Fatal("a silent store holds the download open")
+	}
+	select {
+	case <-rig.storeAsked:
+	default:
+		return false
+	}
+	// No status or 200 is a download that began, so the store's answer arrived; otherwise the open was cut.
+	if store.answersFirst && status != 0 && status != http.StatusOK {
+		return false
+	}
+	awaitStoreGivenUp(t, rig, "a silent store holds the download open")
+	return true
 }
