@@ -1,5 +1,8 @@
 -- EXC-1301: ownership of an organization is not handed over for some days after the account's password,
 -- address or second step changed, and an undone change of address takes back what was handed over.
+-- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a write on this table
+SET LOCAL lock_timeout = '10s';
+
 -- old-binary-safe: a new nullable column; the old release neither reads nor writes it
 ALTER TABLE users ADD COLUMN IF NOT EXISTS security_changed_at TIMESTAMPTZ;
 
