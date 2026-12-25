@@ -10,3 +10,4 @@ planbudget | money: the plan's CPU/RAM/disk budget; owner-held
 limitedtrial | customer-stopping: new accounts limited until verified; owner-held
 suspensionemails | customer-stopping: mail sent when an admin suspends an account; owner-held
 sshbastion | needs a public port, so an operator must be able to leave it off
+workflows | a new engine that runs customer-defined work in the control plane, so it ships dark; agreed 2026-11-04

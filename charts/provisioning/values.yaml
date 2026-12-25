@@ -163,6 +163,8 @@ env:
   # FREELIMITS_FREE_DENY_WEBSOCKET (default false) and the STANDARD pair set its numbers. Needs the
   # CNI's bandwidth manager (Cilium bandwidthManager.enabled), or the annotation is ignored.
   FEATURE_FREELIMITS: "false"
+  # Workflows (EXC-295): multi-step runs stored in the platform database. Off until "true".
+  FEATURE_WORKFLOWS: "false"
   # The document watcher's image, a watcher release with document mode, pinned by digest (watcher main-4c866e8).
   DOCUMENTDB_WATCHER_IMAGE: "docker.io/excalibase/excalibase-watcher-go:main-4c866e8@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216"
 
