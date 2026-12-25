@@ -229,7 +229,8 @@ function GoesBackNote() {
   return (
     <div data-testid="restore-goes-back" className="text-sm text-text-secondary space-y-1">
       <p>API keys made after the restore point are gone.</p>
-      <p>Users, their passwords and whether they can sign in are as they were then, and so are database logins you made with SQL.</p>
+      <p>Everyone using your app signs in again, and users deleted or passwords changed since the restore point come back as they were.</p>
+      <p>Whether a user can sign in, and database logins you made with SQL, are as they were then too.</p>
       <p>API keys you revoked stay revoked.</p>
       <p>If you replaced a key since the restore point, make a new one after the restore.</p>
     </div>

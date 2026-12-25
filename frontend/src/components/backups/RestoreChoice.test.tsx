@@ -56,7 +56,8 @@ describe('the choice of where to restore', () => {
 
     const note = screen.getByTestId('restore-goes-back');
     expect(note).toHaveTextContent('API keys made after the restore point are gone.');
-    expect(note).toHaveTextContent('Users, their passwords and whether they can sign in are as they were then, and so are database logins you made with SQL.');
+    expect(note).toHaveTextContent('Everyone using your app signs in again, and users deleted or passwords changed since the restore point come back as they were.');
+    expect(note).toHaveTextContent('Whether a user can sign in, and database logins you made with SQL, are as they were then too.');
     expect(note).toHaveTextContent('API keys you revoked stay revoked.');
     expect(note).toHaveTextContent('If you replaced a key since the restore point, make a new one after the restore.');
 

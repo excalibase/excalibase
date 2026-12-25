@@ -32,16 +32,22 @@ const MySQLAuthAdminPrivileges = "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER,
 // tables, and a cluster restored from an older backup still carries it.
 const MySQLAppAuthRevokeSQL = "REVOKE IF EXISTS ALL PRIVILEGES ON `" + MySQLAuthDatabase + "`.* FROM '" + MySQLUserApp + "'@'%' IGNORE UNKNOWN USER;"
 
-// MySQLEndUserSessionsRevokeSQL ends what the source project issued the end
-// users of a copy restored from its backup, sign-ins in flight included
-// (EXC-662), keeping the users (EXC-635).
+// MySQLEndUserSignInsEndSQL ends what a restored database holds of its end
+// users' sign-ins, one-time links and codes, sign-ins in flight included
+// (EXC-662), keeping the users (EXC-635) and the API keys (EXC-1292).
 // Tables the auth service has not created yet are skipped.
-var MySQLEndUserSessionsRevokeSQL = mysqlIfAuthTable("refresh_tokens", "DELETE FROM `auth`.`refresh_tokens`") +
+var MySQLEndUserSignInsEndSQL = mysqlIfAuthTable("refresh_tokens", "DELETE FROM `auth`.`refresh_tokens`") +
 	mysqlIfAuthTable("password_reset_tokens", "DELETE FROM `auth`.`password_reset_tokens`") +
 	mysqlIfAuthTable("email_verification_tokens", "DELETE FROM `auth`.`email_verification_tokens`") +
+	mysqlIfAuthTable("email_change_tokens", "DELETE FROM `auth`.`email_change_tokens`") +
 	mysqlIfAuthTable("email_otps", "DELETE FROM `auth`.`email_otps`") +
 	mysqlIfAuthTable("auth_codes", "DELETE FROM `auth`.`auth_codes`") +
 	mysqlIfAuthTable("flow_states", "DELETE FROM `auth`.`flow_states`") +
+	mysqlIfAuthTable("mfa_challenges", "DELETE FROM `auth`.`mfa_challenges`")
+
+// MySQLEndUserSessionsRevokeSQL ends, in a copy restored into a new project,
+// the sign-ins and the source's API keys.
+var MySQLEndUserSessionsRevokeSQL = MySQLEndUserSignInsEndSQL +
 	mysqlIfAuthTable("api_keys", "UPDATE `auth`.`api_keys` SET revoked_at = UTC_TIMESTAMP(6) WHERE revoked_at IS NULL")
 
 // mysqlIfAuthTable runs statement when the auth database holds table.
