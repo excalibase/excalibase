@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -20,7 +21,8 @@ func readyRuntimePod(name string, spec DenoRuntimeSpec) *corev1.Pod {
 // EXC-1290: the pod that serves may go on serving only when everything that must be in force is in it
 // already. Anything else, and anything that cannot be read, means wait.
 func TestDenoRuntimeServable(t *testing.T) {
-	wanted := DenoRuntimeSpec{Image: newRuntime, RuntimeSecret: "s", AllowedHosts: []string{"a.example.com"}}
+	wanted := DenoRuntimeSpec{Image: newRuntime, RuntimeSecret: "s", AllowedHosts: []string{"a.example.com"},
+		EgressBitsPerSecond: 2_000_000}
 	pod := func(change func(*DenoRuntimeSpec), edit func(*corev1.Pod)) *corev1.Pod {
 		spec := wanted
 		spec.Image = oldRuntime
@@ -33,7 +35,11 @@ func TestDenoRuntimeServable(t *testing.T) {
 		}
 		return p
 	}
+	capped := func(bits int64) func(*DenoRuntimeSpec) {
+		return func(s *DenoRuntimeSpec) { s.EgressBitsPerSecond = bits }
+	}
 	now := metav1.Now()
+	mounted := true
 	for name, tc := range map[string]struct {
 		pods []*corev1.Pod
 		want bool
@@ -52,6 +58,15 @@ func TestDenoRuntimeServable(t *testing.T) {
 		"no fence":            {[]*corev1.Pod{pod(nil, func(p *corev1.Pod) { p.Spec.InitContainers = nil })}, false},
 		"not hardened":        {[]*corev1.Pod{pod(nil, func(p *corev1.Pod) { p.Spec.Containers[0].SecurityContext = nil })}, false},
 		"one of two is stale": {[]*corev1.Pod{pod(nil, nil), readyRuntimePod("stale", DenoRuntimeSpec{Image: oldRuntime, RuntimeSecret: "s"})}, false},
+		"no bandwidth cap":    {[]*corev1.Pod{pod(capped(0), nil)}, false},
+		"a looser cap":        {[]*corev1.Pod{pod(capped(3_000_000), nil)}, false},
+		"a tighter cap":       {[]*corev1.Pod{pod(capped(1_000_000), nil)}, true},
+		"an unreadable cap": {[]*corev1.Pod{pod(nil, func(p *corev1.Pod) {
+			p.Annotations = maps.Clone(p.Annotations)
+			p.Annotations[egressBandwidthAnnotation] = "fast"
+		})}, false},
+		"the account token mounted":  {[]*corev1.Pod{pod(nil, func(p *corev1.Pod) { p.Spec.AutomountServiceAccountToken = &mounted })}, false},
+		"the token setting left out": {[]*corev1.Pod{pod(nil, func(p *corev1.Pod) { p.Spec.AutomountServiceAccountToken = nil })}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := clusterWithPods(t, tc.pods)
@@ -72,4 +87,14 @@ func clusterWithPods(t *testing.T, pods []*corev1.Pod) *Client {
 		}
 	}
 	return c
+}
+
+// A plan with no cap leaves nothing to hold an earlier, capped pod back.
+func TestACappedPodServesAPlanWithNoCap(t *testing.T) {
+	spec := DenoRuntimeSpec{Image: oldRuntime, RuntimeSecret: "s", EgressBitsPerSecond: 1_000_000}
+	c := clusterWithPods(t, []*corev1.Pod{readyRuntimePod("old", spec)})
+	spec.EgressBitsPerSecond = 0
+	if got, err := c.DenoRuntimeServable(context.Background(), egressNS, spec); err != nil || !got {
+		t.Fatalf("servable %v (%v), want true", got, err)
+	}
 }
