@@ -105,6 +105,8 @@ type StudioEmailRevert struct {
 	// DatabasesRestoring says another account's deletion had scheduled databases of those organizations,
 	// which are being brought back.
 	DatabasesRestoring bool
+	// OwnershipTaken names who each of those organizations was taken back from, to be told.
+	OwnershipTaken []TakenOwnership
 	// SDKKeys are the account's SDK keys and those of the members it removed; the auth service holds them,
 	// so they are revoked there after the commit. Each stays on the ledger, pending, until auth revokes it.
 	SDKKeys []SDKKeyMade
@@ -112,6 +114,12 @@ type StudioEmailRevert struct {
 	SDKKeysNotRevoked int
 	// Listed counts, by kind, the access changes the undo recorded for review instead of rolling back.
 	Listed map[string]int
+}
+
+// TakenOwnership is an organization an undo took back, and the address of the account that owned it until then.
+type TakenOwnership struct {
+	OrgName string
+	Email   string
 }
 
 // SDKKeyMade is an SDK key a Studio account made; excalibase-auth mints and keeps the key.

@@ -89,6 +89,10 @@ func (m *StudioAccountMailer) Reverted(userID string, undone *domain.StudioEmail
 		SecondStepRemoved: undone.SecondStepRemoved, OwnershipReturned: undone.OwnershipReturned, DatabasesRestoring: undone.DatabasesRestoring, Revoked: revokedCounts(undone), NotRevoked: notRevokedCount(undone),
 		Listed: listedCounts(undone.Listed), ReviewURL: m.studioURL + studioSecurityPath}
 	m.send("studio_email_reverted", userID, data, email.BuildStudioEmailRevertedEmail)
+	for _, taken := range undone.OwnershipTaken {
+		m.send("studio_ownership_taken_back", userID, email.StudioAccountMailData{UserEmail: taken.Email, OrgName: taken.OrgName},
+			email.BuildStudioOwnershipTakenBackEmail)
+	}
 }
 
 // send builds and sends one mail in the background. Failures are logged by

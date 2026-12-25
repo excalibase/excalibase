@@ -16,6 +16,7 @@ import (
 const (
 	// The organization rows are held FOR UPDATE, as a transfer holds them, in id order and before any member lock.
 	handedOverOrgsSQL = `SELECT o.id, o.name FROM orgs o WHERE o.owner_id <> $1 AND EXISTS (SELECT 1 FROM org_ownership_transfers t WHERE t.org_id = o.id AND t.from_user_id = $1 AND t.transferred_at >= $2) ORDER BY o.id FOR UPDATE OF o`
+	orgOwnerEmailSQL  = `SELECT u.email FROM orgs o JOIN users u ON u.id = o.owner_id WHERE o.id = $1`
 	returnOrgSQL      = `UPDATE orgs SET owner_id = $2, updated_at = $3 WHERE id = $1`
 )
 
@@ -109,11 +110,22 @@ func returnOwnership(ctx context.Context, tx *sql.Tx, scope revokeScope, undone 
 		if err := writeAccess(ctx, tx, who, have, want); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, returnOrgSQL, org.id, scope.userID, scope.now); err != nil {
+		if err := moveOwnerBack(ctx, tx, scope, org, undone); err != nil {
 			return err
 		}
 		scope.held[org.id].roles[scope.userID] = domain.OrgRoleOwner
 		undone.OwnershipReturned = append(undone.OwnershipReturned, org.name)
 	}
 	return nil
+}
+
+// moveOwnerBack makes the account accountable for the organization again, noting whom it is taken from.
+func moveOwnerBack(ctx context.Context, tx *sql.Tx, scope revokeScope, org handedOverOrg, undone *domain.StudioEmailRevert) error {
+	taken := domain.TakenOwnership{OrgName: org.name}
+	if err := tx.QueryRowContext(ctx, orgOwnerEmailSQL, org.id).Scan(&taken.Email); err != nil {
+		return err
+	}
+	undone.OwnershipTaken = append(undone.OwnershipTaken, taken)
+	_, err := tx.ExecContext(ctx, returnOrgSQL, org.id, scope.userID, scope.now)
+	return err
 }

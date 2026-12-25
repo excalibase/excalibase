@@ -59,9 +59,9 @@ func TestPostgres_TransferIsHeldAfterASignInChange(t *testing.T) {
 		w.must(w.pg.ConfirmStudioMFA(ctx, alice, 1, []string{"code"}, time.Now()))
 	}
 	changes := map[string]func(ctx context.Context, w *world){
-		"password":       func(ctx context.Context, w *world) { w.must(w.pg.UpdateUserPassword(ctx, alice, "new-hash")) },
-		"address":        func(ctx context.Context, w *world) { w.moveAddress(ctx, time.Now()) },
-		"second step on": enrol,
+		"password": func(ctx context.Context, w *world) { w.must(w.pg.UpdateUserPassword(ctx, alice, "new-hash")) },
+		"address":            func(ctx context.Context, w *world) { w.moveAddress(ctx, time.Now()) },
+		"second step on":     enrol,
 		"second step off": func(ctx context.Context, w *world) {
 			enrol(ctx, w)
 			w.exec(`UPDATE users SET security_changed_at = NULL WHERE id = $1`, alice)
@@ -119,6 +119,7 @@ func TestPostgres_UndoGivesBackAnOrgHandedOver(t *testing.T) {
 			_, err := w.store.TransferOwnership(ctx, orgTeam, alice, dave)
 			w.must(err)
 			c.meanwhile(ctx, w)
+			holder := w.ownerOf(orgTeam)
 			w.moveAddress(ctx, time.Now())
 
 			undone := w.undo(ctx)
@@ -134,6 +135,10 @@ func TestPostgres_UndoGivesBackAnOrgHandedOver(t *testing.T) {
 			}
 			if len(undone.OwnershipReturned) != 1 || undone.OwnershipReturned[0] != orgTeam {
 				t.Fatalf("returned %v", undone.OwnershipReturned)
+			}
+			want := domain.TakenOwnership{OrgName: orgTeam, Email: holder + "@example.test"}
+			if len(undone.OwnershipTaken) != 1 || undone.OwnershipTaken[0] != want {
+				t.Fatalf("taken back from %+v, want %+v", undone.OwnershipTaken, want)
 			}
 			if w.ownerOf(orgOther) != frank {
 				t.Fatal("the undo touched an org the account never owned")

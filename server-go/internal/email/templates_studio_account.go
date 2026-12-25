@@ -22,6 +22,8 @@ type StudioAccountMailData struct {
 	OwnershipReturned []string
 	// DatabasesRestoring says databases of those organizations are being brought back from another account's deletion.
 	DatabasesRestoring bool
+	// OrgName is the organization taken back, in the mail to the account it was taken from.
+	OrgName string
 	// Revoked counts what else an undo took, one "<count> <kind>" per kind it took any of.
 	Revoked []string
 	// NotRevoked names the SDK keys an undo could not revoke, empty when there are none.
@@ -110,6 +112,15 @@ Choose a new password at {{.LinkURL}} before you sign in again.
 If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.
 `
 
+const studioOwnershipTakenBackHTML = studioAccountHTMLOpen + `<p>Ownership of {{.OrgName}} on {{.ProductName}} went back to its previous owner, who undid a change to their account. You are no longer its accountable owner. This mail went to {{.UserEmail}}.</p>
+<p>If this was not expected, contact support.</p>
+` + studioAccountHTMLClose
+
+const studioOwnershipTakenBackText = `Ownership of {{.OrgName}} on {{.ProductName}} went back to its previous owner, who undid a change to their account. You are no longer its accountable owner. This mail went to {{.UserEmail}}.
+
+If this was not expected, contact support.
+`
+
 const studioSignInLinkedHTML = studioAccountHTMLOpen + `<p>{{.ProviderLabel}} sign-in was added to your {{.ProductName}} account ({{.UserEmail}}) on {{.LinkedAt}}. That {{.ProviderLabel}} account can now sign in to it.</p>
 {{if .PasswordRemoved}}<p>Your address had not been confirmed, so the old password was removed and every session was signed out. Use "Forgot password" on the sign-in page to set a new one.</p>
 {{end}}<p>If this was not you, secure your email and your {{.ProviderLabel}} account, sign out your other sessions and turn on two-step sign-in, then contact {{if .SupportEmail}}{{.SupportEmail}}{{else}}support{{end}}. Changing your password does not remove this sign-in.</p>
@@ -179,7 +190,30 @@ func BuildStudioEmailChangedEmail(d StudioAccountMailData) (Message, error) {
 
 // BuildStudioEmailRevertedEmail tells the restored address the change was undone and a new password is needed.
 func BuildStudioEmailRevertedEmail(d StudioAccountMailData) (Message, error) {
+	names := make([]string, len(d.OwnershipReturned))
+	for i, name := range d.OwnershipReturned {
+		names[i] = mailOrgName(name)
+	}
+	d.OwnershipReturned = names
 	return buildStudioAccountMail(d, true, studioEmailRevertedHTML, studioEmailRevertedText, accountSubject("A change of address was undone on your "), "studio_email_reverted")
+}
+
+// mailOrgName is an organization's name in a security mail: cut down as a project's name is, so a name
+// someone chose carries no markup and no link.
+func mailOrgName(name string) string {
+	if plain := PlainProjectName(name); plain != "" {
+		return plain
+	}
+	return "an organization"
+}
+
+// BuildStudioOwnershipTakenBackEmail tells the account an undo took an organization back from.
+func BuildStudioOwnershipTakenBackEmail(d StudioAccountMailData) (Message, error) {
+	d.OrgName = mailOrgName(d.OrgName)
+	subject := func(product string) string {
+		return "Ownership of " + d.OrgName + " on " + product + " went back to its previous owner"
+	}
+	return buildStudioAccountMail(d, false, studioOwnershipTakenBackHTML, studioOwnershipTakenBackText, subject, "studio_ownership_taken_back")
 }
 
 // BuildStudioSignInLinkedEmail tells an existing account that Google or GitHub can now sign in to it.
