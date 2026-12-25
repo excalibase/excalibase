@@ -56,7 +56,7 @@ Module state can be gone at any call. The runtime starts a new worker:
 | it does not answer the ping in 2 s, or never began a call within the limit | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
 | it crashes (an uncaught error) | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
 | no call for `EXCALIBASE_WARM_IDLE_TTL_MS` (ten minutes; `0` turns this off) | none are running |
-| a call waits for a place and this worker has no call, or has held its place for half a second | finish |
+| a call waits for a place and this worker has no call, or first answered half a second ago (2 s after its start if it has not answered) | finish |
 
 A function that is deleted stops its workers and its running calls fail.
 
@@ -90,8 +90,8 @@ own and runs the version that is live when it gets one.
 
 ### More busy functions than places
 
-They take turns. While a call waits for a place, a worker that has held one for
-half a second (or has no call) takes no new calls, finishes the ones it has and
+They take turns. While a call waits for a place, a worker that first answered
+half a second ago (or has no call, or has not answered within 2 s) takes no new calls, finishes the ones it has and
 stops; that function's next calls wait for a place in the same line. So the
 module state of such functions is lost often, and a long call keeps the place,
 and the new calls of its function, waiting until it ends; a call that waits more

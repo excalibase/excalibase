@@ -5,7 +5,7 @@ import { assertEquals, assertNotEquals } from "https://deno.land/std@0.224.0/ass
 import { makeUnsignedJwt, type RuntimeHandle, startRuntime } from "./harness.ts";
 import { ReusedWorker, reuseLimits } from "../runtime/reused_worker.ts";
 import { BusyError } from "../runtime/worker_slots.ts";
-import { pickToLeave } from "../runtime/rotation.ts";
+import { MIN_HOLD_MS, pickToLeave, UNANSWERED_HOLD_MS } from "../runtime/rotation.ts";
 
 const NO_SANITIZE = { sanitizeOps: false, sanitizeResources: false };
 
@@ -331,11 +331,35 @@ reuseTest("more busy functions than places are all answered, many calls to a wor
 });
 
 Deno.test("workers leave idle first, then busy ones, those waiting for their own calls last, oldest first", () => {
-  const holder = (name: string, since: number, busy: boolean, waiting = false) => ({ name, since, lastUsed: 0, busy, waiting });
+  const holder = (name: string, since: number, busy: boolean, waiting = false) => ({ name, since, answered: true, lastUsed: 0, busy, waiting });
   const all = [holder("young", 900, true), holder("waits", 0, true, true), holder("busy", 100, true), holder("old", 0, true), holder("idle", 900, false)];
   assertEquals(pickToLeave(all, 9, 1000).map((h) => h.name), ["idle", "old", "busy", "waits"]);
   assertEquals(pickToLeave(all, 1, 1000).map((h) => h.name), ["idle"]);
   assertEquals(pickToLeave(all, -1, 1000), []);
+  // Not answered yet: it stays past a turn, but not for as long as it likes.
+  const starting = { ...holder("starting", 0, true), answered: false };
+  assertEquals(pickToLeave([starting], 1, MIN_HOLD_MS), []);
+  assertEquals(pickToLeave([starting], 1, UNANSWERED_HOLD_MS).length, 1);
+});
+
+// A new worker here answers its first calls only after longer than a turn lasts, as one does on a small or
+// instrumented machine.
+const SLOW_FIRST = `
+const boot = crypto.randomUUID();
+const warm = new Promise((r) => setTimeout(r, 800));
+export default async () => { await warm; await new Promise((r) => setTimeout(r, 5)); return Response.json({ boot }); };
+`;
+
+reuseTest("a worker's turn counts from its first answer, not from its start", { maxRequestWorkers: 2 }, async (rt) => {
+  const ids = ["p__a", "p__b", "p__c"];
+  for (const id of ids) assertEquals((await rt.deploy(id, SLOW_FIRST)).status, 201);
+  const busy = ids.map((id) => keepBusy(rt, id, 2, 5));
+  await sleep(6000);
+  for (const b of busy) await b.stop();
+  const all = busy.flatMap((b) => b.seen);
+  assertEquals(all.filter((a) => a.status !== 200), []);
+  const workers = new Set(all.map((a) => a.body.boot)).size;
+  assertEquals(all.length / workers > 20, true, `${all.length} calls on ${workers} workers`);
 });
 
 // `levels` calls deep into itself.

@@ -126,8 +126,9 @@ interface ScriptMetadata {
   reviveFailure: { until: number; error: unknown } | null;
   // Requests between taking the worker and giving it back; an idle worker has none.
   leased: number;
-  // When the kept worker took its place.
+  // When the kept worker first answered, or else took its place; see pickToLeave.
   since: number;
+  answered: boolean;
   // Calls of this function that wait for a call they made themselves.
   nesting: number;
   // Evicts the kept worker when it sits idle; null for a function without one.
@@ -1577,7 +1578,7 @@ class FunctionRuntime {
     const attach = (target: Worker): void => wireWorker(target, route, onCrash);
     const meta: ScriptMetadata = {
       id,
-      worker: null, warming: null, reviveFailure: null, leased: 0, since: 0, nesting: 0, idle: null, spec, attach, reuse: null,
+      worker: null, warming: null, reviveFailure: null, leased: 0, since: 0, answered: false, nesting: 0, idle: null, spec, attach, reuse: null,
       lastUsed: Date.now(),
       createdAt: new Date(),
       invocations: 0,
@@ -1662,6 +1663,10 @@ class FunctionRuntime {
       }
 
       settleReply(meta.pending, msg, metrics, worker);
+      if (meta.worker === worker && !meta.answered) {
+        meta.answered = true;
+        meta.since = Date.now();
+      }
       meta.reuse?.settled(worker);
     };
 
@@ -1703,6 +1708,7 @@ class FunctionRuntime {
       meta.attach(booted);
       meta.worker = booted;
       meta.since = Date.now();
+      meta.answered = false;
     } else {
       terminateQuietly(booted, "boot worker");
     }
@@ -1718,7 +1724,10 @@ class FunctionRuntime {
         discard: (worker) => requestWorkers.end(meta.id, worker),
       }).then((worker) => {
         // The first of the calls that waited for it.
-        if (meta.nesting === 0 && meta.pending.size === 0) meta.since = meta.lastUsed = Date.now();
+        if (meta.nesting === 0 && meta.pending.size === 0) {
+          meta.since = meta.lastUsed = Date.now();
+          meta.answered = false;
+        }
         meta.idle?.start();
         return worker;
       });
@@ -1730,7 +1739,7 @@ class FunctionRuntime {
   reclaimWorkers(wanted: number): void {
     const holders = [...this.scripts.values()]
       .filter((s) => s.worker && s.reuse)
-      .map((s) => ({ meta: s, since: s.since, lastUsed: s.lastUsed, busy: s.leased > 0 || s.pending.size > 0, waiting: s.nesting > 0 }));
+      .map((s) => ({ meta: s, since: s.since, answered: s.answered, lastUsed: s.lastUsed, busy: s.leased > 0 || s.pending.size > 0, waiting: s.nesting > 0 }));
     for (const { meta } of pickToLeave(holders, wanted, Date.now())) {
       requestWorkers.noteAsked();
       if (meta.worker) meta.reuse?.retire(meta.worker);
