@@ -2,7 +2,7 @@
 
 /** A worker in use keeps its place at least this long, so that it does not boot again for every call. */
 export const MIN_HOLD_MS = 500;
-/** A worker with no call for this long may be asked to leave at once. */
+/** A worker with no call for this long may be asked to leave at once, whatever its age. */
 export const IDLE_GRACE_MS = 50;
 
 export interface Holder {

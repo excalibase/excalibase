@@ -75,7 +75,6 @@ export class RequestWorkers {
   }
 
   // While calls wait for a slot, kept workers are asked to leave, one for each.
-  // One asked a while ago and still finishing its calls no longer counts.
   private watchWaiting(): void {
     if (this.watching || this.slots.waiting === 0) return;
     this.watching = true;
@@ -86,6 +85,7 @@ export class RequestWorkers {
         return;
       }
       const now = Date.now();
+      // One asked a while ago and still finishing its calls no longer holds back another.
       this.asked = this.asked.filter((at) => now - at < MIN_HOLD_MS);
       this.reclaim(this.slots.waiting - this.asked.length);
       setTimeout(look, IDLE_GRACE_MS);
@@ -148,7 +148,11 @@ export class RequestWorkers {
   }
 
   private giveBack(owner: string, globalHeld = true): void {
-    if (globalHeld) this.slots.release();
+    if (globalHeld) {
+      this.slots.release();
+      // A place came free: one asking has been answered.
+      this.asked.shift();
+    }
     this.ownerSlots.get(owner)?.release();
     this.forgetIfIdle(owner);
   }
