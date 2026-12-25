@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"log"
 	"sort"
@@ -145,8 +144,7 @@ type recoveryTarget struct {
 	ports provisioner.DocumentDBPorts
 	// command starts postgres as the tier's new projects start (EXC-612).
 	command []string
-	// shut leaves the network closed until AdmitCustomers: a rebuild in place (EXC-1293).
-	shut bool
+	shut    bool // until AdmitCustomers: a rebuild in place (EXC-1293)
 }
 
 // recovered is a container recovered from a project's backups.
@@ -238,11 +236,8 @@ func (a *DockerBackupAdapter) bringUp(ctx context.Context, dc provisioner.Docker
 		return err
 	}
 	// A backup taken while a restore held the database closed carries that line.
-	// One rebuilt in place stays shut until its logins match the records (EXC-1293).
-	if !seeded.spec.shut {
-		if _, err := dbscript.Psql(ctx, admitHBASQL, dbscript.Run(containerSQL(dc, containerID))); err != nil {
-			return fmt.Errorf("open the restored database: %w", err)
-		}
+	if err := openUnlessShut(ctx, dc, seeded); err != nil {
+		return err
 	}
 	if err := a.restoreQueryStats(ctx, dc, seeded); err != nil {
 		return err
@@ -587,12 +582,8 @@ func (a *DockerBackupAdapter) seedRestoreContainer(ctx context.Context, dc provi
 		return fmt.Errorf("gunzip backup stream: %w", err)
 	}
 	defer gz.Close()
-	var extract io.Reader = gz
-	if spec.shut {
-		held := shutBackup(gz)
-		defer held.Close()
-		extract = held
-	}
+	extract := toExtract(spec, gz)
+	defer extract.Close()
 	if err := dc.CopyToContainer(ctx, containerID, pgDataPath, extract); err != nil {
 		return fmt.Errorf("extract backup into container: %w", err)
 	}

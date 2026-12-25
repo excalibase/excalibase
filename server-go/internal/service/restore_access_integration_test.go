@@ -66,14 +66,8 @@ func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld,
 	beforeStep := ""
 	restorer.projects = &accessReal{inPlaceWorld: world, svc: svc, cameBack: func() {
 		beforeStep = db.sql(db.live(1))
-		// EXC-1293: the database just restored turns the network away, whatever the password.
-		if db.network != nil {
-			if got := db.network(); !strings.Contains(got, "pg_hba.conf rejects connection") {
-				t.Errorf("a login over the network before the access is put back was told: %s", got)
-			}
-		}
+		db.turnsTheNetworkAway(t)
 	}}
-
 	if err := restorer.Restore(ctx, cluster, project.ProjectID, domain.RestoreRequest{BackupID: backup}); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
@@ -98,6 +92,17 @@ func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld,
 		t.Fatal(err)
 	}
 	laterKeysSurvive(ctx, t, svc, project, record, db)
+}
+
+// turnsTheNetworkAway: the database just restored takes no login over the network, whatever the password.
+func (db keyedDatabase) turnsTheNetworkAway(t *testing.T) {
+	t.Helper()
+	if db.network == nil {
+		return
+	}
+	if got := db.network(); !strings.Contains(got, "pg_hba.conf rejects connection") {
+		t.Errorf("a login over the network before the access is put back was told: %s", got)
+	}
 }
 
 // laterKeysSurvive: a database restored to before it had a key table gets one later, numbering from 1 again, while

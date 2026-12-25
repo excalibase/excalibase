@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -18,9 +19,10 @@ import (
 // is shut by writing the lines into the backup as it is extracted, before postgres ever starts.
 
 const (
-	hbaFileName      = "pg_hba.conf"
-	dropUnmatched    = "/# excalibase-restore-unmatched$/d"
-	closedByAStopEnd = " # excalibase-restore"
+	hbaFileName       = "pg_hba.conf"
+	writeBackupFailed = "write the backup: %w"
+	dropUnmatched     = "/# excalibase-restore-unmatched$/d"
+	closedByAStopEnd  = " # excalibase-restore"
 	// removeShutMarker takes the marker out of the data directory, so a restart leaves the database open.
 	removeShutMarker = "DO $$ BEGIN EXECUTE format('COPY (SELECT 1) TO PROGRAM %L', " +
 		"format('cat >/dev/null && rm -f \"%s/" + provisioner.ShutMarkerFile + "\"', current_setting('data_directory'))); END $$;\n"
@@ -63,6 +65,26 @@ func (a *DockerBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.D
 	return nil
 }
 
+// openUnlessShut opens a restored database to the network: a backup taken while a restore held the database
+// closed carries that. One rebuilt in place stays shut until its logins match the records.
+func openUnlessShut(ctx context.Context, dc provisioner.DockerClient, seeded recovered) error {
+	if seeded.spec.shut {
+		return nil
+	}
+	if _, err := dbscript.Psql(ctx, admitHBASQL, dbscript.Run(containerSQL(dc, seeded.containerID))); err != nil {
+		return fmt.Errorf("open the restored database: %w", err)
+	}
+	return nil
+}
+
+// toExtract is the base backup as it goes into the data directory.
+func toExtract(spec restoreContainerSpec, backup io.Reader) io.ReadCloser {
+	if spec.shut {
+		return shutBackup(backup)
+	}
+	return io.NopCloser(backup)
+}
+
 // shutBackup is the base backup tar with pg_hba.conf shutting the network. The returned reader fails when the
 // backup has no such file.
 func shutBackup(backup io.Reader) io.ReadCloser {
@@ -81,20 +103,11 @@ func rewriteShut(to *tar.Writer, from *tar.Reader) error {
 		if err != nil {
 			return fmt.Errorf("read the backup: %w", err)
 		}
-		var body io.Reader = from
-		if path.Clean(header.Name) == hbaFileName {
-			held, err := shutHBA(from)
-			if err != nil {
-				return err
-			}
-			header.Size, body, shut = int64(len(held)), bytes.NewReader(held), true
+		held, err := copyShut(to, header, from)
+		if err != nil {
+			return err
 		}
-		if err := to.WriteHeader(header); err != nil {
-			return fmt.Errorf("write the backup: %w", err)
-		}
-		if _, err := io.Copy(to, body); err != nil {
-			return fmt.Errorf("write the backup: %w", err)
-		}
+		shut = shut || held
 	}
 	if !shut {
 		return errBackupHasNoHBA
@@ -102,9 +115,28 @@ func rewriteShut(to *tar.Writer, from *tar.Reader) error {
 	// DocumentDB writes its pg_hba at every start: the marker is what shuts that one.
 	marker := &tar.Header{Name: provisioner.ShutMarkerFile, Mode: 0o644, Typeflag: tar.TypeReg}
 	if err := to.WriteHeader(marker); err != nil {
-		return fmt.Errorf("write the backup: %w", err)
+		return fmt.Errorf(writeBackupFailed, err)
 	}
 	return to.Close()
+}
+
+// copyShut writes one entry of the backup and says whether it was pg_hba.conf, shut on the way.
+func copyShut(to *tar.Writer, header *tar.Header, from io.Reader) (bool, error) {
+	body, isHBA := from, path.Clean(header.Name) == hbaFileName
+	if isHBA {
+		held, err := shutHBA(from)
+		if err != nil {
+			return false, err
+		}
+		header.Size, body = int64(len(held)), bytes.NewReader(held)
+	}
+	if err := to.WriteHeader(header); err != nil {
+		return false, fmt.Errorf(writeBackupFailed, err)
+	}
+	if _, err := io.Copy(to, body); err != nil {
+		return false, fmt.Errorf(writeBackupFailed, err)
+	}
+	return isHBA, nil
 }
 
 // shutHBA puts the shutting lines first, once, whatever the backup already carried.
