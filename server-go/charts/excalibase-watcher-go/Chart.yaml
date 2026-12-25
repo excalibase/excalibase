@@ -5,7 +5,7 @@ type: application
 version: 0.1.0
 # appVersion is the watcher release the platform deploys (compose pins it by
 # digest); consumers can override via `--set image.tag=...`.
-appVersion: "1.5.1"
+appVersion: "1.11.0"
 keywords:
   - cdc
   - postgresql
