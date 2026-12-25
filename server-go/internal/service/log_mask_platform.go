@@ -36,7 +36,8 @@ var platformPatterns = []struct {
 	{regexp.MustCompile(`\(` + privateAddress + `\)(, port)`), "(" + addressMark + ")${1}"},
 }
 
-// hidePlatform takes the platform's commands, files, hosts and instances out of database log lines.
+// hidePlatform takes the platform's commands, files, hosts and instances, and the server's own files, out of
+// database log lines.
 func hidePlatform(text string) string {
 	text = archiveDetail.ReplaceAllString(text, "the platform's archive command failed${1}")
 	lines := strings.Split(text, "\n")
@@ -47,7 +48,7 @@ func hidePlatform(text string) string {
 	for _, step := range platformPatterns {
 		text = step.pattern.ReplaceAllString(text, step.replace)
 	}
-	return platformFile.ReplaceAllString(text, "[platform file]")
+	return hideServerWords(platformFile.ReplaceAllString(text, "[platform file]"))
 }
 
 // hidePlatformCommands replaces a DETAIL or CONTEXT that names a platform file, such as the operator's command.
