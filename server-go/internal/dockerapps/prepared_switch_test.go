@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -207,7 +208,9 @@ func TestPreparedSwitch_DoesNotRouteToACopyThatHasNotAnswered(t *testing.T) {
 func TestPreparedSwitch_ACopyRoutedEarlyThatThenFailsIsRolledBackToTheOldOneWithOneWriter(t *testing.T) {
 	for _, podman := range []bool{false, true} {
 		t.Run(fmt.Sprintf("podman=%v", podman), func(t *testing.T) {
-			testRoutedEarlyThenFailed(t, podman)
+			// On a clock of its own: the rollout's time passes only while everything waits, so the copy is
+			// routed before the time is up however slowly this machine gets there.
+			synctest.Test(t, func(t *testing.T) { testRoutedEarlyThenFailed(t, podman) })
 		})
 	}
 }
@@ -236,7 +239,7 @@ func testRoutedEarlyThenFailed(t *testing.T, podman bool) {
 	}()
 	err := <-failed
 	if !routedEarly.Load() {
-		t.Fatalf("setup: the copy answered, so it is routed early (rollout: %v)", err)
+		t.Fatalf("the copy was never probed once the route named it: not routed early, or no longer watched (rollout: %v)", err)
 	}
 	if !errors.Is(err, k8s.ErrAppRollout) {
 		t.Fatalf("a copy that stops answering inside the settling time is not healthy: %v", err)
