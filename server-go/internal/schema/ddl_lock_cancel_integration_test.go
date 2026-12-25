@@ -53,3 +53,24 @@ func TestIntegration_ExecPostgresAtomic_LeavesTheSessionAsItWas(t *testing.T) {
 		})
 	}
 }
+
+// A versioned script may choose its isolation level, which Postgres allows only before the transaction's first query:
+// what a run under a statement limit sets first must not count as one.
+func TestIntegration_ExecPostgresAtomic_AScriptUnderALimitMaySetItsIsolationLevel(t *testing.T) {
+	_, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	const script = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; " +
+		"CREATE TABLE chosen AS SELECT current_setting('transaction_isolation') AS level, current_setting('statement_timeout') AS cap"
+
+	if _, err := quickPolicy.ExecPostgresAtomicWithin(context.Background(), appDB, script, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	var level, limit string
+	if err := appDB.QueryRow("SELECT level, cap FROM chosen").Scan(&level, &limit); err != nil {
+		t.Fatal(err)
+	}
+	if level != "serializable" || limit != "1min" {
+		t.Errorf("level %q, statement_timeout %q", level, limit)
+	}
+}
