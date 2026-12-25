@@ -394,3 +394,31 @@ func TestARestoreJobTellsTheCustomerTheRefusal(t *testing.T) {
 		}
 	}
 }
+
+// A single host's records go with the shipped binlogs they are of.
+func TestHostMySQLRetentionDeletesTheRecordsOfTheBinlogsItDeletes(t *testing.T) {
+	f := newHostBackupFixture(t)
+	ctx := context.Background()
+	for range 3 {
+		if _, err := f.adapter.RunScheduled(ctx, f.inst); err != nil {
+			t.Fatal(err)
+		}
+		f.tick(4 * 24 * time.Hour)
+	}
+	records := "backups/p1/mysql/" + replayRecordDir + "/" + serverA + "/"
+	old, kept := records+"binlog.000003.gz"+replayRecordSuffix, records+"binlog.000099.gz"+replayRecordSuffix
+	for _, key := range []string{old, kept} {
+		if _, err := f.store.Upload(ctx, hostBucket, key, strings.NewReader("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := f.adapter.PurgeExpired(ctx, f.inst); err != nil {
+		t.Fatalf("PurgeExpired: %v", err)
+	}
+
+	left := f.keys(records)
+	if len(left) != 1 || !strings.HasSuffix(left[0], "binlog.000099.gz"+replayRecordSuffix) {
+		t.Fatalf("records left: %v", left)
+	}
+}
