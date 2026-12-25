@@ -20,6 +20,10 @@ export default async (req: Request) => {
 };
 ```
 
+The same is true of messages: code in a function, or a package it imports, that
+listens to the worker's `message` events sees the body and the sign-in claims of
+every later call that worker gets.
+
 What the runtime hands to a handler (the request, its headers and arguments,
 `ctx.auth`, the scheduled calls of a mutation) belongs to that call alone.
 What your own code, or a package it imports, stores outside the handler does not.
@@ -52,7 +56,7 @@ Module state can be gone at any call. The runtime starts a new worker:
 | it does not answer the ping in 2 s, or never began a call within the limit | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
 | it crashes (an uncaught error) | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
 | no call for `EXCALIBASE_WARM_IDLE_TTL_MS` (ten minutes; `0` turns this off) | none are running |
-| another function needs its place and it has no call | none are running |
+| a call waits for a place and this worker has no call, or has held its place for half a second | finish |
 
 A function that is deleted stops its workers and its running calls fail.
 
@@ -77,7 +81,20 @@ place while others exist. A call that needs a worker waits up to 10 s for one,
 and at most `EXCALIBASE_MAX_QUEUED_REQUESTS` (default 4 per place) wait; past
 either the runtime answers `503` with `Retry-After: 1`. One reused worker holds
 up to `EXCALIBASE_WORKER_MAX_IN_FLIGHT` calls (64); four times as many wait, for
-up to 10 s, then the same `503`.
+up to 10 s, then the same `503`. Calls a function makes with `ctx.run*` are
+counted apart for each nesting depth, with the same numbers, so they never wait
+for a turn their caller holds. A function that calls itself is answered by the
+worker that made the call.
+
+### More busy functions than places
+
+They take turns. While a call waits for a place, a worker that has held one for
+half a second (or has no call) takes no new calls, finishes the ones it has and
+stops; that function's next calls wait for a place in the same line. So the
+module state of such functions is lost often, and a long call keeps the place,
+and the new calls of its function, waiting until it ends; a call that waits more
+than 10 s gets `503`. A worker waiting for a `ctx.run*` call it made is left
+alone. More memory gives the runtime more places.
 
 The memory mark is looked at **between** calls. Calls that run side by side add
 up their memory, and a single call, or many at once, that allocates a lot can
