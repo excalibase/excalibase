@@ -15,7 +15,7 @@ parser, and the parse tree was turned into the answer each rule should give ("or
 | Migration corpus | 1,417 files, 3,266 statements | 1,088 files, 2,043 statements |
 | Syntax stress corpus | PostgreSQL regression tests: 140 files parsed (of 245; the rest hold deliberate syntax errors), 21,590 statements | none |
 
-Migration corpus sources (clones under `/data/claude-scratch/exc974/corpus`, only `.sql` kept, not in the repo). Only files
+Migration corpus sources (only `.sql` kept, not in the repo). Only files
 that name their dialect were taken, so a dialect-less file is never read as the wrong engine:
 
 | Source | Licence | Commit | PG files | MySQL files |
@@ -111,4 +111,4 @@ the table-created-in-the-same-script noise, which was the largest accuracy probl
 
 Revisit a parser (pg_query_go for Postgres, as the cgo cost is small here) if the checker later has to offer a
 rewrite inside a multi-action ALTER, or has to resolve names across statements beyond what text can tell. Until then
-use the parsers as a test oracle: the scratch harness is `/data/claude-scratch/exc974/scratch/measure` and takes about a second to run on the corpus.
+use the parsers as a test oracle: a run over the corpus takes about a second.
