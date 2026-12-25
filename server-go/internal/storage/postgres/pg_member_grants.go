@@ -231,9 +231,10 @@ func takeGrants(ctx context.Context, tx *sql.Tx, scope revokeScope, undone *doma
 
 func removeGrantedMember(ctx context.Context, tx *sql.Tx, member addedMember, scope revokeScope, undone *domain.StudioEmailRevert) error {
 	org := scope.held[member.orgID]
-	// Judged as the member leaving the org: its last owner stays.
+	// Judged as the member leaving the org: its last owner stays. No accountable owner is named: the undo
+	// takes back what a hijacked account added, ownership it handed on included.
 	leaving := storage.MemberChange{OrgID: member.orgID, ActorID: member.userID, UserID: member.userID}
-	refused := storage.MemberChangeRefusal(org.roles, leaving, "")
+	refused := storage.MemberChangeRefusal(org.roles, leaving, "", "")
 	if errors.Is(refused, storage.ErrLastOwner) {
 		return recordKeptMember(ctx, tx, scope.changeID, member)
 	}

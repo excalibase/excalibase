@@ -57,13 +57,14 @@ func roleOf(t *testing.T, store *pgstore.Store, orgID, userID string) string {
 // EXC-444: an admin holds manage_members, which must not reach an owner.
 func TestOrgMember_AdminCannotDemoteOrRemoveAnOwner(t *testing.T) {
 	r, store, orgID := orgWithTwoOwnersAndAnAdmin(t)
-	for _, owner := range []string{testAliceID, testCarolID} {
+	// Alice is the accountable owner, refused as such before anyone's rank is asked.
+	for owner, want := range map[string]int{testAliceID: http.StatusConflict, testCarolID: http.StatusForbidden} {
 		path := testOrgsSlash + orgID + testMembersSlash + owner
-		if w := orgRequest(r, "PATCH", path, `{"role":"viewer"}`, testBobID); w.Code != http.StatusForbidden {
-			t.Errorf("admin demotes owner %s: got %d %s, want 403", owner, w.Code, w.Body.String())
+		if w := orgRequest(r, "PATCH", path, `{"role":"viewer"}`, testBobID); w.Code != want {
+			t.Errorf("admin demotes owner %s: got %d %s, want %d", owner, w.Code, w.Body.String(), want)
 		}
-		if w := orgRequest(r, "DELETE", path, "", testBobID); w.Code != http.StatusForbidden {
-			t.Errorf("admin removes owner %s: got %d %s, want 403", owner, w.Code, w.Body.String())
+		if w := orgRequest(r, "DELETE", path, "", testBobID); w.Code != want {
+			t.Errorf("admin removes owner %s: got %d %s, want %d", owner, w.Code, w.Body.String(), want)
 		}
 		if role := roleOf(t, store, orgID, owner); role != domain.OrgRoleOwner {
 			t.Errorf("owner %s is now %q", owner, role)
@@ -106,23 +107,23 @@ func TestOrgMember_AdminActingOnTheSoleOwnerGets409(t *testing.T) {
 
 func TestOrgMember_OwnerDemotesThemselfWhileAnotherOwnerStays(t *testing.T) {
 	r, store, orgID := orgWithTwoOwnersAndAnAdmin(t)
-	alice := testOrgsSlash + orgID + testMembersSlash + testAliceID
-	if w := orgRequest(r, "PATCH", alice, `{"role":"developer"}`, testAliceID); w.Code != http.StatusOK {
+	carol := testOrgsSlash + orgID + testMembersSlash + testCarolID
+	if w := orgRequest(r, "PATCH", carol, `{"role":"developer"}`, testCarolID); w.Code != http.StatusOK {
 		t.Fatalf("owner demotes themself: got %d %s", w.Code, w.Body.String())
 	}
-	if role := roleOf(t, store, orgID, testAliceID); role != domain.OrgRoleDeveloper {
-		t.Fatalf("alice is %q, want developer", role)
+	if role := roleOf(t, store, orgID, testCarolID); role != domain.OrgRoleDeveloper {
+		t.Fatalf("carol is %q, want developer", role)
 	}
 }
 
 func TestOrgMember_OwnerLeavesWhileAnotherOwnerStays(t *testing.T) {
 	r, store, orgID := orgWithTwoOwnersAndAnAdmin(t)
-	alice := testOrgsSlash + orgID + testMembersSlash + testAliceID
-	if w := orgRequest(r, "DELETE", alice, "", testAliceID); w.Code != http.StatusOK {
+	carol := testOrgsSlash + orgID + testMembersSlash + testCarolID
+	if w := orgRequest(r, "DELETE", carol, "", testCarolID); w.Code != http.StatusOK {
 		t.Fatalf("owner leaves: got %d %s", w.Code, w.Body.String())
 	}
-	if member, _ := store.GetOrgMember(t.Context(), orgID, testAliceID); member != nil {
-		t.Fatalf("alice is still a member: %+v", member)
+	if member, _ := store.GetOrgMember(t.Context(), orgID, testCarolID); member != nil {
+		t.Fatalf("carol is still a member: %+v", member)
 	}
 }
 

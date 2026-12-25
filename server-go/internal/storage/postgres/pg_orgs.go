@@ -191,7 +191,8 @@ func recordRoleChange(ctx context.Context, tx *sql.Tx, member storage.MemberChan
 // changeOrgMember applies change to one membership with the org's owners and
 // the member locked in a fixed order, so two concurrent demotions cannot each
 // see the other owner and leave the org with none, and an owner demoted
-// meanwhile no longer acts as one. newRole "" is a removal.
+// meanwhile no longer acts as one. newRole "" is a removal. The org row is held
+// so a transfer of ownership cannot move the accountable owner under the change.
 func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange, newRole string, change func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -200,6 +201,10 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	defer func() { _ = tx.Rollback() }()
 	if err := holdActor(ctx, tx, member.ActorID); err != nil {
 		return err
+	}
+	var accountableID string
+	if err := tx.QueryRowContext(ctx, lockOrgSQL, member.OrgID).Scan(&accountableID); err != nil {
+		return notFoundAs(err, storage.ErrOrgMemberNotFound)
 	}
 	if err := lockPeople(ctx, tx, member.OrgID, distinctPeople(member.ActorID, member.UserID)); err != nil {
 		return err
@@ -210,7 +215,7 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	}
 	// The caller's row is not selected by id: only an owner may act on an
 	// owner, and every owner is already locked and read here.
-	if err := storage.MemberChangeRefusal(roles, member, newRole); err != nil {
+	if err := storage.MemberChangeRefusal(roles, member, newRole, accountableID); err != nil {
 		return err
 	}
 	if err := recordRoleChange(ctx, tx, member, roles[member.UserID]); err != nil {

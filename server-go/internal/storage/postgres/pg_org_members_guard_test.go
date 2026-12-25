@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -189,4 +190,87 @@ func TestAddProjectMemberReportsDuplicatesAndUnknownUsers(t *testing.T) {
 	if err := store.AddProjectMember(ctx, lost); !errors.Is(err, storage.ErrProjectNotFound) {
 		t.Errorf("a database that does not exist: got %v", err)
 	}
+}
+
+// twoOwners is an org whose accountable owner is alice, with bob as a second owner.
+func twoOwners(t *testing.T) (*iamEnv, string) {
+	t.Helper()
+	env := newIAMEnv(t)
+	return env, env.member("u-bob", domain.OrgRoleOwner)
+}
+
+func TestAccountableOwnerIsNotRemovedOrDemoted(t *testing.T) {
+	env, bob := twoOwners(t)
+	for _, actor := range []string{bob, env.owner} {
+		onOwner := env.change(actor, env.owner)
+		wantRefusal(t, actor+" removes", env.store.RemoveOrgMember(env.ctx(), onOwner), storage.ErrAccountableOwner)
+		wantRefusal(t, actor+" demotes", env.store.UpdateOrgMemberRole(env.ctx(), onOwner, domain.OrgRoleAdmin), storage.ErrAccountableOwner)
+	}
+	if role := env.rowRole(env.owner); role != domain.OrgRoleOwner {
+		t.Fatalf("the accountable owner is %q", role)
+	}
+	// After a transfer the former owner is anyone.
+	mustExec(t, env.store, `UPDATE orgs SET owner_id = $1 WHERE id = $2`, bob, writeOrgID)
+	if err := env.store.RemoveOrgMember(env.ctx(), env.change(bob, env.owner)); err != nil {
+		t.Fatalf("removing the former accountable owner = %v", err)
+	}
+}
+
+// An organization changed before the rule held may have an accountable owner below Owner: they still
+// cannot be taken out of it, and can be made an Owner again.
+func TestAccountableOwnerBelowOwnerStaysAMember(t *testing.T) {
+	env, bob := twoOwners(t)
+	mustExec(t, env.store, `UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, domain.OrgRoleAdmin, writeOrgID, env.owner)
+	onOwner := env.change(bob, env.owner)
+	denier := env.policy("denier", true)
+	wantRefusal(t, "member removal", env.store.RemoveOrgMember(env.ctx(), onOwner), storage.ErrAccountableOwner)
+	wantRefusal(t, "principal removal", env.store.RemovePrincipal(env.ctx(), onOwner), storage.ErrAccountableOwner)
+	wantRefusal(t, "detaching the role",
+		env.store.DetachPolicy(env.ctx(), env.attachment(bob, env.owner, managedOf(adminPolicy), iam.ScopeAll)), storage.ErrAccountableOwner)
+	wantRefusal(t, "a deny that drops the member row",
+		env.store.AttachPolicy(env.ctx(), env.attachment(bob, env.owner, customOf(denier), iam.ScopeAll)), storage.ErrAccountableOwner)
+	if role := env.rowRole(env.owner); role != domain.OrgRoleAdmin {
+		t.Fatalf("the accountable owner is %q", role)
+	}
+	if err := env.store.ChangePrincipalRole(env.ctx(), onOwner, domain.OrgRoleOwner); err != nil {
+		t.Fatalf("making them an owner again = %v", err)
+	}
+}
+
+// A removal that starts while a transfer to its target is uncommitted waits, then is refused.
+func TestRemovalWaitsForATransferInFlight(t *testing.T) {
+	env, bob := twoOwners(t)
+	transfer, err := env.store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = transfer.Rollback() }()
+	if _, err := transfer.Exec(`SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE`, writeOrgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transfer.Exec(`UPDATE orgs SET owner_id = $1 WHERE id = $2`, bob, writeOrgID); err != nil {
+		t.Fatal(err)
+	}
+	removed := make(chan error, 1)
+	go func() { removed <- env.store.RemoveOrgMember(env.ctx(), env.change(env.owner, bob)) }()
+	select {
+	case err := <-removed:
+		t.Fatalf("the removal did not wait: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := transfer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wantRefusal(t, "removing the new accountable owner", <-removed, storage.ErrAccountableOwner)
+}
+
+// An accountable owner who holds attachments alone, a deny among them, cannot be given the Owner role beside it.
+func TestAccountableOwnerTakesNoOwnerRoleBesideADeny(t *testing.T) {
+	env, bob := twoOwners(t)
+	denier := env.policy("denier", true)
+	mustExec(t, env.store, `UPDATE orgs SET owner_id = $1 WHERE id = $2`, bob, writeOrgID)
+	env.mustAttach(env.owner, customOf(denier), iam.ScopeAll)
+	mustExec(t, env.store, `UPDATE orgs SET owner_id = $1 WHERE id = $2`, env.owner, writeOrgID)
+	wantRefusal(t, "an owner role beside the deny",
+		env.store.ChangePrincipalRole(env.ctx(), env.change(bob, env.owner), domain.OrgRoleOwner), storage.ErrAccountableOwner)
 }

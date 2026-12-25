@@ -80,9 +80,7 @@ func TestCreateOrgWithOwnerCountsOrgsTheUserCreatedAndLeft(t *testing.T) {
 	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "next-owner", Role: domain.OrgRoleOwner, AddedBy: "next-owner"}); err != nil {
 		t.Fatalf("second owner: %v", err)
 	}
-	if err := store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: "org-a", ActorID: userID, UserID: userID}); err != nil {
-		t.Fatalf("leave: %v", err)
-	}
+	leftBeforeItWasRefused(t, store, "org-a", userID)
 	err := store.CreateOrgWithOwner(ctx, ownedOrg("org-b", "org-b", userID, domain.Free), 1)
 	if !errors.Is(err, storage.ErrFreeOrgLimitReached) {
 		t.Fatalf("got %v, want ErrFreeOrgLimitReached", err)
@@ -268,4 +266,11 @@ func TestDeleteOrgRefusesWhileProjectsExist(t *testing.T) {
 	if inst, _ := store.FindByProjectID("proj-busy0001"); inst == nil {
 		t.Fatal("the project row must survive")
 	}
+}
+
+// leftBeforeItWasRefused puts an organization in the state an accountable owner could leave it in before
+// that was refused: owner_id names them and they are not a member.
+func leftBeforeItWasRefused(t *testing.T, store *Store, orgID, userID string) {
+	t.Helper()
+	mustExec(t, store, `DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`, orgID, userID)
 }

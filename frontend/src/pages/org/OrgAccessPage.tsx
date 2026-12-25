@@ -20,6 +20,7 @@ interface Props {
   readonly orgId: string;
   readonly orgName: string;
   readonly currentUserId: string | undefined;
+  readonly accountableId: string;
   readonly can: (action: OrgAction) => boolean;
   // The caller may read and write policies: iam is on and they are an Owner or Admin.
   readonly showAccess: boolean;
@@ -29,13 +30,13 @@ interface Props {
 
 // Access (IAM) of the board: people, service accounts and policies of one organization. The last two need the
 // right to write policies; everyone else sees the people only, as the old Members tab did.
-export function OrgAccessPage({ orgId, orgName, currentUserId, can, showAccess, section, onSection }: Props) {
+export function OrgAccessPage({ orgId, orgName, currentUserId, accountableId, can, showAccess, section, onSection }: Props) {
   const active = showAccess ? section : 'users';
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-[18px]" data-testid="org-access-page">
       <PageHeader title="Access (IAM)" description={`${orgName} · people and service accounts get policies, not only roles`} />
       {showAccess && <TabStrip label="Access sections" tabs={ALL_TABS} active={active} onSelect={(key) => { if (key === active || mayLeave()) onSection(key as AccessSection); }} />}
-      {active === 'users' && <UsersSection orgId={orgId} currentUserId={currentUserId} can={can} showAccess={showAccess} />}
+      {active === 'users' && <UsersSection orgId={orgId} currentUserId={currentUserId} accountableId={accountableId} can={can} showAccess={showAccess} />}
       {active === 'accounts' && <ServiceAccountsSection orgId={orgId} />}
       {active === 'policies' && <PoliciesSection orgId={orgId} />}
     </div>
