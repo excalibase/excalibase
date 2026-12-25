@@ -54,8 +54,8 @@ func TestUnfinishedMySQLAccountStatementsAreAnError(t *testing.T) {
 	primaryAnswers(mock, "", nil)
 	half := halfMySQL{mock}
 	prov.client = half
-	err := prov.SetUserPasswords(context.Background(), mysqlTestNS, mysqlTestProject, map[string]string{MySQLUserApp: "pw"})
+	err := prov.EnsurePlatformUsers(context.Background(), mysqlTestNS, mysqlTestProject, "app", MySQLPasswords{Admin: "a", App: "b", AuthAdmin: "c", Watcher: "d"})
 	if err == nil {
-		t.Fatal("half a script changed the passwords")
+		t.Fatal("half a script set the platform users")
 	}
 }

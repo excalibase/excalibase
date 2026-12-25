@@ -142,22 +142,3 @@ func (s *ProvisioningService) filedMySQLPasswords(projectID string, filed map[st
 	}
 	return passwords, serverCA, nil
 }
-
-// clearMySQLGrantsMark has the next reconcile pass set the platform users'
-// grants again, as after a database was replaced by an older backup's.
-func (s *ProvisioningService) clearMySQLGrantsMark(projectID string) error {
-	path := vaultCredentialPath(projectID, roleAdmin)
-	record, err := s.vault.Get(path)
-	if err != nil {
-		return fmt.Errorf("read %s credential: %w", roleAdmin, err)
-	}
-	if _, marked := record[mysqlGrantsKey]; !marked {
-		return nil
-	}
-	cleared := maps.Clone(record)
-	delete(cleared, mysqlGrantsKey)
-	if err := s.vault.Put(path, cleared); err != nil {
-		return fmt.Errorf("clear the grants mark of %s credential: %w", roleAdmin, err)
-	}
-	return nil
-}
