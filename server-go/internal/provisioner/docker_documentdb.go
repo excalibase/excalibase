@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +78,7 @@ func DocumentDBDatabaseSpec(projectID, major, dbName, password, owner string, li
 		Ports:      map[string]string{"5432": ports.Postgres, strconv.Itoa(config.DocumentDBGatewayPort): ports.Mongo},
 		Limits:     limits,
 		DataVolume: documentDBDataVolume,
+		Project:    projectID,
 		StopSignal: documentDBStopSignal,
 	}, nil
 }
@@ -104,6 +106,7 @@ exec postgres -D "$PGDATA" ` + strings.Join(documentDBServerArgs(), " ")
 func documentDBServerArgs() []string {
 	settings := [][2]string{
 		{"listen_addresses", "*"},
+		{"log_line_prefix", SingleHostLogLinePrefix},
 		{"hba_file", documentDBHBAFile},
 		{"shared_preload_libraries", strings.Join(config.DocumentDBPreloadLibraries(), ",")},
 		{config.DocumentDBCronDatabaseSetting, config.DocumentDBDatabase},
@@ -145,7 +148,7 @@ func DocumentDBHBA(owner, dbName string) []string {
 // as CloudNativePG's initdb does on Kubernetes. Idempotent.
 func (p *DockerPostgreSQLProvisioner) bootstrapDocumentDB(ctx context.Context, containerID string) error {
 	script := documentDBBootstrapScript(p.documentDBRealtime)
-	_, err := p.docker.ExecInContainerStdin(ctx, containerID, psqlScript(config.DocumentDBDatabase), script)
+	_, err := dbscript.Psql(ctx, script, p.scriptInto(containerID, psqlScript(config.DocumentDBDatabase)))
 	if err != nil {
 		return fmt.Errorf("bootstrap %s: %w", config.DocumentDBExtension, err)
 	}
@@ -180,7 +183,7 @@ func (p *DockerPostgreSQLProvisioner) provisionDocumentDB(ctx context.Context, r
 		return nil, err
 	}
 	cb(domain.StageContainerCreation)
-	containerID, err := p.docker.CreateContainerSpec(ctx, spec)
+	containerID, err := CreateOnNewDataVolume(ctx, p.docker, spec)
 	if err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}

@@ -17,6 +17,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // CronJobRow models one entry in Function.CronJobs.
@@ -37,9 +39,10 @@ type CronJobRow struct {
 //   - rows whose name is present are UPSERTed (schedule, args, fnRef may
 //     have changed)
 //   - rows owned by a different function in the same project are left
-//     alone — cron names are globally unique within a project (the
-//     primary key enforces it) but cleanup is per-function so a deploy
-//     of fn-A doesn't disturb crons owned by fn-B
+//     alone — cron names are unique within a project (the primary key
+//     enforces it), so a name another function owns refuses the sync with
+//     *CronNameTakenError. A row without an owner, or whose owner ownerGone
+//     says no longer exists, is taken over. ownerGone may be nil.
 //
 // `jobs` may be nil/empty — in that case all rows owned by this function
 // are deleted (the "redeploy without crons.ts" case).
@@ -52,6 +55,7 @@ func SyncCronJobs(
 	tx *sql.Tx,
 	projectID, functionID string,
 	jobs []CronJobRow,
+	ownerGone OwnerGone,
 ) error {
 	if projectID == "" {
 		return fmt.Errorf("sync cron: project id is required")
@@ -85,7 +89,7 @@ func SyncCronJobs(
 	}
 
 	// 2. UPSERT every row in the bundle.
-	return upsertCronRows(ctx, tx, projectID, functionID, jobs)
+	return upsertCronRows(ctx, tx, projectID, functionID, jobs, ownerGone)
 }
 
 // deleteAllCronRows clears every cron row owned by this function — the
@@ -118,11 +122,38 @@ func deleteStaleCronRows(ctx context.Context, tx *sql.Tx, projectID, functionID 
 	return nil
 }
 
+// CronNameTakenError is a job name that another function of the project owns.
+type CronNameTakenError struct{ Name string }
+
+func (e *CronNameTakenError) Error() string {
+	return fmt.Sprintf("cron job name %q is used by another function", e.Name)
+}
+
+// OwnerGone says whether the function that owns a job name no longer exists.
+type OwnerGone func(functionID string) (bool, error)
+
+// upsertCronSQL writes a row unless another function owns its name. $8 names one more owner that may be replaced.
+const upsertCronSQL = `
+	INSERT INTO excalibase.excalibase_cron_jobs AS job
+	  (name, project_id, function_id, module_name, export_name, args, schedule)
+	VALUES
+	  ($1, $2, $3, $4, $5, $6, $7)
+	ON CONFLICT (project_id, name) DO UPDATE
+	  SET function_id  = EXCLUDED.function_id,
+	      module_name  = EXCLUDED.module_name,
+	      export_name  = EXCLUDED.export_name,
+	      args         = EXCLUDED.args,
+	      schedule     = EXCLUDED.schedule
+	  WHERE job.function_id IN ('', EXCLUDED.function_id, $8)
+`
+
 // upsertCronRows inserts or updates every row in the bundle. The PRIMARY KEY
 // (project_id, name) drives the ON CONFLICT clause; function_id is set on
-// insert so the next sync can scope its delete back to us.
-func upsertCronRows(ctx context.Context, tx *sql.Tx, projectID, functionID string, jobs []CronJobRow) error {
-	for _, j := range jobs {
+// insert so the next sync can scope its delete back to us. Rows are written in
+// name order, so two deploys sharing names do not deadlock.
+func upsertCronRows(ctx context.Context, tx *sql.Tx, projectID, functionID string, jobs []CronJobRow, ownerGone OwnerGone) error {
+	ordered := slices.SortedFunc(slices.Values(jobs), func(a, b CronJobRow) int { return strings.Compare(a.Name, b.Name) })
+	for _, j := range ordered {
 		args := j.Args
 		if len(args) == 0 {
 			args = json.RawMessage(`{}`)
@@ -133,22 +164,44 @@ func upsertCronRows(ctx context.Context, tx *sql.Tx, projectID, functionID strin
 		if j.FnRef.ModuleName == "" || j.FnRef.ExportName == "" {
 			return fmt.Errorf("sync cron: row %q missing fnRef", j.Name)
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO excalibase.excalibase_cron_jobs
-			  (name, project_id, function_id, module_name, export_name, args, schedule)
-			VALUES
-			  ($1, $2, $3, $4, $5, $6, $7)
-			ON CONFLICT (project_id, name) DO UPDATE
-			  SET function_id  = EXCLUDED.function_id,
-			      module_name  = EXCLUDED.module_name,
-			      export_name  = EXCLUDED.export_name,
-			      args         = EXCLUDED.args,
-			      schedule     = EXCLUDED.schedule
-		`, j.Name, projectID, functionID,
-			j.FnRef.ModuleName, j.FnRef.ExportName,
-			[]byte(args), []byte(j.Schedule)); err != nil {
+		values := []any{j.Name, projectID, functionID, j.FnRef.ModuleName, j.FnRef.ExportName, []byte(args), []byte(j.Schedule)}
+		written, err := upsertCronRow(ctx, tx, values, "")
+		if err == nil && !written {
+			written, err = takeFromGoneOwner(ctx, tx, values, projectID, j.Name, ownerGone)
+		}
+		if err != nil {
 			return fmt.Errorf("sync cron: upsert row %q: %w", j.Name, err)
+		}
+		if !written {
+			return &CronNameTakenError{Name: j.Name}
 		}
 	}
 	return nil
+}
+
+func upsertCronRow(ctx context.Context, tx *sql.Tx, values []any, replaceable string) (bool, error) {
+	result, err := tx.ExecContext(ctx, upsertCronSQL, append(slices.Clone(values), replaceable)...)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
+}
+
+// takeFromGoneOwner writes over a row left by a function that no longer exists. The refused write holds the row's
+// lock, and the owner is looked up after it: a deploy saves its function before it commits its jobs.
+func takeFromGoneOwner(ctx context.Context, tx *sql.Tx, values []any, projectID, name string, ownerGone OwnerGone) (bool, error) {
+	if ownerGone == nil {
+		return false, nil
+	}
+	var owner string
+	if err := tx.QueryRowContext(ctx, `SELECT function_id FROM excalibase.excalibase_cron_jobs WHERE project_id = $1 AND name = $2`,
+		projectID, name).Scan(&owner); err != nil {
+		return false, fmt.Errorf("read the owner: %w", err)
+	}
+	gone, err := ownerGone(owner)
+	if err != nil || !gone {
+		return false, err
+	}
+	return upsertCronRow(ctx, tx, values, owner)
 }

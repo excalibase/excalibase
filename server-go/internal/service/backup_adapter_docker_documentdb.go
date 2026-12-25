@@ -28,7 +28,7 @@ func createRestoreContainer(ctx context.Context, dc provisioner.DockerClient, sp
 		if err != nil {
 			return "", provisioner.FileOwner{}, fmt.Errorf("restore %s: %w", spec.sourceProjectID, err)
 		}
-		id, err := dc.CreateContainerSpec(ctx, containerSpec)
+		id, err := provisioner.CreateOnNewDataVolume(ctx, dc, containerSpec)
 		if err != nil {
 			return "", provisioner.FileOwner{}, fmt.Errorf("create restore container: %w", err)
 		}
@@ -41,9 +41,10 @@ func createRestoreContainer(ctx context.Context, dc provisioner.DockerClient, sp
 		"POSTGRES_USER":     defaultPostgresSuperuser,
 		"POSTGRES_PASSWORD": spec.newPassword,
 	}
-	id, err := dc.CreateContainerSpec(ctx, provisioner.ContainerSpec{
+	id, err := provisioner.CreateOnNewDataVolume(ctx, dc, provisioner.ContainerSpec{
 		Name: spec.containerName, Image: spec.image, Env: env, Cmd: spec.command,
 		Ports: map[string]string{"5432": spec.ports.Postgres}, Limits: spec.limits,
+		Project: spec.newProject, DataVolume: provisioner.PostgresDataMount,
 	})
 	if err != nil {
 		return "", provisioner.FileOwner{}, fmt.Errorf("create restore container: %w", err)

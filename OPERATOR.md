@@ -902,6 +902,13 @@ curl -H "Authorization: Bearer $PAT" \
 
 `RestoreRequest` accepts at most one of `targetTime`, `targetXid`,
 `targetLsn`, `targetName`; absence of all four restores to latest.
+A transaction id, LSN or restore point name does not say which history of a
+project it belongs to, so once a project has been restored in place all three
+are refused: choose a time, or a backup. Without such a restore, a `targetXid`
+or `targetName` with several completed backups needs `backupId` (the backup
+taken before it); with one, that one is used. On a single host the same holds
+for `targetLsn` unless the backups' first WAL segments place it. CloudNativePG
+places an LSN by itself.
 `targetTime` must be RFC 3339 with a zone (`Z` or `+07:00`) and keeps its
 microseconds; a zone-less time is refused with 400. Before a Kubernetes
 point-in-time restore creates anything, a running source commits after the

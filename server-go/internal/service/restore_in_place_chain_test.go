@@ -212,23 +212,27 @@ func TestInPlaceRestore_ManyFailedRetriesNameTheFirstCopyAndTheNewest(t *testing
 	for name, start := range map[string]struct {
 		project  *domain.DatabaseInstance
 		firstEnd []error
+		// The copies named after the first try, and after three more.
+		first, last []string
 	}{
-		"not put back":            {inPlaceProject(), []error{errors.New("never ready"), errors.New("never ready")}},
-		"unverified":              {inPlaceProject(), []error{unverified(errRestoreCut)}},
-		"stopped with none named": {stoppedProject(), []error{errors.New("never ready")}},
+		"not put back": {inPlaceProject(), []error{errors.New("never ready"), errors.New("never ready")},
+			// safety-2 is the copy of the database the rollback removed.
+			[]string{"safety-1", "safety-2"}, []string{"safety-1", "safety-2", "safety-5"}},
+		"unverified":              {inPlaceProject(), []error{unverified(errRestoreCut)}, []string{"safety-1"}, []string{"safety-1", "safety-4"}},
+		"stopped with none named": {stoppedProject(), []error{errors.New("never ready")}, []string{"safety-1"}, []string{"safety-1", "safety-4"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, restorer := newInPlaceWorld(t, start.project)
 			numbered := &numberedCopies{inPlaceWorld: w}
 			w.replaceErrs = start.firstEnd
 			_ = restorer.Restore(context.Background(), numbered, "proj-a", restoreAt())
-			requireNames(t, w, "safety-1")
+			requireNames(t, w, start.first...)
 			var last error
 			for range 3 {
 				w.replaceErrs = []error{errors.New("never ready")}
 				last = restorer.Restore(context.Background(), numbered, "proj-a", restoreAt())
 			}
-			row := requireNames(t, w, "safety-1", "safety-4")
+			row := requireNames(t, w, start.last...)
 			var outcome *InPlaceRestoreError
 			if !errors.As(last, &outcome) || outcome.Public != row {
 				t.Errorf("answer %v, row %q", last, row)
@@ -356,9 +360,10 @@ func (u *uncopyable) DatabaseIdentity(ctx context.Context, inst *domain.Database
 	return u.InPlaceCluster.(DatabaseIdentifier).DatabaseIdentity(ctx, inst)
 }
 
-// The double failure leaves a broken database of ours and names the copy from
-// before it. The customer does as the row says and it works.
-func TestInPlaceRestore_ABrokenDatabaseARestoreBuiltDoesNotBlockTheWayBack(t *testing.T) {
+// The double failure leaves a database that cannot be copied or started. It may
+// have served applications before it broke, so it is not removed uncopied,
+// though the failed restore built it (EXC-1228).
+func TestInPlaceRestore_ABrokenDatabaseARestoreBuiltIsNeverReplacedUncopied(t *testing.T) {
 	for kind, build := range cutKinds() {
 		t.Run(kind, func(t *testing.T) {
 			r := build(t)
@@ -366,33 +371,19 @@ func TestInPlaceRestore_ABrokenDatabaseARestoreBuiltDoesNotBlockTheWayBack(t *te
 			r.cluster = &failingReplace{InPlaceCluster: standing, fails: 2, built: asAPIServer(r)}
 			kept := failedFirstTime(t, r)
 
-			r.cluster = &uncopyable{InPlaceCluster: standing}
-			if err := r.run(); err != nil {
-				t.Fatalf("restoring %s: %v", kept, err)
-			}
-			if row := r.row(t); row.Status != string(domain.StatusActive) || row.FailureReason != "" {
-				t.Errorf("after success: %s %q", row.Status, row.FailureReason)
+			requireRefusedUncopied(t, r, &uncopyable{InPlaceCluster: standing})
+
+			if row := r.row(t); row.Status != string(domain.StatusRestoring) || !strings.Contains(row.FailureReason, kept) {
+				t.Errorf("row = %s %q", row.Status, row.FailureReason)
 			}
 		})
 	}
 }
 
-// Without the fact that the database there is ours, a copy is mandatory: the
-// original that never went, and a record that was lost.
-func TestInPlaceRestore_ADatabaseNotKnownToBeOursIsNeverReplacedUncopied(t *testing.T) {
-	lose := map[string]func(*domain.DatabaseInstance){
-		"record lost":       func(row *domain.DatabaseInstance) { row.RollbackLog = "" },
-		"record unreadable": func(row *domain.DatabaseInstance) { row.RollbackLog = "{" },
-		"another database": func(row *domain.DatabaseInstance) {
-			row.RollbackLog = `[{"name":"restore-built-database","ok":true,"forFailure":"other"}]`
-		},
-		"no copy named before": func(row *domain.DatabaseInstance) { row.FailureReason = RestoreStoppedReason },
-	}
+// A database still there that was never a failed restore's is refused too.
+func TestInPlaceRestore_AnOriginalThatCannotBeCopiedIsNeverReplaced(t *testing.T) {
 	for kind, build := range cutKinds() {
-		for name, forget := range lose {
-			t.Run(kind+"/"+name, func(t *testing.T) { requireMandatoryAfterForgetting(t, build(t), forget) })
-		}
-		t.Run(kind+"/original still there", func(t *testing.T) {
+		t.Run(kind, func(t *testing.T) {
 			r := build(t)
 			row := r.row(t)
 			row.Status, row.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
@@ -405,27 +396,14 @@ func TestInPlaceRestore_ADatabaseNotKnownToBeOursIsNeverReplacedUncopied(t *test
 	}
 }
 
-func requireMandatoryAfterForgetting(t *testing.T, r *cutRestore, forget func(*domain.DatabaseInstance)) {
-	t.Helper()
-	standing := r.cluster
-	r.cluster = &failingReplace{InPlaceCluster: standing, fails: 2, built: asAPIServer(r)}
-	failedFirstTime(t, r)
-	row := r.row(t)
-	forget(row)
-	if err := r.world.instances.Update(row); err != nil {
-		t.Fatal(err)
-	}
-	requireRefusedUncopied(t, r, &uncopyable{InPlaceCluster: standing})
-}
-
 func requireRefusedUncopied(t *testing.T, r *cutRestore, cluster InPlaceCluster) {
 	t.Helper()
 	told := &alerts{}
 	r.restorer.alerter, r.cluster = told, cluster
 	err := r.run()
 	var outcome *InPlaceRestoreError
-	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) || len(told.raised) != 1 {
-		t.Errorf("answer %v, staff told %d times", err, len(told.raised))
+	if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) || len(told.uncopiable) != 1 {
+		t.Errorf("answer %v, staff told %d times", err, len(told.uncopiable))
 	}
 }
 
@@ -447,8 +425,8 @@ func asAPIServer(r *cutRestore) func() {
 }
 
 // The same on a single host, where the database a restore built is a container
-// that exits and cannot be started again.
-func TestInPlaceRestore_AContainerARestoreBuiltThatCannotStartIsReplaced(t *testing.T) {
+// that exits and cannot be started again: its data stays.
+func TestInPlaceRestore_AContainerARestoreBuiltThatCannotStartIsNotRemoved(t *testing.T) {
 	broken := map[string]struct {
 		build func(*testing.T) *cutRestore
 		exit  func(*cutRestore)
@@ -470,11 +448,13 @@ func TestInPlaceRestore_AContainerARestoreBuiltThatCannotStartIsReplaced(t *test
 			kept := failedFirstTime(t, r)
 			r.cluster = standing
 			engine.exit(r)
-			if err := r.run(); err != nil {
-				t.Fatalf("restoring %s: %v", kept, err)
+			err := r.run()
+			var outcome *InPlaceRestoreError
+			if !errors.As(err, &outcome) || !strings.HasPrefix(outcome.Public, RestoreUncopied) {
+				t.Fatalf("answer = %v", err)
 			}
-			if row := r.row(t); row.Status != string(domain.StatusActive) {
-				t.Errorf("after success: %s %q", row.Status, row.FailureReason)
+			if row := r.row(t); row.Status != string(domain.StatusRestoring) || !strings.Contains(row.FailureReason, kept) {
+				t.Errorf("row = %s %q", row.Status, row.FailureReason)
 			}
 		})
 	}

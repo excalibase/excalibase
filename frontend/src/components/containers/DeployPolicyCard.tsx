@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { apiErrorMessage, useSetDeployPolicy, type App, type DeployStrategy } from '../../api/apps';
-import { useStandbyMaxMinutes } from '../../hooks/useDeploymentMode';
+import { useFeatureEnabled, useStandbyMaxMinutes } from '../../hooks/useDeploymentMode';
 import { secondaryButton } from './ContainerBits';
 import { canaryShareText } from './canaryShare';
 
@@ -67,6 +67,7 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
     app.deployTimeoutSeconds ? String(app.deployTimeoutSeconds) : '',
   );
   const standbyMax = useStandbyMaxMinutes();
+  const { enabled: metered } = useFeatureEnabled('creditburn');
   const [strategy, setStrategy] = useState<DeployStrategy>(app.deployStrategy ?? '');
   const [standby, setStandby] = useState(app.standbyMinutes ? String(app.standbyMinutes) : '');
   const [canaryPercent, setCanaryPercent] = useState(
@@ -185,9 +186,9 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
           </select>
           <span className="block text-xs text-text-tertiary" data-testid="strategy-help">
             Blue-green starts the new version beside the old one and moves all traffic at once
-            when every copy is ready. The old copies keep running for the standby time, and you
-            will be billed for them while they run, once surge billing is on. An app with a disk
-            cannot use it: a disk has one writer.
+            when every copy is ready. The old copies keep running for the standby time.
+            {metered && ' Their CPU and memory are billed to your credit while they run.'} An app
+            with a disk cannot use it: a disk has one writer.
           </span>
         </label>
         <label className="block space-y-1">

@@ -30,6 +30,7 @@ type orderedRuntime struct {
 	lostAnswer  string            // a bundle holding this is taken, then answered with an error
 	afterAccept func(code string) // runs once a bundle was taken
 	onDeploy    func()            // runs while the runtime holds a deploy, before it answers
+	cronReport  string            // the cronJobs field of its answer; empty is a runtime that sends none
 }
 
 func newOrderedRuntime(t *testing.T) *orderedRuntime {
@@ -73,7 +74,11 @@ func newOrderedRuntime(t *testing.T) *orderedRuntime {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		answer := map[string]any{"status": "ok"}
+		if o.cronReport != "" {
+			answer["cronJobs"] = json.RawMessage(o.cronReport)
+		}
+		_ = json.NewEncoder(w).Encode(answer)
 	}))
 	t.Cleanup(o.Close)
 	return o

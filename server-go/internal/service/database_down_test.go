@@ -378,3 +378,45 @@ type oneContainer struct {
 func (o *oneContainer) DatabaseFigures(context.Context, *domain.DatabaseInstance) (SingleHostFigures, error) {
 	return SingleHostFigures{Running: o.running}, o.err
 }
+
+// EXC-1241: every write fails while the primary does not serve, however many replicas are up.
+func TestADeadPrimaryWithReplicasUpReadsDown(t *testing.T) {
+	for name, c := range map[string]struct {
+		engine    domain.DatabaseType
+		container string
+		copies    []k8s.ContainerCrash
+	}{
+		"postgres, primary not ready": {domain.PostgreSQL, "postgres", []k8s.ContainerCrash{
+			{Role: "primary"}, {Role: "replica", Ready: true}, {Role: "replica", Ready: true}}},
+		"postgres, primary's pod gone": {domain.PostgreSQL, "postgres", []k8s.ContainerCrash{
+			{Role: "replica", Ready: true}, {Role: "replica", Ready: true}}},
+		"mysql, primary not ready": {domain.MySQL, "mysqld", []k8s.ContainerCrash{
+			{Role: "primary"}, {Role: "replica", Ready: true}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lab := newDownLab(t, c.engine)
+			for i := range c.copies {
+				c.copies[i].Container = c.container
+			}
+			lab.pods.states = c.copies
+			lab.samples(downAfterReadings - 1)
+			if lab.down() {
+				t.Fatal("down before a failover had its time")
+			}
+			lab.samples(1)
+			if !lab.down() {
+				t.Fatal("not read as down")
+			}
+		})
+	}
+}
+
+func TestAServingPrimaryWithAReplicaDownIsNotDown(t *testing.T) {
+	lab := newDownLab(t, domain.PostgreSQL)
+	lab.pods.states = []k8s.ContainerCrash{
+		{Container: "postgres", Role: "primary", Ready: true}, {Container: "postgres", Role: "replica"}}
+	lab.samples(downAfterReadings + 1)
+	if lab.down() {
+		t.Fatal("read as down")
+	}
+}

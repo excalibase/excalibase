@@ -30,7 +30,7 @@ func TestStudioRecoveryCodesRegenerateReplacesTheOldOnes(t *testing.T) {
 		t.Fatalf("want %d new codes, got %v", studioMFARecoveryN, fresh)
 	}
 	for _, c := range fresh {
-		if f.store.codes[mfaUserID][totp.HashRecovery(mfaUserID, c)] {
+		if f.store.codes[mfaUserID][hashRecovery(mfaUserID, c)] {
 			t.Fatal("new codes start unused")
 		}
 		if _, plain := f.store.codes[mfaUserID][c]; plain {
@@ -71,7 +71,7 @@ func TestStudioRecoveryCodesRegenerateNeedsThePasswordAndAnAppCode(t *testing.T)
 	if w := f.call(http.MethodPost, recoveryCodesPath, f.session, both); w.Code != http.StatusBadRequest {
 		t.Fatalf("an app code with a recovery code beside it is ambiguous: %d", w.Code)
 	}
-	if used := f.store.codes[mfaUserID][totp.HashRecovery(mfaUserID, old[0])]; used {
+	if used := f.store.codes[mfaUserID][hashRecovery(mfaUserID, old[0])]; used {
 		t.Fatal("a refused regeneration must not spend a recovery code")
 	}
 	if left := len(f.store.codes[mfaUserID]); left != studioMFARecoveryN {

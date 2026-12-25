@@ -106,7 +106,9 @@ func TestNoMessageNamesTheGatewaysAddress(t *testing.T) {
 			if message == "" || strings.Contains(message, "127.0.0.1") || strings.Contains(message, "10.1.2.3") || strings.Contains(message, ".svc") {
 				t.Errorf("%s, %s: %q", name, call, message)
 			}
-			if c.want != "" && message != c.want {
+			// A change that got no answer says so instead.
+			unsureChange := call == "insert" && c.want == ErrUnavailable.Error() && message == ErrOutcomeUnknown.Error()
+			if c.want != "" && message != c.want && !unsureChange {
 				t.Errorf("%s, %s: %q, want %q", name, call, message, c.want)
 			}
 		}

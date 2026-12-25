@@ -137,3 +137,13 @@ test.describe('project pages on the canvas', () => {
     expect(problems).toEqual([]);
   });
 });
+
+// A page's vertical spacing once pushed the dim layer down, leaving the top of the header bright.
+test('the dim layer behind a dialog covers the whole window', async ({ page }) => {
+  await mockWorld(page);
+  await page.goto('/project/p1/api-keys');
+  await page.getByRole('button', { name: 'Revoke' }).first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  const box = await page.getByTestId('modal-backdrop').boundingBox();
+  expect(box).toMatchObject({ x: 0, y: 0, ...page.viewportSize() });
+});

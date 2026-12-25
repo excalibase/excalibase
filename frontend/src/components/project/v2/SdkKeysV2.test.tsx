@@ -127,7 +127,7 @@ describe('API keys page', () => {
       : { data: {} }) as never);
     renderTab(<SdkKeysV2 />, '/project/p1');
     await userEvent.click(within(await screen.findByTestId('sdk-key-9')).getByRole('button', { name: 'Revoke' }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent('If this key leaked, also check the list for keys you do not know.');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('If this key leaked, also check the list for keys you do not know, and check your users\' roles.');
   });
 
   test('revoking a publishable key does not say that', async () => {

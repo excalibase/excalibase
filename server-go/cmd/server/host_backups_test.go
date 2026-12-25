@@ -29,7 +29,7 @@ func TestSingleHostPortsNeedThePlatformStoresAllocator(t *testing.T) {
 // WAL only where the host has them.
 func TestHostPostgresBackupsAreWiredWithTheirPorts(t *testing.T) {
 	startHostPostgresWAL(nil, nil, hostWALAlerts{}, nil)
-	adapter := hostPostgresBackupAdapter(nil, nil, nil, nil, nil, "b", nil)
+	adapter := hostPostgresBackupAdapter(nil, nil, nil, nil, nil, "b", nil, nil)
 	if adapter == nil || adapter.BackupsConfigured() {
 		t.Fatal("an adapter with no store must not claim it can back up")
 	}

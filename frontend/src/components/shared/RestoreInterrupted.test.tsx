@@ -37,6 +37,12 @@ describe('the notice on every project page', () => {
     expect(screen.getByRole('link', { name: 'Project settings' })).toHaveAttribute('href', '/project/p1/settings');
   });
 
+  test('a protected project is told what to do before it can be deleted', async () => {
+    plane.routes['/provision/p1'] = { ...interrupted(NEW_PROJECT), deletionProtection: true };
+    renderTab(<RestoreInterruptedBanner projectId="p1" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('To delete it, turn off deletion protection in Project settings first.');
+  });
+
   test('a restore that is still running has no notice', async () => {
     plane.routes['/provision/p1'] = restoring();
     renderTab(<RestoreInterruptedBanner projectId="p1" />);

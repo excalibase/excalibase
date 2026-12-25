@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/revokedkeys"
 	"github.com/excalibase/provisioning-poc/internal/sdkkeys"
 )
 
@@ -226,6 +227,8 @@ func (h *SDKKeysHandler) record(r *http.Request, action, projectID string, detai
 func writeSDKKeyError(w http.ResponseWriter, err error) {
 	var refused *sdkkeys.RefusedError
 	switch {
+	case errors.Is(err, revokedkeys.ErrNotListed):
+		httpError(w, "The key was not revoked and nothing changed; press Revoke again.", http.StatusServiceUnavailable)
 	case errors.Is(err, sdkkeys.ErrAuthUnavailable):
 		httpError(w, "the auth service is unavailable; try again", http.StatusServiceUnavailable)
 	case errors.As(err, &refused) && refused.Status == http.StatusBadRequest:

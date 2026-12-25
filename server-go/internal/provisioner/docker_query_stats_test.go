@@ -2,10 +2,12 @@ package provisioner
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // statsDocker answers the preload read with preload and records every stdin script.
@@ -22,15 +24,17 @@ func newStatsDocker(preload string) *statsDocker {
 }
 
 func (s *statsDocker) ExecInContainerStdin(_ context.Context, _ string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	s.cmds = append(s.cmds, cmd)
 	s.scripts = append(s.scripts, stdin)
+	ran := dbscript.Done + "\n" // every script that ran prints its end marker
 	if strings.Contains(stdin, "SHOW shared_preload_libraries") {
-		return s.preload + "\n", nil
+		return s.preload + "\n" + ran, nil
 	}
 	if strings.Contains(stdin, "SHOW pg_stat_statements.track_utility") {
-		return s.trackUtility + "\n", nil
+		return s.trackUtility + "\n" + ran, nil
 	}
-	return "", nil
+	return ran, nil
 }
 
 func (s *statsDocker) scriptIndex(containing string) int {

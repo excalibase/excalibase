@@ -80,6 +80,11 @@ type inPlaceWatch struct {
 	targets []map[string]interface{}
 }
 
+// What is pinned is under test here; the stop of writes has its own tests.
+func (w *inPlaceWatch) StopWrites(context.Context, *domain.DatabaseInstance) error { return nil }
+
+func (w *inPlaceWatch) ResumeWrites(context.Context, *domain.DatabaseInstance) error { return nil }
+
 func (w *inPlaceWatch) TakeSafetyBackup(context.Context, *domain.DatabaseInstance) (string, error) {
 	w.calls = append(w.calls, "safety-backup")
 	// The state just before the restore, flushed to the archive, and newer than every other backup.

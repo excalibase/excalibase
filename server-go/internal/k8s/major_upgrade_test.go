@@ -76,6 +76,24 @@ func TestBuildArchiveObjectStoreCopiesTheStoreAtTheNewPath(t *testing.T) {
 	}
 }
 
+// EXC-1223: a store whose retention is held gives the new one its rule, not the hold.
+func TestBuildArchiveObjectStoreGivesAHeldStoresRuleToTheNewOne(t *testing.T) {
+	held, changed := HoldRetention(storeFixture(t), true)
+	if !changed {
+		t.Fatal("the fixture has no retention to hold")
+	}
+	next, err := BuildArchiveObjectStore(held, "proj", "pg17")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retention, _, _ := unstructured.NestedString(next.Object, "spec", "retentionPolicy"); retention != "7d" {
+		t.Fatalf("retention = %q", retention)
+	}
+	if retention, _, _ := unstructured.NestedString(held.Object, "spec", "retentionPolicy"); retention != "" {
+		t.Fatalf("the source store was released: %q", retention)
+	}
+}
+
 func TestBuildArchiveObjectStoreRefusesAStoreItCannotRead(t *testing.T) {
 	broken := &unstructured.Unstructured{Object: map[string]interface{}{"metadata": map[string]interface{}{"name": "x", "namespace": "ns"}}}
 	if _, err := BuildArchiveObjectStore(broken, "proj", "pg17"); err == nil {

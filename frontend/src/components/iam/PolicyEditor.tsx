@@ -34,8 +34,8 @@ export function PolicyEditor({ orgId, policy, onClose }: Readonly<{ orgId: strin
     let document: PolicyDocument;
     try {
       document = JSON.parse(text) as PolicyDocument;
-    } catch (err) {
-      setProblem(`The document is not valid JSON: ${(err as Error).message}`);
+    } catch {
+      setProblem('The document is not valid JSON: check its braces, quotes and commas. Example: { "version": 1 }');
       return;
     }
     const twice = duplicateKey(text);

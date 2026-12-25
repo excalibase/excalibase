@@ -24,8 +24,12 @@ const mysqlRestorePointKey = "restorePoint"
 
 // InPlaceRecoveryTarget resolves req against the project's own runs.
 func (a *MySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) (map[string]interface{}, error) {
-	_, _, point, err := a.restorePoint(ctx, inst, req)
+	backups, marks, point, err := a.restorePoint(ctx, inst, req)
 	if err != nil {
+		return nil, err
+	}
+	// Before writes close and before the safety copy: a range that cannot be used costs no downtime.
+	if _, _, err := a.restoreAt(ctx, inst, backups, marks, point); err != nil {
 		return nil, err
 	}
 	return map[string]interface{}{mysqlRestorePointKey: point.UTC().Format(time.RFC3339)}, nil
@@ -37,7 +41,7 @@ func (a *MySQLBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.
 	if err := a.RequireBackupRoom(ctx, inst); err != nil {
 		return "", restoreRoomRefusal(err)
 	}
-	ref, err := a.triggerRun(ctx, inst, max(minSafetyBackupDeadline, 2*a.poller.Timeout))
+	ref, err := a.triggerRun(ctx, inst, max(minSafetyBackupDeadline, 2*a.poller.Timeout), false)
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +90,7 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 	if err != nil {
 		return notReplaced(err)
 	}
-	point, tail, err := mysqlRestoreAt(backups, marks, point)
+	point, tail, err := a.restoreAt(ctx, inst, backups, marks, point)
 	if err != nil {
 		return notReplaced(fmt.Errorf("in-place restore %s: %w", inst.ProjectID, err))
 	}

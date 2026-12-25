@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -35,7 +37,7 @@ func (a *DockerBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *d
 			return nil, err
 		}
 	}
-	base, err := a.resolveSourceBackup(ctx, inst, req)
+	base, err := a.resolveForRequest(ctx, inst, req)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +95,22 @@ func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.
 	if err := provisioner.RequireHostFirewall(ctx, dc); err != nil {
 		return notReplaced(err)
 	}
-	if err := a.retireContainer(ctx, dc, inst); err != nil {
-		return keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
+	// No sweep may ship the old database's WAL once the rebuild is on record: it would land among the new one's.
+	held := a.shippingLock(inst.ProjectID)
+	held.Lock()
+	release := sync.OnceFunc(held.Unlock)
+	defer release()
+	forget, err := a.retireContainer(ctx, dc, inst)
+	if err != nil {
+		kept := keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
+		if errors.Is(kept, ErrDatabaseNotReplaced) && forget != nil {
+			if err := forget(); err != nil {
+				log.Printf("in-place restore %s: forget the rebuild that did not happen: %v", inst.ProjectID, err)
+			}
+		}
+		return kept
 	}
+	release()
 	seeded, err := a.recoverContainer(ctx, dc, inst, req, recoveryTarget{
 		projectID:     inst.ProjectID,
 		containerName: provisioner.DatabaseContainerName(inst.ProjectID),
@@ -174,16 +189,21 @@ func startGateway(ctx context.Context, dc provisioner.DockerClient, projectID st
 }
 
 // retireContainer ships what the running database archived since the safety
-// backup, then removes its container and data.
-func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) error {
+// backup, records the rebuild, then removes its container and data. forget
+// takes the record back, and is nil where none was made. The caller holds the
+// project's shipping lock.
+func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) (forget func() error, err error) {
 	state, err := dc.ContainerState(ctx, inst.Namespace)
 	if err != nil {
-		return fmt.Errorf("inspect the project's database: %w", err)
+		return nil, fmt.Errorf("inspect the project's database: %w", err)
 	}
 	if state.Running && backupsOn(inst) {
-		if err := a.RefreshWALArchive(ctx, inst); err != nil {
-			return fmt.Errorf("ship the database's last WAL before replacing it: %w", err)
+		if err := a.shipLastWAL(ctx, dc, inst); err != nil {
+			return nil, fmt.Errorf("ship the database's last WAL before replacing it: %w", err)
 		}
+	}
+	if forget, err = a.noteReplaced(ctx, inst.ProjectID); err != nil {
+		return nil, err
 	}
 	// Podman refuses to remove a container another joined: the gateway first.
 	containers := []string{inst.Namespace, provisioner.DatabaseContainerName(inst.ProjectID)}
@@ -194,27 +214,68 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 	defer cancel()
 	for _, container := range containers {
 		if err := dc.RemoveContainer(removal, container); err != nil {
-			return fmt.Errorf("remove the project's database: %w", err)
+			return forget, fmt.Errorf("remove the project's database: %w", err)
 		}
 	}
-	return nil
+	return forget, nil
+}
+
+// shipLastWAL ships what a database about to be replaced still holds. One a restore left before it was given an
+// archive has nothing to ship, and must not stand in the way of the way back. Only the engine saying there is no
+// such directory counts: the directory lives and dies with its container, which a recreate copies it from.
+func (a *DockerBackupAdapter) shipLastWAL(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) error {
+	archive, err := dc.CopyFromContainer(ctx, inst.Namespace, walArchivePath)
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := archive.Close(); err != nil {
+		return err
+	}
+	return a.shipHeld(ctx, inst, true)
 }
 
 // ReviveDatabase starts a stopped database container before anything else, so
-// that its data can be copied. A container that is gone took its data with it.
+// that its data can be copied. A removed one is set up again over its data volume; one without a volume of
+// its own took its data with it.
 // See DatabaseReviver.
 func (a *DockerBackupAdapter) ReviveDatabase(ctx context.Context, inst *domain.DatabaseInstance) error {
 	a.mu.RLock()
 	dc := a.docker
 	a.mu.RUnlock()
 	if dc == nil {
-		return errors.New("docker restore: docker client not configured")
+		return errDockerRestoreNotConfigured
 	}
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
-	if err != nil || !state.Found || state.Running {
+	if err != nil {
 		return err
 	}
+	if !state.Found {
+		return a.bringBackRemoved(ctx, dc, inst)
+	}
+	if err := a.followContainer(ctx, dc, inst, state.ID); err != nil {
+		return err
+	}
+	if state.Running {
+		return nil
+	}
 	return provisioner.StartHoldingPort(ctx, dc, restoreStartPoller, state.ID)
+}
+
+// followContainer points a row that names a container the engine no longer has
+// at the one standing under the project's name, so that the copy is taken of
+// it. A failed restore leaves such a row.
+func (a *DockerBackupAdapter) followContainer(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance, standing string) error {
+	if inst.Namespace == standing {
+		return nil
+	}
+	named, err := dc.ContainerState(ctx, inst.Namespace)
+	if err != nil || named.Found {
+		return err
+	}
+	return a.recordContainer(inst, standing)
 }
 
 // DatabaseIdentity names the project's database container. See DatabaseIdentifier.
@@ -223,9 +284,15 @@ func (a *DockerBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain
 	dc := a.docker
 	a.mu.RUnlock()
 	if dc == nil {
-		return "", false, errors.New("docker restore: docker client not configured")
+		return "", false, errDockerRestoreNotConfigured
 	}
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
+	if err != nil || state.Found {
+		return state.ID, state.Found, err
+	}
+	// A recreate that stopped half way left the data in the container the row
+	// names, under another name: there is a database, and it is not replaced uncopied.
+	state, err = dc.ContainerState(ctx, inst.Namespace)
 	return state.ID, state.Found, err
 }
 
@@ -297,6 +364,10 @@ var _ RestoreTargetChecker = (*DockerBackupAdapter)(nil)
 // CheckRestoreTarget refuses a point no backup precedes, or one that has not
 // happened yet. See RestoreTargetChecker.
 func (a *DockerBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *domain.DatabaseInstance, req domain.RestoreRequest) error {
+	if byPosition(req) {
+		_, err := a.positionBase(ctx, inst, req)
+		return err
+	}
 	if req.TargetTime == nil {
 		return nil
 	}

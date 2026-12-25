@@ -135,17 +135,19 @@ sleep 2; POINT=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
 mysql_on "$MPID" host REQUIRED "INSERT INTO notes (body) VALUES ('f'),('g')" >/dev/null
 B2=$(backup_now "$MPID")
 [ -n "$B2" ] && [ "$B2" != "$B1" ] && ok "second backup covers the point" || ko "second backup: '$B2'"
+restored_at=$(restore_mark)
 RJ=$(mapi -X POST "$MAPI/provision/$MPID/backup/restore" -d "{\"newProjectName\":\"orders-pitr\",\"targetTime\":\"$POINT\"}")
 RPID=$(echo "$RJ" | mjson 'd.get("newProjectId","")')
 js=$(restore_job "$MPID" "$RJ")
 st=$(mwait "$RPID" ACTIVE)
 out=$(mysql_on "$RPID" host REQUIRED "SELECT COUNT(*) FROM notes")
-case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored to $POINT into a new project: 5 rows" ;; *) ko "point restore: $js / $st / ${out:0:200}" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored to $POINT into a new project: 5 rows" ;; *) ko "point restore: $js / $st / ${out:0:200}"; restore_why "$restored_at" ;; esac
+replaced_at=$(restore_mark)
 IJ=$(mapi -X POST "$MAPI/provision/$MPID/backup/restore" -d "{\"mode\":\"in_place\",\"backupId\":\"$B1\",\"confirmReplace\":true}")
 js=$(restore_job "$MPID" "$IJ")
 st=$(mwait "$MPID" ACTIVE)
 out=$(mysql_on "$MPID" host REQUIRED "SELECT COUNT(*) FROM notes")
-case "$js $st $out" in COMPLETED*ACTIVE*" 3") ok "restored in place to $B1: 3 rows" ;; *) ko "in-place restore: $js / $st / ${out:0:200}" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*" 3") ok "restored in place to $B1: 3 rows" ;; *) ko "in-place restore: $js / $st / ${out:0:200}"; restore_why "$replaced_at" ;; esac
 same_port "the in-place restore"
 
 echo "== mysql pause and resume"

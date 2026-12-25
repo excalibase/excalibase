@@ -188,6 +188,7 @@ func (h *regressionHarness) deadCredentials(t *testing.T) map[string]string {
 // TestADeadCredentialIsRefusedOnEveryRoute: whatever the route, a revoked or
 // expired credential is answered as no credential at all.
 func TestADeadCredentialIsRefusedOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	dead := h.deadCredentials(t)
 	live := h.accessKey(t, policyOwnerID, nil)

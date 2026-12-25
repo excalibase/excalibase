@@ -2,14 +2,12 @@ package k8s
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/client-go/tools/remotecommand"
 
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -141,23 +139,7 @@ func keepTail(text string, limit int) string {
 	return "…" + text[len(text)-limit:]
 }
 
-// execStream runs a command in a container and streams its stdout into out.
+// execStream runs a command in a container and streams its stdout into out; a short stream is an error.
 func (c *Client) execStream(ctx context.Context, namespace, pod, container string, command []string, out io.Writer) error {
-	request := c.clientset.CoreV1().RESTClient().Post().Resource("pods").Name(pod).Namespace(namespace).SubResource("exec").
-		Param("container", container).Param("stdout", "true").Param("stderr", "true")
-	for _, part := range command {
-		request = request.Param("command", part)
-	}
-	executor, err := remotecommand.NewSPDYExecutor(c.restConfig, "POST", request.URL())
-	if err != nil {
-		return fmt.Errorf("create executor: %w", err)
-	}
-	var stderr strings.Builder
-	if err := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: out, Stderr: &stderr}); err != nil {
-		if errors.Is(err, sitebuilds.ErrOutputTooLarge) {
-			return err
-		}
-		return fmt.Errorf("exec: %w (stderr: %s)", err, keepTail(stderr.String(), 1024))
-	}
-	return nil
+	return c.StreamExecInPod(ctx, namespace, pod, container, command, nil, out)
 }

@@ -397,7 +397,7 @@ func TestMySQLForgetEndUserSessions_RunsOnThePrimary(t *testing.T) {
 	if err := prov.ForgetEndUserSessions(context.Background(), mysqlTestNS, mysqlTestProject); err != nil {
 		t.Fatalf("ForgetEndUserSessions: %v", err)
 	}
-	if len(mock.ExecStdin) != 1 || mock.ExecStdin[0] != MySQLEndUserSessionsRevokeSQL {
+	if len(mock.ExecStdin) != 1 || !strings.HasPrefix(mock.ExecStdin[0], MySQLEndUserSessionsRevokeSQL) {
 		t.Fatalf("stdin %v", mock.ExecStdin)
 	}
 }

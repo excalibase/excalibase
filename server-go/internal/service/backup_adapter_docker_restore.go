@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"log"
 	"sort"
@@ -59,6 +60,14 @@ func (a *DockerBackupAdapter) Restore(ctx context.Context, inst *domain.Database
 	}
 	if probe == nil {
 		return nil, ErrDatabaseProbeNotConfigured
+	}
+	// Before anything is made: the backup is chosen, or the position refused.
+	if byPosition(req) {
+		base, err := a.positionBase(ctx, inst, req)
+		if err != nil {
+			return nil, err
+		}
+		req.BackupID = base.ID
 	}
 	plan, limits, err := restorePlanOf(ctx, plans, inst)
 	if err != nil {
@@ -164,7 +173,7 @@ func (a *DockerBackupAdapter) recoverContainer(ctx context.Context, dc provision
 	if err != nil {
 		return recovered{}, err
 	}
-	if spec.walsPrefix, err = a.walsPrefix(ctx, source); err != nil {
+	if spec.walsPrefix, err = a.walsPrefixOf(ctx, source, base); err != nil {
 		return recovered{}, err
 	}
 	containerID, owner, err := a.createAndSeedRestoreContainer(ctx, dc, spec)
@@ -222,11 +231,12 @@ func (a *DockerBackupAdapter) bringUp(ctx context.Context, dc provisioner.Docker
 	if err := provisioner.StartHoldingPort(ctx, dc, restoreStartPoller, containerID); err != nil {
 		return fmt.Errorf("start restored container: %w", err)
 	}
-	if err := dc.WaitForHealthy(ctx, containerID); err != nil {
-		return fmt.Errorf("restored container did not become healthy: %w", err)
-	}
-	if err := a.waitForPromotedPostgres(ctx, dc, containerID, dbName); err != nil {
+	if err := a.waitForRecovery(ctx, dc, seeded); err != nil {
 		return err
+	}
+	// A backup taken while a restore held the database closed carries that line.
+	if _, err := dbscript.Psql(ctx, reopenHBASQL, dbscript.Run(containerSQL(dc, containerID))); err != nil {
+		return fmt.Errorf("open the restored database: %w", err)
 	}
 	if err := a.restoreQueryStats(ctx, dc, seeded); err != nil {
 		return err
@@ -238,6 +248,28 @@ func (a *DockerBackupAdapter) bringUp(ctx context.Context, dc provisioner.Docker
 		return fmt.Errorf("enable WAL archiving on the restored database: %w", err)
 	}
 	return a.waitForPromotedPostgres(ctx, dc, containerID, dbName)
+}
+
+// waitForRecovery waits for the database to serve. One asked to stop at a point may stop before it was ever
+// seen healthy, when the WAL ends short of the point, so its stops are counted rather than the first taken.
+func (a *DockerBackupAdapter) waitForRecovery(ctx context.Context, dc provisioner.DockerClient, seeded recovered) error {
+	req := seeded.spec.req
+	asked := req.TargetTime != nil || byPosition(req)
+	unhealthy := dc.WaitForHealthy(ctx, seeded.containerID)
+	if unhealthy != nil {
+		unhealthy = fmt.Errorf("restored container did not become healthy: %w: %w", ErrNeverReady, unhealthy)
+		if !asked {
+			return unhealthy
+		}
+	}
+	err := a.waitForPromotedPostgres(ctx, dc, seeded.containerID, seeded.spec.dbName)
+	if err == nil {
+		return nil
+	}
+	if asked && errors.Is(err, errRecoveryKeepsStopping) {
+		err = fmt.Errorf(wrappedPair, ErrRestoreTargetNotReached, err)
+	}
+	return errors.Join(err, unhealthy)
 }
 
 // SetQueryStats decides whether a restored Postgres copy carries
@@ -319,9 +351,13 @@ func (a *DockerBackupAdapter) waitForPromotedPostgres(ctx context.Context, dc pr
 	probe := []string{"psql", "-U", defaultPostgresSuperuser, "-d", dbName, "-v", "ON_ERROR_STOP=1", "-c", promotedProbeSQL}
 	timeout := a.restoreTimeout()
 	deadline := time.Now().Add(timeout)
+	var stops recoveryStops
 	for time.Now().Before(deadline) {
 		if code, err := dc.ExecInContainer(ctx, containerID, probe); err == nil && code == 0 {
 			return nil
+		}
+		if stops.givenUp(ctx, dc, containerID) {
+			return errRecoveryKeepsStopping
 		}
 		select {
 		case <-ctx.Done():
@@ -330,6 +366,38 @@ func (a *DockerBackupAdapter) waitForPromotedPostgres(ctx context.Context, dc pr
 		}
 	}
 	return fmt.Errorf("restored postgres did not finish recovery within %v", timeout)
+}
+
+// recoveryStopLimit is how often a recovering database may be found restarted, or down, before the restore
+// gives it up: a recovery that cannot finish fails the same way each time.
+const recoveryStopLimit = 3
+
+var errRecoveryKeepsStopping = errors.New("the restored database stopped during recovery")
+
+// recoveryStops counts what says a recovering container will not finish. The engine restarts one for ever, but
+// only one that stayed up long enough to count as started: the other stays down.
+type recoveryStops struct {
+	started        time.Time
+	restarts, down int
+}
+
+func (r *recoveryStops) givenUp(ctx context.Context, dc provisioner.DockerClient, containerID string) bool {
+	state, err := dc.ContainerState(ctx, containerID)
+	if err != nil || !state.Found {
+		return false
+	}
+	if !state.Running {
+		r.down++
+	} else {
+		r.down = 0
+	}
+	if !state.StartedAt.IsZero() && !state.StartedAt.Equal(r.started) {
+		if !r.started.IsZero() {
+			r.restarts++
+		}
+		r.started = state.StartedAt
+	}
+	return r.restarts >= recoveryStopLimit || r.down >= recoveryStopLimit
 }
 
 // dockerRestoreReadyPoll is the gap between promotion probes. Shorter than the
@@ -351,15 +419,53 @@ func (a *DockerBackupAdapter) resolveSourceBackup(ctx context.Context, source *d
 		for i := range records {
 			if records[i].ID == req.BackupID && records[i].Status == "COMPLETED" {
 				r := records[i]
-				return &r, nil
+				return &r, a.requireOnHistory(ctx, source.ProjectID, r, req.TargetTime)
 			}
 		}
 		return nil, fmt.Errorf("backup %q not found or not COMPLETED", req.BackupID)
 	}
-	if req.TargetTime != nil {
-		return lastBackupBefore(records, req.TargetTime.Time)
+	if req.TargetTime == nil {
+		return pickLatestCompletedBackup(records)
 	}
-	return pickLatestCompletedBackup(records)
+	replaced, err := a.replacements(ctx, source.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return lastBackupOnHistory(records, replaced, req.TargetTime.Time)
+}
+
+// requireOnHistory refuses a named backup and a moment that lie on different databases of the project.
+func (a *DockerBackupAdapter) requireOnHistory(ctx context.Context, projectID string, backup domain.BackupRecord, at *domain.ZonedTime) error {
+	if at == nil {
+		return nil
+	}
+	replaced, err := a.replacements(ctx, projectID)
+	if err != nil || len(replaced) == 0 {
+		return err
+	}
+	started, err := time.Parse(time.RFC3339, backup.Timestamp)
+	if err != nil {
+		return fmt.Errorf("backup %s: %w", backup.ID, err)
+	}
+	if !replaced.ofBackup(started).Equal(replaced.before(at.Time)) {
+		return &RestoreTargetError{Message: ErrRestoreBackupOffHistory.Error()}
+	}
+	return nil
+}
+
+// walsPrefixOf is where the WAL that follows base was shipped.
+func (a *DockerBackupAdapter) walsPrefixOf(ctx context.Context, source *domain.DatabaseInstance, base *domain.BackupRecord) (string, error) {
+	replaced, err := a.replacements(ctx, source.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	var history time.Time
+	if started, err := time.Parse(time.RFC3339, base.Timestamp); err == nil {
+		history = replaced.ofBackup(started)
+	} else if len(replaced) > 0 {
+		return "", fmt.Errorf("backup %s: %w", base.ID, err)
+	}
+	return a.walsPrefix(ctx, source, history)
 }
 
 // lastBackupBefore is the newest completed backup that started before point.

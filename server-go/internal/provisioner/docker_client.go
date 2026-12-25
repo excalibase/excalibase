@@ -272,15 +272,58 @@ func (r *RealDockerClient) StopContainer(ctx context.Context, id string) error {
 
 // RemoveContainer force-removes the container and its volumes. Missing
 // containers are treated as success for idempotency.
+const removeContainerFailed = "remove container %s: %w"
+
 func (r *RealDockerClient) RemoveContainer(ctx context.Context, id string) error {
-	err := r.c.ContainerRemove(ctx, id, container.RemoveOptions{
-		Force:         true,
-		RemoveVolumes: true,
-	})
-	if err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove container %s: %w", id, err)
+	// Read before the container goes: the engine removes only anonymous volumes with it.
+	data, err := r.dataVolumesOf(ctx, id)
+	if err != nil {
+		return fmt.Errorf(removeContainerFailed, id, err)
+	}
+	if err := r.RemoveContainerKeepingData(ctx, id); err != nil {
+		return err
+	}
+	for _, name := range data {
+		// In use: a recreate's other container mounts it too, and keeps it.
+		if err := r.RemoveVolume(ctx, name); err != nil && !errdefs.IsConflict(err) {
+			return err
+		}
 	}
 	return nil
+}
+
+// RemoveContainerKeepingData removes a container and leaves its named volume. See DataVolumes.
+func (r *RealDockerClient) RemoveContainerKeepingData(ctx context.Context, id string) error {
+	err := r.c.ContainerRemove(ctx, id, container.RemoveOptions{Force: true, RemoveVolumes: true})
+	if err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf(removeContainerFailed, id, err)
+	}
+	return nil
+}
+
+// dataVolumesOf are the named volumes holding a database's data that the container mounts.
+func (r *RealDockerClient) dataVolumesOf(ctx context.Context, id string) ([]string, error) {
+	inspected, err := r.c.ContainerInspect(ctx, id)
+	if errdefs.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect it: %w", err)
+	}
+	var data []string
+	for _, mounted := range inspected.Mounts {
+		if mounted.Type != mount.TypeVolume || !strings.HasPrefix(mounted.Name, MySQLVolumePrefix) {
+			continue
+		}
+		labels, err := r.VolumeLabels(ctx, mounted.Name)
+		if err != nil {
+			return nil, err
+		}
+		if labels[dataVolumeLabel] == dataVolumeDatabase {
+			data = append(data, mounted.Name)
+		}
+	}
+	return data, nil
 }
 
 // projectLabel names the project a container or volume belongs to; the engine
@@ -298,6 +341,15 @@ func containerLabels(spec ContainerSpec) map[string]string {
 // CreateVolume creates the project's managed local volume; an existing one is kept.
 func (r *RealDockerClient) CreateVolume(ctx context.Context, name, projectID string) error {
 	labels := map[string]string{excalibaseLabel: "true", projectLabel: projectID}
+	if _, err := r.c.VolumeCreate(ctx, volume.CreateOptions{Name: name, Driver: "local", Labels: labels}); err != nil {
+		return fmt.Errorf("create volume %s: %w", name, err)
+	}
+	return nil
+}
+
+// CreateDataVolume creates the volume a database keeps its data in.
+func (r *RealDockerClient) CreateDataVolume(ctx context.Context, name, projectID string) error {
+	labels := map[string]string{excalibaseLabel: "true", projectLabel: projectID, dataVolumeLabel: dataVolumeDatabase}
 	if _, err := r.c.VolumeCreate(ctx, volume.CreateOptions{Name: name, Driver: "local", Labels: labels}); err != nil {
 		return fmt.Errorf("create volume %s: %w", name, err)
 	}

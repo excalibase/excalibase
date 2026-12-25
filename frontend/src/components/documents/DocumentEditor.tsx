@@ -34,12 +34,12 @@ export function DocumentEditor({ title, initialText, saving, serverError, onSave
         height="260px"
       />
       {!validation.ok && (
-        <p role="alert" className="text-sm text-red-400">
+        <p role="alert" className="text-sm text-bad-text">
           {validation.error}
         </p>
       )}
       {serverError && (
-        <p role="alert" className="text-sm text-red-400">
+        <p role="alert" className="text-sm text-bad-text">
           {serverError}
         </p>
       )}

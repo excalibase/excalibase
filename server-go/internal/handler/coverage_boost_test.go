@@ -1207,7 +1207,7 @@ func TestGetLogs_UnknownParameterIsABadRequest(t *testing.T) {
 
 	for _, query := range []string{"search=error", "lines=10&level=error", "Q=error"} {
 		w := doRequest(r, "GET", "/api/provision/test-db/logs?"+query, "")
-		if w.Code != 400 || !strings.Contains(w.Body.String(), "lines, q and since") {
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "lines, q, since and after") {
 			t.Errorf("%s: got %d %s, want 400 naming the parameters", query, w.Code, w.Body.String())
 		}
 	}

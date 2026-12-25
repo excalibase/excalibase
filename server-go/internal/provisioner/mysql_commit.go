@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -104,10 +105,12 @@ func (p *MySQLProvisioner) PrimaryCanCommit(ctx context.Context, namespace, proj
 		return false, err
 	}
 	limit := int(p.probeTimeout.Seconds()) + statementClientGraceSeconds
-	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", mysqlCommitProbeSQL}
 	askCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
 	defer cancel()
-	out, err := p.client.ExecInPod(askCtx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd)
+	out, err := dbscript.MySQL(askCtx, mysqlCommitProbeSQL+"\n", func(ctx context.Context, script string) (string, error) {
+		cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", script}
+		return p.client.ExecInPod(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd)
+	})
 	if err != nil {
 		if ctx.Err() == nil && askCtx.Err() != nil {
 			return false, ErrPrimaryNotAnswering

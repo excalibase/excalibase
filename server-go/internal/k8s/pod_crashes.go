@@ -31,6 +31,8 @@ type ContainerCrash struct {
 	PodUID    string
 	PodName   string
 	Container string
+	// Role is a database pod's role as its operator labels it: PrimaryRole, "replica", or empty.
+	Role string
 	// Canary marks a container of the app's canary (EXC-919): its crashes end the canary, never suspend the app.
 	Canary       bool
 	RestartCount int32
@@ -59,6 +61,20 @@ func (c *Client) AppContainerStates(ctx context.Context, namespace, appID string
 		}
 	}
 	return states, nil
+}
+
+// PrimaryRole is the role of the pod writes go to. CNPG and MOCO label their pods under these names.
+const PrimaryRole = "primary"
+
+var roleLabels = []string{"cnpg.io/instanceRole", "moco.cybozu.com/role"}
+
+func podRole(pod *corev1.Pod) string {
+	for _, label := range roleLabels {
+		if role := pod.Labels[label]; role != "" {
+			return role
+		}
+	}
+	return ""
 }
 
 // databaseSelectors match a CNPG cluster's pods and a MOCO MySQL cluster's pods.
@@ -95,7 +111,7 @@ func podContainerStates(pod *corev1.Pod) []ContainerCrash {
 	podReady := servesTraffic(*pod)
 	for _, status := range pod.Status.ContainerStatuses {
 		states = append(states, ContainerCrash{
-			PodUID: string(pod.UID), PodName: pod.Name, Container: status.Name,
+			PodUID: string(pod.UID), PodName: pod.Name, Container: status.Name, Role: podRole(pod),
 			RestartCount: status.RestartCount, LastExit: lastExitOf(status),
 			Deleting: pod.DeletionTimestamp != nil,
 			Ready:    status.Ready && podReady,

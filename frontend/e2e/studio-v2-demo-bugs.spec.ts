@@ -75,7 +75,7 @@ test.describe('Studio v2 demo bugs', () => {
   test('app hosting and storage that are off are said so, never a red failure', async ({ page }) => {
     await mockWorld(page, { appHosting: false });
     await page.goto('/project/p1');
-    await expect(page.getByTestId('not-offered')).toHaveText('App hosting and file storage are not offered on this install.');
+    await expect(page.getByTestId('not-offered')).toHaveText('App hosting and file storage are not offered here.');
     await expect(page.getByRole('alert')).toHaveCount(0);
     await page.goto('/project/p1/variables');
     await expect(page.getByTestId('variables-not-offered')).toBeVisible();

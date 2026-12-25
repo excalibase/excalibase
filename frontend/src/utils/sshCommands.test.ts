@@ -19,7 +19,7 @@ describe('clientCommand', () => {
     expect(clientCommand('postgres', 'app', 'shop')).toBe('psql "host=127.0.0.1 port=15432 user=app dbname=shop sslmode=require"');
     expect(clientCommand('mysql', 'app', 'shop')).toBe('mysql --protocol=TCP -h 127.0.0.1 -P 13306 -u app -p --ssl-mode=REQUIRED shop');
     expect(clientCommand('documentdb', 'app', 'shop', 'proj-x-ca.crt')).toBe(
-      'mongosh "mongodb://app@127.0.0.1:10260/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true" --tlsCAFile proj-x-ca.crt --tlsAllowInvalidHostnames');
+      'mongosh "mongodb://app@127.0.0.1:10260/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false" --tlsCAFile proj-x-ca.crt --tlsAllowInvalidHostnames');
   });
   test('a name a shell would read is not put into a command', () => {
     expect(clientCommand('postgres', 'a"; rm -rf ~', 'shop')).toContain('user=USERNAME ');

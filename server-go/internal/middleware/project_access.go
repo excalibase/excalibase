@@ -96,12 +96,16 @@ func containerServingAllows(r *http.Request, container *domain.Project) bool {
 }
 
 // restoreSurface is what a restore in progress needs (EXC-568): following its
-// job and listing the backups; once a restore has stopped, starting one again.
+// job and listing the backups; once a restore has stopped, starting one again or
+// switching deletion protection, so the project can be deleted.
 func restoreSurface(r *http.Request, id, step string) bool {
 	base := "/api/provision/" + id + "/backup/"
 	switch {
 	case r.Method == http.MethodPost:
 		return r.URL.Path == base+"restore" && step == domain.RestoreStepRestoreStopped
+	case r.Method == http.MethodPatch:
+		// The owner's way out: unprotect, then delete (EXC-1278).
+		return r.URL.Path == "/api/provision/"+id+"/deletion-protection" && step == domain.RestoreStepRestoreStopped
 	case r.Method == http.MethodGet:
 		rest, ok := strings.CutPrefix(r.URL.Path, base+"restore/")
 		return r.URL.Path == base+"list" || (ok && rest != "" && !strings.Contains(rest, "/"))

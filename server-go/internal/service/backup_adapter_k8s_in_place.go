@@ -103,7 +103,7 @@ func (a *K8sBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.Dat
 		return fmt.Errorf("create the recovered cluster: %w", err)
 	}
 	if err := a.waitForRecoveredCluster(ctx, inst.Namespace, inst.ProjectID); err != nil {
-		return err
+		return fmt.Errorf(wrappedPair, ErrNeverReady, err)
 	}
 	if err := provisioner.EnsureDocumentDBService(ctx, a.k8sClient, inst.Namespace, inst.ProjectID, inst.DocumentDB); err != nil {
 		return err

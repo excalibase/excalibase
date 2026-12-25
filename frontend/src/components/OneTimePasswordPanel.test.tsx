@@ -80,7 +80,7 @@ describe('OneTimePasswordPanel', () => {
   test('with no public endpoint it says where the host and port are found later', () => {
     render(<Harness address={{ kind: 'none' }} />);
     expect(screen.getByTestId('otp-address-hint')).toHaveTextContent(/public access/i);
-    expect(screen.getByTestId('otp-address-hint')).toHaveTextContent(/Connection Credentials/);
+    expect(screen.getByTestId('otp-address-hint')).toHaveTextContent(/see Database, then Connect|under Database, then Connect/);
   });
 
   test('with a public endpoint there is no address hint', () => {

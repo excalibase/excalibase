@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -215,9 +216,25 @@ func (a *HostMySQLBackupAdapter) closedBinlogs(ctx context.Context, container, f
 	return closed, nil
 }
 
+// binlogFileName is a name mysqld gives a binlog, and nothing a shell reads as more than a word.
+var binlogFileName = regexp.MustCompile(`^` + regexp.QuoteMeta(binlogBase) + `[0-9]+$`)
+
+// binlogTarScript archives one binlog of the data directory. The engine proxy of a single host takes
+// `bash -c <script>` and no further arguments, so the name is checked and written into the script.
+func binlogTarScript(file string) (string, error) {
+	if !binlogFileName.MatchString(file) {
+		return "", fmt.Errorf(notABinlogFile, file)
+	}
+	return "tar -cf - -C " + binlogDir + " -- '" + file + "'", nil
+}
+
 // shipBinlog copies one binlog out of the container and uploads it gzipped.
 func (a *HostMySQLBackupAdapter) shipBinlog(ctx context.Context, container, file, key string) (int64, error) {
-	archive, err := a.docker.CopyFromContainer(ctx, container, binlogDir+file)
+	script, err := binlogTarScript(file)
+	if err != nil {
+		return 0, err
+	}
+	archive, err := containerFiles(ctx, a.docker, a.streamer, container, binlogDir+file, script)
 	if err != nil {
 		return 0, fmt.Errorf("copy %s out: %w", file, err)
 	}
@@ -230,6 +247,9 @@ func (a *HostMySQLBackupAdapter) shipBinlog(ctx context.Context, container, file
 	go func() {
 		compressed := gzip.NewWriter(writer)
 		_, err := io.Copy(compressed, entries)
+		if err == nil {
+			err = drainTar(archive)
+		}
 		writer.CloseWithError(errors.Join(err, compressed.Close()))
 	}()
 	size, err := a.uploader.Upload(ctx, a.bucket, key, reader)

@@ -485,7 +485,8 @@ func (h *ProvisioningHandler) SetDeletionProtection(w http.ResponseWriter, r *ht
 	}
 	if err := h.svc.SetDeletionProtection(projectID, *body.Enabled); err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, service.ErrScheduledForDeletion) || errors.Is(err, storage.ErrProjectStatusChanged) {
+		if errors.Is(err, service.ErrScheduledForDeletion) || errors.Is(err, storage.ErrProjectStatusChanged) ||
+			errors.Is(err, storage.ErrProjectBusy) {
 			status = http.StatusConflict
 		}
 		httpError(w, safeError(err), status)
@@ -524,10 +525,17 @@ var logRanges = map[string]time.Duration{
 }
 
 // logSearchParams are the parameters GetLogs reads; any other is refused (EXC-641).
-var logSearchParams = map[string]bool{"lines": true, "q": true, "since": true}
+// The log search parameters: how many lines, and how far back.
+const (
+	linesParam = "lines"
+	sinceParam = "since"
+)
+
+var logSearchParams = map[string]bool{linesParam: true, "q": true, sinceParam: true, "after": true}
 
 // GetLogs answers the project's database log lines: the last ?lines (100),
-// those containing ?q (any case) within ?since (1h, 6h, 24h or 7d; 1h), no
+// those containing ?q (any case) within ?since (1h, 6h, 24h or 7d; 1h), for a
+// live-tail poll only from ?after (Unix ms, its last line), no
 // further back than the project's plan keeps logs.
 func (h *ProvisioningHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
@@ -537,25 +545,34 @@ func (h *ProvisioningHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 			if len(name) > 64 {
 				name = name[:64]
 			}
-			httpError(w, fmt.Sprintf("unknown parameter %q: the log search takes lines, q and since", name), http.StatusBadRequest)
+			httpError(w, fmt.Sprintf("unknown parameter %q: the log search takes lines, q, since and after", name), http.StatusBadRequest)
 			return
 		}
 	}
 	lines := 100
-	if l := query.Get("lines"); l != "" {
+	if l := query.Get(linesParam); l != "" {
 		if v, err := strconv.Atoi(l); err == nil {
 			lines = v
 		}
 	}
 	since := logRanges["1h"]
-	if v := query.Get("since"); v != "" {
+	if v := query.Get(sinceParam); v != "" {
 		var ok bool
 		if since, ok = logRanges[v]; !ok {
 			httpError(w, "since must be 1h, 6h, 24h or 7d", http.StatusBadRequest)
 			return
 		}
 	}
-	page, err := h.svc.SearchProjectLogs(r.Context(), projectID, service.LogSearch{Lines: lines, Term: query.Get("q"), Since: since})
+	var after time.Time
+	if v := query.Get("after"); v != "" {
+		ms, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || ms <= 0 {
+			httpError(w, "after must be a time in Unix milliseconds", http.StatusBadRequest)
+			return
+		}
+		after = time.UnixMilli(ms)
+	}
+	page, err := h.svc.SearchProjectLogs(r.Context(), projectID, service.LogSearch{Lines: lines, Term: query.Get("q"), Since: since, After: after})
 	if errors.Is(err, service.ErrInvalidLogSearch) {
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return

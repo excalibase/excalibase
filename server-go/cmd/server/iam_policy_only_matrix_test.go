@@ -100,6 +100,7 @@ func principalToken(t *testing.T, principals []principal, name string) string {
 // role says yes and whose policy says no is refused, a person who holds a policy and no member row is let in, and
 // each gets exactly the answer a person who really holds that role gets without the flag.
 func TestIAMEnforcement_PoliciesAloneAnswerEveryRoute(t *testing.T) {
+	t.Parallel()
 	silenceRecovererStacks(t)
 	plain, plainPrincipals := policyRouter(t)
 	cells := orgRoleCells(t, plainPrincipals)
@@ -118,8 +119,10 @@ func TestIAMEnforcement_PoliciesAloneAnswerEveryRoute(t *testing.T) {
 	}
 	for _, tc := range policyOnlyCases() {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			source := newPolicyOnlySource(map[string]string{tc.callerID: tc.managed})
 			enforced, principals := policyOnlyMatrix(t, source)
+			t.Logf("cells checked: %d routes as %s", len(cells), tc.name)
 			for _, c := range cells {
 				code, body := enforced.request(c.key.Method, c.path, principalToken(t, principals, tc.caller))
 				expected := want[tc.answersLike+" "+c.key.String()]

@@ -65,6 +65,27 @@ describe('logs tab: level, live tail and the header strip', () => {
   });
 });
 
+describe('logs tab: live tail polls (EXC-1266)', () => {
+  test('a poll asks from the last line on screen and adds to the lines already shown', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const stamp = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
+      const first = stamp(40);
+      open({ logs: `${first} LOG: held line\n` });
+      await screen.findByText(/held line/);
+      expect(logCalls()[0]).not.toContain('after=');
+      plane.routes['/provision/p1/logs*'] = { logs: `${stamp(5)} LOG: new line\n` };
+      await userEvent.click(screen.getByRole('switch', { name: 'Live tail' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+      expect(await screen.findByText(/new line/)).toBeInTheDocument();
+      expect(screen.getByText(/held line/)).toBeInTheDocument();
+      expect(logCalls().at(-1)).toContain(`after=${Date.parse(first)}`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('logs tab', () => {
   test('shows the lines, colouring errors and warnings', async () => {
     open();

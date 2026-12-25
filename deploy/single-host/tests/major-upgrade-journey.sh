@@ -107,9 +107,10 @@ major_upgrade_journey() {
   firewall_up && ok "firewall healthy again" || ko "the firewall did not come back"
 
   # The way out the message names, taken while the run is still open.
+  restored_at=$(restore_mark)
   job=$(uapi -X POST "$UAPI/provision/$one/backup/restore" -d "{\"newProjectName\":\"upgrade-copy\",\"backupId\":\"$backup\"}")
   restored=$(pg_wait_restore "$one" "$job")
-  case "$restored" in COMPLETED*) ok "the backup it names restores into a new project" ;; *) ko "restore of $backup: $restored ($job)" ;; esac
+  case "$restored" in COMPLETED*) ok "the backup it names restores into a new project" ;; *) ko "restore of $backup: $restored ($job)"; restore_why "$restored_at" ;; esac
 
   case "$(uwait "$one" ACTIVE)" in ACTIVE) ok "recovery settles the run once the firewall is back" ;; *) ko "after recovery: $(ustatus "$one") $(urun "$one" error)" ;; esac
   [ "$(usql "$one" 'SELECT body FROM kept')" = "before the upgrade" ] && ok "the data came through" || ko "data: $(usql "$one" 'SELECT body FROM kept')"

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { Button } from '../Button';
 import { useDatabaseSiblings, type DatabaseSiblings } from '../../api/projectDatabases';
+import { isRestoreInterrupted, STOPPED_RESTORE_DELETE } from '../../utils/restoreState';
 import type { DatabaseInstance } from '../../types';
 
 interface DeleteDatabaseModalProps {
@@ -23,12 +24,14 @@ const names = (databases: readonly { name: string }[]): string =>
 // One database of several goes: which one, what goes with it, and what stays (EXC-946). Traced against the
 // deletion steps: the database's files, functions, access rules and end users go with it; its backups are kept
 // for 13 days; the project, its other databases, its apps and its members stay.
-function severalMessage(siblings: DatabaseSiblings, projectId: string): string {
+function severalMessage(siblings: DatabaseSiblings, projectId: string, atOnce: boolean): string {
   const { self, others, container, readers } = siblings;
   const reading =
     readers.length > 0 ? ` These apps read it and lose it: ${readers.join(', ')}.` : '';
   return (
-    `This stops the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now and permanently deletes it after 7 days; an org owner can cancel until then. ` +
+    (atOnce
+      ? `This permanently deletes the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now. ${STOPPED_RESTORE_DELETE} `
+      : `This stops the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now and permanently deletes it after 7 days; an org owner can cancel until then. `) +
     `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. Its backups are kept for 13 days. ` +
     `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading} ` +
     `A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.`
@@ -114,6 +117,7 @@ export function DeleteDatabaseModal({
   loading,
 }: DeleteDatabaseModalProps) {
   const found = useDatabaseSiblings(project.projectId, open);
+  const atOnce = isRestoreInterrupted(project);
   const [deleteBackups, setDeleteBackups] = useState(false);
   const [deleteNow, setDeleteNow] = useState(false);
   // The choices are made again each time the window opens.
@@ -141,7 +145,7 @@ export function DeleteDatabaseModal({
         onClose={onClose}
         onConfirm={() => onConfirm({ lastDatabase: false, confirmDeleteBackups: deleteBackups })}
         title={`Delete database ${siblings.self.name}`}
-        message={severalMessage(siblings, project.projectId)}
+        message={severalMessage(siblings, project.projectId, atOnce)}
         confirmText={siblings.self.name}
         confirmLabel="Delete database"
         destructive
@@ -153,7 +157,8 @@ export function DeleteDatabaseModal({
   }
   const last = found.state === 'ready';
   const holdsMore = last && found.siblings.otherServices > 0;
-  const message = holdsMore ? lastMessage(legacyMessage) : legacyMessage;
+  const waited = atOnce ? `This permanently deletes "${project.projectId}" now. ${STOPPED_RESTORE_DELETE}` : legacyMessage;
+  const message = holdsMore ? lastMessage(waited) : waited;
   const told = (backups: boolean) => (last ? { lastDatabase: true, confirmDeleteBackups: backups } : { confirmDeleteBackups: backups });
   return (
     // A fresh window per timing: what was typed for one choice does not confirm the other.
@@ -170,7 +175,7 @@ export function DeleteDatabaseModal({
       loading={loading}
     >
       <div className="space-y-3">
-        <TimingChoice now={deleteNow} onChange={setDeleteNow} />
+        {!atOnce && <TimingChoice now={deleteNow} onChange={setDeleteNow} />}
         <BackupsChoice checked={deleteNow || deleteBackups} onChange={setDeleteBackups} leavesApps={false} locked={deleteNow} />
       </div>
     </ConfirmModal>

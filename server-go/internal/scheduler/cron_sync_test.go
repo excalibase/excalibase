@@ -18,7 +18,7 @@ func TestSyncCronJobs_ValidatesProjectID(t *testing.T) {
 	}
 	defer db.Close()
 	tx, _ := db.Begin()
-	if err := SyncCronJobs(context.Background(), tx, "", "fn", nil); err == nil {
+	if err := SyncCronJobs(context.Background(), tx, "", "fn", nil, nil); err == nil {
 		t.Error("expected error on empty projectID")
 	}
 }
@@ -31,7 +31,7 @@ func TestSyncCronJobs_ValidatesFunctionID(t *testing.T) {
 	}
 	defer db.Close()
 	tx, _ := db.Begin()
-	if err := SyncCronJobs(context.Background(), tx, "proj", "", nil); err == nil {
+	if err := SyncCronJobs(context.Background(), tx, "proj", "", nil, nil); err == nil {
 		t.Error("expected error on empty functionID")
 	}
 }
@@ -47,7 +47,7 @@ func TestSyncCronJobs_RejectsRowMissingName(t *testing.T) {
 	mock.ExpectBegin()
 	tx, _ := db.Begin()
 	jobs := []CronJobRow{{Name: "", Schedule: json.RawMessage(`{"kind":"hourly"}`)}}
-	err = SyncCronJobs(context.Background(), tx, "proj", "fn", jobs)
+	err = SyncCronJobs(context.Background(), tx, "proj", "fn", jobs, nil)
 	if err == nil {
 		t.Error("expected error on row with empty name")
 	}
@@ -67,7 +67,7 @@ func TestSyncCronJobs_RejectsRowMissingSchedule(t *testing.T) {
 	jobs := []CronJobRow{{Name: "j1"}}
 	jobs[0].FnRef.ModuleName = "m"
 	jobs[0].FnRef.ExportName = "x"
-	err = SyncCronJobs(context.Background(), tx, "proj", "fn", jobs)
+	err = SyncCronJobs(context.Background(), tx, "proj", "fn", jobs, nil)
 	if err == nil {
 		t.Error("expected error on row missing schedule")
 	}
@@ -85,7 +85,7 @@ func TestSyncCronJobs_RejectsRowMissingFnRef(t *testing.T) {
 	mock.ExpectExec("DELETE FROM excalibase.excalibase_cron_jobs").WillReturnResult(sqlmock.NewResult(0, 0))
 	tx, _ := db.Begin()
 	jobs := []CronJobRow{{Name: "j1", Schedule: json.RawMessage(`{"kind":"hourly"}`)}}
-	err = SyncCronJobs(context.Background(), tx, "proj", "fn", jobs)
+	err = SyncCronJobs(context.Background(), tx, "proj", "fn", jobs, nil)
 	if err == nil {
 		t.Error("expected error on row missing fnRef")
 	}
@@ -103,7 +103,7 @@ func TestSyncCronJobs_PropagatesDeleteError(t *testing.T) {
 	mock.ExpectExec("DELETE FROM excalibase.excalibase_cron_jobs").
 		WillReturnError(errors.New("boom"))
 	tx, _ := db.Begin()
-	err = SyncCronJobs(context.Background(), tx, "proj", "fn", nil)
+	err = SyncCronJobs(context.Background(), tx, "proj", "fn", nil, nil)
 	if err == nil || !contains(err.Error(), "clear function rows") {
 		t.Errorf("expected 'clear function rows' wrapping, got: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestSyncCronJobs_PropagatesUpsertError(t *testing.T) {
 	}
 	row.FnRef.ModuleName = "m"
 	row.FnRef.ExportName = "x"
-	err = SyncCronJobs(context.Background(), tx, "proj", "fn", []CronJobRow{row})
+	err = SyncCronJobs(context.Background(), tx, "proj", "fn", []CronJobRow{row}, nil)
 	if err == nil || !contains(err.Error(), `upsert row "j1"`) {
 		t.Errorf("expected 'upsert row \"j1\"' wrapping, got: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestSyncCronJobs_RefusesAScheduleThatWouldNeverRun(t *testing.T) {
 	tx, _ := db.Begin()
 	job := CronJobRow{Name: "nightly", Schedule: json.RawMessage(`{"kind":"daily","hourUTC":25,"minuteUTC":0}`)}
 	job.FnRef.ModuleName, job.FnRef.ExportName = "jobs", "run"
-	err = SyncCronJobs(context.Background(), tx, "proj", "fn", []CronJobRow{job})
+	err = SyncCronJobs(context.Background(), tx, "proj", "fn", []CronJobRow{job}, nil)
 	if !errors.Is(err, ErrInvalidSchedule) {
 		t.Fatalf("err = %v, want ErrInvalidSchedule", err)
 	}

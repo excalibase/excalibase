@@ -85,7 +85,7 @@ func (a *MySQLBackupAdapter) planRestore(ctx context.Context, inst *domain.Datab
 	if err != nil {
 		return mysqlRestoreTarget{}, err
 	}
-	point, tail, err := mysqlRestoreAt(backups, marks, wanted)
+	point, tail, err := a.restoreAt(ctx, inst, backups, marks, wanted)
 	if err != nil {
 		return mysqlRestoreTarget{}, err
 	}

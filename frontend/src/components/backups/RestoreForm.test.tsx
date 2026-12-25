@@ -100,6 +100,17 @@ describe('RestoreForm on a plan at its project limit', () => {
     expect(screen.getByText(sentence)).toBeInTheDocument();
   });
 
+  test('says that the database is closed while the database is replaced', async () => {
+    stubJob({ ...IN_PLACE_JOB, currentStep: 'STOPPING_WRITES' });
+    vi.mocked(api.post).mockResolvedValueOnce({ data: IN_PLACE_JOB } as never);
+    await openRestoreTab();
+    await userEvent.click(screen.getByRole('radio', { name: /This project/i }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /I understand/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Replace this project's data/i }));
+
+    expect(await screen.findByTestId('restore-result')).toHaveTextContent(/It is offline until the restore ends/);
+  });
+
   test('a completed replace says the project now holds the restored data', async () => {
     stubJob({ ...IN_PLACE_JOB, status: 'COMPLETED' });
     vi.mocked(api.post).mockResolvedValueOnce({ data: IN_PLACE_JOB } as never);

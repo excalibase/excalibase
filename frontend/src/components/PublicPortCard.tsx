@@ -86,7 +86,7 @@ export function PublicPortCard({ projectId, status, footer }: PublicPortCardProp
       {(endpoint.isError || !offered) && (
         <p className="text-xs text-text-tertiary" data-testid="public-port-unavailable">
           {!offered || notOffered(endpoint.error)
-            ? 'This installation does not offer public database ports.'
+            ? 'Public database ports are not offered here.'
             : `The public port could not be read: ${refusalMessage(endpoint.error)}`}
         </p>
       )}

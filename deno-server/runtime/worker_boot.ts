@@ -26,6 +26,8 @@ export interface WorkerSpec {
 export interface BootedWorker {
   worker: Worker;
   metadataExports: unknown;
+  // The scheduled jobs the loaded module declares (EXC-1258); null when they could not be read.
+  cronJobs: unknown;
   isolation: Isolation;
   // False only when the module exports `idleEviction = false`; any other value is ignored, as for isolation.
   evictWhenIdle: boolean;
@@ -91,6 +93,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
   // Metadata reported during init is buffered here and forwarded after the
   // handshake so a failed HTTP callback never blocks the deploy.
   let metadataExports: unknown = null;
+  let cronJobs: unknown = null;
   let isolation: Isolation = "request";
   let evictWhenIdle = true;
 
@@ -103,6 +106,10 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
     worker.onmessage = (e) => {
       if (e.data?.type === "metadata") {
         metadataExports = e.data.exports;
+        return;
+      }
+      if (e.data?.type === "cronJobs") {
+        cronJobs = e.data.jobs;
         return;
       }
       if (e.data?.type === "bootError") {
@@ -134,7 +141,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
       reject(new Error(err.message ?? "worker init error"));
     };
   }).finally(() => URL.revokeObjectURL(workerUrl));
-  return { worker, metadataExports, isolation, evictWhenIdle };
+  return { worker, metadataExports, cronJobs, isolation, evictWhenIdle };
 }
 
 /** Give a worker the function's permanent message and error handlers. */

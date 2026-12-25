@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,12 +94,12 @@ func (h *FunctionHandler) restoreRuntime(ctx context.Context, client *edgefn.Run
 
 // deployThenStore sends fn to the runtime and, once it said yes, stores the record (EXC-31). It answers the caller and
 // returns false when either failed, with the cron sync undone and the runtime on the stored version.
-func (h *FunctionHandler) deployThenStore(w http.ResponseWriter, r *http.Request, client *edgefn.RuntimeClient, fn *edgefn.Function, request edgefn.DeployRequest, previous *edgefn.Function, cronTx *sql.Tx) bool {
+func (h *FunctionHandler) deployThenStore(w http.ResponseWriter, r *http.Request, client *edgefn.RuntimeClient, fn *edgefn.Function, request edgefn.DeployRequest, previous *edgefn.Function, sync *cronSync) bool {
 	projectID := fn.ProjectID
-	deployErr := client.Deploy(r.Context(), request)
+	report, deployErr := client.DeployReporting(r.Context(), request)
 	if deployErr != nil {
 		// The deploy didn't land, so the cron sync is undone too. The store was not touched.
-		_ = rollbackCronSync(cronTx)
+		sync.drop()
 		var refused *edgefn.CodeRejectedError
 		if errors.As(deployErr, &refused) {
 			httpError(w, refused.Reason, http.StatusBadRequest)
@@ -114,6 +113,11 @@ func (h *FunctionHandler) deployThenStore(w http.ResponseWriter, r *http.Request
 		}
 		return false
 	}
+	if !h.adoptReportedCrons(w, r, fn, previous, request.Code, report, sync) {
+		// The runtime already holds the new code: put it back on the version that stays.
+		h.restoreRuntime(r.Context(), client, projectID, fn.ID, previous)
+		return false
+	}
 	h.loads.loaded(projectID + "/" + fn.ID)
 	// The runtime said yes: now the record, on the turn's context, so a caller who has gone changes nothing here. If the
 	// save fails the store is read back to see what it holds, and the runtime is made to match that, not assumed to
@@ -122,7 +126,7 @@ func (h *FunctionHandler) deployThenStore(w http.ResponseWriter, r *http.Request
 		stored, landed := h.afterFailedSave(r.Context(), fn, previous)
 		if !landed {
 			log.Printf("function %s/%s: store after deploy: %v", projectID, fn.ID, saveErr)
-			_ = rollbackCronSync(cronTx)
+			sync.drop()
 			h.restoreRuntime(r.Context(), client, projectID, fn.ID, stored)
 			httpError(w, "the function loaded but could not be saved, so it was not put live; try again", http.StatusInternalServerError)
 			return false

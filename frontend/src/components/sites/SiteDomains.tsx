@@ -218,7 +218,7 @@ export function SiteDomains({ projectId, siteId, canDevelop }: SiteDomainsProps)
   if (!enabled) {
     return (
       <p className="text-sm text-text-tertiary" data-testid="site-domains-unavailable">
-        Custom domains are not set up on this install; the site serves at its own address.
+        Custom domains are not set up here; the site serves at its own address.
       </p>
     );
   }

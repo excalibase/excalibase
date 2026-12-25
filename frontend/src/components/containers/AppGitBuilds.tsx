@@ -274,7 +274,7 @@ function AppGitSection({ projectId, appId, canDevelop, canAdmin = false }: AppPr
       <div className={card}>
         {error && (
           <p className="text-sm text-text-secondary" data-testid="app-git-unavailable">
-            {apiErrorMessage(error, 'Git builds are not available on this install')}
+            {apiErrorMessage(error, 'Git builds are not available here')}
           </p>
         )}
         {!error && !state && <Spinner />}

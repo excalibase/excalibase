@@ -28,6 +28,7 @@ const TONE_CLASSES: Record<RestoreTone, string> = {
 const STEP_TEXT: Record<string, string> = {
   RESTORING_DATABASE: 'Restoring the database',
   SAFETY_BACKUP: 'Taking a backup of the current data first',
+  STOPPING_WRITES: 'Closing the database. It is offline until the restore ends',
   REPLACING_DATABASE: 'Replacing the database; the project is offline until this finishes',
   CHECKING_DATABASE: 'Checking the restored database',
   ROLLING_BACK: 'The restore did not complete; putting the project back as it was',
@@ -91,12 +92,13 @@ function RefusalPanel({ refusal, onReplaceInstead }: { readonly refusal: Refusal
 }
 
 const IN_PLACE_HINT = 'Offline for a few minutes, no extra charge. Your current data is replaced; address, keys and apps stay the same.';
-const NEW_PROJECT_HINT = 'No downtime. A new database beside this one, counted and charged like any other. Move your app over, then delete the old one. Changes made in the old database after the restore point are not in the new one.';
+const NEW_PROJECT_HINT = 'No downtime. A new project with its own database, counted and charged like any other. Move your app over, then delete the old one. Changes made in the old database after the restore point are not in the new one.';
 
-function newProjectRoom({ full, used, limit }: ProjectRoom): string {
-  return full
-    ? `Your plan seems to have no free project (${used} of ${limit} in use): restore into this project, or free a project first.`
-    : 'Needs a free project on your plan.';
+// A full plan is said as the server's refusal says it (limitSentence).
+function newProjectRoom({ full, limit }: ProjectRoom): string {
+  if (!full) return 'Needs a free project on your plan.';
+  const allows = limit === 1 ? '1 project and it is' : `${limit} projects and they are`;
+  return `Your plan allows ${allows} in use: restore into this project, delete one to free a slot, or move to a larger plan.`;
 }
 
 interface ModeChoiceProps {

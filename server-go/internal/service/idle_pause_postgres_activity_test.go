@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // EXC-1170: a Postgres project used only over direct connections makes no
@@ -335,7 +336,8 @@ type answeringDocker struct {
 	container string
 }
 
-func (d *answeringDocker) ExecInContainerStdin(_ context.Context, container string, _ []string, _ string) (string, error) {
+func (d *answeringDocker) ExecInContainerStdin(_ context.Context, container string, cmd []string, _ string) (string, error) {
+	proxyexec.Check(cmd)
 	d.container = container
 	return d.answer, d.err
 }

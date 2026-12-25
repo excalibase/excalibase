@@ -81,6 +81,6 @@ func (s *ProvisioningService) runExtensionStatement(ctx context.Context, project
 		return err
 	}
 	input := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + statement + "\n"
-	_, err = s.dockerClient.ExecInContainerStdin(ctx, primary, superuserPsql(database), input)
+	_, err = s.containerPsql(ctx, primary, superuserPsql(database), input)
 	return err
 }

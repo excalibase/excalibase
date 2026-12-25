@@ -171,6 +171,7 @@ func buildFunctionHandler(
 		wireSingleHostFunctionRuntime(cfg, fnHandler, singleHostApps)
 	}
 	fnHandler.SetVault(vc)
+	fnHandler.SetRevokedKeys(revokedKeyList(cfg, sqlStore))
 	fnHandler.SetFeatures(cfg.Features())
 	// Without this resolver a deploy stores the declared schema and never
 	// applies it, and schema/apply answers 503 — the platform's own way of

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -274,6 +275,7 @@ func TestEveryOrgRouteRefusesTheOtherTenant(t *testing.T) {
 // TestASuspendedAccountIsRefusedEverywhere: a suspended account (inactive user)
 // holds tokens that still exist; no route may honour them.
 func TestASuspendedAccountIsRefusedEverywhere(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	for _, name := range []string{principalOwner, "platformAdmin", "orgAdminLegacyPAT"} {
 		caller := h.who(t, name)
@@ -406,14 +408,21 @@ func (h *regressionHarness) checkTeardownCall(t *testing.T, key routepolicy.Key,
 // harmless write into a destructive one with a header or a query parameter.
 // The answer to a request carrying an override must equal the answer without.
 func TestNoRouteHonoursAMethodOverride(t *testing.T) {
-	h := newRegressionHarness(t)
+	t.Parallel()
 	for _, name := range []string{"anonymous", principalViewer, principalOtherOrg} {
-		caller := h.who(t, name)
-		for _, key := range h.routable(t) {
-			if key.Method == http.MethodGet || key.Method == http.MethodPost {
-				h.checkOverrides(t, key, name, caller)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newRegressionHarness(t)
+			caller := h.who(t, name)
+			checked := 0
+			for _, key := range h.routable(t) {
+				if key.Method == http.MethodGet || key.Method == http.MethodPost {
+					h.checkOverrides(t, key, name, caller)
+					checked += len(methodOverrides)
+				}
 			}
-		}
+			t.Logf("cells checked: %d overrides as %s", checked, name)
+		})
 	}
 }
 
@@ -475,18 +484,25 @@ func unrouted(code int, body string) bool {
 // with a handler's data, a 5xx, or a different gate's verdict. The principals
 // include one per gate that reads the path: capability, metrics key, deploy token.
 func TestPathTricksNeverChangeTheAnswer(t *testing.T) {
-	h := newRegressionHarness(t)
-	checked := 0
-	for _, name := range []string{"anonymous", principalOtherOrg, "svcAuthToken", "metricsKey", "siteDeployToken"} {
-		caller := h.who(t, name)
-		for _, key := range h.routable(t) {
-			if _, public := anonymousMayReach[key.String()]; !public && key.Method != http.MethodTrace {
-				checked += h.checkTricks(t, key, name, caller)
-			}
+	t.Parallel()
+	var checked atomic.Int64
+	t.Run("callers", func(t *testing.T) {
+		for _, name := range []string{"anonymous", principalOtherOrg, "svcAuthToken", "metricsKey", "siteDeployToken"} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				h := newRegressionHarness(t)
+				caller := h.who(t, name)
+				for _, key := range h.routable(t) {
+					if _, public := anonymousMayReach[key.String()]; !public && key.Method != http.MethodTrace {
+						checked.Add(int64(h.checkTricks(t, key, name, caller)))
+					}
+				}
+			})
 		}
-	}
-	if checked < 5000 {
-		t.Fatalf("only %d tricked calls were checked", checked)
+	})
+	t.Logf("cells checked: %d tricked calls", checked.Load())
+	if checked.Load() < 5000 {
+		t.Fatalf("only %d tricked calls were checked", checked.Load())
 	}
 }
 

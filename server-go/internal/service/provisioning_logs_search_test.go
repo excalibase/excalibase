@@ -66,7 +66,7 @@ type fakeLoki struct {
 	starts  []int64
 }
 
-var selectorPattern = regexp.MustCompile(`^\{namespace="([^"]+)",(cnpg_io_cluster="[^"]+",container="postgres"|app_kubernetes_io_instance="[^"]+",container="mysqld")\}(?: \|~ (".*"))?$`)
+var selectorPattern = regexp.MustCompile(`^\{namespace="([^"]+)",(cnpg_io_cluster="[^"]+",container="postgres"|app_kubernetes_io_instance="[^"]+",container="mysqld")\}(?: (?:\|~|!~|!=) "(?:[^"\\]|\\.)*")*$`)
 
 func (f *fakeLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("query")
@@ -78,14 +78,10 @@ func (f *fakeLoki) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unexpected query", http.StatusBadRequest)
 		return
 	}
-	filter := regexp.MustCompile("")
-	if match[3] != "" {
-		pattern, _ := strconv.Unquote(match[3])
-		filter = regexp.MustCompile(pattern)
-	}
+	keep := lineFilters(query)
 	var values [][]string
 	for _, line := range f.lines[match[1]] {
-		if filter.MatchString(line) {
+		if keep(line) {
 			values = append(values, []string{"1", line})
 		}
 	}
@@ -120,7 +116,8 @@ func TestLogSearchReadsOnlyTheProjectsOwnLogs(t *testing.T) {
 	if !strings.Contains(logs, "project A") || strings.Contains(logs, "project B") {
 		t.Fatalf("project A's search returned %q", logs)
 	}
-	want := `{namespace="` + testOpsDBNS + `",cnpg_io_cluster="` + testOpsDB + `-postgres",container="postgres"}`
+	want := databaseLinesOnly(`{namespace="`+testOpsDBNS+`",cnpg_io_cluster="`+testOpsDB+`-postgres",container="postgres"}`,
+		&domain.DatabaseInstance{DBType: domain.PostgreSQL})
 	if len(loki.queries) != 1 || loki.queries[0] != want {
 		t.Fatalf("queries = %q, want A's selector", loki.queries)
 	}
@@ -218,7 +215,8 @@ func TestMySQLLogSearchReadsTheMysqldStream(t *testing.T) {
 	if logs != "[ERROR] [MY-010584] Replica SQL: marker\n" {
 		t.Fatalf("logs = %q", logs)
 	}
-	want := `{namespace="org1-my-a",app_kubernetes_io_instance="my-a-mysql",container="mysqld"}`
+	want := databaseLinesOnly(`{namespace="org1-my-a",app_kubernetes_io_instance="my-a-mysql",container="mysqld"}`,
+		&domain.DatabaseInstance{DBType: domain.MySQL})
 	if len(loki.queries) != 1 || loki.queries[0] != want {
 		t.Fatalf("queries = %q, want %s", loki.queries, want)
 	}

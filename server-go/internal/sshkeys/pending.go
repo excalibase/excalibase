@@ -65,17 +65,14 @@ func (s *Service) AddPending(ctx context.Context, req AddRequest) (*Key, string,
 // is the same error as a refused add.
 func (s *Service) Confirm(ctx context.Context, userID, token string) (*Key, error) {
 	now := s.now().UTC()
-	record, err := s.store.BurnPending(ctx, userID, challengeHash(token), now)
-	if errors.Is(err, ErrNoPending) {
+	key, err := s.store.ConfirmPending(ctx, userID, challengeHash(token), now)
+	switch {
+	case errors.Is(err, ErrNoPending):
 		return nil, ErrUnknownLink
-	}
-	if err != nil {
+	case errors.Is(err, ErrKeyInUse):
+		return nil, ErrCannotAdd
+	case err != nil:
 		return nil, err
 	}
-	if !now.Before(record.ConfirmBy) {
-		return nil, ErrCannotAdd
-	}
-	key := record.Key
-	key.CreatedAt = now
-	return s.create(ctx, &key, now)
+	return key, nil
 }

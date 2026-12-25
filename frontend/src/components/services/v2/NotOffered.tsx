@@ -10,7 +10,7 @@ export function NotOffered({ appHosting, storage }: NotOfferedProps) {
   const text = missing.length === 2 ? `${missing[0]} and ${missing[1]} are` : `${missing[0].charAt(0).toUpperCase()}${missing[0].slice(1)} is`;
   return (
     <p className="text-xs text-text-tertiary" data-testid="not-offered">
-      {text} not offered on this install.
+      {text} not offered here.
     </p>
   );
 }

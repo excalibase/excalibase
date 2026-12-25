@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/go-chi/chi/v5"
 )
@@ -124,6 +125,9 @@ func (s *mockUserStore) DeleteUser(_ context.Context, id string) error {
 	return nil
 }
 
+func (s *mockUserStore) ResetPasswordByLink(context.Context, storage.PasswordResetByLink) (int, error) {
+	return 0, nil
+}
 func (s *mockUserStore) UpdateUserPassword(_ context.Context, username, hash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

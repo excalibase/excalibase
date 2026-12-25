@@ -61,8 +61,10 @@ On a single host (Docker or Podman) the same template deploys the same app: no r
    mysql -h 127.0.0.1 -P 13306 -u <user> -p --ssl-mode=REQUIRED <database>
 
    # DocumentDB, MongoDB protocol: open the tunnel with --url localhost:20260
-   mongosh "mongodb://<user>:<password>@localhost:20260/?tls=true&tlsAllowInvalidHostnames=true&authMechanism=SCRAM-SHA-256"
+   mongosh "mongodb://<user>:<password>@localhost:20260/?tls=true&tlsAllowInvalidHostnames=true&authMechanism=SCRAM-SHA-256&retryWrites=false"
    ```
+
+   `retryWrites=false` turns off automatic write retries: after a lost connection a repeated update could be applied twice. Your app gets an error instead and can check before trying again.
 
    The database's certificate names its own host, not `localhost`, so a client that checks the name (`sslmode=verify-full`, MySQL `VERIFY_IDENTITY`) refuses it; use the modes above, which still encrypt, or map the certificate's name to `127.0.0.1` in your hosts file.
 

@@ -1,10 +1,12 @@
 package provisioner
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // The catalogue ships with no published image digests until the image publish
@@ -15,6 +17,11 @@ import (
 func TestMain(m *testing.M) {
 	restore := config.PublishPostgresCatalogForTest()
 	code := m.Run()
+	// A command a fake engine saw that the single host's proxy refuses fails the run (EXC-1232).
+	for _, refusal := range proxyexec.Refusals() {
+		fmt.Fprintln(os.Stderr, "FAIL:", refusal)
+		code = 1
+	}
 	restore()
 	os.Exit(code)
 }

@@ -160,7 +160,7 @@ func TestProvisionStartsPostgresDecodingLogicallyWithItsSlotWALCapped(t *testing
 	if _, err := p.Provision(context.Background(), req, tier, func(domain.ProvisioningStage) {}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=2048MB"}
+	want := []string{"postgres", "-c", "wal_level=logical", "-c", "log_line_prefix=%m [%p] %q%u ", "-c", "max_slot_wal_keep_size=2048MB"}
 	if !slices.Equal(docker.lastCmd, want) {
 		t.Fatalf("postgres command %v, want %v", docker.lastCmd, want)
 	}

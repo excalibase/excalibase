@@ -21,7 +21,8 @@ var admittedWriters = map[string]string{
 	"storage/postgres/pg_instances_write.go:update":              "admits through admitStatusChange under the org lock while the budget is on",
 	"storage/postgres/pg_instances_limit.go:writeWithinOrgLimit": "admits through admitStatusChange under the org lock",
 	"storage/postgres/pg_projects.go:UpdateDatabase":             "admitted by admitStatusChange under the org lock",
-	"storage/postgres/pg_instances.go:updateInstance":            "admitted by update and writeWithinOrgLimit",
+	"storage/postgres/pg_instances.go:updateInstanceHeld":        "is the row write: updateInstance is admitted by update and writeWithinOrgLimit, a restore step keeps the size it holds",
+	"storage/postgres/pg_restore_run.go:updateInstance":          "admitted by update and writeWithinOrgLimit",
 	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus": "admits the disk it grows",
 	"storage/postgres/pg_instances_no_database.go:recordChoices": "admits the database being added",
 	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":       "admits the functions runtime",
@@ -34,6 +35,7 @@ var admittedWriters = map[string]string{
 }
 
 var neverGrowWriters = map[string]string{
+	"storage/postgres/pg_restore_run.go:UpdateRestoreRun":                   "moves the steps of a restore whose row is RESTORING and keeps the size it holds",
 	"storage/postgres/pg_instances_copies.go:UpdateCopiesIfStatus":          "records the copies a change already admitted through ReserveDatabaseSize; the reservation is held first and put back if this fails",
 	"storage/postgres/pg_instances_copies.go:FillCopiesIfUnset":             "records the copies the cluster already runs on a row that had none; the reservation was recorded when the cluster was sized",
 	"storage/postgres/pg_replica_promote.go:recordPromotionBackup":          "writes backup settings in the promotion's own transaction, not size",
@@ -65,7 +67,7 @@ var neverGrowWriters = map[string]string{
 
 // writerCalls are the functions that hold the SQL: a function that calls one is a writer too,
 // even though no statement appears in its own body.
-var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true, "updateAppInTx": true}
+var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true, "updateInstanceHeld": true, "updateAppInTx": true}
 
 var writerStatements = []string{"INSERT INTO database_instances", "UPDATE database_instances", "INSERT INTO apps", "UPDATE apps"}
 

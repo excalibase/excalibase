@@ -154,6 +154,7 @@ func newRestoreAdapterOn(t *testing.T, uploader S3Uploader, bucket string, store
 		Bucket: bucket, KeyPrefix: "backups/", Instances: store,
 	})
 	adapter.SetDockerClient(realDocker)
+	adapter.SetStreamer(NewDockerStreamer(dockerSDK))
 
 	// A restore ends in the shared registration path (EXC-366): real role
 	// SQL inside the restored container, real vault writes, real row.

@@ -11,6 +11,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -22,6 +23,12 @@ const walArchivePath = provisioner.WALArchiveDir
 
 const pgDataPath = "/var/lib/postgresql/data"
 
+// walArchiveTarScript archives the WAL archive, without the files archive_command is still copying. The
+// engine proxy of a single host takes `bash -c <script>` and no further arguments.
+const walArchiveTarScript = `set -euo pipefail
+cd ` + walArchivePath + `
+find . -maxdepth 1 -type f ! -name '*.part' -print0 | tar --null --no-recursion -cf - -T -`
+
 // walFileName matches what archive_command leaves: a segment, a timeline
 // history, or a backup history file. Anything else in the directory (a
 // segment still being copied, or a file the tenant put there) is left alone.
@@ -31,18 +38,46 @@ var walFileName = regexp.MustCompile(`^([0-9A-F]{24}|[0-9A-F]{8}\.history|[0-9A-
 // archive_command writes: nothing it writes reaches its backups.
 var ErrNoWALArchive = errors.New("the project's database has no WAL archive")
 
+// ErrNoStreamer is an adapter wired without a way to read a container's files.
+var ErrNoStreamer = errors.New("container streamer not configured")
+
+// SetStreamer is how the adapter reads files out of a project's container.
+func (a *DockerBackupAdapter) SetStreamer(streamer ContainerStreamer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.streamer = streamer
+}
+
+// errShippingBusy is a project whose WAL another pass, or a restore, holds.
+var errShippingBusy = errors.New("the project's WAL is being handled already")
+
+func (a *DockerBackupAdapter) shippingLock(projectID string) *sync.Mutex {
+	lock, _ := a.shipping.LoadOrStore(projectID, &sync.Mutex{})
+	return lock.(*sync.Mutex)
+}
+
 // ShipWAL moves the project's closed WAL segments into the backup store and
-// removes them from its container (EXC-593).
+// removes them from its container (EXC-593). It does not wait for a project
+// that is held, so that one slow removal holds up no other project's WAL.
 func (a *DockerBackupAdapter) ShipWAL(ctx context.Context, inst *domain.DatabaseInstance) error {
-	return a.shipWAL(ctx, inst, false)
+	lock := a.shippingLock(inst.ProjectID)
+	if !lock.TryLock() {
+		return errShippingBusy
+	}
+	defer lock.Unlock()
+	return a.shipHeld(ctx, inst, false)
 }
 
 // RefreshWALArchive closes the current segment and ships it with the rest.
 func (a *DockerBackupAdapter) RefreshWALArchive(ctx context.Context, inst *domain.DatabaseInstance) error {
-	return a.shipWAL(ctx, inst, true)
+	lock := a.shippingLock(inst.ProjectID)
+	lock.Lock()
+	defer lock.Unlock()
+	return a.shipHeld(ctx, inst, true)
 }
 
-func (a *DockerBackupAdapter) shipWAL(ctx context.Context, inst *domain.DatabaseInstance, closeCurrent bool) error {
+// shipHeld ships with the project's shipping lock already held.
+func (a *DockerBackupAdapter) shipHeld(ctx context.Context, inst *domain.DatabaseInstance, closeCurrent bool) error {
 	a.mu.RLock()
 	dc := a.docker
 	a.mu.RUnlock()
@@ -52,8 +87,6 @@ func (a *DockerBackupAdapter) shipWAL(ctx context.Context, inst *domain.Database
 	if inst.Namespace == "" {
 		return fmt.Errorf("no container id on instance")
 	}
-	a.shipping.Lock()
-	defer a.shipping.Unlock()
 	if closeCurrent {
 		switchWAL(ctx, dc, inst)
 	}
@@ -81,23 +114,44 @@ func switchWAL(ctx context.Context, dc provisioner.DockerClient, inst *domain.Da
 // uploadArchived uploads each archived file and names those that are in the
 // store, including when a later one failed.
 func (a *DockerBackupAdapter) uploadArchived(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) ([]string, error) {
-	stream, err := dc.CopyFromContainer(ctx, inst.Namespace, walArchivePath)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNoWALArchive, err)
+	a.mu.RLock()
+	streamer := a.streamer
+	a.mu.RUnlock()
+	if streamer == nil {
+		return nil, ErrNoStreamer
 	}
-	defer stream.Close()
-	prefix, err := a.walsPrefix(ctx, inst)
+	replaced, err := a.replacements(ctx, inst.ProjectID)
 	if err != nil {
 		return nil, err
 	}
+	prefix, err := a.walsPrefix(ctx, inst, replaced.latest())
+	if err != nil {
+		return nil, err
+	}
+	stream, err := containerFiles(ctx, dc, streamer, inst.Namespace, walArchivePath, walArchiveTarScript)
+	if err != nil {
+		return nil, fmt.Errorf(wrappedPair, ErrNoWALArchive, err)
+	}
+	defer stream.Close()
+	return a.uploadTarred(ctx, stream, prefix)
+}
+
+// uploadTarred uploads the segments of the archive stream and reads it to the command's own end.
+func (a *DockerBackupAdapter) uploadTarred(ctx context.Context, stream io.Reader, prefix string) ([]string, error) {
 	reader := tar.NewReader(stream)
 	var shipped []string
-	for {
+	for first := true; ; first = false {
 		hdr, err := reader.Next()
 		if err == io.EOF {
-			return shipped, nil
+			if err = drainTar(stream); err == nil {
+				return shipped, nil
+			}
 		}
 		if err != nil {
+			// Nothing came at all: there is no archive to read.
+			if first {
+				return shipped, fmt.Errorf(wrappedPair, ErrNoWALArchive, err)
+			}
 			return shipped, fmt.Errorf("read the WAL archive: %w", err)
 		}
 		name := walSegmentName(hdr)

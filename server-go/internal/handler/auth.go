@@ -620,7 +620,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, expiry, err := h.startSession(r, w, user, "login")
 	if err != nil {
-		httpError(w, "token creation failed", http.StatusInternalServerError)
+		writeSignInFailure(w, err, msgTokenCreationFailed)
 		return
 	}
 	h.recordLogin(r, user)
@@ -638,7 +638,7 @@ func (h *AuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user
 	token, required, err := h.studioMFA.Challenge(auth.Stamp(r.Context(), user), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: sign-in second step for %s: %v", user.ID, err)
-		httpError(w, msgSignInFailed, http.StatusInternalServerError)
+		writeSignInFailure(w, err, msgSignInFailed)
 		return true
 	}
 	if required {

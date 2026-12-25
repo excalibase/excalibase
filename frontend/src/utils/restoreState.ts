@@ -11,4 +11,7 @@ export const isRestoreInterrupted = (project: Pick<DatabaseInstance, 'status'> &
 export const restoreInterruptedSentence = (project: Pick<DatabaseInstance, 'failureMessage'>): string =>
   project.failureMessage ?? FALLBACK;
 
+export const STOPPED_RESTORE_DELETE =
+  'The restore did not finish. Deleting removes it at once: there is no 7-day wait and it cannot be undone.';
+
 export const backupsPath = (projectId: string): string => `/project/${projectId}/operations/backups`;

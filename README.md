@@ -236,8 +236,8 @@ Under `/api/orgs/{orgId}/iam/`, Admin on the org. Access is decided by policies 
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
 | GET | `/api/vault/status` | No | Vault initialized/sealed status |
-| POST | `/api/vault/init` | No | Initialize vault with Shamir shares |
-| POST | `/api/vault/unseal` | No | Submit unseal share |
+| POST | `/api/vault/init` | Platform admin | Initialize vault with Shamir shares |
+| POST | `/api/vault/unseal` | Platform admin, or a token holding `vault:unseal` | Submit unseal share |
 | GET | `/api/vault/pki/public-key` | No | Get vault public key |
 | POST | `/api/vault/seal` | Yes | Seal the vault |
 | POST | `/api/vault/rekey` | Yes | Rekey with new shares |

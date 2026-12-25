@@ -47,7 +47,7 @@ describe('plainFailureReason', () => {
     ],
     [
       'render app workload: "API_KEY" is a secret and no resolver was given',
-      /cannot supply database or secret variables/i,
+      /database and secret variables cannot be supplied/i,
     ],
     [
       'the pre-deploy command failed (exit code 3): ERROR: boom',

@@ -129,7 +129,7 @@ func (s *ProvisioningService) endReplicaReaderSessions(ctx context.Context, repl
 	if primary == "" {
 		return errors.New("the replica's cluster reports no primary")
 	}
-	_, err = s.k8sClient.ExecInPodStdin(ctx, replica.Namespace, primary, defaultPostgresSuperuser, sessionPsql,
+	_, err = s.podPsql(ctx, replica.Namespace, primary, sessionPsql,
 		awaitReplaySQL(position)+terminateRoleSessionsSQL(roleReader))
 	return err
 }

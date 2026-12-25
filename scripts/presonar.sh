@@ -36,7 +36,8 @@ if [ "${1:-}" = "--selftest" ]; then
 fi
 git rev-parse --verify -q "$BASE" >/dev/null || { echo "presonar: $BASE not found; run git fetch origin main" >&2; exit 2; }
 MERGE_BASE="$(git merge-base "$BASE" HEAD)"
-if ! git diff --name-only "$MERGE_BASE" -- 'server-go/*.go' | grep -q .; then
+# Read whole, not through "grep -q": it leaves early, git dies of the closed pipe, and pipefail calls that "none".
+if [ -z "$(git diff --name-only "$MERGE_BASE" -- 'server-go/*.go')" ]; then
   echo "presonar: no Go changes against $BASE"
   exit 0
 fi

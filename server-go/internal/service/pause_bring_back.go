@@ -1,0 +1,71 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+)
+
+// databaseReturner is a pauser that can set a removed database up again over its data (EXC-1273). It
+// answers the new container, or "" when there was nothing to bring back.
+type databaseReturner interface {
+	BringBack(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) (string, error)
+}
+
+// SetDatabaseReturnPlans lets a resume size a database it has to set up again.
+func (s *PauseService) SetDatabaseReturnPlans(plans RestorePlanSource) { s.returnPlans = plans }
+
+// bringBack records the database the pauser set up again in place of a removed one.
+func (s *PauseService) bringBack(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (bool, error) {
+	returner, ok := pauser.(databaseReturner)
+	if !ok || s.returnPlans == nil || inst.DBType != domain.PostgreSQL {
+		return false, nil
+	}
+	plan, err := s.returnPlans.RestorePlan(ctx, inst)
+	if err != nil {
+		return false, fmt.Errorf("plan of %s: %w", inst.ProjectID, err)
+	}
+	id, err := returner.BringBack(ctx, inst, plan.Config)
+	if err != nil || id == "" {
+		return false, err
+	}
+	log.Printf("resume %s: its database container had been removed; set up again over the data volume", inst.ProjectID)
+	inst.Namespace = id
+	return true, s.persist(inst)
+}
+
+// backUpBroughtBack takes a new base backup: WAL the removed container had not shipped is gone, so a
+// restore cannot replay past that point from an older backup.
+func (s *PauseService) backUpBroughtBack(ctx context.Context, projectID string) {
+	configured, err := s.backups.BackupsConfigured(projectID)
+	if err == nil && configured {
+		_, err = s.backups.TriggerManualBackup(ctx, projectID)
+	}
+	if err != nil {
+		log.Printf("resume %s: the backup after setting the database up again was not taken; take one by hand: %v", projectID, err)
+	}
+}
+
+// resumeBringingBack is runResume over a database that is first set up again when it was removed.
+func (s *PauseService) resumeBringingBack(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (bool, string, error) {
+	brought, err := s.bringBack(ctx, pauser, inst)
+	if err != nil {
+		return false, resumeStepStartWorkload, err
+	}
+	step, err := s.runResume(ctx, pauser, inst)
+	return brought, step, err
+}
+
+func (s *PauseService) finishBroughtBack(ctx context.Context, inst *domain.DatabaseInstance, brought bool) error {
+	if err := s.finishResume(ctx, inst); err != nil {
+		return err
+	}
+	if brought {
+		s.backUpBroughtBack(ctx, inst.ProjectID)
+	}
+	return nil
+}

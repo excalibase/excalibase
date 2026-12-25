@@ -32,6 +32,7 @@ const warnPersistFmt = "WARN: failed to persist instance state: %v"
 
 type ProvisioningService struct {
 	serverlessParts
+	restoreWriteParts
 	// ownerApply bounds the wait for CloudNativePG to re-apply a changed owner password; zero takes the defaults.
 	ownerApply ownerApplyWait
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
@@ -1222,11 +1223,6 @@ func (s *ProvisioningService) AddCredentialObserver(o CredentialObserver) {
 	s.credentialObservers = append(s.credentialObservers, o)
 }
 
-// AddDeletionObserver registers an observer of teardown claims.
-func (s *ProvisioningService) AddDeletionObserver(o DeletionObserver) {
-	s.deletionObservers = append(s.deletionObservers, o)
-}
-
 // SetOperationClaimer replaces the default in-process lifecycle lease. Wire
 // the advisory-lock claimer when several control-plane replicas share a
 // database; the same claimer must be given to the pause service, or the two
@@ -1690,20 +1686,6 @@ func withReader(creds *domain.CredentialsResponse, readerPassword string) *domai
 		creds.ReaderUsername, creds.ReaderPassword = roleReader, readerPassword
 	}
 	return creds
-}
-
-func (s *ProvisioningService) SetDeletionProtection(projectID string, enabled bool) error {
-	inst, err := s.GetInstance(projectID)
-	if err != nil {
-		return err
-	}
-	if inst.Status == string(domain.StatusPendingDeletion) {
-		return fmt.Errorf("%w: %s", ErrScheduledForDeletion, projectID)
-	}
-	inst.DeletionProtection = &enabled
-	// Pinned to the status read, so a DELETE that scheduled the project in
-	// between is not written back over.
-	return s.store.UpdateIfStatus(inst, inst.Status)
 }
 
 // execRoleSQL executes a psql command in the appropriate container (Docker or K8s).

@@ -3,15 +3,12 @@ package main
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
 	"database/sql"
-	"encoding/pem"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/adminaccess"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
+	"github.com/go-chi/chi/v5"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -35,7 +32,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
-	"github.com/go-chi/chi/v5"
 	"github.com/tus/tusd/v2/pkg/filestore"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	"github.com/tus/tusd/v2/pkg/memorylocker"
@@ -126,6 +122,12 @@ func policyRouterWith(t *testing.T, shape func(*domain.DatabaseInstance)) (*poli
 // policyRouterTweaked is policyRouterWith with the handler dependencies changed before the router is built.
 func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), tweak func(*handlerDeps)) (*policyHarness, []principal) {
 	t.Helper()
+	return policyRouterInMode(t, "cloud", shape, tweak)
+}
+
+// policyRouterInMode is policyRouterTweaked for a deployment of the given mode.
+func policyRouterInMode(t *testing.T, mode string, shape func(*domain.DatabaseInstance), tweak func(*handlerDeps)) (*policyHarness, []principal) {
+	t.Helper()
 	instances := fakestore.NewInstances()
 	seedProjects := func() {
 		projectA := &domain.DatabaseInstance{ProjectID: matrixProjectA, OrgID: matrixOrgA, Status: "ACTIVE"}
@@ -134,7 +136,6 @@ func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), twe
 		instances.Items[matrixProjectB] = &domain.DatabaseInstance{ProjectID: matrixProjectB, OrgID: matrixOrgB, Status: "ACTIVE"}
 	}
 	seedProjects()
-
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	platform.AddMember(matrixOrgA, policyViewerID, domain.OrgRoleViewer)
 	platform.AddMember(matrixOrgA, matrixDevID, domain.OrgRoleDeveloper)
@@ -144,9 +145,9 @@ func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), twe
 	platform.AddMember(matrixOrgB, policyOtherOrgID, domain.OrgRoleDeveloper)
 
 	functions := edgefn.NewFunctionStore(t.TempDir())
-	seedPolicyFunction(t, functions)
+	restoreSeeded := keptPolicyFunction(t, functions)
 
-	cfg := offeringEverything(t, config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true, MySQLEnabled: true})
+	cfg := offeringEverything(t, config.AppConfig{DeploymentMode: mode, AppHostingEnabled: true, MySQLEnabled: true})
 	deps := policyDeps(t, instances, platform, functions)
 	// The matrix tests who each route admits, not the admin host's fence, which
 	// admin_host_wiring_test.go covers: leave the console reachable on any host.
@@ -157,7 +158,7 @@ func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), twe
 	reseed := func() {
 		policyPrincipals(platform)
 		seedProjects()
-		seedPolicyFunction(t, functions)
+		restoreSeeded()
 	}
 	return &policyHarness{router: router, reseed: reseed, platform: platform}, principals
 }
@@ -280,7 +281,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	deps.authHandler = handler.NewAuthHandler(users, tokens)
 	deps.svcAcctHandler = handler.NewServiceAccountHandler(users, tokens, nil)
 	deps.realtimeHandler = handler.NewRealtimeHandler(instances, platform.Orgs, nil)
-	deps.fnHandler = policyFunctionHandler(t, instances, functions)
+	deps.fnHandler = listingRevokedKeys(policyFunctionHandler(t, instances, functions))
 	deps.storageHandler = policyStorageHandler(t, instances)
 	deps.documentsHandler = handler.NewDocumentBrowserHandler(docbrowser.NewService(
 		docbrowser.NewGatewayConnector(docbrowser.GatewayConnectorConfig{Projects: instances}), docbrowser.Options{}))
@@ -363,36 +364,10 @@ func policyFunctionHandler(t *testing.T, instances *fakestore.Instances, store *
 	return h
 }
 
-// policySigningVault serves one secret: the EC public key the function JWT
-// gate verifies end-user tokens against.
-func policySigningVault(t *testing.T) vaultclient.VaultClient {
-	t.Helper()
-	der, err := x509.MarshalPKIXPublicKey(&policySigningKey(t).PublicKey)
-	if err != nil {
-		t.Fatalf("marshal signing key: %v", err)
-	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
-	return &signingKeyVault{pem: string(pemBytes)}
-}
-
 var (
 	policySigningKeyOnce sync.Once
 	policySigningKeyPair *ecdsa.PrivateKey
 )
-
-// policySigningKey is the one key the matrix signs end-user tokens with and
-// the function JWT gate verifies them against.
-func policySigningKey(t *testing.T) *ecdsa.PrivateKey {
-	t.Helper()
-	policySigningKeyOnce.Do(func() {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatalf("generate signing key: %v", err)
-		}
-		policySigningKeyPair = key
-	})
-	return policySigningKeyPair
-}
 
 // signingKeyVault answers the one path the JWT gate reads and refuses the rest.
 type signingKeyVault struct {
@@ -546,6 +521,7 @@ func concreteRequestPath(pattern string) string {
 // TestRoutePolicyMatrix drives the real router with every principal on every
 // row and asserts the allow/deny outcome the row implies.
 func TestRoutePolicyMatrix(t *testing.T) {
+	t.Parallel()
 	harness, principals := policyRouter(t)
 	index, err := routepolicy.Index()
 	if err != nil {

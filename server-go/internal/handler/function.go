@@ -25,6 +25,7 @@ import (
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/revokedkeys"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
@@ -103,7 +104,8 @@ type FunctionHandler struct {
 	ratePerSecond float64
 
 	// verifyKeys holds the published token-verification keys (the signing ring), picked by kid.
-	verifyKeys *verifierKeys
+	verifyKeys  *verifierKeys
+	revokedKeys *revokedkeys.List
 
 	// expectedJWTIssuer, if non-empty, must match the JWT's `iss` claim
 	// exactly. Empty disables the check (leaves projectId-claim binding as
@@ -646,8 +648,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
 		return
 	}
-	fn.ProjectID = projectID
-	fn.Active = true
+	fn.ProjectID, fn.Active, fn.CronJobs = projectID, true, nil // the jobs are read from the code, never from the caller
 
 	if err := edgefn.ValidateID(fn.ID); err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
@@ -712,26 +713,27 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, msg, code)
 		return
 	}
+	sync := &cronSync{tx: cronTx, commit: cronCommit}
 
 	env, envErr := h.deployEnv(r.Context(), projectID)
 	if envErr != nil {
-		_ = rollbackCronSync(cronTx)
+		sync.drop()
 		writeSecretsUnavailable(w, envErr)
 		return
 	}
 
 	client, err := h.runtimeClientFor(r.Context(), projectID)
 	if err != nil {
-		_ = rollbackCronSync(cronTx)
+		sync.drop()
 		writeRuntimeUnavailable(w, "deploy "+fn.RuntimeID(), err)
 		return
 	}
-	if !h.deployThenStore(w, r, client, &fn, deployRequestFor(&fn, code, env, h.workerEgressHosts(projectID)), previous, cronTx) {
+	if !h.deployThenStore(w, r, client, &fn, deployRequestFor(&fn, code, env, h.workerEgressHosts(projectID)), previous, sync) {
 		return
 	}
 	// Phase 8.5: deploy succeeded — commit the cron sync so the cron
 	// registry table reflects the latest bundle.
-	if commitErr := cronCommit(); commitErr != nil {
+	if commitErr := sync.commit(); commitErr != nil {
 		log.Printf("WARN: commit cron sync for %s/%s: %v", projectID, fn.ID, commitErr)
 	}
 
@@ -871,7 +873,7 @@ func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
-	h.loads.forget(projectID + "/" + fnID)
+	h.forgetDeleted(r.Context(), projectID, fnID)
 	writeJSON(w, map[string]string{"status": "deleted", "id": fnID})
 }
 
@@ -1007,13 +1009,10 @@ func (h *FunctionHandler) verifyProjectClaims(tokenStr, expectedProjectID string
 	if err := h.checkAudience(claims, expectedProjectID); err != nil {
 		return nil, err
 	}
+	if err := h.checkAPIKey(claims, expectedProjectID); err != nil {
+		return nil, err
+	}
 	return claims, nil
-}
-
-// VerifyEndUser checks an app user's access token for projectID with the
-// gates a function's verifyJwt uses, and returns the verified claims.
-func (h *FunctionHandler) VerifyEndUser(token, projectID string) (jwt.MapClaims, error) {
-	return h.verifyProjectClaims(token, projectID)
 }
 
 // Machine-readable rejection codes surfaced in the 401 body so an operator can

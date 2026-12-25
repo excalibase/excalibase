@@ -22,7 +22,7 @@ export function FeatureGate({
     return (
       <div className="text-center py-12" data-testid="feature-unavailable">
         <p className="text-sm text-text-primary">
-          This page is not available on this installation.
+          This page is not available here.
         </p>
         <p className="text-xs text-text-tertiary mt-1">An administrator can turn the feature on.</p>
       </div>

@@ -169,6 +169,10 @@ func (s *e2eInstanceStore) UpdateIfStatusWithinOrgLimit(*domain.DatabaseInstance
 	return nil
 }
 
+func (s *e2eInstanceStore) UpdateRestoreRun(*domain.DatabaseInstance, string, string) error {
+	return nil
+}
+
 func (s *e2eInstanceStore) UpdateIfStatus(*domain.DatabaseInstance, string) error {
 	return nil
 }

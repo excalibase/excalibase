@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"strings"
 	"testing"
@@ -15,12 +16,14 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // upgradeEngine is a container engine with one project's Postgres on it. The
 // new container's first start ends as load says: "loaded", "failed", or ""
 // (it never ends).
 type upgradeEngine struct {
+	fakeVolumes
 	// firewallDown fails the check and every start; refuseStart only the starts,
 	// as when the firewall goes down after the check.
 	firewallDown, refuseStart bool
@@ -108,6 +111,7 @@ func (e *upgradeEngine) CreateContainerSpec(_ context.Context, spec provisioner.
 	if e.find(spec.Name) != nil {
 		return "", fmt.Errorf("the name %s is in use", spec.Name)
 	}
+	e.fakeVolumes.note(spec)
 	e.nextID++
 	id := fmt.Sprintf("new-id-%d", e.nextID)
 	e.byID[id] = &engineContainer{id: id, name: spec.Name, image: spec.Image, env: spec.Env, cmd: spec.Cmd}
@@ -189,6 +193,7 @@ func (e *upgradeEngine) loaded(c *engineContainer) bool {
 }
 
 func (e *upgradeEngine) ExecInContainer(_ context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	c := e.find(id)
 	if c == nil || !c.running {
 		return 1, errors.New("not running")
@@ -201,7 +206,18 @@ func (e *upgradeEngine) ExecInContainer(_ context.Context, id string, cmd []stri
 	return 0, nil
 }
 
-func (e *upgradeEngine) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+// ExecInContainerStdin answers for the script itself, then prints the end marker a script that ran prints.
+func (e *upgradeEngine) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+	script, marked := strings.CutSuffix(stdin, "rc=$?\necho "+dbscript.Done+"\nexit $rc\n")
+	out, err := e.answer(ctx, id, cmd, script)
+	if marked && err == nil {
+		out += dbscript.Done + "\n"
+	}
+	return out, err
+}
+
+func (e *upgradeEngine) answer(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	c := e.find(id)
 	if c == nil || !c.running {
 		return "", errors.New("not running")

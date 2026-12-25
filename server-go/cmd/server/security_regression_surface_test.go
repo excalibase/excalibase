@@ -145,6 +145,7 @@ func TestOnlyTheListedRoutesAreInternalOnly(t *testing.T) {
 // token run before routing and refuse such a token with 403 on any path; that
 // is the only other answer, and it carries no data.
 func TestTheEdgeNeverAnswersAnInternalOnlyRoute(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	for _, key := range h.internalOnly(t) {
 		for _, caller := range h.principals {
@@ -161,6 +162,7 @@ func TestTheEdgeNeverAnswersAnInternalOnlyRoute(t *testing.T) {
 // Studio session, a PAT or a service token is not one, even from inside the
 // cluster. The scrape endpoint holds no data a credential would open.
 func TestNoStudioCredentialWorksOnTheInternalListener(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	for _, key := range h.internalOnly(t) {
 		if strings.HasSuffix(key.Pattern, "/metrics") {

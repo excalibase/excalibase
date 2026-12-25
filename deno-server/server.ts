@@ -172,6 +172,9 @@ const VALID_ID = /^[a-zA-Z0-9_.\-]{1,128}$/;
 const LOG_RING_SIZE = 100;
 // Cap on a single log line so one huge console.log() can't blow up memory.
 const MAX_LOG_LINE = 4 * 1024;
+// Most scheduled jobs one function declares, and the size of their table (the control plane holds the same limits).
+const MAX_CRON_JOBS = 100;
+const MAX_CRON_JOBS_BYTES = 256 * 1024;
 
 // Runtime-wide allowed network hosts for workers, in Deno net-permission form:
 // "host1:port1,host2,*.suffix" or empty for no network access. On k8s this is
@@ -1216,6 +1219,20 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       }
     } catch (_metaErr) { /* ignore */ }
 
+    // --- declared cron jobs (EXC-1258) ---
+    // The library publishes them as the module loads. The control plane checks every one of them again.
+    {
+      let __jobs = null;
+      try {
+        const __table = globalThis.__excalibase_crons ?? [];
+        if (Array.isArray(__table) && __table.length <= ${MAX_CRON_JOBS}) {
+          const __text = JSON.stringify(__table);
+          if (__text.length <= ${MAX_CRON_JOBS_BYTES}) __jobs = JSON.parse(__text);
+        }
+      } catch (_cronErr) { /* unreadable: reported as null */ }
+      self.postMessage({ type: 'cronJobs', jobs: __jobs });
+    }
+
     self.postMessage({ type: 'ready', isolation: __isolation, idleEviction: __idleEviction });
   `;
 }
@@ -1457,7 +1474,7 @@ class FunctionRuntime {
   private readonly scripts = new Map<string, ScriptMetadata>();
   private readonly refusals = new DeployRefusals(MAX_SCRIPTS, MAX_LOG_LINE);
 
-  async deploy(req: DeployRequest): Promise<{ id: string; url: string }> {
+  async deploy(req: DeployRequest): Promise<{ id: string; url: string; cronJobs: unknown }> {
     const { id, code, secrets = {} } = req;
 
     if (!id || !VALID_ID.test(id)) {
@@ -1593,7 +1610,7 @@ class FunctionRuntime {
 
     metrics.deploysTotal++;
     console.log(`[runtime] deployed ${id} (${Object.keys(secrets).length} secrets)`);
-    return { id, url: `/invoke/${id}` };
+    return { id, url: `/invoke/${id}`, cronJobs: booted.cronJobs };
   }
 
   // refused logs a deploy refused for its code where get_logs reads it (the

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // initServerDocker answers like the official image during initdb: its
@@ -16,6 +18,7 @@ type initServerDocker struct {
 }
 
 func (m *initServerDocker) ExecInContainer(ctx context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	m.execLog = append(m.execLog, cmd)
 	if slices.Contains(cmd, "-h") && !m.tcpUp {
 		return 2, nil

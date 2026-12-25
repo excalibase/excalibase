@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"regexp"
 	"slices"
 	"strings"
@@ -193,5 +194,5 @@ func (p *DockerPostgreSQLProvisioner) waitForMaintenance(ctx context.Context, co
 // transaction, as ALTER SYSTEM needs.
 func (p *DockerPostgreSQLProvisioner) maintenancePsql(ctx context.Context, containerID, script string) (string, error) {
 	cmd := []string{"psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-U", defaultPostgresSuperuser, "-d", maintenanceConninfo, "-f", "-"}
-	return p.docker.ExecInContainerStdin(ctx, containerID, cmd, script)
+	return dbscript.Psql(ctx, script, p.scriptInto(containerID, cmd))
 }

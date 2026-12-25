@@ -108,6 +108,7 @@ case "$B" in *" 200"|*" 201"|*" 202") ok "DocumentDB backup taken" ;; *) ko "bac
 for i in $(seq 40); do dapi "$DAPI/provision/$DPID/backup/list" | grep -q '"COMPLETED"' && break; sleep 3; done
 dapi "$DAPI/provision/$DPID/backup/list" | grep -q '"COMPLETED"' && ok "DocumentDB backup COMPLETED" || ko "backup not completed"
 DB1=$(dapi "$DAPI/provision/$DPID/backup/list" | djson 'max((b for b in (d if isinstance(d,list) else d.get("backups",[])) if b.get("status")=="COMPLETED"), key=lambda b: b.get("timestamp",""))["id"]')
+restored_at=$(restore_mark)
 RJ=$(dapi -X POST "$DAPI/provision/$DPID/backup/restore" -d '{"newProjectName":"docs-restored"}')
 RPID=$(echo "$RJ" | djson 'd.get("newProjectId","")'); JOB=$(echo "$RJ" | djson 'd.get("id","")')
 for i in $(seq 100); do
@@ -115,18 +116,19 @@ for i in $(seq 100); do
   case "$js" in COMPLETED*|FAILED*) break ;; esac
   sleep 3
 done
-case "$js" in COMPLETED*) ok "restore job completed" ;; *) ko "restore job: ${js:-$RJ}" ;; esac
+case "$js" in COMPLETED*) ok "restore job completed" ;; *) ko "restore job: ${js:-$RJ}"; restore_why "$restored_at" ;; esac
 st=$(wait_status "$RPID" ACTIVE)
 # A restored project is a new project with credentials of its own.
 RCRED=$(dapi "$DAPI/provision/$RPID/credentials")
 out=$(mongo "$RPID" "$(echo "$RCRED" | djson 'd["username"]')" "$(vault_field "$RPID" admin password)" 'print("count=" + db.getSiblingDB("shop").items.countDocuments({}))')
-case "$st$out" in ACTIVE*count=2*) ok "restored project serves Mongo through its own gateway" ;; *) ko "restored: $st ${out:0:300}" ;; esac
+case "$st$out" in ACTIVE*count=2*) ok "restored project serves Mongo through its own gateway" ;; *) ko "restored: $st ${out:0:300}"; restore_why "$restored_at" ;; esac
 read -r rpg rmg _ <<< "$(endpoint_of "$RPID")"
 case " $dpg $dmg " in *" $rpg "*|*" $rmg "*) ko "the copy took the source's ports ($rpg $rmg)" ;; *) [ "$rpg" != "$rmg" ] && ok "the copy holds ports of its own ($rpg, $rmg)" || ko "copy ports: $rpg $rmg" ;; esac
 
 echo "== restore in place"
 out=$(mongo "$DPID" "$DUSER" "$DPASS" 'db.getSiblingDB("shop").items.insertOne({sku:"c3"}); print("count=" + db.getSiblingDB("shop").items.countDocuments({}))')
 case "$out" in *count=3*) ok "a document written after the backup" ;; *) ko "write after backup: ${out:0:300}" ;; esac
+replaced_at=$(restore_mark)
 IJ=$(dapi -X POST "$DAPI/provision/$DPID/backup/restore" -d "{\"mode\":\"in_place\",\"backupId\":\"$DB1\",\"confirmReplace\":true}")
 IJOB=$(echo "$IJ" | djson 'd.get("id","")')
 for i in $(seq 200); do
@@ -136,7 +138,7 @@ for i in $(seq 200); do
 done
 st=$(wait_status "$DPID" ACTIVE)
 out=$(mongo "$DPID" "$DUSER" "$DPASS" 'print("count=" + db.getSiblingDB("shop").items.countDocuments({}))')
-case "$js $st $out" in COMPLETED*ACTIVE*count=2*) ok "restored in place: the backup's 2 documents, same credentials" ;; *) ko "in-place restore: ${js:-$IJ} / $st / ${out:0:300}" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*count=2*) ok "restored in place: the backup's 2 documents, same credentials" ;; *) ko "in-place restore: ${js:-$IJ} / $st / ${out:0:300}"; restore_why "$replaced_at" ;; esac
 kept_endpoint "the in-place restore"
 out=$(mongo "$DPID" reporting "$MPASS" 'print("count=" + db.getSiblingDB("shop").items.countDocuments({}))')
 case "$out" in *count=2*) ok "the Mongo user still signs in after the in-place restore" ;; *) ko "Mongo user after in-place: ${out:0:300}" ;; esac

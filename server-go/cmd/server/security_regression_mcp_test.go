@@ -284,6 +284,7 @@ func writeTools(tools []mcpTool) []mcpTool {
 }
 
 func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
 	tools := toolsAimedAtAProject(h.mcpTools(t, owner))
@@ -292,6 +293,7 @@ func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
 	}
 
 	ownerVerdicts := h.verdicts(t, owner, tools)
+	t.Logf("cells checked: %d tools per caller", len(tools))
 	t.Run("the owner gets past every gate and is answered where the install can run the tool", func(t *testing.T) {
 		expectOwnerNotRefused(t, ownerVerdicts, tools)
 		for _, name := range mcpOwnerAnswers {
@@ -300,14 +302,20 @@ func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
 	})
 
 	t.Run("a member of another org is refused every tool", func(t *testing.T) {
+		t.Parallel()
+		h := newRegressionHarness(t)
 		other := h.mcpPAT("mcp-other", policyOtherOrgID, domain.AccessToken{})
 		expectRefused(t, "other org", h.verdicts(t, other, tools), tools)
 	})
 	t.Run("a token bound to another project is refused every tool", func(t *testing.T) {
+		t.Parallel()
+		h := newRegressionHarness(t)
 		bound := h.mcpPAT("mcp-bound", policyOwnerID, domain.AccessToken{ProjectID: matrixProjectB})
 		expectRefused(t, "bound to B", h.verdicts(t, bound, tools), tools)
 	})
 	t.Run("a viewer is refused every write and let through the reads that members may make", func(t *testing.T) {
+		t.Parallel()
+		h := newRegressionHarness(t)
 		viewer := h.mcpPAT("mcp-viewer", policyViewerID, domain.AccessToken{})
 		got := h.verdicts(t, viewer, tools)
 		for _, tool := range writeTools(tools) {
@@ -325,6 +333,7 @@ func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
 // EXC-824: a caller who may not delete is refused on the first call, so no
 // confirmation token is ever minted for them.
 func TestAViewerIsHandedNoConfirmationToken(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
 	viewer := h.mcpPAT("mcp-viewer", policyViewerID, domain.AccessToken{})
@@ -345,6 +354,7 @@ func TestAViewerIsHandedNoConfirmationToken(t *testing.T) {
 }
 
 func TestTheBackendMissingListIsStillNeeded(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
 	tools := toolsAimedAtAProject(h.mcpTools(t, owner))
@@ -416,6 +426,7 @@ func (h *regressionHarness) suspendAll() {
 // project. What it lists per caller is pinned by the mcpserver unit tests and
 // the ListInstances handler tests (provisioning_test.go).
 func TestToolsThatNameNoProjectAreJudgedPerCaller(t *testing.T) {
+	t.Parallel()
 	h := newRegressionHarness(t)
 	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
 	all := h.mcpTools(t, owner)

@@ -8,6 +8,7 @@ import (
 // A role const or a bare string compiles where an authz.Action is asked for, and then is never
 // granted: the add-database route refused everyone that way after a merge.
 func TestEveryActionArgumentIsADeclaredAction(t *testing.T) {
+	t.Parallel()
 	problems, err := untypedActionArguments("../..", "./...")
 	if err != nil {
 		t.Fatal(err)

@@ -53,25 +53,38 @@ func (r *LokiReader) ReadLines(ctx context.Context, selector string, singleHost 
 	if err != nil {
 		return nil, err
 	}
-	sort.SliceStable(lines, func(i, j int) bool { return lines[i].TS < lines[j].TS })
 	if len(lines) > limit {
 		lines = lines[:limit]
 	}
 	return lines, nil
 }
 
-// decodeStreamLines walks {"data":{"result":[{"values":[[ts,line]...]}]}}
-// one value at a time, cutting each line before keeping it.
+// decodeStreamLines walks {"data":{"result":[{"values":[[ts,line]...]}]}} one value at a time, then reads the
+// lines of all streams in time order with one reader: Loki splits one server's lines into several streams.
 func decodeStreamLines(dec *json.Decoder, singleHost bool) ([]logdrain.Line, error) {
-	walker := &lineWalker{dec: dec, singleHost: singleHost, lines: []logdrain.Line{}}
+	walker := &lineWalker{dec: dec, lines: []logdrain.Line{}}
 	err := forEachKey(dec, walker.top)
+	readInTimeOrder(walker.lines, singleHost)
 	return walker.lines, err
 }
 
+// readInTimeOrder turns raw lines into what the customer reads of them.
+func readInTimeOrder(lines []logdrain.Line, singleHost bool) {
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i].TS < lines[j].TS })
+	reader := &logReader{singleHost: singleHost}
+	for i, line := range lines {
+		// A line that is not the customer's stays, empty, so the caller still knows how far it read.
+		text, keep := reader.customer(line.Line)
+		if !keep {
+			text = ""
+		}
+		lines[i].Line = logdrain.TruncateLine(customerText(text))
+	}
+}
+
 type lineWalker struct {
-	singleHost bool
-	dec        *json.Decoder
-	lines      []logdrain.Line
+	dec   *json.Decoder
+	lines []logdrain.Line
 }
 
 func (w *lineWalker) top(key string) error {
@@ -100,14 +113,15 @@ func (w *lineWalker) streamField(key string) error {
 }
 
 func (w *lineWalker) value() error {
-	line, ok, err := decodeValue(w.dec, w.singleHost)
+	line, ok, err := decodeValue(w.dec)
 	if ok {
 		w.lines = append(w.lines, line)
 	}
 	return err
 }
 
-func decodeValue(dec *json.Decoder, singleHost bool) (logdrain.Line, bool, error) {
+// decodeValue is one [ts, line] pair, its line still as Loki cut it.
+func decodeValue(dec *json.Decoder) (logdrain.Line, bool, error) {
 	var pair []string
 	if err := dec.Decode(&pair); err != nil {
 		return logdrain.Line{}, false, err
@@ -119,12 +133,7 @@ func decodeValue(dec *json.Decoder, singleHost bool) (logdrain.Line, bool, error
 	if err != nil {
 		return logdrain.Line{}, false, nil
 	}
-	// A line that is not the customer's stays, empty, so the caller still knows how far it read.
-	text, keep := customerLogLine(pair[1], singleHost)
-	if !keep {
-		text = ""
-	}
-	return logdrain.Line{TS: ts, Line: logdrain.TruncateLine(customerText(text))}, true, nil
+	return logdrain.Line{TS: ts, Line: storedLine(pair[1])}, true, nil
 }
 
 func expectDelim(dec *json.Decoder, want json.Delim) error {

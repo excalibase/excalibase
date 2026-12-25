@@ -99,7 +99,7 @@ describe('SitesPage', () => {
     renderPage({ sites: false });
     const pointer = await screen.findByTestId('sites-unavailable');
     expect(pointer).toHaveTextContent(
-      "Static frontend hosting isn't available on this install; deploy your frontend as a container.",
+      "Static frontend hosting isn't available here; deploy your frontend as a container.",
     );
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
     expect(api.get).not.toHaveBeenCalledWith('/projects/proj-1/sites/');

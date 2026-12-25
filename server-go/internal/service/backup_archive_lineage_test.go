@@ -289,3 +289,19 @@ func TestUnreadableArchiveMetadataIsAnError(t *testing.T) {
 		t.Error("a corrupt gzip file was accepted")
 	}
 }
+
+// EXC-1265: a copy taken before the first restore has no .history beside it.
+// Put back without its timeline, recovery follows "latest", which by then is
+// the failed attempt's branch and is not a child of the copy's history.
+func TestRestoreByBackupIDPinsItsTimelineBeforeTheArchiveHasBranches(t *testing.T) {
+	archive := &fakeArchive{objects: map[string]fakeArchiveObject{}}
+	archive.backup(srcArchive, "20261217T183642", 1, "0/5000120", decDay(18, 37))
+
+	target, err := pinnedInPlace(t, archive, domain.RestoreRequest{BackupID: "by-id"})
+	if err != nil {
+		t.Fatalf("InPlaceRecoveryTarget: %v", err)
+	}
+	if target["targetTLI"] != "1" || target["backupID"] != "20261217T183642" {
+		t.Errorf("got %v", target)
+	}
+}

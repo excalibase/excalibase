@@ -361,12 +361,17 @@ func TestOnlyTwoReplicasCutTheirBackgroundWork(t *testing.T) {
 		if !released {
 			t.Fatalf("%d replicas: release was not run", replicas)
 		}
+		// A cut that is due gets time on a busy machine; one that is not has 200ms to show itself.
+		wait := 200 * time.Millisecond
+		if wantCut {
+			wait = 5 * time.Second
+		}
 		select {
 		case <-ended:
 			if !wantCut {
 				t.Fatalf("%d replicas: the stop was cut", replicas)
 			}
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(wait):
 			if wantCut {
 				t.Fatalf("%d replicas: the stop was never ended", replicas)
 			}

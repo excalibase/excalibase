@@ -314,6 +314,7 @@ const (
 const (
 	RestoreStepRestoring      = "RESTORING_DATABASE"
 	RestoreStepSafetyBackup   = "SAFETY_BACKUP"
+	RestoreStepStoppingWrites = "STOPPING_WRITES"
 	RestoreStepReplacing      = "REPLACING_DATABASE"
 	RestoreStepChecking       = "CHECKING_DATABASE"
 	RestoreStepRollingBack    = "ROLLING_BACK"

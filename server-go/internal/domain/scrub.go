@@ -26,12 +26,13 @@ const minNamespaceLength = 3
 
 // ScrubClusterText replaces what names the cluster in an error or log line
 // (service hosts, the project's namespaces, private addresses) with neutral
-// words, for text a customer reads. Platform admins and the server log keep
+// words, for text a customer reads. Backup ids stay as they are. Platform admins and the server log keep
 // the raw text (EXC-759).
 func ScrubClusterText(text string, namespaces ...string) string {
 	if text == "" {
 		return text
 	}
+	text, restore := keepBackupIDs(text)
 	text = clusterHost.ReplaceAllString(text, "the database host")
 	for _, namespace := range namespaces {
 		if len(namespace) >= minNamespaceLength {
@@ -41,10 +42,11 @@ func ScrubClusterText(text string, namespaces ...string) string {
 	text = namespaceInPath.ReplaceAllString(text, "${1}project")
 	text = namespaceQuoted.ReplaceAllString(text, "the project")
 	text = projectNamespace.ReplaceAllString(text, "the project")
-	return privateAddress.ReplaceAllStringFunc(text, func(match string) string {
+	text = privateAddress.ReplaceAllStringFunc(text, func(match string) string {
 		if cidr := privateAddress.FindStringSubmatch(match); len(cidr) > 1 && strings.HasPrefix(cidr[1], "/") {
 			return match
 		}
 		return "an internal address"
 	})
+	return restore(text)
 }

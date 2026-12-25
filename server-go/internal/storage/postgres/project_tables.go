@@ -98,6 +98,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	// Owner and observability: project_id is only a label, no container_id.
 	"abuse_review":         ScopeOwner,
 	"alerts":               ScopeOwner,
+	"revoked_api_keys":     ScopeOwner,
 	"audit_log":            ScopeOwner,
 	"project_audit":        ScopeOwner,
 	"container_metrics":    ScopeOwner,

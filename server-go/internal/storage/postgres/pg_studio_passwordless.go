@@ -32,7 +32,7 @@ func (s *Store) DiscardUserPassword(ctx context.Context, userID, unusableHash st
 	}
 	defer func() { _ = tx.Rollback() }()
 	var found string
-	err = tx.QueryRowContext(ctx, `UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3 RETURNING id`,
+	err = tx.QueryRowContext(ctx, `UPDATE users SET password_hash = $1, updated_at = $2, credential_generation = credential_generation + 1 WHERE id = $3 RETURNING id`,
 		unusableHash, time.Now().UTC(), userID).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("user %q not found", userID)

@@ -11,6 +11,15 @@ interface MinorUpgradeCardProps {
   readonly project: DatabaseInstance;
 }
 
+// How the server's sentence about a MySQL upgrade it did not see finish begins. The project stays ACTIVE,
+// so no failure banner shows it: it belongs beside the button that continues it.
+const UNFINISHED_UPGRADE = 'The upgrade to MySQL ';
+
+function unfinishedUpgrade(project: DatabaseInstance): string | undefined {
+  const said = project.failureMessage ?? project.failureReason;
+  return said?.startsWith(UNFINISHED_UPGRADE) ? said : undefined;
+}
+
 // MinorUpgradeCard offers the one version change a running project can take:
 // the newest patch of the major it already runs. Moving between majors is a
 // different operation and is deliberately not offered here.
@@ -27,6 +36,7 @@ export function MinorUpgradeCard({ project }: MinorUpgradeCardProps) {
   const engine = mysql ? 'MySQL' : 'PostgreSQL';
   const major = mysql ? project.mysqlVersion : project.postgresVersion;
   const blocked = project.status !== 'ACTIVE' || !major;
+  const unfinished = mysql ? unfinishedUpgrade(project) : undefined;
   // A MySQL project stays on its 8.4 LTS series; Postgres on its major.
   const scope = mysql
     ? `This project runs MySQL ${major}. A minor upgrade takes the newest 8.4 release; the series does not change.`
@@ -39,6 +49,12 @@ export function MinorUpgradeCard({ project }: MinorUpgradeCardProps) {
         {major ? scope : `This project records no ${engine} version, so its newest patch cannot be resolved.`}
         {project.status !== 'ACTIVE' && ' The project must be active before it can be upgraded.'}
       </p>
+
+      {unfinished && (
+        <p role="alert" className="text-xs text-color-error mb-3" data-testid="minor-upgrade-unfinished">
+          {unfinished}
+        </p>
+      )}
 
       <RoleGate projectId={project.projectId} need="admin" what="upgrading the database">
         <button

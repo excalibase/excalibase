@@ -30,7 +30,7 @@ export function SitesGate({
     return (
       <div className="rounded-lg border border-dashed border-border-secondary px-4 py-8 text-center" data-testid="sites-unavailable">
         <p className="text-sm text-text-primary">
-          Static frontend hosting isn&apos;t available on this install; deploy your frontend as a{' '}
+          Static frontend hosting isn&apos;t available here; deploy your frontend as a{' '}
           <Link to={`/project/${projectId}/containers`} className="text-accent-primary-hover hover:underline">
             container
           </Link>

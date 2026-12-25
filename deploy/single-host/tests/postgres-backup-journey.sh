@@ -89,17 +89,19 @@ failed=$(psql_on "$PID" "SELECT failed_count FROM pg_stat_archiver")
 [ "$failed" = 0 ] && ok "archiver has no failures" || ko "archiver failures: $failed"
 
 echo "== postgres point-in-time and in-place restores"
+restored_at=$(restore_mark)
 RJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"newProjectName\":\"shop-pitr\",\"targetTime\":\"$PPOINT\"}")
 PRPID=$(echo "$RJ" | pjson 'd.get("newProjectId","")')
 js=$(pg_restore_job "$PID" "$RJ")
 st=$(pwait "$PRPID" ACTIVE)
 out=$(psql_on "$PRPID" "SELECT count(*) FROM ledger")
-case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored to $PPOINT into a new project: 5 rows" ;; *) ko "point restore: $js / $st / ${out:0:200}" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored to $PPOINT into a new project: 5 rows" ;; *) ko "point restore: $js / $st / ${out:0:200}"; restore_why "$restored_at" ;; esac
+replaced_at=$(restore_mark)
 IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$PPOINT\",\"confirmReplace\":true}")
 js=$(pg_restore_job "$PID" "$IJ")
 st=$(pwait "$PID" ACTIVE)
 out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
-case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored in place to $PPOINT: 5 rows" ;; *) ko "in-place restore: $js / $st / ${out:0:200}" ;; esac
+case "$js $st $out" in COMPLETED*ACTIVE*" 5") ok "restored in place to $PPOINT: 5 rows" ;; *) ko "in-place restore: $js / $st / ${out:0:200}"; restore_why "$replaced_at" ;; esac
 arch=$(psql_on "$PID" "SELECT current_setting('archive_mode')")
 [ "$arch" = on ] && archived "$PID" && ok "the restored project archives WAL" || ko "after the in-place restore archive_mode=$arch"
 kept_port "the in-place restore"
@@ -119,6 +121,77 @@ case "$st $out" in ACTIVE*" 5") ok "resumed with its rows" ;; *) ko "resume: $st
 archived "$PID" && ok "archiving goes on after the resume" || ko "no WAL shipped after the resume"
 kept_port "pause and resume"
 
+echo "== a paused database whose container was removed by hand comes back over its data"
+papi -X POST "$PAPI/provision/$PID/pause" -o /dev/null
+st=$(pwait "$PID" PAUSED)
+data=$($DOCKER inspect "excalibase-$PID-postgres" --format '{{range .Mounts}}{{.Name}}{{end}}')
+case "$data" in excalibase-vol-"$PID"-postgres-data*) ok "the data is in a named volume" ;; *) ko "volume: '$data'" ;; esac
+$DOCKER rm "excalibase-$PID-postgres" >/dev/null
+papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null
+st=$(pwait "$PID" ACTIVE)
+out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
+case "$st $out" in ACTIVE*" 5") ok "resumed with its rows" ;; *) ko "resume after the container was removed: $st ${out:0:200}" ;; esac
+# A write first: without one since the backup that follows a bring-back, there is no segment to close.
+psql_on "$PID" "CREATE TABLE IF NOT EXISTS pulse (at timestamptz); INSERT INTO pulse VALUES (now())" >/dev/null
+archived "$PID" && ok "archiving goes on in the new container" \
+  || ko "no WAL shipped from the new container: $(psql_on "$PID" "SELECT archived_count, failed_count, last_archived_wal, last_failed_wal, pg_current_wal_lsn() FROM pg_stat_archiver")"
+kept_port "the container was set up again"
+
+data_volumes() { $DOCKER volume ls -q --filter label=excalibase.project="$PID" | wc -l; }
+recorded_container() {
+  $DOCKER exec excalibase-postgres psql -qtAX -U excalibase -d excalibase_platform \
+    -c "SELECT namespace FROM database_instances WHERE project_id = '$PID'"
+}
+
+echo "== a resume cut off before it recorded the new container is finished by the next one"
+papi -X POST "$PAPI/provision/$PID/pause" -o /dev/null
+st=$(pwait "$PID" PAUSED)
+$DOCKER rm "excalibase-$PID-postgres" >/dev/null
+papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null &
+cut_request=$!
+for i in $(seq 300); do made=$($DOCKER inspect "excalibase-$PID-postgres" --format '{{.Id}}' 2>/dev/null) && break; sleep 0.2; done
+$DOCKER kill excalibase-provisioning >/dev/null
+# Only this request: a bare wait also waits for the run's watchdog.
+wait "$cut_request"
+[ -n "$made" ] && [ "$(recorded_container)" != "$made" ] && ok "cut off: a new container stands and the project does not name it" || ko "the resume was not cut off: made '$made', recorded '$(recorded_container)'"
+$DOCKER start excalibase-provisioning >/dev/null
+for i in $(seq 90); do
+  st=$(papi "$PAPI/provision/$PID/" | pjson 'd.get("status","")')
+  [ "$st" = ACTIVE ] && break
+  [ $((i % 6)) = 0 ] && papi -X POST "$PAPI/provision/$PID/resume" -o /dev/null
+  sleep 5
+done
+out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
+case "$st $out" in "ACTIVE 5") ok "the next resume finished it, with its rows" ;; *) ko "after the cut: $st ${out:0:200}" ;; esac
+[ "$(recorded_container)" = "$($DOCKER inspect "excalibase-$PID-postgres" --format '{{.Id}}')" ] && [ "$(data_volumes)" = 1 ] \
+  && ok "the project names the container that stands, on one data volume" || ko "recorded '$(recorded_container)', $(data_volumes) volumes"
+
+echo "== an active database whose container was removed is restored in place without leaving a volume"
+pg_backup_now "$PID" >/dev/null
+psql_on "$PID" "INSERT INTO ledger (body) VALUES ('r')" >/dev/null
+sleep 2; RPOINT=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
+psql_on "$PID" "INSERT INTO ledger (body) VALUES ('s')" >/dev/null
+archived "$PID" && ok "WAL shipped before the removal" || ko "no WAL reached the bucket"
+$DOCKER rm -f "excalibase-$PID-postgres" >/dev/null
+# A removed database that cannot start from its data is not replaced, and the refusal says the way out.
+VOL=$($DOCKER volume ls -q --filter label=excalibase.project="$PID")
+in_volume() { $DOCKER run --rm -v "$VOL":/d --entrypoint mv postgres:17 "/d/global/$1" "/d/global/$2"; }
+in_volume pg_control pg_control.kept
+IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$RPOINT\",\"confirmReplace\":true}")
+js=$(pg_restore_job "$PID" "$IJ")
+case "$js" in FAILED*"restore into a new project"*"excalibase-vol-<project id>-postgres-data"*) ok "refused, naming the way out and the volume" ;; *) ko "restore of an unstartable database: ${js:0:400}" ;; esac
+[ "$($DOCKER volume ls -q --filter label=excalibase.project="$PID")" = "$VOL" ] && ok "its data volume is still there" || ko "volume $VOL is gone"
+in_volume pg_control.kept pg_control
+st=$(pwait "$PID" ACTIVE)
+removed_at=$(restore_mark)
+IJ=$(papi -X POST "$PAPI/provision/$PID/backup/restore" -d "{\"mode\":\"in_place\",\"targetTime\":\"$RPOINT\",\"confirmReplace\":true}")
+js=$(pg_restore_job "$PID" "$IJ")
+st=$(pwait "$PID" ACTIVE)
+out=$(psql_on "$PID" "SELECT count(*) FROM ledger")
+case "$js $st $out" in COMPLETED*ACTIVE*" 6") ok "restored in place to $RPOINT: 6 rows" ;; *) ko "restore of the removed database: $js / $st / ${out:0:200}"; restore_why "$removed_at" ;; esac
+[ "$(data_volumes)" = 1 ] && ok "one data volume: a later major upgrade has its second" || ko "$(data_volumes) data volumes"
+kept_port "the restore of a removed database"
+
 echo "== postgres delete purges backups"
 pg_backup_now "$PRPID" >/dev/null
 keys=$(pg_keys "$PRPID" /)
@@ -128,6 +201,7 @@ st=$(pwait "$PRPID" PENDING_DELETION)
 case "$st" in PENDING_DELETION*) ok "copy pending deletion with its backups ($keys objects)" ;; *) ko "delete: $st" ;; esac
 $DOCKER exec excalibase-postgres psql -qU excalibase -d excalibase_platform \
   -c "UPDATE database_instances SET deletion_due_at = now() - interval '1 minute' WHERE project_id = '$PRPID'" >/dev/null
+copy_data=$($DOCKER volume ls -q --filter label=excalibase.project="$PRPID")
 for i in $(seq 110); do
   [ -z "$($DOCKER ps -aq --filter name="excalibase-$PRPID-postgres")" ] && [ "$(pg_keys "$PRPID" /)" = 0 ] && break
   sleep 10
@@ -135,3 +209,5 @@ done
 left=$(pg_keys "$PRPID" /)
 [ "${keys:-0}" -gt 0 ] && [ "$left" = 0 ] && [ -z "$($DOCKER ps -aq --filter name="excalibase-$PRPID-postgres")" ] \
   && ok "the grace period over, the copy and its backups are gone" || ko "after deletion: $left backup objects left"
+[ -n "$copy_data" ] && [ -z "$($DOCKER volume ls -q --filter label=excalibase.project="$PRPID")" ] \
+  && ok "its data volume went with it" || ko "data volumes before: '$copy_data', left: $($DOCKER volume ls -q --filter label=excalibase.project="$PRPID")"

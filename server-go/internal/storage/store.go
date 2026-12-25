@@ -239,6 +239,10 @@ type InstanceStore interface {
 	// whatever moved the project. Like Update, it refuses a row a teardown
 	// owns.
 	UpdateIfStatus(instance *domain.DatabaseInstance, expected string) error
+	// UpdateRestoreRun is UpdateIfStatus for a RESTORING row that also holds
+	// still at step with rollbackLog, which names the run that owns it
+	// (EXC-1219): a run that lost its lease writes nothing.
+	UpdateRestoreRun(instance *domain.DatabaseInstance, step, rollbackLog string) error
 	// RecordPauseAttempt counts a pause that is about to be tried and stamps
 	// when, returning the new count. It refuses any project the platform may
 	// not serve, so a retry counter can never revive or disturb a row a
@@ -524,8 +528,13 @@ type UserStore interface {
 	HasHumanUser(ctx context.Context) (bool, error)
 	DeleteUser(ctx context.Context, id string) error
 	// UpdateUserPassword writes the already-hashed password to the user
-	// record by username. Hashing is the caller's responsibility.
+	// record by username. Hashing is the caller's responsibility. Like every new
+	// password it moves the credential generation on and ends half done sign-ins.
 	UpdateUserPassword(ctx context.Context, username, passwordHash string) error
+	// ChangeUserPassword is UpdateUserPassword for the account's own request: it
+	// writes only while the generation the request read is current, else
+	// credgen.ErrStale. It returns the new generation.
+	ChangeUserPassword(ctx context.Context, userID, passwordHash string, generation int64) (int64, error)
 }
 
 // ErrEmailVerificationInvalid is returned when a verification link is unknown,

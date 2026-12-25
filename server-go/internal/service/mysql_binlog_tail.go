@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -76,6 +77,10 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 		return point, nil, nil
 	}
 	mark, ok := marks[base.ID]
+	if ok && mark.Gap && mark.Through.Before(point) {
+		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the change log after %s cannot be used; choose an earlier time or a later backup",
+			mark.Through.UTC().Format(time.RFC3339))}
+	}
 	if !ok || mark.Through.Before(point) {
 		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the binlogs after backup %s do not reach %s", base.ID, point.UTC().Format(time.RFC3339))}
 	}
@@ -173,10 +178,25 @@ type MySQLBinlogSweep struct {
 	adapter   *MySQLBackupAdapter
 	instances storage.InstanceStore
 	leader    *Leadership
+	// patience is how long a pass waits for one project before it goes on to the next.
+	patience time.Duration
+	alerts   *AlertingService
+	notifier AlertNotifier
+	now      func() time.Time
+	// mu guards what turns running aside share.
+	mu      sync.Mutex
+	busy    map[string]bool
+	started map[string]time.Time
+	failing map[string]fileFailures
+	tries   map[string]backupTries
+	owed    map[string]bool
+	checked map[string]bool
 }
 
 func NewMySQLBinlogSweep(adapter *MySQLBackupAdapter, instances storage.InstanceStore, leader *Leadership) *MySQLBinlogSweep {
-	return &MySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader}
+	return &MySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader,
+		patience: mysqlShipPatience, now: time.Now, busy: map[string]bool{},
+		started: map[string]time.Time{}, failing: map[string]fileFailures{}, tries: map[string]backupTries{}, owed: map[string]bool{}, checked: map[string]bool{}}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -209,11 +229,8 @@ func (s *MySQLBinlogSweep) Sweep(ctx context.Context) {
 		return
 	}
 	for _, inst := range projects {
-		if !runningKubeMySQLWithBackups(inst) {
-			continue
-		}
-		if err := s.adapter.ShipBinlogs(ctx, inst); err != nil {
-			log.Printf("ERROR: mysql binlog sweep %s: %v", inst.ProjectID, err)
+		if kubeMySQLWithNamespace(inst) {
+			s.turnOf(ctx, inst)
 		}
 	}
 }

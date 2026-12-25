@@ -29,6 +29,9 @@ func (f *fakeUserStore) FindAllUsers(context.Context) ([]*domain.User, error)   
 func (f *fakeUserStore) HasHumanUser(context.Context) (bool, error)               { return false, nil }
 func (f *fakeUserStore) DeleteUser(context.Context, string) error                 { return nil }
 func (f *fakeUserStore) UpdateUserPassword(context.Context, string, string) error { return nil }
+func (f *fakeUserStore) ChangeUserPassword(context.Context, string, string, int64) (int64, error) {
+	return 0, nil
+}
 
 type captureSender struct {
 	sent []email.Message

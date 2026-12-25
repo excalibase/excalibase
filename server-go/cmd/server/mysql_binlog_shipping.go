@@ -20,12 +20,15 @@ const mysqlBinlogShipLockID int64 = 0x6168_0acb_0587_b16e
 // startMySQLBinlogShipping starts the ship sweep of each mode that serves
 // MySQL, only with its feature on, and returns how many it started.
 func startMySQLBinlogShipping(flags features.Flags, lock storage.LeaderLock, kube *service.MySQLBackupAdapter,
-	host *service.HostMySQLBackupAdapter, store storage.InstanceStore) int {
+	host *service.HostMySQLBackupAdapter, store storage.InstanceStore, alerts *service.AlertingService,
+	notifier service.AlertNotifier) int {
 
 	started := 0
 	leader := service.NewLeadership(lock)
 	if kube != nil {
-		go service.NewMySQLBinlogSweep(kube, store, leader).Run(context.Background(), mysqlBinlogShipInterval)
+		sweep := service.NewMySQLBinlogSweep(kube, store, leader)
+		sweep.SetAlerts(alerts, notifier)
+		go sweep.Run(context.Background(), mysqlBinlogShipInterval)
 		started++
 	}
 	if host != nil {

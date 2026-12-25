@@ -16,6 +16,8 @@ const MAX_SERVER_TERM = 200;
 
 export const ALL_SOURCES = 'all';
 const DATABASE = 'database';
+// When no database line states a time, follow asks from a little before the last read: the store gets lines late.
+const UNTIMED_FOLLOW_OVERLAP_MS = 60_000;
 
 export type SourceState = 'loading' | 'ok' | 'failed' | 'refused' | 'notOffered';
 
@@ -79,6 +81,8 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
   const controllerRef = useRef<AbortController | null>(null);
   const targetsRef = useRef<readonly Target[]>([]);
   const cursorsRef = useRef(new Map<string, string>());
+  // Where the next follow tick asks the database from; undefined until a read answered.
+  const databaseAfterRef = useRef<number | undefined>(undefined);
   const droppedRef = useRef(new Set<string>());
   const termRef = useRef('');
   const ranTermRef = useRef('');
@@ -139,22 +143,28 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     }
   }, [putLines, putStatus]);
 
-  const readDatabase = useCallback(async (run: number, signal: AbortSignal) => {
+  const readDatabase = useCallback(async (run: number, signal: AbortSignal, tick = false) => {
     const label = 'Database';
+    const after = tick ? databaseAfterRef.current : undefined;
+    const startedAt = Date.now();
     try {
-      const answer = await fetchDatabaseLines(projectId, range, termRef.current, signal);
+      const answer = await fetchDatabaseLines(projectId, range, termRef.current, signal, after);
       ranTermRef.current = termRef.current;
       if (answer.notOffered) {
         putStatus(run, { id: DATABASE, label, state: 'notOffered', message: answer.notOffered, notes: [] });
         return;
       }
       putLines(run, DATABASE, label, answer.lines);
+      if (run === runRef.current) {
+        const times = answer.lines.flatMap((line) => (line.timeMs === null ? [] : [line.timeMs]));
+        databaseAfterRef.current = times.length > 0 ? Math.max(...times, after ?? 0) : after ?? startedAt - UNTIMED_FOLLOW_OVERLAP_MS;
+      }
       const notes: string[] = [];
       if (answer.retentionHours && range.hours > answer.retentionHours) {
         notes.push(`The plan keeps logs for ${keptFor(answer.retentionHours)}; this range reaches past that, so only what is kept is shown.`);
       }
       if (answer.lines.length >= range.lines) notes.push(`May be cut off: the database answers at most its last ${range.lines} lines for this range.`);
-      putStatus(run, { id: DATABASE, label, state: 'ok', notes });
+      putStatus(run, { id: DATABASE, label, state: 'ok', notes }, tick);
     } catch (error) {
       if (signal.aborted) return;
       const refused = isRefusal(error);
@@ -197,7 +207,7 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     const sinceMs = Date.now() - range.hours * 3_600_000;
     const wantsAll = sourceId === ALL_SOURCES;
     const jobs: Promise<void>[] = [];
-    if (hasDatabase && (wantsAll || sourceId === DATABASE)) jobs.push(readDatabase(run, signal));
+    if (hasDatabase && (wantsAll || sourceId === DATABASE)) jobs.push(readDatabase(run, signal, tick));
     if (wantsAll || sourceId !== DATABASE) {
       jobs.push((async () => {
         const found = tick ? [...targetsRef.current] : await listTargets(run, signal);
@@ -221,6 +231,7 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     setHeld(heldRef.current);
     targetsRef.current = [];
     cursorsRef.current = new Map();
+    databaseAfterRef.current = undefined;
     droppedRef.current = new Set();
     setLeftOut(0);
     setStatuses([]);

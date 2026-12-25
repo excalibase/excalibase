@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strings"
 	"time"
 
@@ -148,7 +149,7 @@ func (p *DockerPostgreSQLProvisioner) SetArchiveTimeout(ctx context.Context, con
 		return false, nil
 	}
 	apply := "ALTER SYSTEM SET archive_timeout = " + quoteSQLString(want) + ";\nSELECT pg_reload_conf();\n"
-	if _, err := p.docker.ExecInContainerStdin(ctx, containerID, psql, apply); err != nil {
+	if _, err := dbscript.Psql(ctx, apply, p.scriptInto(containerID, psql)); err != nil {
 		return false, fmt.Errorf("set archive_timeout: %w", err)
 	}
 	return true, nil

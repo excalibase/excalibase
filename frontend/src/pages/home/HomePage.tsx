@@ -4,6 +4,7 @@ import { Plus, SlidersHorizontal } from 'lucide-react';
 import { useTiers } from '../../api/tiers';
 import { useUsageOptions } from '../usage/useOrgUsage';
 import { orgUsage } from '../usage/usageModel';
+import { useOrgContainers } from '../../api/projectContainers';
 import { useAccessTokens } from '../../api/accessTokens';
 import { useOrgCredits } from '../../api/credits';
 import { useOrgPlanBudget } from '../../api/planBudget';
@@ -18,6 +19,7 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { VerifyAccountCard } from '../../components/trust/VerifyAccountCard';
 import { AttentionBar } from './AttentionBar';
 import { BuildWidget, CreditsWidget, HealthWidget, RecentlyVisitedWidget, SecurityWidget, type BuildLink } from './HomeWidgets';
+import { isAppRunning } from '../../components/containers/appCopy';
 import { attentionItems, healthCounts, securitySummary, type AppInfo } from './model';
 import { describeVisit, loadVisits, type Visit } from './recentlyVisited';
 import { useOpenDatabases, useProjectServices } from './useHomeData';
@@ -86,7 +88,8 @@ export function HomePage() {
   const projects = org ? data.filter((p) => p.orgId === org.id) : data;
   const tiers = useTiers();
   const usageOptions = useUsageOptions();
-  const plan = org ? orgUsage(projects, tiers.data?.find((t) => t.tier === org.tier), new Map(), usageOptions) : undefined;
+  const containers = useOrgContainers(org?.id);
+  const plan = org ? orgUsage(projects, tiers.data?.find((t) => t.tier === org.tier), new Map(), { ...usageOptions, containers }) : undefined;
   const creditsOn = useFeatureEnabled('credits').enabled;
   const credits = useOrgCredits(org?.id, creditsOn);
   const budget = useOrgPlanBudget(org?.id);
@@ -102,6 +105,9 @@ export function HomePage() {
   const apps: AppInfo[] = [...byProject.entries()].flatMap(([projectId, loaded]) =>
     (loaded.apps ?? []).map((app) => ({ projectId, appId: app.id, name: app.name, status: app.status })));
   const appsKnown = projects.length > 0 && projects.every((p) => byProject.get(p.projectId)?.apps !== undefined);
+  const serving = new Set([...byProject.entries()]
+    .filter(([, loaded]) => loaded.apps?.some(isAppRunning) || loaded.sites?.some((site) => site.liveDeployId))
+    .map(([projectId]) => projectId));
   const tokenList = tokens.data ?? [];
   const attention = attentionItems({ projects, tokens: tokenList, apps, now, mayDelete });
   const shown = (id: string) => !hidden.includes(id);
@@ -137,7 +143,7 @@ export function HomePage() {
       <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>
         {shown('recent') && projectsReady && <RecentlyVisitedWidget visits={recentVisits(projects)} />}
         {shown('health') && !error && !isLoading && (
-          <HealthWidget counts={healthCounts(projects)} failingApps={appsKnown ? apps.filter((a) => a.status === 'FAILED').length : null} />
+          <HealthWidget counts={healthCounts(projects, serving)} failingApps={appsKnown ? apps.filter((a) => a.status === 'FAILED').length : null} />
         )}
         {shown('credits') && projectsReady && <CreditsWidget planName={org?.tier} projects={plan?.projects} limitsKnown={plan?.limitsKnown ?? false} credit={creditsOn ? credits.data : undefined} creditFailed={creditsOn && credits.isError} budget={budget.data} />}
         {shown('security') && (

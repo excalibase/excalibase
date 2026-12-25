@@ -84,7 +84,7 @@ func (s *ProvisioningService) endLateCopy(ctx context.Context, queue storage.Pen
 	if row.Pod == primary {
 		script = requirePositionSQL(row.Position) + end
 	}
-	if _, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, row.Pod, postgresContainer, sessionPsql, script); err != nil {
+	if _, err := s.podPsql(ctx, inst.Namespace, row.Pod, sessionPsql, script); err != nil {
 		return fmt.Errorf("end sessions left by the reset of %s: %w", row.ResetAt.UTC().Format(time.RFC3339), err)
 	}
 	return queue.ClearPendingSessionEnd(ctx, row.ProjectID, row.Pod, row.ResetAt)

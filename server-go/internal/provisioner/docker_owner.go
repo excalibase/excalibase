@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"slices"
 	"strings"
 
@@ -69,7 +70,7 @@ func (p *DockerPostgreSQLProvisioner) createOwner(ctx context.Context, container
 	if err != nil {
 		return "", err
 	}
-	if _, err := p.docker.ExecInContainerStdin(ctx, containerID, psqlScript(database), pgroles.QuietSessionSQL()+statement); err != nil {
+	if _, err := dbscript.Psql(ctx, pgroles.QuietSessionSQL()+statement, p.scriptInto(containerID, psqlScript(database))); err != nil {
 		return "", fmt.Errorf("create the owner login %s: %w", owner, err)
 	}
 	return password, nil
@@ -125,7 +126,7 @@ func platformHBAPrepend(hbaExpr, dbName string) string {
 
 // rejectSuperuserOverNetwork applies fenceNetworkLoginsScript in the container.
 func (p *DockerPostgreSQLProvisioner) rejectSuperuserOverNetwork(ctx context.Context, containerID, dbName string) error {
-	if _, err := p.docker.ExecInContainerStdin(ctx, containerID, []string{"sh", "-s"}, fenceNetworkLoginsScript(dbName)); err != nil {
+	if _, err := dbscript.Shell(ctx, fenceNetworkLoginsScript(dbName), p.scriptInto(containerID, []string{"sh", "-s"})); err != nil {
 		return fmt.Errorf("keep the superuser off the network: %w", err)
 	}
 	return nil

@@ -425,7 +425,7 @@ func TestStudioMFAConfirmNeedsTheRightCodeAndShowsRecoveryCodesOnceHashed(t *tes
 		if _, stored := f.store.codes[mfaUserID][code]; stored {
 			t.Fatal("a recovery code must be stored hashed, never as shown")
 		}
-		if _, hashed := f.store.codes[mfaUserID][totp.HashRecovery(mfaUserID, code)]; !hashed {
+		if _, hashed := f.store.codes[mfaUserID][hashRecovery(mfaUserID, code)]; !hashed {
 			t.Fatalf("the slow hash of %q is not stored", code)
 		}
 		if _, fast := f.store.codes[mfaUserID][auth.HashToken(code)]; fast {

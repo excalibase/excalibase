@@ -72,30 +72,92 @@ type pgauditPart struct {
 	Parameter      string `json:"parameter"`
 }
 
+// logReader reads one server's lines in the order it wrote them, so a statement's later lines go with its first.
+type logReader struct {
+	// singleHost is the project's mode: there the lines are plain.
+	singleHost bool
+	// platform is whose the last first line was; unfinished, that it broke off before its severity.
+	platform, unfinished bool
+}
+
 // customerLogLine is what a customer reads of one line of a database's log, and whether they read it at all
-// (EXC-1080). The platform's own records and statements are not theirs. singleHost is the project's mode.
+// (EXC-1080). The platform's own records and statements are not theirs.
 func customerLogLine(raw string, singleHost bool) (string, bool) {
-	text, keep := databaseLogLine(raw, cnpgRecord.text)
-	if !keep || (singleHost && markedPlainLine(raw)) {
-		return "", false
-	}
-	return text, true
+	return (&logReader{singleHost: singleHost}).customer(raw)
 }
 
 // auditLogLine is customerLogLine for the audit trail, whose records also say who ran them and where (EXC-1138).
 func auditLogLine(raw string, singleHost bool) (string, bool) {
-	text, keep := databaseLogLine(raw, cnpgRecord.auditText)
-	if !keep || (singleHost && markedPlainLine(raw)) {
+	return (&logReader{singleHost: singleHost}).audit(raw)
+}
+
+func (r *logReader) customer(raw string) (string, bool) { return r.line(raw, cnpgRecord.text) }
+
+func (r *logReader) audit(raw string) (string, bool) { return r.line(raw, cnpgRecord.auditText) }
+
+func (r *logReader) line(raw string, render func(cnpgRecord) string) (string, bool) {
+	text, keep := databaseLogLine(raw, render)
+	if !keep || (r.singleHost && r.ofThePlatformPlain(raw)) {
 		return "", false
 	}
 	return text, true
 }
 
-// markedPlainLine is a plain line of the platform's statement. It names no login, so the marker tells it apart
-// only on a single host, whose operator is the customer. On Kubernetes (MOCO's mysqld, PostgreSQL's stderr)
-// anyone can write the marker: there only a record's login hides a line.
-func markedPlainLine(raw string) bool {
-	return !strings.HasPrefix(raw, cnpgStart) && strings.Contains(raw, platformsql.Marker)
+// ofThePlatformPlain is a single host's plain line of the platform's own. A later line of a statement starts with
+// a tab. A line with its time and no severity is shown, and so is what follows it.
+func (r *logReader) ofThePlatformPlain(raw string) bool {
+	switch {
+	case strings.HasPrefix(raw, cnpgStart):
+		return false
+	case strings.TrimSpace(raw) == "":
+		return r.platform // a blank line says nothing of whose the statement is
+	case strings.HasPrefix(raw, "\t"):
+		return r.platform
+	case r.unfinished:
+		r.platform, r.unfinished = false, false
+	default:
+		r.unfinished = singleHostStart.MatchString(raw) && !singleHostLine.MatchString(raw)
+		r.platform = !r.unfinished && platformFirstLine(raw)
+	}
+	return r.platform
+}
+
+// singleHostStart is how PostgreSQL's plain line starts; singleHostLine adds the login, where the process has
+// one (provisioner.SingleHostLogLinePrefix), and the severity.
+const (
+	plainStart    = `^\d{4}-\d\d-\d\d [0-9:.]+ \S+ \[\d+\] `
+	plainSeverity = `(?:DEBUG[1-5]?|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC|STATEMENT|DETAIL|HINT|CONTEXT|QUERY|LOCATION):  `
+)
+
+var (
+	singleHostStart = regexp.MustCompile(plainStart)
+	singleHostLine  = regexp.MustCompile(plainStart + `(?:(.*?) )??` + plainSeverity)
+	anotherSeverity = regexp.MustCompile(`\b` + plainSeverity)
+)
+
+// platformFirstLine judges a line that starts a message. A line that names its login is the platform's only when
+// that login is exactly one of ours, as for a Kubernetes record. A line that names none, from a database not yet
+// reloaded or from MySQL, is told apart by the marker. A line with a second severity is shown.
+func platformFirstLine(raw string) bool {
+	found := singleHostLine.FindStringSubmatchIndex(raw)
+	if found == nil {
+		return strings.Contains(raw, platformsql.Marker)
+	}
+	if anotherSeverity.MatchString(raw[found[1]:]) {
+		return false
+	}
+	if found[2] < found[3] {
+		return cnpgRecord{UserName: raw[found[2]:found[3]]}.ofThePlatform()
+	}
+	return strings.Contains(raw, platformsql.Marker)
+}
+
+// mysqlPlatformAccount is a connection of one of MOCO's own logins, as MySQL's error log names it; the customer's
+// logins never start with moco- (provisioner/mysql_users.go).
+var mysqlPlatformAccount = regexp.MustCompile(`(?:\buser: |\bsource |\buser )'moco-(?:admin|agent|repl|clone-donor|exporter|backup|readonly|writable)['@]`)
+
+func mysqlPlatformLine(raw string) bool {
+	return mysqlPlatformAccount.MatchString(raw)
 }
 
 // databaseLogLine is the database's part of a line. Of CloudNativePG's JSON only PostgreSQL's and pgaudit's
@@ -103,6 +165,9 @@ func markedPlainLine(raw string) bool {
 // plain text written by render; the operator's own lines are not. A line that is not that JSON is returned
 // unchanged.
 func databaseLogLine(raw string, render func(cnpgRecord) string) (string, bool) {
+	if mysqlPlatformLine(raw) {
+		return "", false
+	}
 	if !strings.HasPrefix(raw, "{") {
 		return raw, true
 	}
@@ -189,20 +254,29 @@ func (a pgauditPart) text() string {
 		a.ObjectType, a.ObjectName, a.Statement, a.Parameter}, ",")
 }
 
-// customerLogLines applies customerLogLine or auditLogLine to each line, leaving out those that are not the
-// customer's.
-func customerLogLines(raw string, singleHost bool, read func(string, bool) (string, bool)) string {
-	var sb strings.Builder
-	for _, line := range strings.SplitAfter(raw, "\n") {
+// customerLogLines reads each line with customer or audit, leaving out those that are not the customer's.
+// newestFirst says the lines are in reverse of the order they were written in.
+func customerLogLines(raw string, singleHost bool, read func(*logReader, string) (string, bool), newestFirst bool) string {
+	lines := strings.SplitAfter(raw, "\n")
+	if newestFirst {
+		slices.Reverse(lines)
+	}
+	reader := &logReader{singleHost: singleHost}
+	shown := lines[:0]
+	for _, line := range lines {
 		text, ended := strings.CutSuffix(line, "\n")
-		shown, keep := read(text, singleHost)
-		if !keep {
+		out, keep := read(reader, text)
+		// Blank lines go (EXC-1266); they have been read, so the statement they sit in is still judged whole.
+		if !keep || strings.TrimSpace(out) == "" {
 			continue
 		}
-		sb.WriteString(shown)
 		if ended {
-			sb.WriteByte('\n')
+			out += "\n"
 		}
+		shown = append(shown, out)
 	}
-	return sb.String()
+	if newestFirst {
+		slices.Reverse(shown)
+	}
+	return strings.Join(shown, "")
 }

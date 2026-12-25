@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // countingUsers counts address lookups and can hold them until released.
@@ -34,7 +35,9 @@ func (c *countingUsers) FindUserByEmail(_ context.Context, address string) (*dom
 }
 
 func (c *countingUsers) FindUserByID(context.Context, string) (*domain.User, error) { return nil, nil }
-func (c *countingUsers) UpdateUserPassword(context.Context, string, string) error   { return nil }
+func (c *countingUsers) ResetPasswordByLink(context.Context, storage.PasswordResetByLink) (int, error) {
+	return 0, nil
+}
 
 func (c *countingUsers) total() int {
 	c.mu.Lock()

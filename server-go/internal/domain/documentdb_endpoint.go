@@ -79,6 +79,9 @@ func MongoConnectionString(host string, port int, user string, requireTLS bool) 
 			// One gateway, not a replica set: discovery would follow the
 			// member address it reports, which only the cluster can reach.
 			"directConnection": []string{"true"},
+			// A driver sends a write again after a lost connection and the
+			// gateway does not notice the repeat (EXC-1264).
+			"retryWrites": []string{"false"},
 		}.Encode(),
 	}
 	return uri.String()

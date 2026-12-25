@@ -144,6 +144,7 @@ func (r *BackupCredentialRenewer) startingAtResume(instances []*domain.DatabaseI
 func (r *BackupCredentialRenewer) renewOne(ctx context.Context, inst *domain.DatabaseInstance, report *RenewalReport) {
 	projectCtx, cancel := context.WithTimeout(ctx, renewalTimeout)
 	renewed, err := r.renewProjectSafely(projectCtx, inst)
+	r.keepUploadSetting(projectCtx, inst)
 	cancel()
 	if err != nil {
 		report.Failed = append(report.Failed, fmt.Errorf(errProjectFmt, inst.ProjectID, err))

@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // userByID answers FindUserByID from a fixed answer.
@@ -25,7 +26,9 @@ func (u userByID) FindUserByEmail(context.Context, string) (*domain.User, error)
 func (u userByID) FindUserByID(context.Context, string) (*domain.User, error) {
 	return u.user, u.err
 }
-func (u userByID) UpdateUserPassword(context.Context, string, string) error { return nil }
+func (u userByID) ResetPasswordByLink(context.Context, storage.PasswordResetByLink) (int, error) {
+	return 0, nil
+}
 
 func checkReset(t *testing.T, h *EmailTokensHandler, body string) *httptest.ResponseRecorder {
 	t.Helper()

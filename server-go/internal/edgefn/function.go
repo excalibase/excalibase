@@ -418,7 +418,10 @@ func (f *Function) BundleWith(shared []File) (string, error) {
 	if cerr != nil {
 		return "", cerr
 	}
-	f.CronJobs = cronJobs
+	// Jobs declared through the library are not in this text: what the runtime reported for them stays (EXC-1258).
+	if cronJobs != nil || !ImportsCronJobs(final) {
+		f.CronJobs = cronJobs
+	}
 
 	return final, nil
 }

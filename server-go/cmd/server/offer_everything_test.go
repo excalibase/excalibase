@@ -11,7 +11,7 @@ import (
 // carry every route and tool an install with all of them would.
 func offerEverything(t *testing.T, cfg *config.AppConfig) {
 	t.Helper()
-	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
+	holdEnv(t, "SERVERLESS_WAKER_INGRESS", "cilium")
 	cfg.ProvisionerMode = "k8s"
 	cfg.DBEdgeDatapath = config.DBEdgeDatapathCilium
 	cfg.SitesEnabled, cfg.SitesGitBuildsEnabled = true, true

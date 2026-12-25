@@ -170,9 +170,9 @@ func (p *DockerPostgreSQLProvisioner) Provision(ctx context.Context, req domain.
 	}
 	ports := map[string]string{"5432": hostPort}
 
-	containerID, err := p.docker.CreateContainerSpec(ctx, ContainerSpec{
+	containerID, err := CreateOnNewDataVolume(ctx, p.docker, ContainerSpec{
 		Name: containerName, Image: image, Env: env, Ports: ports, Limits: limits,
-		Cmd: PostgresCommand(tier),
+		Cmd: PostgresCommand(tier), Project: req.ProjectName, DataVolume: PostgresDataMount,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
@@ -232,7 +232,7 @@ func (p *DockerPostgreSQLProvisioner) Provision(ctx context.Context, req domain.
 // stream it (EXC-612), with the WAL a stalled slot may hold capped as on
 // Kubernetes. A tier without a disk size leaves the cap at postgres' default.
 func PostgresCommand(tier config.TierConfig) []string {
-	command := []string{"postgres", "-c", "wal_level=logical"}
+	command := []string{postgresServer, "-c", "wal_level=logical", "-c", logLinePrefixSetting}
 	if walCap, err := tier.SlotWALKeepSize(); err == nil {
 		command = append(command, "-c", "max_slot_wal_keep_size="+walCap)
 	}
@@ -429,6 +429,10 @@ func (p *DockerPostgreSQLProvisioner) Deprovision(ctx context.Context, namespace
 		if err := p.removeObserved(ctx, id); err != nil {
 			return err
 		}
+	}
+	// Also the data of a container removed by hand before this delete.
+	if err := RemoveDataVolumes(ctx, p.docker, projectID); err != nil {
+		return err
 	}
 	if p.hostPorts == nil {
 		return nil

@@ -173,6 +173,37 @@ func requirePostgres(inst *domain.DatabaseInstance) error {
 	return nil
 }
 
+// MySQLUpgradeUnfinishedFormat is what a project says when an upgrade's rollout was not seen complete (EXC-1241).
+const MySQLUpgradeUnfinishedFormat = "The upgrade to MySQL %s has not finished. Press \"Upgrade to newest patch\" again to continue; " +
+	"if it fails again, write to support."
+
+const errRecordMySQL = "record mysql %s: %w"
+
+// mysqlUpgradeNotePrefix marks that sentence on a row, for whatever replaces or removes it.
+const mysqlUpgradeNotePrefix = "The upgrade to MySQL "
+
+// noteUnfinishedMySQLUpgrade says on the project that the move from `from` to version did not finish. A row
+// that moved on meanwhile is left as it is.
+func (s *ProvisioningService) noteUnfinishedMySQLUpgrade(projectID, from, version string) {
+	current, err := s.store.FindByProjectID(projectID)
+	if err == nil && current != nil && current.MySQLVersion == from && current.Status == string(domain.StatusActive) {
+		current.FailureReason = fmt.Sprintf(MySQLUpgradeUnfinishedFormat, version)
+		err = s.store.UpdateIfStatus(current, current.Status)
+	}
+	if err != nil {
+		log.Printf("ERROR: mysql upgrade of %s: record that it did not finish: %v", projectID, err)
+	}
+}
+
+// dropMySQLUpgradeNote takes the sentence off a row about to be written.
+func dropMySQLUpgradeNote(inst *domain.DatabaseInstance) bool {
+	if !strings.HasPrefix(inst.FailureReason, mysqlUpgradeNotePrefix) {
+		return false
+	}
+	inst.FailureReason = ""
+	return true
+}
+
 // upgradeMySQL moves a MySQL project onto a later catalogue version of its
 // series. The new image is pinned now; the rolling restart is followed in the
 // background, and the version is recorded once every server runs it.
@@ -186,6 +217,12 @@ func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, versi
 		// Already there: the same call is how a client converges.
 		release()
 		return err
+	}
+	if dropMySQLUpgradeNote(inst) {
+		if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
+			release()
+			return fmt.Errorf(errRecordMySQL, version, err)
+		}
 	}
 	if inst.DeploymentMode == domain.ModeDocker {
 		return s.upgradeSingleHostMySQL(ctx, inst, release, version, image)
@@ -203,6 +240,7 @@ func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, versi
 		if err := mysql.AwaitImage(context.WithoutCancel(ctx), namespace, projectID, image); err != nil {
 			// The row keeps the old version, so asking again follows the same rollout.
 			log.Printf("WARN: mysql upgrade of %s to %s not observed complete: %v", projectID, version, err)
+			s.noteUnfinishedMySQLUpgrade(projectID, from, version)
 			return
 		}
 		if err := s.recordMySQLRollout(projectID, from, version); err != nil {
@@ -217,7 +255,7 @@ func (s *ProvisioningService) upgradeMySQL(ctx context.Context, projectID, versi
 func (s *ProvisioningService) recordMySQLRollout(projectID, from, version string) error {
 	current, err := s.store.FindByProjectID(projectID)
 	if err != nil {
-		return fmt.Errorf("record mysql %s: %w", version, err)
+		return fmt.Errorf(errRecordMySQL, version, err)
 	}
 	if current == nil || current.MySQLVersion != from {
 		return nil
@@ -257,6 +295,7 @@ func (s *ProvisioningService) upgradeSingleHostMySQL(ctx context.Context, inst *
 		if err := mysql.ReplaceImage(ctx, inst.ProjectID, image, plan); err != nil {
 			log.Printf("ERROR: mysql upgrade of %s to %s: %v", inst.ProjectID, version, err)
 			s.restoreMySQLImage(ctx, mysql, inst, plan)
+			s.noteUnfinishedMySQLUpgrade(inst.ProjectID, inst.MySQLVersion, version)
 			return
 		}
 		// The row is read again: it may have moved on while the image changed.
@@ -298,9 +337,10 @@ func (s *ProvisioningService) planOf(ctx context.Context, inst *domain.DatabaseI
 func (s *ProvisioningService) recordMySQLVersion(inst *domain.DatabaseInstance, version string) error {
 	previous := inst.MySQLVersion
 	inst.MySQLVersion = version
+	dropMySQLUpgradeNote(inst)
 	if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
 		inst.MySQLVersion = previous
-		return fmt.Errorf("record mysql %s: %w", version, err)
+		return fmt.Errorf(errRecordMySQL, version, err)
 	}
 	return nil
 }

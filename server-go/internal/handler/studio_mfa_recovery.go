@@ -75,10 +75,13 @@ func (h *StudioMFAHandler) proveWithAppCode(r *http.Request, body codeBody) erro
 	return h.checkSecondFactor(r.Context(), r, user.ID, codeBody{Code: body.Code}, secret, h.now())
 }
 
+// hashRecovery is totp.HashRecovery, slow on purpose. Only this package's tests replace it.
+var hashRecovery = totp.HashRecovery
+
 func hashRecoveryCodes(userID string, codes []string) []string {
 	hashes := make([]string, len(codes))
 	for i, code := range codes {
-		hashes[i] = totp.HashRecovery(userID, code)
+		hashes[i] = hashRecovery(userID, code)
 	}
 	return hashes
 }

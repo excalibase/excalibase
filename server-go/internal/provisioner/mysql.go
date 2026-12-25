@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -306,7 +307,9 @@ func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID,
 	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag}
 	runCtx, cancel := context.WithTimeout(ctx, p.statementTimeout)
 	defer cancel()
-	if _, err := p.client.ExecInPodStdin(runCtx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd, statements); err != nil {
+	if _, err := dbscript.MySQL(runCtx, statements, func(ctx context.Context, script string) (string, error) {
+		return p.client.ExecInPodStdin(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd, script)
+	}); err != nil {
 		reported := err.Error()
 		for _, secret := range secrets {
 			if secret != "" {

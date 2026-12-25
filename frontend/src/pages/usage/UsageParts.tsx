@@ -24,6 +24,7 @@ export function Line({ label, value, large = false }: { readonly label: string; 
 export const gib = (value: number) => `${Number.isInteger(value) ? value : value.toFixed(1)} GiB`;
 
 export function projectsValue(projects: OrgUsage['projects'], limitsKnown: boolean): string {
+  if (projects.used === null) return '—';
   if (projects.limit !== null) return `${projects.used} of ${projects.limit}`;
   return limitsKnown ? `${projects.used} (no limit)` : String(projects.used);
 }

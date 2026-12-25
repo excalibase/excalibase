@@ -145,6 +145,8 @@ func TestK8sRestoreStillProceedsForPlainPostgres(t *testing.T) {
 func TestK8sRestoreCarriesPITRTarget(t *testing.T) {
 	mock := k8s.NewMockClient()
 	adapter := newRestoreReadyAdapter(t, mock, &fakeRegistrar{})
+	// CloudNativePG takes a restore point name only with a backup: the source's one is named for it.
+	withSourceBackup(mock, cnpgBackup("only", "src-postgres", "completed", "20261007T120000"))
 
 	_, err := adapter.Restore(context.Background(), sourceInstance(), domain.RestoreRequest{NewProjectName: "dst", TargetProjectID: "dst", TargetName: "before-drop"})
 	if err != nil {
@@ -152,7 +154,7 @@ func TestK8sRestoreCarriesPITRTarget(t *testing.T) {
 	}
 	obj := mock.CRDs["org-dst/dst-postgres"]
 	target, _, _ := unstructured.NestedMap(obj.Object, "spec", "bootstrap", "recovery", "recoveryTarget")
-	if target["targetName"] != "before-drop" {
+	if target["targetName"] != "before-drop" || target["backupID"] != "20261007T120000" {
 		t.Errorf("recoveryTarget: got %v", target)
 	}
 }

@@ -42,13 +42,44 @@ func (s *PostgresStore) StorePending(ctx context.Context, record PendingRecord) 
 	return tx.Commit()
 }
 
-// BurnPending spends the user's own unspent link in one statement, so of any
-// number of requests exactly one gets the key. Whether the link is still in
-// time is the caller's check: a late link is spent too.
-func (s *PostgresStore) BurnPending(ctx context.Context, userID, hash string, now time.Time) (*PendingRecord, error) {
+// ConfirmPending spends the user's own unspent link and saves its key in one
+// transaction: a key that cannot be saved leaves the link usable. A second use
+// waits for the first and gets ErrNoPending. A link past its time is spent and
+// answers ErrCannotAdd.
+func (s *PostgresStore) ConfirmPending(ctx context.Context, userID, hash string, now time.Time) (*Key, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin ssh key confirm: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, userID); err != nil {
+		return nil, err
+	}
+	record, err := burnPending(ctx, tx, userID, hash, now)
+	if err != nil {
+		return nil, err
+	}
+	if !now.Before(record.ConfirmBy) {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("spend a late ssh key link: %w", err)
+		}
+		return nil, ErrCannotAdd
+	}
+	key := record.Key
+	key.CreatedAt = now
+	if err := s.insertKey(ctx, tx, &key, now); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit ssh key confirm: %w", err)
+	}
+	return &key, nil
+}
+
+func burnPending(ctx context.Context, tx *sql.Tx, userID, hash string, now time.Time) (*PendingRecord, error) {
 	record := &PendingRecord{}
 	var expires sql.NullTime
-	err := s.db.QueryRowContext(ctx, burnPendingSQL, hash, userID, now).Scan(&record.Hash, &record.Key.ID, &record.Key.UserID,
+	err := tx.QueryRowContext(ctx, burnPendingSQL, hash, userID, now).Scan(&record.Hash, &record.Key.ID, &record.Key.UserID,
 		&record.Key.Name, &record.Key.Algorithm, &record.Key.PublicKey, &record.Key.Fingerprint, &expires, &record.CreatedAt, &record.ConfirmBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoPending

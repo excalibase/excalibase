@@ -48,7 +48,9 @@ func ArchiveDestinationPath(bucket, projectID, archive string) string {
 // now, into archive's store: same bucket, credentials, retention and
 // sidecar settings, its own destination. current is not modified.
 func BuildArchiveObjectStore(current *unstructured.Unstructured, projectID, archive string) (*unstructured.Unstructured, error) {
-	spec, _, _ := unstructured.NestedMap(current.Object, "spec")
+	// A held retention rule is the store's rule all the same (EXC-1223).
+	released, _ := HoldRetention(current, false)
+	spec, _, _ := unstructured.NestedMap(released.Object, "spec")
 	destination, _, _ := unstructured.NestedString(spec, "configuration", "destinationPath")
 	bucket, ok := s3Bucket(destination)
 	if !ok {

@@ -49,6 +49,8 @@ func TestRequiredCapability(t *testing.T) {
 		{name: "project role credential read", method: http.MethodGet, path: credentialPath("p1", "auth_admin"),
 			want: "vault:read:projects/p1/credentials/auth_admin", found: true},
 		{name: "project info", method: http.MethodGet, path: "/api/projects/proj-1/info", want: "projects:info:read", found: true},
+		{name: "revoked key list", method: http.MethodGet, path: "/api/revoked-api-keys", want: "projects:info:read", found: true},
+		{name: "revoked key list write", method: http.MethodPost, path: "/api/revoked-api-keys"},
 		{name: "project info trailing slash", method: http.MethodGet, path: "/api/projects/proj-1/info/", want: "projects:info:read", found: true},
 		// EXC-400: the legacy stores are gone; no capability reaches them.
 		{name: "removed row policies", method: http.MethodGet, path: "/api/provision/proj-1/rls-policies"},

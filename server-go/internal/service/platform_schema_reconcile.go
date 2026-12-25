@@ -373,6 +373,7 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	s.ReconcileMySQLVersions(ctx)
 	logArchiveTimeouts(s.ReconcileArchiveTimeouts(ctx))
 	logMemoryGuards(s.ReconcileMemoryGuards(ctx))
+	logHostLogLogins(s.ReconcileHostLogLogins(ctx))
 	logSmartShutdown(s.ReconcileSmartShutdown(ctx))
 	logDocumentWatchers(s.ReconcileDocumentWatchers(ctx))
 	logPublicCertNames(s.ReconcilePublicCertNames(ctx))

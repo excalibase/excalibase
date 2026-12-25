@@ -95,6 +95,11 @@ function answer(backend: Backend, url: string) {
   return scoped ? scopedReply(backend, scoped[1], scoped[2]) : reply([]);
 }
 
+// GET /projects with one project per database, for a page that counts them.
+export function oneProjectEach(databases: readonly { projectId: string; orgId: string; status: string }[]) {
+  return databases.map((d) => ({ id: d.projectId, orgId: d.orgId, name: d.projectId, status: 'ACTIVE', createdAt: '', services: [{ kind: 'database', id: d.projectId, name: d.projectId, status: d.status }] }));
+}
+
 export function mountWith(backend: Backend, ui: ReactElement, route = '/') {
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true });
   useOrgSelection.setState({ orgId: null });

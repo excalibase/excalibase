@@ -8,6 +8,7 @@ import { useOrgAccess } from '../../../../hooks/useOrgAccess';
 import { useAuthStore } from '../../../../stores/auth-store';
 import { projectOperationMessage } from '../../../../hooks/projectFollow';
 import { DELETION_PROTECTED_REASON } from '../../../../utils/deletionProtection';
+import { isRestoreInterrupted, STOPPED_RESTORE_DELETE } from '../../../../utils/restoreState';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import { formatInstant } from '../../../../utils/instant';
 import type { DatabaseInstance } from '../../../../types';
@@ -27,6 +28,8 @@ interface Props {
 }
 
 function graceNote(several: ReturnType<typeof useKnownSiblings>, project: DatabaseInstance): string {
+  // A project whose restore stopped is not kept: the server deletes it at once (EXC-1278).
+  if (isRestoreInterrupted(project)) return STOPPED_RESTORE_DELETE;
   if (several) {
     return `Deleting stops the database ${several.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${several.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.`;
   }

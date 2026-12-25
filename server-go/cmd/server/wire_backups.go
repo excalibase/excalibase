@@ -26,6 +26,8 @@ import (
 // and the pools holding connections to the replaced database are told.
 func wireInPlaceRestore(backupSvc *service.BackupService, provSvc *service.ProvisioningService,
 	store storage.InstanceStore, vc vaultclient.VaultClient, alerter service.RestoreAlerter, observers ...service.StatusObserver) {
+	provSvc.SetRestoreAlerter(alerter)
+	provSvc.SetRestoreWriteResumer(backupSvc.ResumeWrites)
 	backupSvc.SetInPlaceRestore(service.NewInPlaceRestore(service.InPlaceRestoreConfig{
 		Projects:  provSvc,
 		Instances: store,
@@ -296,6 +298,16 @@ func wireRestoreVerification(backupSvc *service.BackupService, vc vaultclient.Va
 	return nil
 }
 
+// wireRestoreHistory has a restore to a time checked against the restores that failed (EXC-1268).
+func wireRestoreHistory(adapter *service.K8sBackupAdapter, sqlStore storage.PlatformStore) {
+	if sqlStore == nil {
+		return
+	}
+	if history, ok := sqlStore.RestoreJobs().(service.InPlaceRestoreHistory); ok {
+		adapter.SetRestoreHistory(history)
+	}
+}
+
 func buildBackupService(
 	cfg config.AppConfig,
 	store storage.InstanceStore,
@@ -311,6 +323,7 @@ func buildBackupService(
 	k8sAdapter.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	k8sAdapter.SetQueryStats(true)
 	k8sAdapter.SetArchiveReader(service.AWSArchiveReaderFactory(backupUsePathStyle()))
+	wireRestoreHistory(k8sAdapter, sqlStore)
 	if nameLock := innerLockOf(sqlStore); nameLock != nil {
 		k8sAdapter.SetNameLock(nameLock)
 	}
@@ -339,7 +352,7 @@ func buildBackupService(
 					UsePathStyle:    backupUsePathStyle(),
 				})
 				if err == nil {
-					dockerAdapter := hostPostgresBackupAdapter(sqlStore.BackupRecords(), mustSingleHostPorts(cfg, sqlStore), store, runner, uploader, defaults.Bucket, dockerClient)
+					dockerAdapter := hostPostgresBackupAdapter(sqlStore.BackupRecords(), mustSingleHostPorts(cfg, sqlStore), store, runner, uploader, defaults.Bucket, dockerClient, service.NewDockerStreamer(dockerSDK.RawClient()))
 					dockerAdapter.SetQueryStats(true)
 					adapters[domain.ModeDocker] = dockerAdapter
 					hostMySQL = hostMySQLBackupAdapter(singleHostMySQL, dockerClient, service.NewDockerStreamer(dockerSDK.RawClient()), uploader, sqlStore.BackupRecords(), defaults.Bucket, store)

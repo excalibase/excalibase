@@ -236,8 +236,8 @@ func (g *DiskGuard) keepLoginsWritable(ctx context.Context, inst *domain.Databas
 	if !due {
 		return nil
 	}
-	_, err := g.projects.k8sClient.ExecInPodStdin(ctx, inst.Namespace, primaryOf(inst, cluster), postgresContainer,
-		superuserPsqlCommand(defaultPostgresSuperuser, 0), superuserScript(keepPlatformWritableSQL()))
+	_, err := g.projects.podPsql(ctx, inst.Namespace, primaryOf(inst, cluster), superuserPsqlCommand(defaultPostgresSuperuser, 0),
+		superuserScript(keepPlatformWritableSQL()))
 	return err
 }
 
@@ -462,7 +462,7 @@ func (g *DiskGuard) change(ctx context.Context, inst *domain.DatabaseInstance,
 func (g *DiskGuard) hold(ctx context.Context, inst *domain.DatabaseInstance, state k8s.DiskReadOnly) (bool, error) {
 	return g.change(ctx, inst, func(current *domain.DatabaseInstance, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 		// First, while the database still takes writes: the platform's own logins stay writable.
-		_, err := g.projects.k8sClient.ExecInPodStdin(ctx, current.Namespace, primaryOf(current, cluster), postgresContainer,
+		_, err := g.projects.podPsql(ctx, current.Namespace, primaryOf(current, cluster),
 			superuserPsqlCommand(defaultPostgresSuperuser, 0), superuserScript(keepPlatformWritableSQL(), reconnectPlatformSQL()))
 		if err != nil {
 			return nil, fmt.Errorf("keep the platform's logins writable: %w", err)
@@ -474,7 +474,7 @@ func (g *DiskGuard) hold(ctx context.Context, inst *domain.DatabaseInstance, sta
 // endWriters runs one look after the hold, when the setting has been reloaded.
 func (g *DiskGuard) endWriters(ctx context.Context, inst *domain.DatabaseInstance, state k8s.DiskReadOnly) error {
 	_, err := g.change(ctx, inst, func(current *domain.DatabaseInstance, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
-		_, err := g.projects.k8sClient.ExecInPodStdin(ctx, current.Namespace, primaryOf(current, cluster), postgresContainer,
+		_, err := g.projects.podPsql(ctx, current.Namespace, primaryOf(current, cluster),
 			superuserPsqlCommand(defaultPostgresSuperuser, 0), endWritersSQL())
 		if err != nil {
 			return nil, fmt.Errorf("end the transactions still writing: %w", err)

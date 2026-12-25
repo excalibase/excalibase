@@ -78,7 +78,7 @@ describe('unavailableReason', () => {
     expect(unavailableReason('database', services({ project: { projectId: 'p1', noDatabase: true, canAddDatabase: false } as never }))).toEqual({ testId: 'add-database-not-allowed', text: 'This project has no database. Only an org admin or owner can add one.' });
   });
   test('app hosting off', () => {
-    expect(unavailableReason('app', services({ appHosting: false }))).toEqual({ testId: 'containers-unavailable', text: 'Containers are not available on this installation. An administrator can turn app hosting on.' });
+    expect(unavailableReason('app', services({ appHosting: false }))).toEqual({ testId: 'containers-unavailable', text: 'Containers are not available here. An administrator can turn app hosting on.' });
   });
   test('sites, functions and storage the install does not offer', () => {
     expect(unavailableReason('site', services({ sitesOn: false }))?.testId).toBe('add-service-unavailable');

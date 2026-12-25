@@ -47,7 +47,7 @@ export function FunctionEgressCard({ projectId }: { readonly projectId: string }
           </RoleGate>
           {defaults.length > 0 && (
             <p className="text-xs text-text-tertiary mt-3" data-testid="egress-default-hosts">
-              Always allowed on this installation: {defaults.join(', ')}
+              Always allowed: {defaults.join(', ')}
             </p>
           )}
         </>

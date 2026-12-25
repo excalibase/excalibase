@@ -64,7 +64,7 @@ func TestHostLogSearchReadsLokiForTheProjectOnly(t *testing.T) {
 	if page.Lines != "ERROR:  relation \"x\" does not exist\n" {
 		t.Errorf("lines = %q", page.Lines)
 	}
-	want := `{project_id="host-a",component="database"}`
+	want := `{project_id="host-a",component="database"} != "/* excalibase:platform */"`
 	if loki.query != want {
 		t.Errorf("query = %s\nwant    %s", loki.query, want)
 	}

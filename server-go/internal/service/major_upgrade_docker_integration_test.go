@@ -98,6 +98,7 @@ func newLiveUpgrade(ctx context.Context, t *testing.T) *liveUpgrade {
 		Bucket: bucket, KeyPrefix: "backups/", Instances: store,
 	})
 	adapter.SetDockerClient(docker)
+	adapter.SetStreamer(NewDockerStreamer(sdk))
 	free, _ := config.GetTierConfig(domain.Free)
 	adapter.SetRestorePlanSource(&fakeRestorePlans{plan: RestorePlan{Tier: domain.Free, Config: free}})
 	runs := newMemMajorUpgrades(store)

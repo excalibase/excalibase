@@ -14,7 +14,7 @@ import (
 )
 
 // EXC-1202: the stored status says what a database was asked to be, so a database whose copies are all gone
-// kept reading as running. The metrics loop already looks at every running database. A database with no copy up
+// kept reading as running. The metrics loop already looks at every running database. A database whose primary does not serve
 // for downAfterReadings of those looks is down; one that could not be looked at for unknownAfterReadings is
 // unknown. Each is an open alert until a copy is up or the database is not meant to run, and the open alerts
 // are the one place every read takes the state from.
@@ -231,12 +231,12 @@ func (p *downPass) expectedUp(ctx context.Context, inst *domain.DatabaseInstance
 // raiseDown opens the alert. The customer reads it as stored; the mail to staff names the project.
 func (p *downPass) raiseDown(ctx context.Context, projectID string) {
 	w := p.watch
-	change := w.raise(projectID, databaseDownMetric, alertSeverityCritical, "The database is down: no copy of it is running")
+	change := w.raise(projectID, databaseDownMetric, alertSeverityCritical, "The database is down: its primary copy is not running")
 	if w.notifier == nil || change.Raised == nil {
 		return
 	}
 	toStaff := *change.Raised
-	toStaff.Message = fmt.Sprintf("The database of project %s is down: no copy of it is running", projectID)
+	toStaff.Message = fmt.Sprintf("The database of project %s is down: its primary copy is not running", projectID)
 	w.notifier.Notify(ctx, AlertChange{Raised: &toStaff})
 }
 
@@ -278,9 +278,17 @@ func (s *MetricsService) readDatabaseCopies(ctx context.Context, inst *domain.Da
 	if s.diskNotices != nil {
 		s.diskNotices.MemoryRestarts(ctx, inst, states)
 	}
-	pass.observe(ctx, inst, slices.ContainsFunc(states, func(state k8s.ContainerCrash) bool {
-		return state.Ready && slices.Contains(databaseContainerNames, state.Container)
-	}))
+	pass.observe(ctx, inst, databaseServes(states))
+}
+
+// databaseServes is whether writes have somewhere to go: the primary's database container is ready. Pods that
+// carry no role at all are judged by any copy being ready, rather than all read as down.
+func databaseServes(states []k8s.ContainerCrash) bool {
+	labelled := slices.ContainsFunc(states, func(state k8s.ContainerCrash) bool { return state.Role != "" })
+	return slices.ContainsFunc(states, func(state k8s.ContainerCrash) bool {
+		return state.Ready && slices.Contains(databaseContainerNames, state.Container) &&
+			(!labelled || state.Role == k8s.PrimaryRole)
+	})
 }
 
 // ClusterState reads a database's cluster, Postgres or MySQL. A cluster that is gone says nothing.

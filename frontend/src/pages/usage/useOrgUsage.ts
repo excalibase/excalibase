@@ -2,6 +2,7 @@ import { useCurrentOrg, useMyProjects } from '../../hooks/useMemberOrgs';
 import { isSelfHosted, useAppHostingEnabled, useDeploymentMode } from '../../hooks/useDeploymentMode';
 import { useTiers } from '../../api/tiers';
 import { useProjectServices } from '../home/useHomeData';
+import { useOrgContainers } from '../../api/projectContainers';
 import { orgUsage, type OrgUsage, type UsageOptions } from './usageModel';
 import type { TierConfig } from '../../api/tiers';
 
@@ -30,13 +31,14 @@ export function useOrgUsage(): OrgUsageState {
   const options = useUsageOptions();
   const projects = org ? mine.data.filter((p) => p.orgId === org.id) : [];
   const { byProject } = useProjectServices(projects);
+  const containers = useOrgContainers(org?.id);
   const tier = tiers.data?.find((t) => t.tier === org?.tier);
   const failed = Boolean(orgError ?? mine.error);
   return {
     orgName: org?.name,
     tierName: org?.tier,
     tier,
-    usage: org && !failed ? orgUsage(projects, tier, byProject, options) : undefined,
+    usage: org && !failed ? orgUsage(projects, tier, byProject, { ...options, containers }) : undefined,
     isLoading: orgLoading || mine.isLoading,
     failed,
   };

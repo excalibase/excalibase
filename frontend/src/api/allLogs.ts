@@ -33,9 +33,12 @@ export async function fetchDatabaseLines(
   range: { label: string; lines: number },
   term: string,
   signal: AbortSignal,
+  // A follow tick's last line: the server answers what is new since it (EXC-1266).
+  after?: number,
 ): Promise<DatabaseAnswer> {
   const params = new URLSearchParams({ lines: String(range.lines), since: range.label });
   if (term) params.set('q', term);
+  if (after) params.set('after', String(after));
   const { data } = await api.get<DatabasePage>(`/provision/${projectId}/logs?${params.toString()}`, { signal });
   const lines = (data.logs ?? '')
     .split('\n')

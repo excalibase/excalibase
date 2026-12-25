@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -184,7 +185,12 @@ func (h *StudioAccountHandler) ChangePassword(w http.ResponseWriter, r *http.Req
 		studioAccountFailure(w, stepHashPassword, user.ID, err)
 		return
 	}
-	if err := h.auth.userStore.UpdateUserPassword(r.Context(), user.Username, hashed); err != nil {
+	generation, err := h.auth.userStore.ChangeUserPassword(r.Context(), user.ID, hashed, user.CredentialGeneration)
+	if errors.Is(err, credgen.ErrStale) {
+		httpError(w, staleSignIn, http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
 		studioAccountFailure(w, "update password", user.ID, err)
 		return
 	}
@@ -196,7 +202,9 @@ func (h *StudioAccountHandler) ChangePassword(w http.ResponseWriter, r *http.Req
 	}
 	h.audit(r, user.ID, auditActionPasswordChange, "")
 	h.mailer.PasswordChanged(user, clientIP(r))
-	h.startFreshSession(w, r, user, map[string]any{statusKey: "changed", "accessTokensRevoked": revoked})
+	changed := *user
+	changed.CredentialGeneration = generation
+	h.startFreshSession(w, r, &changed, map[string]any{statusKey: "changed", "accessTokensRevoked": revoked})
 }
 
 // startFreshSession gives this browser a new session after every old one was

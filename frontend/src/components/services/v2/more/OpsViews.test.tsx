@@ -200,7 +200,7 @@ describe('snapshots', () => {
 describe('snapshots of a DocumentDB project (EXC-1201)', () => {
   test('are not offered on a single host, and the page says why', () => {
     const { container } = renderTab(<SnapshotsView project={{ ...database(), documentDb: true, deploymentMode: 'docker' }} />, '/project/p1');
-    expect(screen.getByText(/not available for DocumentDB projects on this install/)).toBeInTheDocument();
+    expect(screen.getByText(/not available for DocumentDB projects/)).toBeInTheDocument();
     expect(container.querySelector('form')).toBeNull();
   });
 

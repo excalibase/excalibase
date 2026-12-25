@@ -46,12 +46,11 @@ describe('sign-up terms line', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
-  test('it is under the Google and GitHub buttons too', async () => {
+  test('with Google and GitHub it is said once, under those buttons and before the form', async () => {
     serve('cloud', ['google', 'github']);
     renderPage();
-    await screen.findByRole('link', { name: /continue with github/i });
-    await waitFor(() => expect(lines()).toHaveLength(2));
-    const github = screen.getByRole('link', { name: /continue with github/i });
+    const github = await screen.findByRole('link', { name: /continue with github/i });
+    await waitFor(() => expect(lines()).toHaveLength(1));
     expect(github.compareDocumentPosition(lines()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(lines()[0].compareDocumentPosition(screen.getByLabelText('Username')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

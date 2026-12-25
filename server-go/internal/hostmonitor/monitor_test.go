@@ -341,3 +341,34 @@ func TestAttributionCreditsTheDocumentWatcherToItsProject(t *testing.T) {
 		t.Fatalf("credited to %q as %q", project, component)
 	}
 }
+
+// A database on a named volume carries its project's label, which alone does not make it an app (EXC-1273).
+func TestAttributionOfALabelledDatabase(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "p1", DeploymentMode: domain.ModeDocker, Namespace: "db-id"}
+	credit := attribution([]*domain.DatabaseInstance{inst, {ProjectID: "p2", DeploymentMode: domain.ModeDocker, Namespace: "db-2"}})
+	of := func(project, component string) map[string]string {
+		labels := map[string]string{projectLabel: project}
+		if component != "" {
+			labels[componentLabel] = component
+		}
+		return labels
+	}
+	cases := map[string]struct {
+		container enginestats.Container
+		component string
+	}{
+		"by its id":                    {enginestats.Container{ID: "db-id", Name: "renamed", Labels: of("p1", "")}, domain.ContainerDatabase},
+		"by its name":                  {enginestats.Container{ID: "new", Name: provisioner.DatabaseContainerName("p1"), Labels: of("p1", "")}, domain.ContainerDatabase},
+		"mysql by its name":            {enginestats.Container{ID: "new", Name: provisioner.MySQLContainerName("p1"), Labels: of("p1", "")}, domain.ContainerDatabase},
+		"an app":                       {enginestats.Container{ID: "a", Name: "app", Labels: of("p1", domain.ContainerApp)}, domain.ContainerApp},
+		"a helper":                     {enginestats.Container{ID: "h", Name: "helper", Labels: of("p1", "")}, domain.ContainerOther},
+		"a runtime":                    {enginestats.Container{ID: "f", Name: "fn", Labels: of("p1", "function-runtime")}, domain.ContainerOther},
+		"another project's db by id":   {enginestats.Container{ID: "db-2", Name: "x", Labels: of("p1", "")}, domain.ContainerOther},
+		"another project's db by name": {enginestats.Container{ID: "x", Name: provisioner.DatabaseContainerName("p2"), Labels: of("p1", "")}, domain.ContainerOther},
+	}
+	for name, tc := range cases {
+		if project, component := credit(tc.container); project != "p1" || component != tc.component {
+			t.Errorf("%s: credited to %q as %q, want %q", name, project, component, tc.component)
+		}
+	}
+}

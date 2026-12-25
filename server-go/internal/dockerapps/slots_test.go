@@ -514,6 +514,7 @@ func TestAlias_OnlyTheRoutedSlotAnswersToTheAppsName(t *testing.T) {
 func TestAlias_ASweepAfterARestartPutsItOnTheRoutedSlotOnly(t *testing.T) {
 	until := time.Now().Add(48 * time.Hour)
 	h, _ := servedBlueGreen(t, until)
+	h.rt.aliasWork.Wait() // the deploy's own move takes the lock, setAlias below does not
 	alias, _ := h.rt.serviceAlias("web")
 	// A restart between the route write and the alias moves: the old copy still answers to the name, the new does not.
 	for deployID, want := range map[string]bool{"dep-1": true, "dep-2": false} {

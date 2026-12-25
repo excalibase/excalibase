@@ -72,6 +72,12 @@ func (s *Service) run(ctx context.Context, projectID string, fn func(context.Con
 	return classify(fn(ctx, store))
 }
 
+// change is run for a call that changes something: its failures say whether it
+// may have happened.
+func (s *Service) change(ctx context.Context, projectID string, fn func(context.Context, Store) error) error {
+	return mayHaveApplied(s.run(ctx, projectID, fn))
+}
+
 func (s *Service) ListDatabases(ctx context.Context, projectID string) ([]string, error) {
 	names := []string{}
 	err := s.run(ctx, projectID, func(ctx context.Context, store Store) error {
@@ -103,7 +109,7 @@ func (s *Service) CreateCollection(ctx context.Context, projectID string, ns Nam
 	if err := validateNamespace(ns); err != nil {
 		return err
 	}
-	return s.run(ctx, projectID, func(ctx context.Context, store Store) error {
+	return s.change(ctx, projectID, func(ctx context.Context, store Store) error {
 		return store.CreateCollection(ctx, ns)
 	})
 }
@@ -113,7 +119,7 @@ func (s *Service) DropCollection(ctx context.Context, projectID string, ns Names
 		return err
 	}
 	defer s.samples.forget(sampleKey{project: projectID, ns: ns})
-	return s.run(ctx, projectID, func(ctx context.Context, store Store) error {
+	return s.change(ctx, projectID, func(ctx context.Context, store Store) error {
 		return store.DropCollection(ctx, ns)
 	})
 }
@@ -198,7 +204,7 @@ func (s *Service) Insert(ctx context.Context, projectID string, ns Namespace, bo
 	}
 	defer s.samples.forget(sampleKey{project: projectID, ns: ns})
 	var id json.RawMessage
-	err = s.run(ctx, projectID, func(ctx context.Context, store Store) error {
+	err = s.change(ctx, projectID, func(ctx context.Context, store Store) error {
 		inserted, err := store.InsertOne(ctx, ns, doc)
 		if err != nil {
 			return err
@@ -266,7 +272,7 @@ func parseTargeted(ns Namespace, rawID string, body []byte, what string) (any, b
 // there as not found.
 func (s *Service) write(ctx context.Context, projectID string, ns Namespace, fn func(context.Context, Store) (int64, error)) error {
 	defer s.samples.forget(sampleKey{project: projectID, ns: ns})
-	return s.run(ctx, projectID, func(ctx context.Context, store Store) error {
+	return s.change(ctx, projectID, func(ctx context.Context, store Store) error {
 		affected, err := fn(ctx, store)
 		if err == nil && affected == 0 {
 			return ErrDocumentNotFound
@@ -300,7 +306,7 @@ func (s *Service) CreateIndex(ctx context.Context, projectID string, ns Namespac
 		return "", err
 	}
 	var name string
-	err = s.run(ctx, projectID, func(ctx context.Context, store Store) error {
+	err = s.change(ctx, projectID, func(ctx context.Context, store Store) error {
 		name, err = store.CreateIndex(ctx, ns, spec)
 		return err
 	})
@@ -314,7 +320,7 @@ func (s *Service) DropIndex(ctx context.Context, projectID string, ns Namespace,
 	if err := validateIndexName(name); err != nil {
 		return err
 	}
-	return s.run(ctx, projectID, func(ctx context.Context, store Store) error {
+	return s.change(ctx, projectID, func(ctx context.Context, store Store) error {
 		return store.DropIndex(ctx, ns, name)
 	})
 }

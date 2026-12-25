@@ -120,14 +120,16 @@ export function attentionItems(input: { projects: readonly DatabaseInstance[]; t
   return items.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
 }
 
-export interface HealthCounts { running: number; paused: number; failing: number; inProgress: number; unknown?: number }
+export interface HealthCounts { running: number; paused: number; failing: number; inProgress: number; unknown?: number; noDatabase?: number }
 
-export function healthCounts(projects: readonly DatabaseInstance[]): HealthCounts {
+// `serving` holds the projects with a running app or a live site: what a project with no database runs (EXC-1267).
+export function healthCounts(projects: readonly DatabaseInstance[], serving: ReadonlySet<string> = new Set()): HealthCounts {
   const counts: HealthCounts = { running: 0, paused: 0, failing: 0, inProgress: 0 };
   for (const project of projects) {
     if (DELETION_STATES.has(project.status)) continue;
     if (isFailed(project) || isRestoreInterrupted(project) || project.databaseState === 'DOWN') counts.failing++;
     else if (project.databaseState === 'UNKNOWN') counts.unknown = (counts.unknown ?? 0) + 1;
+    else if (project.status === 'ACTIVE' && project.noDatabase === true && !serving.has(project.projectId)) counts.noDatabase = (counts.noDatabase ?? 0) + 1;
     else if (project.status === 'ACTIVE') counts.running++;
     else if (project.status === 'PAUSED') counts.paused++;
     else counts.inProgress++;

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,12 +26,27 @@ import (
 type fakeShipStore struct {
 	*fakeObjectDeleter
 	data map[string][]byte
+	// keeps is how many bytes of a binlog the store really holds; 0 is all of them.
+	keeps int
 }
 
 func (s *fakeShipStore) Upload(_ context.Context, _, key string, body io.Reader) (int64, error) {
 	content, err := io.ReadAll(body)
 	if err != nil {
 		return 0, err
+	}
+	if s.keeps > 0 && strings.Contains(key, "binlog.0") {
+		var cut bytes.Buffer
+		writer := gzip.NewWriter(&cut)
+		reader, err := gzip.NewReader(bytes.NewReader(content))
+		if err != nil {
+			return 0, err
+		}
+		if _, err := io.CopyN(writer, reader, int64(s.keeps)); err != nil {
+			return 0, err
+		}
+		_ = writer.Close()
+		content = cut.Bytes()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -74,9 +91,21 @@ type fakeMOCOPods struct {
 	flushes  int
 	replays  []string
 	replayed []string
+	// cutAfter is how much of a file one read returns before the stream ends, reporting success,
+	// as client-go does for a slow reader; 0 is the whole file. stallAt ends every read there.
+	cutAfter int
+	stallAt  int
 }
 
-func (p *fakeMOCOPods) StreamExecInPod(_ context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+func binlogContent(file string) string { return "events of " + file }
+
+func (p *fakeMOCOPods) StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	return answerWithEndRow(cmd, stdin, stdout, func(statements io.Reader, out io.Writer) error {
+		return p.answer(ctx, namespace, pod, container, cmd, statements, out)
+	})
+}
+
+func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if container != "mysqld" {
@@ -92,12 +121,34 @@ func (p *fakeMOCOPods) StreamExecInPod(_ context.Context, namespace, pod, contai
 		return errors.New("command terminated with exit code 1")
 	}
 	switch {
+	case input == mysqlSchedulerSQL:
+		_, err := io.WriteString(stdout, "ON\n")
+		return err
+	case strings.Contains(input, "offline_mode = ON"):
+		_, err := io.WriteString(stdout, "1\tOFF\t0\t2\n")
+		return err
+	case strings.Contains(input, "innodb_trx"):
+		_, err := io.WriteString(stdout, "0\n")
+		return err
+	case strings.Contains(input, "offline_mode = OFF"):
+		_, err := io.WriteString(stdout, "0\t0\n")
+		return err
+	case strings.Contains(input, "read_only = OFF"):
+		_, err := io.WriteString(stdout, "0\n")
+		return err
+	case strings.Contains(input, "super_read_only"):
+		_, err := io.WriteString(stdout, "1\n")
+		return err
+	case input == mysqlIdentitySQL:
+		return p.identity(pod, stdout)
+	case input == mysqlAnswersSQL:
+		return nil
+	case strings.Contains(input, "PROCESSLIST") || strings.Contains(input, "read_only"):
+		return nil
 	case strings.Contains(script, "mysqlbinlog"):
 		return p.replay(namespace+"/"+pod, script, stdin)
-	case strings.HasPrefix(script, "cat "):
-		file := script[strings.LastIndex(script, "/")+1:]
-		_, err := io.WriteString(stdout, "events of "+file)
-		return err
+	case strings.HasPrefix(script, "tail -c +"):
+		return p.tail(cmd, stdout)
 	case strings.Contains(input, "gtid_executed"):
 		_, err := fmt.Fprintf(stdout, "%s\t%s\t%s\n", serverA, p.clock.UTC().Format(time.RFC3339), p.gtid)
 		return err
@@ -123,11 +174,28 @@ func (p *fakeMOCOPods) StreamExecInPod(_ context.Context, namespace, pod, contai
 			oldest = 2
 		}
 		for index := oldest; index <= p.current; index++ {
-			fmt.Fprintf(stdout, "%s\t100\tNo\n", binlogName(index))
+			fmt.Fprintf(stdout, "%s\t%d\tNo\n", binlogName(index), len(binlogContent(binlogName(index))))
 		}
 		return nil
 	}
 	return fmt.Errorf("unexpected exec in %s: %s %q", pod, script, input)
+}
+
+func (p *fakeMOCOPods) tail(cmd []string, stdout io.Writer) error {
+	from, err := strconv.Atoi(strings.TrimPrefix(cmd[2], "+"))
+	if err != nil {
+		return err
+	}
+	content := binlogContent(path.Base(cmd[3]))
+	end := len(content)
+	if p.cutAfter > 0 {
+		end = min(end, from-1+p.cutAfter)
+	}
+	if p.stallAt > 0 {
+		end = min(end, p.stallAt)
+	}
+	_, err = io.WriteString(stdout, content[from-1:max(end, from-1)])
+	return err
 }
 
 func (p *fakeMOCOPods) replay(pod, script string, stdin io.Reader) error {
@@ -370,4 +438,60 @@ func TestMySQLBinlogSweepShipsActiveBackedUpProjectsWhileLeading(t *testing.T) {
 	if !containsKey(lab.store.remaining(), lab.shipped()+"shipped.json") {
 		t.Fatalf("the active project was not shipped: %v", lab.store.remaining())
 	}
+}
+
+// A stream out of a pod can end early and still report success; the rest is read again.
+func TestMySQLShipBinlogsReadsTheRestOfACutOffFile(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.pods.cutAfter = 7
+	lab.ship(t)
+	reader, err := gzip.NewReader(bytes.NewReader(lab.store.data[lab.shipped()+"binlog.000004.gz"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := io.ReadAll(reader)
+	if err != nil || string(content) != binlogContent("binlog.000004") {
+		t.Fatalf("uploaded %q, %v", content, err)
+	}
+}
+
+// A file that cannot be read to its size is not stored: it would count as shipped, and could be
+// removed from the server.
+func TestMySQLShipBinlogsStoresNoCutOffFile(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.pods.stallAt = 7
+	if err := lab.adapter.ShipBinlogs(context.Background(), lab.source); err == nil {
+		t.Fatal("shipped a cut off file")
+	}
+	for _, key := range lab.store.remaining() {
+		if strings.HasPrefix(key, lab.shipped()) {
+			t.Fatalf("stored %s", key)
+		}
+	}
+}
+
+// answerWithEndRow is a mysqld answering the row every batch ends with.
+func answerWithEndRow(cmd []string, stdin io.Reader, stdout io.Writer, answer func(io.Reader, io.Writer) error) error {
+	if cmd[0] != "mysql" || stdin == nil {
+		return answer(stdin, stdout)
+	}
+	statements, err := io.ReadAll(stdin)
+	if err != nil {
+		return err
+	}
+	rest, ours := strings.CutSuffix(string(statements), mysqlEndSQL)
+	if err := answer(strings.NewReader(rest), stdout); err != nil || !ours {
+		return err
+	}
+	_, err = io.WriteString(stdout, mysqlEndRow)
+	return err
+}
+
+func (p *fakeMOCOPods) identity(pod string, stdout io.Writer) error {
+	uuid := serverA
+	if strings.HasSuffix(pod, "-1") {
+		uuid = serverB
+	}
+	_, err := fmt.Fprintf(stdout, "%s\t/var/lib/mysql/data/binlog\n", uuid)
+	return err
 }

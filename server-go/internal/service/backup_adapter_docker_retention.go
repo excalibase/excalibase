@@ -74,7 +74,7 @@ func (a *DockerBackupAdapter) PurgeExpired(ctx context.Context, inst *domain.Dat
 		doomed = append(doomed, a.objectKey(inst.ProjectID, "manual", backup.id), a.startSegmentKey(inst.ProjectID, backup.id))
 	}
 	if anchor != nil {
-		wal, err := a.unneededWAL(ctx, inst, anchor.id)
+		wal, err := a.unneededWAL(ctx, inst, *anchor)
 		if err != nil {
 			return 0, err
 		}
@@ -123,17 +123,27 @@ func expiredBackups(records []domain.BackupRecord, cutoff time.Time) ([]datedBac
 
 // unneededWAL is the archived WAL older than the segment anchor starts in;
 // histories stay. An anchor whose start is unknown keeps everything.
-func (a *DockerBackupAdapter) unneededWAL(ctx context.Context, inst *domain.DatabaseInstance, anchorID string) ([]string, error) {
-	body, err := a.uploader.Download(ctx, a.bucket, a.startSegmentKey(inst.ProjectID, anchorID))
+func (a *DockerBackupAdapter) unneededWAL(ctx context.Context, inst *domain.DatabaseInstance, anchor datedBackup) ([]string, error) {
+	body, err := a.uploader.Download(ctx, a.bucket, a.startSegmentKey(inst.ProjectID, anchor.id))
 	if err != nil {
-		log.Printf("WARN: retention of %s: start of backup %s unknown; its WAL is kept", inst.ProjectID, anchorID)
+		log.Printf("WARN: retention of %s: start of backup %s unknown; its WAL is kept", inst.ProjectID, anchor.id)
 		return nil, nil
 	}
 	start, err := readSmall(body)
 	if err != nil || !walSegment.MatchString(start) {
 		return nil, nil
 	}
-	prefix, err := a.walsPrefix(ctx, inst)
+	replaced, err := a.replacements(ctx, inst.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	history := replaced.ofBackup(anchor.at)
+	// Every backup of an earlier database is older than the anchor: its WAL goes whole.
+	doomed, err := a.walOfEarlierDatabases(ctx, inst, replaced, history)
+	if err != nil {
+		return nil, err
+	}
+	prefix, err := a.walsPrefix(ctx, inst, history)
 	if err != nil {
 		return nil, err
 	}
@@ -141,10 +151,35 @@ func (a *DockerBackupAdapter) unneededWAL(ctx context.Context, inst *domain.Data
 	if err != nil {
 		return nil, fmt.Errorf("list archived WAL: %w", err)
 	}
-	var doomed []string
 	for _, object := range objects {
 		name := strings.TrimSuffix(strings.TrimPrefix(object.Key, prefix), ".gz")
 		if (walSegment.MatchString(name) || walBackupLabel(name)) && name[:24] < start {
+			doomed = append(doomed, object.Key)
+		}
+	}
+	return doomed, nil
+}
+
+// walOfEarlierDatabases is the WAL of every database the project had before the one of history.
+func (a *DockerBackupAdapter) walOfEarlierDatabases(ctx context.Context, inst *domain.DatabaseInstance,
+	replaced databaseReplacements, history time.Time) ([]string, error) {
+	if history.IsZero() {
+		return nil, nil
+	}
+	var doomed []string
+	for _, earlier := range append(databaseReplacements{{}}, replaced...) {
+		if !earlier.Before(history) {
+			break
+		}
+		prefix, err := a.walsPrefix(ctx, inst, earlier)
+		if err != nil {
+			return nil, err
+		}
+		objects, err := a.uploader.List(ctx, a.bucket, prefix)
+		if err != nil {
+			return nil, fmt.Errorf("list archived WAL: %w", err)
+		}
+		for _, object := range objects {
 			doomed = append(doomed, object.Key)
 		}
 	}

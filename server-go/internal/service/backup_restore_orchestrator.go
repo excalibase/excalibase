@@ -260,7 +260,10 @@ const (
 	// InPlaceInterruptedReason is the in-place form: the project is the one
 	// that was being replaced, and its data from before is in the backup the
 	// restore took first.
-	InPlaceInterruptedReason = "the restore replacing this project's database was interrupted; restore again from Backups — the backup taken just before the restore holds the data as it was"
+	InPlaceInterruptedReason = "the restore replacing this project's database was interrupted; restore again from Backups — the backup the restore took before replacing anything holds the data as it was then"
+	// InPlaceInterruptedReasonBefore is how it read before EXC-1219; rows
+	// written then still hold it.
+	InPlaceInterruptedReasonBefore = "the restore replacing this project's database was interrupted; restore again from Backups — the backup taken just before the restore holds the data as it was"
 )
 
 // SweepAbandoned fails every RUNNING job whose owner has gone silent. It runs
@@ -403,8 +406,15 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 	reason := RestoreInterruptedReason
 	if job.Mode == domain.RestoreModeInPlace {
 		reason = InPlaceInterruptedReason
+		row, err := o.instances.FindByProjectID(job.NewProjectID)
+		read := err == nil && row != nil
+		// Nothing was replaced: the recovery pass opens the database and
+		// returns the project (EXC-1219).
+		if read && (closing(row) || row.FailureReason == RestoreWritesStillStopped) {
+			return
+		}
 		// A row that already names a way back keeps naming it.
-		if row, err := o.instances.FindByProjectID(job.NewProjectID); err == nil && row != nil && firstNamedBackup(row.FailureReason) != "" {
+		if read && firstNamedBackup(row.FailureReason) != "" {
 			reason = row.FailureReason
 		}
 	}
@@ -690,6 +700,11 @@ func publicRestoreFailure(err error) string {
 	}
 	if errors.Is(err, ErrNoRoomToRestore) {
 		return ErrNoRoomToRestore.Error()
+	}
+	// The refusal of a time carries the times that work.
+	var refused *refusedTime
+	if errors.As(err, &refused) {
+		return refused.Error()
 	}
 	// A refusal for lack of the platform's room reads as the one sentence; its figures are in the log.
 	var exceeded *storagebudget.ExceededError

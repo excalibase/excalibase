@@ -39,8 +39,9 @@ describe('accent colours', () => {
   });
   test.each([
     ['ok-text', '#7ee2a8'], ['warn-text', '#f0c674'], ['bad-text', '#ffb4b4'], ['bad-surface', '#241416'], ['ok-border', '#2f5a43'],
-  ])('semantic colour %s is %s', (name, hex) => {
-    expect(tailwind).toContain(`'${name}': '${hex}'`);
+  ])('dark semantic colour %s is %s', (name, hex) => {
+    expect(tailwind).toContain(`'${name}': 'var(--${name})'`);
+    expect(block('.dark')).toMatch(new RegExp(`--${name}:\\s*${hex}`, 'i'));
   });
 });
 

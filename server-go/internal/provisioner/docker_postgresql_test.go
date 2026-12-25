@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // mockDockerClient implements DockerClient for testing.
@@ -107,6 +109,7 @@ func (m *mockDockerClient) WaitForHealthy(_ context.Context, containerID string)
 }
 
 func (m *mockDockerClient) ExecInContainer(_ context.Context, containerID string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	m.execLog = append(m.execLog, cmd)
 	if m.failOn == "exec" {
 		return 2, nil // pg_isready exit 2 = no connection attempt
@@ -147,10 +150,14 @@ func (m *mockDockerClient) ContainerState(ctx context.Context, containerID strin
 }
 
 func (m *mockDockerClient) ExecInContainerStdin(_ context.Context, _ string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	m.execLog = append(m.execLog, cmd)
 	m.stdinLog = append(m.stdinLog, stdin)
 	if m.stdinErr != nil {
 		return "", m.stdinErr
+	}
+	if strings.Contains(stdin, dbscript.Done) {
+		return m.stdinOut + "\n" + dbscript.Done + "\n", nil
 	}
 	return m.stdinOut, nil
 }
@@ -418,6 +425,7 @@ type orderedMockDocker struct {
 }
 
 func (m *orderedMockDocker) ExecInContainer(ctx context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	m.events = append(m.events, "exec")
 	return m.mockDockerClient.ExecInContainer(ctx, id, cmd)
 }

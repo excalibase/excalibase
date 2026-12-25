@@ -335,3 +335,22 @@ func TestInstances_BeginDeletionIfStatusClaimsOnlyUnderTheStatusAndNeverTouchesA
 		t.Fatalf("a missing project: %v", err)
 	}
 }
+
+func TestRestoreJobs_ListInPlaceIsOneProjectsInPlaceRestoresOldestFirst(t *testing.T) {
+	rs := NewRestoreJobs(testStore(t))
+	ctx := context.Background()
+	for _, j := range []domain.RestoreJob{
+		{ID: "first", SourceProjectID: "src", NewProjectID: "src", Mode: domain.RestoreModeInPlace, Status: domain.RestoreStatusFailed},
+		{ID: "copy", SourceProjectID: "src", NewProjectID: "new", Mode: domain.RestoreModeNewProject, Status: domain.RestoreStatusCompleted},
+		{ID: "other", SourceProjectID: "b", NewProjectID: "b", Mode: domain.RestoreModeInPlace, Status: domain.RestoreStatusCompleted},
+		{ID: "second", SourceProjectID: "src", NewProjectID: "src", Mode: domain.RestoreModeInPlace, Status: domain.RestoreStatusCompleted},
+	} {
+		if err := rs.UpsertRestoreJob(ctx, &j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := rs.ListInPlaceRestoreJobs(ctx, "src")
+	if err != nil || len(got) != 2 || got[0].ID != "first" || got[1].ID != "second" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}

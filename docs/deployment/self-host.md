@@ -9,6 +9,12 @@ Values are given for the Kubernetes chart (`charts/platform-aio` in
 `excalibase-service`), the `rke2/install-platform.sh` environment, and the
 provisioning server's own environment (single host).
 
+## Single host: never prune the server
+
+On a single host, `docker system prune`, `docker container prune` and `docker volume prune` can delete a
+paused project's database. See [Never prune this server](docker-local.md#never-prune-this-server) for why
+and what to run instead.
+
 ## Email through your own SMTP relay
 
 Sign-up verification, password reset and invitation emails go through any
@@ -182,6 +188,10 @@ Single host (`deploy/single-host`): `./init.sh ... --manual-unseal`, then
 `docker exec -it excalibase-provisioning excalibase-provisioning vault unseal`;
 see [docker-local.md](./docker-local.md#manual-vault-unseal).
 
+Before you need it, make [a token that only unlocks](./docker-local.md#a-token-that-only-unlocks)
+and keep it apart from the key: it unseals with the command above when no admin
+can sign in because authenticator codes cannot be checked on a sealed vault.
+
 Unseal, init, seal and rekey are allowed to platform admins only, limited to
 10 calls per minute per address, and written to the platform audit log
 (`audit_log`, actions `vault.*`) with the outcome and progress, never the key.
@@ -271,6 +281,16 @@ platform-db -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].s
 is `True` once the platform database archives to the bundled store.
 
 ## Upgrading a single host
+
+If a project's database was restored in place before this version, take one
+backup of it after the upgrade (Operations → Backups → Trigger Backup). Until
+then a restore to a later point in time can pick a backup from before that
+restore and fail.
+
+Such a project also has no record of that restore, so a restore by transaction
+id (`targetXid`), LSN (`targetLsn`) or restore point name (`targetName`) is not
+refused for it, and can land on a moment from the wrong history. Restore that
+project to a time (`targetTime`) or from a backup instead.
 
 After an upgrade, an app built on Alpine may need its project paused and resumed
 once: see [Upgrading: Alpine apps and their database](./docker-local.md#upgrading-alpine-apps-and-their-database).

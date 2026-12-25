@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"log"
 	"net"
 	"net/url"
@@ -167,7 +168,9 @@ func (s *ProvisioningService) fenceReaderGroup(ctx context.Context, inst *domain
 			return errors.New("the project's host cannot be reached")
 		}
 		exec := s.roleSQLExecer(reconcileSpec(inst).namespace, "")
-		_, err := exec(ctx, []string{"sh", "-s"}, provisioner.ReaderGroupFenceScript(inst.DatabaseName))
+		_, err := dbscript.Shell(ctx, provisioner.ReaderGroupFenceScript(inst.DatabaseName), func(ctx context.Context, script string) (string, error) {
+			return exec(ctx, []string{"sh", "-s"}, script)
+		})
 		return err
 	}
 	if s.k8sClient == nil {

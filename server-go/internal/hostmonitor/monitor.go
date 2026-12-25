@@ -353,14 +353,7 @@ func attribution(instances []*domain.DatabaseInstance) func(enginestats.Containe
 			byName[name] = claim
 		}
 	}
-	return func(container enginestats.Container) (string, string) {
-		if projectID := container.Labels[projectLabel]; projectID != "" {
-			component := container.Labels[componentLabel]
-			if component != domain.ContainerApp {
-				component = domain.ContainerOther
-			}
-			return projectID, component
-		}
+	named := func(container enginestats.Container) (string, string) {
 		if projectID, ok := byID[container.ID]; ok {
 			return projectID, domain.ContainerDatabase
 		}
@@ -368,6 +361,20 @@ func attribution(instances []*domain.DatabaseInstance) func(enginestats.Containe
 			return known[0], known[1]
 		}
 		return "", domain.ContainerOther
+	}
+	return func(container enginestats.Container) (string, string) {
+		projectID, component := container.Labels[projectLabel], container.Labels[componentLabel]
+		if projectID == "" {
+			return named(container)
+		}
+		if component == domain.ContainerApp {
+			return projectID, component
+		}
+		// A database on a named volume carries its project's label and no component.
+		if owner, role := named(container); component == "" && owner == projectID {
+			return projectID, role
+		}
+		return projectID, domain.ContainerOther
 	}
 }
 

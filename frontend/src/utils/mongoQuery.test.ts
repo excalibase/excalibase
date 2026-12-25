@@ -39,6 +39,19 @@ describe('toServerQuery', () => {
     expect(result.error).toMatch(/sort/i);
   });
 
+  test.each([
+    ['filter', 'The filter cannot be read: check its braces, quotes and commas. Example: { name: "Ada" }'],
+    ['sort', 'The sort cannot be read: check its braces, quotes and commas. Example: { name: 1 }'],
+    ['projection', 'The projection cannot be read: check its braces, quotes and commas. Example: { name: 1 }'],
+  ])('a %s that cannot be read is said with one example', (part, sentence) => {
+    const result = toServerQuery({ filter: '', sort: '', projection: '', [part]: '{ broken' });
+    expect(result).toEqual({ ok: false, part, error: sentence });
+  });
+
+  test('a document that is not JSON is said with one example', () => {
+    expect(parseDocumentText('{ broken')).toEqual({ ok: false, error: 'This is not valid JSON: check its braces, quotes and commas. Example: { "name": "Ada" }' });
+  });
+
   test('rejects a filter that is not a document', () => {
     const result = toServerQuery({ filter: '[1, 2]', sort: '', projection: '' });
     expect(result.ok).toBe(false);

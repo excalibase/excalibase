@@ -790,7 +790,7 @@ jobs:
       # Tagged tests only run in their own jobs; compile them on every PR.
       - run: go vet -tags=integration ./... && go vet -tags=live ./...
       - name: Integration shard scripts
-        run: scripts/integration_shard_test.sh && scripts/integration-shard-check.sh 4
+        run: scripts/integration_shard_test.sh && scripts/integration-shard-check.sh 8
       - name: Integration test images are in the pre-pull list
         working-directory: .
         run: sh deploy/ci/third-party-images.sh check
@@ -1043,7 +1043,7 @@ jobs:
         # tool advisory, Vitest, not shipped in the app bundle).
         run: cd frontend && npm ci && npm audit --audit-level=critical
 
-  # EXC-880: the shards' testcontainers images are pulled once here, not four times at once.
+  # EXC-880: the shards' testcontainers images are pulled once here, not eight times at once.
   go-integration-images:
     name: Go Integration images
     runs-on: ubuntu-24.04
@@ -1080,7 +1080,7 @@ jobs:
           compression-level: 0
 
   go-integration-shard:
-    name: Go Integration shard ${{ matrix.shard }}/4
+    name: Go Integration shard ${{ matrix.shard }}/8
     runs-on: ubuntu-24.04
     needs: [changes, go-lint, go-integration-images]
     permissions:
@@ -1096,7 +1096,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       # The handler suites that start the real Deno runtime fail, not skip, without it (EXC-1054).
       EXCALIBASE_REQUIRE_DENO: '1'
@@ -1144,11 +1144,11 @@ jobs:
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
           "$HOME/.deno/bin/deno" --version
       - name: Run integration shard
-        # Whole packages are dealt across four jobs; only packages over 500
-        # tests are cut by name, so no -run regex nears the argument limit.
+        # Packages are dealt across eight jobs by measured cost; a costly one is
+        # cut into pieces by test name, so no -run regex nears the argument limit.
         # -tags integration is the only build that runs the store + handler
         # suites, so coverage is measured here (coverage-N.out, merged per shard).
-        run: scripts/integration-run.sh ${{ matrix.shard }} 4
+        run: scripts/integration-run.sh ${{ matrix.shard }} 8
       # EXC-1083: the superuser's extension installs, on the published project
       # image of the catalogue's major 17. The other image tests stay with the
       # image publish workflow.

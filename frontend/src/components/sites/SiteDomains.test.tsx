@@ -198,7 +198,7 @@ describe('SiteDomains', () => {
   test('an install without custom domains says so and calls nothing', async () => {
     renderDomains({ enabled: false });
     expect(await screen.findByTestId('site-domains-unavailable')).toHaveTextContent(
-      /not set up on this install/i,
+      /not set up here/i,
     );
     expect(api.get).not.toHaveBeenCalledWith('/projects/proj-1/sites/site-1/domains');
   });

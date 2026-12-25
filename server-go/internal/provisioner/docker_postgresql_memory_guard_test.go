@@ -3,11 +3,13 @@ package provisioner
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 const (
@@ -25,6 +27,7 @@ type guardExec struct {
 }
 
 func (g *guardExec) ExecInContainerStdin(_ context.Context, _ string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	call := len(g.sent)
 	g.cmds = append(g.cmds, cmd)
 	g.sent = append(g.sent, stdin)
@@ -35,6 +38,9 @@ func (g *guardExec) ExecInContainerStdin(_ context.Context, _ string, cmd []stri
 	}
 	if call < len(g.errs) {
 		err = g.errs[call]
+	}
+	if err == nil && strings.Contains(stdin, dbscript.Done) {
+		out += "\n" + dbscript.Done + "\n"
 	}
 	return out, err
 }
@@ -99,7 +105,7 @@ func checkGuardPass(t *testing.T, tier config.TierConfig, current string, want [
 	if got := alterStatements(docker.sent[1]); !slices.Equal(got, want) {
 		t.Errorf("statements = %q, want %q", got, want)
 	}
-	if !strings.HasSuffix(docker.sent[1], "SELECT pg_reload_conf();\n") {
+	if !strings.Contains(docker.sent[1], "SELECT pg_reload_conf();\n") {
 		t.Error("the new settings are not reloaded")
 	}
 }

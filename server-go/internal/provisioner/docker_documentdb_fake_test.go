@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"io"
 	"path"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
+	"github.com/excalibase/provisioning-poc/internal/testutil/proxyexec"
 )
 
 // fakeEngine is a Docker engine in memory where a container's id is its name,
@@ -150,12 +152,13 @@ func (f *fakeEngine) ContainerState(_ context.Context, id string) (ContainerStat
 	if !ok {
 		return ContainerState{}, nil
 	}
-	return ContainerState{Found: true, Running: c.running, StartedAt: c.startedAt}, nil
+	return ContainerState{ID: id, Found: true, Running: c.running, StartedAt: c.startedAt}, nil
 }
 
 func (f *fakeEngine) WaitForHealthy(context.Context, string) error { return nil }
 
 func (f *fakeEngine) ExecInContainer(_ context.Context, id string, cmd []string) (int, error) {
+	proxyexec.Check(cmd)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "exec:"+id+":"+cmd[0])
@@ -166,16 +169,23 @@ func (f *fakeEngine) ExecInContainer(_ context.Context, id string, cmd []string)
 }
 
 func (f *fakeEngine) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
+	proxyexec.Check(cmd)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.record("stdin:" + id); err != nil {
 		return "", err
 	}
 	f.stdin = append(f.stdin, stdin)
+	var out string
+	var err error
 	if f.stdinAnswer != nil {
-		return f.stdinAnswer(id, cmd, stdin)
+		out, err = f.stdinAnswer(id, cmd, stdin)
 	}
-	return "", nil
+	// A script that ran prints its end marker.
+	if err == nil && strings.Contains(stdin, dbscript.Done) {
+		out += dbscript.Done + "\n"
+	}
+	return out, err
 }
 
 func (f *fakeEngine) CopyToContainer(_ context.Context, id, dst string, content io.Reader) error {

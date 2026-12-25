@@ -108,6 +108,7 @@ var platformCalls = []serviceCall{
 	{svcGraphql, http.MethodGet, "/api/projects/proj-a/info", "projects:info:read", "engine ProvisioningProjectCorsProvider"},
 	{svcGraphql, http.MethodGet, "/api/vault/secrets/projects/proj-a/credentials/excalibase_app", "vault:read:projects/proj-a/credentials/excalibase_app", "engine VaultCredentialService"},
 	{svcGraphql, http.MethodPost, "/api/provision/proj-a/wake", "projects:wake", "engine ProjectWakeService (a sleeping serverless database)"},
+	{svcGraphql, http.MethodGet, "/api/revoked-api-keys", "projects:info:read", "engine RevokedKeys (EXC-1221)"},
 
 	{svcAuth, http.MethodGet, "/api/vault/secrets/pki/signing/private", "vault:read:pki/signing/private", "auth cmd/server fetchSigningKey"},
 	{svcAuth, http.MethodGet, "/api/vault/secrets/projects/proj-a/credentials/auth_admin", "vault:read:projects/proj-a/credentials/auth_admin", "auth pool.Manager fetchCredentials"},

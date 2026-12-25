@@ -161,7 +161,7 @@ const FAILURE_RULES: Array<[RegExp, string]> = [
   [/no namespace to deploy into/, 'The project is not ready to run containers yet.'],
   [
     /no resolver was given/,
-    'This installation cannot supply database or secret variables to containers yet.',
+    'Database and secret variables cannot be supplied to containers here yet.',
   ],
   [
     /no value is stored/,

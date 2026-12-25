@@ -93,19 +93,26 @@ func TestTheDeployStrategyIsAnEnumOnBothTools(t *testing.T) {
 	}
 }
 
-func TestTheOldCopiesAreNotSaidToBeBilledYetOnEitherTool(t *testing.T) {
-	for _, name := range []string{"create_app", "update_app"} {
-		cs := session(t, newFakeRoutes(), &recordingAudit{}, writeCaller())
-		listed, err := cs.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
+// The warm copies of a blue-green switch are billed where usage is metered (EXC-918): no tool may still
+// say the charge is to come.
+func TestTheWarmCopiesAreSaidToBeBilledWhereUsageIsMetered(t *testing.T) {
+	cs := session(t, newFakeRoutes(), &recordingAudit{}, writeCaller())
+	listed, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := 0
+	for _, tool := range listed.Tools {
+		raw, _ := json.Marshal(tool.InputSchema)
+		if strings.Contains(string(raw), "surge billing") {
+			t.Errorf("%s still says the charge is to come", tool.Name)
 		}
-		for _, tool := range listed.Tools {
-			raw, _ := json.Marshal(tool.InputSchema)
-			if tool.Name == name && strings.Contains(string(raw), "copies are billed") {
-				t.Errorf("%s claims a charge that is not built yet: %s", name, raw)
-			}
+		if strings.Contains(string(raw), "where usage is metered the warm copies are billed") {
+			said++
 		}
+	}
+	if said == 0 {
+		t.Error("no tool says what the warm copies cost")
 	}
 }
 

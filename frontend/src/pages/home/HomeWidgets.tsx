@@ -60,6 +60,7 @@ export function HealthWidget({ counts, failingApps }: { readonly counts: HealthC
         <Stat label="Failing" value={counts.failing} tone={counts.failing > 0 ? 'text-red-400' : undefined} />
       </div>
       {counts.inProgress > 0 && <p className="text-text-secondary">{counts.inProgress} changing state now</p>}
+      {counts.noDatabase ? <p className="text-text-secondary">{counts.noDatabase} with no database</p> : null}
       {counts.unknown ? <p className="text-text-secondary">{counts.unknown} with unknown state</p> : null}
       {failingApps !== null && <p className="text-text-secondary">Apps failing: {failingApps}</p>}
     </Widget>

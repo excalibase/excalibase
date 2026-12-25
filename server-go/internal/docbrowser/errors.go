@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 )
 
 var (
@@ -34,6 +36,9 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
+// causedBy keeps the driver's error in the chain under one of ours.
+const causedBy = "%w: %w"
+
 // classify turns a driver error into one the API can answer with. Anything
 // that is not the server's verdict on the query is reported without detail,
 // since a network error names the gateway's internal address.
@@ -42,10 +47,10 @@ func classify(err error) error {
 		return err
 	}
 	if errors.Is(err, context.DeadlineExceeded) || mongo.IsTimeout(err) {
-		return fmt.Errorf("%w: %v", ErrTimeout, err)
+		return fmt.Errorf(causedBy, ErrTimeout, err)
 	}
 	if lostConnection(err) {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf(causedBy, ErrUnavailable, err)
 	}
 	if unconfirmed(err) {
 		return fmt.Errorf("%w %w: %v", ErrOutcomeUnknown, ErrUnavailable, err)
@@ -58,7 +63,7 @@ func classify(err error) error {
 	if errors.As(err, &serverErr) {
 		return &QueryError{Message: serverMessage(err)}
 	}
-	return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	return fmt.Errorf(causedBy, ErrUnavailable, err)
 }
 
 // lostConnection is the driver's own report of a connection that failed, which
@@ -99,6 +104,24 @@ func rawServerMessage(err error) string {
 		return write.WriteErrors[0].Message
 	}
 	return err.Error()
+}
+
+// mayHaveApplied marks a change that was not answered: it may have been
+// applied. One that never left was not.
+func mayHaveApplied(err error) error {
+	if errors.Is(err, ErrOutcomeUnknown) || neverSent(err) || !(errors.Is(err, ErrTimeout) || errors.Is(err, ErrUnavailable)) {
+		return err
+	}
+	return fmt.Errorf("%w %w", ErrOutcomeUnknown, err)
+}
+
+// neverSent is a failure from before the command was written: no gateway to
+// send to, no free connection, or one that could not be opened.
+func neverSent(err error) bool {
+	var unreached topology.ServerSelectionError
+	var queued topology.WaitQueueTimeoutError
+	var network *net.OpError
+	return errors.As(err, &unreached) || errors.As(err, &queued) || (errors.As(err, &network) && network.Op == "dial")
 }
 
 // PublicMessage is what a caller may be told about err.

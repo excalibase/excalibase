@@ -36,7 +36,7 @@ export function StorageV2({ initialBucket, embedded = false }: StorageV2Props = 
   const current = list.find((bucket) => bucket.name === chosen) ?? (chosen === null ? list[0] : undefined);
   const choose = (name: string | null) => { setChosen(name); setShowS3(false); };
 
-  if (!storage.offered) return <p className="text-sm text-text-secondary">File storage is not offered on this install.</p>;
+  if (!storage.offered) return <p className="text-sm text-text-secondary">File storage is not offered here.</p>;
 
   return (
     <div className="space-y-4" data-testid="storage-page">

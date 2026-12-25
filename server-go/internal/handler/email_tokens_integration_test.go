@@ -17,6 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	pgtest "github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
 	"github.com/go-chi/chi/v5"
@@ -119,7 +120,6 @@ func TestEmailTokens_ResetFlow(t *testing.T) {
 	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
 	h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
 	h.runInBackground = func(f func()) { f() }
-	h.SetSessionStore(store)
 
 	// Seed a user with a known password.
 	origHash := testutil.FixtureVerifiableHash(testutil.FixturePassword("old"))
@@ -174,7 +174,6 @@ func TestEmailTokens_ResetIgnoresAddressCaseAndNamesTheUsername(t *testing.T) {
 	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
 	h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
 	h.runInBackground = func(f func()) { f() }
-	h.SetSessionStore(store)
 	user := &domain.User{ID: "user-fold", Username: "dev-3fa9c1", Email: "Dev@Fold.example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
 	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
@@ -259,12 +258,17 @@ func TestEmailTokens_ResetLinkIsClaimedOnce(t *testing.T) {
 	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"c@example.com"}`)))
 	hash := hashToken(tokenFromURL(sender.message().HTMLBody))
 
-	ok, err := h.claimReset(credgen.Unchecked(context.Background()), hash)
-	if err != nil || !ok {
-		t.Fatalf("first claim: ok=%v err=%v", ok, err)
+	claim := func() error {
+		_, err := store.ResetPasswordByLink(context.Background(), storage.PasswordResetByLink{
+			TokenHash: hash, UserID: user.ID, PasswordHash: testutil.FixturePasswordHash(), Now: time.Now(),
+		})
+		return err
 	}
-	if ok, err := h.claimReset(credgen.Unchecked(context.Background()), hash); ok || err != nil {
-		t.Fatalf("second claim: ok=%v err=%v, want a plain refusal", ok, err)
+	if err := claim(); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if err := claim(); !errors.Is(err, storage.ErrResetLinkSpent) {
+		t.Fatalf("second claim: %v, want ErrResetLinkSpent", err)
 	}
 }
 
@@ -275,7 +279,6 @@ func TestEmailTokens_ResetVoidsTheAccountsOtherLinks(t *testing.T) {
 	sender := &capturingSender{}
 	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
 	h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
-	h.SetSessionStore(store)
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-void", Username: testutil.FixturePassword("vduser"), Email: "void@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
@@ -378,7 +381,6 @@ func TestEmailTokens_ResetEndsEverySessionAndRevokesEveryAccessToken(t *testing.
 	sender := &capturingSender{}
 	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
 	h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
-	h.SetSessionStore(store)
 	h.runInBackground = func(f func()) { f() }
 
 	victim := &domain.User{ID: "user-victim", Username: testutil.FixturePassword("victim"), Email: "victim@example.com",
@@ -428,175 +430,6 @@ func TestEmailTokens_ResetEndsEverySessionAndRevokesEveryAccessToken(t *testing.
 	}
 }
 
-// Without a place to revoke sessions the reset must refuse, not succeed while
-// leaving them alive.
-func TestEmailTokens_ResetRefusesWithoutASessionStore(t *testing.T) {
-	store := pgtest.New(t)
-	sender := &capturingSender{}
-	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
-	h.runInBackground = func(f func()) { f() }
-	user := &domain.User{ID: "user-nostore", Username: testutil.FixturePassword("nostore"), Email: "n@example.com",
-		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
-	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"n@example.com"}`)))
-	w := httptest.NewRecorder()
-	h.ConfirmReset(w, httptest.NewRequest("POST", "/reset/confirm",
-		strings.NewReader(`{"token":"`+tokenFromURL(sender.message().HTMLBody)+`","newPassword":"Brand-new-pass9"}`)))
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("got %d, want 500", w.Code)
-	}
-	if updated, _ := store.FindUserByID(credgen.Unchecked(context.Background()), user.ID); updated.PasswordHash != user.PasswordHash {
-		t.Error("the password changed although sessions could not be ended")
-	}
-}
-
-// failingSessions stands in for a token store that errors on list or delete.
-type failingSessions struct {
-	sessionTokens
-	failList bool
-}
-
-func (f failingSessions) ListTokensByUser(ctx context.Context, userID string) ([]*domain.AccessToken, error) {
-	if f.failList {
-		return nil, errors.New("list failed")
-	}
-	return f.sessionTokens.ListTokensByUser(ctx, userID)
-}
-
-func (f failingSessions) DeleteToken(context.Context, string) error {
-	return errors.New("delete failed")
-}
-
-// When sessions cannot be ended the reset must not report success, or the
-// owner believes a stolen session is gone while it still works.
-func TestEmailTokens_ResetReportsSessionsThatCouldNotBeEnded(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		failList bool
-	}{{"list fails", true}, {"delete fails", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := pgtest.New(t)
-			sender := &capturingSender{}
-			h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
-			h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
-			h.SetSessionStore(failingSessions{sessionTokens: store, failList: tc.failList})
-			h.runInBackground = func(f func()) { f() }
-			user := &domain.User{ID: "user-stuck", Username: testutil.FixturePassword("stuck"), Email: "s@example.com",
-				PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-			if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
-				t.Fatalf("CreateUser: %v", err)
-			}
-			seedToken(t, store, user.ID, "hash-stuck-session", "session")
-
-			h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"s@example.com"}`)))
-			w := httptest.NewRecorder()
-			h.ConfirmReset(w, httptest.NewRequest("POST", "/reset/confirm",
-				strings.NewReader(`{"token":"`+tokenFromURL(sender.message().HTMLBody)+`","newPassword":"Brand-new-pass9"}`)))
-			if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "could not be signed out") {
-				t.Fatalf("got %d %s, want 500 naming the sessions", w.Code, w.Body.String())
-			}
-		})
-	}
-}
-
-// recordingTokens deletes through the real store, remembers the order, and
-// fails on the hash named in failOn.
-type recordingTokens struct {
-	sessionTokens
-	failOn  string
-	deleted *[]string
-}
-
-func (r recordingTokens) DeleteToken(ctx context.Context, hash string) error {
-	if hash == r.failOn {
-		return errors.New("delete failed")
-	}
-	*r.deleted = append(*r.deleted, hash)
-	return r.sessionTokens.DeleteToken(ctx, hash)
-}
-
-func resetWithTokens(t *testing.T, failOn string) (*httptest.ResponseRecorder, []string) {
-	t.Helper()
-	store := pgtest.New(t)
-	sender := &capturingSender{}
-	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
-	h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
-	var deleted []string
-	h.SetSessionStore(recordingTokens{sessionTokens: store, failOn: failOn, deleted: &deleted})
-	h.runInBackground = func(f func()) { f() }
-	user := &domain.User{ID: "user-order", Username: testutil.FixturePassword("order"), Email: "o@example.com",
-		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
-	seedToken(t, store, user.ID, "hash-order-ci-token", "read")
-	seedToken(t, store, user.ID, "hash-order-session", "session")
-
-	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"o@example.com"}`)))
-	w := httptest.NewRecorder()
-	h.ConfirmReset(w, httptest.NewRequest("POST", "/reset/confirm",
-		strings.NewReader(`{"token":"`+tokenFromURL(sender.message().HTMLBody)+`","newPassword":"Brand-new-pass9"}`)))
-	return w, deleted
-}
-
-// Sessions end before access tokens are revoked, so a token failure never
-// leaves a live session behind.
-func TestEmailTokens_ResetEndsSessionsBeforeRevokingAccessTokens(t *testing.T) {
-	w, deleted := resetWithTokens(t, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("ConfirmReset: %d %s", w.Code, w.Body.String())
-	}
-	if want := []string{"hash-order-session", "hash-order-ci-token"}; strings.Join(deleted, ",") != strings.Join(want, ",") {
-		t.Errorf("deleted %v, want %v", deleted, want)
-	}
-}
-
-// When an access token cannot be revoked the reset must not report success,
-// or the owner believes a stolen script token is dead while it still works.
-func TestEmailTokens_ResetReportsAccessTokensThatCouldNotBeRevoked(t *testing.T) {
-	w, _ := resetWithTokens(t, "hash-order-ci-token")
-	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "access tokens could not be revoked") {
-		t.Fatalf("got %d %s, want 500 naming the access tokens", w.Code, w.Body.String())
-	}
-}
-
-// passwordUpdateFails is the real user store with a password update that fails.
-type passwordUpdateFails struct{ emailTokenUsers }
-
-func (passwordUpdateFails) UpdateUserPassword(context.Context, string, string) error {
-	return errors.New("pq: could not connect to server at 10.42.0.7:5432")
-}
-
-// EXC-555: a reset that fails on our side tells the user to retry, never the driver's text.
-func TestEmailTokens_ResetThatCannotSaveThePasswordSaysTryAgain(t *testing.T) {
-	store := pgtest.New(t)
-	sender := &capturingSender{}
-	h := NewEmailTokensHandler(store.DB(), sender, passwordUpdateFails{store}, "https://app.example.com", "Excalibase")
-	h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
-	h.SetSessionStore(store)
-	h.runInBackground = func(f func()) { f() }
-	user := &domain.User{ID: "user-stall", Username: testutil.FixturePassword("stall"), Email: "stall@example.com",
-		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
-
-	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"stall@example.com"}`)))
-	w := httptest.NewRecorder()
-	h.ConfirmReset(w, httptest.NewRequest("POST", "/reset/confirm",
-		strings.NewReader(`{"token":"`+tokenFromURL(sender.message().HTMLBody)+`","newPassword":"Brand-new-pass9"}`)))
-	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "try again") {
-		t.Fatalf("got %d %s, want 500 telling the user to try again", w.Code, w.Body.String())
-	}
-	for _, leak := range []string{"pq", "10.42.0.7", "update password"} {
-		if strings.Contains(w.Body.String(), leak) {
-			t.Errorf("answer %s leaks %q", w.Body.String(), leak)
-		}
-	}
-}
-
 // A reset refused for load leaves its link usable: the password is hashed
 // before the link is spent.
 func TestEmailTokens_ResetRefusedForLoadKeepsTheLink(t *testing.T) {
@@ -604,7 +437,6 @@ func TestEmailTokens_ResetRefusedForLoadKeepsTheLink(t *testing.T) {
 	sender := &capturingSender{}
 	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
 	h.SetVerifier(NewEmailVerifier(store, sender, "https://app.example.com", "Excalibase"))
-	h.SetSessionStore(store)
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-busy", Username: testutil.FixturePassword("busy"), Email: "b@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
@@ -636,7 +468,6 @@ func TestEmailTokens_ResetCheckReadsWithoutSpendingTheLink(t *testing.T) {
 	sender := &capturingSender{}
 	h := NewEmailTokensHandler(store.DB(), sender, store, "https://app.example.com", "Excalibase")
 	h.runInBackground = func(f func()) { f() }
-	h.SetSessionStore(store)
 	user := &domain.User{ID: "user-check", Username: testutil.FixturePassword("chk"), Email: "chk@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
 	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {

@@ -202,6 +202,22 @@ describe('useAllLogs', () => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
   });
 
+  test('follow asks the database only from its last line (EXC-1266)', async () => {
+    let calls = 0;
+    serve({ db: () => {
+      calls += 1;
+      return { logs: calls === 1 ? `${iso(30)} LOG: db line\n` : `${iso(2)} LOG: newer db line\n` };
+    } });
+    const { result } = mount();
+    await settle();
+    const asked = () => String(vi.mocked(api.get).mock.calls.filter(([url]) => String(url).startsWith('/provision/p1/logs')).at(-1)?.[0]);
+    expect(asked()).not.toContain('after=');
+    await act(async () => { result.current.controls.setFollow(true); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(asked()).toContain(`after=${NOW - 30_000}`);
+    expect(texts(result.current.timed)).toEqual([`${iso(30)} LOG: db line`, `${iso(2)} LOG: newer db line`]);
+  });
+
   test('stops polling when the page closes', async () => {
     serve({ functions: [{ id: 'hello' }] });
     const { result, unmount } = mount();

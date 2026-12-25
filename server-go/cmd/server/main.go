@@ -335,7 +335,7 @@ func runServer(cfg config.AppConfig) {
 		}
 		pauseSvc.AddStatusObserver(projectDB)
 		pauseSvc.AddStatusObserver(deps.schemaHandler)
-		wirePauseService(pauseSvc, cfg, store, sqlStore, standingAnnouncer, suspensionCatchUp)
+		wirePauseService(pauseSvc, cfg, store, sqlStore, standingAnnouncer, suspensionCatchUp, provSvc)
 		deps.provHandler.SetPauseService(pauseSvc)
 		deps.provHandler.SetInstanceStore(store)
 		// DELETE stops a project with the same pause before its grace period.
@@ -772,7 +772,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
-	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store)
 	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
@@ -793,6 +792,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		go shipper.Run(context.Background())
 	}
 	stopMetricsHistory := withDiskGuard(wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender), cfg, sqlStore, k8sClient, provSvc, alertSvc, emailSender)
+	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
@@ -832,7 +832,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		log.Println("WARN: no email provider — Studio sign-up is refused until one is configured")
 	}
 	emailTokensHandler.SetVerifier(emailVerifier)
-	emailTokensHandler.SetSessionStore(sqlStore)
 
 	var promClient *handler.PromClient
 	if cfg.PromURL != "" {
@@ -970,7 +969,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
 		dbBansHandler:         newDBBansHandler(sqlStore),
 		bansOffered:           cfg.DBGuardOffered(),
-		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore, sqlStore),
+		sdkKeysHandler:        handler.NewSDKKeysHandler(buildListedSDKKeyManager(cfg, vc, sqlStore), store, sqlStore, sqlStore, sqlStore),
 		aiActivityHandler:     newAIActivityHandler(sqlStore),
 		endUsersHandler:       handler.NewEndUsersHandler(buildEndUserManager(cfg, vc), store, sqlStore, sqlStore),
 		metricsHandler:        handler.NewMetricsHandler(metricsSvc),
@@ -992,7 +991,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc, storageHandler),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
 		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler, alertSvc}),
-		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildSDKKeyManager(cfg, vc)),
+		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildListedSDKKeyManager(cfg, vc, sqlStore)),
 		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter, enforceGate).withAccess(vc, store),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,

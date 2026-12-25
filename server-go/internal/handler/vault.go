@@ -74,6 +74,13 @@ func (h *VaultHandler) auditLifecycle(r *http.Request, action string, details ma
 	callerID := ""
 	if user := auth.GetUser(r.Context()); user != nil {
 		callerID = user.ID
+		if user.IsService() {
+			details = maps.Clone(details)
+			if details == nil {
+				details = map[string]interface{}{}
+			}
+			details["account"] = user.Username
+		}
 	}
 	log.Printf("INFO: %s caller=%s ip=%s outcome=%v", action, callerID, clientIP(r), details["outcome"])
 	if h.audit == nil {

@@ -161,6 +161,19 @@ SSH tunnel).
 | `TAG` | the release this bundle came with (`1.10.0`) | Image tag of the platform services; set it to move to another release |
 | `AIO_EDGE_SUBNET` / `AIO_DATAPLANE_SUBNET` | `10.203.250.0/28` / `10.203.250.16/28` | Change if they clash with your network |
 
+### MySQL projects: asynchronous I/O slots
+
+Every MySQL server takes a share of the host's `fs.aio-max-nr` when it starts. The kernel's default of 65536
+fills at a few dozen servers, and the next one does not start (`io_setup() failed with EAGAIN` in its log), however
+much memory is free. As root on the host (skip it if `sysctl fs.aio-max-nr` already shows more):
+
+```bash
+echo "fs.aio-max-nr = 1048576" > /etc/sysctl.d/90-excalibase-aio.conf
+sysctl -p /etc/sysctl.d/90-excalibase-aio.conf
+```
+
+Nothing needs a restart. Podman hosts need the same.
+
 ## Object storage
 
 The `objectstore` service ([RustFS](https://github.com/rustfs/rustfs),
@@ -237,6 +250,39 @@ one of your two-step recovery codes to unseal it in Studio. Setting up two-step
 sign-in gives 10, each works once, and every unseal after a restart that needs a
 new sign-in uses one. Keep them at hand, and make new ones on your account's security page
 (**Regenerate recovery codes**) before they run out.
+
+### A token that only unlocks
+
+Make this **before you need it**: a sealed vault cannot check an authenticator
+code, and without a recovery code an admin with two-step sign-in cannot sign in
+to unseal. A token holding `vault:unseal` does the unseal call and nothing else.
+Only a platform admin can make one. With `$STUDIO` and a session token `$TOKEN`
+from a fresh sign-in (the commands below show both):
+
+```bash
+ID=$(curl -s -X POST $STUDIO/api/admin/service-accounts -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"unlock-vault"}' | jq -r .id)
+curl -s -X POST $STUDIO/api/auth/tokens -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"name\":\"unlock-vault\",\"expiresIn\":\"never\",\"userId\":\"$ID\",\"permissions\":[\"vault:unseal\"]}" | jq -r .token
+```
+
+It is shown once. Keep it in a password manager, off the server and apart from
+the unseal key. After a restart, run
+`docker exec -it excalibase-provisioning excalibase-provisioning vault unseal`
+and give it this token and then the key. Once the vault is open you can sign in
+with your authenticator again, and make new recovery codes on your account's
+security page.
+
+To take the token back, delete its service account by **name** (an id answers 404
+and the token stays valid), then check that the token is gone, `401` here:
+
+```bash
+curl -s -X DELETE $STUDIO/api/admin/service-accounts/unlock-vault -H "Authorization: Bearer $TOKEN"
+curl -s -o /dev/null -w '%{http_code}\n' $STUDIO/api/auth/me -H "Authorization: Bearer <the unlock token>"
+```
+
+Unseals made with it are in the audit log under the service account's name.
 
 **Lost the key before you saved it** (the page was closed or reloaded)? While
 the vault is still open, that is before provisioning restarts, an admin who has
@@ -1147,3 +1193,52 @@ New projects need nothing. Apps on Debian or other glibc images, hosts with
 A database the engine itself restarts, for example after a reboot of the host,
 does not get the name that way. Pause and resume it.
 
+
+### Never prune this server
+
+Do not run any of these on a host that runs the platform (the same goes for their `podman` forms):
+
+```bash
+docker system prune        # with or without -a or --volumes
+docker container prune
+docker volume prune        # with or without -a
+```
+
+**Why.** A paused or suspended project is a stopped container, and so is any project for a short while
+after a reboot. Pruning removes stopped containers.
+
+What happens to the data then depends on when the database was made:
+
+- A database made, restored or upgraded by this version or a later one keeps its data in a volume named
+  `excalibase-vol-<project id>-postgres-data` (or `-data-b`). Removing the container leaves the volume, and
+  resuming a paused or suspended project sets the database up again over it. Changes not yet copied to
+  the backup store went with the container, so a new backup is taken then, and a restore to a time
+  between the last copy and that backup is not possible. A project that still shows as active is not
+  resumed, but restoring it in place sets the database up again first, copies it and then restores. When
+  it cannot start from the volume, the restore is refused and says so: restore into a new project instead;
+  the volume keeps the data.
+  `docker volume prune --all`, `podman volume prune`, and an old Docker's `volume prune` can still
+  delete it.
+- An older Postgres or DocumentDB database keeps its data in a volume Docker gave no name. Once its
+  container is gone nothing refers to that volume, and `--volumes` or `docker volume prune` deletes it
+  with the data. It moves to a named volume the next time it is restored in place or upgraded to a new
+  major version.
+- MySQL data is in a named volume and these commands leave it, but the platform cannot yet resume a
+  MySQL project whose container is gone; it can restore it from its backups.
+
+**To free disk instead:**
+
+```bash
+docker system df           # what takes the space
+docker builder prune       # the build cache; holds nothing of a project
+docker image ls            # then remove old platform releases by name: docker image rm <image>:<old tag>
+```
+
+In Studio, delete the projects and backups you no longer need. If the disk is still too full, make it
+bigger.
+
+`docker compose down -v` is for removing the whole install: it deletes the platform's own records and,
+with the bundled object store, the backups.
+
+**If it happened.** Do not run anything else that removes volumes. The data may still be on disk as an
+unused volume (`docker volume ls --filter dangling=true`); otherwise restore the project from its backups.

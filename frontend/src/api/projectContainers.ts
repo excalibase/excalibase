@@ -32,7 +32,9 @@ export interface ProjectContainer {
 
 export const PROVISIONING = 'PROVISIONING';
 const POLL_MS = 3000;
-const containersKey = ['project-containers'] as const;
+// Under the database list's key: whatever makes that one stale (a create, a delete, a cancelled deletion, a
+// restore into a new project) makes this one stale too. The plan count reads it.
+export const containersKey = ['instances', 'containers'] as const;
 
 export const isBuilding = (container: ProjectContainer | undefined): boolean =>
   container?.services.some((service) => service.status === PROVISIONING) ?? false;
@@ -42,7 +44,13 @@ const listContainers = async () => (await api.get<ProjectContainer[]>('/projects
 // The caller's project containers.
 export function useProjectContainers() {
   const query = useQuery({ queryKey: containersKey, queryFn: listContainers });
-  return { containers: query.data ?? [] };
+  return { containers: query.data ?? [], loaded: query.data !== undefined };
+}
+
+// One organization's project containers; undefined while the list is unread.
+export function useOrgContainers(orgId: string | undefined): ProjectContainer[] | undefined {
+  const { containers, loaded } = useProjectContainers();
+  return loaded ? containers.filter((c) => c.orgId === orgId) : undefined;
 }
 
 // The container whose services hold this database, if any.

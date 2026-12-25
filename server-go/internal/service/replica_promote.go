@@ -388,7 +388,7 @@ func (s *ProvisioningService) execAsSuperuser(ctx context.Context, inst *domain.
 		return err
 	}
 	input := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + statement + "\n"
-	if _, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, primary, postgresContainer, superuserPsql(database, variables...), input); err != nil {
+	if _, err := s.podPsql(ctx, inst.Namespace, primary, superuserPsql(database, variables...), input); err != nil {
 		return withoutVerifiers(err)
 	}
 	return nil

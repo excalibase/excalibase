@@ -257,6 +257,12 @@ func (r *RestoreJobsStore) ListRunningRestoreJobs(ctx context.Context) ([]domain
 	return queryRestoreJobs(ctx, r.s.db, restoreJobColumns+` WHERE status = 'RUNNING'`)
 }
 
+// ListInPlaceRestoreJobs is the project's in-place restores, oldest first (EXC-1268).
+func (r *RestoreJobsStore) ListInPlaceRestoreJobs(ctx context.Context, projectID string) ([]domain.RestoreJob, error) {
+	return queryRestoreJobs(ctx, r.s.db,
+		restoreJobColumns+` WHERE source_project_id = $1 AND mode = 'in_place' ORDER BY created_at`, projectID)
+}
+
 func scanPgRestoreJob(s scannable) (*domain.RestoreJob, error) {
 	var j domain.RestoreJob
 	var name, step, val, reason, owner sql.NullString

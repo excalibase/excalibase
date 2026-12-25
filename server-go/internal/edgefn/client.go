@@ -150,25 +150,30 @@ func (c *RuntimeClient) Status(ctx context.Context) (RuntimeStatus, error) {
 // Deploy registers or replaces a function in the runtime. The runtime
 // instantiates a fresh Deno Worker with the supplied code + secrets env.
 func (c *RuntimeClient) Deploy(ctx context.Context, deployReq DeployRequest) error {
+	_, err := c.deploy(ctx, deployReq)
+	return err
+}
+
+func (c *RuntimeClient) deploy(ctx context.Context, deployReq DeployRequest) (CronReport, error) {
 	body, err := json.Marshal(deployReq)
 	if err != nil {
-		return fmt.Errorf("marshal deploy body: %w", err)
+		return CronReport{}, fmt.Errorf("marshal deploy body: %w", err)
 	}
 	resp, err := c.send(ctx, http.MethodPost, "/deploy", body, retryTransport)
 	if err != nil {
-		return fmt.Errorf("deploy %s: %w", deployReq.ID, err)
+		return CronReport{}, fmt.Errorf("deploy %s: %w", deployReq.ID, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode == http.StatusBadRequest {
 			if reason := runtimeErrorText(b); reason != "" {
-				return &CodeRejectedError{ID: deployReq.ID, Reason: reason}
+				return CronReport{}, &CodeRejectedError{ID: deployReq.ID, Reason: reason}
 			}
 		}
-		return fmt.Errorf("deploy %s: status %d: %s", deployReq.ID, resp.StatusCode, string(b))
+		return CronReport{}, fmt.Errorf("deploy %s: status %d: %s", deployReq.ID, resp.StatusCode, string(b))
 	}
-	return nil
+	return readCronReport(resp.Body), nil
 }
 
 // CodeRejectedError is a deploy the runtime refused because of the function's

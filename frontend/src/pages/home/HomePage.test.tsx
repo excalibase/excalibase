@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { HomePage } from './HomePage';
 import { recordVisit } from './recentlyVisited';
 import { api } from '../../api/client';
-import { mountWith, project } from '../../test/homeFixtures';
+import { mountWith, oneProjectEach, project } from '../../test/homeFixtures';
 
 vi.mock('../../hooks/useProjectRole', async (original) => (await import('../../test/projectRole')).asOwner(original));
 
@@ -31,6 +31,19 @@ describe('Home', () => {
     const health = within(screen.getByRole('region', { name: 'Health' }));
     expect(health.getByText('Running').nextSibling).toHaveTextContent('1');
     expect(health.getByText('Paused').nextSibling).toHaveTextContent('1');
+  });
+
+  // EXC-1267: a project with no database and nothing running is not "Running".
+  test('health counts a project with no database only when an app runs or a site is live in it', async () => {
+    const bare = (id: string) => project(id, { noDatabase: true });
+    mountWith({
+      projects: [bare('empty'), bare('app'), bare('stopped'), bare('site')],
+      apps: { app: [{ id: 'a1', name: 'web', status: 'ACTIVE' }], stopped: [{ id: 'a2', name: 'old', status: 'PAUSED' }] },
+      sites: { site: [{ id: 's1', name: 'docs', liveDeployId: 'd1' }] },
+    }, <HomePage />);
+    const health = within(await screen.findByRole('region', { name: 'Health' }));
+    await waitFor(() => expect(health.getByText('Running').nextSibling).toHaveTextContent('2'));
+    expect(health.getByText('2 with no database')).toBeInTheDocument();
   });
 
   test('the attention bar shows a paused project with Resume and Delete, and hides when there is nothing', async () => {
@@ -86,11 +99,11 @@ describe('Home', () => {
 
   test('credits & usage shows the plan and project use, no money figure, and links to usage', async () => {
     const free = { tier: 'FREE', version: 0, maxProjects: 2, maxApps: 2, storageSize: '5Gi', maxStorageSize: '5Gi', cpu: '0.5', memory: '512Mi' };
-    mountWith({ projects: [project('p1'), project('p2')], tiers: [free] }, <HomePage />);
+    mountWith({ projects: [project('p1'), project('p2')], containers: oneProjectEach([project('p1'), project('p2')]), tiers: [free] }, <HomePage />);
     const credits = within(await screen.findByRole('region', { name: 'Credits & usage' }));
     expect(await credits.findByText('Projects')).toBeInTheDocument();
     expect(credits.getByText('Plan').nextSibling).toHaveTextContent('Free');
-    expect(credits.getByText('Projects').nextSibling).toHaveTextContent('2 of 2');
+    await waitFor(() => expect(credits.getByText('Projects').nextSibling).toHaveTextContent('2 of 2'));
     expect(credits.getByRole('link', { name: /usage details/i })).toHaveAttribute('href', '/usage');
     expect(credits.queryByText(/\$|soon|yet/i)).not.toBeInTheDocument();
   });

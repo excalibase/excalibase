@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -33,6 +34,12 @@ type MySQLBackupAdapter struct {
 	streamer  PodStreamer
 	now       func() time.Time
 	stamps    backupStamps
+	// storeStallLimit is how long a transfer of a shipped binlog may stand still; 0 is the default.
+	storeStallLimit time.Duration
+	// absent are the binlogs one list did not have, by when it was read.
+	absent sync.Map
+	// verified are the stored binlogs a restore has checked, so it reads each once.
+	verified sync.Map
 	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
 	nameLock func(key int64) storage.LeaderLock
 }
@@ -108,11 +115,20 @@ func (a *MySQLBackupAdapter) SetNameLock(lock func(key int64) storage.LeaderLock
 
 // TriggerManual starts a run now from MOCO's CronJob.
 func (a *MySQLBackupAdapter) TriggerManual(ctx context.Context, inst *domain.DatabaseInstance) (BackupRef, error) {
-	return a.triggerRun(ctx, inst, 0)
+	return a.triggerRun(ctx, inst, 0, false)
 }
 
-// triggerRun is TriggerManual with the Job's own deadline; 0 keeps the CronJob's.
-func (a *MySQLBackupAdapter) triggerRun(ctx context.Context, inst *domain.DatabaseInstance, deadline time.Duration) (BackupRef, error) {
+// TriggerAfterLoss is TriggerManual for the platform's own retries: a try that does not start
+// leaves no entry in the customer's backup list.
+func (a *MySQLBackupAdapter) TriggerAfterLoss(ctx context.Context, inst *domain.DatabaseInstance) error {
+	_, err := a.triggerRun(ctx, inst, 0, true)
+	return err
+}
+
+// triggerRun is TriggerManual with the Job's own deadline; 0 keeps the CronJob's. forgetUnstarted
+// removes the entry of a run whose Job could not be made instead of listing it as failed.
+func (a *MySQLBackupAdapter) triggerRun(ctx context.Context, inst *domain.DatabaseInstance, deadline time.Duration,
+	forgetUnstarted bool) (BackupRef, error) {
 	cron, err := a.kube.GetCRD(ctx, k8s.CronJobGVR, inst.Namespace, k8s.MySQLBackupCronJobName(inst.Infra))
 	if err != nil {
 		return BackupRef{}, fmt.Errorf("the project's backup schedule is not running: %w", err)
@@ -141,7 +157,7 @@ func (a *MySQLBackupAdapter) triggerRun(ctx context.Context, inst *domain.Databa
 			}
 			if err := a.kube.ApplyCRD(ctx, k8s.JobGVR, inst.Namespace, job); err != nil {
 				return errors.Join(fmt.Errorf("start the backup: %w", err),
-					a.records.UpdateStatus(ctx, job.GetName(), backupStatusFailed))
+					a.dropUnstarted(ctx, inst.ProjectID, job.GetName(), forgetUnstarted))
 			}
 			return nil
 		})
@@ -400,4 +416,12 @@ func (a *MySQLBackupAdapter) backupJobs(ctx context.Context, inst *domain.Databa
 		}
 	}
 	return jobs, nil
+}
+
+// dropUnstarted settles the entry of a run that never started.
+func (a *MySQLBackupAdapter) dropUnstarted(ctx context.Context, projectID, jobName string, forget bool) error {
+	if forget {
+		return a.records.DeleteRecords(ctx, projectID, []string{jobName})
+	}
+	return a.records.UpdateStatus(ctx, jobName, backupStatusFailed)
 }
