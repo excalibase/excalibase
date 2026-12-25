@@ -129,6 +129,9 @@ type InPlaceProjects interface {
 	// ReapplyAccess puts the filed passwords and the revoked API keys back
 	// on the recovered database: the backup carries those of its own time.
 	ReapplyAccess(ctx context.Context, inst *domain.DatabaseInstance) error
+	// EndAppSignIns ends the sessions, one-time links and codes of the project's
+	// app users: the backup brings back those of its own time. API keys stay.
+	EndAppSignIns(ctx context.Context, inst *domain.DatabaseInstance) error
 	// AnnounceDatabaseReplaced tells the data plane to drop what it cached
 	// about the project's tables: they are now the backup's.
 	AnnounceDatabaseReplaced(ctx context.Context, projectID string)
@@ -330,7 +333,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		return err
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
-	cause := r.replace(ctx, cluster, inst, target)
+	cause := r.replace(ctx, cluster, inst, target, false)
 	// Read after the replace, which records where the database stands now; the
 	// row's sentence is from here the one that names this try's copy.
 	row := *inst
@@ -554,8 +557,10 @@ type safetyBackup struct {
 }
 
 // replace swaps the database and proves the result: credentials back as
-// filed, a query answered with them, and replication running again.
-func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, target map[string]interface{}) error {
+// filed, the app users signed out (not on the copy put back), a query answered
+// with them, and replication running again.
+func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance, target map[string]interface{},
+	putBack bool) error {
 	// Its replication session would hold the old database's shutdown open,
 	// and the slot it reads does not survive a recovery anyway.
 	if err := r.projects.StopReplication(ctx, inst); err != nil {
@@ -576,6 +581,12 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 		log.Printf(restoreLogLine, inst.ProjectID, err)
 	} else if err != nil {
 		return fmt.Errorf("reapply access: %w", err)
+	}
+	// The copy put back was taken with writes stopped: its sign-ins are the ones there were (EXC-1292).
+	if !putBack {
+		if err := r.projects.EndAppSignIns(ctx, inst); err != nil {
+			return fmt.Errorf("end the app users' sign-ins: %w", err)
+		}
 	}
 	// Only now that its logins match may customers sign in; the probe signs in as one (EXC-1293).
 	if err := cluster.AdmitCustomers(ctx, inst); err != nil {
@@ -624,7 +635,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	case err != nil:
 		return r.stopKept(ctx, inst, safety, errors.Join(cause, err))
 	}
-	err = r.replace(ctx, cluster, inst, safety.target)
+	err = r.replace(ctx, cluster, inst, safety.target, true)
 	if errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	} else if errors.Is(err, errRunLost) {

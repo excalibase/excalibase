@@ -119,6 +119,8 @@ func (w *inPlaceWorld) ReapplyAccess(context.Context, *domain.DatabaseInstance) 
 	return w.step("reapply-credentials")
 }
 
+func (w *inPlaceWorld) EndAppSignIns(context.Context, *domain.DatabaseInstance) error { return nil }
+
 func (w *inPlaceWorld) AnnounceDatabaseReplaced(context.Context, string) { w.record("announce") }
 
 func (w *inPlaceWorld) InPlaceRecoveryTarget(_ context.Context, _ *domain.DatabaseInstance, req domain.RestoreRequest) (map[string]interface{}, error) {

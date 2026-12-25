@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -23,9 +24,15 @@ type accessReal struct {
 	svc *ProvisioningService
 	// cameBack is what the restored database held before the step ran.
 	cameBack func()
+	// failOnce fails the step of one replaced database, which puts the one before back.
+	failOnce bool
 }
 
 func (a *accessReal) ReapplyAccess(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if a.failOnce {
+		a.failOnce = false
+		return errors.New("down")
+	}
 	a.cameBack()
 	return a.svc.reapplyKeyRevokes(ctx, inst)
 }
@@ -40,6 +47,8 @@ type keyedDatabase struct {
 	network func() string
 	// dropTable and makeTable take the key table away and bring it back empty, numbering from 1.
 	dropTable, makeTable, addLaterKey string
+	// dropAuth takes away everything sign-in made.
+	dropAuth string
 }
 
 func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld, restorer *InPlaceRestore,
@@ -92,6 +101,7 @@ func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld,
 		t.Fatal(err)
 	}
 	laterKeysSurvive(ctx, t, svc, project, record, db)
+	restoreEndsSignIns(ctx, t, world, restorer, svc, cluster, db)
 }
 
 // turnsTheNetworkAway: the database just restored takes no login over the network, whatever the password.
@@ -194,6 +204,7 @@ func postgresRestoreKeepsRevokes(t *testing.T, documentDB bool) {
 			return fmt.Sprintf("SELECT count(*) FROM auth.api_keys WHERE id = %d AND revoked_at IS NULL;", id)
 		},
 		counter:     func(int) string { return "SELECT max(id) FROM auth.api_keys;" },
+		dropAuth:    "DROP SCHEMA auth CASCADE;",
 		dropTable:   "ALTER TABLE auth.api_keys RENAME TO api_keys_aside; ALTER SEQUENCE auth.api_keys_id_seq RENAME TO api_keys_aside_seq;",
 		makeTable:   "CREATE TABLE auth.api_keys (id BIGSERIAL PRIMARY KEY, key_hash VARCHAR(64), key_prefix VARCHAR(24), key_type VARCHAR(16), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), revoked_at TIMESTAMPTZ);",
 		addLaterKey: "INSERT INTO auth.api_keys (key_hash, key_prefix, key_type, created_at) VALUES (md5(random()::text), 'esk', 'secret', now() + interval '1 hour');",
@@ -252,6 +263,7 @@ func TestARestoreInPlaceKeepsRevokedKeysRevoked_MySQL(t *testing.T) {
 			return fmt.Sprintf("SELECT COUNT(*) FROM auth.api_keys WHERE id = %d AND revoked_at IS NULL;", id)
 		},
 		counter:     func(int) string { return "SELECT MAX(id) FROM auth.api_keys;" },
+		dropAuth:    "DROP DATABASE auth;",
 		dropTable:   "DROP TABLE auth.api_keys;",
 		makeTable:   "CREATE TABLE auth.api_keys (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, key_hash VARCHAR(64), key_prefix VARCHAR(24), key_type VARCHAR(16), created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), revoked_at DATETIME(6) NULL);",
 		addLaterKey: "INSERT INTO auth.api_keys (key_hash, key_prefix, key_type, created_at) VALUES (MD5(RAND()), 'esk', 'secret', UTC_TIMESTAMP(6) + INTERVAL 1 HOUR);",

@@ -64,6 +64,25 @@ func (s *ProvisioningService) ReapplyAccess(ctx context.Context, inst *domain.Da
 	return passwords
 }
 
+// EndAppSignIns ends the sign-ins a restored database brought back. See InPlaceProjects.
+func (s *ProvisioningService) EndAppSignIns(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if inst.DBType == domain.MySQL {
+		mysql, err := s.mysqlServerOf()
+		if err != nil {
+			return err
+		}
+		_, err = mysql.RunAccessSQL(ctx, inst.Namespace, inst.ProjectID, provisioner.MySQLEndUserSignInsEndSQL)
+		return err
+	}
+	_, err := s.postgresAccessBatch(ctx, inst, postgresEndSignInsSQL())
+	return err
+}
+
+// postgresEndSignInsSQL is the batch of EndAppSignIns. Triggers stay off: the batch is a superuser's.
+func postgresEndSignInsSQL() string {
+	return pgroles.PinnedSearchPath + postgresAccessSessionSQL + endUserSignInsEndSQL
+}
+
 // readRecordsAhead reads what a restore applies while the database is still there, so a record that cannot be
 // read refuses the restore with nothing touched. The revokes read are kept until the returned release.
 func (s *ProvisioningService) readRecordsAhead(ctx context.Context, inst *domain.DatabaseInstance, release func()) (func(), error) {
@@ -208,12 +227,15 @@ func (s *ProvisioningService) postgresAccessBatch(ctx context.Context, inst *dom
 	return "", ErrCredentialRotationUnavailable
 }
 
+// postgresAccessSessionSQL lets a batch write to a database left read only, with no trigger running in it.
+const postgresAccessSessionSQL = "SET default_transaction_read_only = off;\nSET session_replication_role = replica;\n"
+
 // postgresKeyRevokesSQL revokes the keys on record that the database holds as live, and moves the key counter
 // past every number seen, so a new key never takes a revoked one's. Triggers stay off: the batch is a superuser's.
 func postgresKeyRevokesSQL(wanted keyRevokes) string {
 	var sql strings.Builder
 	sql.WriteString(pgroles.PinnedSearchPath)
-	sql.WriteString("SET default_transaction_read_only = off;\nSET session_replication_role = replica;\n")
+	sql.WriteString(postgresAccessSessionSQL)
 	sql.WriteString("SELECT to_regclass('auth.api_keys') IS NOT NULL AS has_keys \\gset\n\\if :has_keys\n")
 	if len(wanted.revoked) > 0 {
 		rows := make([]string, 0, len(wanted.revoked))

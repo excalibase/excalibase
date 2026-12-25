@@ -557,6 +557,19 @@ the running job counts as a project until the copy is registered, so nothing
 created meanwhile can take the slot. A plan that is full answers 409
 `project_limit_reached` at submission.
 
+### What a restore of the same project does to sign-ins
+
+Everyone using the app signs in again, and users deleted or passwords changed
+since the restore point come back as they were.
+
+Before the database opens, the platform deletes the sessions, refresh tokens,
+emailed links and one-time codes the backup brought back (Postgres, DocumentDB
+and MySQL). API keys are not touched by this step: a valid key still works and
+a revoked one stays revoked. An access token already issued is checked by its
+signature only, so it keeps working until it expires (one hour unless
+`ACCESS_TTL` was changed). If the step fails, the restore fails. A failed
+restore that puts the database from before it back ends no sign-ins.
+
 ### K8s mode (CNPG + Barman Cloud plugin → R2)
 
 Backups go through the CloudNativePG Barman Cloud plugin (CNPG-I), installed
