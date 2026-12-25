@@ -90,14 +90,19 @@ func exactSentence(format string) *regexp.Regexp {
 	return regexp.MustCompile(`^` + strings.ReplaceAll(quoted, "%s", backupIDPattern) + `$`)
 }
 
-// publicFailureMessage is text when it is one of our own sentences, else "".
+// publicFailureMessage is text when it is one of our own sentences, else "", naming a backup as a customer does.
 func publicFailureMessage(text string) string {
+	return domain.ShownBackupID(ownSentence(text))
+}
+
+// ownSentence is text when it is one of our own sentences, else "".
+func ownSentence(text string) string {
 	for _, added := range []*regexp.Regexp{alsoCopiedPattern, checkedCopyPattern, laterRowsPattern} {
 		also := added.FindStringSubmatch(text)
 		if also == nil {
 			continue
 		}
-		if publicFailureMessage(also[1]) == "" {
+		if ownSentence(also[1]) == "" {
 			return ""
 		}
 		return text

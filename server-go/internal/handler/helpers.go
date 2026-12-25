@@ -164,6 +164,7 @@ func httpError(w http.ResponseWriter, msg string, code int) {
 			w.Header().Set("Retry-After", "60")
 		}
 	}
+	msg = domain.ShownBackupID(msg)
 	w.Header().Set(hdrContentType, mimeJSON)
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -191,7 +192,7 @@ func safeErrorIn(err error, namespaces ...string) string {
 		msg = msg[:idx]
 	}
 	// Scrub before truncating so a half-cut host cannot slip through; the raw error is in the log.
-	msg = domain.ScrubClusterText(msg, namespaces...)
+	msg = domain.ShownBackupID(domain.ScrubClusterText(msg, namespaces...))
 	if len(msg) > 200 {
 		msg = msg[:200]
 	}

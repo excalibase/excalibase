@@ -170,6 +170,9 @@ func visibleTo(ctx context.Context, inst *domain.DatabaseInstance) *domain.Datab
 		return &shown
 	}
 	customer := shown
+	customer.SavedCopies = shownSavedCopies(shown.SavedCopies)
+	customer.RestoredFromBackupID = domain.ShownBackupID(shown.RestoredFromBackupID)
+	customer.PauseBackupID = domain.ShownBackupID(shown.PauseBackupID)
 	customer.CurrentStep, customer.FailureStep = customerStep(inst.CurrentStep), customerStep(inst.FailureStep)
 	customer.DeletionError = deletionErrorForCaller(ctx, inst.DeletionError, inst.Namespace)
 	customer.Host, customer.ReadOnlyHost, customer.Namespace = "", "", ""

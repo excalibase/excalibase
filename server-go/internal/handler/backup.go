@@ -84,7 +84,7 @@ func (h *BackupHandler) TriggerBackup(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, result)
+	writeJSON(w, shownBackup(result))
 }
 
 func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +109,7 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	body := map[string]interface{}{
-		"backups":       backups,
+		"backups":       shownBackups(backups),
 		"backupEnabled": backupEnabled,
 		"schedule":      schedule,
 		"retentionDays": retentionDays,
@@ -127,7 +127,7 @@ func (h *BackupHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
 		if point, err := h.svc.LatestRestorePoint(r.Context(), projectID); err != nil {
 			log.Printf("backup list %s: latest restore point: %v", projectID, err)
 		} else if point != nil {
-			body["latestBackup"] = map[string]string{"id": point.ID, "at": backupInstant(*point)}
+			body["latestBackup"] = map[string]string{"id": domain.ShownBackupID(point.ID), "at": backupInstant(*point)}
 		} else {
 			body["latestBackup"] = nil
 		}
@@ -174,6 +174,9 @@ func (h *BackupHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	if inst == nil {
 		httpError(w, "project not found", http.StatusNotFound)
 		return
+	}
+	if inst.DBType == domain.MySQL {
+		req.BackupID = domain.FiledBackupID(req.BackupID, k8s.MySQLBackupCronJobName(inst.Infra))
 	}
 	if inst.DocumentDB && !h.documentDBEnabled {
 		httpError(w, service.ErrDocumentDBNotInstalled.Error(), http.StatusConflict)
@@ -342,7 +345,7 @@ func inPlaceRefusal(svc *service.BackupService, inst *domain.DatabaseInstance) e
 func inPlaceFailureMessage(err error) string {
 	var outcome *service.InPlaceRestoreError
 	if errors.As(err, &outcome) {
-		return outcome.Public
+		return domain.ShownBackupID(outcome.Public)
 	}
 	return safeError(err)
 }
@@ -406,7 +409,8 @@ func (h *BackupHandler) scrubbedJob(job *domain.RestoreJob, namespace string) *d
 		return nil
 	}
 	scrubbed := *job
-	scrubbed.FailureReason = domain.ScrubClusterText(job.FailureReason, namespace)
+	scrubbed.FailureReason = domain.ShownBackupID(domain.ScrubClusterText(job.FailureReason, namespace))
+	scrubbed.TargetValue = domain.ShownBackupID(job.TargetValue)
 	return &scrubbed
 }
 
