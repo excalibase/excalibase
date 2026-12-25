@@ -149,6 +149,7 @@ func TestOldestStateAges_RetryStartsAgain(t *testing.T) {
 // An install that already has a stuck project counts it from the upgrade, never from longer than it was
 // there, and the step back down leaves the previous release its own schema.
 func TestOldestStateAges_UpgradeCountsFromTheMigration(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if err := store.migrateTo(208); err != nil {
 		t.Fatal(err)

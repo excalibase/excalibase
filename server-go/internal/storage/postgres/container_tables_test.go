@@ -17,6 +17,7 @@ func columnExists(t *testing.T, store *Store, table, column string) bool {
 // A table that already has a container_id of its own (host_log_cursors had: the Docker
 // container) must be found before a migration silently skips its ADD COLUMN IF NOT EXISTS.
 func TestNoContainerTableHasItsTargetColumnBeforeTheMigration(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	if err := store.migrateTo(containerTablesPrior); err != nil {
 		t.Fatal(err)
