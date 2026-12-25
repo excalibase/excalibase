@@ -99,7 +99,7 @@ func TestEnsureDenoRuntime_ExistingRuntimeWithoutTheFenceWaitGetsIt(t *testing.T
 func TestDenoFenceScript(t *testing.T) {
 	deno, err := exec.LookPath("deno")
 	if err != nil {
-		t.Skip("no deno binary on this host")
+		missingTool(t, "no deno binary on this host")
 	}
 	answering := listen(t)
 	closed := closedAddress(t)

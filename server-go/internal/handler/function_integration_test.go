@@ -502,6 +502,7 @@ func assertSinceFilterEmpty(t *testing.T, r chi.Router, logs []edgefn.LogEntry, 
 }
 
 func TestFnE2E_InfiniteLoopWorkerTerminated(t *testing.T) {
+	t.Parallel()
 	r, base, cleanup := setupFnE2E(t)
 	defer cleanup()
 

@@ -31,6 +31,7 @@ CREATE EVENT kept_tick ON SCHEDULE EVERY 1 DAY DISABLE DO DELETE FROM audit;
 //
 // Run: go test -tags=integration ./internal/service/ -run TestAHeldBackupOfARealMySQLDatabase -v
 func TestAHeldBackupOfARealMySQLDatabase(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)

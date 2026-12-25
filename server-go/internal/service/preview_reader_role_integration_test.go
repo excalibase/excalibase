@@ -17,10 +17,12 @@ import (
 // 14, with read-only turned off), is replaced by a second grant, and is gone with its sessions once revoked.
 
 func TestPreviewReaderRoleOnPostgres14(t *testing.T) {
+	t.Parallel()
 	previewReaderSuite(t, testimages.Postgres14Alpine)
 }
 
 func TestPreviewReaderRoleOnPostgres17(t *testing.T) {
+	t.Parallel()
 	previewReaderSuite(t, testimages.Postgres17Alpine)
 }
 

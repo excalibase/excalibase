@@ -25,6 +25,7 @@ import (
 //
 // Run: go test -tags=integration ./internal/service/ -run TestHostMySQLBackup -v
 func TestHostMySQLBackupRestoresToAPointAndInPlace(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)
@@ -104,6 +105,7 @@ func TestHostMySQLBackupRestoresToAPointAndInPlace(t *testing.T) {
 //
 // Run: go test -tags=integration ./internal/service/ -run TestHostMySQLShipped -v
 func TestHostMySQLShippedBinlogsReachPastTheLastBackup(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)

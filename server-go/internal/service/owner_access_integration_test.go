@@ -13,7 +13,10 @@ import (
 // The project's own login (the one DATABASE_URL carries into its containers)
 // must be able to use those tables, and still reach nothing of the platform.
 
-func TestOwnerAccessOnPostgres15(t *testing.T) { ownerAccessSuite(t, testimages.Postgres15Alpine) }
+func TestOwnerAccessOnPostgres15(t *testing.T) {
+	t.Parallel()
+	ownerAccessSuite(t, testimages.Postgres15Alpine)
+}
 
 func TestOwnerAccessOnPostgres17(t *testing.T) { ownerAccessSuite(t, testimages.Postgres17Alpine) }
 

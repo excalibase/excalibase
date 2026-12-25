@@ -32,6 +32,7 @@ func auditRows(t *testing.T, appDB *sql.DB) int {
 }
 
 func TestAScriptThatCommitsItselfIsNotRetriedByQuery(t *testing.T) {
+	t.Parallel()
 	appDB, introspector, cleanup := partialCommitFixture(t)
 	defer cleanup()
 	// The pool's startup lock_timeout, which is what applies after the script's own COMMIT.
@@ -52,6 +53,7 @@ func TestAScriptThatCommitsItselfIsNotRetriedByQuery(t *testing.T) {
 }
 
 func TestAScriptThatCommitsItselfIsNotRetriedByDDL(t *testing.T) {
+	t.Parallel()
 	appDB, introspector, cleanup := partialCommitFixture(t)
 	defer cleanup()
 	result := introspector.ExecuteDDL(context.Background(), appDB, committedThenLocked)

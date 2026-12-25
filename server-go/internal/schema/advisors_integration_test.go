@@ -14,6 +14,7 @@ const (
 )
 
 func TestIntegration_AdvisorPerformance_UnindexedFK(t *testing.T) {
+	t.Parallel()
 	superDB, _, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -79,6 +80,7 @@ func TestIntegration_AdvisorPerformance_NoPrimaryKey(t *testing.T) {
 }
 
 func TestIntegration_AdvisorPerformance_DuplicateIndex(t *testing.T) {
+	t.Parallel()
 	superDB, _, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -153,6 +155,7 @@ func TestIntegration_AdvisorSecurity_PolicyExistsRLSDisabled(t *testing.T) {
 }
 
 func TestIntegration_AdvisorSecurity_RLSEnabledNoPolicy(t *testing.T) {
+	t.Parallel()
 	superDB, _, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -186,6 +189,7 @@ func TestIntegration_AdvisorSecurity_RLSEnabledNoPolicy(t *testing.T) {
 }
 
 func TestIntegration_AdvisorSecurity_RLSDisabledInPublic(t *testing.T) {
+	t.Parallel()
 	superDB, _, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -214,6 +218,7 @@ func TestIntegration_AdvisorSecurity_RLSDisabledInPublic(t *testing.T) {
 }
 
 func TestIntegration_AdvisorSecurity_SecurityDefinerFunction(t *testing.T) {
+	t.Parallel()
 	superDB, _, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -253,6 +258,7 @@ func TestIntegration_AdvisorSecurity_SecurityDefinerFunction(t *testing.T) {
 }
 
 func TestIntegration_AdvisorPerformance_ReturnsAllRuleTypes(t *testing.T) {
+	t.Parallel()
 	superDB, _, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -298,6 +304,7 @@ func TestIntegration_AdvisorPerformance_ReturnsAllRuleTypes(t *testing.T) {
 }
 
 func TestIntegration_AdvisorSecurity_ReturnsAllRuleTypes(t *testing.T) {
+	t.Parallel()
 	superDB, _, cleanup := setupPG(t)
 	defer cleanup()
 

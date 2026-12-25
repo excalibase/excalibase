@@ -17,6 +17,7 @@ import (
 // EXC-1232: a database container has its closed change files shipped through the engine proxy, also when
 // it takes no exec (stopped, crashed, paused).
 func TestClosedChangeFilesAreShippedThroughTheProxy(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	sdk, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())

@@ -24,10 +24,12 @@ import (
 // taken back from excalibase_app before anything the owner can break.
 
 func TestRoleReconcileWithstandsTheOwner_Postgres15(t *testing.T) {
+	t.Parallel()
 	roleReconcileAttackSuite(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, testimages.Postgres15Alpine) }, "15")
 }
 
 func TestRoleReconcileWithstandsTheOwner_CNPGPostgres17(t *testing.T) {
+	t.Parallel()
 	roleReconcileAttackSuite(t, func(t *testing.T) *rolePostgres { return startCNPGRolePostgres(t, "17") }, "17")
 }
 
@@ -204,10 +206,12 @@ func (p *rolePostgres) execOutput(ctx context.Context, cmd []string) (string, er
 // "admin", a dependent object in another schema, and a catalog row the second
 // script needs.
 func TestRoleReconcileTerminatesALockHolder_Postgres15(t *testing.T) {
+	t.Parallel()
 	lockHolderSuite(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, testimages.Postgres15Alpine) }, 15)
 }
 
 func TestRoleReconcileTerminatesALockHolder_CNPGPostgres17(t *testing.T) {
+	t.Parallel()
 	lockHolderSuite(t, func(t *testing.T) *rolePostgres { return startCNPGRolePostgres(t, "17") }, 17)
 }
 

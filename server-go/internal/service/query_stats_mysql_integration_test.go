@@ -80,6 +80,7 @@ func mustExecMySQL(t *testing.T, db *sql.DB, statement string) {
 // databases' statements never come back and the customer's admin cannot read
 // the table at all.
 func TestIntegration_SlowQueriesOnMySQLAreTheProjectDatabasesOnly(t *testing.T) {
+	t.Parallel()
 	server := startStatsMySQL(t)
 	root := server.connect(t, "root", "root-pw", "", true)
 	mustExecMySQL(t, root, provisioner.MySQLPlatformUsersSQL("shop", provisioner.MySQLPasswords{

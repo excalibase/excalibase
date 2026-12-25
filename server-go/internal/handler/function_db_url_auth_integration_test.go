@@ -17,6 +17,7 @@ import (
 // EXC-628: the login a function is handed (the project's runtime login, EXC-765)
 // cannot read the project's end-user auth tables, which only auth_admin reaches.
 func TestFunctionDBURL_CannotReadTheAuthTables(t *testing.T) {
+	t.Parallel()
 	db, logins := startProjectPG(t)
 	mustExecE2E(t, db, `CREATE ROLE tenant_owner LOGIN PASSWORD 'owner-pass'`)
 	mustExecE2E(t, db, `ALTER DATABASE tenant OWNER TO tenant_owner`)

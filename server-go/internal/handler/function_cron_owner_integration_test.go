@@ -71,6 +71,7 @@ func (f ownerFixture) owner(t *testing.T, job string) string {
 }
 
 func TestDeploy_AJobNameOfAnotherFunctionIsRefusedAndNothingChanges(t *testing.T) {
+	t.Parallel()
 	f := newOwnerFixture(t)
 	f.mustDeploy(t, "a", inlineJob("a", "tick", "a-one"))
 	f.mustDeploy(t, "b", inlineJob("b", "own", "b-one"))
@@ -107,6 +108,7 @@ func TestDeploy_AReportedJobNameOfAnotherFunctionPutsTheOldVersionBack(t *testin
 }
 
 func TestDelete_FreesTheFunctionsJobNames(t *testing.T) {
+	t.Parallel()
 	f := newOwnerFixture(t)
 	f.mustDeploy(t, "a", inlineJob("a", "tick", "a-one"))
 

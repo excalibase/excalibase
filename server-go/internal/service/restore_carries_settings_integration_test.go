@@ -169,6 +169,7 @@ func assertCopyCarriesTheSourcesAPISettings(ctx context.Context, t *testing.T, p
 //
 // Run: go test -tags=integration ./internal/service/ -run TestHostMySQLRestoredCopyCarries -v
 func TestHostMySQLRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)

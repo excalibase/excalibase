@@ -46,6 +46,7 @@ func boundedTestContext(t *testing.T) context.Context {
 }
 
 func TestIntegration_RowWritesBehindALockSayBusy(t *testing.T) {
+	t.Parallel()
 	_, appDB, _ := lockedRowTable(t)
 	catalog := NewIntrospector().WithLockPolicy(quickPolicy)
 	ctx := boundedTestContext(t)
@@ -69,6 +70,7 @@ func TestIntegration_RowWritesBehindALockSayBusy(t *testing.T) {
 }
 
 func TestIntegration_RowWriteRetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	t.Parallel()
 	_, appDB, release := lockedRowTable(t)
 	appDB.SetMaxOpenConns(1)
 	time.AfterFunc(500*time.Millisecond, release)
@@ -89,6 +91,7 @@ func TestIntegration_RowWriteRetrySucceedsOnceTheLockIsReleased(t *testing.T) {
 }
 
 func TestIntegration_MySQL_RowWritesBehindALockSayBusy(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	holdKVRow(t, single, script)
 	catalog := NewMySQLCatalog().WithLockPolicy(mysqlQuickPolicy)
@@ -118,6 +121,7 @@ func TestIntegration_MySQL_RowWritesBehindALockSayBusy(t *testing.T) {
 }
 
 func TestIntegration_MySQL_RowWriteRetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlKV(t)
 	release := holdKVRow(t, single, script)
 	time.AfterFunc(1500*time.Millisecond, release)

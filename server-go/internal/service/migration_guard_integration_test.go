@@ -93,6 +93,7 @@ func TestApplyMigration_RefusesAVersionAlreadyApplied(t *testing.T) {
 }
 
 func TestApplyMigration_RefusesAnEditedMigrationAndRunsNothing(t *testing.T) {
+	t.Parallel()
 	env := newGuardEnv(t)
 	if _, err := env.apply(t, "V1", "CREATE TABLE a (id int)"); err != nil {
 		t.Fatal(err)
@@ -107,6 +108,7 @@ func TestApplyMigration_RefusesAnEditedMigrationAndRunsNothing(t *testing.T) {
 }
 
 func TestApplyMigration_AFailureRollsBackWholeAndHoldsNoVersion(t *testing.T) {
+	t.Parallel()
 	env := newGuardEnv(t)
 	rec, err := env.apply(t, "V1", "CREATE TABLE half (id int); INSERT INTO nowhere VALUES (1)")
 	if err != nil || rec.Status != "FAILED" {

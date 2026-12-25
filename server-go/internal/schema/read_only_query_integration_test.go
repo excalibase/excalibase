@@ -13,6 +13,7 @@ import (
 // nothing it is handed can write, whether directly, through a data-modifying
 // WITH, or by ending the read-only transaction and starting another.
 func TestIntegration_ExecuteReadOnlyQuery(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -103,6 +104,7 @@ func TestIntegration_ExecuteReadOnlyQuery_LeavesNoSessionBehind(t *testing.T) {
 // functions that act outside the transaction: signalling other sessions,
 // writing over another connection, server files.
 func TestIntegration_ExecuteReadOnlyQuery_RefusesSideEffectFunctions(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	for _, statement := range []string{
@@ -120,6 +122,7 @@ func TestIntegration_ExecuteReadOnlyQuery_RefusesSideEffectFunctions(t *testing.
 }
 
 func TestIntegration_ExecuteReadOnlyQuery_IsBounded(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	started := time.Now()

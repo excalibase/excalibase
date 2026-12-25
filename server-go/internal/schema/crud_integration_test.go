@@ -13,6 +13,7 @@ import (
 // --- Tables CRUD ---
 
 func TestIntegration_CreateTable(t *testing.T) {
+	t.Parallel()
 	superDB, appDB, cleanup := setupPG(t)
 	_ = superDB
 	defer cleanup()
@@ -93,6 +94,7 @@ func assertTableAbsent(t *testing.T, i *Introspector, db *sql.DB, ctx context.Co
 }
 
 func TestIntegration_UpdateTable(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -190,6 +192,7 @@ func TestIntegration_DropTable(t *testing.T) {
 // --- Columns CRUD ---
 
 func TestIntegration_AddColumn(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -540,6 +543,7 @@ func mustGetExtensions(t *testing.T, i *Introspector, db *sql.DB, ctx context.Co
 // --- Policies ---
 
 func TestIntegration_Policies(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 

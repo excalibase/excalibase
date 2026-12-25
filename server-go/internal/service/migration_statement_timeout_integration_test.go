@@ -18,6 +18,7 @@ func (e guardEnv) planLimit(t *testing.T, alterRole string) {
 }
 
 func TestApplyMigration_RunsPastThePlansStatementLimit(t *testing.T) {
+	t.Parallel()
 	env := newGuardEnv(t)
 	env.planLimit(t, "ALTER ROLE excalibase_app SET statement_timeout = '1s'")
 	env.svc.statementTimeout = 10 * time.Second
@@ -33,6 +34,7 @@ func TestApplyMigration_RunsPastThePlansStatementLimit(t *testing.T) {
 }
 
 func TestApplyMigration_ACutMigrationSaysWhichLimitAndWhatToDo(t *testing.T) {
+	t.Parallel()
 	env := newGuardEnv(t)
 	env.planLimit(t, "ALTER ROLE excalibase_app SET statement_timeout = '30s'")
 	env.svc.statementTimeout = time.Second

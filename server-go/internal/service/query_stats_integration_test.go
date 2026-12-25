@@ -147,6 +147,7 @@ func statsService(pg *rolePostgres) *QueryStatsService {
 }
 
 func TestIntegration_SlowQueriesArePostgresProjectRolesOnly(t *testing.T) {
+	t.Parallel()
 	for name, start := range map[string]func(*testing.T) *rolePostgres{
 		"postgres 16":            startStatsPostgres,
 		"oldest catalogued CNPG": startStatsCNPGPostgres,
@@ -275,6 +276,7 @@ END $$`)
 // EXC-1254: the owner drops the public schema and makes it again, which takes
 // the extension with it; turning statistics on brings it back with no restart.
 func TestIntegration_EnableQueryStatsAfterThePublicSchemaWasRemade(t *testing.T) {
+	t.Parallel()
 	for name, start := range map[string]func(*testing.T) *rolePostgres{
 		"postgres 16":            startStatsPostgres,
 		"oldest catalogued CNPG": startStatsCNPGPostgres,

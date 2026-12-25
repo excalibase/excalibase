@@ -59,6 +59,7 @@ func singleHostStatsService(pg *rolePostgres) *QueryStatsService {
 }
 
 func TestIntegration_SingleHostSlowQueriesReadTheMaintenanceDatabase(t *testing.T) {
+	t.Parallel()
 	pg := startStatsPostgres(t)
 	singleHostStatsWorkload(t, pg)
 	svc := singleHostStatsService(pg)

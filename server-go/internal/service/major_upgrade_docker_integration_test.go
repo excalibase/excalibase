@@ -164,6 +164,7 @@ func (l *liveUpgrade) login(ctx context.Context, t *testing.T, namespace string)
 }
 
 func TestSingleHostMajorUpgradeMovesTheDatabaseTo17(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	live := newLiveUpgrade(ctx, t)
@@ -241,6 +242,7 @@ func TestSingleHostMajorUpgradeMovesTheDatabaseTo17(t *testing.T) {
 }
 
 func TestSingleHostMajorUpgradePutsTheOldVersionBackWhenTheLoadFails(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	live := newLiveUpgrade(ctx, t)

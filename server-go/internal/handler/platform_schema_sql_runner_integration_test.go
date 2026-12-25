@@ -19,6 +19,7 @@ import (
 // the excalibase schema is refused by Postgres, and so is any read of the
 // project's auth tables, which only auth_admin reaches (EXC-628).
 func TestStudioSQLRunner_PlatformSchemaIsReadOnlyToCustomerSQL(t *testing.T) {
+	t.Parallel()
 	db, creds := startProjectPG(t)
 	opener := wiringOpener(t, creds, "ACTIVE")
 	authAdmin := openWiringDB(t, creds["auth_admin"])

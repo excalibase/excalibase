@@ -22,6 +22,7 @@ import (
 //
 // Run: go test -tags=integration ./internal/service/ -run TestARunningCopyRunsOnItsOwnSlot -v
 func TestARunningCopyRunsOnItsOwnSlot(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	platform := startPlatformPostgres(ctx, t)

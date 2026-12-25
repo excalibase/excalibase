@@ -153,6 +153,7 @@ func fillUntilRefused(ctx context.Context, t *testing.T, db *sql.DB, check func(
 }
 
 func TestAFillingDiskLeavesTheDatabaseUpAndReadable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pg, db := startSmallDiskPostgres(t)
 	svc, _, mock := setupClusterChangeTest(t)

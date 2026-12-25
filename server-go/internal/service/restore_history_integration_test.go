@@ -150,8 +150,9 @@ func (h *restoredHistory) run(t *testing.T) {
 }
 
 func TestARestoreToAMomentFollowsTheLiveHistory_Postgres(t *testing.T) {
+	t.Parallel()
 	for _, documentDB := range []bool{false, true} {
-		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { postgresRestoreHistory(t, documentDB) })
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { t.Parallel(); postgresRestoreHistory(t, documentDB) })
 	}
 }
 
@@ -226,6 +227,7 @@ func postgresRestoreHistory(t *testing.T, documentDB bool) {
 }
 
 func TestARestoreToAMomentFollowsTheLiveHistory_MySQL(t *testing.T) {
+	t.Parallel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)

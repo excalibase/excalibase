@@ -28,10 +28,12 @@ const (
 )
 
 func TestCustomerRolesOnPostgres15(t *testing.T) {
+	t.Parallel()
 	customerRoleSuite(t, testimages.Postgres15Alpine, false)
 }
 
 func TestCustomerRolesOnPostgres17(t *testing.T) {
+	t.Parallel()
 	customerRoleSuite(t, testimages.Postgres17Alpine, true)
 }
 

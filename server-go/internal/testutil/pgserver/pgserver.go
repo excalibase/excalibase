@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
@@ -70,6 +71,18 @@ func (s *server) dsn(database string) string {
 // opens on it has to be closed in a cleanup registered after this call.
 func Database(t testing.TB, template string, prepare func(dsn string) error) string {
 	t.Helper()
+	return database(t, template, prepare, true)
+}
+
+// LooseDatabase is Database for a test of a whole server, whose loops may still hold a session when the test
+// ends: the sessions are ended with the database.
+func LooseDatabase(t testing.TB, template string, prepare func(dsn string) error) string {
+	t.Helper()
+	return database(t, template, prepare, false)
+}
+
+func database(t testing.TB, template string, prepare func(dsn string) error, strict bool) string {
+	t.Helper()
 	mu.Lock()
 	defer mu.Unlock()
 	s, err := running()
@@ -90,7 +103,7 @@ func Database(t testing.TB, template string, prepare func(dsn string) error) str
 	}
 	t.Cleanup(func() {
 		t.Helper()
-		s.drop(t, name, before)
+		s.drop(t, name, before, strict)
 	})
 	return s.dsn(name)
 }
@@ -152,7 +165,7 @@ func start() (*server, error) {
 	port, portErr := container.MappedPort(ctx, "5432/tcp")
 	s := &server{container: container, password: password, templates: map[string]error{}}
 	s.address = fmt.Sprintf("%s:%s", host, port.Port())
-	admin, openErr := sql.Open("postgres", s.dsn("postgres"))
+	admin, openErr := pgkeepalive.OpenDB(s.dsn("postgres"))
 	if err := errors.Join(hostErr, portErr, openErr); err != nil {
 		_ = container.Terminate(ctx)
 		return nil, err
@@ -193,15 +206,19 @@ func (s *server) text(query string, args ...any) (string, error) {
 
 func (s *server) state() (string, error) { return s.text(sharedState) }
 
-// drop fails the test that left a session open or changed the server, and leaves the next one a clean one.
-func (s *server) drop(t testing.TB, name, before string) {
+// drop fails the test that left a session open (when strict) or changed the server, and leaves the next one a clean one.
+func (s *server) drop(t testing.TB, name, before string, strict bool) {
 	t.Helper()
 	mu.Lock()
 	defer mu.Unlock()
 	if s != current {
 		return
 	}
-	left, err := s.text(openSessions, name)
+	var left string
+	var err error
+	if strict {
+		left, err = s.text(openSessions, name)
+	}
 	for deadline := time.Now().Add(sessionGrace); err == nil && left != "" && time.Now().Before(deadline); {
 		time.Sleep(20 * time.Millisecond)
 		left, err = s.text(openSessions, name)

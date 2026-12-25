@@ -46,6 +46,7 @@ func busyPostgres(ctx context.Context, t *testing.T) func(args []string, script 
 }
 
 func TestTheHBAEditNeverLosesItsProgramsPipe_Postgres(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	psql := busyPostgres(ctx, t)

@@ -22,6 +22,7 @@ import (
 // EXC-604: the login a single host hands an app (DATABASE_URL) is the
 // restricted project owner, as on Kubernetes, and reaches no platform table.
 func TestSingleHostAppLoginIsTheRestrictedOwner(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{Host: os.Getenv("DOCKER_HOST")})

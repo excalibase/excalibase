@@ -101,6 +101,7 @@ func suspendAlice(r http.Handler, body string) *httptest.ResponseRecorder {
 }
 
 func TestAdminSuspendRoute_RecordsTheRuleStopsTheAppAndMailsOnce(t *testing.T) {
+	t.Parallel()
 	store, r, box := suspendMailRig(t, true)
 
 	w := suspendAlice(r, `{"reason":"xmrig in the image","reasonCode":"crypto_mining"}`)

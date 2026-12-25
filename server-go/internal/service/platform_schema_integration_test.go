@@ -130,6 +130,7 @@ func TestPlatformSchema_CustomerSQLCannotWriteIt(t *testing.T) {
 }
 
 func TestPlatformSchema_CustomerSQLKeepsItsOwnWork(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 
@@ -146,6 +147,7 @@ func TestPlatformSchema_CustomerSQLKeepsItsOwnWork(t *testing.T) {
 }
 
 func TestPlatformSchema_PlatformRolesStillWriteTheirTables(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -190,6 +192,7 @@ func TestPlatformSchema_PlatformRolesStillWriteTheirTables(t *testing.T) {
 // schema and let it own the scheduler tables. Registering again, which the
 // startup reconcile does, leaves nothing it planted there and nothing it owns.
 func TestPlatformSchema_ReregistrationClearsWhatTheAppRolePlanted(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.admin, `DROP TABLE excalibase.excalibase_scheduled_functions, excalibase.excalibase_cron_jobs`)
@@ -237,6 +240,7 @@ func TestPlatformSchema_ReregistrationClearsWhatTheAppRolePlanted(t *testing.T) 
 // they are not objects there, so they must not make the next registration
 // drop the scheduler's rows, and registration clears them.
 func TestPlatformSchema_AppRoleDefaultPrivilegesDoNotCostTheSchedulerItsRows(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.scheduler, `INSERT INTO excalibase.excalibase_scheduled_functions

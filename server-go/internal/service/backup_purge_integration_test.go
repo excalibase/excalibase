@@ -18,6 +18,7 @@ import (
 // DeleteObjects batching are exercised end to end), and the other project's
 // objects must survive. A second purge is a no-op.
 func TestBackupPurge_LocalStack(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	const bucket = "purge-bucket"
@@ -74,6 +75,7 @@ func put(ctx context.Context, t *testing.T, uploader *AWSS3Uploader, bucket, key
 // TestListObjects_LocalStack: a listing carries each object's size, which is
 // how a MySQL run's size is reported (EXC-586).
 func TestListObjects_LocalStack(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	const bucket = "sizes-bucket"

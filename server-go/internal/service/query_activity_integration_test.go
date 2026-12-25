@@ -54,6 +54,7 @@ func waitForSession(t *testing.T, svc *ActivityService, want func(ActivitySessio
 }
 
 func TestIntegration_ActivityShowsTheLockTreeAndOnlyNormalizedText(t *testing.T) {
+	t.Parallel()
 	for name, start := range map[string]func(*testing.T) *rolePostgres{
 		"postgres 16":            startStatsPostgres,
 		"oldest catalogued CNPG": startStatsCNPGPostgres,
@@ -130,6 +131,7 @@ func assertNoLiteralsAndNoUnseenText(t *testing.T, whole *ActivityReport) {
 }
 
 func TestIntegration_CancelStopsAProjectRoleAndRefusesAPlatformRole(t *testing.T) {
+	t.Parallel()
 	pg := startStatsPostgres(t)
 	statsWorkload(t, pg)
 	svc := activityIntegrationService(pg)
@@ -197,6 +199,7 @@ func assertCancelRefusesAPlatformRole(t *testing.T, pg *rolePostgres, svc *Activ
 // The view reads as the superuser through the engine's exec, which has reserved connection slots: it still
 // answers when ordinary roles have used every other one.
 func TestIntegration_ActivityStillAnswersAtTheConnectionLimit(t *testing.T) {
+	t.Parallel()
 	pg := startStatsPostgresWith(t, "-c", "max_connections=10", "-c", "superuser_reserved_connections=3")
 	statsWorkload(t, pg)
 	svc := activityIntegrationService(pg)
@@ -238,6 +241,7 @@ func TestIntegration_ActivityStillAnswersAtTheConnectionLimit(t *testing.T) {
 // An owner can ALTER DATABASE ... SET search_path with their own schema ahead of pg_catalog. The view and the
 // cancel run as the superuser, so neither may resolve an operator or function to the owner's.
 func TestIntegration_ActivityAndCancelIgnoreAnOwnersSearchPath(t *testing.T) {
+	t.Parallel()
 	pg := startStatsPostgres(t)
 	statsWorkload(t, pg)
 	pg.psql(t, `CREATE SCHEMA evil;
@@ -276,6 +280,7 @@ ALTER DATABASE app SET search_path = evil, pg_catalog;`)
 
 // Running statements come first, an hours-old idle pool after them, and a blocker that falls outside the cap stays.
 func TestIntegration_ActivityOrdersRunningFirstAndKeepsBlockersPastTheCap(t *testing.T) {
+	t.Parallel()
 	pg := startStatsPostgres(t)
 	statsWorkload(t, pg)
 	svc := activityIntegrationService(pg)

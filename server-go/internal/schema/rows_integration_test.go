@@ -29,6 +29,7 @@ func assertRowsResult(t *testing.T, result *RowsResult, wantTotal int64, wantRow
 }
 
 func TestIntegration_GetRows(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -182,6 +183,7 @@ const filterTestSeedSQL = `
 `
 
 func TestIntegration_GetRows_Filter_Equality(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	introspector := NewIntrospector()
@@ -275,6 +277,7 @@ func TestIntegration_GetRows_Filter_Null(t *testing.T) {
 }
 
 func TestIntegration_InsertRow(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -341,6 +344,7 @@ func insertMultipleRows(t *testing.T, i *Introspector, db *sql.DB, ctx context.C
 }
 
 func TestIntegration_UpdateRow(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 

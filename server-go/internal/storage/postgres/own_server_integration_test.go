@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -30,8 +31,11 @@ func TestMain(m *testing.M) {
 
 var ownServerTests sync.Map
 
+// ownServer is the first line of a test that needs a container per call. Such tests share nothing, so
+// they run beside each other.
 func ownServer(t *testing.T) {
 	t.Helper()
+	t.Parallel()
 	ownServerTests.Store(t.Name(), true)
 	t.Cleanup(func() { ownServerTests.Delete(t.Name()) })
 }
@@ -43,6 +47,28 @@ func testDatabase(t *testing.T) string {
 		return ownServerDatabase(t)
 	}
 	return pgserver.Database(t, "platform", Migrate)
+}
+
+// relaxedDatabase is testDatabase without the org guard: most tests seed projects for orgs they never create.
+func relaxedDatabase(t *testing.T) string {
+	t.Helper()
+	top, _, _ := strings.Cut(t.Name(), "/")
+	if _, own := ownServerTests.Load(top); !own {
+		return pgserver.Database(t, "relaxed", migrateRelaxed)
+	}
+	dsn := ownServerDatabase(t)
+	if err := migrateRelaxed(dsn); err != nil {
+		t.Fatal(err)
+	}
+	return dsn
+}
+
+func migrateRelaxed(dsn string) error {
+	store, err := New(dsn)
+	if err != nil {
+		return err
+	}
+	return errors.Join(store.RelaxOrgGuardForTests(), store.CloseForTests())
 }
 
 func ownServerDatabase(t *testing.T) string {

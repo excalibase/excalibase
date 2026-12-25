@@ -143,6 +143,7 @@ func waitUntil(t *testing.T, limit time.Duration, what string, ok func() bool) t
 // Bug 49, the database side: a pod that dies without closing its socket left its
 // LISTEN session on the platform database for the OS default of two hours.
 func TestListener_DatabaseEndsTheSessionOfAPodThatVanished(t *testing.T) {
+	t.Parallel() // Waits out a real timeout on a network and servers of its own.
 	rig := newDeadPeerRig(t)
 	if got := rig.listenSessions(t); got != 1 {
 		t.Fatalf("before the cut: %d LISTEN sessions, want 1", got)
@@ -157,6 +158,7 @@ func TestListener_DatabaseEndsTheSessionOfAPodThatVanished(t *testing.T) {
 // report that notifications may have been missed (nil, which the pusher turns
 // into a resync) and deliver the ones that follow.
 func TestListener_PodNoticesADatabaseThatVanishedThenReconnectsAndTellsItMissedSome(t *testing.T) {
+	t.Parallel() // Waits out a real timeout on a network and servers of its own.
 	rig := newDeadPeerRig(t)
 	dockerNet(t, "disconnect", "-f", rig.net.Name, rig.pg.GetContainerID())
 	took := waitUntil(t, deadPeerBound, "the listener to notice its database is gone", func() bool {

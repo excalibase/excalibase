@@ -42,8 +42,10 @@ func mysqlServer(t *testing.T) (single, script *sql.DB, address string) {
 	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
 		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 			ContainerRequest: testcontainers.ContainerRequest{
-				Image:        mysqlTestImage,
-				Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "root-pw", "MYSQL_DATABASE": "app"},
+				Image: mysqlTestImage,
+				Env:   map[string]string{"MYSQL_ROOT_PASSWORD": "root-pw", "MYSQL_DATABASE": "app"},
+				// The machine's asynchronous requests run out when many of these run side by side.
+				Cmd:          []string{"--innodb-use-native-aio=0"},
 				ExposedPorts: []string{"3306/tcp"},
 				WaitingFor:   wait.ForLog("port: 3306  MySQL Community Server").WithStartupTimeout(3 * time.Minute),
 			},
@@ -128,6 +130,7 @@ INSERT INTO orders (customer_id, status, total) VALUES (1, 'paid', 12.50);
 SELECT email, active FROM customers ORDER BY id`
 
 func TestIntegration_MySQLCatalog(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlProject(t)
 	ctx := context.Background()
 	catalog := NewMySQLCatalog()
@@ -268,6 +271,7 @@ func ptr(value string) *string { return &value }
 // A failed script keeps what ran before the failure: MySQL DDL commits as it
 // goes, which is why the runner and MCP say a migration is not rolled back.
 func TestIntegration_MySQLScriptIsNotTransactional(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlProject(t)
 	ctx := context.Background()
 	catalog := NewMySQLCatalog()
@@ -287,6 +291,7 @@ func TestIntegration_MySQLScriptIsNotTransactional(t *testing.T) {
 
 // Read-only SQL reads, and nothing it is handed writes (EXC-544 on MySQL).
 func TestIntegration_MySQLReadOnlyQuery(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlProject(t)
 	ctx := context.Background()
 	catalog := NewMySQLCatalog()
@@ -315,6 +320,7 @@ func TestIntegration_MySQLReadOnlyQuery(t *testing.T) {
 // A statement past the deadline is stopped on the server, and nothing a
 // script sets on its session reaches the next one.
 func TestIntegration_MySQLRunnerBounds(t *testing.T) {
+	t.Parallel()
 	single, script := mysqlProject(t)
 	ctx := context.Background()
 	catalog := NewMySQLCatalog().WithStatementTimeout(time.Second)
@@ -352,6 +358,7 @@ func eventually(check func() bool) bool {
 // Two runner requests that both outlive their limit fill the capped pool;
 // each is still stopped on the server, through a connection of its own.
 func TestIntegration_MySQLRunnerStopsConcurrentRunaways(t *testing.T) {
+	t.Parallel()
 	watcher, script, catalog := cappedProject(t, time.Second)
 	var wait sync.WaitGroup
 	for range 2 {
@@ -367,6 +374,7 @@ func TestIntegration_MySQLRunnerStopsConcurrentRunaways(t *testing.T) {
 
 // A client that goes away stops its statement too.
 func TestIntegration_MySQLRunnerStopsWhenTheClientLeaves(t *testing.T) {
+	t.Parallel()
 	watcher, script, catalog := cappedProject(t, 30*time.Second)
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(500*time.Millisecond, cancel)

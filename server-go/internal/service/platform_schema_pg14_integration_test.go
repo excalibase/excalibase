@@ -17,6 +17,7 @@ import (
 var probeMajorImages = map[string]string{"14": testimages.Postgres14, "15": testimages.Postgres15, "16": testimages.Postgres16, "17": testimages.Postgres17}
 
 func TestPlatformProbe_RunsOnEveryShippedMajor(t *testing.T) {
+	t.Parallel()
 	for _, major := range []string{"14", "15", "16", "17"} {
 		t.Run("postgres "+major, func(t *testing.T) {
 			c := newPlatformSchemaCaseOn(t, startRolePostgresImage(t, probeMajorImages[major]))
@@ -42,6 +43,7 @@ func TestPlatformProbe_RunsOnEveryShippedMajor(t *testing.T) {
 // A customer publication that covers a platform table is drift on every major:
 // by table everywhere, and by schema where Postgres has schema publications.
 func TestPlatformProbe_SeesACustomerPublicationOfAPlatformTable(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ major, publication string }{
 		{"14", "FOR TABLE auth.users"},
 		{"15", "FOR TABLE auth.users"},

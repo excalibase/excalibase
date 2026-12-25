@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -27,20 +26,11 @@ const (
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := New(testDatabase(t))
+	store, err := New(relaxedDatabase(t))
 	if err != nil {
 		t.Fatalf("New postgres store: %v", err)
 	}
-	t.Cleanup(func() {
-		if seeds, opened := seedPools.LoadAndDelete(store); opened {
-			_ = seeds.(*sql.DB).Close()
-		}
-		store.Close()
-	})
-	// Most tests seed projects for orgs they never create.
-	if err := store.RelaxOrgGuardForTests(); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { _ = store.CloseForTests() })
 	return store
 }
 

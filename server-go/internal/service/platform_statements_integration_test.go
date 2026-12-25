@@ -57,6 +57,7 @@ func storedTexts(t *testing.T, pg *rolePostgres, role string) string {
 }
 
 func TestIntegration_SlowQueriesLeaveOutThePlatformsOwnStatements(t *testing.T) {
+	t.Parallel()
 	for name, start := range markerPostgresVersions {
 		t.Run(name, func(t *testing.T) { slowQueriesLeaveOutThePlatform(t, start(t)) })
 	}
@@ -128,6 +129,7 @@ func sleepIn(conn *sql.Conn, ctx context.Context, statement string, done chan<- 
 }
 
 func TestIntegration_RunningQueriesLeaveOutThePlatformsOwnSessions(t *testing.T) {
+	t.Parallel()
 	for name, start := range markerPostgresVersions {
 		t.Run(name, func(t *testing.T) { runningQueriesLeaveOutThePlatform(t, start(t)) })
 	}
@@ -195,6 +197,7 @@ func (e pgExecer) ExecInContainerStdin(ctx context.Context, _ string, cmd []stri
 // The Performance page's probes, the restore probe and the catalog reads all
 // run, then the Slow queries list is read: not one of them is in it (EXC-1082).
 func TestIntegration_SlowQueriesAfterThePerformancePageListNothingOfThePlatform(t *testing.T) {
+	t.Parallel()
 	for name, start := range markerPostgresVersions {
 		t.Run(name, func(t *testing.T) { performancePageThenSlowQueries(t, start(t)) })
 	}

@@ -82,6 +82,7 @@ func (a *appGitAPI) signIn() {
 }
 
 func TestAppGitRoutes_ConnectBuildAndRead(t *testing.T) {
+	t.Parallel()
 	api := newAppGitAPI(t)
 	if state := decodeGit[map[string]any](t, api.call(http.MethodGet, api.appPath("/git"), "")); state["connected"] != false {
 		t.Fatalf("before connecting: %v", state)

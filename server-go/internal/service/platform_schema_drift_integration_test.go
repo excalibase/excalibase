@@ -152,6 +152,7 @@ func TestPlatformSchemas_CustomerObjectsAreQuarantinedNotAdopted(t *testing.T) {
 // routine behind it was moved first. A trigger the platform did not put there is
 // dropped whoever owns its function.
 func TestPlatformSchemas_PlantedTriggerOnAPlatformTableIsDropped(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -181,6 +182,7 @@ func TestPlatformSchemas_PlantedTriggerOnAPlatformTableIsDropped(t *testing.T) {
 // that calls a routine the platform does not own is not adopted, the repair
 // refuses and leaves the table for an operator.
 func TestPlatformSchemas_RulesAreDroppedAndTaintedTablesAreRefused(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -280,6 +282,7 @@ func (c *platformSchemaCase) storedVerifiers(t *testing.T, roles ...string) []st
 
 // Each kind of drift alone is seen by the probe and put back by registration.
 func TestPlatformSchemas_EachKindOfDriftIsSeenAndRepaired(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)

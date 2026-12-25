@@ -119,6 +119,7 @@ func (w *heldFilesWorld) makeDue(t *testing.T) {
 }
 
 func TestHeldFilesAreKeptButNotServedAndPurgedWhenDue(t *testing.T) {
+	t.Parallel()
 	w := newHeldFilesWorld(t, true)
 	ctx := context.Background()
 	if !w.remove(t) {
@@ -162,6 +163,7 @@ func TestHeldFilesAreKeptButNotServedAndPurgedWhenDue(t *testing.T) {
 }
 
 func TestHeldFilesStayWhenThePurgeFailsAndGoOnTheRetry(t *testing.T) {
+	t.Parallel()
 	w := newHeldFilesWorld(t, true)
 	w.remove(t)
 	w.makeDue(t)
@@ -198,6 +200,7 @@ func (w *heldFilesWorld) publicURLServes(t *testing.T, bucketID, key string) boo
 }
 
 func TestAPublicBucketsFilesAreNotReadableByTheirPublicURLAfterRemovalWhilePrivateOnesAreHeld(t *testing.T) {
+	t.Parallel()
 	w := newHeldFilesWorld(t, true)
 	if !w.publicURLServes(t, w.siteBucket, "logo.png") {
 		t.Fatal("control: before removal the public URL serves the file")
@@ -218,6 +221,7 @@ func TestAPublicBucketsFilesAreNotReadableByTheirPublicURLAfterRemovalWhilePriva
 
 // An older binary (after a rollback) reaches a due files record through the plain backup remover.
 func TestARolledBackBinaryKeepsTheFilesRecordAndPurgesNothing(t *testing.T) {
+	t.Parallel()
 	w := newHeldFilesWorld(t, true)
 	w.remove(t)
 	w.makeDue(t)
@@ -232,6 +236,7 @@ func TestARolledBackBinaryKeepsTheFilesRecordAndPurgesNothing(t *testing.T) {
 
 // A server with no file storage (files == nil) must not drop the record either.
 func TestAServerWithoutFileStorageKeepsADueFilesRecord(t *testing.T) {
+	t.Parallel()
 	w := newHeldFilesWorld(t, true)
 	w.remove(t)
 	w.makeDue(t)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestGetCheckConstraintsReportsEachCheckOfTheTable(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -48,6 +49,7 @@ func TestGetCheckConstraintsReportsEachCheckOfTheTable(t *testing.T) {
 }
 
 func TestExecuteQueryReturnsTheRowsOfAWriteWithReturning(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	ctx := context.Background()

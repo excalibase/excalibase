@@ -232,6 +232,7 @@ func TestIntegration_TwoHundredMegabyteUploadInPartsThenRangedDownload(t *testin
 // signed in as an app user, and the object is recorded under that user, reads
 // back whole and by range, and no address the client saw names the store.
 func TestIntegration_AppTwoHundredMegabyteResumableUpload(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	r, svc, _ := linkIntegrationRig(t, ctx)
@@ -298,6 +299,7 @@ func TestIntegration_AppTwoHundredMegabyteResumableUpload(t *testing.T) {
 // withdrawn between the create and the last part stops the upload from landing:
 // the rule is read at the finish too, not only at the create.
 func TestIntegration_AppResumableUploadGuards(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	r, svc, _ := linkIntegrationRig(t, ctx)

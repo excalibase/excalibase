@@ -26,6 +26,7 @@ func serverLimit(t *testing.T, db *sql.DB) {
 // at 15 s on staging: the run's own limit replaces it for the run, and the
 // connection goes back to the pool with the server's setting.
 func TestIntegration_ExecPostgresWithin_OwnLimitReplacesTheServersAndIsTakenOffAgain(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	serverLimit(t, appDB)
@@ -44,6 +45,7 @@ func TestIntegration_ExecPostgresWithin_OwnLimitReplacesTheServersAndIsTakenOffA
 }
 
 func TestIntegration_ExecPostgresWithin_ACutStatementNamesTheLimit(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	_, err := NewIntrospector().lockPolicy.ExecPostgresWithin(context.Background(), appDB, "SELECT pg_sleep(3)", time.Second)
@@ -55,6 +57,7 @@ func TestIntegration_ExecPostgresWithin_ACutStatementNamesTheLimit(t *testing.T)
 // Studio's /ddl keeps the server's limit; when it cuts, the answer names
 // that limit read back from the connection.
 func TestIntegration_ExecuteDDL_ACutNamesTheServersLimitNotTheDriverText(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	serverLimit(t, appDB)
@@ -65,6 +68,7 @@ func TestIntegration_ExecuteDDL_ACutNamesTheServersLimitNotTheDriverText(t *test
 }
 
 func TestIntegration_ExecuteQuery_ACutNamesTheEditorsLimit(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	result := NewIntrospector().WithStatementTimeout(time.Second).ExecuteQuery(context.Background(), appDB, "SELECT pg_sleep(3)")
@@ -74,6 +78,7 @@ func TestIntegration_ExecuteQuery_ACutNamesTheEditorsLimit(t *testing.T) {
 }
 
 func TestIntegration_ExecuteReadOnlyQuery_ACutNamesTheLimit(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	result := NewIntrospector().WithStatementTimeout(time.Second).ExecuteReadOnlyQuery(context.Background(), appDB, "SELECT pg_sleep(3)")

@@ -57,6 +57,7 @@ func TestPlatformSchemas_ATriggerWhenClauseCallingCustomerCodeIsDropped(t *testi
 // A forced policy that reads a customer view is dropped, and FORCE is cleared on
 // the table taken back.
 func TestPlatformSchemas_AForcedPolicyReadingACustomerViewIsDropped(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -93,6 +94,7 @@ func TestPlatformSchemas_AForcedPolicyReadingACustomerViewIsDropped(t *testing.T
 // them and registration refuses. A column of a customer domain, a foreign key to
 // a customer table, and a customer publication that includes a platform table.
 func TestPlatformSchemas_DependenciesOnCustomerObjectsAreLeftForAnOperator(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string][]string{
 		"column of a customer domain": {
 			`CREATE DOMAIN public.evildom AS text CHECK (public.evil())`, `ALTER DOMAIN public.evildom OWNER TO excalibase_app`,
@@ -127,6 +129,7 @@ func TestPlatformSchemas_DependenciesOnCustomerObjectsAreLeftForAnOperator(t *te
 // The auth service's own migrations depend on nothing foreign: a table made by
 // them is never tainted.
 func TestPlatformSchemas_TheAuthMigrationsAreClean(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	migrations, err := os.ReadFile("testdata/auth_migrations_postgres.sql")
@@ -143,6 +146,7 @@ func TestPlatformSchemas_TheAuthMigrationsAreClean(t *testing.T) {
 // An object that belongs to an extension a superuser installed is the platform's:
 // a default calling its function does not taint the table.
 func TestPlatformSchemas_AFunctionOfASuperuserExtensionIsNotForeign(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -159,6 +163,7 @@ func TestPlatformSchemas_AFunctionOfASuperuserExtensionIsNotForeign(t *testing.T
 // child to parent, so the walk from the table never sees it: the repair detaches
 // the child (it keeps its rows and columns) and the probe sees the link.
 func TestPlatformSchemas_ACustomerChildOfAPlatformTableIsDetached(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -187,6 +192,7 @@ func TestPlatformSchemas_ACustomerChildOfAPlatformTableIsDetached(t *testing.T) 
 
 // The same holds for a customer partition of a partitioned platform table.
 func TestPlatformSchemas_ACustomerPartitionOfAPlatformTableIsDetached(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.admin, `CREATE TABLE auth.parted (id int PRIMARY KEY) PARTITION BY RANGE (id)`)
@@ -207,6 +213,7 @@ func TestPlatformSchemas_ACustomerPartitionOfAPlatformTableIsDetached(t *testing
 // referencing table's owner. A foreign key from a platform table to a customer
 // table stays tainted (the walk test above).
 func TestPlatformSchemas_ACustomerForeignKeyIntoAPlatformTableIsClean(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)

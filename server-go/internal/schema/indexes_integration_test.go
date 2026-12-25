@@ -60,6 +60,7 @@ func assertIndexColumnCount(t *testing.T, i *Introspector, db *sql.DB, ctx conte
 }
 
 func TestIntegration_Indexes_Create(t *testing.T) {
+	t.Parallel()
 	introspector, appDB, ctx, cleanup := setupIndexTable(t, []CreateColumnDef{
 		{Name: "id", Type: "serial", PrimaryKey: true},
 		{Name: "email", Type: "text"},
@@ -133,6 +134,7 @@ func assertIndexProperties(t *testing.T, i *Introspector, db *sql.DB, ctx contex
 }
 
 func TestIntegration_Indexes_Types(t *testing.T) {
+	t.Parallel()
 	introspector, appDB, ctx, cleanup := setupIndexTable(t, []CreateColumnDef{
 		{Name: "id", Type: "serial", PrimaryKey: true},
 		{Name: "name", Type: "text"},
@@ -188,6 +190,7 @@ func TestIntegration_Indexes_Types(t *testing.T) {
 }
 
 func TestIntegration_Indexes_Drop(t *testing.T) {
+	t.Parallel()
 	introspector, appDB, ctx, cleanup := setupIndexTable(t, []CreateColumnDef{
 		{Name: "id", Type: "serial", PrimaryKey: true},
 		{Name: "email", Type: "text"},
@@ -215,6 +218,7 @@ func TestIntegration_Indexes_Drop(t *testing.T) {
 }
 
 func TestIntegration_Types_Enum(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 	introspector := NewIntrospector()

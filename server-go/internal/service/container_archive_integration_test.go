@@ -35,6 +35,7 @@ func (u stalledUploader) Upload(context.Context, string, string, io.Reader) (int
 
 // EXC-1232: while segments are on their way to the store, the engine still answers about the container.
 func TestShippingWALLeavesTheContainerAnswering(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	sdk, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())

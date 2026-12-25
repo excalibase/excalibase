@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -157,7 +158,7 @@ func TestVerifySSHKeyOwnershipTamperedSignatureBytes(t *testing.T) {
 func TestVerifySSHKeyOwnershipAcceptsKeygenOutput(t *testing.T) {
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
-		t.Skip("ssh-keygen not installed")
+		missingTool(t, "ssh-keygen not installed")
 	}
 	dir := t.TempDir()
 	for _, keyType := range []string{"ed25519", "ecdsa", "rsa"} {
@@ -192,7 +193,7 @@ func keygenSign(t *testing.T, keygen, dir, keyType string) (string, string) {
 		t.Fatalf("keygen: %v %s", err, out)
 	}
 	if out, err := exec.Command(keygen, "-Y", "sign", "-f", keyPath, "-n", SSHKeyAddNamespace, messagePath).CombinedOutput(); err != nil {
-		t.Skipf("ssh-keygen -Y sign unavailable: %v %s", err, out)
+		missingTool(t, fmt.Sprintf("ssh-keygen -Y sign unavailable: %v %s", err, out))
 	}
 	signature, err := os.ReadFile(messagePath + ".sig")
 	if err != nil {
@@ -348,4 +349,14 @@ func decodeForFuzz(t testing.TB, armored string) []byte {
 		t.Fatal(err)
 	}
 	return blob
+}
+
+// missingTool skips the test on a developer's machine and fails it in CI
+// (EXCALIBASE_REQUIRE_TOOLS), so a test cannot drop out of a run unnoticed.
+func missingTool(t *testing.T, message string) {
+	t.Helper()
+	if os.Getenv("EXCALIBASE_REQUIRE_TOOLS") == "1" {
+		t.Fatalf("%s (EXCALIBASE_REQUIRE_TOOLS is set)", message)
+	}
+	t.Skip(message)
 }

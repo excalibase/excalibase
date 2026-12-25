@@ -15,6 +15,7 @@ import (
 // its project's advisory lock alone, and stops one nobody holds, which an
 // in-place restore then takes over.
 func TestInterruptedInPlaceRestoreIsStoppedOnARealPlatformDatabase(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	platform := startPlatformPostgres(ctx, t)

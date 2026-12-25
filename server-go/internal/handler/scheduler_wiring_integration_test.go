@@ -160,6 +160,7 @@ func deployModule(t *testing.T, h *FunctionHandler, projectID, moduleName string
 // the cron sync reaches the project's reserved schema. Both were skipped in
 // silence while the production builder left the resolver nil.
 func TestDeploy_AppliesSchemaAndSyncsCronsThroughTheOpener(t *testing.T) {
+	t.Parallel()
 	db, creds := startProjectPG(t)
 	opener := wiringOpener(t, creds, "ACTIVE")
 
@@ -219,6 +220,7 @@ export default defineSchema({
 // tenant database is claimed by the sweep and dispatched to the project's
 // runtime through the production invoker.
 func TestScheduledTask_RunsThroughTheProductionInvoker(t *testing.T) {
+	t.Parallel()
 	db, creds := startProjectPG(t)
 	opener := wiringOpener(t, creds, "ACTIVE")
 
@@ -434,6 +436,7 @@ func TestScheduledTask_RowNamingAnotherProjectNeverReachesThatProject(t *testing
 // A row naming a module the platform never deployed is closed too: the
 // module name is tenant input, checked against the platform's own registry.
 func TestScheduledTask_UndeployedModuleIsRefused(t *testing.T) {
+	t.Parallel()
 	db, creds := startProjectPG(t)
 	opener := wiringOpener(t, creds, "ACTIVE")
 

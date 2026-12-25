@@ -35,6 +35,7 @@ func (c *platformSchemaCase) inAnyQuarantine(t *testing.T, name string) bool {
 // Finding 1: a role is the platform's by exact name, never by prefix. The owner
 // can create excalibase_helper; it is a customer and loses its rights.
 func TestPlatformSchemas_APlatformLookAlikeRoleIsACustomer(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -105,6 +106,7 @@ func TestPlatformSchemas_RuntimeAndReaderAreCustomersForSchemaRights(t *testing.
 // Finding 3: a quarantine schema the customer made first cannot stop the
 // repair. The revokes and the trigger drop commit; the schema is taken over.
 func TestPlatformSchemas_ASquattedQuarantineSchemaIsTakenOver(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -175,6 +177,7 @@ func TestPlatformSchemas_ARefusalKeepsTheRevokesAndThePasswordRepair(t *testing.
 // Finding 4: a platform table whose owner drifted is taken back in place, never
 // sent into quarantine, and the customer cannot read it.
 func TestPlatformSchemas_ADriftedPlatformTableIsReclaimedNotQuarantined(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -234,6 +237,7 @@ func TestPlatformSchemas_CollisionsInQuarantineGoToASchemaOfTheirOwn(t *testing.
 
 // A range type goes with its multirange, and the project comes out clean.
 func TestPlatformSchemas_ARangeTypeAndItsMultirangeAreQuarantined(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.admin, `CREATE TYPE auth.rg AS RANGE (subtype = int)`)
@@ -284,6 +288,7 @@ func TestPlatformSchemas_ExhaustedQuarantineNamesEndInARefusal(t *testing.T) {
 // grants cost, not roles times objects, so it ends well inside its timeout and
 // leaves the project clean.
 func TestPlatformSchemas_ThousandsOfCustomerRolesDoNotStopTheRepair(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -309,6 +314,7 @@ func TestPlatformSchemas_ThousandsOfCustomerRolesDoNotStopTheRepair(t *testing.T
 // Each place a customer grant can sit is read for it: the schema, a table, a
 // column, a sequence and a function.
 func TestPlatformSchemas_EveryKindOfCustomerGrantIsRevoked(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -368,6 +374,7 @@ func (c *platformSchemaCase) asRoles(t *testing.T, steps ...[2]string) {
 // A grant passed down a chain with the grant option cannot stop the lockdown
 // with "dependent privileges exist": every grant in the chain goes.
 func TestPlatformSchemas_AGrantOptionChainIsRevoked(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -392,6 +399,7 @@ func TestPlatformSchemas_AGrantOptionChainIsRevoked(t *testing.T) {
 
 // Thousands of roles each holding a grant on one table finish inside the timeout.
 func TestPlatformSchemas_ThousandsOfGrantHoldersDoNotStopTheRepair(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)
@@ -416,6 +424,7 @@ func TestPlatformSchemas_ThousandsOfGrantHoldersDoNotStopTheRepair(t *testing.T)
 // A default privilege that would hand a customer role every new platform table
 // is seen and cleared.
 func TestPlatformSchemas_DefaultPrivilegesForACustomerAreClearedAndSeen(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.admin, `ALTER DEFAULT PRIVILEGES FOR ROLE auth_admin IN SCHEMA auth GRANT SELECT ON TABLES TO `+customerOwner)
@@ -435,6 +444,7 @@ func TestPlatformSchemas_DefaultPrivilegesForACustomerAreClearedAndSeen(t *testi
 
 // A grant on a type or domain in a platform schema is seen and revoked.
 func TestPlatformSchemas_TypeAndDomainGrantsToACustomerAreRevoked(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.authAdmin, `CREATE TYPE auth.platform_mood AS ENUM ('a')`)
@@ -458,6 +468,7 @@ func TestPlatformSchemas_TypeAndDomainGrantsToACustomerAreRevoked(t *testing.T) 
 // script failed: the session pins client_min_messages, so the error still names
 // the last script that ran.
 func TestPlatformSchemas_AnOwnersMessageLevelDoesNotHideTheFailingScript(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.owner(t), `ALTER DATABASE app SET client_min_messages = 'error'`)
@@ -473,6 +484,7 @@ func TestPlatformSchemas_AnOwnersMessageLevelDoesNotHideTheFailingScript(t *test
 // A default privilege with no schema, for a platform role, would make every new
 // platform table readable to a customer role; it is seen and cleared.
 func TestPlatformSchemas_SchemalessDefaultPrivilegesForACustomerAreClearedAndSeen(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	mustExec(t, c.admin, `ALTER DEFAULT PRIVILEGES FOR ROLE auth_admin GRANT SELECT ON TABLES TO `+customerOwner)
@@ -525,6 +537,7 @@ func TestPlatformSchemas_ASquattedPlatformRoleDoesNotKeepTheRepairFromRunning(t 
 // A default privilege granted to PUBLIC, in the schema or for the role anywhere,
 // would hand every role each new platform table; it is seen and cleared.
 func TestPlatformSchemas_DefaultPrivilegesToPublicAreClearedAndSeen(t *testing.T) {
+	t.Parallel()
 	for name, statement := range map[string]string{
 		"in schema":  `ALTER DEFAULT PRIVILEGES FOR ROLE auth_admin IN SCHEMA auth GRANT SELECT, INSERT ON TABLES TO PUBLIC`,
 		"schemaless": `ALTER DEFAULT PRIVILEGES FOR ROLE auth_admin GRANT SELECT, INSERT ON TABLES TO PUBLIC`,
@@ -551,6 +564,7 @@ func TestPlatformSchemas_DefaultPrivilegesToPublicAreClearedAndSeen(t *testing.T
 // Every kind of object a customer role can own in a platform schema is seen by
 // the probe, moved out by the quarantine, and gone from the schema afterwards.
 func TestPlatformSchemas_EveryKindOfCustomerObjectIsQuarantined(t *testing.T) {
+	t.Parallel()
 	c := newPlatformSchemaCase(t)
 	c.register(t)
 	c.seedAuthUsers(t)

@@ -103,6 +103,7 @@ func setupPG(t *testing.T) (*sql.DB, *sql.DB, func()) {
 }
 
 func TestIntegration_GetTables_AsNonSuperuser(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -356,6 +357,7 @@ func TestIntegration_ExecuteQuery_InvalidSQL(t *testing.T) {
 }
 
 func TestIntegration_ExecuteQuery_EXPLAIN(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 

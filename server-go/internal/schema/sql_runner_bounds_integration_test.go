@@ -65,6 +65,7 @@ func assertCancelledQuickly(t *testing.T, started time.Time, errText string) {
 }
 
 func TestIntegration_ExecuteDDL_IsBoundedInTime(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -76,6 +77,7 @@ func TestIntegration_ExecuteDDL_IsBoundedInTime(t *testing.T) {
 
 // The tenant's own SQL can lift the server-side timeout; the bound still holds.
 func TestIntegration_ExecuteDDL_BoundSurvivesTheTenantLiftingTheTimeout(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
@@ -86,6 +88,7 @@ func TestIntegration_ExecuteDDL_BoundSurvivesTheTenantLiftingTheTimeout(t *testi
 }
 
 func TestIntegration_ExecuteQuery_BoundSurvivesTheTenantLiftingTheTimeout(t *testing.T) {
+	t.Parallel()
 	_, appDB, cleanup := setupPG(t)
 	defer cleanup()
 
