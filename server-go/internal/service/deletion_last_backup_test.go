@@ -191,6 +191,9 @@ func TestABackupStillRunningIsNotCalledFailed(t *testing.T) {
 		t.Fatalf("err = %v, want the deletion to go on", err)
 	}
 	row := requireStatus(t, store, domain.StatusPausing)
+	if row.DeletionScheduledAt == nil {
+		t.Fatal("the deletion that goes on is no longer recorded")
+	}
 	if row.FailureReason != DeletionWaitsForBackup {
 		t.Fatalf("says %q", row.FailureReason)
 	}
@@ -273,11 +276,6 @@ func TestAHalfStoppedProjectIsNotShownAsRunning(t *testing.T) {
 		t.Fatalf("err = %v, want the customer asked to decide", err)
 	}
 	requireStatus(t, store, domain.StatusPausing)
-	// The platform's own retry does not turn it into a running project either.
-	if err := pauses.PauseStuck(context.Background(), graceProject, PauseReasonDeletion, func() error { return nil }); err == nil {
-		t.Fatal("the retry passed without a backup")
-	}
-	requireStatus(t, store, domain.StatusPausing)
 
 	pauser.pauseErr = nil
 	if _, err := svc.ScheduleDeletion(context.Background(), graceProject,
@@ -301,4 +299,83 @@ func TestARetryOverAStoppedDatabaseIsNotShownAsRunning(t *testing.T) {
 	_ = pauses.PauseStuck(context.Background(), graceProject, PauseReasonDeletion, func() error { return nil })
 
 	requireStatus(t, store, domain.StatusPausing)
+}
+
+// The words say to resume, so a resume has to act, though the database still reads as up.
+func TestResumeActsWhereThePauseSaysToResume(t *testing.T) {
+	for _, step := range []string{pauseStepStopWorkload, pauseStepWithdrawEndpoint, pauseStepRestoreReplication} {
+		t.Run(step, func(t *testing.T) {
+			svc, store := newUnmakeableBackupLab(t, &unmakeableBackups{outcome: backupStatusFailed})
+			pauses := svc.deletionPauser.(*PauseService)
+			pauser := pauses.pausers[domain.ModeK8s].(*fakePauser)
+			pauser.notStopped = true
+			row := requireStatus(t, store, domain.StatusActive)
+			row.Status, row.PauseReason, row.CurrentStep = string(domain.StatusPausing), domain.PauseReasonManual, step
+			row.FailureReason = pauseStoppedNoBackup
+			if err := store.Update(row); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := pauses.Resume(context.Background(), graceProject); err != nil {
+				t.Fatalf("resume: %v", err)
+			}
+
+			requireStatus(t, store, domain.StatusActive)
+			if pauser.resumeCalls != 1 {
+				t.Fatalf("the database was asked to start %d times, want once", pauser.resumeCalls)
+			}
+		})
+	}
+}
+
+// Told that the project was not deleted and that they decide, nothing goes on by itself: the request is dropped,
+// and a backup that works later neither stops the database nor schedules the deletion.
+func TestADeletionLeftToTheCustomerDoesNotGoOn(t *testing.T) {
+	backups := &unmakeableBackups{outcome: backupStatusFailed}
+	svc, store := newUnmakeableBackupLab(t, backups)
+	pauses := svc.deletionPauser.(*PauseService)
+	pauser := pauses.pausers[domain.ModeK8s].(*fakePauser)
+	pauser.pauseErr, pauser.notStopped = errClusterCut, true
+	purge, keep := true, false
+	_, _ = svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &purge})
+	pauser.pauseErr = nil
+	_, _ = svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{DeleteBackups: &keep})
+	row := requireStatus(t, store, domain.StatusPausing)
+	if row.DeletionScheduledAt != nil || row.DeletionDeleteBackups || row.PauseReason == PauseReasonDeletion {
+		t.Fatalf("the request is still recorded: %v %t %q", row.DeletionScheduledAt, row.DeletionDeleteBackups, row.PauseReason)
+	}
+
+	backups.outcome = backupStatusCompleted
+	before := backups.triggers
+	scheduler := NewIdlePauseScheduler(IdlePauseSchedulerConfig{Instances: store, Pauser: pauses, Resumer: pauses,
+		Activity: &fakeActivityStore{}, Tiers: tierResolverForTest, Notifier: &fakeIdleNotifier{}, Audit: &fakeAuditWriter{},
+		Lock: &fakeLeaderLock{}, Now: func() time.Time { return time.Now().Add(48 * time.Hour) }})
+	if _, err := scheduler.RunOnce(context.Background()); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	svc.RunDueDeletions(context.Background())
+	requireStatus(t, store, domain.StatusPausing)
+	if backups.triggers != before {
+		t.Fatalf("the platform started %d more backups by itself", backups.triggers-before)
+	}
+	if err := pauses.Resume(context.Background(), graceProject); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	requireStatus(t, store, domain.StatusActive)
+}
+
+// The stop is on the row before the database is asked, so a restart of ours in the middle is recognised.
+func TestTheStopIsRecordedBeforeItIsAsked(t *testing.T) {
+	svc, store := newUnmakeableBackupLab(t, &unmakeableBackups{outcome: backupStatusCompleted})
+	pauses := svc.deletionPauser.(*PauseService)
+	seen := ""
+	pauses.pausers[domain.ModeK8s].(*fakePauser).onPause = func() {
+		seen = requireStatus(t, store, domain.StatusPausing).CurrentStep
+	}
+	if err := pauses.Pause(context.Background(), graceProject, domain.PauseReasonManual); err != nil {
+		t.Fatal(err)
+	}
+	if seen != pauseStepStopWorkload {
+		t.Fatalf("the row said %q while the database was asked to stop", seen)
+	}
 }

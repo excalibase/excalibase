@@ -206,10 +206,15 @@ func (s *PauseService) failStoppedWithoutBackup(inst *domain.DatabaseInstance, c
 		return cause
 	}
 	var said error = &automaticRetry{ErrPauseNotObserved, pauseStoppedNoBackup}
+	dropped := false
 	if inst.PauseReason == PauseReasonDeletion {
-		said = &LastBackupError{Text: lastBackupStopped}
 		if s.lastBackupStillRuns(inst) {
 			said = errDeletionWaitsForBackup
+		} else {
+			// The customer is told it was not deleted and decides: the request does not stay on record.
+			said, dropped = &LastBackupError{Text: lastBackupStopped}, true
+			forgetDeletionRequest(inst)
+			inst.PauseReason = pauseReasonLeftToCustomer
 		}
 	}
 	log.Printf("pause %s: no backup of a database that may be stopped: %v", inst.ProjectID, cause)
@@ -217,5 +222,27 @@ func (s *PauseService) failStoppedWithoutBackup(inst *domain.DatabaseInstance, c
 	if err := s.persistFrom(inst, string(domain.StatusPausing)); err != nil {
 		return err
 	}
+	if dropped {
+		s.tellDeletionDropped(context.Background(), inst.ProjectID)
+	}
 	return said
+}
+
+// pauseReasonLeftToCustomer stands on a project stopped part way by a deletion that was dropped: the
+// platform does nothing more with it until the customer resumes it or deletes it again.
+const pauseReasonLeftToCustomer = "left_to_customer"
+
+// toldToResume reports a PAUSING project whose customer was told to resume it.
+func toldToResume(inst *domain.DatabaseInstance) bool {
+	return inst.PauseReason == pauseReasonLeftToCustomer || inst.FailureReason == pauseStoppedNoBackup
+}
+
+// recordStopAsked puts the step on a pausing row before the database is asked to stop, so a restart of the
+// platform in the middle is recognised. A project stopped under another status keeps its own step.
+func (s *PauseService) recordStopAsked(inst *domain.DatabaseInstance) error {
+	if inst.Status != string(domain.StatusPausing) {
+		return nil
+	}
+	inst.CurrentStep = pauseStepStopWorkload
+	return s.persistFrom(inst, string(domain.StatusPausing))
 }

@@ -21,6 +21,7 @@ type fakePauser struct {
 	resumeErr   error
 	notStopped  bool
 	stopErr     error
+	onPause     func()
 }
 
 func (f *fakePauser) WorkloadStopped(context.Context, string, string) (bool, error) {
@@ -30,6 +31,9 @@ func (f *fakePauser) WorkloadStopped(context.Context, string, string) (bool, err
 func (f *fakePauser) StopReplication(_ context.Context, _, _ string) error { return f.stopErr }
 
 func (f *fakePauser) Pause(_ context.Context, _, _ string) error {
+	if f.onPause != nil {
+		f.onPause()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pauseCalls++

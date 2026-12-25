@@ -444,7 +444,11 @@ func (s *PauseService) stopServing(ctx context.Context, pauser provisioner.Pause
 	if err := pauser.StopReplication(ctx, inst.Namespace, inst.ProjectID); err != nil {
 		return pauseStepStopReplication, err
 	}
-	if err := pauser.Pause(ctx, inst.Namespace, inst.ProjectID); err != nil {
+	err := s.recordStopAsked(inst)
+	if err == nil {
+		err = pauser.Pause(ctx, inst.Namespace, inst.ProjectID)
+	}
+	if err != nil {
 		// The database is still up and its watcher is gone: put replication
 		// back before reporting, or the project runs on with its slot
 		// retaining WAL that nothing consumes.

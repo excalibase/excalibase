@@ -70,9 +70,7 @@ func deletionRecorded(inst *domain.DatabaseInstance) bool {
 // orGoesOn says that a failed schedule is finished by the platform, when it is.
 func (s *ProvisioningService) orGoesOn(projectID string, err error) error {
 	inst, readErr := s.store.FindByProjectID(projectID)
-	// A deletion that waits for the customer's choice does not go on by itself.
-	var choose *LastBackupError
-	if readErr != nil || inst == nil || !deletionRecorded(inst) || errors.As(err, &choose) {
+	if readErr != nil || inst == nil || !deletionRecorded(inst) {
 		return err
 	}
 	return fmt.Errorf("%w: %w: %w", ErrDeletionStopFailed, ErrDeletionContinues, err)
@@ -214,8 +212,9 @@ func takeDeletionBack(inst *domain.DatabaseInstance) bool {
 // down leaves that label on a project whose workload is stopped, and without
 // asking the provisioner there is no way to tell it from a pause that failed
 // before anything was stopped — which must not be "resumed" into starting a
-// database that never went away. A project whose deletion is unfinished is the
-// exception: resuming it is how the customer keeps it, stopped or not.
+// database that never went away. The exceptions, stopped or not, are where the
+// customer is told to resume: a deletion that is unfinished or left to them, and
+// a pause that could not be backed up after the stop may have been asked for.
 func (s *PauseService) resumable(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (bool, error) {
 	if deletionRecorded(inst) {
 		return true, nil
@@ -224,6 +223,9 @@ func (s *PauseService) resumable(ctx context.Context, pauser provisioner.Pauser,
 	case string(domain.StatusPaused), string(domain.StatusResuming):
 		return true, nil
 	case string(domain.StatusPausing):
+		if toldToResume(inst) {
+			return true, nil
+		}
 		stopped, err := pauser.WorkloadStopped(ctx, inst.Namespace, inst.ProjectID)
 		if err != nil {
 			return false, fmt.Errorf("read workload state for %s: %w", inst.ProjectID, err)
