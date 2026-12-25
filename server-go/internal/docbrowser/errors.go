@@ -18,8 +18,10 @@ var (
 	ErrProjectNotFound  = errors.New("project not found")
 	ErrNotDocumentDB    = errors.New("this project was not created with DocumentDB")
 	ErrNotServable      = errors.New("the project's database is not running")
-	ErrUnavailable      = errors.New("the document database did not answer")
-	ErrTimeout          = errors.New("the document database did not answer in time")
+	ErrUnavailable      = errors.New("The database cannot be reached right now.")                                            //nolint:staticcheck // shown to the user as written
+	ErrTimeout          = errors.New("The database did not answer in time. It may not be reachable right now.")              //nolint:staticcheck // shown to the user as written
+	ErrDatabaseFailed   = errors.New("The database cannot be reached right now, or it failed while answering.")              //nolint:staticcheck // shown to the user as written
+	errNothingChanged   = errors.New("Nothing was changed.")                                                                 //nolint:staticcheck // shown to the user as written
 	ErrOutcomeUnknown   = errors.New("The change may or may not have been applied. Reload and check before doing it again.") //nolint:staticcheck // shown to the user as written
 )
 
@@ -31,6 +33,17 @@ type QueryError struct {
 }
 
 func (e *QueryError) Error() string { return e.Message }
+
+// gatewayInternalError is the code the gateway answers with when it failed
+// itself, which is what it does while the database behind it is down.
+const gatewayInternalError = 1
+
+// changeFailure is a change that was not made or not answered: the reason,
+// then what that means for the change.
+type changeFailure struct{ reason, after error }
+
+func (f *changeFailure) Error() string   { return f.reason.Error() + " " + f.after.Error() }
+func (f *changeFailure) Unwrap() []error { return []error{f.reason, f.after} }
 
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
@@ -55,12 +68,16 @@ func classify(err error) error {
 	if unconfirmed(err) {
 		return fmt.Errorf("%w %w: %v", ErrOutcomeUnknown, ErrUnavailable, err)
 	}
+	var serverErr mongo.ServerError
+	answered := errors.As(err, &serverErr)
+	if answered && serverErr.HasErrorCode(gatewayInternalError) {
+		return fmt.Errorf("%w %w: %w", ErrDatabaseFailed, ErrUnavailable, err)
+	}
 	if mongo.IsDuplicateKeyError(err) {
 		// Its words are about the caller's own values, which stay readable.
 		return &QueryError{Message: rawServerMessage(err), Conflict: true}
 	}
-	var serverErr mongo.ServerError
-	if errors.As(err, &serverErr) {
+	if answered {
 		return &QueryError{Message: serverMessage(err)}
 	}
 	return fmt.Errorf(causedBy, ErrUnavailable, err)
@@ -106,13 +123,19 @@ func rawServerMessage(err error) string {
 	return err.Error()
 }
 
-// mayHaveApplied marks a change that was not answered: it may have been
-// applied. One that never left was not.
+// mayHaveApplied says what a failed change means: one that never left changed
+// nothing, and one that was not answered may have been applied.
 func mayHaveApplied(err error) error {
-	if errors.Is(err, ErrOutcomeUnknown) || neverSent(err) || !(errors.Is(err, ErrTimeout) || errors.Is(err, ErrUnavailable)) {
+	if errors.Is(err, ErrOutcomeUnknown) {
 		return err
 	}
-	return fmt.Errorf("%w %w", ErrOutcomeUnknown, err)
+	if neverSent(err) || errors.Is(err, ErrGatewayNotReady) {
+		return &changeFailure{reason: err, after: errNothingChanged}
+	}
+	if !errors.Is(err, ErrTimeout) && !errors.Is(err, ErrUnavailable) {
+		return err
+	}
+	return &changeFailure{reason: err, after: ErrOutcomeUnknown}
 }
 
 // neverSent is a failure from before the command was written: no gateway to
@@ -126,11 +149,15 @@ func neverSent(err error) bool {
 
 // PublicMessage is what a caller may be told about err.
 func PublicMessage(err error) string {
+	var failed *changeFailure
+	if errors.As(err, &failed) {
+		return PublicMessage(failed.reason) + " " + failed.after.Error()
+	}
 	var queryErr *QueryError
 	if errors.As(err, &queryErr) {
 		return queryErr.Message
 	}
-	for _, known := range []error{ErrOutcomeUnknown, ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
+	for _, known := range []error{ErrOutcomeUnknown, ErrDatabaseFailed, ErrTimeout, ErrUnavailable, ErrGatewayNotReady, ErrSingleHostUnwired, ErrNotServable, ErrNotDocumentDB, ErrProjectNotFound, ErrDocumentNotFound} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

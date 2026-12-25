@@ -17,6 +17,7 @@ import { serverErrorMessage } from '../utils/serverError';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { formatWhen, type Tone } from './containers/appCopy';
 import { Spinner, ToneBadge, secondaryButton } from './containers/ContainerBits';
+import { BetaMark } from './ui/v2/BetaMark';
 import { DrainForm, createBody, emptyDrainValues, updateBody, valuesOf } from './LogDrainForm';
 
 interface ProjectRef {
@@ -149,9 +150,7 @@ function LogDrains({ projectId }: ProjectRef) {
     >
       <Heading level={3} className="text-sm font-semibold text-text-primary flex items-center gap-2">
         <span>Log forwarding</span>
-        <span className="px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide rounded border border-purple-500/30 bg-purple-500/10 text-purple-400">
-          Beta
-        </span>
+        <BetaMark />
       </Heading>
       <p className="text-xs text-text-tertiary">
         Forwards this project&apos;s database logs to Datadog or an HTTPS endpoint, to at most{' '}

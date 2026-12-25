@@ -39,7 +39,7 @@ func (s *ProvisioningService) RequireRestoreDiskFits(ctx context.Context, source
 	if err != nil {
 		return err
 	}
-	return s.RequireStorageForDatabase(ctx, instances, disk)
+	return s.RequireStorageForDatabase(ctx, instances, volumeSize(disk))
 }
 
 // restoreInstances is how many volumes a restore of source takes: the copies its source runs when copies
@@ -74,6 +74,11 @@ func restoreDisk(source *domain.DatabaseInstance, tier config.TierConfig) (strin
 	}
 	if !within {
 		return "", fmt.Errorf("%w: the plan allows up to %s and the source's disk is %s", ErrRestoreDiskAbovePlan, tier.MaxStorageSize, source.StorageSize)
+	}
+	// Above the plan's largest and still within it: the extra gigabyte of a full disk, which is not part
+	// of the plan. The new volume has room for that data anyway (EXC-1260).
+	if most, err := resource.ParseQuantity(tier.MaxStorageSize); err == nil && recorded.Cmp(most) > 0 {
+		return tier.MaxStorageSize, nil
 	}
 	if recorded.Cmp(start) < 0 {
 		return tier.StorageSize, nil

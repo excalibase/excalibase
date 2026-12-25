@@ -20,6 +20,7 @@ const (
 )
 
 type mysqlAdapterLab struct {
+	files   *fakeShipStore
 	mock    *k8s.MockClient
 	objects *fakeObjectDeleter
 	mysql   *provisioner.MySQLProvisioner
@@ -41,10 +42,12 @@ func newMySQLAdapterLab(t *testing.T, keys ...string) *mysqlAdapterLab {
 	sort.Strings(keys)
 	objects := newFakeObjectDeleter(keys...)
 	records := &fakeBackupRecordStore{}
-	lab := &mysqlAdapterLab{mock: mock, objects: objects, mysql: mysql, records: records, now: at(13, 0)}
+	// The store also serves what MOCO's runs hold: a restore reads their binlogs before it starts (EXC-1289).
+	files := &fakeShipStore{fakeObjectDeleter: objects, data: emptyMOCOBinlogs(t, keys)}
+	lab := &mysqlAdapterLab{mock: mock, objects: objects, files: files, mysql: mysql, records: records, now: at(13, 0)}
 	lab.adapter = NewMySQLBackupAdapter(MySQLBackupAdapterConfig{
 		Kube: mock, MySQL: mysql, Storage: StaticBackupStorage(platformStore()), Records: records,
-		OpenStore: func(context.Context, *domain.S3Credentials) (ObjectDeleter, error) { return objects, nil },
+		OpenStore: func(context.Context, *domain.S3Credentials) (ObjectDeleter, error) { return files, nil },
 	})
 	lab.adapter.SetClock(func() time.Time { return lab.now })
 	lab.adapter.SetReadyPoller(poll)

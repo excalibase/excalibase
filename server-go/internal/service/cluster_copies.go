@@ -265,7 +265,7 @@ func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.Dat
 func clusterShape(cluster *unstructured.Unstructured, copies int) (config.TierConfig, string, error) {
 	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", resourcesField, resourceLimits, "cpu")
 	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", resourcesField, resourceLimits, resourceMemory)
-	disk, err := k8s.ClusterStorageSize(cluster)
+	disk, err := k8s.ClusterPlanDisk(cluster)
 	if err != nil {
 		return config.TierConfig{}, "", err
 	}

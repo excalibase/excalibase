@@ -15,14 +15,13 @@ import (
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/helmchart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
@@ -168,11 +167,7 @@ func (lab *egressLab) createGVisorRuntimeClass(t *testing.T) {
 
 func (lab *egressLab) installHAProxyIngress(t *testing.T) {
 	t.Helper()
-	locate := action.ChartPathOptions{RepoURL: haproxyChartRepo, Version: haproxyChartVersion}
-	chartPath, err := locate.LocateChart("kubernetes-ingress", cli.New())
-	if err != nil {
-		t.Fatalf("fetch haproxy chart %s: %v", haproxyChartVersion, err)
-	}
+	chartPath := helmchart.Fetch(t, haproxyChartRepo, "kubernetes-ingress", haproxyChartVersion)
 	values := map[string]interface{}{"controller": map[string]interface{}{
 		"replicaCount":         1,
 		"ingressClass":         liveRoute.IngressClass,

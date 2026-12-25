@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
+	"github.com/excalibase/provisioning-poc/internal/testutil/helmchart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
@@ -23,8 +24,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/k3s"
 	"github.com/testcontainers/testcontainers-go/wait"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -178,11 +177,7 @@ func (lab *appLiveLab) connect(t *testing.T) {
 
 func (lab *appLiveLab) installChart(t *testing.T, repo, name, version, namespace, release string, values map[string]interface{}) {
 	t.Helper()
-	locate := action.ChartPathOptions{RepoURL: repo, Version: version}
-	chartPath, err := locate.LocateChart(name, cli.New())
-	if err != nil {
-		t.Fatalf("fetch %s chart %s: %v", name, version, err)
-	}
+	chartPath := helmchart.Fetch(t, repo, name, version)
 	if err := lab.client.InstallHelmChart(lab.ctx, namespace, release, chartPath, values); err != nil {
 		t.Fatalf("install %s: %v", name, err)
 	}

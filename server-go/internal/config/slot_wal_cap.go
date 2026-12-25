@@ -11,6 +11,14 @@ import (
 // retain. Past it Postgres invalidates the slot instead of filling the disk.
 const slotWALCapPercent = 20
 
+// A slot keeps at most this much, clearly less than the log room of the volume (EXC-1260): past it a
+// change reader that stopped reading loses its place.
+const (
+	slotWALCapMostMB     = 4 * 1024
+	largeSlotWALCapMB    = 10 * 1024
+	largeSlotStorageFrom = 100 << 30
+)
+
 const mebibyte = 1 << 20
 
 // SlotWALKeepSize is the tier's max_slot_wal_keep_size, in Postgres MB.
@@ -23,5 +31,9 @@ func (t TierConfig) SlotWALKeepSize() (string, error) {
 	if capMB < 1 {
 		return "", fmt.Errorf("storage size %q leaves no room for a WAL cap", t.StorageSize)
 	}
-	return strconv.FormatInt(capMB, 10) + "MB", nil
+	most := int64(slotWALCapMostMB)
+	if storage.Value() > largeSlotStorageFrom {
+		most = largeSlotWALCapMB
+	}
+	return strconv.FormatInt(min(capMB, most), 10) + "MB", nil
 }

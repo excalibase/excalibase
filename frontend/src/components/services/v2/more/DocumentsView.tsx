@@ -11,6 +11,12 @@ import { EmptyView, ViewHead } from './MoreParts';
 type Tab = 'documents' | 'indexes';
 const TABS: readonly Tab[] = ['documents', 'indexes'];
 
+// A list read before stays usable when reading it again fails.
+function unreadState({ data, isError }: { data?: unknown; isError: boolean }) {
+  if (data !== undefined) return undefined;
+  return isError ? 'failed' : 'loading';
+}
+
 // The collections served over the MongoDB protocol: pick one, then browse its documents or its indexes.
 export function DocumentsView({ project }: { readonly project: DatabaseInstance }) {
   const projectId = project.projectId;
@@ -22,6 +28,7 @@ export function DocumentsView({ project }: { readonly project: DatabaseInstance 
   // The first database until one is chosen.
   const database = chosen || databases.data?.[0] || '';
   const collectionRef = useMemo(() => ({ projectId, database, collection }), [projectId, database, collection]);
+  const unread = unreadState(databases);
 
   if (!isDocumentDb) return <EmptyView title="Documents are available for projects created with DocumentDB." />;
   return (
@@ -29,7 +36,7 @@ export function DocumentsView({ project }: { readonly project: DatabaseInstance 
       <ViewHead title="Documents" description="Browse and edit the collections served over the MongoDB protocol." />
       {databases.isError && <p role="alert" className="mb-3 text-sm text-bad-text">{apiErrorMessage(databases.error)}</p>}
       <div className="flex flex-col gap-4 lg:flex-row">
-        <CollectionSidebar sideClass="w-full lg:w-56 shrink-0" projectId={projectId} databases={databases.data ?? []} database={database} collection={collection}
+        <CollectionSidebar sideClass="w-full lg:w-56 shrink-0" projectId={projectId} databases={databases.data ?? []} database={database} collection={collection} unread={unread}
           onDatabase={(name) => { setChosen(name); setCollection(''); }} onCollection={setCollection} />
         <section className="min-w-0 flex-1">
           {collection ? (
@@ -42,7 +49,7 @@ export function DocumentsView({ project }: { readonly project: DatabaseInstance 
               </div>
               {tab === 'documents' ? <DocumentList key={`${database}/${collection}`} collectionRef={collectionRef} /> : <IndexesPanel collectionRef={collectionRef} />}
             </>
-          ) : <p className="text-sm text-text-secondary">Choose a collection.</p>}
+          ) : !unread && <p className="text-sm text-text-secondary">Choose a collection.</p>}
         </section>
       </div>
     </div>

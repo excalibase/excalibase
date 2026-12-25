@@ -190,6 +190,13 @@ func (p projectArchive) latestBackup(ctx context.Context, live lineage, target t
 	return "", ErrRestoreTargetNoBackup
 }
 
+// requireBackupBefore refuses a moment an archive a major upgrade began has no backup before: the operator
+// would learn it only once a database being replaced is gone. Such an archive starts on timeline 1.
+func (p projectArchive) requireBackupBefore(ctx context.Context, target time.Time) error {
+	_, err := p.latestBackup(ctx, lineage{timeline: 1}, target)
+	return err
+}
+
 // timelineOf is the timeline recovery follows from the chosen backup: the one
 // live at targetTime, or the backup's own when it is restored as it was.
 func (p projectArchive) timelineOf(ctx context.Context, files []timelineFile, id string, target *domain.ZonedTime) (int, error) {
@@ -249,7 +256,10 @@ func (a *K8sBackupAdapter) onLiveHistory(ctx context.Context, src *domain.Databa
 	// leave the backup's history (EXC-1265).
 	asItWas := byID && req.TargetTime == nil
 	if len(files) == 0 && !asItWas {
-		return target, nil
+		if archive == "" || byID {
+			return target, nil
+		}
+		return target, source.requireBackupBefore(ctx, req.TargetTime.Time)
 	}
 	if req.TargetTime != nil {
 		if err := a.refuseAbandonedTime(ctx, src.ProjectID, files, req.TargetTime.Time); err != nil {

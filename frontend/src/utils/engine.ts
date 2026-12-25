@@ -24,3 +24,7 @@ export function isMySQLProject(project: { databaseType?: string } | undefined): 
 export function hasMaintenanceWindow(project: { databaseType?: string; documentDb?: boolean } | undefined): boolean {
   return !isMySQLProject(project) && project?.documentDb !== true;
 }
+
+// Said where a customer chooses MySQL and on a MySQL database's own panel.
+export const MYSQL_BETA_NOTE =
+  'MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.';

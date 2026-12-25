@@ -418,7 +418,7 @@ func (s *PauseService) startInBackground(run func() error, done func(error)) {
 // backup, which is the step most likely to fail. Replication stops only once
 // there is a recovery point and the shutdown is the next thing to happen.
 func (s *PauseService) runPause(ctx context.Context, pauser provisioner.Pauser, inst *domain.DatabaseInstance) (string, error) {
-	if err := s.awaitPrePauseBackup(ctx, inst); err != nil {
+	if err := s.takeLastBackup(ctx, inst); err != nil {
 		return pauseStepBackup, err
 	}
 	return s.stopServing(ctx, pauser, inst)
@@ -528,39 +528,6 @@ func (s *PauseService) awaitPrePauseBackup(ctx context.Context, inst *domain.Dat
 	})
 }
 
-// episodeBackup returns the backup already taken for the pause episode in
-// flight, or "" when a fresh one is needed. It is reused only while it is
-// still the project's newest backup and still inside the reuse window —
-// anything else is not the recovery point a pause now would produce.
-func (s *PauseService) episodeBackup(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
-	if inst.PauseBackupID == "" || inst.PauseBackupAt == nil {
-		return "", nil
-	}
-	if time.Since(inst.PauseBackupAt.Time) >= pauseBackupReuseWindow {
-		log.Printf("pause %s: the episode's backup %s is older than %s; taking a fresh one",
-			inst.ProjectID, inst.PauseBackupID, pauseBackupReuseWindow)
-		return "", nil
-	}
-	latest, err := s.backups.LatestBackupID(ctx, inst.ProjectID)
-	if err != nil {
-		return "", fmt.Errorf("read latest backup: %w", err)
-	}
-	if latest != inst.PauseBackupID {
-		log.Printf("pause %s: the episode's backup %s is no longer the newest; taking a fresh one",
-			inst.ProjectID, inst.PauseBackupID)
-		return "", nil
-	}
-	return inst.PauseBackupID, nil
-}
-
-// rememberEpisodeBackup records the backup this pause episode is waiting on,
-// pinned to PAUSING so it cannot land on a project something else moved.
-func (s *PauseService) rememberEpisodeBackup(inst *domain.DatabaseInstance, backupID string) error {
-	inst.PauseBackupID = backupID
-	inst.PauseBackupAt = &domain.FlexTime{Time: time.Now()}
-	return s.persistFrom(inst, string(domain.StatusPausing))
-}
-
 // failPause leaves a truthful row: still PAUSING, naming the step it stopped
 // on and a reason safe to show a caller. The retry starts again from the top
 // and converges. A pre-pause backup that did not complete is different — the
@@ -570,8 +537,14 @@ func (s *PauseService) failPause(inst *domain.DatabaseInstance, step string, cau
 		return cause
 	}
 	clientErr, dropped := pauseRetryingError(inst.PauseReason), false
-	if step == pauseStepBackup {
+	switch {
+	case step == pauseStepBackup && inst.PauseReason == PauseReasonDeletion && s.lastBackupStillRuns(inst):
+		clientErr = errDeletionWaitsForBackup
+	case step == pauseStepBackup:
 		clientErr, dropped = backToRunning(inst)
+		if dropped {
+			clientErr = s.lastBackupFailure(context.Background(), inst.ProjectID)
+		}
 	}
 	log.Printf("pause %s stopped at %s: %v", inst.ProjectID, step, cause)
 	inst.CurrentStep = step
@@ -589,7 +562,11 @@ func (s *PauseService) markPaused(inst *domain.DatabaseInstance) error {
 	inst.Status = string(domain.StatusPaused)
 	inst.CurrentStep = ""
 	inst.FailureReason = ""
+	mark := inst.PauseBackupID
 	clearPauseRetryBackoff(inst)
+	if lacksLastBackup(mark) {
+		inst.PauseBackupID = mark
+	}
 	return s.persistFrom(inst, string(domain.StatusPausing))
 }
 
@@ -689,6 +666,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		return nil, err
 	}
 
+	asked := *inst
 	kept := takeDeletionBack(inst)
 	inst.Status = string(domain.StatusResuming)
 	inst.CurrentStep = resumeStepStartWorkload
@@ -696,11 +674,15 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 	if err := s.persist(inst); err != nil {
 		return nil, err
 	}
-	if kept {
-		s.tellDeletionDropped(ctx, projectID)
-	}
 	return func() error {
 		brought, step, err := s.resumeBringingBack(ctx, pauser, inst)
+		if errors.Is(err, domain.ErrDatabaseDataGone) {
+			return s.refuseResume(inst, &asked, domain.ErrDatabaseDataGone)
+		}
+		// Told once the resume is known to go on: a refused one gives the deletion back.
+		if kept {
+			s.tellDeletionDropped(ctx, projectID)
+		}
 		if err != nil {
 			return s.failResume(inst, step, err)
 		}

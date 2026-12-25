@@ -59,7 +59,8 @@ func BuildInPlaceRecovery(live *unstructured.Unstructured, target map[string]int
 	// Neither the restore's own hold nor the one on a full disk comes along:
 	// the data brought back is not what filled it.
 	replacement, _ = WithoutRestoreClosed(replacement)
-	return WithoutDiskReadOnly(replacement), nil
+	// Nor the line a cleaned-up database was given: the files are new.
+	return WithoutDiskLine(WithoutDiskReadOnly(replacement)), nil
 }
 
 // walArchiveParameters are the archiving plugin's store and server name.

@@ -145,6 +145,7 @@ func (h *ProvisioningHandler) writeLifecycleError(ctx context.Context, w http.Re
 		errors.Is(err, service.ErrPauseBackupNotCompleted) ||
 		errors.Is(err, service.ErrResumeNotObserved) ||
 		errors.Is(err, service.ErrDeletionUnderWay) ||
+		errors.Is(err, domain.ErrDatabaseDataGone) ||
 		errors.Is(err, storage.ErrProjectBusy) ||
 		errors.Is(err, storage.ErrProjectStatusChanged) {
 		status = http.StatusConflict
@@ -387,6 +388,9 @@ const errPauseReasonReserved = "that pause reason is used by the platform only"
 // deletion starts with does not complete; the cause stays in the server log.
 const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; the apps that were running are being started again; check them, then retry the request"
 
+// codeLastBackupFailed tells a page to offer the delete without a last backup.
+const codeLastBackupFailed = "LAST_BACKUP_FAILED"
+
 // writeDeprovisionError separates a refused request — the caller asked for
 // something the platform will not do — from a teardown that started and did
 // not finish. The latter is a 500 with a fixed message: the underlying cause
@@ -396,6 +400,7 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 	if writeIfPoolBusy(w, err) {
 		return
 	}
+	var lastBackup *service.LastBackupError
 	switch {
 	case errors.Is(err, service.ErrProjectNotFound):
 		httpError(w, "project not found", http.StatusNotFound)
@@ -411,6 +416,8 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDeletionGraceUnavailable):
 		httpError(w, safeError(err), http.StatusServiceUnavailable)
+	case errors.As(err, &lastBackup):
+		writeJSONStatus(w, http.StatusConflict, map[string]interface{}{"error": lastBackup.Text, "code": codeLastBackupFailed})
 	case errors.Is(err, service.ErrDeletionStopFailed):
 		httpError(w, errDeletionStopFailed, http.StatusInternalServerError)
 	case errors.Is(err, storage.ErrProjectBusy):
@@ -662,7 +669,9 @@ func (h *ProvisioningHandler) GetProjectInfo(w http.ResponseWriter, r *http.Requ
 	// project it may not serve — under teardown, or restored but not yet
 	// confirmed — reads the same as an unknown one.
 	if domain.IsNotServable(inst.Status) {
-		httpError(w, "project not found", http.StatusNotFound)
+		if !h.answerInfoDownState(w, r, inst) {
+			httpError(w, "project not found", http.StatusNotFound)
+		}
 		return
 	}
 	// A suspended owner's project reads as unknown too, so the auth service
@@ -771,7 +780,7 @@ const lifecycleUnexpected = "the operation could not be completed; try again, an
 // meant for the caller.
 var lifecycleSentinels = []error{
 	service.ErrProjectOperationRunning, service.ErrPauseRetrying, service.ErrResumeRetrying, service.ErrPauseNotObserved, service.ErrPauseBackupNotCompleted, service.ErrResumeNotObserved, service.ErrDeletionUnderWay,
-	storage.ErrProjectBusy, storage.ErrProjectStatusChanged,
+	storage.ErrProjectBusy, storage.ErrProjectStatusChanged, domain.ErrDatabaseDataGone,
 }
 
 // lifecycleMessage is the caller's sentence for a pause or resume error:

@@ -36,7 +36,12 @@ const (
 	mysqlShipMarkFile = "shipped.json"
 	// mysqlSourceCatchUp bounds the wait for the source to apply what the
 	// primary committed; a replica further behind is retried next pass.
-	mysqlSourceCatchUp = 30
+	mysqlSourceCatchUp       = 30
+	mysqlExecutedSQL         = "SELECT @@global.gtid_executed;\n"
+	mysqlServerSQL           = "SELECT @@server_uuid;\n"
+	mocoOfflineField         = "offline"
+	mocoBackupField          = "backup"
+	readMySQLClusterOfFailed = "read the MySQL cluster of %s: %w"
 )
 
 // mysqlGTIDSet is what a GTID set printed by mysqld looks like (tags included).
@@ -99,7 +104,7 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	}
 	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
-		return fmt.Errorf("read the MySQL cluster of %s: %w", inst.ProjectID, err)
+		return fmt.Errorf(readMySQLClusterOfFailed, inst.ProjectID, err)
 	}
 	source, ok := mysqlBackupSourceOf(cluster)
 	if !ok {
@@ -114,33 +119,62 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	if err != nil || !held {
 		return err
 	}
-	dir := mysqlShippedPrefix(inst, source.Run)
-	mark, err := a.shipMarkOf(ctx, objects, store.Bucket, dir)
+	state, err := a.commitStateOn(ctx, inst.Namespace, k8s.MySQLPrimaryPod(cluster))
+	if err != nil {
+		return err
+	}
+	current := mysqlShipRun{source: source, pod: k8s.MySQLPodName(inst.Infra, source.Index), dir: mysqlShippedPrefix(inst, source.Run)}
+	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField)
+	current.gone = source.Index >= max(replicas, 1)
+	if err := a.shipRun(ctx, inst.Namespace, store.Bucket, objects, current, state); err != nil {
+		return err
+	}
+	tail, err := a.openTail(ctx, inst, cluster, source, store.Bucket, objects)
+	if err != nil || tail == nil {
+		return err
+	}
+	err = a.shipRun(ctx, inst.Namespace, store.Bucket, objects, *tail, state)
+	if errors.Is(err, errBinlogLost) {
+		// A newer backup exists already, so this loss asks for none.
+		return fmt.Errorf("upload the logs before backup %s: %v", source.Run, err)
+	}
+	return err
+}
+
+// mysqlShipRun is one run's uploads: the server they come from and where they go.
+type mysqlShipRun struct {
+	source mysqlBackupSource
+	pod    string
+	dir    string
+	// gone is that the instance was removed with the copies.
+	gone bool
+}
+
+// shipRun uploads what the run's server has closed and moves the run's mark to state.
+func (a *MySQLBackupAdapter) shipRun(ctx context.Context, namespace, bucket string, objects mysqlObjectStore,
+	run mysqlShipRun, state hostMySQLCommitState) error {
+	mark, err := a.shipMarkOf(ctx, objects, bucket, run.dir)
 	if err != nil {
 		return err
 	}
 	if mark != nil && mark.Gap {
 		return fmt.Errorf("%w: the run ends before a file that was not whole", errBinlogLost)
 	}
-	state, err := a.commitStateOn(ctx, inst.Namespace, k8s.MySQLPrimaryPod(cluster))
-	if err != nil {
-		return err
-	}
+	// An idle cluster is not flushed: only the time moves.
 	if mark != nil && mark.GTIDs == state.GTIDs {
 		mark.Through = state.At
-		return writeMySQLShipMark(ctx, objects, store.Bucket, dir, *mark)
+		return writeMySQLShipMark(ctx, objects, bucket, run.dir, *mark)
 	}
 	// Writes are waiting, and the instance they are read from was removed with the copies.
-	if replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField); source.Index >= max(replicas, 1) {
-		return fmt.Errorf("%w: the instance backup %s was taken from is gone", errBinlogLost, source.Run)
+	if run.gone {
+		return fmt.Errorf("%w: the instance backup %s was taken from is gone", errBinlogLost, run.source.Run)
 	}
-	target := mysqlShipTarget{namespace: inst.Namespace, pod: k8s.MySQLPodName(inst.Infra, source.Index),
-		objects: objects, bucket: store.Bucket, dir: dir}
-	next, err := a.flushSource(ctx, target.namespace, target.pod, source, state.GTIDs)
+	target := mysqlShipTarget{namespace: namespace, pod: run.pod, objects: objects, bucket: bucket, dir: run.dir}
+	next, err := a.flushSource(ctx, target.namespace, target.pod, run.source, state.GTIDs)
 	if err != nil {
 		return err
 	}
-	return a.shipClosed(ctx, target, source, next, state, shipProgress(mark, source, state))
+	return a.shipClosed(ctx, target, run.source, next, state, shipProgress(mark, run.source, state))
 }
 
 // shipProgress is the mark as it stands before this pass: what the earlier ones counted.
@@ -156,10 +190,53 @@ func shipProgress(mark *mysqlShipMark, source mysqlBackupSource, state hostMySQL
 		NextBinlog: source.Binlog, Through: at, Checked: source.Binlog}
 }
 
+// openTail is the run before source's whose uploads stop short of source's backup, while the server
+// they came from still runs; nil when there is none. MOCO cannot save the logs the platform has
+// removed, so only the platform's uploads cover that stretch.
+func (a *MySQLBackupAdapter) openTail(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured,
+	source mysqlBackupSource, bucket string, objects mysqlObjectStore) (*mysqlShipRun, error) {
+	runAt, err := time.Parse(k8s.MOCOBackupTimeFormat, source.Run)
+	if err != nil {
+		return nil, err
+	}
+	backups, err := a.backups(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	var previous mysqlBackup
+	for _, backup := range completedMySQLBackups(backups) {
+		if backup.At.Before(runAt) {
+			previous = backup
+		}
+	}
+	if previous.ShipMark == "" || previous.Binlog {
+		return nil, nil
+	}
+	mark, err := readMySQLShipMark(ctx, objects, bucket, previous.ShipMark)
+	if err != nil || mark.Gap || !mark.Through.Before(runAt) {
+		return nil, err
+	}
+	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField)
+	for index := range max(replicas, 1) {
+		pod := k8s.MySQLPodName(inst.Infra, index)
+		out, err := a.mysqlBatch(ctx, inst.Namespace, pod, mysqlServerSQL)
+		if err != nil {
+			return nil, fmt.Errorf("find the server backup %s uploads from: %w", previous.ID, err)
+		}
+		if strings.TrimSpace(out) == mark.Server {
+			return &mysqlShipRun{
+				source: mysqlBackupSource{Run: previous.ID, Index: index, Server: mark.Server, Binlog: mark.FirstBinlog},
+				pod:    pod, dir: mysqlShippedPrefix(inst, previous.ID),
+			}, nil
+		}
+	}
+	return nil, nil
+}
+
 // mysqlBackupSourceOf reads status.backup; an offline cluster or one never
 // backed up has nothing to ship.
 func mysqlBackupSourceOf(cluster *unstructured.Unstructured) (mysqlBackupSource, bool) {
-	if offline, _, _ := unstructured.NestedBool(cluster.Object, "spec", "offline"); offline {
+	if offline, _, _ := unstructured.NestedBool(cluster.Object, "spec", mocoOfflineField); offline {
 		return mysqlBackupSource{}, false
 	}
 	raw, _, _ := unstructured.NestedString(cluster.Object, "status", "backup", "time")

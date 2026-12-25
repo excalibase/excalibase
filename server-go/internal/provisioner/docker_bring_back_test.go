@@ -66,8 +66,7 @@ func TestBringBackLeavesWhatNeedsNoBringingBack(t *testing.T) {
 	name := DatabaseContainerName("shop-1a2b")
 	present := newFakeEngine().holding(DataVolumeNames("shop-1a2b")[0])
 	present.containers[name] = &fakeContainer{}
-	// An earlier database has no named volume: nothing here can bring it back.
-	for label, engine := range map[string]*fakeEngine{"container there": present, "no volume": newFakeEngine()} {
+	for label, engine := range map[string]*fakeEngine{"container there": present} {
 		inst := pausedProject(false)
 		if label == "container there" {
 			inst.Namespace = name
@@ -161,7 +160,7 @@ func TestBringBackWaitsForARecoveryLongerThanAFirstStart(t *testing.T) {
 	}
 	p := NewDockerPostgreSQLProvisioner(engine)
 	now := time.Unix(0, 0)
-	p.SetStartPoller(Poller{Interval: time.Second, Timeout: postgresReadyTimeout,
+	p.SetStartPoller(Poller{Interval: time.Second, Timeout: startTotalLimit,
 		Now: func() time.Time { return now },
 		After: func(d time.Duration) <-chan time.Time {
 			now = now.Add(d)
@@ -171,5 +170,15 @@ func TestBringBackWaitsForARecoveryLongerThanAFirstStart(t *testing.T) {
 		}})
 	if _, err := p.BringBack(context.Background(), pausedProject(false), testTier); err != nil {
 		t.Fatalf("gave up after %d probes: %v", probes, err)
+	}
+}
+
+// EXC-1288: with the container gone and no data volume (an earlier database has none) there is nothing to
+// start from, and that is said.
+func TestBringBackWithNoDataVolumeSaysTheDataIsGone(t *testing.T) {
+	engine := newFakeEngine()
+	id, err := NewDockerPostgreSQLProvisioner(engine).BringBack(context.Background(), pausedProject(false), testTier)
+	if id != "" || !errors.Is(err, domain.ErrDatabaseDataGone) {
+		t.Fatalf("id %q err %v", id, err)
 	}
 }

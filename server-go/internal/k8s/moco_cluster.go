@@ -37,9 +37,17 @@ const (
 	smallLogBuffer     = "16777216"
 	smallTableCache    = "1000"
 	minTempTableMemory = 32 << 20
+	// mocoPoolPercent is MOCO's share of memory for the buffer pool.
+	mocoPoolPercent = 70
 	// mysqlMaxConnections replaces MOCO's 100000 with what a tenant gets on
 	// Postgres by default.
 	mysqlMaxConnections = "100"
+	// The logs MySQL writes for itself sit on the customer's disk (EXC-1244). MOCO keeps 1.6GiB of redo, so a
+	// small disk gets less. Binary logs are removed by the platform once uploaded (EXC-1260), in files small
+	// enough for a small disk.
+	smallDisk      = "10Gi"
+	smallDiskRedo  = "268435456"
+	mysqlMaxBinlog = "134217728"
 	// mocoClusteringStopped is MOCO's switch for its cluster manager.
 	mocoClusteringStopped = "moco.cybozu.com/clustering-stopped"
 )
@@ -69,6 +77,9 @@ type MySQLClusterOpts struct {
 	// PublicNames are the public endpoint names the server certificate also
 	// carries; empty where the platform offers no public endpoints.
 	PublicNames []string
+	// KeepServerExpiry is a cluster made before disk room: nothing purges it, so
+	// MySQL goes on expiring its own binary logs.
+	KeepServerExpiry bool
 }
 
 // MySQLClusterName is the project's MySQLCluster.
@@ -145,6 +156,8 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 		return nil, err
 	}
 	mountMySQLTLS(podSpec, mysqld, opts.ProjectID)
+	// A new database's volume has room above the plan's disk (EXC-1260).
+	volumeForPlanDisk(cluster, opts.Tier.StorageSize)
 	sized, err := applyMySQLPlan(cluster, opts.Tier, opts.Tier.StorageSize, opts.StorageClass)
 	if err != nil {
 		return nil, err
@@ -180,6 +193,9 @@ func applyMySQLPlan(cluster *unstructured.Unstructured, plan config.TierConfig, 
 	}
 	if storageClass == "" {
 		storageClass, _ = mysqlStorageClass(out)
+	}
+	if HasDiskRoom(out) {
+		disk = volumeForPlanDisk(out, disk)
 	}
 	claimSpec := map[string]interface{}{
 		"accessModes": []interface{}{"ReadWriteOnce"},
@@ -240,8 +256,17 @@ func smallMySQLPlan(plan config.TierConfig) (bool, error) {
 	return memory.Cmp(resource.MustParse(smallPlanMemory)) < 0, nil
 }
 
+// MySQLPlanPool is the buffer pool, in bytes, a server with memory runs: the small one under 2 GiB, and MOCO's
+// 70% of the memory from there.
+func MySQLPlanPool(memory resource.Quantity) (int64, error) {
+	if memory.Cmp(resource.MustParse(smallPlanMemory)) < 0 {
+		return strconv.ParseInt(smallBufferPool, 10, 64)
+	}
+	return memory.Value() * mocoPoolPercent / 100, nil
+}
+
 // MySQLSettings are the mysqld settings a plan gets: the connection cap, the
-// plan's statement budget as max_execution_time, and the small buffer pool on
+// plan's statement budget as a limit on each login (init_connect), and the small buffer pool on
 // a small plan. Kubernetes and a single host apply the same ones.
 func MySQLSettings(tier config.TierConfig) (map[string]string, error) {
 	plan, err := config.MySQLPlan(tier)
@@ -251,6 +276,9 @@ func MySQLSettings(tier config.TierConfig) (map[string]string, error) {
 	// Binary logging is on and the customer's admin has no SUPER, so triggers
 	// and stored functions need this (error 1419). Each project has its own server.
 	settings := map[string]string{"max_connections": mysqlMaxConnections, "log_bin_trust_function_creators": "1"}
+	if disk, err := resource.ParseQuantity(plan.StorageSize); err == nil && disk.Cmp(resource.MustParse(smallDisk)) <= 0 {
+		settings["innodb_redo_log_capacity"] = smallDiskRedo
+	}
 	small, err := smallMySQLPlan(plan)
 	if err != nil {
 		return nil, err
@@ -271,7 +299,7 @@ func MySQLSettings(tier config.TierConfig) (map[string]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("plan statement timeout %q: %w", plan.StatementTimeout, err)
 		}
-		settings["max_execution_time"] = strconv.FormatInt(timeout.Milliseconds(), 10)
+		settings["init_connect"] = MySQLStatementBudget(timeout.Milliseconds())
 	}
 	return settings, nil
 }
@@ -282,6 +310,9 @@ func BuildMySQLConfig(opts MySQLClusterOpts) (*unstructured.Unstructured, error)
 	settings, err := MySQLSettings(opts.Tier)
 	if err != nil {
 		return nil, err
+	}
+	if !opts.KeepServerExpiry {
+		settings["binlog_expire_logs_seconds"], settings["max_binlog_size"] = "0", mysqlMaxBinlog
 	}
 	data := make(map[string]interface{}, len(settings)+2)
 	for key, value := range settings {
@@ -334,6 +365,16 @@ func MySQLClusterDisk(cluster *unstructured.Unstructured) (resource.Quantity, er
 	return resource.Quantity{}, fmt.Errorf("cluster %s has no %s claim", cluster.GetName(), mysqlDataClaim)
 }
 
+// MySQLPlanDisk is the part of each volume that is the plan's disk.
+func MySQLPlanDisk(cluster *unstructured.Unstructured) (resource.Quantity, error) {
+	size, err := MySQLClusterDisk(cluster)
+	if err != nil {
+		return resource.Quantity{}, err
+	}
+	size.Sub(diskRoomOf(cluster))
+	return resource.ParseQuantity(size.String())
+}
+
 // WithMySQLTier is a copy of the cluster on another plan. Fewer instances
 // are refused.
 func WithMySQLTier(cluster *unstructured.Unstructured, plan config.TierConfig, disk string) (*unstructured.Unstructured, error) {
@@ -348,6 +389,30 @@ func WithMySQLTier(cluster *unstructured.Unstructured, plan config.TierConfig, d
 		return nil, fmt.Errorf("MOCO runs 1, 3 or 5 instances; the plan asks for %d", plan.Instances)
 	}
 	return applyMySQLPlan(cluster, plan, disk, "")
+}
+
+// WithMySQLDisk is a copy of the cluster on that plan disk and nothing else changed; one made with room
+// gets the new disk's room on top. MOCO grows the volumes while the instances run.
+func WithMySQLDisk(cluster *unstructured.Unstructured, disk string) (*unstructured.Unstructured, error) {
+	out := cluster.DeepCopy()
+	if HasDiskRoom(out) {
+		disk = volumeForPlanDisk(out, disk)
+	}
+	claims, _, _ := unstructured.NestedSlice(out.Object, "spec", "volumeClaimTemplates")
+	for _, raw := range claims {
+		claim, _ := raw.(map[string]interface{})
+		if name, _, _ := unstructured.NestedString(claim, "metadata", "name"); name != mysqlDataClaim {
+			continue
+		}
+		if err := unstructured.SetNestedField(claim, disk, "spec", "resources", "requests", "storage"); err != nil {
+			return nil, err
+		}
+		if err := unstructured.SetNestedSlice(out.Object, claims, "spec", "volumeClaimTemplates"); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("cluster %s has no %s claim", cluster.GetName(), mysqlDataClaim)
 }
 
 // WithMySQLImage is a copy of the cluster running another image.

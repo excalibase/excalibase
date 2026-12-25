@@ -9,8 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
-	"io"
-	"net/http"
+	"github.com/excalibase/provisioning-poc/internal/testutil/download"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -182,8 +181,8 @@ func randomHex(t *testing.T, n int) string {
 // installBackupStack installs CloudNativePG, cert-manager, the pinned plugin and an in-cluster MinIO.
 func (lab *backupLab) installBackupStack(t *testing.T) {
 	t.Helper()
-	lab.kubectl(t, "apply", "--server-side", "-f", operatorURLs[domain.PostgreSQL])
-	lab.kubectl(t, "apply", "-f", certManagerManifest)
+	lab.applyFile(t, "/tmp/cnpg.yaml", download.Manifest(t, operatorURLs[domain.PostgreSQL]))
+	lab.applyFile(t, "/tmp/cert-manager.yaml", download.Manifest(t, certManagerManifest))
 	lab.kubectl(t, "wait", "--for=condition=available", "--timeout=300s", "deployment/cnpg-controller-manager", "-n", "cnpg-system")
 	lab.kubectl(t, "wait", "--for=condition=available", "--timeout=300s", "deployment", "--all", "-n", "cert-manager")
 	lab.applyFile(t, "/tmp/barman-cloud.yaml", pinnedPluginManifest(t))
@@ -255,16 +254,7 @@ func (lab *backupLab) applyFile(t *testing.T, path, manifest string) {
 
 func pinnedPluginManifest(t *testing.T) string {
 	t.Helper()
-	resp, err := http.Get(barmanPluginManifest)
-	if err != nil {
-		t.Fatalf("download plugin manifest: %v", err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("download plugin manifest: HTTP %d %v", resp.StatusCode, err)
-	}
-	manifest := string(raw)
+	manifest := download.Manifest(t, barmanPluginManifest)
 	if strings.Count(manifest, "image: "+barmanPluginImage+"\n") != 1 || len(sidecarSecretBlock.FindAllString(manifest, -1)) != 1 {
 		t.Fatal("the plugin manifest no longer has the image lines this test pins")
 	}

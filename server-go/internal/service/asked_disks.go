@@ -5,6 +5,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -42,11 +43,33 @@ func askedDisksOf(s *ProvisioningService, instances []*domain.DatabaseInstance) 
 		disks = append(disks, k8s.AskedDisk{
 			Namespace: inst.Namespace,
 			Cluster:   k8s.AskedCluster(inst.Infra.PostgresCluster(), k8s.MySQLClusterName(inst.Infra), inst.DBType == domain.MySQL),
-			Class:     s.databaseClass(inst, nil), Bytes: size.Value(), Copies: copies,
+			Class:     s.databaseClass(inst, nil), Bytes: size.Value(), Copies: copies, NewBytes: newVolume(inst, size),
 			Building: inst.Status == string(domain.StatusProvisioning),
 		})
 	}
 	return disks
+}
+
+// volumeSize is the volume a new database gets for a plan disk: it has room above it (EXC-1260).
+// A size nothing can read is left for the check that parses it to refuse.
+func volumeSize(planDisk string) string {
+	room, err := config.DiskRoom(planDisk)
+	if err != nil {
+		return planDisk
+	}
+	volume := resource.MustParse(planDisk)
+	volume.Add(room)
+	return volume.String()
+}
+
+// newVolume is the volume a database not yet made gets for its recorded disk. Which of the running ones
+// have the room their claims say, so no cluster is read here.
+func newVolume(inst *domain.DatabaseInstance, disk resource.Quantity) int64 {
+	volume, err := resource.ParseQuantity(volumeSize(inst.StorageSize))
+	if err != nil {
+		return disk.Value()
+	}
+	return volume.Value()
 }
 
 // mayAwaitVolumes is whether copies of the database may still be without a volume. A restore that stopped

@@ -21,11 +21,18 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
+// The store main hands wireInPlaceRestore is the platform store, which keeps the record of revoked keys.
+var _ service.KeyRevocations = storage.PlatformStore(nil)
+
 // wireInPlaceRestore lets a project's database be replaced from its own
 // backups (EXC-568). It holds the same lifecycle lease as pause and deletion,
 // and the pools holding connections to the replaced database are told.
 func wireInPlaceRestore(backupSvc *service.BackupService, provSvc *service.ProvisioningService,
 	store storage.InstanceStore, vc vaultclient.VaultClient, alerter service.RestoreAlerter, observers ...service.StatusObserver) {
+	// The record of revoked API keys is the platform store's; a restore fails without it (EXC-1292).
+	if record, ok := store.(service.KeyRevocations); ok {
+		provSvc.SetKeyRevocations(record)
+	}
 	provSvc.SetRestoreAlerter(alerter)
 	provSvc.SetRestoreWriteResumer(backupSvc.ResumeWrites)
 	backupSvc.SetInPlaceRestore(service.NewInPlaceRestore(service.InPlaceRestoreConfig{

@@ -65,6 +65,15 @@ describe('ClusterSettingsCard', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p-1/cluster'));
   });
 
+  // EXC-1260: a MySQL database grows its disk here; the plan move and the settings are Postgres controls.
+  test('a MySQL project is offered the disk and nothing about Postgres', async () => {
+    renderCard(project({ databaseType: 'MYSQL' }), { ...settings, parameters: {}, tunableParameters: [] });
+    const card = await screen.findByTestId('cluster-settings-card');
+    expect(await screen.findByTestId('resize-input')).toBeInTheDocument();
+    expect(card).toHaveTextContent('disk 2Gi');
+    expect(card).not.toHaveTextContent('Postgres');
+  });
+
   test('shows the disk against the plan and the size the cluster runs', async () => {
     renderCard(project());
     const card = await screen.findByTestId('cluster-settings-card');

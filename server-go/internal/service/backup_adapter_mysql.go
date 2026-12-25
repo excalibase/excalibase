@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -36,6 +37,8 @@ type MySQLBackupAdapter struct {
 	stamps    backupStamps
 	// storeStallLimit is how long a transfer of a shipped binlog may stand still; 0 is the default.
 	storeStallLimit time.Duration
+	// replayPurgeEvery is how often a replay's own binlogs are removed; zero is mysqlReplayPurgeEvery.
+	replayPurgeEvery time.Duration
 	// absent are the binlogs one list did not have, by when it was read.
 	absent sync.Map
 	// verified are the stored binlogs a restore has checked, so it reads each once.
@@ -132,6 +135,13 @@ func (a *MySQLBackupAdapter) triggerRun(ctx context.Context, inst *domain.Databa
 	cron, err := a.kube.GetCRD(ctx, k8s.CronJobGVR, inst.Namespace, k8s.MySQLBackupCronJobName(inst.Infra))
 	if err != nil {
 		return BackupRef{}, fmt.Errorf("the project's backup schedule is not running: %w", err)
+	}
+	// A database that still has the server-wide statement limit cannot be dumped (EXC-1260); the run says so
+	// itself if it could not be healed.
+	if a.mysql != nil {
+		if err := a.mysql.HealStatementBudget(ctx, inst.Namespace, inst.Infra); err != nil {
+			log.Printf("backup of %s: lift the server-wide statement limit: %v", inst.ProjectID, err)
+		}
 	}
 	var job *unstructured.Unstructured
 	started, err := a.stamps.claim(ctx, a.nameLock, inst.ProjectID, a.now(),

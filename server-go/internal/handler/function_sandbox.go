@@ -83,16 +83,24 @@ func (h *FunctionHandler) requireSandbox(ctx context.Context) error {
 // ensureRuntime brings the project's runtime to its wanted spec, sandbox class
 // included, and waits for any pod it replaces.
 func (h *FunctionHandler) ensureRuntime(ctx context.Context, projectID, namespace string, budget time.Duration) error {
+	if err := h.applyRuntime(ctx, projectID, namespace); err != nil {
+		return err
+	}
+	return h.waitForRollout(ctx, namespace, budget)
+}
+
+// applyRuntime brings the runtime's spec up to date without waiting for its pods.
+func (h *FunctionHandler) applyRuntime(ctx context.Context, projectID, namespace string) error {
 	if err := h.requireSandbox(ctx); err != nil {
 		return err
 	}
 	if err := h.refuseNewRuntime(ctx, projectID, namespace); err != nil {
 		return err
 	}
-	if err := h.host().Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+	if err := h.host().Ensure(ctx, namespace, h.liveRuntimeSpec(projectID)); err != nil {
 		return fmt.Errorf("ensure deno runtime: %w", err)
 	}
-	return h.waitForRollout(ctx, namespace, budget)
+	return nil
 }
 
 // refuseNewRuntime stops a runtime from being created for an owner who is not
@@ -145,8 +153,9 @@ func (h *FunctionHandler) ReconcileRuntimes(ctx context.Context) {
 		if err != nil || !exists {
 			continue
 		}
-		if err := host.Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+		if err := host.Ensure(ctx, namespace, h.liveRuntimeSpec(projectID)); err != nil {
 			log.Printf("WARN: reconcile function runtime %s: %v", projectID, err)
 		}
+		h.watchRollout(projectID, namespace)
 	}
 }

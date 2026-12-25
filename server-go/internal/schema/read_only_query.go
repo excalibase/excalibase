@@ -62,7 +62,7 @@ func (i *Introspector) readOnly(ctx context.Context, conn *sql.Conn, query strin
 
 // readOnlyFor is readOnly under its own statement timeout.
 func (i *Introspector) readOnlyFor(ctx context.Context, conn *sql.Conn, query string, timeoutFor time.Duration, args ...any) QueryResult {
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := beginOwnRollback(ctx, conn, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return QueryResult{Error: userMessage(fmt.Errorf(beginTxFormat, err))}
 	}
@@ -96,6 +96,14 @@ func readOnlyError(err error) string {
 		return "read-only SQL cannot change data or schema; this statement writes (a data-modifying WITH counts)"
 	}
 	return userMessage(err)
+}
+
+// beginOwnRollback starts a transaction only its caller ends, for a caller that uses conn afterwards: under a
+// cancellable context database/sql rolls back on a goroutine of its own and may close the Conn meanwhile, and the
+// caller's next use of it panics (golang/go#82214). Statements still take ctx, so they stop when it ends; a caller
+// that commits checks ctx first.
+func beginOwnRollback(ctx context.Context, conn *sql.Conn, opts *sql.TxOptions) (*sql.Tx, error) {
+	return conn.BeginTx(context.WithoutCancel(ctx), opts)
 }
 
 // discard closes the connection instead of returning it to the pool.

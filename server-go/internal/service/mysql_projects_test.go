@@ -161,7 +161,8 @@ func TestPostgresOnlyClusterChangesRefuseMySQL(t *testing.T) {
 	if err := svc.TuneParameters(context.Background(), inst.ProjectID, map[string]string{"work_mem": "8MB"}); !errors.Is(err, ErrNotForMySQL) {
 		t.Errorf("TuneParameters: %v", err)
 	}
-	if err := svc.ResizeStorage(context.Background(), inst.ProjectID, "10Gi"); !errors.Is(err, ErrNotForMySQL) {
+	// The Free plan's disk is fixed (EXC-1244 grows MySQL disks up to the plan's).
+	if err := svc.ResizeStorage(context.Background(), inst.ProjectID, "10Gi"); !errors.Is(err, ErrStorageAbovePlan) {
 		t.Errorf("ResizeStorage: %v", err)
 	}
 	settings, err := svc.ClusterSettings(context.Background(), inst.ProjectID)

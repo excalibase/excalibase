@@ -47,6 +47,11 @@ func (h singleHostFunctionHost) Rollout(ctx context.Context, scope string) (k8s.
 	return h.inner.Rollout(ctx, scope)
 }
 
+// Servable: a single host replaces the runtime in place, so there is no earlier one to serve from.
+func (h singleHostFunctionHost) Servable(context.Context, string, k8s.DenoRuntimeSpec) (bool, error) {
+	return false, nil
+}
+
 func (h singleHostFunctionHost) ApplyCap(ctx context.Context, scope string, bitsPerSecond int64) (bool, error) {
 	return h.inner.ApplyCap(ctx, scope, bitsPerSecond)
 }

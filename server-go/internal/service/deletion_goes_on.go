@@ -55,6 +55,7 @@ func (s *ProvisioningService) recordDeletionRequest(projectID string, opts Depro
 	at := s.deletionClock().UTC()
 	inst.DeletionScheduledAt = &at
 	inst.DeletionDeleteBackups = opts.DeleteBackups != nil && *opts.DeleteBackups
+	recordLastBackupChoice(inst, opts.WithoutLastBackup)
 	return s.store.UpdateIfStatus(inst, inst.Status)
 }
 

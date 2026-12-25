@@ -222,6 +222,12 @@ type DatabaseMetrics struct {
 	// the database container (EXC-651).
 	DiskUsedBytes *int64 `json:"diskUsedBytes"`
 	DiskSizeBytes *int64 `json:"diskSizeBytes"`
+	// DiskCountsDataOnly says the figures are the customer's own data against the plan's disk (EXC-1260).
+	DiskCountsDataOnly bool `json:"-"`
+	// DiskLineBytes is the size the files of a database over its plan's disk may reach while it takes writes.
+	DiskLineBytes int64 `json:"-"`
+	// DiskHeld says the database is held read-only for its disk.
+	DiskHeld bool `json:"-"`
 
 	// Database metrics (from CNPG port 9187)
 	ActiveConnections *int `json:"activeConnections"`
@@ -355,6 +361,13 @@ type RestoreJob struct {
 	HeartbeatAt string `json:"-"`
 	CreatedAt   string `json:"createdAt"`
 	UpdatedAt   string `json:"updatedAt"`
+}
+
+// SavedCopy is a backup a restore took of a stopped project's database before
+// replacing it: it holds what was written until WrittenUntil.
+type SavedCopy struct {
+	BackupID     string `json:"backupId"`
+	WrittenUntil string `json:"writtenUntil"`
 }
 
 // RestoreTargetKind extracts the canonical target kind from a

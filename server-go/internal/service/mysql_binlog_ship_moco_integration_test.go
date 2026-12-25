@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -75,6 +76,69 @@ func TestMOCOShippedBinlogsReachPastTheLastBackup(t *testing.T) {
 	lab.restoreAndCount(ctx, t, "l", window.Latest, 185)
 }
 
+// EXC-1244: the server keeps its binary logs three days. Once they are gone, a restore to a shipped moment
+// is still exact, and a moment they held and nothing shipped is refused, also after the next backup.
+func TestMOCOShippedBinlogsOutliveTheServersCopies(t *testing.T) {
+	kubeconfig := os.Getenv("MOCO_IT_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("MOCO_IT_KUBECONFIG is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Minute)
+	defer cancel()
+	raw, err := k8s.NewClientWith(k8s.ClientOptions{KubeconfigPath: kubeconfig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := raw.WithProjectAccess(k8s.ProjectAccess{ClusterRole: "cluster-admin", ServiceAccount: "default", Namespace: "default"})
+	lab := newMOCOLab(t, client, 1)
+	// What expiry does, done now: every closed file leaves the server.
+	expire := func() {
+		lab.sql(ctx, t, lab.namespace, lab.project, "FLUSH BINARY LOGS", "PURGE BINARY LOGS BEFORE NOW(6) + INTERVAL 1 DAY")
+		if files := strings.Split(lab.sql(ctx, t, lab.namespace, lab.project, "SHOW BINARY LOGS"), "\n"); len(files) != 1 {
+			t.Fatalf("binary logs still on the server: %v", files)
+		}
+	}
+	moment := func() time.Time {
+		time.Sleep(1100 * time.Millisecond)
+		at := time.Now().UTC().Truncate(time.Second)
+		time.Sleep(1100 * time.Millisecond)
+		return at
+	}
+
+	lab.sql(ctx, t, lab.namespace, lab.project, "CREATE TABLE app.notes (id INT AUTO_INCREMENT PRIMARY KEY, body TEXT)", insertMOCONotes(100))
+	lab.backup(ctx, t)
+	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(50))
+	shippedMoment := moment()
+	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(25))
+	time.Sleep(1100 * time.Millisecond)
+	if err := lab.adapter.ShipBinlogs(ctx, lab.inst); err != nil {
+		t.Fatalf("ShipBinlogs: %v", err)
+	}
+	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(10))
+	lostMoment := moment()
+	lab.sql(ctx, t, lab.namespace, lab.project, insertMOCONotes(5))
+	expire()
+	if err := lab.adapter.ShipBinlogs(ctx, lab.inst); err == nil {
+		t.Error("a ship over files the server no longer holds reported nothing")
+	}
+	lab.restoreAndCount(ctx, t, "s", shippedMoment, 150)
+
+	lab.backup(ctx, t)
+	backups, marks, err := lab.adapter.catalog(ctx, lab.inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backup := range completedMySQLBackups(backups) {
+		t.Logf("backup %s: binary logs from MOCO %v", backup.ID, backup.Binlog)
+	}
+	if _, _, err := mysqlRestoreAt(backups, marks, lostMoment); !errors.Is(err, ErrRestoreTargetInvalid) {
+		t.Fatalf("restore to %s, whose binary logs expired unshipped: %v", lostMoment.Format(time.RFC3339), err)
+	} else {
+		t.Logf("refused: %v", err)
+	}
+	lab.restoreAndCount(ctx, t, "a", shippedMoment, 150)
+}
+
 type mocoLab struct {
 	client    *k8s.Client
 	mysql     *provisioner.MySQLProvisioner
@@ -84,14 +148,24 @@ type mocoLab struct {
 	namespace string
 	plan      config.TierConfig
 	store     *domain.S3Credentials
+	// count is the query a restore is checked with; empty counts app.notes.
+	count string
+	// restoreMemory is the restored database's memory, 1Gi when empty.
+	restoreMemory string
+	// mocoAlone allows a restore that MOCO's own replay reaches, with no shipped tail.
+	mocoAlone bool
 }
 
 func newMOCOLab(t *testing.T, client *k8s.Client, instances int) *mocoLab {
 	t.Helper()
+	return newMOCOLabNamed(t, client, fmt.Sprintf("it587-%d", time.Now().UnixNano()%1_000_000),
+		config.TierConfig{Instances: instances, StorageSize: "2Gi", CPU: "0.5", Memory: "1Gi"})
+}
+
+func newMOCOLabNamed(t *testing.T, client *k8s.Client, project string, plan config.TierConfig) *mocoLab {
+	t.Helper()
 	ctx := context.Background()
-	suffix := time.Now().UnixNano() % 1_000_000
-	lab := &mocoLab{client: client, mysql: provisioner.NewMySQLProvisioner(client), project: fmt.Sprintf("it587-%d", suffix),
-		plan: config.TierConfig{Instances: instances, StorageSize: "2Gi", CPU: "0.5", Memory: "1Gi"}}
+	lab := &mocoLab{client: client, mysql: provisioner.NewMySQLProvisioner(client), project: project, plan: plan}
 	lab.namespace = "org1-" + lab.project
 	lab.mysql.SetBackupPathStyle(true)
 	lab.store = &domain.S3Credentials{Bucket: os.Getenv("MOCO_IT_BUCKET"), Endpoint: os.Getenv("MOCO_IT_S3_CLUSTER"),
@@ -119,7 +193,7 @@ func newMOCOLab(t *testing.T, client *k8s.Client, instances int) *mocoLab {
 	lab.adapter.SetPodStreamer(client)
 	lab.adapter.SetReadyPoller(provisioner.NewPoller(5*time.Second, 15*time.Minute))
 	enabled := true
-	lab.inst = &domain.DatabaseInstance{ProjectID: lab.project, OrgID: "org1", Namespace: result.Namespace, DBType: domain.MySQL,
+	lab.inst = &domain.DatabaseInstance{ProjectID: lab.project, Infra: domain.NewInfraNames(lab.project), OrgID: "org1", Namespace: result.Namespace, DBType: domain.MySQL,
 		DeploymentMode: domain.ModeK8s, Status: string(domain.StatusActive), Tier: domain.Standard, BackupEnabled: &enabled}
 	return lab
 }
@@ -218,7 +292,7 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	if err != nil {
 		t.Fatalf("plan the restore at %s: %v", point, err)
 	}
-	if tail == nil {
+	if tail == nil && !lab.mocoAlone {
 		t.Fatalf("a point past the backup needs the shipped binlogs")
 	}
 	project := lab.project + tag
@@ -229,7 +303,11 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	}
 	lab.writeStaticAccess(t, namespace, k8s.MySQLRestoreSourceAccessName)
 	image, _ := config.MySQLImage(config.DefaultMySQLVersion())
-	opts := k8s.MySQLClusterOpts{ProjectID: project, Namespace: namespace, Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: "1Gi"}, Image: image}
+	memory := "1Gi"
+	if lab.restoreMemory != "" {
+		memory = lab.restoreMemory
+	}
+	opts := k8s.MySQLClusterOpts{ProjectID: project, Namespace: namespace, Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: memory}, Image: image}
 	source := k8s.MySQLRestoreSource{Namespace: lab.namespace, ProjectID: lab.project, Point: mocoPoint, CredentialsSecret: k8s.MySQLRestoreSourceAccessName}
 	job := k8s.MySQLBackupOpts{ProjectID: project, Namespace: namespace, Plan: opts.Tier, Disk: "2Gi", Store: lab.mysql.BackupStore(lab.store)}
 	if err := lab.mysql.ApplyRestoredCluster(ctx, opts, source, job); err != nil {
@@ -241,7 +319,11 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	if err := lab.adapter.replayTail(ctx, namespace, project, tail); err != nil {
 		t.Fatalf("replayTail: %v", err)
 	}
-	if got := lab.sql(ctx, t, namespace, project, "SELECT COUNT(*) FROM app.notes"); got != strconv.Itoa(want) {
+	count := lab.count
+	if count == "" {
+		count = "SELECT COUNT(*) FROM app.notes"
+	}
+	if got := lab.sql(ctx, t, namespace, project, count); got != strconv.Itoa(want) {
 		t.Fatalf("restored to %s: %s rows, want %d", point, got, want)
 	}
 	t.Logf("restored to %s: %d rows", point.Format(time.RFC3339), want)

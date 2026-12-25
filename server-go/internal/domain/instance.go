@@ -2,6 +2,7 @@ package domain
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -131,6 +132,8 @@ type DatabaseInstance struct {
 	FailureStage   ProvisioningStage `json:"failureStage,omitempty"`
 	FailureStep    string            `json:"failureStep,omitempty"`
 	RollbackLog    string            `json:"rollbackLog,omitempty"` // JSON array of cleanup results
+	// SavedCopies is worked out from RollbackLog for an answer (EXC-1286).
+	SavedCopies []SavedCopy `json:"savedCopies,omitempty"`
 
 	// Deletion progress. Both empty until a teardown fails: DeletionStep is
 	// the step that did not complete and DeletionError why, so a retry of
@@ -250,6 +253,7 @@ func (inst *DatabaseInstance) Clone() *DatabaseInstance {
 	copied.DeletionScheduledAt = clonePtr(inst.DeletionScheduledAt)
 	copied.DeletionDueAt = clonePtr(inst.DeletionDueAt)
 	copied.Parameters = maps.Clone(inst.Parameters)
+	copied.SavedCopies = slices.Clone(inst.SavedCopies)
 	return &copied
 }
 

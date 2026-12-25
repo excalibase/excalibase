@@ -243,7 +243,7 @@ func TestAskedDisksCountARestoreThatIsRunning(t *testing.T) {
 // The platform's record of its databases is what counts before a claim is made or patched.
 func TestAskedDisksAreTheRecordOfEveryDatabaseThatHoldsVolumes(t *testing.T) {
 	svc, store, _ := setupCopiesTest(t)
-	want := k8s.AskedDisk{Namespace: testOpsDBNS, Cluster: testOpsDBPostgres, Class: svc.storageClasses.Default, Bytes: 2 * gibibyte, Copies: 1}
+	want := k8s.AskedDisk{Namespace: testOpsDBNS, Cluster: testOpsDBPostgres, Class: svc.storageClasses.Default, Bytes: 2 * gibibyte, Copies: 1, NewBytes: 5 * gibibyte}
 	disks, err := svc.AskedDisks(context.Background())
 	if err != nil || len(disks) != 1 || disks[0] != want {
 		t.Fatalf("disks = %+v, %v; want %+v", disks, err, want)
@@ -258,5 +258,20 @@ func TestAskedDisksAreTheRecordOfEveryDatabaseThatHoldsVolumes(t *testing.T) {
 		if copies >= 0 && (len(got) != 1 || got[0].Copies != copies) {
 			t.Errorf("%s: %+v, want %d missing copies allowed for", status, got, copies)
 		}
+	}
+}
+
+// A database with no volume yet is asked for with its room; no cluster is read for any of them.
+func TestAskedDisksCarryTheNewVolumeAndReadNoCluster(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	inst, _ := store.FindByProjectID(testOpsDB)
+	inst.Status = string(domain.StatusProvisioning)
+	before := len(mock.Calls)
+	got := askedDisksOf(svc, []*domain.DatabaseInstance{inst})
+	if len(got) != 1 || got[0].Bytes != 2*gibibyte || got[0].NewBytes != 5*gibibyte {
+		t.Fatalf("asked = %+v, want the 2 GiB disk and a new volume of 5 GiB", got)
+	}
+	if len(mock.Calls) != before {
+		t.Errorf("read the cluster: %v", mock.Calls[before:])
 	}
 }

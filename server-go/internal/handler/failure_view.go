@@ -20,6 +20,7 @@ var customerSafeFailures = []string{
 	service.ErrResumeNotObserved.Error(),
 	service.ErrPauseRetrying.Error(),
 	service.ErrResumeRetrying.Error(),
+	domain.ErrDatabaseDataGone.Error(),
 	service.AddInterruptedReason,
 	service.CreateInterruptedReason,
 	service.InPlaceInterruptedReason,
@@ -31,7 +32,12 @@ var customerSafeFailures = []string{
 	service.HeldRestoreInterruptedReason,
 	service.ReplicaInterruptedReason,
 	service.DeletionContinuesNotice,
+	service.DeletionWaitsForBackup,
 	service.DeletionDroppedReason,
+	service.LastBackupSentences()[0],
+	service.LastBackupSentences()[1],
+	service.LastBackupSentences()[2],
+	service.LastBackupSentences()[3],
 	domain.MsgNoRoomForDatabase,
 	domain.MsgSpaceUncheckedForDatabase,
 	domain.MsgNoRoomForAddedDatabase,
@@ -50,11 +56,20 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestoreFirewallDownFormat),
 	exactSentence(service.RestoreNotPutBackFormat),
 	exactSentence(service.RestorePutBackFormat),
+	exactSentence(service.RestorePointNotFoundFormat),
 	exactSentence(service.RestoreUnfinishedFormat),
 	exactSentence(service.RestorePutBackFormatBefore),
 	exactSentence(service.RestoreHeldFormat),
 	exactSentence(service.MySQLUpgradeUnfinishedFormat),
 	exactSentence(service.RestoreKeptFormat),
+	backupTimeSentence(service.LastBackupOldFormat),
+	backupTimeSentence(service.KeptOldFormat),
+}
+
+// backupTimeSentence anchors a sentence that names the newest backup, with only its time free.
+func backupTimeSentence(format string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + strings.Replace(regexp.QuoteMeta(format), "%s",
+		`\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC`, 1) + `$`)
 }
 
 // alsoCopiedPattern splits what a failed retry added from the sentence before it.
@@ -62,6 +77,9 @@ var alsoCopiedPattern = regexp.MustCompile(`^(.+)` + strings.Replace(regexp.Quot
 
 // checkedCopyPattern splits what a rollback added about the database it removed.
 var checkedCopyPattern = regexp.MustCompile(`^(.+)` + strings.Replace(regexp.QuoteMeta(service.RestoreCheckedCopyFormat), "%s", backupIDPattern, 1) + `$`)
+
+// laterRowsPattern splits what an interrupted restore says of newer rows from the sentence before it.
+var laterRowsPattern = regexp.MustCompile(`^(.+)` + regexp.QuoteMeta(service.RestoreLaterRowsReason) + `$`)
 
 // exactSentence anchors format, with each %s as a backup id or a time.
 func exactSentence(format string) *regexp.Regexp {
@@ -71,7 +89,7 @@ func exactSentence(format string) *regexp.Regexp {
 
 // publicFailureMessage is text when it is one of our own sentences, else "".
 func publicFailureMessage(text string) string {
-	for _, added := range []*regexp.Regexp{alsoCopiedPattern, checkedCopyPattern} {
+	for _, added := range []*regexp.Regexp{alsoCopiedPattern, checkedCopyPattern, laterRowsPattern} {
 		also := added.FindStringSubmatch(text)
 		if also == nil {
 			continue
@@ -80,6 +98,11 @@ func publicFailureMessage(text string) string {
 			return ""
 		}
 		return text
+	}
+	for _, why := range domain.DatabaseStartFailures {
+		if text == why.Error() {
+			return text
+		}
 	}
 	for _, sentence := range customerSafeFailures {
 		if text == sentence {

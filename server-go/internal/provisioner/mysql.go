@@ -295,21 +295,32 @@ func (p *MySQLProvisioner) SetUserPasswords(ctx context.Context, namespace, proj
 // mysql echoes a failed statement, so the error is logged with the secrets
 // scrubbed and reported only as a failure.
 func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID, statements string, secrets ...string) error {
+	_, err := p.execOutput(ctx, namespace, projectID, statements, secrets...)
+	return err
+}
+
+// RunAccessSQL runs the platform's own statements on the primary and answers what they printed.
+func (p *MySQLProvisioner) RunAccessSQL(ctx context.Context, namespace, projectID, statements string) (string, error) {
+	return p.execOutput(ctx, namespace, projectID, statements)
+}
+
+func (p *MySQLProvisioner) execOutput(ctx context.Context, namespace, projectID, statements string, secrets ...string) (string, error) {
 	if err := p.RequireCommit(ctx, namespace, projectID); err != nil {
-		return err
+		return "", err
 	}
 	cluster, err := p.readCluster(ctx, namespace, projectID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// The client in the pod ends with the wait too, so a give-up leaves no mysql process behind.
 	limit := int(p.statementTimeout.Seconds()) + statementClientGraceSeconds
 	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag}
 	runCtx, cancel := context.WithTimeout(ctx, p.statementTimeout)
 	defer cancel()
-	if _, err := dbscript.MySQL(runCtx, statements, func(ctx context.Context, script string) (string, error) {
+	out, err := dbscript.MySQL(runCtx, statements, func(ctx context.Context, script string) (string, error) {
 		return p.client.ExecInPodStdin(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd, script)
-	}); err != nil {
+	})
+	if err != nil {
 		reported := err.Error()
 		for _, secret := range secrets {
 			if secret != "" {
@@ -318,11 +329,11 @@ func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID,
 		}
 		log.Printf("WARN: mysql on %s/%s: %s", namespace, k8s.MySQLPrimaryPod(cluster), reported)
 		if runCtx.Err() != nil {
-			return ErrStatementUnconfirmed
+			return "", ErrStatementUnconfirmed
 		}
-		return errors.New("the statements were refused or could not be run on the primary")
+		return "", errors.New("the statements were refused or could not be run on the primary")
 	}
-	return nil
+	return out, nil
 }
 
 // GrantQueryStats lets the platform login read the project's statement digests.
@@ -582,7 +593,10 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 	if _, err := k8s.WithMySQLTier(cluster, plan, disk); err != nil {
 		return err
 	}
-	settings, err := k8s.BuildMySQLConfig(k8s.MySQLClusterOpts{ProjectID: projectID, Namespace: namespace, Tier: plan})
+	sized := plan
+	sized.StorageSize = disk
+	settings, err := k8s.BuildMySQLConfig(k8s.MySQLClusterOpts{ProjectID: projectID, Namespace: namespace, Tier: sized,
+		KeepServerExpiry: !k8s.HasDiskRoom(cluster)})
 	if err != nil {
 		return err
 	}
@@ -597,6 +611,13 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 		// The settings alone restart every instance, so the change is noted whether or not the spec differs.
 		k8s.MarkClusterChanged(next)
 		return next, nil
+	})
+}
+
+// SetDisk asks the running cluster for a bigger disk; settings and pods stay as they are.
+func (p *MySQLProvisioner) SetDisk(ctx context.Context, namespace, projectID, disk string) error {
+	return p.updateCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return k8s.WithMySQLDisk(cluster, disk)
 	})
 }
 

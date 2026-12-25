@@ -52,7 +52,7 @@ func TestDocumentDBClientWorkIsNotTheGatewaysPolling(t *testing.T) {
 		}
 	}
 	must(p.StartHoldingPort(ctx, containerID))
-	must(p.startDatabase(ctx, containerID, "app", documentDBReadyTimeout))
+	must(p.startDatabase(ctx, containerID, "app"))
 	must(p.bootstrapDocumentDB(ctx, containerID))
 	password, err := p.createOwner(ctx, containerID, "app", "owner")
 	must(err)

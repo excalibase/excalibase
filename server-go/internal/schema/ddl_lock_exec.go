@@ -105,23 +105,35 @@ func stoppedByTimeout(conn *sql.Conn, err error, limit time.Duration) error {
 // second argument is true, for the session otherwise.
 const setStatementTimeoutSQL = "SELECT /* excalibase:platform */ set_config('statement_timeout', $1, $2)"
 
+// setLocalLockTimeoutSQL sets lock_timeout for the transaction.
+const setLocalLockTimeoutSQL = "SET LOCAL lock_timeout = %d"
+
 // timeoutMillis is limit as statement_timeout takes it, in milliseconds. At
 // least one, since Postgres reads 0 as no limit.
 func timeoutMillis(limit time.Duration) string {
 	return strconv.FormatInt(max(1, limit.Milliseconds()), 10)
 }
 
-// postgresLockSetting is the lock_timeout a script runs under, unless it sets
-// its own. A concurrent build waits for older transactions under lock_timeout
-// and, cut short, leaves an invalid index, so it gets no limit of ours.
-func (p LockPolicy) postgresLockSetting(script string) (string, bool) {
+// postgresLockLimit is the lock_timeout in milliseconds a script runs under,
+// unless it sets its own. A concurrent build waits for older transactions under
+// lock_timeout and, cut short, leaves an invalid index, so it gets no limit of ours.
+func (p LockPolicy) postgresLockLimit(script string) (int64, bool) {
 	if setsOwnPostgresLockTimeout(script) {
-		return "", false
+		return 0, false
 	}
 	if IsSingleConcurrentStatement(script) {
-		return "SET lock_timeout = 0", true
+		return 0, true
 	}
-	return fmt.Sprintf("SET lock_timeout = %d", p.postgresLockMillis()), true
+	return p.postgresLockMillis(), true
+}
+
+// postgresLockSetting is postgresLockLimit as the session-wide SET.
+func (p LockPolicy) postgresLockSetting(script string) (string, bool) {
+	millis, set := p.postgresLockLimit(script)
+	if !set {
+		return "", false
+	}
+	return fmt.Sprintf("SET lock_timeout = %d", millis), true
 }
 
 // isSingleConcurrentStatement is a script that is one concurrent index build,
@@ -178,7 +190,7 @@ func (p LockPolicy) inLockedTx(ctx context.Context, db *sql.DB, write func(*sql.
 	if err := pgreadonly.Follow(ctx, tx); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", p.postgresLockMillis())); err != nil {
+	if _, err := tx.ExecContext(ctx, "SELECT /* excalibase:platform */ set_config('lock_timeout', $1, true)", strconv.FormatInt(p.postgresLockMillis(), 10)); err != nil {
 		return fmt.Errorf(setLockTimeoutFormat, err)
 	}
 	if err := write(tx); err != nil {

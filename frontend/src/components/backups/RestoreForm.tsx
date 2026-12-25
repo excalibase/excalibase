@@ -91,7 +91,7 @@ function RefusalPanel({ refusal, onReplaceInstead }: { readonly refusal: Refusal
   );
 }
 
-const IN_PLACE_HINT = 'Offline for a few minutes, no extra charge. Your current data is replaced; address, keys and apps stay the same.';
+const IN_PLACE_HINT = 'Offline for a few minutes, no extra charge. Your current data is replaced; the address and apps stay the same.';
 const NEW_PROJECT_HINT = 'No downtime. A new project with its own database, counted and charged like any other. Move your app over, then delete the old one. Changes made in the old database after the restore point are not in the new one.';
 
 // A full plan is said as the server's refusal says it (limitSentence).
@@ -216,6 +216,18 @@ function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
   );
 }
 
+// What a restore of this project takes back to the restore point, and what it does not (EXC-1292).
+function GoesBackNote() {
+  return (
+    <div data-testid="restore-goes-back" className="text-sm text-text-secondary space-y-1">
+      <p>API keys made after the restore point are gone.</p>
+      <p>Users, their passwords and whether they can sign in are as they were then, and so are database logins you made with SQL.</p>
+      <p>API keys you revoked stay revoked.</p>
+      <p>If you replaced a key since the restore point, make a new one after the restore.</p>
+    </div>
+  );
+}
+
 // Restores this project's backups into a new project, or into this project
 // itself, which a plan with no free project slot can still do.
 export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId, latestBackup, interrupted = false }: RestoreFormProps) {
@@ -312,6 +324,8 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
           </label>
         )}
       </div>
+
+      {inPlace && <GoesBackNote />}
 
       {inPlace && (
         <p className="text-sm text-text-secondary">

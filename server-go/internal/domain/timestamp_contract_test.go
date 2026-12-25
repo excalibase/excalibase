@@ -127,7 +127,9 @@ func assertTimesCarryZone(t *testing.T, name string, response any, instant time.
 func TestNoWriterEmitsAZonelessLayout(t *testing.T) {
 	readers := map[string]bool{"internal/domain/instance.go": true, "internal/domain/utctime.go": true, "internal/tableimport/types.go": true,
 		// Not API output: a mysqlbinlog argument and a recovery directive that appends +00.
-		"internal/service/host_mysql_restore.go": true, "internal/service/backup_adapter_docker_restore.go": true}
+		"internal/service/host_mysql_restore.go": true, "internal/service/backup_adapter_docker_restore.go": true,
+		// Not API output: a UTC time inside a statement run on a MySQL project.
+		"internal/provisioner/mysql_key_revokes.go": true}
 	root := filepath.Join("..", "..")
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

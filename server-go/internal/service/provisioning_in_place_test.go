@@ -123,7 +123,9 @@ func TestHoldForInPlaceRestoreAdmitsRunningAndInterruptedProjects(t *testing.T) 
 func TestAnnounceDatabaseReplacedEvictsTheSchemaCaches(t *testing.T) {
 	h := newRotationHarness(t)
 	h.svc.AnnounceDatabaseReplaced(context.Background(), rotProject)
-	if len(h.events.events) != 1 {
+	// Auth ignores a schema change, so it is told by the event it drops its pool on: the replaced database
+	// may be older than its sign-in tables (EXC-1295).
+	if len(h.events.events) != 2 || h.events.events[1] != announcedAuthChange(rotProject) {
 		t.Fatalf("events: %v", h.events.events)
 	}
 	evt := h.events.events[0]

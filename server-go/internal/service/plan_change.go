@@ -166,7 +166,7 @@ func (s *ProvisioningService) planChangeRestarts(ctx context.Context, inst *doma
 	if err != nil {
 		return false
 	}
-	size, err := k8s.ClusterStorageSize(cluster)
+	size, err := k8s.ClusterPlanDisk(cluster)
 	if err != nil {
 		return false
 	}

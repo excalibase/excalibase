@@ -391,6 +391,29 @@ func (s *BackupService) LatestBackupID(ctx context.Context, projectID string) (s
 	return latest, nil
 }
 
+// NewestCompletedBackup is when the project's newest completed backup started, "" when it has none.
+func (s *BackupService) NewestCompletedBackup(ctx context.Context, projectID string) (string, error) {
+	inst, err := s.store.FindByProjectID(projectID)
+	if err != nil || inst == nil {
+		return "", fmt.Errorf("project not found: %s", projectID)
+	}
+	adapter, err := s.adapterFor(inst)
+	if err != nil {
+		return "", err
+	}
+	refs, err := adapter.List(ctx, inst)
+	if err != nil {
+		return "", err
+	}
+	newest := ""
+	for _, ref := range refs {
+		if ref.Status == backupStatusCompleted && ref.StartedAt > newest {
+			newest = ref.StartedAt
+		}
+	}
+	return newest, nil
+}
+
 // BackupStatus reports one backup's current status. Listing is what syncs a
 // backup record with what the engine says about it, so this is also how a
 // caller watching a backup sees it finish.

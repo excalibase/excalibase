@@ -270,6 +270,9 @@ func BuildPostgreSQLCluster(opts PostgreSQLClusterOpts) *unstructured.Unstructur
 			"spec":       buildClusterSpec(opts),
 		},
 	}, opts.Tier)
+	if opts.Tier.StorageSize != "" {
+		_ = unstructured.SetNestedField(cluster.Object, volumeForPlanDisk(cluster, opts.Tier.StorageSize), "spec", storageField, "size")
+	}
 	return cluster
 }
 

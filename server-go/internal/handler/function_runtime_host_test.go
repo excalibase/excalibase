@@ -165,3 +165,7 @@ func TestARuntimeHostAbsentRuntimeIsNotRenderedEgress(t *testing.T) {
 		t.Error("an absent runtime was created by an egress change")
 	}
 }
+
+func (f *fakeRuntimeHost) Servable(context.Context, string, k8s.DenoRuntimeSpec) (bool, error) {
+	return false, nil
+}

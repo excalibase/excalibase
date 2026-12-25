@@ -102,6 +102,7 @@ func newRotationHarness(t *testing.T) *rotationHarness {
 	h.svc.SetVault(h.vault)
 	h.svc.SetCredentialVerifier(h.verifier)
 	h.svc.SetProjectEventPublisher(h.events)
+	h.svc.SetKeyRevocations(&fakeRevocations{})
 	return h
 }
 

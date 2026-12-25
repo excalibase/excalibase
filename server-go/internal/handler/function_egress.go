@@ -219,9 +219,17 @@ func (h *FunctionHandler) denoRuntimeSpecFor(projectID string) k8s.DenoRuntimeSp
 		ExtraDenyCIDRs:  h.egressDeny.cidrs,
 		ProvisioningURL: h.runtimeProvisioningURL,
 		RuntimeClass:    h.runtimeClass,
+		Release:         h.releaseNow(),
 		// The cap follows the plan; the runtime takes it when it is created or next updated (EXC-899).
 		EgressBitsPerSecond: h.limits.ForProject(context.Background(), projectID).EgressBitsPerSecond,
 	}
+}
+
+// liveRuntimeSpec is the spec to bring a runtime to, able to be built again when the write is retried.
+func (h *FunctionHandler) liveRuntimeSpec(projectID string) k8s.DenoRuntimeSpec {
+	spec := h.denoRuntimeSpecFor(projectID)
+	spec.Refresh = func() k8s.DenoRuntimeSpec { return h.liveRuntimeSpec(projectID) }
+	return spec
 }
 
 // renderEgress pushes the current allowlist into an existing per-project
@@ -242,7 +250,7 @@ func (h *FunctionHandler) renderEgress(ctx context.Context, projectID string) er
 	if err != nil || !exists {
 		return err
 	}
-	if err := host.Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+	if err := host.Ensure(ctx, namespace, h.liveRuntimeSpec(projectID)); err != nil {
 		return err
 	}
 	// A changed allowlist replaces the pod: the redeploy that follows must

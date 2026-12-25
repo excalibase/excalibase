@@ -6,7 +6,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -44,7 +43,7 @@ func creationSettings(tier config.TierConfig) []string {
 // postgresql.auto.conf and restarts it once, so max_connections takes. Only a
 // container this platform has just made is restarted: the pass over existing
 // ones (SetMemoryGuard) never touches max_connections.
-func (p *DockerPostgreSQLProvisioner) setCreationSettings(ctx context.Context, containerID, dbName string, tier config.TierConfig, timeout time.Duration) error {
+func (p *DockerPostgreSQLProvisioner) setCreationSettings(ctx context.Context, containerID, dbName string, tier config.TierConfig) error {
 	settings := creationSettings(tier)
 	if len(settings) == 0 {
 		return nil
@@ -67,7 +66,7 @@ func (p *DockerPostgreSQLProvisioner) setCreationSettings(ctx context.Context, c
 	if err := p.StartHoldingPort(ctx, containerID); err != nil {
 		return fmt.Errorf("start with the plan's max_connections: %w", err)
 	}
-	return p.waitForPostgresReady(ctx, containerID, dbName, timeout)
+	return p.waitForPostgresReady(ctx, containerID, dbName)
 }
 
 // SetMemoryGuard gives a running project the settings its plan names (bug 56)

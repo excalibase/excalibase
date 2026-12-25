@@ -5,7 +5,7 @@ import { useProjectRead } from '../../../../hooks/useProjectGate';
 
 // Database name, user and port as the control plane reports them. The port exists only
 // once the public port is open, so until then it is not shown at all.
-export function ConnectionDetailsCard({ projectId }: { readonly projectId: string }) {
+export function ConnectionDetailsCard({ projectId, documentDb = false }: { readonly projectId: string; readonly documentDb?: boolean }) {
   const endpoint = useProjectEndpoint(projectId);
   const data = endpoint.data;
   const read = useProjectRead(projectId, 'developer');
@@ -16,7 +16,8 @@ export function ConnectionDetailsCard({ projectId }: { readonly projectId: strin
     <ConnectCard title="Connection details">
       <CopyRow label="Database name" value={data.database} />
       <CopyRow label="Username" value={data.username} />
-      {data.publicEnabled && data.available && <CopyRow label="Port" value={String(data.port)} />}
+      {documentDb && data.publicEnabled && data.mongo?.available && data.mongo.port && <CopyRow label="MongoDB port" value={String(data.mongo.port)} />}
+      {data.publicEnabled && data.available && <CopyRow label={documentDb ? 'PostgreSQL port' : 'Port'} value={String(data.port)} />}
       <Note>
         Apps in this project use the <code className="text-text-primary">DATABASE_URL</code> reference, so there is no address to copy for them.
         {!(data.publicEnabled && data.available) && ' The port for your laptop or other tools appears once you open the public port below.'}

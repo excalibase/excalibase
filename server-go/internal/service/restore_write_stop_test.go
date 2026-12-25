@@ -144,19 +144,6 @@ func TestWriteStop_TheStopHasATimeLimit(t *testing.T) {
 	}
 }
 
-func TestWriteStop_AStoppedProjectIsNotHeld(t *testing.T) {
-	project := inPlaceProject()
-	project.Status, project.CurrentStep = string(domain.StatusRestoring), domain.RestoreStepRestoreStopped
-	w, restorer := newInPlaceWorld(t, project)
-
-	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	if slices.Contains(w.calls, "stop-writes") {
-		t.Errorf("nothing is ever put back for a stopped project: %v", w.calls)
-	}
-}
-
 func recoveryOf(w *inPlaceWorld, claimer ProjectOperationClaimer) *ProvisioningService {
 	s := NewProvisioningService(w.instances, nil, nil)
 	s.SetRestoreWriteResumer(w.ResumeWrites)

@@ -45,6 +45,24 @@ describe('ProjectDiskBanner', () => {
     expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
   });
 
+  // MySQL is held by its logins' rights: no statement opens it, and deleting needs none.
+  test('tells a read-only MySQL database its own way out, not the Postgres one', async () => {
+    const readOnly = alert({ id: 'r1', severity: 'CRITICAL', message: 'The database is read-only', metric: 'database.readOnly' });
+    vi.mocked(api.get).mockImplementation((async (path: string) =>
+      ({ data: path.startsWith('/provision/') ? { projectId: 'p1', databaseType: 'MYSQL' } : [readOnly] })) as never);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter><ProjectDiskBanner projectId="p1" /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const wayOut = await screen.findByText(/Drop or empty \(TRUNCATE TABLE\)/);
+    expect(wayOut).toHaveTextContent('Your MySQL client works as it is');
+    expect(wayOut).toHaveTextContent('gives no disk space back');
+    expect(wayOut).toHaveTextContent('OPTIMIZE TABLE cannot be run while it is read-only');
+    expect(screen.queryByText(/SET TRANSACTION/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
+  });
+
   test('shows the 80% warning with a link to the alerts', async () => {
     renderBanner([alert({})]);
     expect(await screen.findByText('The database disk is 82% full')).toBeInTheDocument();
@@ -124,7 +142,7 @@ describe('ProjectDiskBanner', () => {
       renderBanner([alert({}), disk90, { ...readOnly, metric }]);
       expect(await bannerLines()).toEqual([readOnly.message]);
       expect(screen.getByText('SET TRANSACTION READ WRITE;')).toBeInTheDocument();
-      expect(screen.getByTestId('project-disk-banner')).toHaveTextContent('after some minutes, once there is room');
+      expect(screen.getByTestId('project-disk-banner')).toHaveTextContent('Room left by DELETE is looked for');
       expect(screen.getByRole('link', { name: 'SQL Editor' })).toHaveAttribute('href', '/project/p1/sql');
     });
 

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -15,26 +14,26 @@ import (
 // EXC-1273: a paused database is a stopped container, which anything on the host may remove. A database
 // with a data volume is set up again over it before a resume.
 
-// broughtBackReadyTimeout is for a database that may recover before it takes connections, after its
-// container was removed while it ran.
-const broughtBackReadyTimeout = 5 * time.Minute
-
 const postgresPasswordEnv = "POSTGRES_PASSWORD"
 
 var errTwoDataVolumes = errors.New("the database's container is gone and the project has two data volumes; " +
 	"the server's operator has to remove the one that is not current")
 
 // BringBack creates and starts the project's database over its data volume when its container was removed.
-// It answers the new container's id, or "" when there was nothing to bring back: the recorded container is
-// there, or the database keeps its data in no named volume.
+// It answers the new container's id, or "" when the recorded container is there. A removed database with no
+// named volume answers domain.ErrDatabaseDataGone.
 func (p *DockerPostgreSQLProvisioner) BringBack(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) (string, error) {
 	status, err := p.docker.ContainerStatus(ctx, inst.Namespace)
 	if err != nil || status != containerNotFound {
 		return "", err
 	}
 	volumes, err := ExistingDataVolumes(ctx, p.docker, inst.ProjectID)
-	if err != nil || len(volumes) == 0 {
+	if err != nil {
 		return "", err
+	}
+	// An earlier database has no named volume: its data went with the container.
+	if len(volumes) == 0 {
+		return "", domain.ErrDatabaseDataGone
 	}
 	status, err = p.docker.ContainerStatus(ctx, DatabaseContainerName(inst.ProjectID))
 	if err != nil {
@@ -136,9 +135,7 @@ func (p *DockerPostgreSQLProvisioner) startBroughtBack(ctx context.Context, inst
 	if err := p.docker.WaitForHealthy(ctx, id); err != nil {
 		return fmt.Errorf("wait healthy: %w", err)
 	}
-	recovering := *p
-	recovering.startPoller.Timeout = broughtBackReadyTimeout
-	if err := recovering.awaitAccepting(ctx, id); err != nil {
+	if err := p.awaitAccepting(ctx, id); err != nil {
 		return err
 	}
 	if !inst.DocumentDB {

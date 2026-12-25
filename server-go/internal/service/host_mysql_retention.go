@@ -58,15 +58,18 @@ func (a *HostMySQLBackupAdapter) unneededBinlogs(ctx context.Context, projectID 
 	if err != nil {
 		return nil, err
 	}
-	prefix := a.projectPrefix(projectID) + "binlogs/"
-	objects, err := a.uploader.List(ctx, a.bucket, prefix)
-	if err != nil {
-		return nil, fmt.Errorf("list shipped binlogs: %w", err)
-	}
 	var unneeded []string
-	for _, object := range objects {
-		if binlogUnneeded(strings.TrimPrefix(object.Key, prefix), oldest) {
-			unneeded = append(unneeded, object.Key)
+	// The shipped binlogs, and the records of what was measured in them.
+	for _, directory := range []string{"binlogs/", replayRecordDir + "/"} {
+		prefix := a.projectPrefix(projectID) + directory
+		objects, err := a.uploader.List(ctx, a.bucket, prefix)
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", directory, err)
+		}
+		for _, object := range objects {
+			if binlogUnneeded(strings.TrimPrefix(object.Key, prefix), oldest) {
+				unneeded = append(unneeded, object.Key)
+			}
 		}
 	}
 	return unneeded, nil
@@ -101,7 +104,7 @@ func binlogUnneeded(name string, oldest map[string]int) bool {
 	if !needed && file == hostMySQLShipMarkFile {
 		return true
 	}
-	index, err := binlogIndex(strings.TrimSuffix(path.Base(file), ".gz"))
+	index, err := binlogIndex(strings.TrimSuffix(strings.TrimSuffix(path.Base(file), replayRecordSuffix), ".gz"))
 	if err != nil {
 		return false
 	}

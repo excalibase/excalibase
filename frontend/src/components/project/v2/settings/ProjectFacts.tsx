@@ -5,14 +5,16 @@ import { describeBackupSchedule } from '../../../../utils/backupSchedule';
 import { formatInstant } from '../../../../utils/instant';
 import { PageSection } from '../ProjectPage';
 import { countOf } from '../../../../utils/plural';
+import { BetaMark } from '../../../ui/v2/BetaMark';
 
 const DASH = '-';
 
 export function ProjectFactsCard({ project }: { readonly project: DatabaseInstance }) {
   const mysql = isMySQLProject(project);
-  const facts: [string, string][] = [
+  const engine = engineLabel(project);
+  const facts: [string, React.ReactNode][] = [
     ['Display Name', project.projectName || DASH],
-    ['Database Type', engineLabel(project)],
+    ['Database Type', mysql ? <>{engine} <BetaMark /></> : engine],
     ['Tier', project.tier],
     [mysql ? 'MySQL Version' : 'PostgreSQL Version', (mysql ? project.mysqlVersion : project.postgresVersion) || DASH],
     ['Database Name', project.databaseName || DASH],

@@ -83,6 +83,8 @@ type mysqlServer interface {
 	// ForgetEndUserSessions ends what a restored copy's end users were issued
 	// by the source project (EXC-635).
 	ForgetEndUserSessions(ctx context.Context, namespace, projectID string) error
+	// RunAccessSQL runs the platform's own statements and answers what they printed.
+	RunAccessSQL(ctx context.Context, namespace, projectID, statements string) (string, error)
 	SetUserPassword(ctx context.Context, namespace, projectID, user, password string) error
 	SetUserPasswords(ctx context.Context, namespace, projectID string, passwords map[string]string) error
 	// EndUserSessions ends a user's sessions on every copy, a replica once it
@@ -435,7 +437,7 @@ func (s *ProvisioningService) reserveMySQLPlan(ctx context.Context, inst *domain
 // storage class must be able to grow to.
 func (s *ProvisioningService) planMySQLDisk(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured,
 	plan config.TierConfig) (string, error) {
-	current, err := k8s.MySQLClusterDisk(cluster)
+	current, err := k8s.MySQLPlanDisk(cluster)
 	if err != nil {
 		return "", err
 	}
@@ -467,7 +469,7 @@ func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *do
 	if err != nil {
 		return nil, fmt.Errorf(errGetCRDFmt, err)
 	}
-	disk, err := k8s.MySQLClusterDisk(cluster)
+	disk, err := k8s.MySQLPlanDisk(cluster)
 	if err != nil {
 		return nil, err
 	}

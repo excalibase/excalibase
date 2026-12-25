@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func limitedContainer(name, cpu, memory string) corev1.Container {
@@ -52,6 +53,14 @@ func setupMySQLMetricsTest(t *testing.T, tier domain.TierType) (*MetricsService,
 	}
 	mock := k8s.NewMockClient()
 	mock.WildcardExecOutput = dfOutput("1048576", "524288")
+	stored, err := store.FindByProjectID("my")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A database made before the volumes had room.
+	name := k8s.MySQLClusterName(stored.Infra)
+	mock.CRDs["org-my/"+name] = &unstructured.Unstructured{Object: map[string]interface{}{
+		"metadata": map[string]interface{}{"name": name, "namespace": "org-my"}}}
 	return NewMetricsService(store, mock, dir), mock
 }
 

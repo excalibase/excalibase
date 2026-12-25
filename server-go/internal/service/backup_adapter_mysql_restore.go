@@ -96,6 +96,10 @@ func (a *MySQLBackupAdapter) planRestore(ctx context.Context, inst *domain.Datab
 	if plan.Config, err = config.MySQLPlan(plan.Config); err != nil {
 		return mysqlRestoreTarget{}, err
 	}
+	memory := func() (string, error) { return plan.Config.Memory, nil }
+	if err := a.requireReplayFits(ctx, inst, backups, marks, wanted, memory); err != nil {
+		return mysqlRestoreTarget{}, err
+	}
 	if backup := plan.Backup; backup != nil && backup.Enabled {
 		if backup.Schedule, err = config.MySQLBackupSchedule(plan.Tier); err != nil {
 			return mysqlRestoreTarget{}, err

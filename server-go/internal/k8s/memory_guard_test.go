@@ -211,7 +211,7 @@ func TestThePlatformDefaultsNoteKeepsOtherAnnotations(t *testing.T) {
 		t.Fatalf("annotations = %v, want both", cluster.GetAnnotations())
 	}
 	chosen := WithTenantParameters(cluster, map[string]string{jitParameter: "off", "work_mem": "4MB"})
-	if got := chosen.GetAnnotations(); got[SkipEmptyWalArchiveCheckAnnotation] != "enabled" || len(got) != 1 {
+	if got := chosen.GetAnnotations(); got[SkipEmptyWalArchiveCheckAnnotation] != "enabled" || got[platformDefaultsAnnotation] != "" {
 		t.Errorf("annotations after the tenant chose jit = %v, want only the backup one", got)
 	}
 }

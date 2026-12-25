@@ -367,20 +367,26 @@ func clusterPrimary(ctx context.Context, client k8s.KubeClient, inst *domain.Dat
 // execMongoUserSQL streams the statement on stdin, never as an exec argument:
 // arguments land in the exec URL, which the API server audits.
 func (s *ProvisioningService) execMongoUserSQL(ctx context.Context, inst *domain.DatabaseInstance, primary, statement string) error {
-	psql := []string{"psql", "-U", "postgres", "-d", config.DocumentDBDatabase, "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}
+	_, err := s.mongoUserSQL(ctx, inst, primary, statement)
+	return err
+}
+
+// mongoUserSQL is execMongoUserSQL that answers what the statements printed.
+func (s *ProvisioningService) mongoUserSQL(ctx context.Context, inst *domain.DatabaseInstance, primary, statement string) (string, error) {
+	psql := []string{"psql", "-U", defaultPostgresSuperuser, "-d", config.DocumentDBDatabase, "-q", "-t", "-A", "-v", psqlStopOnError, "-f", "-"}
 	input := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + statement + "\n"
 	if inst.DeploymentMode == domain.ModeDocker {
 		if s.dockerClient == nil {
-			return ErrMongoUsersUnavailable
+			return "", ErrMongoUsersUnavailable
 		}
-		_, err := s.containerPsql(ctx, primary, psql, input)
-		return withoutVerifiers(err)
+		out, err := s.containerPsql(ctx, primary, psql, input)
+		return out, withoutVerifiers(err)
 	}
 	if s.k8sClient == nil {
-		return ErrMongoUsersUnavailable
+		return "", ErrMongoUsersUnavailable
 	}
-	_, err := s.podPsql(ctx, inst.Namespace, primary, psql, input)
-	return withoutVerifiers(err)
+	out, err := s.podPsql(ctx, inst.Namespace, primary, psql, input)
+	return out, withoutVerifiers(err)
 }
 
 func mongoUserVaultPrefix(projectID string) string {

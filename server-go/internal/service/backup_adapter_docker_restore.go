@@ -268,6 +268,9 @@ func (a *DockerBackupAdapter) waitForRecovery(ctx context.Context, dc provisione
 	}
 	if asked && errors.Is(err, errRecoveryKeepsStopping) {
 		err = fmt.Errorf(wrappedPair, ErrRestoreTargetNotReached, err)
+		if neverOpened(ctx, dc, seeded.containerID) {
+			err = fmt.Errorf(wrappedPair, ErrNeverOpened, err)
+		}
 	}
 	return errors.Join(err, unhealthy)
 }
@@ -422,7 +425,7 @@ func (a *DockerBackupAdapter) resolveSourceBackup(ctx context.Context, source *d
 				return &r, a.requireOnHistory(ctx, source.ProjectID, r, req.TargetTime)
 			}
 		}
-		return nil, fmt.Errorf("backup %q not found or not COMPLETED", req.BackupID)
+		return nil, unknownBackup(req.BackupID)
 	}
 	if req.TargetTime == nil {
 		return pickLatestCompletedBackup(records)

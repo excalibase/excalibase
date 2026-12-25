@@ -24,7 +24,7 @@ func TestReadOnlyNotice_OneMailForAsLongAsTheHoldLasts(t *testing.T) {
 	}
 	body := lab.sender.sent[0].TextBody
 	for _, want := range []string{"Reading your data", "signing in", "SET TRANSACTION READ WRITE", "SET default_transaction_read_only = off",
-		"VACUUM FULL", "bigger disk", "https://studio.example.test/project/p1"} {
+		"Do not run VACUUM FULL", "Rows removed with DELETE", "drop or empty tables", "bigger disk", "https://studio.example.test/project/p1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the mail does not say %q:\n%s", want, body)
 		}
@@ -132,7 +132,7 @@ func TestReadOnlyNotice_SaysWritesComeBackAfterSomeMinutes(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
 	lab.inst.Tier = domain.Free
 	lab.readOnly(true, false)
-	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "after some minutes") {
+	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "takes writes again by itself") {
 		t.Fatalf("%s", body)
 	}
 }
@@ -191,5 +191,24 @@ func TestReadOnlyNotice_SaysEachThingOnce(t *testing.T) {
 	}
 	if !strings.Contains(body, "Backup files waiting to be uploaded") {
 		t.Errorf("says nothing of backup files:\n%s", body)
+	}
+}
+
+// A paid plan's way out is its own disk: it can be made larger (owner, 24 Dec 2026).
+func TestReadOnlyNotice_APaidPlanIsToldToMakeTheDiskLarger(t *testing.T) {
+	for _, documentDB := range []bool{false, true} {
+		lab := newDiskLab(t, "owner@example.test")
+		lab.inst.Tier, lab.inst.DocumentDB = domain.Standard, documentDB
+		if err := lab.instances.Update(lab.inst); err != nil {
+			t.Fatal(err)
+		}
+		lab.readOnly(true, false)
+		if len(lab.sender.sent) != 1 {
+			t.Fatalf("sent %d", len(lab.sender.sent))
+		}
+		body := lab.sender.sent[0].TextBody
+		if !strings.Contains(body, "make the disk larger") || strings.Contains(body, "plan with a bigger disk") {
+			t.Errorf("documentDB=%v: the mail does not name the paid way out:\n%s", documentDB, body)
+		}
 	}
 }

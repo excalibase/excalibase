@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	excschema "github.com/excalibase/provisioning-poc/internal/schema"
@@ -79,6 +80,11 @@ func (k *smallDiskKube) UpdateCRD(ctx context.Context, gvr schema.GroupVersionRe
 // startSmallDiskPostgres is the database and a connection as the customer's login, which owns the table.
 func startSmallDiskPostgres(t *testing.T) (*postgres.PostgresContainer, *sql.DB) {
 	t.Helper()
+	return startDiskPostgres(t, smallDiskBytes)
+}
+
+func startDiskPostgres(t *testing.T, diskBytes int) (*postgres.PostgresContainer, *sql.DB) {
+	t.Helper()
 	ctx := context.Background()
 	password := testutil.FixturePassword("diskguard")
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17Alpine); err != nil {
@@ -88,7 +94,7 @@ func startSmallDiskPostgres(t *testing.T) (*postgres.PostgresContainer, *sql.DB)
 		return postgres.Run(ctx, testimages.Postgres17Alpine,
 			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword(password), pgready.Wait(),
 			testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
-				host.Tmpfs = map[string]string{pgData: fmt.Sprintf("rw,size=%d", smallDiskBytes)}
+				host.Tmpfs = map[string]string{pgData: fmt.Sprintf("rw,size=%d", diskBytes)}
 			}),
 			testcontainers.WithCmdArgs("-c", "max_wal_size=64MB", "-c", "min_wal_size=32MB", "-c", "wal_keep_size=0"))
 	}, containerstart.Terminate)
@@ -118,10 +124,14 @@ func startSmallDiskPostgres(t *testing.T) (*postgres.PostgresContainer, *sql.DB)
 
 // fill writes until the database refuses, and returns why it did.
 func fill(ctx context.Context, db *sql.DB) <-chan error {
+	return fillWith(ctx, db, `INSERT INTO filler SELECT repeat(md5(random()::text), 1000) FROM generate_series(1, 40)`)
+}
+
+func fillWith(ctx context.Context, db *sql.DB, insert string) <-chan error {
 	refused := make(chan error, 1)
 	go func() {
 		for {
-			if _, err := db.ExecContext(ctx, `INSERT INTO filler SELECT repeat(md5(random()::text), 1000) FROM generate_series(1, 40)`); err != nil {
+			if _, err := db.ExecContext(ctx, insert); err != nil {
 				refused <- err
 				return
 			}
@@ -136,7 +146,11 @@ func fillUntilRefused(ctx context.Context, t *testing.T, db *sql.DB, check func(
 	t.Helper()
 	writing, stopWriting := context.WithTimeout(ctx, 5*time.Minute)
 	defer stopWriting()
-	refused := fill(writing, db)
+	awaitRefusal(t, fill(writing, db), check)
+}
+
+func awaitRefusal(t *testing.T, refused <-chan error, check func()) {
+	t.Helper()
 	var why error
 	for why == nil {
 		select {
@@ -205,4 +219,169 @@ func TestAFillingDiskLeavesTheDatabaseUpAndReadable(t *testing.T) {
 		_, err := db.ExecContext(ctx, `INSERT INTO filler VALUES ('x')`)
 		return err == nil
 	})
+}
+
+// planDiskLab is a real Postgres with room: a 200 MiB plan disk on a volume of 1.6 GiB.
+type planDiskLab struct {
+	t     *testing.T
+	db    *sql.DB
+	mock  *k8s.MockClient
+	guard *DiskGuard
+	inst  *domain.DatabaseInstance
+	ahead time.Duration
+}
+
+const labPlanDisk = 200 << 20
+
+func newPlanDiskLab(t *testing.T) *planDiskLab {
+	t.Helper()
+	ctx := context.Background()
+	pg, db := startDiskPostgres(t, 1600<<20)
+	svc, _, mock := setupClusterChangeTest(t)
+	cluster := opsCluster(t, mock)
+	cluster.SetAnnotations(map[string]string{k8s.DiskRoomAnnotation: "1400Mi"})
+	if err := unstructured.SetNestedField(cluster.Object, "1600Mi", "spec", "storage", "size"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.UpdateCRD(ctx, k8s.CNPGClusterGVR, cluster.GetNamespace(), cluster); err != nil {
+		t.Fatal(err)
+	}
+	svc.k8sClient = &smallDiskKube{MockClient: mock, t: t, pg: pg}
+	lab := &planDiskLab{t: t, db: db, mock: mock, guard: NewDiskGuard(svc, NewAlertingService(t.TempDir()), nil)}
+	lab.guard.now = func() time.Time { return time.Now().Add(lab.ahead) }
+	var err error
+	if lab.inst, err = svc.store.FindByProjectID(testOpsDB); err != nil {
+		t.Fatal(err)
+	}
+	return lab
+}
+
+func (l *planDiskLab) check() {
+	l.t.Helper()
+	if err := l.guard.Check(context.Background(), l.inst); err != nil {
+		l.t.Fatalf("check: %v", err)
+	}
+	l.guard.passes.Wait()
+}
+
+// later moves the guard's clock past the shortest hold and the wait between two looks into the files.
+func (l *planDiskLab) later() { l.ahead += 11 * time.Minute }
+
+// lookUntil looks a few times and says whether the hold came to be as wanted.
+func (l *planDiskLab) lookUntil(want func(held bool) bool) bool {
+	l.t.Helper()
+	for range 5 {
+		l.check()
+		if _, held := k8s.ReadDiskReadOnly(opsCluster(l.t, l.mock)); want(held) {
+			return true
+		}
+	}
+	return false
+}
+
+// A database whose volume has room is read-only when its own data reaches the plan's disk, long before
+// the volume fills: here a 200 MiB plan disk on a volume of 1.6 GiB (EXC-1260).
+func TestDataAtThePlanDiskMakesADatabaseWithRoomReadOnly(t *testing.T) {
+	ctx := context.Background()
+	const planDisk = 200 << 20
+	pg, db := startDiskPostgres(t, 1600<<20)
+	svc, _, mock := setupClusterChangeTest(t)
+	cluster := opsCluster(t, mock)
+	cluster.SetAnnotations(map[string]string{k8s.DiskRoomAnnotation: "1400Mi"})
+	if err := unstructured.SetNestedField(cluster.Object, "1600Mi", "spec", "storage", "size"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.UpdateCRD(ctx, k8s.CNPGClusterGVR, cluster.GetNamespace(), cluster); err != nil {
+		t.Fatal(err)
+	}
+	svc.k8sClient = &smallDiskKube{MockClient: mock, t: t, pg: pg}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE filler (payload text); ALTER TABLE filler ALTER payload SET STORAGE EXTERNAL`); err != nil {
+		t.Fatal(err)
+	}
+	guard := NewDiskGuard(svc, NewAlertingService(t.TempDir()), nil)
+	inst, err := svc.store.FindByProjectID(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if err := guard.Check(ctx, inst); err != nil {
+			t.Fatalf("check: %v", err)
+		}
+	}
+
+	fillUntilRefused(ctx, t, db, check)
+
+	var size int64
+	if err := db.QueryRowContext(ctx, `SELECT pg_database_size('app')`).Scan(&size); err != nil {
+		t.Fatalf("the database is not readable: %v", err)
+	}
+	if size < planDisk*8/10 || size > planDisk*13/10 {
+		t.Fatalf("read-only at %d bytes of data, want about the plan's %d", size, planDisk)
+	}
+	editor := excschema.NewIntrospector()
+	if got := editor.ExecuteQuery(ctx, db, `SET TRANSACTION READ WRITE; TRUNCATE filler`); got.Error != "" {
+		t.Fatalf("the customer could not delete: %s", got.Error)
+	}
+	guard.now = func() time.Time { return time.Now().Add(time.Hour) }
+	check()
+	check()
+	if _, held := k8s.ReadDiskReadOnly(opsCluster(t, mock)); held {
+		t.Fatal("still read-only with room again")
+	}
+}
+
+// Room inside the files lifts a hold after a DELETE, and room that cannot be used lifts it only once:
+// with a fillfactor of 10 nine tenths of each page read as free and no insert may take them (EXC-1260).
+func TestRoomInsideTheFilesLiftsAHoldOnARealPostgres(t *testing.T) {
+	for _, fill := range []string{"100", "10"} {
+		t.Run("fillfactor "+fill, func(t *testing.T) { liftByRoomInsideOnPostgres(t, fill) })
+	}
+}
+
+func liftByRoomInsideOnPostgres(t *testing.T, fillfactor string) {
+	ctx := context.Background()
+	lab := newPlanDiskLab(t)
+	if _, err := lab.db.ExecContext(ctx, `CREATE TABLE filler (payload text) WITH (fillfactor = `+fillfactor+`);
+`); err != nil {
+		t.Fatal(err)
+	}
+	// Rows that stay in the table itself, where the fillfactor counts.
+	fillRows := func() {
+		writing, stop := context.WithTimeout(ctx, 5*time.Minute)
+		defer stop()
+		awaitRefusal(t, fillWith(writing, lab.db, `INSERT INTO filler SELECT repeat(md5(random()::text), 55) FROM generate_series(1, 2000)`), lab.check)
+	}
+	fillRows()
+	if fillfactor == "100" {
+		deleteAndVacuum(ctx, t, lab.db)
+	}
+	lab.later()
+	if !lab.lookUntil(func(held bool) bool { return !held }) {
+		t.Fatal("still read-only though there is room inside the files")
+	}
+	if fillfactor == "100" {
+		return
+	}
+	// The files grow instead of using that room, so it is held again, and stays held.
+	awaitCondition(t, "writes to come back", func() bool {
+		_, err := lab.db.ExecContext(ctx, `INSERT INTO filler VALUES ('x')`)
+		return err == nil
+	})
+	fillRows()
+	lab.later()
+	if lab.lookUntil(func(held bool) bool { return !held }) {
+		t.Fatal("lifted a second time on room nothing can use")
+	}
+}
+
+func deleteAndVacuum(ctx context.Context, t *testing.T, db *sql.DB) {
+	t.Helper()
+	got := excschema.NewIntrospector().ExecuteQuery(ctx, db, `SET TRANSACTION READ WRITE; DELETE FROM filler`)
+	if got.Error != "" {
+		t.Fatalf("the customer could not delete: %s", got.Error)
+	}
+	if _, err := db.ExecContext(ctx, `VACUUM (TRUNCATE false) filler`); err != nil {
+		t.Fatalf("the customer could not vacuum: %v", err)
+	}
 }

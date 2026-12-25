@@ -32,7 +32,7 @@ func TestBuildPostgreSQLCluster_ServerlessClaimIsReadWriteOncePod(t *testing.T) 
 	if modes := claimAccessModes(cluster); !slices.Equal(modes, []string{"ReadWriteOncePod"}) {
 		t.Fatalf("access modes %v", modes)
 	}
-	if size, _, _ := unstructured.NestedString(cluster.Object, "spec", "storage", "size"); size != "5Gi" {
+	if size, _, _ := unstructured.NestedString(cluster.Object, "spec", "storage", "size"); size != "8Gi" {
 		t.Fatalf("size %q", size)
 	}
 	if cluster.GetLabels()[ServerlessLabel] != "true" {

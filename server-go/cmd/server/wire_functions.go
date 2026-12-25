@@ -167,6 +167,7 @@ func buildFunctionHandler(
 		fnHandler.SetRuntimeEdge(edgePeer(cfg))
 		fnHandler.SetRuntimeCiliumFQDN(cfg.FunctionEgressByName())
 		fnHandler.SetRuntimeClass(cfg.AppRuntimeClass)
+		fnHandler.SetRuntimeReleaseSource(runtimeRelease(k8sClient, cfg.PodNamespace))
 	} else {
 		wireSingleHostFunctionRuntime(cfg, fnHandler, singleHostApps)
 	}

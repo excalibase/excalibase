@@ -121,7 +121,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 	if err != nil {
 		return nil, err
 	}
-	size, err := k8s.ClusterStorageSize(cluster)
+	size, err := k8s.ClusterPlanDisk(cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -163,9 +163,6 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	if err := s.requireKubernetes(inst); err != nil {
 		return err
 	}
-	if err := requirePostgres(inst); err != nil {
-		return err
-	}
 	tier, err := s.tierConfig(ctx, inst.Tier)
 	if err != nil {
 		return err
@@ -174,30 +171,40 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 	if err != nil {
 		return fmt.Errorf("tier %s maximum disk %q: %w", inst.Tier, tier.MaxStorageSize, err)
 	}
+	ask := diskGrowth{size: size, requested: requested, limit: limit, plan: tier.MaxStorageSize}
+	if inst.DBType == domain.MySQL {
+		return s.resizeMySQLStorage(ctx, inst, ask)
+	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
 		return err
 	}
-	current, err := k8s.ClusterStorageSize(cluster)
+	current, err := k8s.ClusterPlanDisk(cluster)
 	if err != nil {
 		return err
 	}
-	if requested.Cmp(current) <= 0 {
-		return fmt.Errorf("%w: the disk is %s and %s is not larger", ErrStorageShrink, current.String(), size)
-	}
-	if requested.Cmp(limit) > 0 {
-		return fmt.Errorf("%w: the %s plan allows up to %s", ErrStorageAbovePlan, inst.Tier, tier.MaxStorageSize)
+	if err := ask.requireLargerWithinPlan(current, inst.Tier); err != nil {
+		return err
 	}
 	if err := s.k8sClient.ClusterVolumesExpandable(ctx, inst.Namespace, cluster.GetName()); err != nil {
 		return err
 	}
-	if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
+	grown := k8s.WithPlanDisk(cluster, size)
+	// The servers hold volumes, so they are asked about volumes, room included.
+	volume, err := k8s.ClusterStorageSize(cluster)
+	if err != nil {
 		return err
 	}
-	grown := k8s.WithStorageSize(cluster, size)
+	wanted, err := k8s.ClusterStorageSize(grown)
+	if err != nil {
+		return err
+	}
+	if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), volume, wanted); err != nil {
+		return err
+	}
 	return s.reserveClusterChange(ctx, cluster, grown, "growing the database's disk to "+size, func() error {
 		// Read again while the storage is held: another change may have taken the room (EXC-1191).
-		if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), current, requested); err != nil {
+		if err := s.requireDiskGrowth(ctx, inst.Namespace, cluster.GetName(), s.databaseClass(inst, cluster), instancePodSelector(cluster.GetName()), volume, wanted); err != nil {
 			return err
 		}
 		return s.growDisk(ctx, inst, size, func() error {
@@ -419,7 +426,7 @@ const revertTimeout = 30 * time.Second
 // plan's maximum is refused, as is growth the volumes cannot take.
 func (s *ProvisioningService) planDisk(ctx context.Context, inst *domain.DatabaseInstance,
 	cluster *unstructured.Unstructured, plan config.TierConfig) (string, error) {
-	current, err := k8s.ClusterStorageSize(cluster)
+	current, err := k8s.ClusterPlanDisk(cluster)
 	if err != nil {
 		return "", err
 	}
@@ -478,7 +485,12 @@ func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *doma
 	if err != nil {
 		return err
 	}
-	ask, err := diskAskOf(s.databaseClass(inst, cluster), disk, current.String())
+	// disk is the plan's; the servers hold the volume, room included.
+	volume, err := k8s.ClusterStorageSize(k8s.WithPlanDisk(cluster, disk))
+	if err != nil {
+		return err
+	}
+	ask, err := diskAskOf(s.databaseClass(inst, cluster), volume.String(), current.String())
 	if err != nil {
 		return err
 	}

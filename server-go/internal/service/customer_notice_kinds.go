@@ -20,8 +20,13 @@ const (
 	readOnlyUploadsMetric = "database.readOnly.uploads"
 	// readOnlyRescuedMetric is the hold of a database that was given its one extra gigabyte.
 	readOnlyRescuedMetric = "database.readOnly.rescued"
+	documentSecondOpening = "After it was opened once this way, it opens again after deleting documents only when your " +
+		"data takes less room than at the last opening."
+	// secondOpening is the honest limit of opening a database again after a DELETE.
+	secondOpening = "After it was opened once this way, it opens again after a DELETE only when your data takes less room " +
+		"than at the last opening; dropping or emptying tables and a bigger disk always work."
 	readOnlyMessage       = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
-	readOnlyUploadsReason = "The database is read-only because backup files could not be uploaded and filled its disk. " +
+	readOnlyUploadsReason = "The database is read-only because files of ours, not your data, filled its disk. " +
 		"This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything"
 	rescueAdded    = "We added 1 GB to its disk, once and free of charge"
 	rescueNotData  = "Your plan is not bigger: the extra room is not for more data"
@@ -36,8 +41,10 @@ const (
 	databaseDiskMessage = "The database disk is over %.0f%% full, counting your data and the files waiting " +
 		"to be uploaded as backups. %s"
 	mysqlDiskMessage = "Your MySQL database disk is over %.0f%% full (data and change logs). When it is full, " +
-		"writes fail; reading still works. To avoid this, delete data you do not need, or move to a bigger plan. " +
-		"Need help? Contact support"
+		"writes fail; reading still works. Rows removed with DELETE give no disk space back: MySQL keeps their room " +
+		"inside the table. To free disk space, drop tables you do not need or empty them with TRUNCATE TABLE, or " +
+		"rebuild a table with OPTIMIZE TABLE after deleting its rows, while there is still room for a second copy of " +
+		"it. You can also %smove to a bigger plan. Need help? Contact support"
 	oomReason = "OOMKilled"
 )
 
@@ -89,7 +96,14 @@ func (n *CustomerDiskNotices) ReadOnly(ctx context.Context, inst *domain.Databas
 		log.Printf("customer disk notice: project %s: read its open alerts: %v", inst.ProjectID, err)
 		return
 	}
+	// A database held again is no longer "writing works up to": the next opening tells its own figure.
+	if held {
+		n.alerts.TrackAmong(open, inst.ProjectID, diskOverPlanMetric, false, nil)
+	}
 	metric, message := readOnlyKind(uploads, rescued, inst.DocumentDB)
+	if inst.DBType == domain.MySQL && metric == readOnlyMetric {
+		message += mysqlReadOnlyWayOut
+	}
 	for _, other := range []string{readOnlyMetric, readOnlyRescuedMetric, readOnlyUploadsMetric} {
 		// One hold is one mail: the kind it started as stays, unless whose doing it is changes.
 		sameCause := (other == readOnlyUploadsMetric) == (metric == readOnlyUploadsMetric)
@@ -165,6 +179,8 @@ func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool
 type noticeWords struct{ now, advice, footer string }
 
 const (
+	mysqlReadOnlyWayOut = ". DROP TABLE and TRUNCATE TABLE still work and give disk space back; DELETE works too " +
+		"but gives no disk space back"
 	onceAtTheLevel     = "We send each of these once when the level is crossed, not on every check."
 	oneADay            = "We send at most one of these a day for each database, not on every check."
 	readOnlyStillWorks = "What still works\nReading your data, exporting it and signing in to your application. " +
@@ -178,8 +194,18 @@ const (
 	readOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nFree space, or move the database to a plan with a bigger disk. " +
 		"To delete data, start your SQL in the Studio SQL editor with\n  SET TRANSACTION READ WRITE;\n" +
 		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
-		"DROP and TRUNCATE give the space back at once. After DELETE, run VACUUM FULL on the table from your own client. " +
-		"The database takes writes again by itself after some minutes, once there is room. " + backupFilesNote
+		"DROP and TRUNCATE give the space back at once. Rows removed with DELETE leave their room inside the table; " +
+		"that room is looked for about every 10 minutes, and not every delete frees enough. Do not run VACUUM FULL, " +
+		"which needs room for a second copy of the table. The database takes writes again by itself. If it stays " +
+		"read-only, drop or empty tables, move to a bigger disk or write to support. " + secondOpening + " " + backupFilesNote
+	// A MySQL database is held by its logins' rights: DELETE and DROP need no setting.
+	mysqlReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
+		"Adding and changing data is refused until there is room again.\n\nWhat to do\nDrop or empty (TRUNCATE TABLE) " +
+		"whole tables you no longer need, or move the database to a plan with a bigger disk. These work as they are, " +
+		"with no setting to change. DELETE works too, but gives no disk space back: MySQL keeps the room inside the " +
+		"table for new rows, so deleting rows may not be enough to take writes again. OPTIMIZE TABLE cannot be run " +
+		"while the database is read-only. If a table has a trigger that writes on delete, drop the trigger first. The database takes writes again " +
+		"by itself after some minutes, once there is room.\n"
 	// A MongoDB client cannot switch the hold off, and Studio has no SQL editor that would help with documents.
 	documentReadOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nWrites and deletes through your MongoDB client are refused " +
 		"while the database is read-only. Contact us and we will help you free space, or move the database to a plan " +
@@ -196,11 +222,36 @@ func rescueSentenceFor(documentDB bool) string {
 	return rescueSentence
 }
 
+// A paid plan's disk can be made larger; a Free database moves to a plan that has a bigger one.
+const (
+	dataDiskAdvice = "What to do\nDrop or empty what you no longer need, or " + biggerPlanWayOut +
+		". Rows removed with DELETE leave their room inside the table, which new rows use again.\n"
+	documentDataDiskAdvice = "What to do\nDrop a collection you no longer need, or " + biggerPlanWayOut +
+		". Deleted documents leave their room inside the collection, which new documents use again.\n"
+	biggerPlanWayOut = "move the database to a plan with a bigger disk"
+	largerDiskWayOut = "make the disk larger"
+)
+
 func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
+	words := noticeTextByPlan(alert, inst)
+	// The warning of an older disk, measured as a whole, keeps its own words (EXC-1225).
+	if words.advice == diskWarningAdvice(inst) {
+		return words
+	}
+	if inst.Tier == domain.Standard || inst.Tier == domain.Enterprise {
+		words.advice = strings.ReplaceAll(words.advice, biggerPlanWayOut, largerDiskWayOut)
+	}
+	return words
+}
+
+func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	documentDB := inst.DocumentDB
 	readOnly := readOnlyAdvice
 	if documentDB {
 		readOnly = documentReadOnlyAdvice
+	}
+	if inst.DBType == domain.MySQL {
+		readOnly = mysqlReadOnlyAdvice
 	}
 	value := func(format string) string {
 		if alert.Value == nil {
@@ -245,12 +296,25 @@ func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	}
 	// The line the customer knows (80 or 90), not the reading that crossed it: a reading of 81 under an alert named 80 reads as a mistake.
 	diskNow := ""
+	// The warning of a database over its plan's disk says all of it itself.
+	if alert.Metric == diskOverPlanMetric {
+		return noticeWords{footer: onceAtTheLevel}
+	}
 	if alert.Threshold != nil {
 		diskNow = fmt.Sprintf("The disk is over %.0f%% full now.", *alert.Threshold)
 	}
 	// The MySQL warning says itself what a full disk does and what to do.
 	if inst.DBType == domain.MySQL {
 		return noticeWords{now: diskNow, footer: onceAtTheLevel}
+	}
+	// A database with room is warned of its own data (EXC-1260): it turns read-only long before its
+	// volume fills, and nothing that needs room for a second copy of a table is advised there.
+	if strings.HasPrefix(alert.Message, dataDiskPrefix) {
+		advice := dataDiskAdvice
+		if documentDB {
+			advice = documentDataDiskAdvice
+		}
+		return noticeWords{now: diskNow, advice: advice, footer: onceAtTheLevel}
 	}
 	return noticeWords{now: diskNow, advice: diskWarningAdvice(inst), footer: onceAtTheLevel}
 }

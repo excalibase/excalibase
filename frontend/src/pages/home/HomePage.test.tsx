@@ -1,7 +1,10 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { render } from '@testing-library/react';
 import { HomePage } from './HomePage';
+import { RecentlyVisitedWidget } from './HomeWidgets';
 import { recordVisit } from './recentlyVisited';
 import { api } from '../../api/client';
 import { mountWith, oneProjectEach, project } from '../../test/homeFixtures';
@@ -202,5 +205,13 @@ describe('Home', () => {
       }
       document.body.innerHTML = '';
     }
+  });
+});
+
+describe('Recently visited widget, MySQL', () => {
+  test('marks a MySQL page Beta and leaves the others alone', () => {
+    render(<MemoryRouter><RecentlyVisitedWidget visits={[{ to: '/a', title: 'shop › Tables', kind: 'MySQL' }, { to: '/b', title: 'desk › Tables', kind: 'Postgres' }]} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: /shop/ })).toHaveTextContent('MySQL Beta');
+    expect(screen.getByRole('link', { name: /desk/ })).not.toHaveTextContent('Beta');
   });
 });

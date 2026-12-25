@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -72,5 +74,89 @@ func TestResumeFollowsTheDatabaseItBroughtBack(t *testing.T) {
 				t.Fatalf("backups %v", log)
 			}
 		})
+	}
+}
+
+type goneDataPauser struct{ returningPauser }
+
+func (*goneDataPauser) BringBack(context.Context, *domain.DatabaseInstance, config.TierConfig) (string, error) {
+	return "", domain.ErrDatabaseDataGone
+}
+
+// EXC-1288: with no data to start from, the project stays paused and says so, instead of being retried.
+func TestResumeOfADatabaseWithNoDataStaysPaused(t *testing.T) {
+	log := []string{}
+	pauser := &goneDataPauser{}
+	svc, store := pausedSingleHostProject(t, pauser, &log)
+	err := svc.Resume(context.Background(), "shop-1a2b")
+	if !errors.Is(err, domain.ErrDatabaseDataGone) {
+		t.Fatalf("Resume: %v", err)
+	}
+	row, _ := store.FindByProjectID("shop-1a2b")
+	if row.Status != "PAUSED" || row.FailureReason != domain.ErrDatabaseDataGone.Error() || pauser.resumedAs != "" {
+		t.Fatalf("status %q reason %q resumed %q", row.Status, row.FailureReason, pauser.resumedAs)
+	}
+}
+
+// EXC-1288: MySQL projects are brought back too.
+func TestResumeBringsAMySQLDatabaseBack(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	log := []string{}
+	pauser := &returningPauser{brought: "excalibase-shop-1a2b-mysql"}
+	svc := NewPauseService(PauseServiceConfig{
+		Instances: store, Backups: &scriptedBackups{configured: true, statuses: []string{"COMPLETED"}, log: &log},
+		EnginePausers: map[domain.DatabaseType]provisioner.Pauser{domain.MySQL: pauser},
+	})
+	svc.SetDatabaseReturnPlans(returnPlan{})
+	if err := store.Create(&domain.DatabaseInstance{ProjectID: "shop-1a2b", OrgID: "org1", DBType: domain.MySQL,
+		DeploymentMode: domain.ModeDocker, Namespace: "excalibase-shop-1a2b-mysql", Status: "PAUSED"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Resume(context.Background(), "shop-1a2b"); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if !slices.Contains(log, "backup") {
+		t.Fatalf("not brought back: %v", log)
+	}
+}
+
+// EXC-1288: a project already stuck in RESUMING over a removed container gets out: ACTIVE when there is
+// data to start from, PAUSED with the reason when there is none.
+func TestTheStuckResumeSweepEndsAResumeOfARemovedDatabase(t *testing.T) {
+	for want, pauser := range map[string]provisioner.Pauser{"ACTIVE": &returningPauser{brought: "new-id"}, "PAUSED": &goneDataPauser{}} {
+		log := []string{}
+		svc, store := pausedSingleHostProject(t, pauser, &log)
+		row, _ := store.FindByProjectID("shop-1a2b")
+		row.Status = string(domain.StatusResuming)
+		row.FailureReason = ErrResumeRetrying.Error()
+		if err := store.Update(row); err != nil {
+			t.Fatal(err)
+		}
+		_ = svc.ResumeStuck(context.Background(), "shop-1a2b", func() error { return nil })
+		if got, _ := store.FindByProjectID("shop-1a2b"); got.Status != want {
+			t.Errorf("status %q reason %q, want %s", got.Status, got.FailureReason, want)
+		}
+	}
+}
+
+// EXC-1288: a refused resume changes nothing about a deletion the customer asked for, and does not tell them
+// it was dropped.
+func TestARefusedResumeKeepsARecordedDeletion(t *testing.T) {
+	log := []string{}
+	svc, store := pausedSingleHostProject(t, &goneDataPauser{}, &log)
+	told := 0
+	svc.OnDeletionDropped(func(context.Context, string) { told++ })
+	row, _ := store.FindByProjectID("shop-1a2b")
+	asked := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	row.PauseReason, row.DeletionScheduledAt, row.DeletionDeleteBackups = PauseReasonDeletion, &asked, true
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Resume(context.Background(), "shop-1a2b"); !errors.Is(err, domain.ErrDatabaseDataGone) {
+		t.Fatalf("Resume: %v", err)
+	}
+	got, _ := store.FindByProjectID("shop-1a2b")
+	if !deletionRecorded(got) || !got.DeletionDeleteBackups || told != 0 {
+		t.Fatalf("status %q reason %q scheduled %v backups %v told %d", got.Status, got.PauseReason, got.DeletionScheduledAt, got.DeletionDeleteBackups, told)
 	}
 }

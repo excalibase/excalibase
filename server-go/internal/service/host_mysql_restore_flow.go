@@ -117,6 +117,10 @@ func (a *HostMySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst
 	if _, err := a.planLoad(ctx, inst.ProjectID, point); err != nil {
 		return nil, err
 	}
+	// Before writes close and before the safety copy.
+	if err := a.requireReplayFits(ctx, inst, runs, marks, point); err != nil {
+		return nil, err
+	}
 	return map[string]interface{}{
 		hostTargetBase:      hostMySQLRunDirectory(point.Base.ID, point.Base.Server),
 		hostTargetCover:     hostMySQLRunDirectory(point.Cover.ID, point.Cover.Server),
@@ -194,7 +198,7 @@ func (a *HostMySQLBackupAdapter) ReviveDatabase(ctx context.Context, inst *domai
 		return fmt.Errorf("size the container of %s: %w", inst.ProjectID, err)
 	}
 	// With no volume there is no data, and nothing to start.
-	_, err = a.mysql.BringBack(ctx, inst.ProjectID, image, plan.Config)
+	_, err = a.mysql.StartOverData(ctx, inst.ProjectID, image, plan.Config)
 	return err
 }
 
@@ -208,7 +212,7 @@ func (a *HostMySQLBackupAdapter) DatabaseIdentity(ctx context.Context, inst *dom
 // removal that failed: it is then "not replaced". Data that cannot be read or
 // started is unverified; data that is gone is the failure it was.
 func (a *HostMySQLBackupAdapter) keptAfterFailedRemoval(ctx context.Context, inst *domain.DatabaseInstance, restore plannedRestore, cause error) error {
-	found, err := a.mysql.BringBack(ctx, inst.ProjectID, restore.image, restore.plan.Config)
+	found, err := a.mysql.StartOverData(ctx, inst.ProjectID, restore.image, restore.plan.Config)
 	switch {
 	case err != nil:
 		return unverified(cause, err)

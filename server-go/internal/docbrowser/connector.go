@@ -21,7 +21,7 @@ import (
 )
 
 // ErrGatewayNotReady is a DocumentDB project whose gateway is not serving yet.
-var ErrGatewayNotReady = errors.New("the DocumentDB gateway is not serving yet")
+var ErrGatewayNotReady = errors.New("The database cannot be reached right now: its DocumentDB gateway is not serving yet.") //nolint:staticcheck // shown to the user as written
 
 // ErrSingleHostUnwired is a single host's project on a connector given no way
 // to read its gateway.

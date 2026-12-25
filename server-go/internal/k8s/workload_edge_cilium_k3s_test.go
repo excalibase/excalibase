@@ -11,9 +11,8 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/testutil/helmchart"
 	"github.com/testcontainers/testcontainers-go"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -216,11 +215,7 @@ func (lab *egressLab) applyFunctionFence(t *testing.T, spec DenoRuntimeSpec) {
 // installHAProxyEdge installs the edge as rke2/install-platform.sh does: a DaemonSet on hostPort 80/443, no Service.
 func (lab *egressLab) installHAProxyEdge(t *testing.T, nodes int) {
 	t.Helper()
-	locate := action.ChartPathOptions{RepoURL: haproxyChartRepo, Version: haproxyChartVersion}
-	chartPath, err := locate.LocateChart("kubernetes-ingress", cli.New())
-	if err != nil {
-		t.Fatalf("fetch haproxy chart %s: %v", haproxyChartVersion, err)
-	}
+	chartPath := helmchart.Fetch(t, haproxyChartRepo, "kubernetes-ingress", haproxyChartVersion)
 	values := map[string]interface{}{"controller": map[string]interface{}{
 		"kind":                 "DaemonSet",
 		"daemonset":            map[string]interface{}{"useHostPort": true, "hostPorts": map[string]interface{}{"stat": nil}},

@@ -22,7 +22,7 @@ func provisionFailureOf(err error, pc *provisioner.ProvisionContext) (domain.Pro
 		}
 	}
 	if ours := ownRefusal(err); ours != "" {
-		log.Printf("INFO: create refused at %s (%s): %v", stage, step, err)
+		log.Printf("INFO: create stopped at %s (%s): %v", stage, step, err)
 		reason = ours
 	}
 	return stage, step, reason
@@ -36,6 +36,12 @@ func ownRefusal(err error) string {
 		return domain.MsgNoRoomForDatabase
 	case errors.Is(err, storagebudget.ErrCountFailed), errors.Is(err, storagebudget.ErrBudgetBusy):
 		return domain.MsgSpaceUncheckedForDatabase
+	}
+	// The platform's own sentence for a database that did not start (EXC-1288); the cause stays in the log.
+	for _, why := range domain.DatabaseStartFailures {
+		if errors.Is(err, why) {
+			return why.Error()
+		}
 	}
 	return ""
 }

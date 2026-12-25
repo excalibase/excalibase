@@ -139,6 +139,10 @@ func mysqlServerArgs(plan config.TierConfig) ([]string, error) {
 	} {
 		settings[key] = value
 	}
+	// The start script runs these through a shell, and this one has parentheses.
+	if budget, set := settings["init_connect"]; set {
+		settings["init_connect"] = "'" + budget + "'"
+	}
 	args := make([]string, 0, len(settings))
 	for key, value := range settings {
 		args = append(args, "--"+strings.ReplaceAll(key, "_", "-")+"="+value)

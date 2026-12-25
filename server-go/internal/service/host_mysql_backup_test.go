@@ -155,7 +155,7 @@ func (f *hostBackupFixture) answer(_, stdin string) (string, error) {
 
 func (f *hostBackupFixture) setBinlogs(container string) {
 	for index := 1; index < 40; index++ {
-		f.engine.files[container+":/var/lib/mysql/"+binlogName(index)] = []byte("events of " + binlogName(index))
+		f.engine.files[container+":/var/lib/mysql/"+binlogName(index)] = []byte(binlogContent(binlogName(index)))
 	}
 }
 

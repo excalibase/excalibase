@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,10 +26,11 @@ const (
 	readEvery = 5 * time.Second
 	// clockSkew is how far auth's clock may run ahead of the platform's.
 	clockSkew = 30 * time.Second
-	// keptPast is how long a row outlives the longest token.
+	// keptPast is how long past the longest token a row is still read. Rows are kept for the life of the
+	// project: a restore applies them again (EXC-1292).
 	keptPast = 5 * time.Minute
-	// sweepEvery is one sweep of old rows per this many reads.
-	sweepEvery = 60
+	// logEvery is one warning per this many failed reads.
+	logEvery = 60
 )
 
 // running is the list this process keeps current, the one the metric speaks of.
@@ -57,8 +59,6 @@ type Store interface {
 	RemoveRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey) error
 	// RevokedAPIKeys lists the keys revoked at or after since.
 	RevokedAPIKeys(ctx context.Context, since time.Time) ([]domain.RevokedAPIKey, error)
-	// SweepRevokedAPIKeys drops the rows from before a time.
-	SweepRevokedAPIKeys(ctx context.Context, before time.Time) error
 }
 
 type key struct {
@@ -171,23 +171,14 @@ func (l *List) Start(ctx context.Context, limit time.Duration) {
 	go l.Run(ctx)
 }
 
-func (l *List) sweep(ctx context.Context) {
-	if err := l.store.SweepRevokedAPIKeys(ctx, l.Since()); err != nil {
-		log.Printf("WARN: sweep of the revoked key list: %v", err)
-	}
-}
-
-// Run rereads the list until ctx ends, and sweeps old rows now and then.
+// Run rereads the list until ctx ends.
 func (l *List) Run(ctx context.Context) {
 	running.Store(l)
 	ticker := time.NewTicker(readEvery)
 	defer ticker.Stop()
 	for reads := 0; ; reads++ {
-		if err := l.Refresh(ctx); err != nil && reads%sweepEvery == 0 {
+		if err := l.Refresh(ctx); err != nil && reads%logEvery == 0 {
 			log.Printf("WARN: %v", err)
-		}
-		if reads%sweepEvery == 0 {
-			l.sweep(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -230,7 +221,8 @@ func (r recording) Revoke(ctx context.Context, orgSlug, projectID string, keyID 
 	}
 	if err := r.Manager.Revoke(ctx, orgSlug, projectID, keyID); err != nil {
 		var refused *sdkkeys.RefusedError
-		if added && errors.As(err, &refused) {
+		// "Not found" says the project is not served just now, not that the key is gone: the row stays.
+		if added && errors.As(err, &refused) && refused.Status != http.StatusNotFound {
 			r.list.remove(kept, row)
 		}
 		return err

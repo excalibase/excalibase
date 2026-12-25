@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -97,7 +98,14 @@ type fakeMOCOPods struct {
 	stallAt  int
 }
 
-func binlogContent(file string) string { return "events of " + file }
+// binlogContent is a minimal binary log that names its file: one query event.
+func binlogContent(file string) string {
+	body := "events of " + file
+	header := make([]byte, 19)
+	header[4] = 2
+	binary.LittleEndian.PutUint32(header[9:], uint32(19+len(body)))
+	return "\xfebin" + string(header) + body
+}
 
 func (p *fakeMOCOPods) StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
 	return answerWithEndRow(cmd, stdin, stdout, func(statements io.Reader, out io.Writer) error {
@@ -215,8 +223,9 @@ func (p *fakeMOCOPods) replay(pod, script string, stdin io.Reader) error {
 
 type mysqlShipLab struct {
 	*mysqlAdapterLab
-	store *fakeShipStore
-	pods  *fakeMOCOPods
+	store         *fakeShipStore
+	pods          *fakeMOCOPods
+	flushesBefore int
 }
 
 // newMySQLShipLab is a Standard project backed up at 00:00, 06:00 and 12:00
@@ -225,7 +234,7 @@ type mysqlShipLab struct {
 func newMySQLShipLab(t *testing.T) *mysqlShipLab {
 	t.Helper()
 	lab := &mysqlShipLab{mysqlAdapterLab: newMySQLAdapterLab(t, sourceKeys()...)}
-	lab.store = &fakeShipStore{fakeObjectDeleter: lab.objects}
+	lab.store = lab.files
 	lab.adapter.openStore = func(context.Context, *domain.S3Credentials) (ObjectDeleter, error) { return lab.store, nil }
 	lab.pods = &fakeMOCOPods{clock: &lab.now, gtid: serverA + ":1-100", source: serverB, current: 5}
 	lab.adapter.SetPodStreamer(lab.pods)
@@ -263,7 +272,7 @@ func TestMySQLShipBinlogsCarriesTheWindowPastTheLastBackup(t *testing.T) {
 		t.Fatalf("shipped %v", shipped)
 	}
 	body, _ := gzip.NewReader(bytes.NewReader(lab.store.data[lab.shipped()+"binlog.000005.gz"]))
-	if content, _ := io.ReadAll(body); string(content) != "events of binlog.000005" {
+	if content, _ := io.ReadAll(body); string(content) != binlogContent("binlog.000005") {
 		t.Fatalf("binlog.000005 holds %q", content)
 	}
 	window, err := lab.adapter.RestoreWindow(context.Background(), lab.source)

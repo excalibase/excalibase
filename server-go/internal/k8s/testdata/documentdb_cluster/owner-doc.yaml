@@ -2,6 +2,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   annotations:
+    excalibase.io/disk-room: 3Gi
     excalibase.io/platform-defaults: jit,work_mem
   name: proj-hba00001-postgres
   namespace: org-a-proj-hba00001
@@ -107,4 +108,4 @@ spec:
   smartShutdownTimeout: 15
   stopDelay: 60
   storage:
-    size: 5Gi
+    size: 8Gi

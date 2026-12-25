@@ -48,6 +48,19 @@ describe('project Settings page', () => {
     expect(screen.getByTestId('backup-config-card')).toHaveTextContent('7 days');
   });
 
+  test('the database type of a MySQL project is marked Beta, a Postgres one is not', async () => {
+    await open({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' });
+    expect(within(screen.getByRole('region', { name: 'Project' })).getByText('Beta')).toBeInTheDocument();
+    cleanup();
+    await open({});
+    expect(within(screen.getByRole('region', { name: 'Project' })).queryByText('Beta')).toBeNull();
+  });
+
+  test('a MySQL project has the card its disk grows from', async () => {
+    await open({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' });
+    expect(await screen.findByTestId('cluster-settings-card')).toBeInTheDocument();
+  });
+
   test('a project with no database says so, offers Add a database and shows no backup or lifecycle cards', async () => {
     await open({ noDatabase: true, canAddDatabase: true });
     expect(screen.getByTestId('settings-no-database')).toBeInTheDocument();

@@ -4,7 +4,7 @@ import { ClusterSettingsCard } from '../../ClusterSettingsCard';
 import { MajorUpgradeCard } from '../../MajorUpgradeCard';
 import { MaintenanceCard } from '../../MaintenanceCard';
 import { MinorUpgradeCard } from '../../MinorUpgradeCard';
-import { hasMaintenanceWindow, isMySQLProject } from '../../../utils/engine';
+import { hasMaintenanceWindow } from '../../../utils/engine';
 import type { DatabaseInstance } from '../../../types';
 import { isRestoreInterrupted } from '../../../utils/restoreState';
 import { Notice } from './sections';
@@ -13,7 +13,6 @@ import { Notice } from './sections';
 // network) stay on the project's Settings page.
 export function DbSettingsTab({ project }: { readonly project: DatabaseInstance }) {
   const { maintenanceupdates } = useFeatures();
-  const postgres = !isMySQLProject(project);
   return (
     <div className="space-y-6" data-testid="db-settings">
       {isRestoreInterrupted(project) ? (
@@ -23,7 +22,7 @@ export function DbSettingsTab({ project }: { readonly project: DatabaseInstance 
           <MinorUpgradeCard project={project} />
           {maintenanceupdates && hasMaintenanceWindow(project) && <MaintenanceCard project={project} />}
           <MajorUpgradeCard project={project} />
-          {postgres && <ClusterSettingsCard project={project} />}
+          <ClusterSettingsCard project={project} />
         </>
       )}
       <p className="text-xs text-text-tertiary">

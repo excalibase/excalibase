@@ -69,7 +69,7 @@ func (i *RuntimeInvoker) Invoke(
 		return nil
 	}
 
-	client, err := i.handler.runtimeClientFor(ctx, projectID)
+	client, err := i.handler.runtimeClient(ctx, projectID, forCall)
 	if err != nil {
 		return fmt.Errorf("resolve runtime for %s: %w", projectID, notServable(err))
 	}

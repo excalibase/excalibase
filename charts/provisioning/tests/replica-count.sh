@@ -19,3 +19,6 @@ for count in 1 2 3; do
 done
 
 echo "replica count cases passed"
+
+# The install and revision provisioning is told (EXC-1290); run here so that CI runs it.
+sh "$(dirname -- "$0")/release-identity.sh"

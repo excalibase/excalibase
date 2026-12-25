@@ -84,14 +84,10 @@ func (s *MySQLBinlogSweep) turnOf(ctx context.Context, inst *domain.DatabaseInst
 	}
 }
 
-// tend is one project's turn: shipping first, then, apart from it, a few old files.
+// tend is one project's turn: a running one is cared for first, then, apart from it, a few old files.
 func (s *MySQLBinlogSweep) tend(ctx context.Context, inst *domain.DatabaseInstance) {
-	if runningKubeMySQLWithBackups(inst) {
-		err := s.adapter.ShipBinlogs(ctx, inst)
-		if err != nil {
-			log.Printf(sweepFailedLog, inst.ProjectID, err)
-		}
-		s.watch(ctx, inst, err)
+	if domain.IsActive(inst.Status) {
+		s.care(ctx, inst)
 	}
 	s.checkStored(ctx, inst)
 }

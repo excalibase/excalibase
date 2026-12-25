@@ -368,6 +368,9 @@ func (a *DockerBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *doma
 		_, err := a.positionBase(ctx, inst, req)
 		return err
 	}
+	if err := a.refuseUnknownBackup(ctx, inst, req.BackupID); err != nil {
+		return err
+	}
 	if req.TargetTime == nil {
 		return nil
 	}
@@ -376,4 +379,22 @@ func (a *DockerBackupAdapter) CheckRestoreTarget(ctx context.Context, inst *doma
 	}
 	_, err := a.resolveSourceBackup(ctx, inst, req)
 	return err
+}
+
+// refuseUnknownBackup refuses a named backup that is not a completed one of this project (EXC-1284), of any
+// major: which major it is restored on is decided later. A project with backups off is refused further on.
+func (a *DockerBackupAdapter) refuseUnknownBackup(ctx context.Context, inst *domain.DatabaseInstance, id string) error {
+	if id == "" || !backupsOn(inst) {
+		return nil
+	}
+	records, err := a.records.ListByProject(ctx, inst.ProjectID)
+	if err != nil {
+		return fmt.Errorf("read the backup records of %s: %w", inst.ProjectID, err)
+	}
+	for _, record := range records {
+		if record.ID == id && record.Status == backupStatusCompleted {
+			return nil
+		}
+	}
+	return unknownBackup(id)
 }

@@ -25,6 +25,8 @@ const (
 
 // DiskReadOnly is why and since when the platform holds a cluster read-only.
 type DiskReadOnly struct {
+	// Room says the volume ran out of room while the data was within the plan or its line (EXC-1260).
+	Room  bool      `json:"room,omitempty"`
 	Since time.Time `json:"since"`
 	// Uploads says the disk filled with backup files that could not be uploaded, which is not the customer's doing.
 	Uploads bool `json:"uploads,omitempty"`

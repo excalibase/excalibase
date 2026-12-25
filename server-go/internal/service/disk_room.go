@@ -94,8 +94,9 @@ func gibibytes(bytes int64) string {
 }
 
 // requireStorageRoom admits a new database's disks: within the platform's storage budget, then on servers
-// that each have room for a volume (EXC-1056).
+// that each have room for a volume (EXC-1056). tier's disk is the plan's; what is asked for is the volume.
 func (s *ProvisioningService) requireStorageRoom(ctx context.Context, class string, tier config.TierConfig) error {
+	tier.StorageSize = volumeSize(tier.StorageSize)
 	if err := s.RequireStorageForDatabase(ctx, tier.Instances, tier.StorageSize); err != nil {
 		return err
 	}
@@ -235,7 +236,12 @@ func (s *ProvisioningService) requireMySQLDiskGrowth(ctx context.Context, inst *
 	if err != nil {
 		return err
 	}
-	requested, err := resource.ParseQuantity(disk)
+	asked, err := k8s.WithMySQLDisk(cluster, disk)
+	if err != nil {
+		return err
+	}
+	// The servers hold volumes, so they are asked about volumes, room included.
+	requested, err := k8s.MySQLClusterDisk(asked)
 	if err != nil {
 		return fmt.Errorf("MySQL plan disk %q: %w", disk, err)
 	}

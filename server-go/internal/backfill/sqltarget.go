@@ -111,7 +111,7 @@ func (t SQLTarget) Apply(ctx context.Context, last string, hasLast bool, bound s
 		return 0, t.refine(err)
 	}
 	defer restore()
-	tx, err := conn.BeginTx(ctx, nil)
+	tx, err := conn.BeginTx(t.transactionContext(ctx), nil)
 	if err != nil {
 		return 0, t.refine(err)
 	}
@@ -137,7 +137,21 @@ func (t SQLTarget) Apply(ctx context.Context, last string, hasLast bool, bound s
 	if err != nil {
 		return 0, t.refine(err)
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, t.refine(err)
+	}
 	return rows, t.refine(tx.Commit())
+}
+
+// transactionContext is the context a batch's transaction is begun with. A MySQL batch uses its Conn again after the
+// transaction, to put sql_mode back, so database/sql must not roll back on a goroutine of its own when ctx ends: it
+// may close the Conn under that statement, which then panics (golang/go#82214). A Postgres batch leaves the Conn
+// alone, and keeps ctx so a COMMIT can still be cancelled.
+func (t SQLTarget) transactionContext(ctx context.Context) context.Context {
+	if t.Plan.Dialect == MySQL {
+		return context.WithoutCancel(ctx)
+	}
+	return ctx
 }
 
 // noRestore is what a dialect that needs no session pinning puts back: nothing.

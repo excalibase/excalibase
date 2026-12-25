@@ -90,7 +90,8 @@ func sleepBackoff(ctx context.Context, d time.Duration) bool {
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		return true
+		// A timer picked over a call that ended must not start another try.
+		return ctx.Err() == nil
 	case <-ctx.Done():
 		return false
 	}

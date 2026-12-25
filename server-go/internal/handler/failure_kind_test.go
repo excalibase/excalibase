@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -207,7 +208,11 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		fmt.Sprintf(service.RestoreHeldFormat, "b-1"),
 		fmt.Sprintf(service.RestoreKeptFormat, "b-1"),
 		fmt.Sprintf(service.RestorePutBackFormat, "2026-12-23T20:43:53Z", "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
+		fmt.Sprintf(service.RestorePointNotFoundFormat, "2026-12-23T20:43:53Z", "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2") + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-3"),
+		fmt.Sprintf(service.RestoreHeldFormat, "b-1") + service.RestoreLaterRowsReason,
+		fmt.Sprintf(service.RestoreHeldFormat, "b-1") + service.RestoreLaterRowsReason + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
+		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2") + service.RestoreLaterRowsReason,
 	}
 	for _, text := range safe {
 		customer := visibleTo(userContext("user"), &domain.DatabaseInstance{ProjectID: "p1", FailureReason: text})
@@ -225,12 +230,27 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		crashText + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
 		crashText + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
 		"prefix: " + service.RestoreStoppedReason,
+		crashText + service.RestoreLaterRowsReason,
 	}
 	for _, text := range unsafe {
 		customer := visibleTo(userContext("user"), &domain.DatabaseInstance{ProjectID: "p1", FailureReason: text})
 		if customer.FailureMessage != "" {
 			t.Errorf("%q must not reach a customer as a message, got %q", text, customer.FailureMessage)
 		}
+	}
+}
+
+// The backups a restore took of a stopped project are read by the customer,
+// after the project is running again too; the records they come from are not.
+func TestACustomerReadsTheBackupsARestoreSaved(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "p1", Status: "ACTIVE",
+		RollbackLog: `[{"name":"restore-saved-copy","ok":true,"forFailure":"b-1 2026-12-25T01:00:00Z"}]`}
+
+	customer := visibleTo(userContext("user"), inst)
+
+	want := []domain.SavedCopy{{BackupID: "b-1", WrittenUntil: "2026-12-25T01:00:00Z"}}
+	if !slices.Equal(customer.SavedCopies, want) || customer.RollbackLog != "" {
+		t.Errorf("copies %v, log %q", customer.SavedCopies, customer.RollbackLog)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -116,7 +118,7 @@ func TestAClusterRestoredInPlaceRefusesARestoreByPosition(t *testing.T) {
 		}
 		requireRefusedPosition(t, kind+" check", checker.CheckRestoreTarget(context.Background(), backedUpSource(), req), "choose a time, or a backup")
 		adapter.SetRestoreHistory(untouched)
-		withSourceBackup(mock, cnpgBackup("one", "src-postgres", "completed", "20261007T120000"))
+		withSourceBackup(mock, backupOfMajor("one", 17, "20261007T120000"))
 		if err := checker.CheckRestoreTarget(context.Background(), backedUpSource(), req); err != nil {
 			t.Errorf("%s with no rebuild: %v", kind, err)
 		}
@@ -131,12 +133,12 @@ func TestAClusterNeverGuessesTheBackupOfATransactionOrName(t *testing.T) {
 		req := positions()[kind]
 		adapter, mock := inPlaceAdapter(t, "completed")
 		requireRefusedPosition(t, kind+" with no backup", adapter.CheckRestoreTarget(ctx, backedUpSource(), req), "no completed backup")
-		withSourceBackup(mock, cnpgBackup("one", "src-postgres", "completed", "20261007T120000"))
+		withSourceBackup(mock, backupOfMajor("one", 17, "20261007T120000"))
 		target, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
 		if err != nil || target["backupID"] != "20261007T120000" {
 			t.Errorf("%s with one backup: %v %v", kind, target, err)
 		}
-		withSourceBackup(mock, cnpgBackup("two", "src-postgres", "completed", "20261008T120000"))
+		withSourceBackup(mock, backupOfMajor("two", 17, "20261008T120000"))
 		requireRefusedPosition(t, kind+" check", adapter.CheckRestoreTarget(ctx, backedUpSource(), req), positionNeedsBackup)
 		_, err = adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
 		requireRefusedPosition(t, kind+" in place", err, positionNeedsBackup)
@@ -147,10 +149,31 @@ func TestAClusterNeverGuessesTheBackupOfATransactionOrName(t *testing.T) {
 	}
 	// CloudNativePG picks the backup of an LSN by position itself.
 	adapter, mock := inPlaceAdapter(t, "completed")
-	withSourceBackup(mock, cnpgBackup("one", "src-postgres", "completed", "20261007T120000"))
-	withSourceBackup(mock, cnpgBackup("two", "src-postgres", "completed", "20261008T120000"))
+	withSourceBackup(mock, backupOfMajor("one", 17, "20261007T120000"))
+	withSourceBackup(mock, backupOfMajor("two", 17, "20261008T120000"))
 	target, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), positions()["lsn"])
 	if err != nil || target["backupID"] != nil {
 		t.Errorf("lsn: %v %v", target, err)
+	}
+}
+
+// backupOfMajor is a completed Backup of the source, taken on major.
+func backupOfMajor(name string, major int64, barmanID string) *unstructured.Unstructured {
+	obj := cnpgBackup(name, "src-postgres", "completed", barmanID)
+	_ = unstructured.SetNestedField(obj.Object, major, "status", "majorVersion")
+	return obj
+}
+
+// A backup from before a major upgrade cannot be replayed by the database that runs now.
+func TestAClusterCountsOnlyBackupsOfTheMajorItRuns(t *testing.T) {
+	ctx := context.Background()
+	adapter, mock := inPlaceAdapter(t, "completed")
+	req := positions()["name"]
+	withSourceBackup(mock, backupOfMajor("old", 16, "20261001T120000"))
+	requireRefusedPosition(t, "only an old major's", adapter.CheckRestoreTarget(ctx, backedUpSource(), req), "no completed backup")
+	withSourceBackup(mock, backupOfMajor("new", 17, "20261007T120000"))
+	target, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), req)
+	if err != nil || target["backupID"] != "20261007T120000" {
+		t.Errorf("got %v %v, want the backup of the running major", target, err)
 	}
 }

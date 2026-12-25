@@ -64,6 +64,17 @@ func (a *MySQLBackupAdapter) readPodFile(ctx context.Context, target mysqlShipTa
 	return nil
 }
 
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
 type byteCounter struct {
 	w io.Writer
 	n int64
@@ -121,22 +132,32 @@ func (a *MySQLBackupAdapter) shipFile(ctx context.Context, target mysqlShipTarge
 	return nil
 }
 
-// storedSize is the uncompressed size of what the store holds at key.
+// storedSize is the uncompressed size of what the store holds at key. The read
+// also measures the file's statements for a later restore (EXC-1289), which
+// never fails it: a restore measures what has no record.
 func storedSize(ctx context.Context, objects objectReadWriter, bucket, key string) (int64, error) {
 	body, err := objects.Download(ctx, bucket, key)
 	if err != nil {
 		return 0, fmt.Errorf(readBackFailed, key, err)
 	}
 	defer body.Close()
-	unpacked, err := gzip.NewReader(body)
+	packed := &countingReader{r: body}
+	unpacked, err := gzip.NewReader(packed)
 	if err != nil {
 		return 0, fmt.Errorf(readBackFailed, key, err)
 	}
-	size, err := io.Copy(io.Discard, unpacked)
-	if err != nil {
+	size := &byteCounter{w: io.Discard}
+	read := io.TeeReader(unpacked, size)
+	record, scanErr := scanReplayRecord(read)
+	// What the scan did not read is counted all the same.
+	if _, err := io.Copy(io.Discard, read); err != nil {
 		return 0, fmt.Errorf(readBackFailed, key, err)
 	}
-	return size, nil
+	if scanErr == nil {
+		record.Size = packed.n
+		keepRecord(ctx, objects, bucket, shippedRecordKey(key), record)
+	}
+	return size.n, nil
 }
 
 // boundedStore gives every store call of a ship a limit, so a store that stops answering cannot

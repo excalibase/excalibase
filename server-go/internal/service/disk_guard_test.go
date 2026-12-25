@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,12 @@ type guardDisk struct {
 	// archiver is what pg_stat_archiver reads: seconds since the last upload, failures, whether the
 	// latest was a failure. Empty is no answer.
 	archiver string
+	// dataKiB is the database's own files, printed when the reading asks for them.
+	dataKiB int64
+	// reusableKiB is the free room inside the files, probes how often it was asked for.
+	reusableKiB int64
+	probeErr    error
+	probes      int
 }
 
 const guardDiskSizeKiB = 4_900_000
@@ -38,6 +45,10 @@ func (d *guardDisk) answer(cmd []string) (string, error) {
 		}
 		return d.archiver + "\n", nil
 	}
+	if cmd[0] == "psql" && slices.Contains(cmd, "-tA") {
+		d.probes++
+		return fmt.Sprintf("reusable=%d\n", d.reusableKiB*1024), d.probeErr
+	}
 	if cmd[0] != "sh" {
 		return "", nil
 	}
@@ -51,8 +62,12 @@ func (d *guardDisk) answer(cmd []string) (string, error) {
 	if wal == 0 {
 		wal = kib(1)
 	}
-	return fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x %d %d %d 50%% /var/lib/postgresql/data\n%d\n%d\n",
-		d.size(), d.size()-d.availableKiB, d.availableKiB, d.waiting, wal), nil
+	reading := fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x %d %d %d 50%% /var/lib/postgresql/data\n%d\n%d\n",
+		d.size(), d.size()-d.availableKiB, d.availableKiB, d.waiting, wal)
+	if strings.Contains(cmd[len(cmd)-1], "$PGDATA/base") {
+		reading += fmt.Sprintf("%d\n", d.dataKiB)
+	}
+	return reading, nil
 }
 
 func (d *guardDisk) size() int64 {
@@ -107,6 +122,7 @@ func (l *guardLab) look() error {
 	if err != nil {
 		l.t.Fatal(err)
 	}
+	defer l.guard.passes.Wait() // the look into the files runs beside
 	return l.guard.Check(context.Background(), inst)
 }
 

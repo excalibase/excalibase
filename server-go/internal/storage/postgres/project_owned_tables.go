@@ -29,6 +29,8 @@ var projectOwnedTables = []projectOwnedTable{
 	{"retry_attempts", `DELETE FROM retry_attempts WHERE project_id = $1`},
 	// A backfill can be resumed, so a job left behind could run its statement against a later project with this id.
 	{"backfill_jobs", `DELETE FROM backfill_jobs WHERE project_id = $1`},
+	// Revoked API keys are kept for the life of the project (EXC-1292), no longer.
+	{"revoked_api_keys", `DELETE FROM revoked_api_keys WHERE project_id = $1`},
 }
 
 // projectOwnedTable pairs a table with its constant delete statement.

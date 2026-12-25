@@ -20,7 +20,10 @@ func freeCluster(t *testing.T) *unstructured.Unstructured {
 	opts.Tier = config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5", StatementTimeout: "15s"}
 	opts.StorageClass = "fast-ssd"
 	opts.Parameters = map[string]string{"work_mem": "4MB", "jit": "off"}
-	return BuildPostgreSQLCluster(opts)
+	// A database made before volumes had room: its volume is its plan's disk.
+	cluster := BuildPostgreSQLCluster(opts)
+	cluster.SetAnnotations(nil)
+	return WithStorageSize(cluster, "5Gi")
 }
 
 func specString(t *testing.T, cluster *unstructured.Unstructured, fields ...string) string {

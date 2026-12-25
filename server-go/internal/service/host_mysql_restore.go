@@ -198,7 +198,8 @@ gunzip -c ` + dir + `/` + hostMySQLDumpFile + ` | "${client[@]}"
 			files = append(files, dir+"/"+strings.TrimSuffix(path.Base(object.Key), ".gz"))
 		}
 		script += `gunzip ` + dir + `/` + binlogBase + `*.gz
-mysqlbinlog --stop-datetime='` + load.stopAt + `' ` + strings.Join(files, " ") + ` | "${client[@]}"
+` + mysqlExecutedShell + `
+mysqlbinlog --exclude-gtids="$executed" --stop-datetime='` + load.stopAt + `' ` + strings.Join(files, " ") + ` | "${client[@]}"
 `
 	}
 	return script + `rm -rf ` + dir + "\n"
@@ -223,6 +224,9 @@ func (a *HostMySQLBackupAdapter) planRestore(ctx context.Context, inst *domain.D
 	}
 	point, err := resolveHostMySQLPoint(runs, marks, req)
 	if err != nil {
+		return plannedRestore{}, err
+	}
+	if err := a.requireReplayFits(ctx, inst, runs, marks, point); err != nil {
 		return plannedRestore{}, err
 	}
 	return a.planRestoreAt(ctx, inst, point)

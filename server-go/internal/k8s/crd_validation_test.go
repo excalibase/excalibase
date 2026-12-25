@@ -46,7 +46,7 @@ func TestCRDProducesValidYAML(t *testing.T) {
 		"name: test-db-postgres",
 		"namespace: org-test-db",
 		"instances: 3",
-		"size: 50Gi",
+		"size: 60Gi",
 		"storageClass: standard",
 		"memory: 4Gi",
 		"enablePodMonitor: false",

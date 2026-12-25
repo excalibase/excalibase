@@ -298,6 +298,8 @@ func runServer(cfg config.AppConfig) {
 	defer schedulerStop()
 	wireBackupScheduler(deps.backupHandler, provSvc, scheduler)
 
+	retryEscalator := wireRetryEscalator(cfg, sqlStore, deps, provSvc, fnHandler)
+
 	fnSchedHandles := startFunctionScheduler(cfg, sqlStore, fnHandler, projectDB)
 	defer fnSchedHandles.Stop()
 	fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))
@@ -347,9 +349,6 @@ func runServer(cfg config.AppConfig) {
 	defer releaseAll(startMigrationReaper(sqlStore, deps.migrationSvc), startImportReaper(sqlStore, deps.tableImportHandler))()
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
-	// A retry that keeps failing is handed to the platform admins (EXC-873).
-	retryEscalator := newRetryEscalator(cfg, deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
-	provSvc.SetRetryEscalator(retryEscalator)
 	defer startRollbackRetrySweeper(cfg, sqlStore, provSvc)()
 	defer startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator)()
 	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)
@@ -772,7 +771,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
-	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), store)
+	startMySQLBackupSweeps(sqlStore, provSvc.MySQLProvisioner(), provSvc.SingleHostMySQL(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
@@ -791,8 +790,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if shipper := wireHostLogs(hostLogDeps{cfg: cfg, sqlStore: sqlStore, instances: store, provisioning: provSvc}); shipper != nil {
 		go shipper.Run(context.Background())
 	}
+	startMySQLLogCare(cfg, sqlStore, mysqlLogCare{mysqlBackups, hostMySQLBackups, store, provSvc, alertSvc, emailSender})
 	stopMetricsHistory := withDiskGuard(wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender), cfg, sqlStore, k8sClient, provSvc, alertSvc, emailSender)
-	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)

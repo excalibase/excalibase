@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/imageref"
@@ -66,13 +68,49 @@ func denoTierResources(tier string) (cpuReq, cpuLim, memReq, memLim string) {
 // in lock-step, so the sandbox permission and the infra backstop never
 // disagree. The runtime is reachable at
 // http://deno-runtime.{namespace}.svc.cluster.local:8000
+//
+// Callers and replicas do this at the same moment: one whose write another got
+// in before reads again, builds its spec again and retries (EXC-1290). Only a
+// call that first found the runtime stopped starts it again.
 func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
+	turn := ensureTurn{}
+	return retry.OnError(retry.DefaultRetry, writtenByAnother, func() error {
+		if turn.read && spec.Refresh != nil {
+			spec = spec.Refresh()
+		}
+		return c.ensureDenoRuntime(ctx, namespace, spec, &turn)
+	})
+}
+
+// ensureTurn is what one call keeps from one attempt to the next.
+type ensureTurn struct {
+	read, mayRestart bool
+}
+
+// errRuntimeStopped: a deletion or suspension stopped the runtime after this call began.
+var errRuntimeStopped = errors.New("the function runtime was stopped while it was being updated")
+
+func writtenByAnother(err error) bool {
+	return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+}
+
+func (c *Client) ensureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec, turn *ensureTurn) error {
 	existing, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, denoRuntimeName, metav1.GetOptions{})
+	stopped := false
+	if err == nil {
+		_, stopped = existing.Annotations[appPausedReplicasAnnotation]
+	}
+	if !turn.read {
+		turn.read, turn.mayRestart = true, stopped
+	}
 	switch {
 	case err == nil:
-		if _, stopped := existing.Annotations[appPausedReplicasAnnotation]; stopped {
+		if stopped {
+			if !turn.mayRestart {
+				return errRuntimeStopped
+			}
 			// A cancelled project deletion left it stopped; a function deploy starts it again.
-			return c.restartAndReconcile(ctx, namespace, spec)
+			return c.restartAndReconcile(ctx, namespace, spec, turn)
 		}
 		return c.reconcileDenoEgress(ctx, namespace, existing, spec)
 	case !apierrors.IsNotFound(err):
@@ -91,6 +129,7 @@ func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec D
 	}
 	dep := buildDenoDeployment(namespace, spec)
 	dep.Spec.Template.Spec.Tolerations = nodeFailureTolerations(c.nodeFailureSeconds)
+	stampRelease(dep, spec.Release)
 	if _, err := c.clientset.AppsV1().Deployments(namespace).Create(ctx, dep, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create deno deployment: %w", err)
 	}
@@ -101,10 +140,11 @@ func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec D
 	return nil
 }
 
-func (c *Client) restartAndReconcile(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
+func (c *Client) restartAndReconcile(ctx context.Context, namespace string, spec DenoRuntimeSpec, turn *ensureTurn) error {
 	if err := c.RestartFunctionRuntime(ctx, namespace); err != nil {
 		return err
 	}
+	turn.mayRestart = false
 	restarted, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, denoRuntimeName, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("read deno deployment: %w", err)
@@ -129,8 +169,9 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	settings := runtimeSettingsEnv(spec)
 	// A runtime made from an older image moves to the configured one, or no
 	// runtime fix ever reaches a project whose runtime already exists (EXC-625).
+	// A later release's image stays: this one is about to be replaced (EXC-1290).
 	image := dep.Spec.Template.Spec.Containers[0].Image
-	imageChanged := spec.Image != "" && spec.Image != image
+	imageChanged := spec.Image != "" && spec.Image != image && !newerThan(dep, spec.Release)
 	if imageChanged {
 		image = spec.Image
 	}
@@ -146,10 +187,18 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	// project's tier now, as it takes the tolerations.
 	resources := denoResourceRequirements(spec.Tier)
 	resourcesChanged := !equality.Semantic.DeepEqual(dep.Spec.Template.Spec.Containers[0].Resources, resources)
+	updated := dep.DeepCopy()
+	stamped := stampRelease(updated, spec.Release)
 	if currentAllowedHosts(dep) == want && hasEnv(dep, settings) && !fenceChanged && !imageChanged && hardened && !tolerationsChanged && !resourcesChanged {
+		if !stamped {
+			return nil
+		}
+		// The mark alone is on the Deployment, not its pods: nothing rolls.
+		if _, err := c.clientset.AppsV1().Deployments(namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("mark deno deployment: %w", err)
+		}
 		return nil
 	}
-	updated := dep.DeepCopy()
 	hardenDeno(updated, spec.RuntimeSecret)
 	runtimeClass := denoRuntimeClass(spec)
 	updated.Spec.Template.Spec.RuntimeClassName = &runtimeClass

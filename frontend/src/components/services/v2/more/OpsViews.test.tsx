@@ -229,4 +229,29 @@ describe('documents', () => {
     renderTab(<DocumentsView project={database()} />);
     expect(await screen.findByText('Documents are available for projects created with DocumentDB.')).toBeInTheDocument();
   });
+
+  const documentDb = () => database({ documentDb: true });
+  const DATABASES = '/projects/p1/documentdb/databases';
+
+  test('a database list that could not be read is not called empty', async () => {
+    plane.failing.add(DATABASES);
+    renderTab(<DocumentsView project={documentDb()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server said no');
+    expect(screen.queryByText('No databases yet')).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Could not be read' })).toBeInTheDocument();
+    expect(screen.queryByText('Choose a collection.')).not.toBeInTheDocument();
+  });
+
+  test('a database list still being read is not called empty', async () => {
+    vi.mocked(api.get).mockImplementation((() => new Promise(() => {})) as never);
+    renderTab(<DocumentsView project={documentDb()} />);
+    expect(await screen.findByRole('option', { name: 'Loading…' })).toBeInTheDocument();
+    expect(screen.queryByText('No databases yet')).not.toBeInTheDocument();
+  });
+
+  test('a list read and empty still says there are no databases', async () => {
+    plane.routes[DATABASES] = { databases: [] };
+    renderTab(<DocumentsView project={documentDb()} />);
+    expect(await screen.findByRole('option', { name: 'No databases yet' })).toBeInTheDocument();
+  });
 });

@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
+	"github.com/excalibase/provisioning-poc/internal/testutil/download"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
@@ -258,8 +259,8 @@ func (lab *documentDBLab) kubectl(t *testing.T, args ...string) string {
 // installOperators installs CloudNativePG, cert-manager and the sidecar injector the way platform-aio does.
 func (lab *documentDBLab) installOperators(t *testing.T) {
 	t.Helper()
-	lab.kubectl(t, "apply", "--server-side", "-f", operatorURLs[domain.PostgreSQL])
-	lab.kubectl(t, "apply", "-f", certManagerManifest)
+	lab.kubectl(t, "apply", "--server-side", "-f", download.ManifestInto(lab.ctx, t, lab.container, operatorURLs[domain.PostgreSQL]))
+	lab.kubectl(t, "apply", "-f", download.ManifestInto(lab.ctx, t, lab.container, certManagerManifest))
 	lab.kubectl(t, "wait", "--for=condition=available", "--timeout=300s", "deployment/cnpg-controller-manager", "-n", "cnpg-system")
 	lab.kubectl(t, "wait", "--for=condition=available", "--timeout=300s", "deployment", "--all", "-n", "cert-manager")
 	manifest, err := os.ReadFile(injectorManifestPath)

@@ -121,6 +121,23 @@ func (e *RetryEscalator) DatabaseUnopened(ctx context.Context, projectID string)
 		"It is closed to its customer. The cause is in the server log")
 }
 
+// runtimeRolloutPrefix keys the alert of a function runtime whose new pod does not become ready.
+const runtimeRolloutPrefix = "runtime-rollout:"
+
+// RuntimeRolloutStuck raises that alert, once (EXC-1290).
+func (e *RetryEscalator) RuntimeRolloutStuck(ctx context.Context, projectID string) {
+	e.raise(ctx, runtimeRolloutPrefix, projectID, "The function runtime of project %s did not finish updating: its new pod is not ready, "+
+		"and calls stay on the earlier one where that is safe. It needs a person. The cause is in the server log")
+}
+
+// RuntimeRolledOut closes that alert.
+func (e *RetryEscalator) RuntimeRolledOut(ctx context.Context, projectID string) {
+	if e == nil {
+		return
+	}
+	e.notify(ctx, e.alerts.Track("", runtimeRolloutPrefix+projectID, false, nil))
+}
+
 // captureDownPrefix keys the alert of a restored project whose change capture,
 // and so its realtime, does not start.
 const captureDownPrefix = "restore-capture:"

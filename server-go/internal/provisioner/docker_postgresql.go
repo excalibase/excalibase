@@ -78,6 +78,8 @@ type DockerPostgreSQLProvisioner struct {
 	pausePoller Poller
 	// startPoller bounds the wait for a held host port to come free.
 	startPoller Poller
+	// watch bounds a wait for a database to take connections (EXC-1288).
+	watch StartWatch
 	// hostPorts holds each project's host port (EXC-593); nil publishes on
 	// any free port.
 	hostPorts HostPortAllocator
@@ -95,14 +97,17 @@ func NewDockerPostgreSQLProvisioner(docker DockerClient) *DockerPostgreSQLProvis
 		deletionPoller: NewPoller(defaultDeletionPoll, defaultDeletionTimeout),
 		pausePoller:    NewPoller(defaultDeletionPoll, defaultDeletionTimeout),
 		startPoller:    NewPoller(time.Second, postgresReadyTimeout),
+		watch:          newStartWatch(),
 	}
 }
 
 // SetHostPorts publishes every project on the host port it holds.
 func (p *DockerPostgreSQLProvisioner) SetHostPorts(ports HostPortAllocator) { p.hostPorts = ports }
 
-// SetStartPoller overrides how long a start waits for a held port.
-func (p *DockerPostgreSQLProvisioner) SetStartPoller(poller Poller) { p.startPoller = poller }
+// SetStartPoller overrides how long a start waits for a held port, and for the database in total.
+func (p *DockerPostgreSQLProvisioner) SetStartPoller(poller Poller) {
+	p.startPoller, p.watch.Poller = poller, poller
+}
 
 // HostPort is the host port the project's Postgres publishes 5432 on; ""
 // where projects publish on any free port.
@@ -188,10 +193,10 @@ func (p *DockerPostgreSQLProvisioner) Provision(ctx context.Context, req domain.
 	// listening on 5432. Without this probe, a fast invoke right after
 	// Provision could race against Postgres startup.
 	cb(domain.StageWaitingForReady)
-	if err := p.startDatabase(ctx, containerID, dbName, postgresReadyTimeout); err != nil {
+	if err := p.startDatabase(ctx, containerID, dbName); err != nil {
 		return nil, err
 	}
-	if err := p.setCreationSettings(ctx, containerID, dbName, tier, postgresReadyTimeout); err != nil {
+	if err := p.setCreationSettings(ctx, containerID, dbName, tier); err != nil {
 		return nil, err
 	}
 	if p.queryStats {
@@ -202,7 +207,7 @@ func (p *DockerPostgreSQLProvisioner) Provision(ctx context.Context, req domain.
 
 	// Stage: Credential generation
 	cb(domain.StageCredentialGeneration)
-	if err := p.enableArchive(ctx, req, containerID, dbName, PostgresImageOwner, postgresReadyTimeout, tier); err != nil {
+	if err := p.enableArchive(ctx, req, containerID, dbName, PostgresImageOwner, tier); err != nil {
 		return nil, err
 	}
 
@@ -248,11 +253,11 @@ func databaseNameOrDefault(name string) string {
 
 // startDatabase waits for the started container to run and its postgres to
 // answer queries in dbName.
-func (p *DockerPostgreSQLProvisioner) startDatabase(ctx context.Context, containerID, dbName string, timeout time.Duration) error {
+func (p *DockerPostgreSQLProvisioner) startDatabase(ctx context.Context, containerID, dbName string) error {
 	if err := p.docker.WaitForHealthy(ctx, containerID); err != nil {
 		return fmt.Errorf("wait for healthy: %w", err)
 	}
-	if err := p.waitForPostgresReady(ctx, containerID, dbName, timeout); err != nil {
+	if err := p.waitForPostgresReady(ctx, containerID, dbName); err != nil {
 		return fmt.Errorf("wait for postgres ready: %w", err)
 	}
 	return nil
@@ -372,16 +377,10 @@ const pgIsReadyTool = "pg_isready"
 // replaying its WAL, and whoever resumed it reads it next (a held backup dumps it).
 func (p *DockerPostgreSQLProvisioner) awaitAccepting(ctx context.Context, container string) error {
 	probe := []string{pgIsReadyTool, "-h", watcherHealthBind, "-U", "postgres"}
-	var last error
-	err := p.startPoller.WaitUntilReady(ctx, "postgres of "+container+" to accept connections", func(ctx context.Context) (bool, error) {
+	return AwaitStart(ctx, p.docker, container, p.watch, func(ctx context.Context) (bool, error) {
 		code, err := p.docker.ExecInContainer(ctx, container, probe)
-		last = err
-		return err == nil && code == 0, nil
+		return err == nil && code == 0, err
 	})
-	if err != nil && last != nil {
-		return fmt.Errorf("%w: %w", err, last)
-	}
-	return err
 }
 
 // keptByUpgrades finds the old containers major upgrades left. Each holds a whole
@@ -497,35 +496,18 @@ func (p *DockerPostgreSQLProvisioner) ConfigureBackup(ctx context.Context, names
 //
 // Two-phase probe: pg_isready first (cheap), then a real `psql -c "SELECT 1"`
 // against the target DB to confirm the rebooted server actually accepts
-// queries. Caps at 30s. Runs after WaitForHealthy so the container is up.
-func (p *DockerPostgreSQLProvisioner) waitForPostgresReady(ctx context.Context, containerID, dbName string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
+// queries. See AwaitStart for how long it is waited for.
+func (p *DockerPostgreSQLProvisioner) waitForPostgresReady(ctx context.Context, containerID, dbName string) error {
 	// Over TCP: the image's initdb server answers on the socket only, then stops.
 	pgIsReady := []string{pgIsReadyTool, "-h", "127.0.0.1", "-U", "postgres", "-d", dbName}
 	psqlProbe := []string{"psql", "-U", "postgres", "-d", dbName, "-tAc", "SELECT 1"}
-	var lastErr error
-	for time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+	return AwaitStart(ctx, p.docker, containerID, p.watch, func(ctx context.Context) (bool, error) {
+		if code, err := p.docker.ExecInContainer(ctx, containerID, pgIsReady); err != nil || code != 0 {
+			return false, err
 		}
-		if code, err := p.docker.ExecInContainer(ctx, containerID, pgIsReady); err == nil && code == 0 {
-			// pg_isready succeeded — confirm with a real query before declaring ready.
-			if code2, err2 := p.docker.ExecInContainer(ctx, containerID, psqlProbe); err2 == nil && code2 == 0 {
-				return nil
-			} else {
-				lastErr = err2
-			}
-		} else {
-			lastErr = err
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if lastErr != nil {
-		return fmt.Errorf("postgres did not become query-ready within %s: %w", timeout, lastErr)
-	}
-	return fmt.Errorf("postgres did not become query-ready within %s", timeout)
+		code, err := p.docker.ExecInContainer(ctx, containerID, psqlProbe)
+		return err == nil && code == 0, err
+	})
 }
 
 func generatePassword() string {

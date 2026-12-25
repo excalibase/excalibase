@@ -18,7 +18,6 @@ type memoryStore struct {
 	mu        sync.Mutex
 	rows      []domain.RevokedAPIKey
 	since     time.Time
-	swept     time.Time
 	readErr   error
 	recordErr error
 	removeErr error
@@ -62,11 +61,6 @@ func (s *memoryStore) RevokedAPIKeys(ctx context.Context, since time.Time) ([]do
 	defer s.mu.Unlock()
 	s.since = since
 	return slices.Clone(s.rows), s.readErr
-}
-
-func (s *memoryStore) SweepRevokedAPIKeys(_ context.Context, before time.Time) error {
-	s.swept = before
-	return nil
 }
 
 func newList(store *memoryStore, now *time.Time) *List {
@@ -120,15 +114,14 @@ func TestAListThatCannotBeReadKeepsItsRowsAndAges(t *testing.T) {
 	}
 }
 
-func TestRowsLiveAsLongAsAToken(t *testing.T) {
+// Rows are kept for the life of the project; a copy only reads the recent part.
+func TestOnlyTheRecentPartOfTheListIsRead(t *testing.T) {
 	now := revokedAt.Add(10 * time.Hour)
 	store := &memoryStore{}
 	list := newList(store, &now)
 	_ = list.Refresh(context.Background())
-	list.sweep(context.Background())
-	want := now.Add(-time.Hour - keptPast)
-	if !store.since.Equal(want) || !store.swept.Equal(want) {
-		t.Fatalf("since %v swept %v, want %v", store.since, store.swept, want)
+	if want := now.Add(-time.Hour - keptPast); !store.since.Equal(want) {
+		t.Fatalf("since %v, want %v", store.since, want)
 	}
 }
 
@@ -199,7 +192,7 @@ func TestAnAuthThatRefusesLeavesNoRow(t *testing.T) {
 	now := revokedAt
 	store := &memoryStore{}
 	list := newList(store, &now)
-	refused := &sdkkeys.RefusedError{Status: 404}
+	refused := &sdkkeys.RefusedError{Status: 403}
 	err := Recording(&fakeKeys{err: refused}, list).Revoke(context.Background(), "acme", "p1", 4)
 	if !errors.Is(err, refused) || len(store.rows) != 0 || list.Revoked("p1", 4, oldToken()) {
 		t.Fatalf("%v %+v", err, store.rows)
@@ -269,5 +262,28 @@ func TestANewCopyStartsAnywayWhenTheListCannotBeRead(t *testing.T) {
 func TestNoAuthServiceStaysNoManager(t *testing.T) {
 	if Recording(nil, nil) != nil {
 		t.Fatal("a manager out of nothing")
+	}
+}
+
+// A key given a revoked number after a restore works at once.
+func TestAKeyMadeAfterARevokeOfItsNumberWorksAtOnce(t *testing.T) {
+	now := revokedAt.Add(10 * time.Minute)
+	list := newList(&memoryStore{rows: []domain.RevokedAPIKey{{ProjectID: "p1", KeyID: 1, RevokedAt: revokedAt}}}, &now)
+	if err := list.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if list.Revoked("p1", 1, now) || !list.Revoked("p1", 1, oldToken()) {
+		t.Fatal("the new key's token is refused, or the old one's is not")
+	}
+}
+
+// "Not found" is what auth says of a project it may not serve just now: the revoke stays listed.
+func TestAnAuthThatDoesNotServeTheProjectLeavesTheRow(t *testing.T) {
+	now := revokedAt
+	store := &memoryStore{}
+	list := newList(store, &now)
+	err := Recording(&fakeKeys{err: &sdkkeys.RefusedError{Status: 404}}, list).Revoke(context.Background(), "acme", "p1", 4)
+	if err == nil || len(store.rows) != 1 || !list.Revoked("p1", 4, oldToken()) {
+		t.Fatalf("%v %+v", err, store.rows)
 	}
 }

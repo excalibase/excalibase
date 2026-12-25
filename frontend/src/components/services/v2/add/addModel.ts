@@ -12,7 +12,7 @@ export interface AddChoice {
 }
 
 const ALL: readonly AddChoice[] = [
-  { kind: 'database', label: 'Database', detail: 'Postgres, MySQL or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.', cta: 'Create database' },
+  { kind: 'database', label: 'Database', detail: 'Postgres, MySQL (Beta) or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.', cta: 'Create database' },
   { kind: 'app', label: 'App from an image', detail: 'Run a container your CI builds. Next: image, port and variables.', cta: 'Continue' },
   { kind: 'site', label: 'Static site', detail: 'Upload a build folder or connect a repo.', cta: 'Continue' },
   { kind: 'functions', label: 'Function', detail: 'An edge function on a URL or a schedule.', cta: 'Continue' },

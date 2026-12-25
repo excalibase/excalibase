@@ -29,6 +29,7 @@ func TestInterruptedInPlaceRestoreIsStoppedOnARealPlatformDatabase(t *testing.T)
 	replica := func() *ProvisioningService {
 		svc := NewProvisioningService(platform, nil, k8s.NewMockClient())
 		svc.SetOperationClaimer(NewAdvisoryOperationClaimer(platform.LifecycleLock))
+		svc.SetKeyRevocations(platform)
 		return svc
 	}
 	running, other := replica(), replica()

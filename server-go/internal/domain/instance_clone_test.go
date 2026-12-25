@@ -81,6 +81,7 @@ func fullyPopulatedInstance() *DatabaseInstance {
 		LastActiveAt: epoch, CreatedAt: epoch, UpdatedAt: epoch, LastHealthCheck: epoch,
 		PauseLastAttemptAt: epoch, PauseBackupAt: epoch,
 		DeletionScheduledAt: &epoch.Time, DeletionDueAt: &epoch.Time,
-		Parameters: map[string]string{"max_connections": "100"},
+		Parameters:  map[string]string{"max_connections": "100"},
+		SavedCopies: []SavedCopy{{BackupID: "b-1", WrittenUntil: "2026-12-25T01:00:00Z"}},
 	}
 }

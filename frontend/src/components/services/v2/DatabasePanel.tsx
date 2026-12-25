@@ -14,7 +14,8 @@ import { MoreTab } from './more/MoreTab';
 import { DbSettingsTab } from './DbSettingsTab';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
-import { engineLabel } from '../../../utils/engine';
+import { engineLabel, isMySQLProject, MYSQL_BETA_NOTE } from '../../../utils/engine';
+import { BetaMark } from '../../ui/v2/BetaMark';
 
 interface PanelProps {
   readonly tab: string;
@@ -64,10 +65,12 @@ function TabBody({ project, tab }: { readonly project: DatabaseInstance; readonl
 }
 
 export function DatabasePanel({ project, tab, onTab, onClose }: PanelProps & { readonly project: DatabaseInstance }) {
+  const mysql = isMySQLProject(project);
   return (
     <PanelFrame
       title="Database"
-      subtitle={engineLabel(project)}
+      subtitle={<>{engineLabel(project)}{mysql && <>{' '}<BetaMark /></>}</>}
+      note={mysql ? MYSQL_BETA_NOTE : undefined}
       status={databaseServiceStatus(project)}
       tabsLabel="Database"
       tabs={tabsFor('database')}

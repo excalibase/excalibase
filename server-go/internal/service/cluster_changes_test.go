@@ -36,6 +36,9 @@ func seedCluster(t *testing.T, mock *k8s.MockClient, tier config.TierConfig, par
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
 		ProjectID: testOpsDB, Infra: domain.NewInfraNames(testOpsDB), Namespace: testOpsDBNS, Tier: tier, Parameters: params,
 	})
+	// A database made before volumes had room: its volume is its plan's disk. disk_room_changes_test.go covers new ones.
+	cluster.SetAnnotations(nil)
+	cluster = k8s.WithStorageSize(cluster, tier.StorageSize)
 	if err := mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, cluster); err != nil {
 		t.Fatalf("seed cluster: %v", err)
 	}

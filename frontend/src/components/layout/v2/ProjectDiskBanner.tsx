@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { Alert } from '../../../api/alerts';
-import { useProjectIsDocumentDB } from '../../../hooks/useDocuments';
+import { useProjectIsDocumentDB, useProjectIsMySQL } from '../../../hooks/useDocuments';
 import { cn } from '../../../utils/cn';
 
 const TONE = {
@@ -45,9 +45,11 @@ function WayOut({ projectId }: { readonly projectId: string }) {
   return (
     <span className="basis-full pl-7 text-zinc-300">
       To delete data, start your SQL in the <Link to={`/project/${projectId}/sql`} className="font-medium underline">SQL Editor</Link> with{' '}
-      <code className="rounded bg-black/30 px-1">SET TRANSACTION READ WRITE;</code> DROP and TRUNCATE give the space back at once. The
-      database takes writes again by itself after some minutes, once there is room. Backup files waiting to be uploaded can
-      take part of the disk too; that room comes back as they upload. This needs you: nothing is deleted for you.
+      <code className="rounded bg-black/30 px-1">SET TRANSACTION READ WRITE;</code> DROP and TRUNCATE give the space back at once. Room left by DELETE is looked for
+      about every 10 minutes, and not every delete frees enough. The database takes writes again by itself. After it was opened once this way, it opens again after a DELETE only when
+      your data takes less room than at the last opening. Backup files
+      waiting to be uploaded can take part of the disk too; that room comes back as they upload. This needs you: nothing is
+      deleted for you.
     </span>
   );
 }
@@ -57,7 +59,20 @@ function DocumentWayOut() {
   return (
     <span className="basis-full pl-7 text-zinc-300">
       Writes and deletes through your MongoDB client are refused while it is read-only. Contact us and we will help you free
-      space, or move the database to a plan with a bigger disk.
+      space, make the disk larger on a paid plan, or move the database to a plan with a bigger disk.
+    </span>
+  );
+}
+
+// MySQL is held by its logins' rights: deleting needs no setting, so there is no statement to start with.
+function MySQLWayOut() {
+  return (
+    <span className="basis-full pl-7 text-zinc-300">
+      Adding and changing data is refused until there is room again; reading and exporting still work. Drop or empty (TRUNCATE TABLE)
+      whole tables you no longer need, or move to a bigger disk. Your MySQL client works as it is, with no setting to change. DELETE
+      works too, but gives no disk space back: MySQL keeps the room inside the table for new rows, so deleting rows may not be
+      enough. OPTIMIZE TABLE cannot be run while it is read-only. If a table has a
+      trigger that writes on delete, drop the trigger first. The database takes writes again by itself some minutes after there is room.
     </span>
   );
 }
@@ -67,6 +82,7 @@ function DocumentWayOut() {
 // Alerts page lists, and is absent while there are none.
 export function ProjectDiskBanner({ projectId }: { readonly projectId: string }) {
   const { data: documentDb } = useProjectIsDocumentDB(projectId);
+  const { data: mysql } = useProjectIsMySQL(projectId);
   const alerts = useQuery({
     queryKey: ['alerts', 'project', projectId],
     queryFn: async () => (await api.get<Alert[]>(`/alerts/project/${projectId}`)).data,
@@ -83,7 +99,7 @@ export function ProjectDiskBanner({ projectId }: { readonly projectId: string })
           <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{alert.message}</span>
           <Link to={`/project/${projectId}/monitoring/alerts`} className="font-medium underline">Alerts</Link>
-          {isReadOnly(alert) && alert.metric !== READ_ONLY_UPLOADS && (documentDb ? <DocumentWayOut /> : <WayOut projectId={projectId} />)}
+          {isReadOnly(alert) && alert.metric !== READ_ONLY_UPLOADS && (documentDb ? <DocumentWayOut /> : mysql ? <MySQLWayOut /> : <WayOut projectId={projectId} />)}
         </div>
       ))}
     </div>

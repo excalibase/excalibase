@@ -82,6 +82,12 @@ describe('SqlEditorV2', () => {
     expect(editorText(container)).toBe('SELECT * FROM `users` LIMIT 100;');
   });
 
+  test('the MySQL dialect note is marked Beta', async () => {
+    renderPage({ databaseType: 'MYSQL' });
+    await screen.findByRole('button', { name: 'users' });
+    expect(screen.getByTestId('sql-dialect').parentElement).toHaveTextContent(/MySQL\s*Beta/);
+  });
+
   test('a table list that cannot load shows the server reason', async () => {
     renderPage({ tables: 'fail' });
     expect(await screen.findByRole('alert')).toHaveTextContent('the database is paused');

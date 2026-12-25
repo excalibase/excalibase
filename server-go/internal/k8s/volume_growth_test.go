@@ -65,23 +65,26 @@ func TestGrowAppDisk_GrowsWhereTheServerHasRoom(t *testing.T) {
 // volumeGrowers are every function that asks an existing volume for more, each with the room check it makes.
 // A new one fails the test below until it is listed with a check (EXC-1193).
 var volumeGrowers = map[string]string{
-	"k8s/GrowAppDisk":          "requireClaimGrowth",
-	"service/ResizeStorage":    "requireDiskGrowth",
-	"service/checkTierChange":  "requireRoomForPlan",
-	"service/reserveMySQLPlan": "requireMySQLDiskGrowth",
+	"k8s/GrowAppDisk":            "requireClaimGrowth",
+	"service/ResizeStorage":      "requireDiskGrowth",
+	"service/checkTierChange":    "requireRoomForPlan",
+	"service/reserveMySQLPlan":   "requireMySQLDiskGrowth",
+	"service/resizeMySQLStorage": "requireMySQLDiskGrowth",
 	// The extra gigabyte of a full Free database (EXC-1046): the first ask, and asking again.
 	"service/grow":   "requireDiskGrowth",
 	"service/regrow": "requireDiskGrowth",
 }
 
 // growCalls write a bigger size; the builders among them are only as safe as their callers, which are listed.
-var growCalls = []string{"WithStorageSize", "retieredCluster", "WithTier", "WithTierReady", "WithMySQLTier", "SetPlan", "ApplyPlan",
-	"WithDiskRescue", "GrowClusterVolumes"}
+var growCalls = []string{"WithStorageSize", "retieredCluster", "WithTier", "WithTierReady", "WithMySQLTier", "WithMySQLDisk", "SetDisk", "SetPlan", "ApplyPlan",
+	"WithDiskRescue", "GrowClusterVolumes", "WithPlanDisk"}
 
 // growBuilders compose those calls and write nothing themselves.
-var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "WithMySQLTier", "WithStorageSize", "WithTier", "WithTierReady", "WithDiskRescue",
+var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "SetDisk", "WithMySQLTier", "WithMySQLDisk", "WithStorageSize", "WithTier", "WithTierReady", "WithDiskRescue", "WithPlanDisk",
 	// It renders a plan only to compare it with the running one.
-	"planChangeRestarts"}
+	"planChangeRestarts",
+	// The room checks themselves: they render the changed cluster to learn the volume to ask about (EXC-1260).
+	"requireRoomForPlan", "requireMySQLDiskGrowth"}
 
 func TestEveryVolumeThatGrowsIsCheckedForRoom(t *testing.T) {
 	found := volumeGrowingFunctions(t, ".", "../service", "../provisioner", "../warmpool", "../handler")

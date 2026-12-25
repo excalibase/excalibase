@@ -81,7 +81,7 @@ func TestBuildMySQLCluster_Free(t *testing.T) {
 	name, _, _ := unstructured.NestedString(claim, "metadata", "name")
 	size, _, _ := unstructured.NestedString(claim, "spec", "resources", "requests", "storage")
 	class, _, _ := unstructured.NestedString(claim, "spec", "storageClassName")
-	if name != "mysql-data" || size != "5Gi" || class != "excalibase-tenant" {
+	if name != "mysql-data" || size != "8Gi" || class != "excalibase-tenant" {
 		t.Errorf("claim %s %s %s", name, size, class)
 	}
 }
@@ -138,7 +138,7 @@ func TestBuildMySQLConfig(t *testing.T) {
 		t.Errorf("config %s %s", free.GetKind(), free.GetName())
 	}
 	want := map[string]string{
-		"innodb_buffer_pool_size": "134217728", "max_connections": "100", "max_execution_time": "15000",
+		"innodb_buffer_pool_size": "134217728", "max_connections": "100", "init_connect": MySQLStatementBudget(15000),
 		"innodb_log_buffer_size": "16777216", "temptable_max_ram": "67108864", "table_open_cache": "1000",
 	}
 	for k, v := range want {
@@ -151,8 +151,12 @@ func TestBuildMySQLConfig(t *testing.T) {
 	if _, set := data["innodb_buffer_pool_size"]; set {
 		t.Error("a large plan must leave the buffer pool to MOCO's ratio")
 	}
-	if data["max_execution_time"] != "30000" {
-		t.Errorf("standard max_execution_time %q", data["max_execution_time"])
+	if data["init_connect"] != MySQLStatementBudget(30000) {
+		t.Errorf("standard init_connect %q", data["init_connect"])
+	}
+	// A server-wide limit cuts the backup's own SELECT, and no database with a slow table has a backup (EXC-1260).
+	if limit, set := data["max_execution_time"]; set {
+		t.Errorf("a server-wide max_execution_time %q", limit)
 	}
 	if data["temptable_max_ram"] != "268435456" {
 		t.Errorf("standard temptable_max_ram %q: in-memory temp tables are capped at a sixteenth of memory", data["temptable_max_ram"])
@@ -168,7 +172,7 @@ func TestMySQLClusterStorageBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := int64(3 * 50 << 30); got != want {
+	if want := int64(3 * 60 << 30); got != want {
 		t.Errorf("bytes %d, want %d", got, want)
 	}
 }
@@ -194,7 +198,7 @@ func TestWithMySQLTier(t *testing.T) {
 	if _, found, _ := unstructured.NestedFieldNoCopy(up.Object, "spec", "podTemplate", "spec", "affinity"); !found {
 		t.Error("three instances need one node each")
 	}
-	if got, _ := MySQLClusterStorageBytes(up); got != 3*50<<30 {
+	if got, _ := MySQLClusterStorageBytes(up); got != 3*60<<30 {
 		t.Errorf("disk %d", got)
 	}
 	if replicas, _, _ := unstructured.NestedInt64(free.Object, "spec", "replicas"); replicas != 1 {
@@ -287,7 +291,8 @@ func TestMySQLSettingsTrustFunctionCreators(t *testing.T) {
 	}
 }
 
-// The ConfigMap is the plan's settings plus the certificate mysqld presents.
+// The ConfigMap is the plan's settings plus the certificate mysqld presents; a new database also gets
+// what the platform's own removal of binary logs needs.
 func TestMySQLSettingsAreTheConfigMapsData(t *testing.T) {
 	for _, plan := range []config.TierConfig{freePlan, standardPlan} {
 		settings, err := MySQLSettings(plan)
@@ -295,7 +300,9 @@ func TestMySQLSettingsAreTheConfigMapsData(t *testing.T) {
 			t.Fatal(err)
 		}
 		maps.Copy(settings, mysqlTLSSettings())
-		cm, _ := BuildMySQLConfig(mysqlOpts(plan))
+		older := mysqlOpts(plan)
+		older.KeepServerExpiry = true
+		cm, _ := BuildMySQLConfig(older)
 		data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
 		if len(settings) != len(data) {
 			t.Fatalf("settings %v, config map %v", settings, data)

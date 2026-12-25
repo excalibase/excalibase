@@ -9,6 +9,7 @@ import {
   type ClusterSettings,
 } from '../api/clusterSettings';
 import type { DatabaseInstance } from '../types';
+import { isMySQLProject } from '../utils/engine';
 import { formatBytes } from '../utils/formatBytes';
 import { PlanBudgetLeft } from './PlanBudgetLeft';
 import { ClusterCopies } from './ClusterCopies';
@@ -49,7 +50,7 @@ function ClusterSettingsPanel({ project }: ClusterSettingsCardProps) {
       data-testid="cluster-settings-card"
     >
       <h4 className="flex items-center gap-2 text-sm font-medium text-text-primary mb-2">
-        <HardDrive className="w-4 h-4" /> Size, plan and Postgres settings
+        <HardDrive className="w-4 h-4" /> {isMySQLProject(project) ? 'Disk' : 'Size, plan and Postgres settings'}
       </h4>
       {!active && (
         <p className="text-xs text-text-secondary" data-testid="cluster-settings-inactive">
@@ -61,7 +62,7 @@ function ClusterSettingsPanel({ project }: ClusterSettingsCardProps) {
         <p className="text-xs text-color-error">{refusalMessage(settings.error)}</p>
       )}
       {active && settings.data && (
-        <ClusterSettingsBody projectId={project.projectId} orgId={project.orgId} settings={settings.data} />
+        <ClusterSettingsBody mysql={isMySQLProject(project)} projectId={project.projectId} orgId={project.orgId} settings={settings.data} />
       )}
     </div>
   );
@@ -71,9 +72,10 @@ interface BodyProps {
   readonly projectId: string;
   readonly orgId?: string;
   readonly settings: ClusterSettings;
+  readonly mysql: boolean;
 }
 
-function ClusterSettingsBody({ projectId, orgId, settings }: BodyProps) {
+function ClusterSettingsBody({ projectId, orgId, settings, mysql }: BodyProps) {
   const resize = useResizeStorage(projectId);
   const tune = useTuneParameters(projectId);
   const [size, setSize] = useState('');
@@ -127,18 +129,20 @@ function ClusterSettingsBody({ projectId, orgId, settings }: BodyProps) {
         </div>
       )}
 
-      <ClusterPlan projectId={projectId} settings={settings} busy={busy} />
+      {!mysql && <ClusterPlan projectId={projectId} settings={settings} busy={busy} />}
 
       <ClusterCopies projectId={projectId} settings={settings} busy={busy} />
 
       <ClusterServerless projectId={projectId} settings={settings} busy={busy} />
 
-      <ParametersForm
-        key={JSON.stringify(settings.parameters)}
-        settings={settings}
-        busy={busy}
-        onSave={(parameters) => tune.mutate(parameters)}
-      />
+      {!mysql && (
+        <ParametersForm
+          key={JSON.stringify(settings.parameters)}
+          settings={settings}
+          busy={busy}
+          onSave={(parameters) => tune.mutate(parameters)}
+        />
+      )}
 
       <PlanBudgetLeft orgId={orgId} />
       {failed && (
