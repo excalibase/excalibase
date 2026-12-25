@@ -2,6 +2,7 @@ package dockerapps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -217,23 +218,31 @@ func testRoutedEarlyThenFailed(t *testing.T, podman bool) {
 	app := diskApp()
 	h.rt.opts.MinReady = 300 * time.Millisecond
 	preparedDeploy(h, "dep-2")
-	var broken atomic.Bool
-	h.engine.probeOK = func(c *fakeContainer) bool { return c.name != newCopyName("dep-2") || !broken.Load() }
+	// The new copy answers until the route names it and never after, so it stops inside the settling time
+	// however late this test's goroutine gets to run.
+	var routedEarly atomic.Bool
+	h.engine.probeOK = func(c *fakeContainer) bool {
+		if c.name != newCopyName("dep-2") {
+			return true
+		}
+		if strings.Contains(h.route(), c.name) {
+			routedEarly.Store(true)
+		}
+		return !routedEarly.Load()
+	}
 	failed := make(chan error, 1)
 	go func() {
 		failed <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName(app.Name), "dep-2", 600*time.Millisecond)
 	}()
-	routedBy := time.Now().Add(250 * time.Millisecond)
-	for !strings.Contains(h.route(), newCopyName("dep-2")) {
-		if time.Now().After(routedBy) {
-			t.Fatal("setup: the copy answered, so it is routed early")
-		}
-		time.Sleep(10 * time.Millisecond)
+	err := <-failed
+	if !routedEarly.Load() {
+		t.Fatalf("setup: the copy answered, so it is routed early (rollout: %v)", err)
 	}
-	broken.Store(true)
-	if err := <-failed; err == nil {
-		t.Fatal("a copy that stops answering inside the settling time is not healthy")
+	if !errors.Is(err, k8s.ErrAppRollout) {
+		t.Fatalf("a copy that stops answering inside the settling time is not healthy: %v", err)
 	}
+	// The restored copy has no settling time to prove here: it settles at its first good check.
+	h.rt.opts.MinReady = 0
 	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1")); err != nil {
 		t.Fatalf("RollBackAppWorkload: %v", err)
 	}
