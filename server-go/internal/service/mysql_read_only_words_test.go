@@ -22,7 +22,7 @@ func TestReadOnlyNotice_AMySQLOwnerIsToldWhatStillWorks(t *testing.T) {
 		}
 		body := lab.sender.sent[0].TextBody
 		for _, want := range []string{"Drop or empty (TRUNCATE TABLE)", "no disk space back", "OPTIMIZE TABLE cannot be run",
-			"TRUNCATE is refused for a table that other tables refer to", "A very large DELETE first needs more disk", wayOut} {
+			"Dropping and emptying are both refused for a table that other tables refer to", "A very large DELETE first needs more disk", wayOut} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: the mail lacks %q:\n%s", tier, want, body)
 			}

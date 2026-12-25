@@ -59,7 +59,7 @@ describe('ProjectDiskBanner', () => {
     expect(wayOut).toHaveTextContent('Your MySQL client works as it is');
     expect(wayOut).toHaveTextContent('gives no disk space back');
     expect(wayOut).toHaveTextContent('OPTIMIZE TABLE cannot be run while it is read-only');
-    expect(wayOut).toHaveTextContent('TRUNCATE is refused for a table that other tables refer to');
+    expect(wayOut).toHaveTextContent('Dropping and emptying are both refused for a table that other tables refer to');
     expect(wayOut).toHaveTextContent('A very large DELETE first needs more disk');
     expect(screen.queryByText(/SET TRANSACTION/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();

@@ -43,7 +43,7 @@ const (
 	mysqlDiskMessage = "Your MySQL database disk is over %.0f%% full (data and change logs). When it is full, " +
 		"writes fail; reading still works. Rows removed with DELETE give no disk space back: MySQL keeps their room " +
 		"inside the table. A very large DELETE first needs more disk. To free space, drop tables you do not need, or " +
-		"empty them with TRUNCATE TABLE. TRUNCATE is refused for a table that other tables refer to. OPTIMIZE TABLE " +
+		"empty them with TRUNCATE TABLE. Dropping and emptying are both refused for a table that other tables refer to. OPTIMIZE TABLE " +
 		"rebuilds a table smaller after deleting rows from it. It needs room for a second copy of that table. " +
 		"You can also %smove to a bigger plan. Need help? Contact support"
 	oomReason = "OOMKilled"
@@ -180,8 +180,8 @@ func noticeSubject(inst *domain.DatabaseInstance, alert domain.Alert, still bool
 type noticeWords struct{ now, advice, footer string }
 
 const (
-	mysqlReadOnlyWayOut = ". DROP TABLE and TRUNCATE TABLE still work and give disk space back. TRUNCATE is " +
-		"refused for a table that other tables refer to. DELETE gives no disk space back. A very large DELETE first " +
+	mysqlReadOnlyWayOut = ". DROP TABLE and TRUNCATE TABLE still work and give disk space back. Dropping and " +
+		"emptying are both refused for a table that other tables refer to. DELETE gives no disk space back. A very large DELETE first " +
 		"needs more disk"
 	onceAtTheLevel     = "We send each of these once when the level is crossed, not on every check."
 	oneADay            = "We send at most one of these a day for each database, not on every check."
@@ -204,7 +204,7 @@ const (
 	mysqlReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Adding and changing data is refused until there is room again.\n\nWhat to do\nDrop or empty (TRUNCATE TABLE) " +
 		"whole tables you no longer need, or move the database to a plan with a bigger disk. These work as they are, " +
-		"with no setting to change. TRUNCATE is refused for a table that other tables refer to. DELETE works too, " +
+		"with no setting to change. Dropping and emptying are both refused for a table that other tables refer to. DELETE works too, " +
 		"but gives no disk space back. MySQL keeps the room inside the table for new rows, so deleting rows may not be " +
 		"enough. A very large DELETE first needs more disk. OPTIMIZE TABLE cannot be run while the database is " +
 		"read-only. If a table has a trigger that writes on delete, drop the trigger first. The database takes writes again " +
