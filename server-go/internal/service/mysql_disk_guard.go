@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -329,7 +330,35 @@ func (g *MySQLDiskGuard) logins(ctx context.Context, namespace, pod string) ([]m
 	return users, nil
 }
 
+// mysqlEndSessionTries bounds one look's tries at ending the sessions; the next look tries again.
+const mysqlEndSessionTries = 5
+
+// endSessions ends every session the customer's logins had when first listed, which is after the
+// rights were taken away. One opened later cannot write, so a client that reconnects is left alone.
 func (g *MySQLDiskGuard) endSessions(ctx context.Context, namespace, pod string, users []mysqlLogin) error {
+	left, err := g.sessions(ctx, namespace, pod, users)
+	if err != nil {
+		return err
+	}
+	for try := 0; len(left) > 0; try++ {
+		if try == mysqlEndSessionTries {
+			return fmt.Errorf("%d sessions are still open after %d tries to end them", len(left), try)
+		}
+		// One that ended between the list and its KILL stops the batch: the next list settles it.
+		_, err := g.adapter.mysqlBatch(ctx, namespace, pod, provisioner.MySQLKillSessionsSQL(left))
+		if err != nil && !strings.Contains(err.Error(), "Unknown thread") {
+			return fmt.Errorf("end the open sessions: %w", err)
+		}
+		open, err := g.sessions(ctx, namespace, pod, users)
+		if err != nil {
+			return err
+		}
+		left = slices.DeleteFunc(left, func(id int64) bool { return !slices.Contains(open, id) })
+	}
+	return nil
+}
+
+func (g *MySQLDiskGuard) sessions(ctx context.Context, namespace, pod string, users []mysqlLogin) ([]int64, error) {
 	names := make([]string, len(users))
 	for i, user := range users {
 		names[i] = user.name
@@ -337,23 +366,17 @@ func (g *MySQLDiskGuard) endSessions(ctx context.Context, namespace, pod string,
 	out, err := g.adapter.mysqlBatch(ctx, namespace, pod,
 		"SELECT ID FROM information_schema.processlist WHERE USER IN ('"+strings.Join(names, "', '")+"');\n")
 	if err != nil {
-		return fmt.Errorf("list the open sessions: %w", err)
+		return nil, fmt.Errorf("list the open sessions: %w", err)
 	}
-	var kills strings.Builder
-	for _, id := range strings.Fields(out) {
-		if _, err := strconv.ParseUint(id, 10, 64); err != nil {
-			return fmt.Errorf("unexpected session id %q", id)
+	var ids []int64
+	for _, field := range strings.Fields(out) {
+		id, err := strconv.ParseInt(field, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("unexpected session id %q", field)
 		}
-		fmt.Fprintf(&kills, "KILL %s;\n", id)
+		ids = append(ids, id)
 	}
-	if kills.Len() == 0 {
-		return nil
-	}
-	// A session that ended meanwhile is what was wanted.
-	if _, err := g.adapter.mysqlBatch(ctx, namespace, pod, kills.String()); err != nil && !strings.Contains(err.Error(), "Unknown thread") {
-		return fmt.Errorf("end the open sessions: %w", err)
-	}
-	return nil
+	return ids, nil
 }
 
 // lift gives the rights back and then drops the note, so a platform stopped halfway lifts again.

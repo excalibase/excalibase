@@ -20,6 +20,7 @@ type guardPods struct {
 	users                []string
 	ran                  []string
 	broken               bool
+	seen                 int
 }
 
 func (p *guardPods) StreamExecInPod(_ context.Context, _, _, _ string, cmd []string, stdin io.Reader, stdout io.Writer) error {
@@ -46,6 +47,11 @@ func (p *guardPods) answer(cmd []string, stdin io.Reader, stdout io.Writer) erro
 		_, err := io.WriteString(stdout, strings.Join(p.users, "\n")+"\n")
 		return err
 	case strings.Contains(input, "processlist"):
+		// Both sessions are open until they are ended.
+		if p.did("KILL 41") > p.seen {
+			p.seen = p.did("KILL 41")
+			return nil
+		}
 		_, err := io.WriteString(stdout, "41\n42\n")
 		return err
 	}
