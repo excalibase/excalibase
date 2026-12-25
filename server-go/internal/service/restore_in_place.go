@@ -565,6 +565,8 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := cluster.ReplaceDatabase(ctx, inst, target); err != nil {
 		return fmt.Errorf("replace database: %w", err)
 	}
+	// From here: a backup begun earlier is of the database that was replaced.
+	r.recordReplaced(inst, time.Now().UTC())
 	ReportRestoreProgress(ctx, domain.RestoreStepChecking)
 	if err := r.projects.ReapplyAccess(ctx, inst); errors.Is(err, ErrPreviewLoginPurge) {
 		// The passwords are set back and the stray preview logins are locked; the next restore drops them.
@@ -601,6 +603,8 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	} else if err != nil {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	}
+	// The replace failed, but the database it was to replace is gone all the same.
+	r.recordReplaced(inst, time.Now().UTC())
 	// A copy of a stopped project's database is not proven to be the
 	// customer's own, so it is kept and named but never put back.
 	if inst.Status != string(domain.StatusActive) {

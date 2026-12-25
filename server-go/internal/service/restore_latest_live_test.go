@@ -26,6 +26,12 @@ func TestNewestLiveBackupLeavesOutRestoreCopiesAndWhatCameBeforeThem(t *testing.
 	if log, err = withRestoreCopy(log, "checked", restoreCopyChecked, nine.Add(61*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if got, ok := newestLiveBackup(refs, log); !ok || got.ID != "nightly" {
+		t.Fatalf("latest %q %v before anything was replaced, want nightly", got.ID, ok)
+	}
+	if log, err = withReplaced(log, nine.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if got, ok := newestLiveBackup(refs, log); ok {
 		t.Fatalf("latest is %s, a backup from before the restore or a copy it took", got.ID)
 	}
@@ -58,6 +64,7 @@ func TestRestoreRecordsTheCopiesItTakes(t *testing.T) {
 func TestDatabaseARestoreCopiedIsBackedUpAgain(t *testing.T) {
 	nine := time.Date(2026, 10, 11, 9, 0, 0, 0, time.UTC)
 	log, _ := withRestoreCopy("", "safety", restoreCopyBefore, nine)
+	log, _ = withReplaced(log, nine)
 	inst := &domain.DatabaseInstance{ProjectID: "p", RollbackLog: log}
 	for name, tc := range map[string]struct {
 		refs []BackupRef
@@ -88,4 +95,48 @@ func (l *listedBackups) List(context.Context, *domain.DatabaseInstance) ([]Backu
 func (l *listedBackups) TriggerManual(context.Context, *domain.DatabaseInstance) (BackupRef, error) {
 	l.triggered++
 	return BackupRef{}, nil
+}
+
+// A restore that replaced nothing leaves the database, and so its earlier backups, as they were: only the copy
+// it took is left out. The replaced database's backups are left out once it is gone.
+func TestLatestBackupMovesOnlyWhenTheDatabaseWasReplaced(t *testing.T) {
+	earlier := done("nightly", time.Now().Add(-time.Hour))
+	for name, tc := range map[string]struct {
+		replaced []error
+		latest   bool
+	}{
+		"not replaced":                {[]error{ErrDatabaseNotReplaced}, true},
+		"replaced":                    {nil, false},
+		"replaced, then not put back": {[]error{errInjectedStop, errInjectedStop}, false},
+	} {
+		w, restorer, _ := rebuiltRestore(t)
+		w.replaceErrs = tc.replaced
+		restoreOf(w, restorer)
+		row, err := w.instances.FindByProjectID("proj-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs := []BackupRef{earlier, done("safety-1", time.Now())}
+		got, ok := newestLiveBackup(refs, row.RollbackLog)
+		if ok != tc.latest || (ok && got.ID != "nightly") {
+			t.Errorf("%s: latest %q %v, want the earlier backup %v", name, got.ID, ok, tc.latest)
+		}
+	}
+}
+
+// A backup of the replaced database that was still running when it was replaced finishes afterwards. It is not
+// of the database that stands, neither as "latest" nor as cover for it.
+func TestABackupStartedBeforeTheReplacementIsNotOfTheDatabaseThatStands(t *testing.T) {
+	nine := time.Date(2026, 10, 11, 9, 0, 0, 0, time.UTC)
+	log, _ := withReplaced("", nine)
+	running := done("nightly", nine.Add(-10*time.Minute))
+	running.FinishedAt = nine.Add(10 * time.Minute).Format(time.RFC3339)
+	if got, ok := newestLiveBackup([]BackupRef{running}, log); ok {
+		t.Fatalf("latest is %s, taken of the replaced database", got.ID)
+	}
+	adapter := &listedBackups{refs: []BackupRef{running}}
+	err := backUpSinceRestore(context.Background(), adapter, &domain.DatabaseInstance{ProjectID: "p", RollbackLog: log})
+	if err != nil || adapter.triggered != 1 {
+		t.Fatalf("%d backups started (%v), want 1", adapter.triggered, err)
+	}
 }
