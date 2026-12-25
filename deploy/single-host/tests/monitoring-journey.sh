@@ -19,13 +19,18 @@ load=$(echo "$H" | field current.load5); netsrc=$(echo "$H" | field current.netw
 [ "$netsrc" = host ] && ok "host network read from the host's interfaces" || ko "host network source '$netsrc'"
 echo "info: temperatures: $(echo "$H" | field current.temperatureMaxCelsius) C (empty where the host has no sensors)"
 
-CS=$(api /admin/monitoring/containers)
-echo "$CS" | python3 -c "import json,sys
+# CPU use needs two samples of the same container, and the database was restarted just before.
+containers_sampled() {
+  echo "$CS" | python3 -c "import json,sys
 d={c['name']:c for c in json.load(sys.stdin)['containers']}
 p=d.get('excalibase-postgres',{}); t=d.get('$TC',{})
 assert p.get('component')=='platform' and p.get('state')=='running' and p.get('memoryBytes'), p
 assert t.get('component')=='database' and t.get('projectId')=='$PID' and t.get('cpuCores') is not None, t
-assert t.get('memoryLimitBytes'), t" && ok "platform and project containers sampled with figures" || ko "containers: ${CS:0:600}"
+assert t.get('memoryLimitBytes'), t"
+}
+CS=
+for i in $(seq 36); do CS=$(api /admin/monitoring/containers); containers_sampled 2>/dev/null && break; sleep 5; done
+containers_sampled && ok "platform and project containers sampled with figures" || ko "containers: ${CS:0:600}"
 
 M=$(api /provision/$PID/metrics/current)
 [ "$(echo "$M" | field metricsAvailable)" = True ] && [ -n "$(echo "$M" | field activeConnections)" ] && [ -n "$(echo "$M" | field cpuLimitCores)" ] \
