@@ -231,7 +231,7 @@ func TestUndo_KeepsOneOfTwoAddedOwnersWhenTheyAreTheOnlyOwners(t *testing.T) {
 	p.moveAddress("mail-a")
 	p.addMember(snapshotOrg, "aa-owner", domain.OrgRoleOwner, "mail-a")
 	p.addMember(snapshotOrg, "ab-owner", domain.OrgRoleOwner, "mail-a")
-	p.must(p.store.RemoveOrgMember(uncheckedCtx(), storage.MemberChange{OrgID: snapshotOrg, ActorID: "mail-a", UserID: "mail-a"}))
+	leftBeforeItWasRefused(t, p.store, snapshotOrg, "mail-a")
 
 	undone := p.undo("mail-a")
 	owners := p.count(`SELECT count(*) FROM org_members WHERE org_id = $1 AND role = $2`, snapshotOrg, domain.OrgRoleOwner)

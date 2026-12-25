@@ -21,9 +21,9 @@ const POLICIES = [{ id: 'ReadOnly', name: 'ReadOnly', managed: true, version: 1,
 const HELD = [{ policy: 'ReadOnly', managed: true, scope: '*', denyBearing: false }];
 const ALL: OrgAction[] = ['iam:InviteMember', 'iam:UpdateMember', 'iam:RemoveMember'];
 
-interface Setup { can?: OrgAction[]; showAccess?: boolean; membersFail?: boolean }
+interface Setup { can?: OrgAction[]; showAccess?: boolean; membersFail?: boolean; accountableId?: string }
 
-function setup({ can = ALL, showAccess = true, membersFail = false }: Setup = {}) {
+function setup({ can = ALL, showAccess = true, membersFail = false, accountableId }: Setup = {}) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/orgs/o1/members') {
       if (membersFail) throw { response: { status: 500, data: { error: 'members unavailable' } } };
@@ -37,7 +37,7 @@ function setup({ can = ALL, showAccess = true, membersFail = false }: Setup = {}
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <UsersSection orgId="o1" currentUserId="u-me" can={(a) => can.includes(a)} showAccess={showAccess} />
+      <UsersSection orgId="o1" currentUserId="u-me" can={(a) => can.includes(a)} showAccess={showAccess} accountableId={accountableId} />
     </QueryClientProvider>,
   );
 }
@@ -63,6 +63,13 @@ describe('Users of the Access (IAM) page', () => {
     expect(within(me).queryByLabelText('Role for me')).not.toBeInTheDocument();
     expect(within(me).queryByRole('button', { name: /Remove me/ })).not.toBeInTheDocument();
     expect(within(me).getByText('owner')).toBeInTheDocument();
+  });
+
+  test('the accountable owner has no remove button, whatever role their row has', async () => {
+    setup({ accountableId: 'u-dev' });
+    const dev = await rowOf('dev');
+    expect(within(dev).queryByRole('button', { name: 'Remove dev' })).not.toBeInTheDocument();
+    expect(within(dev).getByLabelText('Role for dev')).toBeInTheDocument();
   });
 
   test('a role change goes to the server for that user id, not for a row position', async () => {

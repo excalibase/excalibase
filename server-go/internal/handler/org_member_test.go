@@ -5,9 +5,12 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // TestUpdateOrgMemberRole_HappyPath: alice (owner) promotes bob from
@@ -100,6 +103,37 @@ func TestRemoveOrgMember_NonAdmin_Forbidden(t *testing.T) {
 	w = orgRequest(r, "DELETE", testOrgsSlash+org.ID+testMembersSlash+testBobID, "", testBobID)
 	if w.Code != http.StatusForbidden {
 		t.Errorf("non-admin delete: got %d, want 403", w.Code)
+	}
+}
+
+// The accountable owner is neither removed nor demoted, by another owner or by themselves.
+func TestAccountableOwnerMemberChangesAreRefused(t *testing.T) {
+	r, store := setupOrgRouter(t)
+	w := orgRequest(r, "POST", testOrgsPath, `{"name":"Team","slug":"team-acc"}`, testAliceID)
+	var org domain.Org
+	json.NewDecoder(w.Body).Decode(&org)
+	joinOrg(t, r, org.ID, testBobID, "admin", testAliceID)
+	ownerPath := testOrgsSlash + org.ID + testMembersSlash + testAliceID
+	bobPolicy := testOrgsSlash + org.ID + testMembersSlash + testBobID
+
+	// Only one owner: the last-owner answer stands.
+	if w = orgRequest(r, "DELETE", ownerPath, "", testAliceID); w.Code != http.StatusConflict {
+		t.Fatalf("sole owner leaving: got %d body=%s", w.Code, w.Body.String())
+	}
+	promote := storage.MemberChange{OrgID: org.ID, ActorID: testAliceID, UserID: testBobID}
+	if err := store.UpdateOrgMemberRole(credgen.Unchecked(t.Context()), promote, domain.OrgRoleOwner); err != nil {
+		t.Fatalf("second owner: %v", err)
+	}
+	for _, actor := range []string{testAliceID, testBobID} {
+		for _, call := range []struct{ method, body string }{{"DELETE", ""}, {"PATCH", `{"role":"viewer"}`}} {
+			w = orgRequest(r, call.method, ownerPath, call.body, actor)
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), storage.ErrAccountableOwner.Error()) {
+				t.Errorf("%s by %s: got %d body=%s", call.method, actor, w.Code, w.Body.String())
+			}
+		}
+	}
+	if w = orgRequest(r, "DELETE", bobPolicy, "", testAliceID); w.Code != http.StatusOK {
+		t.Errorf("removing the other owner: got %d body=%s", w.Code, w.Body.String())
 	}
 }
 

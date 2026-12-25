@@ -18,12 +18,14 @@ interface Props {
   readonly can: (action: OrgAction) => boolean;
   // The caller may read and attach policies (iam on, Admin or Owner).
   readonly showAccess: boolean;
+  // The org's accountable owner, who transfers ownership before they can be removed.
+  readonly accountableId?: string;
 }
 
 const TH = 'px-3 py-2.5 font-medium';
 
 // Users of the Access (IAM) board: people, their roles and policies, the invite form and the pending invites.
-export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
+export function UsersSection({ orgId, currentUserId, can, showAccess, accountableId }: Props) {
   const client = useQueryClient();
   const members = useOrgMembers(orgId);
   const invites = useOrgInvites(orgId);
@@ -99,7 +101,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
                           <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-expanded={policiesOf === m.userId} aria-label={`Edit policies for ${m.username}`}
                             onClick={() => setPoliciesOf(policiesOf === m.userId ? null : m.userId)}>Edit policies</button>
                         )}
-                        {canRemove && editable && (
+                        {canRemove && editable && m.userId !== accountableId && (
                           <button type="button" className="btn ml-2 !min-h-8 !border-bad-border !px-2.5 !py-1 !text-bad-text" aria-label={`Remove ${m.username}`} onClick={() => setRemoving(m)}>Remove</button>
                         )}
                       </td>

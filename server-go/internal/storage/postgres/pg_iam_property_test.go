@@ -242,8 +242,6 @@ func (r *propertyRun) checkRows(t *testing.T, person string) {
 	}
 }
 
-// checkOwners holds because this walk never calls today's member handlers, which may demote the accountable
-// owner while a second owner exists (TestDemotedAccountableOwnerCanBePutRight).
 func (r *propertyRun) checkOwners(t *testing.T) {
 	t.Helper()
 	if got := countRows(t, r.store, "org_members WHERE org_id = '"+writeOrgID+"' AND role = 'owner'"); got < 1 {

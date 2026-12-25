@@ -216,22 +216,12 @@ func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
 	}
 }
 
-// Today's member handlers may demote the accountable owner while a second owner exists. The store does not
-// then treat them as untouchable: the customer can make them an owner again, change them or remove them.
+// An accountable owner who was demoted before that was refused can be made an owner again.
 func TestDemotedAccountableOwnerCanBePutRight(t *testing.T) {
 	env := newIAMEnv(t)
 	boss := env.member("u-boss", domain.OrgRoleOwner)
-	if err := env.store.UpdateOrgMemberRole(env.ctx(), env.change(boss, env.owner), domain.OrgRoleAdmin); err != nil {
-		t.Fatalf("today's demotion = %v", err)
-	}
+	mustExec(t, env.store, `UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, domain.OrgRoleAdmin, writeOrgID, env.owner)
 	denier := env.policy("denier", true)
-	if err := env.store.AttachPolicy(env.ctx(), env.attachment(boss, env.owner, customOf(denier), iam.ScopeAll)); err != nil {
-		t.Fatalf("a deny on the demoted accountable owner = %v", err)
-	}
-	wantRefusal(t, "an owner role beside the deny", env.store.ChangePrincipalRole(env.ctx(), env.change(boss, env.owner), domain.OrgRoleOwner), storage.ErrAccountableOwner)
-	if err := env.store.DetachPolicy(env.ctx(), env.attachment(boss, env.owner, customOf(denier), iam.ScopeAll)); err != nil {
-		t.Fatalf("an owner lifting the deny = %v", err)
-	}
 	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(boss, env.owner), domain.OrgRoleOwner); err != nil {
 		t.Fatalf("making them an owner again = %v", err)
 	}

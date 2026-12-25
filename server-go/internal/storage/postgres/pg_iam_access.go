@@ -125,17 +125,18 @@ func loadHeld(ctx context.Context, tx *sql.Tx, who storage.MemberChange, rowRole
 }
 
 // refuseChange applies the owner rules to a change from have to want, in the order of today's
-// member checks: last owner, then who may act. An accountable owner who holds an Owner row keeps it and
-// takes no deny through this store; today's member handlers can still demote or remove them while a second
-// owner exists, and from then on this store treats them as anyone, so a customer can put them right. A
-// change that touches owner-level power, held before or after, is for an Owner.
+// member checks: last owner, the accountable owner, then who may act. The accountable owner is never
+// taken out of the org, nor moved from an Owner row, and takes no deny beside the Owner role. A change
+// that touches owner-level power, held before or after, is for an Owner.
 func refuseChange(roles map[string]string, who storage.MemberChange, accountableID string, have held, want access) error {
 	wasOwnerRow := have.rowRole == domain.OrgRoleOwner
-	staysOwnerRow := want.keepsRow() && want.role == domain.OrgRoleOwner
-	if wasOwnerRow && !staysOwnerRow && ownersIn(roles) <= 1 {
+	losesOwnerRow := wasOwnerRow && !(want.keepsRow() && want.role == domain.OrgRoleOwner)
+	if losesOwnerRow && ownersIn(roles) <= 1 {
 		return storage.ErrLastOwner
 	}
-	if who.UserID == accountableID && (wasOwnerRow && !staysOwnerRow || want.role == domain.OrgRoleOwner && want.bearsDeny()) {
+	leaves := !want.holdsAnything() || have.rowRole != "" && !want.keepsRow()
+	deniedOwner := want.role == domain.OrgRoleOwner && want.bearsDeny()
+	if who.UserID == accountableID && (leaves || losesOwnerRow || deniedOwner) {
 		return storage.ErrAccountableOwner
 	}
 	touchesOwner := reachesOwner(have.access, have.policies) || reachesOwner(want, have.policies)

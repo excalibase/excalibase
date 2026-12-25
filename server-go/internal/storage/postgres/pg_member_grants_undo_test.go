@@ -204,7 +204,6 @@ func TestUndo_CutOffIsTheRequestLessASessionLifetime(t *testing.T) {
 // an accomplice owner, then leaves, and the undo keeps the accomplice and lists them.
 func TestUndo_NeverRemovesAnOrgsLastOwner(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	ctx := credgen.Unchecked(uncheckedCtx())
 	p.people("accomplice", "second")
 	seedOrgWithOwner(t, p.store, grantsOrg, "mail-a")
 	seedOrgWithOwner(t, p.store, "org-two-owners", "mail-a")
@@ -214,7 +213,7 @@ func TestUndo_NeverRemovesAnOrgsLastOwner(t *testing.T) {
 	p.moveAddress("mail-a")
 	p.addMember(grantsOrg, "accomplice", domain.OrgRoleOwner, "mail-a")
 	p.addMember("org-two-owners", "second", domain.OrgRoleOwner, "mail-a")
-	p.must(p.store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: grantsOrg, ActorID: "mail-a", UserID: "mail-a"}))
+	leftBeforeItWasRefused(t, p.store, grantsOrg, "mail-a")
 
 	undone := p.undo("mail-a")
 	if p.roleIn(grantsOrg, "accomplice") != domain.OrgRoleOwner {

@@ -45,7 +45,7 @@ export function OrgV2Page() {
     const section = sectionOf(asked, tab);
     return (
       <OrgAccessPage
-        orgId={org.data.id} orgName={org.data.name} currentUserId={user?.id} can={can} showAccess={showAccess}
+        orgId={org.data.id} orgName={org.data.name} currentUserId={user?.id} accountableId={org.data.ownerId} can={can} showAccess={showAccess}
         section={section} onSection={(next) => setParams({ tab, section: next })}
       />
     );

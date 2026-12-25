@@ -34,7 +34,32 @@ func TestMemberChangeRefusal(t *testing.T) {
 	}
 	for _, c := range cases {
 		change := MemberChange{OrgID: "org", ActorID: c.actor, UserID: c.target}
-		if got := MemberChangeRefusal(c.roles, change, c.newRole); !errors.Is(got, c.want) || (c.want == nil && got != nil) {
+		if got := MemberChangeRefusal(c.roles, change, c.newRole, ""); !errors.Is(got, c.want) || (c.want == nil && got != nil) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestMemberChangeRefusalKeepsTheAccountableOwner(t *testing.T) {
+	twoOwners := map[string]string{"alice": domain.OrgRoleOwner, "carol": domain.OrgRoleOwner}
+	below := map[string]string{"alice": domain.OrgRoleAdmin, "carol": domain.OrgRoleOwner}
+	cases := []struct {
+		name    string
+		roles   map[string]string
+		actor   string
+		newRole string
+		want    error
+	}{
+		{"removed by another owner", twoOwners, "carol", "", ErrAccountableOwner},
+		{"leaving", twoOwners, "alice", "", ErrAccountableOwner},
+		{"demoted", twoOwners, "carol", domain.OrgRoleAdmin, ErrAccountableOwner},
+		{"stays an owner", twoOwners, "carol", domain.OrgRoleOwner, nil},
+		{"removed while below owner", below, "carol", "", ErrAccountableOwner},
+		{"role changed while below owner", below, "carol", domain.OrgRoleOwner, nil},
+	}
+	for _, c := range cases {
+		change := MemberChange{OrgID: "org", ActorID: c.actor, UserID: "alice"}
+		if got := MemberChangeRefusal(c.roles, change, c.newRole, "alice"); !errors.Is(got, c.want) || (c.want == nil && got != nil) {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}

@@ -25,6 +25,8 @@ func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string)
 		httpError(w, staleSignIn, http.StatusUnauthorized)
 	case errors.Is(err, storage.ErrOrgMemberNotFound):
 		httpError(w, storage.ErrOrgMemberNotFound.Error(), http.StatusNotFound)
+	case errors.Is(err, storage.ErrAccountableOwner):
+		httpError(w, storage.ErrAccountableOwner.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrLastOwner):
 		httpError(w, storage.ErrLastOwner.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrOwnerOnly):

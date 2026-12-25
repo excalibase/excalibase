@@ -375,7 +375,7 @@ func (s *Orgs) AddOrgMember(context.Context, *domain.OrgMember) error      { ret
 
 // RemoveOrgMember removes the member under the real store's rules.
 func (s *Orgs) RemoveOrgMember(_ context.Context, change storage.MemberChange) error {
-	if err := storage.MemberChangeRefusal(s.roles(change.OrgID), change, ""); err != nil {
+	if err := storage.MemberChangeRefusal(s.roles(change.OrgID), change, "", s.accountable(change.OrgID)); err != nil {
 		return err
 	}
 	delete(s.Members[change.OrgID], change.UserID)
@@ -384,11 +384,18 @@ func (s *Orgs) RemoveOrgMember(_ context.Context, change storage.MemberChange) e
 
 // UpdateOrgMemberRole sets the member's role under the real store's rules.
 func (s *Orgs) UpdateOrgMemberRole(_ context.Context, change storage.MemberChange, role string) error {
-	if err := storage.MemberChangeRefusal(s.roles(change.OrgID), change, role); err != nil {
+	if err := storage.MemberChangeRefusal(s.roles(change.OrgID), change, role, s.accountable(change.OrgID)); err != nil {
 		return err
 	}
 	s.Members[change.OrgID][change.UserID].Role = role
 	return nil
+}
+
+func (s *Orgs) accountable(orgID string) string {
+	if org, known := s.ByID[orgID]; known {
+		return org.OwnerID
+	}
+	return ""
 }
 
 func (s *Orgs) roles(orgID string) map[string]string {

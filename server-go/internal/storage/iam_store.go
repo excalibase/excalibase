@@ -20,7 +20,7 @@ var (
 	ErrAttachmentNotFound    = errors.New("the policy is not attached there")
 	ErrRoleInvalid           = errors.New("not an organization role")
 	ErrScopeInvalid          = errors.New("a scope is * or project/{project id}")
-	ErrAccountableOwner      = errors.New("the accountable owner keeps an owner row and no deny")
+	ErrAccountableOwner      = errors.New("the accountable owner stays an owner of the organization; transfer ownership first")
 	ErrMembershipRaced       = errors.New("membership changed meanwhile; retry")
 	ErrActorNotAllowed       = errors.New("the acting person may not make this change")
 	ErrBeyondActor           = errors.New("the change gives more than the acting person holds")
