@@ -21,31 +21,46 @@ func (p LockPolicy) ExecPostgresAtomic(ctx context.Context, db *sql.DB, script s
 // its own, set for the transaction only (SET LOCAL) so it ends with it; zero
 // keeps the setting the server gives the connection. A statement the timeout
 // stops comes back as a StatementTimeoutError naming the limit.
+//
+// A run that did not commit leaves nothing to put back, and its Conn is not
+// used again: when ctx is cancelled database/sql rolls the transaction back on
+// a goroutine of its own and may close the Conn under its caller, who then
+// panics (golang/go#82214). Closing it stays safe.
 func (p LockPolicy) ExecPostgresAtomicWithin(ctx context.Context, db *sql.DB, script string, limit time.Duration) (int64, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return 0, fmt.Errorf(openConnectionFormat, err)
 	}
 	defer conn.Close()
-	defer resetAtomicSession(conn)
-	if _, err := conn.ExecContext(ctx, "SET standard_conforming_strings = on"); err != nil {
-		return 0, fmt.Errorf("set standard_conforming_strings: %w", err)
+	named := limit
+	if named <= 0 {
+		named = serverStatementTimeout(conn)
 	}
-	if lock, set := p.postgresLockSetting(script); set {
-		if _, err := conn.ExecContext(ctx, lock); err != nil {
-			return 0, fmt.Errorf(setLockTimeoutFormat, err)
-		}
-	}
+	settings := p.atomicSettings(script)
 	var affected int64
 	err = p.runExec(ctx, !setsOwnPostgresLockTimeout(script), PostgresSchemaChangeGuide, isPostgresLockTimeout, func() error {
 		var execErr error
-		affected, execErr = execInTx(ctx, conn, script, limit)
+		affected, execErr = execInTx(ctx, conn, settings, script, limit)
 		return execErr
 	})
-	return affected, stoppedByTimeout(conn, err, limit)
+	if err != nil {
+		return affected, AsStatementTimeout(err, named)
+	}
+	// The commit was ours, so database/sql has no rollback of its own to run.
+	resetAtomicSession(conn)
+	return affected, nil
 }
 
-func execInTx(ctx context.Context, conn *sql.Conn, script string, limit time.Duration) (int64, error) {
+// atomicSettings is what the script's transaction sets before the script, for itself only.
+func (p LockPolicy) atomicSettings(script string) []string {
+	settings := []string{"SET LOCAL standard_conforming_strings = on"}
+	if millis, set := p.postgresLockLimit(script); set {
+		settings = append(settings, fmt.Sprintf(setLocalLockTimeoutSQL, millis))
+	}
+	return settings
+}
+
+func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script string, limit time.Duration) (int64, error) {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf(beginTxFormat, err)
@@ -53,6 +68,11 @@ func execInTx(ctx context.Context, conn *sql.Conn, script string, limit time.Dur
 	defer tx.Rollback()
 	if err := pgreadonly.Follow(ctx, tx); err != nil {
 		return 0, err
+	}
+	for _, setting := range settings {
+		if _, err := tx.ExecContext(ctx, setting); err != nil {
+			return 0, fmt.Errorf("prepare the script's transaction: %w", err)
+		}
 	}
 	if limit > 0 {
 		if _, err := tx.ExecContext(ctx, setStatementTimeoutSQL, timeoutMillis(limit), true); err != nil {
@@ -67,10 +87,12 @@ func execInTx(ctx context.Context, conn *sql.Conn, script string, limit time.Dur
 	return affected, tx.Commit()
 }
 
-// resetAtomicSession puts back what the connection had before the script, so the pool hands it on unchanged; a
-// connection that cannot be reset is dropped rather than reused.
+const resetAtomicSessionSQL = "RESET lock_timeout; RESET standard_conforming_strings"
+
+// resetAtomicSession takes off what a committed script set on the session itself, so the pool hands the connection on
+// unchanged; a connection that cannot be reset is dropped rather than reused.
 func resetAtomicSession(conn *sql.Conn) {
-	if _, err := conn.ExecContext(context.Background(), "RESET lock_timeout; RESET standard_conforming_strings"); err != nil {
+	if _, err := conn.ExecContext(context.Background(), resetAtomicSessionSQL); err != nil {
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	}
 }
