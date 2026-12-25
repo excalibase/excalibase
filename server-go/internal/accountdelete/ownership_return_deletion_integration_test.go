@@ -14,10 +14,11 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
+func uncheckedContext() context.Context { return credgen.Unchecked(context.Background()) }
+
 // helperWorld is alice's org with one live database, handed to the helper dave, who then removed alice.
 type helperWorld struct {
 	*serviceWorld
-	ctx context.Context
 	// scheduled counts the schedules asked for since watchSchedules.
 	scheduled []string
 }
@@ -29,23 +30,23 @@ func newHelperWorld(t *testing.T) *helperWorld {
 	w.user(dave, "user")
 	w.org(orgTeam, alice, map[string]string{dave: "admin"})
 	w.project(projTeam, orgTeam)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := uncheckedContext()
 	_, err := w.store.TransferOwnership(ctx, orgTeam, alice, dave)
 	w.must(err)
 	w.must(w.pg.RemoveOrgMember(ctx, storage.MemberChange{OrgID: orgTeam, ActorID: dave, UserID: alice}))
-	return &helperWorld{serviceWorld: sw, ctx: ctx}
+	return &helperWorld{serviceWorld: sw}
 }
 
 func (h *helperWorld) helperAsksToBeDeleted(deleteNow bool) {
 	h.t.Helper()
-	_, err := h.svc.Request(h.ctx, dave, deleteNow)
+	_, err := h.svc.Request(uncheckedContext(), dave, deleteNow)
 	h.must(err)
 }
 
 func (h *helperWorld) aliceTakesTheOrgBack() {
 	h.t.Helper()
-	h.moveAddress(h.ctx, time.Now())
-	h.undo(h.ctx)
+	h.moveAddress(uncheckedContext(), time.Now())
+	h.undo(uncheckedContext())
 	if owner := h.ownerOf(orgTeam); owner != alice {
 		h.t.Fatalf("the org belongs to %s after the undo", owner)
 	}
@@ -77,8 +78,8 @@ func TestService_UndoTakesTheDatabasesOutOfTheHelpersDeletion(t *testing.T) {
 		t.Fatal("the kept copy still ends on the helper's day")
 	}
 
-	h.svc.RunDue(h.ctx)
-	h.svc.RunDue(h.ctx)
+	h.svc.RunDue(uncheckedContext())
+	h.svc.RunDue(uncheckedContext())
 
 	if len(h.scheduled) != 0 {
 		t.Fatalf("the helper's deletion scheduled %v again", h.scheduled)
@@ -104,7 +105,7 @@ func TestService_HelpersDeletionLeavesAReturnedDatabaseAlone(t *testing.T) {
 			h.watchSchedules()
 			h.projects.onDeleteNow = nil
 
-			h.svc.RunDue(h.ctx)
+			h.svc.RunDue(uncheckedContext())
 
 			if len(h.scheduled) != 0 || slices.Contains(h.projects.deletedNow, projTeam) {
 				t.Fatalf("scheduled %v, deleted at once %v", h.scheduled, h.projects.deletedNow)
