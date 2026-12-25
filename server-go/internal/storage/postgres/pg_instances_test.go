@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func instanceRow(projectID, orgID string) *domain.DatabaseInstance {
 		DBType: domain.PostgreSQL, Tier: domain.Free, Namespace: orgID + "-" + projectID,
 		DeploymentMode: domain.ModeK8s,
 		Host:           projectID + "-rw." + orgID + ".svc.cluster.local",
-		Port:           &port, DatabaseName: "appdb",
+		Port:           &port, DatabaseName: strings.ReplaceAll(projectID, "-", "_"),
 		Username: projectID + "_admin", Password: projectID + "-password",
 		Status: "ACTIVE",
 	}
