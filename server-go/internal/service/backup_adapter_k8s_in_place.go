@@ -85,9 +85,10 @@ func (a *K8sBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.Da
 // commitNow commits a transaction on the database about to be copied: Postgres reaches a time only by
 // replaying a later commit (EXC-1268). The copy does not depend on it, so a failure is only logged.
 func (a *K8sBackupAdapter) commitNow(ctx context.Context, inst *domain.DatabaseInstance) {
-	run, err := a.primarySQL(ctx, inst)
-	if err == nil {
-		_, err = run(ctx, "SELECT txid_current();")
+	live, err := readCluster(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
+	if err == nil && live != nil {
+		_, err = a.k8sClient.ExecInPod(ctx, inst.Namespace, primaryOf(inst, live), postgresContainer,
+			superuserProbeCommand(inst.DatabaseName, "SELECT txid_current()"))
 	}
 	if err != nil {
 		log.Printf("in-place restore %s: commit before the copy: %v", inst.ProjectID, err)

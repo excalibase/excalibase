@@ -313,7 +313,7 @@ func TestTakeSafetyBackupCommitsOnTheDatabaseFirst(t *testing.T) {
 	if _, err := adapter.TakeSafetyBackup(context.Background(), backedUpSource()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(mock.ExecStdin, func(script string) bool { return strings.Contains(script, "txid_current()") }) {
-		t.Fatalf("no commit before the copy: %q", mock.ExecStdin)
+	if !slices.ContainsFunc(mock.ExecCommands, func(script string) bool { return strings.Contains(script, "txid_current()") }) {
+		t.Fatalf("no commit before the copy: %q", mock.ExecCommands)
 	}
 }
