@@ -472,6 +472,13 @@ func minimalGzippedTar(t *testing.T) []byte {
 	if _, err := tw.Write(body); err != nil {
 		t.Fatal(err)
 	}
+	hba := []byte("local all all peer\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "pg_hba.conf", Mode: 0600, Size: int64(len(hba))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(hba); err != nil {
+		t.Fatal(err)
+	}
 	tw.Close()
 	var gz bytes.Buffer
 	gw := gzip.NewWriter(&gz)

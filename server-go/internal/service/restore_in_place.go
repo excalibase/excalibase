@@ -568,6 +568,10 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	} else if err != nil {
 		return fmt.Errorf("reapply access: %w", err)
 	}
+	// Only now that its logins match may customers sign in; the probe signs in as one (EXC-1293).
+	if err := admitCustomers(ctx, cluster, inst); err != nil {
+		return fmt.Errorf("open the replaced database: %w", err)
+	}
 	if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {
 		return fmt.Errorf("probe replaced database: %w", err)
 	}

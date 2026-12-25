@@ -97,7 +97,7 @@ fi
 cat > ` + documentDBHBAFile + ` <<'HBA'
 ` + strings.Join(DocumentDBHBA(owner, dbName), "\n") + `
 HBA
-exec postgres -D "$PGDATA" ` + strings.Join(documentDBServerArgs(), " ")
+` + shutWhileMarked(documentDBHBAFile) + `exec postgres -D "$PGDATA" ` + strings.Join(documentDBServerArgs(), " ")
 }
 
 // documentDBServerArgs are postgres's settings, quoted for the shell. They

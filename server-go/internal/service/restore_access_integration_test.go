@@ -36,6 +36,8 @@ type keyedDatabase struct {
 	sql func(statement string) string
 	// live counts the unrevoked keys with a number.
 	live, addKey, revoke, counter func(id int) string
+	// network answers what a login over the network is told; nil leaves it unasked.
+	network func() string
 	// dropTable and makeTable take the key table away and bring it back empty, numbering from 1.
 	dropTable, makeTable, addLaterKey string
 }
@@ -62,7 +64,15 @@ func restoreKeepsRevokes(ctx context.Context, t *testing.T, world *inPlaceWorld,
 		record.rows = append(record.rows, domain.RevokedAPIKey{ProjectID: project.ProjectID, KeyID: int64(id), RevokedAt: time.Now().UTC()})
 	}
 	beforeStep := ""
-	restorer.projects = &accessReal{inPlaceWorld: world, svc: svc, cameBack: func() { beforeStep = db.sql(db.live(1)) }}
+	restorer.projects = &accessReal{inPlaceWorld: world, svc: svc, cameBack: func() {
+		beforeStep = db.sql(db.live(1))
+		// EXC-1293: the database just restored turns the network away, whatever the password.
+		if db.network != nil {
+			if got := db.network(); !strings.Contains(got, "pg_hba.conf rejects connection") {
+				t.Errorf("a login over the network before the access is put back was told: %s", got)
+			}
+		}
+	}}
 
 	if err := restorer.Restore(ctx, cluster, project.ProjectID, domain.RestoreRequest{BackupID: backup}); err != nil {
 		t.Fatalf("Restore: %v", err)
@@ -164,6 +174,11 @@ func postgresRestoreKeepsRevokes(t *testing.T, documentDB bool) {
 	svc.SetDockerClient(docker)
 	restoreKeepsRevokes(ctx, t, world, restorer, svc, adapter, keyedDatabase{
 		projectID: project, sql: run,
+		network: func() string {
+			out, err := docker.ExecInContainerStdin(ctx, provisioner.DatabaseContainerName(project), []string{"sh", "-c",
+				`PGPASSWORD=wrong exec psql -h "$(hostname -i | cut -d' ' -f1)" -U "$1" -d postgres -tAqX -f -`, "sh", result.Username}, "SELECT 1;")
+			return fmt.Sprint(out, err)
+		},
 		addKey: func(id int) string {
 			return "INSERT INTO auth.api_keys (key_hash, key_prefix, key_type) VALUES (md5(random()::text), 'esk', 'secret');"
 		},
