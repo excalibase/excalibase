@@ -1,7 +1,7 @@
 // EXC-1298: a function's worker serves its calls one after another and side by
 // side. This says when that worker is given up: after too many calls, at a
 // memory mark, when it stops answering, when it crashes and on a redeploy.
-import { positiveNumber, WORKER_MEMORY_BYTES } from "./worker_budget.ts";
+import { positiveNumber } from "./worker_budget.ts";
 import { BusyError, WorkerSlots } from "./worker_slots.ts";
 
 export interface ReuseLimits {
@@ -15,17 +15,20 @@ export interface ReuseLimits {
   pingMs: number;
 }
 
+// Under the 24 MiB a worker is budgeted: calls side by side add their memory to it.
+const MIN_MEMORY_MARK_BYTES = 20 * 1024 * 1024;
+
 export function reuseLimits(
   env: { get(name: string): string | undefined },
   memory: { limitBytes: number; baselineBytes: number },
 ): ReuseLimits {
   const read = (name: string, fallback: number) => positiveNumber(env.get(name), fallback, name);
-  // What a worker is budgeted, or an eighth of what a large container has to spare.
-  // Kept low on a small one: a worker is only looked at between calls.
+  // An eighth of what a large container has to spare. Kept low on a small one:
+  // a worker is only looked at between calls.
   const share = Math.floor((memory.limitBytes - memory.baselineBytes) / 8);
   return {
     maxCalls: read("EXCALIBASE_WORKER_MAX_CALLS", 10_000),
-    memoryMarkBytes: read("EXCALIBASE_WORKER_MEMORY_MARK_BYTES", Math.max(WORKER_MEMORY_BYTES, share)),
+    memoryMarkBytes: read("EXCALIBASE_WORKER_MEMORY_MARK_BYTES", Math.max(MIN_MEMORY_MARK_BYTES, share)),
     maxInFlight: read("EXCALIBASE_WORKER_MAX_IN_FLIGHT", 64),
     pingMs: 2_000,
   };

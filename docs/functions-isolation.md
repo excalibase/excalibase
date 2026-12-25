@@ -51,7 +51,7 @@ Module state can be gone at any call. The runtime starts a new worker:
 |---|---|
 | a new version is deployed | those running finish on the old version; those still waiting run on the new one |
 | it has answered `EXCALIBASE_WORKER_MAX_CALLS` calls (10000) | finish |
-| after a call, its heap and buffers are over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (24 MiB, or an eighth of the container's spare memory if that is more) | finish |
+| after a call, its heap and buffers are over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (20 MiB, or an eighth of the container's spare memory if that is more) | finish |
 | a call reaches the 30 s limit and the worker still answers a ping | the others finish |
 | it does not answer the ping in 2 s, or never began a call within the limit | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |
 | it crashes (an uncaught error) | calls it had begun fail; calls it had not begun get `503` with `Retry-After` |

@@ -199,11 +199,11 @@ reuseTest("a delete also ends the calls still running on the version before", {}
   assertEquals(performance.now() - started < 5000, true, "the call waited for its own limit");
 });
 
-// The mark is what a worker is budgeted on a small container, and grows with a large one.
+// The mark stays low on a small container and grows with a large one.
 Deno.test("the memory mark follows the container's limit", () => {
   const mark = (limitMiB: number) =>
     reuseLimits({ get: () => undefined }, { limitBytes: limitMiB * 1048576, baselineBytes: 64 * 1048576 }).memoryMarkBytes / 1048576;
-  assertEquals([mark(128), mark(256), mark(1088)], [24, 24, 128]);
+  assertEquals([mark(128), mark(256), mark(1088)], [20, 24, 128]);
 });
 
 // A call the worker never began is told to come back only once that worker can no longer run it.
