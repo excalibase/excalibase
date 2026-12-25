@@ -19,6 +19,9 @@ interface ConnectionStringsProps {
   readonly documentDb: boolean;
   // The project's database endpoint, as the control plane reports it.
   readonly endpoint?: ProjectEndpoint;
+  // Set when the page already shows the MongoDB string above this block: it is
+  // not repeated here, and what is left is named as the PostgreSQL way.
+  readonly mongoShownAbove?: boolean;
 }
 
 // A DocumentDB project is one database, one credential, two protocols. The
@@ -31,7 +34,7 @@ interface ConnectionStringsProps {
 // the gateway does not notice the repeat.
 // directConnection: the gateway is one server, and topology discovery would
 // follow a member address only the cluster can reach.
-function mongoUri(credentials: CredentialsResponse, target: Target, tls: boolean): string {
+function mongoUri(credentials: CredentialsResponse, target: { host: string; port: number | string }, tls: boolean): string {
   return `mongodb://${userinfo(credentials.username)}@${target.host}:${target.port}/?tls=${tls}&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false`;
 }
 
@@ -44,6 +47,8 @@ function mongoPublicTarget(endpoint?: ProjectEndpoint): Target | null {
   if (!external || !mongo?.available || !mongo.port) return null;
   return { host: external.host, port: mongo.port };
 }
+
+const PATTERN_TARGET = { host: '[host]', port: '[port]' };
 
 function CredentialField({ testId, label, value }: { readonly testId: string; readonly label: string; readonly value: string }) {
   return (
@@ -59,12 +64,12 @@ function CredentialField({ testId, label, value }: { readonly testId: string; re
   );
 }
 
-function PostgresSection({ projectId, credentials, endpoint, hostsApps }: SectionProps) {
+function PostgresSection({ projectId, credentials, endpoint, hostsApps, title }: SectionProps & { readonly title: string }) {
   const external = publicTarget(endpoint);
 
   return (
     <div className="space-y-2" data-testid="conn-postgres-section">
-      <h5 className="text-sm font-medium text-text-primary">PostgreSQL</h5>
+      <h5 className="text-sm font-medium text-text-primary">{title}</h5>
       {hostsApps && <AppsConnectionNote />}
       {external ? (
         <StringRow testId="conn-postgres-public" label={publicLabel(endpoint)} value={postgresUri(credentials.username, external, credentials.databaseName, endpoint)} />
@@ -78,12 +83,13 @@ function PostgresSection({ projectId, credentials, endpoint, hostsApps }: Sectio
   );
 }
 
-function MongoSection({ projectId, endpoint, credentials, hostsApps }: SectionProps) {
+// The MongoDB string of a DocumentDB project. While there is no address to
+// dial, its shape is shown with nothing to copy.
+export function MongoStrings({ projectId, endpoint, credentials, hostsApps }: SectionProps) {
   const external = mongoPublicTarget(endpoint);
 
   return (
-    <div className="border-t border-border-primary pt-4 space-y-2" data-testid="conn-mongo-section">
-      <h5 className="text-sm font-medium text-text-primary">MongoDB (DocumentDB)</h5>
+    <>
       {hostsApps && <AppsConnectionNote />}
       {external && (
         // The gateway takes TLS only; Require TLS changes Postgres alone (EXC-530).
@@ -91,13 +97,27 @@ function MongoSection({ projectId, endpoint, credentials, hostsApps }: SectionPr
       )}
       {external && endpoint?.singleHost && <SshTunnelNote port={external.port} />}
       {external && <CertificateAuthority projectId={projectId} pem={endpoint?.caCertificate ?? ''} />}
-      {!external && (endpoint?.publicEnabled || !hostsApps) && (
+      {!external && endpoint && (endpoint.publicEnabled || !hostsApps) && (
         <p className="text-xs text-text-tertiary" data-testid="conn-mongo-unavailable">
-          {endpoint?.publicEnabled
-            ? 'This project carries DocumentDB, but its MongoDB endpoint is not answering yet — it starts after the database and creates its user first. The PostgreSQL endpoint above already works, and both speak to the same database with the same credential.'
+          {endpoint.publicEnabled
+            ? 'This project carries DocumentDB, but its MongoDB endpoint is not answering yet — it starts after the database and creates its user first. The PostgreSQL endpoint already works, and both speak to the same database with the same credential.'
             : NOT_REACHABLE}
         </p>
       )}
+      {!external && (
+        <code className="block break-all text-xs font-mono text-text-tertiary" data-testid="conn-mongo-pattern">
+          {mongoUri(credentials, PATTERN_TARGET, true)}
+        </code>
+      )}
+    </>
+  );
+}
+
+function MongoSection(props: SectionProps) {
+  return (
+    <div className="border-t border-border-primary pt-4 space-y-2" data-testid="conn-mongo-section">
+      <h5 className="text-sm font-medium text-text-primary">MongoDB (DocumentDB)</h5>
+      <MongoStrings {...props} />
     </div>
   );
 }
@@ -105,7 +125,7 @@ function MongoSection({ projectId, endpoint, credentials, hostsApps }: SectionPr
 // ConnectionStrings shows the project's one credential and, beside it, the
 // strings a client pastes: PostgreSQL always, MongoDB only on a project whose
 // image carries DocumentDB.
-export function ConnectionStrings({ projectId, documentDb, endpoint }: ConnectionStringsProps) {
+export function ConnectionStrings({ projectId, documentDb, endpoint, mongoShownAbove = false }: ConnectionStringsProps) {
   const { data: credentials, isPending, error } = useCredentials(projectId);
   const hostsApps = useHostsApps(projectId);
   const read = useProjectRead(projectId, 'admin');
@@ -156,8 +176,8 @@ export function ConnectionStrings({ projectId, documentDb, endpoint }: Connectio
         <MySQLSection {...sectionProps} />
       ) : (
         <>
-          <PostgresSection {...sectionProps} />
-          {documentDb && <MongoSection {...sectionProps} />}
+          <PostgresSection {...sectionProps} title={mongoShownAbove ? 'PostgreSQL way (the same data, with psql)' : 'PostgreSQL'} />
+          {documentDb && !mongoShownAbove && <MongoSection {...sectionProps} />}
         </>
       )}
     </div>

@@ -8,11 +8,23 @@ import type { DatabaseInstance } from '../../../types';
 import { ConnectApiCard } from './connect/ConnectApiCard';
 import { ConnectCard } from './connect/ConnectCard';
 import { ConnectionDetailsCard } from './connect/ConnectionDetailsCard';
+import { MongoCard } from './connect/MongoCard';
 import { MysqlLine } from './connect/MysqlLine';
 import { PasswordCard } from './connect/PasswordCard';
 import { PsqlLine } from './connect/PsqlLine';
 import { RoleHidden } from '../../shared/RoleHidden';
 import { useProjectRead } from '../../../hooks/useProjectGate';
+
+// On a DocumentDB project psql is the second way in, and is said to be.
+function PostgresWay({ named, children }: { readonly named: boolean; readonly children: React.ReactNode }) {
+  if (!named) return children;
+  return (
+    <div className="mt-3">
+      <p className="text-xs font-semibold text-text-primary">PostgreSQL way: the same data, with psql</p>
+      {children}
+    </div>
+  );
+}
 
 // How to reach the database, one card per way in. The public port, the password reset and the
 // read address are the same components the project's Settings page uses, so what they show and
@@ -22,18 +34,21 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
   const endpoint = useProjectEndpoint(project.projectId);
   const mysql = isMySQLProject(project);
   const credentials = useProjectRead(project.projectId, 'admin');
+  const documentDb = !mysql && project.documentDb === true;
+  const psql = <PsqlLine endpoint={endpoint.data} />;
   return (
     <div className="space-y-4" data-testid="db-connect">
       <RoleHidden projectId={project.projectId} admin="Connection details" developer="The public port and the read-only address" />
+      {documentDb && <MongoCard projectId={project.projectId} endpoint={endpoint.data} />}
       <ConnectApiCard projectId={project.projectId} />
-      <ConnectionDetailsCard projectId={project.projectId} />
+      <ConnectionDetailsCard projectId={project.projectId} documentDb={documentDb} />
       <ConnectCard title="From your apps in this project">
         <p className="text-text-tertiary">Apps get <code className="text-text-primary">DATABASE_URL</code> automatically. Nothing to copy.</p>
       </ConnectCard>
       <PublicPortCard
         projectId={project.projectId}
         status={project.status}
-        footer={mysql ? <MysqlLine projectId={project.projectId} endpoint={endpoint.data} /> : <PsqlLine endpoint={endpoint.data} />}
+        footer={mysql ? <MysqlLine projectId={project.projectId} endpoint={endpoint.data} /> : <PostgresWay named={documentDb && !endpoint.data?.singleHost}>{psql}</PostgresWay>}
       />
       <PasswordCard projectId={project.projectId} />
       <SshTunnelCard projectId={project.projectId} />
@@ -43,7 +58,7 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
       {!credentials.blocked && <details className="rounded-[10px] border border-border-primary bg-surface-card p-3.5 text-[13px]">
         <summary className="cursor-pointer font-semibold text-text-primary">Connection strings</summary>
         <div className="mt-3">
-          <ConnectionStrings projectId={project.projectId} documentDb={!mysql && project.documentDb === true} endpoint={endpoint.data} />
+          <ConnectionStrings projectId={project.projectId} documentDb={documentDb} mongoShownAbove={documentDb} endpoint={endpoint.data} />
         </div>
       </details>}
     </div>

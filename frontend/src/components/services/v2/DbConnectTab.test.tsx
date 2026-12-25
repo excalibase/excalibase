@@ -193,3 +193,46 @@ describe('Connect tab of a MySQL project (EXC-1215)', () => {
     expect(within(card).getByTestId('graphql-name-hint')).toHaveTextContent('appOrderItems');
   });
 });
+
+describe('Connect tab of a DocumentDB project (EXC-1264)', () => {
+  const openDocumentDb = async (extra: Record<string, unknown> = { publicEnabled: true, mongoPort: 30101, mongoAvailable: true }) => {
+    setup({ endpoint: extra });
+    renderTab(<DbConnectTab project={database({ documentDb: true })} />);
+    await settle();
+    return screen.getByRole('region', { name: 'Connect with MongoDB' });
+  };
+
+  test('the mongodb:// string is the first card and needs no opening', async () => {
+    const card = await openDocumentDb();
+    expect(screen.getAllByRole('heading', { level: 3 })[0]).toHaveTextContent('Connect with MongoDB');
+    expect(card.closest('details')).toBeNull();
+    expect(within(card).getByTestId('conn-mongo-public')).toHaveTextContent(
+      'mongodb://app_user:<password>@db.example.test:30101/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false');
+    expect(within(card).getByRole('button', { name: /^Copy Public/ })).toBeEnabled();
+    expect(screen.getAllByTestId('conn-mongo-public')).toHaveLength(1);
+  });
+
+  test('with the public port off the string is shown as a pattern with no copy', async () => {
+    const card = await openDocumentDb({});
+    expect(card).toHaveTextContent('mongodb://app_user:<password>@[host]:[port]/?tls=true&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false');
+    expect(card).toHaveTextContent('Turn on public access');
+    expect(within(card).queryByRole('button', { name: /^Copy Public/ })).not.toBeInTheDocument();
+  });
+
+  test('the Postgres way stays below and is named as such', async () => {
+    await openDocumentDb();
+    const internet = screen.getByRole('region', { name: 'From the internet' });
+    expect(internet).toHaveTextContent('PostgreSQL way');
+    const details = screen.getByRole('region', { name: 'Connection details' });
+    expect(within(details).getByText('PostgreSQL port')).toBeInTheDocument();
+    expect(within(details).getByText('MongoDB port')).toBeInTheDocument();
+    expect(screen.getByTestId('conn-postgres-section')).toHaveTextContent('PostgreSQL way');
+  });
+
+  test('a project without DocumentDB has no MongoDB card and no such names', async () => {
+    setup({ endpoint: { publicEnabled: true } });
+    await open();
+    expect(screen.queryByRole('region', { name: 'Connect with MongoDB' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/PostgreSQL way|PostgreSQL port/)).not.toBeInTheDocument();
+  });
+});
