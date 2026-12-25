@@ -29,3 +29,25 @@ func TestTheReleaseIsReadWhenNeededAndAFailedReadKeepsTheLast(t *testing.T) {
 		t.Fatalf("after a failed read %+v", got)
 	}
 }
+
+// A cluster that refuses the read (no Role yet) is not asked again on every call.
+func TestAFailedReadOfTheReleaseIsRemembered(t *testing.T) {
+	h, reads := &FunctionHandler{}, 0
+	h.SetRuntimeReleaseSource(func(context.Context) (k8s.ReleaseStamp, error) {
+		reads++
+		return k8s.ReleaseStamp{}, errors.New("forbidden")
+	})
+	for range 3 {
+		if got := h.releaseNow(); got != (k8s.ReleaseStamp{}) {
+			t.Fatalf("release %+v, want none", got)
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("read %d times, want 1", reads)
+	}
+	h.releaseReadAt = time.Now().Add(-releaseReadEvery)
+	h.releaseNow()
+	if reads != 2 {
+		t.Fatalf("read %d times after the wait, want 2", reads)
+	}
+}
