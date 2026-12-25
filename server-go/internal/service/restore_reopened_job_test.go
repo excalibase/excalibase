@@ -85,25 +85,28 @@ func (c closedRestore) said(t *testing.T) string {
 
 func (c closedRestore) wantReopened(t *testing.T) {
 	t.Helper()
-	if got := c.said(t); got != RestoreReopenedReason {
+	if got := c.said(t); got != restoreReopenedSaid {
 		t.Errorf("job says %q", got)
 	}
 }
 
-// A paused database is not open, so the job says only what the restore did.
+// A paused, pausing or resuming database was opened again and is not open now, so the job says only what the
+// restore did.
 func TestAJobOfAProjectPausedSinceDoesNotSayItsDatabaseIsOpen(t *testing.T) {
-	closed := newClosedRestore(t, func(*domain.DatabaseInstance) {})
-	closed.fail(t)
-	closed.reopen(t)
-	row, err := closed.world.instances.FindByProjectID("proj-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	row.Status = string(domain.StatusPaused)
-	if err := closed.world.instances.Update(row); err != nil {
-		t.Fatal(err)
-	}
-	if got := closed.said(t); got != "the restore did not start and nothing was changed." {
-		t.Fatalf("job says %q", got)
+	for _, status := range []domain.ProvisioningStage{domain.StatusPausing, domain.StatusPaused, domain.StatusResuming} {
+		closed := newClosedRestore(t, func(*domain.DatabaseInstance) {})
+		closed.fail(t)
+		closed.reopen(t)
+		row, err := closed.world.instances.FindByProjectID("proj-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Status = string(status)
+		if err := closed.world.instances.Update(row); err != nil {
+			t.Fatal(err)
+		}
+		if got := closed.said(t); got != "the restore did not start and nothing was changed." {
+			t.Errorf("%s: job says %q", status, got)
+		}
 	}
 }
