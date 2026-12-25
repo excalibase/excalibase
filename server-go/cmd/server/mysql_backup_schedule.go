@@ -5,6 +5,8 @@ import (
 	"log"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
+
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -29,9 +31,25 @@ func startMySQLBackupScheduleSweep(lock storage.LeaderLock, mysql *provisioner.M
 	return true
 }
 
+// mysqlStatementBudgetSweepInterval bounds how long a restarted database keeps a server-wide limit.
+const mysqlStatementBudgetSweepInterval = time.Minute
+
+// mysqlStatementBudgetLockID leads the sweep across replicas.
+const mysqlStatementBudgetLockID int64 = 0x6168_0acb_1260_5b0d
+
+func startMySQLStatementBudgetSweep(lock storage.LeaderLock, mode domain.DeploymentMode, healer service.StatementBudgetHealer,
+	store storage.InstanceStore) {
+	sweep := service.NewMySQLStatementBudgetSweep(map[domain.DeploymentMode]service.StatementBudgetHealer{mode: healer},
+		store, service.NewLeadership(lock))
+	go sweep.Run(context.Background(), mysqlStatementBudgetSweepInterval)
+}
+
 // startMySQLBackupSweeps starts the sweeps that tend MOCO's backups of every
 // MySQL project: the egress wait of their runs and their daily schedule.
 func startMySQLBackupSweeps(sqlStore storage.PlatformStore, mysql *provisioner.MySQLProvisioner, store storage.InstanceStore) {
 	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), mysql, store)
 	startMySQLBackupScheduleSweep(leaderLock(sqlStore, mysqlBackupScheduleLockID), mysql, store)
+	if mysql != nil {
+		startMySQLStatementBudgetSweep(leaderLock(sqlStore, mysqlStatementBudgetLockID), domain.ModeK8s, mysql, store)
+	}
 }

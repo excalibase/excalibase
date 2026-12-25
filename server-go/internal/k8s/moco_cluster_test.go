@@ -138,7 +138,7 @@ func TestBuildMySQLConfig(t *testing.T) {
 		t.Errorf("config %s %s", free.GetKind(), free.GetName())
 	}
 	want := map[string]string{
-		"innodb_buffer_pool_size": "134217728", "max_connections": "100", "max_execution_time": "15000",
+		"innodb_buffer_pool_size": "134217728", "max_connections": "100", "init_connect": MySQLStatementBudget(15000),
 		"innodb_log_buffer_size": "16777216", "temptable_max_ram": "67108864", "table_open_cache": "1000",
 	}
 	for k, v := range want {
@@ -151,8 +151,12 @@ func TestBuildMySQLConfig(t *testing.T) {
 	if _, set := data["innodb_buffer_pool_size"]; set {
 		t.Error("a large plan must leave the buffer pool to MOCO's ratio")
 	}
-	if data["max_execution_time"] != "30000" {
-		t.Errorf("standard max_execution_time %q", data["max_execution_time"])
+	if data["init_connect"] != MySQLStatementBudget(30000) {
+		t.Errorf("standard init_connect %q", data["init_connect"])
+	}
+	// A server-wide limit cuts the backup's own SELECT, and no database with a slow table has a backup (EXC-1260).
+	if limit, set := data["max_execution_time"]; set {
+		t.Errorf("a server-wide max_execution_time %q", limit)
 	}
 	if data["temptable_max_ram"] != "268435456" {
 		t.Errorf("standard temptable_max_ram %q: in-memory temp tables are capped at a sixteenth of memory", data["temptable_max_ram"])

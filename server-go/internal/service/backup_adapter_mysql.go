@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -134,6 +135,13 @@ func (a *MySQLBackupAdapter) triggerRun(ctx context.Context, inst *domain.Databa
 	cron, err := a.kube.GetCRD(ctx, k8s.CronJobGVR, inst.Namespace, k8s.MySQLBackupCronJobName(inst.Infra))
 	if err != nil {
 		return BackupRef{}, fmt.Errorf("the project's backup schedule is not running: %w", err)
+	}
+	// A database that still has the server-wide statement limit cannot be dumped (EXC-1260); the run says so
+	// itself if it could not be healed.
+	if a.mysql != nil {
+		if err := a.mysql.HealStatementBudget(ctx, inst.Namespace, inst.ProjectID); err != nil {
+			log.Printf("backup of %s: lift the server-wide statement limit: %v", inst.ProjectID, err)
+		}
 	}
 	var job *unstructured.Unstructured
 	started, err := a.stamps.claim(ctx, a.nameLock, inst.ProjectID, a.now(),

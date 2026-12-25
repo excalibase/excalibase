@@ -266,7 +266,7 @@ func MySQLPlanPool(memory resource.Quantity) (int64, error) {
 }
 
 // MySQLSettings are the mysqld settings a plan gets: the connection cap, the
-// plan's statement budget as max_execution_time, and the small buffer pool on
+// plan's statement budget as a limit on each login (init_connect), and the small buffer pool on
 // a small plan. Kubernetes and a single host apply the same ones.
 func MySQLSettings(tier config.TierConfig) (map[string]string, error) {
 	plan, err := config.MySQLPlan(tier)
@@ -299,7 +299,7 @@ func MySQLSettings(tier config.TierConfig) (map[string]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("plan statement timeout %q: %w", plan.StatementTimeout, err)
 		}
-		settings["max_execution_time"] = strconv.FormatInt(timeout.Milliseconds(), 10)
+		settings["init_connect"] = MySQLStatementBudget(timeout.Milliseconds())
 	}
 	return settings, nil
 }
