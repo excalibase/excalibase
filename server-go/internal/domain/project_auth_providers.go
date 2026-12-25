@@ -234,6 +234,50 @@ type SignInMailProject struct {
 	EmailOTPEnabled bool
 	// OAuthEnabled is whether any Google/GitHub sign-in row is switched on.
 	OAuthEnabled bool
+	// Paid is whether the project is on a plan above Free.
+	Paid bool
+}
+
+// The kinds of mail counted apart: address verification and password reset.
+const (
+	MailVerify = "verify"
+	MailReset  = "reset"
+)
+
+// ConfirmMailLimits are how many mails of one kind are allowed in a day: the
+// project's, its organisation's on the same class of plan, and all projects'.
+type ConfirmMailLimits struct {
+	Kind       string
+	Paid       bool
+	PerProject int
+	PerOrg     int
+	Platform   int
+	// Floor is what a project still gets once the platform's limit is used up.
+	Floor int
+}
+
+// ConfirmMailTake is what taking one such mail found. Used and PlatformUsed
+// count the last day, this mail included when Taken.
+type ConfirmMailTake struct {
+	// ID names the recorded mail when Taken.
+	ID    int64
+	Taken bool
+	// PlatformSpent is set when the shared limit is used up.
+	PlatformSpent bool
+	// OrgSpent is set when the organisation's limit is used up.
+	OrgSpent     bool
+	Used         int
+	PlatformUsed int
+}
+
+// MailLimit is a reached daily limit, as an alert describes it.
+type MailLimit struct {
+	Kind      string
+	ProjectID string
+	Limit     int
+	Paid      bool
+	// Organisation is set when the limit is the organisation's.
+	Organisation bool
 }
 
 // GuestCaptchaSecretPath is the vault path of the project's Turnstile secret,

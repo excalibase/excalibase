@@ -45,6 +45,7 @@ type InternalEmailHandler struct {
 	sender     email.Sender
 	flags      features.Flags
 	signInMail SignInMailSource
+	mailAlerts MailLimitAlerts
 }
 
 // SignInMailSource names the project in its sign-in mails and keeps the
@@ -54,6 +55,11 @@ type SignInMailSource interface {
 	// TakeSignInMail records one mail of a budget (domain.MailBudget*) if the
 	// project has that budget left today.
 	TakeSignInMail(ctx context.Context, projectID, kind string, perDay int) (bool, error)
+	// TakeConfirmMail records one verification or password-reset mail if the
+	// project and the platform both have room left today.
+	TakeConfirmMail(ctx context.Context, projectID string, limits domain.ConfirmMailLimits) (domain.ConfirmMailTake, error)
+	// ReturnConfirmMail gives back the place of a mail that was not sent.
+	ReturnConfirmMail(ctx context.Context, id int64) error
 }
 
 // projectMailPerDay is a project's mails a day of each budget. The auth
@@ -68,6 +74,12 @@ func NewInternalEmailHandler(sender email.Sender) *InternalEmailHandler {
 // sign-in links and codes, and account notices. Without it it refuses them.
 func (h *InternalEmailHandler) WithSignInMail(flags features.Flags, source SignInMailSource) *InternalEmailHandler {
 	h.flags, h.signInMail = flags, source
+	return h
+}
+
+// WithMailAlerts tells the customer and staff when a daily mail limit is reached.
+func (h *InternalEmailHandler) WithMailAlerts(alerts MailLimitAlerts) *InternalEmailHandler {
+	h.mailAlerts = alerts
 	return h
 }
 
@@ -119,15 +131,19 @@ func (h *InternalEmailHandler) Send(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	giveBack := func() {}
 	if gate, gated := projectMailGateFor(template); gated {
 		if msg, ok = h.projectMessage(r.Context(), w, req, gate); !ok {
 			return
 		}
+	} else if msg, giveBack, ok = h.confirmMessage(r.Context(), w, req); !ok {
+		return
 	}
 	msg.To = []string{req.To}
 
 	projectID := safeLog(req.ProjectID)
 	if _, err := h.sender.Send(r.Context(), msg); err != nil {
+		giveBack()
 		if errors.Is(err, email.ErrNotConfigured) {
 			log.Printf("INFO: email provider not configured; dropping %s for %s", template, projectID)
 			w.WriteHeader(http.StatusAccepted)
@@ -189,8 +205,8 @@ var (
 	}
 )
 
-// projectMailGateFor names the gate of a template that speaks for a project;
-// verify_email and password_reset have none.
+// projectMailGateFor names the gate of a template tied to a sign-in setting;
+// verify_email and password_reset are not (see confirmMessage).
 func projectMailGateFor(template string) (projectMailGate, bool) {
 	switch template {
 	case emailTemplateMagicLink, emailTemplateEmailOTP, emailTemplateLinkMagicLink, emailTemplateLinkEmailOTP:
@@ -219,6 +235,7 @@ func (h *InternalEmailHandler) projectMessage(ctx context.Context, w http.Respon
 		httpError(w, gate.refusal, http.StatusForbidden)
 		return email.Message{}, false
 	}
+	project.Name = email.PlainProjectName(project.Name)
 	msg, _, err := buildInternalEmail(req, project)
 	if err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
@@ -248,15 +265,17 @@ func buildInternalEmail(req internalEmailRequest, project domain.SignInMailProje
 			UserEmail:   req.Data["userEmail"],
 			VerifyURL:   req.Data["verifyUrl"],
 			ExpiresHour: atoiOrZero(req.Data["expiresHour"]),
+			ProductName: project.Name,
 		})
-		return msg, emailTemplateVerify, err
+		return email.ForProject(msg, project.Name), emailTemplateVerify, err
 	case emailTemplateReset:
 		msg, err := email.BuildPasswordResetEmail(email.PasswordResetData{
-			UserEmail:  req.Data["userEmail"],
-			ResetURL:   req.Data["resetUrl"],
-			ExpiresMin: atoiOrZero(req.Data["expiresMin"]),
+			UserEmail:   req.Data["userEmail"],
+			ResetURL:    req.Data["resetUrl"],
+			ExpiresMin:  atoiOrZero(req.Data["expiresMin"]),
+			ProductName: project.Name,
 		})
-		return msg, emailTemplateReset, err
+		return email.ForProject(msg, project.Name), emailTemplateReset, err
 	case emailTemplateMagicLink, emailTemplateLinkMagicLink:
 		build, template := email.BuildMagicLinkEmail, emailTemplateMagicLink
 		if req.Template == emailTemplateLinkMagicLink {

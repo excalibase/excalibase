@@ -10,6 +10,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 
@@ -82,6 +84,7 @@ func internalRoutesRouter(t *testing.T) (http.Handler, string) {
 	seedPolicyFunction(t, functions)
 	deps := policyDeps(t, instances, platform, functions)
 	deps.storageHandler.SetRuntimeSecret(listenerRuntimeSecret)
+	deps.internalEmail = handler.NewInternalEmailHandler(&countingSender{}).WithSignInMail(features.NewStatic(), relayProjects{})
 	return buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps), raw
 }
 

@@ -96,6 +96,9 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"site_server_visible_secrets": ScopeContainer,
 	"sites":                       ScopeContainer,
 	// Owner and observability: project_id is only a label, no container_id.
+	// Kept when the project goes: the organisation's daily mail count includes them.
+	"confirm_mail_sends": ScopeOwner,
+
 	"abuse_review":         ScopeOwner,
 	"alerts":               ScopeOwner,
 	"revoked_api_keys":     ScopeOwner,

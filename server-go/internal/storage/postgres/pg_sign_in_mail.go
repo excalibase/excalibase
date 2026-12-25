@@ -18,10 +18,11 @@ func (s *Store) SignInMailProject(ctx context.Context, projectID string) (domain
 	project := domain.SignInMailProject{Exists: true}
 	err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(i.project_name, ''), COALESCE(a.site_url, ''), COALESCE(a.email_otp_enabled, false),
-		        EXISTS (SELECT 1 FROM project_auth_providers p WHERE p.project_id = i.project_id AND p.enabled)
+		        EXISTS (SELECT 1 FROM project_auth_providers p WHERE p.project_id = i.project_id AND p.enabled),
+		        i.tier NOT IN ('', 'FREE')
 		 FROM database_instances i LEFT JOIN project_auth_settings a ON a.project_id = i.project_id
 		 WHERE i.project_id = $1`, projectID).
-		Scan(&project.Name, &project.SiteURL, &project.EmailOTPEnabled, &project.OAuthEnabled)
+		Scan(&project.Name, &project.SiteURL, &project.EmailOTPEnabled, &project.OAuthEnabled, &project.Paid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.SignInMailProject{}, nil
 	}
