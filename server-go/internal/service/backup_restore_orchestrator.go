@@ -242,8 +242,12 @@ func (o *RestoreOrchestrator) Get(ctx context.Context, projectID, id string) (*d
 	return o.asOfNow(job), nil
 }
 
-// RestoreReopenedReason is what a job says once the database its restore left closed is open again.
-const RestoreReopenedReason = "the restore did not start and nothing was changed. The database is open again"
+// What a job says once the database its restore left closed has been opened again; a project paused since is
+// told only what the restore did.
+const (
+	restoreChangedNothingReason = "the restore did not start and nothing was changed."
+	RestoreReopenedReason       = restoreChangedNothingReason + " The database is open again"
+)
 
 // asOfNow is job without its claim that the database is not open yet, once the project says it is: the job was
 // written when that was true, and the reopening may come before or after it (EXC-1219). A project that cannot
@@ -258,6 +262,9 @@ func (o *RestoreOrchestrator) asOfNow(job *domain.RestoreJob) *domain.RestoreJob
 	}
 	now := *job
 	now.FailureReason = RestoreReopenedReason
+	if !domain.IsActive(row.Status) {
+		now.FailureReason = restoreChangedNothingReason
+	}
 	return &now
 }
 
