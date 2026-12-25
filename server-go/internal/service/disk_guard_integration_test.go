@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,8 +41,9 @@ const (
 // container; a cluster write applies the read-only parameter and reloads, as CloudNativePG does.
 type smallDiskKube struct {
 	*k8s.MockClient
-	t  *testing.T
-	pg *postgres.PostgresContainer
+	t       *testing.T
+	pg      *postgres.PostgresContainer
+	scripts atomic.Int64
 }
 
 func (k *smallDiskKube) run(ctx context.Context, cmd []string) (string, error) {
@@ -56,7 +59,8 @@ func (k *smallDiskKube) ExecInPod(ctx context.Context, _, _, _ string, cmd []str
 }
 
 func (k *smallDiskKube) ExecInPodStdin(ctx context.Context, _, _, _ string, cmd []string, stdin string) (string, error) {
-	const script = "/tmp/script.sql"
+	// A file for each call: one shared name had psql run the script of another call.
+	script := fmt.Sprintf("/tmp/script-%d.sql", k.scripts.Add(1))
 	if err := k.pg.CopyToContainer(ctx, []byte(stdin), script, 0o644); err != nil {
 		return "", err
 	}
@@ -75,6 +79,29 @@ func (k *smallDiskKube) UpdateCRD(ctx context.Context, gvr schema.GroupVersionRe
 	}
 	_, err := k.run(ctx, []string{"psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", change, "-c", "SELECT pg_reload_conf()"})
 	return err
+}
+
+// The guard looks into the files beside its own look, so two scripts are under way at once: each must be
+// the one its caller gave.
+func TestTheSmallDiskClusterRunsEachScriptItWasGiven(t *testing.T) {
+	ctx := context.Background()
+	pg, _ := startSmallDiskPostgres(t)
+	kube := &smallDiskKube{MockClient: k8s.NewMockClient(), t: t, pg: pg}
+	var callers sync.WaitGroup
+	for caller := range 8 {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			for round := range 5 {
+				mine := fmt.Sprintf("caller-%d-round-%d", caller, round)
+				out, err := kube.ExecInPodStdin(ctx, "", "", "", []string{"psql", "-U", "postgres", "-qtA", "-f", "-"}, `\echo `+mine+"\n")
+				if err != nil || strings.TrimSpace(out) != mine {
+					t.Errorf("gave %s, ran %q: %v", mine, strings.TrimSpace(out), err)
+				}
+			}
+		}()
+	}
+	callers.Wait()
 }
 
 // startSmallDiskPostgres is the database and a connection as the customer's login, which owns the table.
@@ -279,18 +306,15 @@ func (l *planDiskLab) lookUntil(want func(held bool) bool) bool {
 	return false
 }
 
-// liftedInTime gives the guard three of its looks into the files, ten minutes apart. One look may be lost,
-// to a lock or to its own time limits on a busy server, and is then taken again only that much later.
-func (l *planDiskLab) liftedInTime() bool {
+// liftedAtTheNextLook moves to the guard's next look into the files and says whether it lifted the hold.
+func (l *planDiskLab) liftedAtTheNextLook() bool {
 	l.t.Helper()
-	for range 3 {
-		l.later()
-		if l.lookUntil(func(held bool) bool { return !held }) {
-			return true
-		}
-		look := l.guard.probes[l.inst.ProjectID]
-		l.t.Logf("still held: the last look read %d of %d bytes as free", look.reused, look.files)
+	l.later()
+	if l.lookUntil(func(held bool) bool { return !held }) {
+		return true
 	}
+	look := l.guard.probes[l.inst.ProjectID]
+	l.t.Logf("still held: the last look read %d of %d bytes as free", look.reused, look.files)
 	return false
 }
 
@@ -365,7 +389,7 @@ func liftByRoomInsideOnPostgres(t *testing.T, fillfactor string) {
 	if fillfactor == "100" {
 		lab.deleteAndVacuum(ctx)
 	}
-	if !lab.liftedInTime() {
+	if !lab.liftedAtTheNextLook() {
 		t.Fatal("still read-only though there is room inside the files")
 	}
 	if fillfactor == "100" {
@@ -411,7 +435,7 @@ func TestRoomAnOlderTransactionStillHoldsLiftsOnALaterLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	lab.vacuumUntilRemoved(ctx)
-	if !lab.liftedInTime() {
+	if !lab.liftedAtTheNextLook() {
 		t.Fatal("still read-only though the rows are gone")
 	}
 }
