@@ -116,6 +116,7 @@ spec:
           name: sys-1
         - mountPath: /var/run
           name: sys-2
+      enableServiceLinks: false
       runtimeClassName: gvisor
       securityContext:
         seccompProfile:
