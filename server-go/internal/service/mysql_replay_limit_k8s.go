@@ -45,7 +45,13 @@ func mysqlReplayOf(inst *domain.DatabaseInstance, backups []mysqlBackup, marks m
 // server with memory cannot hold, naming the points that can be restored.
 func (a *MySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *domain.DatabaseInstance, backups []mysqlBackup,
 	marks map[string]mysqlShipMark, wanted time.Time, memory func() (string, error)) error {
-	replay, err := mysqlReplayOf(inst, backups, marks, wanted)
+	return a.requireHistoryFits(ctx, inst, mysqlHistory{backups: backups, marks: marks}, wanted, memory)
+}
+
+func (a *MySQLBackupAdapter) requireHistoryFits(ctx context.Context, inst *domain.DatabaseInstance, history mysqlHistory,
+	wanted time.Time, memory func() (string, error)) error {
+	backups := history.backups
+	replay, err := history.replayOf(inst, wanted)
 	if err != nil || len(replay.sources) == 0 {
 		return err
 	}
@@ -69,13 +75,24 @@ func (a *MySQLBackupAdapter) requireReplayFits(ctx context.Context, inst *domain
 	if big == nil {
 		return nil
 	}
-	return replayRefusal(*big, limit, momentBefore(ctx, bounded, store.Bucket, inst, mysqlHistory{backups, marks}, big.At, limit), backupHolding(backups, big.Committed))
+	return replayRefusal(*big, limit, momentBefore(ctx, bounded, store.Bucket, inst, history, big.At, limit), backupHolding(backups, big.Committed))
 }
 
 // mysqlHistory is a project's runs and how far their shipped binlogs reach.
 type mysqlHistory struct {
 	backups []mysqlBackup
 	marks   map[string]mysqlShipMark
+	// safetyRunToCome is an in-place restore's: its safety backup saves the base run's binlogs before anything is
+	// replayed, so MOCO replays them, and sends the whole file.
+	safetyRunToCome bool
+}
+
+func (h mysqlHistory) replayOf(inst *domain.DatabaseInstance, wanted time.Time) (replayRange, error) {
+	replay, err := mysqlReplayOf(inst, h.backups, h.marks, wanted)
+	if h.safetyRunToCome {
+		replay.since = time.Time{}
+	}
+	return replay, err
 }
 
 // momentBefore is the latest time that leaves the change out and can really be
@@ -91,7 +108,7 @@ func momentBefore(ctx context.Context, objects replayStore, bucket string, inst 
 	if _, err := pointInWindow(completedMySQLBackups(backups), marks, window, moment); err != nil {
 		return time.Time{}
 	}
-	replay, err := mysqlReplayOf(inst, backups, marks, moment)
+	replay, err := history.replayOf(inst, moment)
 	if err != nil {
 		return time.Time{}
 	}

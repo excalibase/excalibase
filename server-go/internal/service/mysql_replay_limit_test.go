@@ -106,7 +106,7 @@ func (lab *mysqlAdapterLab) sourceMemory(t *testing.T, memory string) {
 // The limit comes from what the server has left beside its own buffer pool, 128 MiB under 2 GiB and 70% from there,
 // and never exceeds what the replaying client and one packet can carry.
 func TestMySQLReplayLimitGrowsWithTheMemoryLeftBesideThePool(t *testing.T) {
-	for memory, want := range map[string]int64{"512Mi": 0, "1Gi": 16 * mib, "2Gi": 8 * mib, "4Gi": 38587596, "16Gi": 280179507, "64Gi": 500 * mib} {
+	for memory, want := range map[string]int64{"512Mi": 0, "1Gi": 24 * mib, "2Gi": 6710886, "4Gi": 15435038, "16Gi": 112071802, "128Gi": 500 * mib} {
 		limit, err := mysqlReplayLimit(memory)
 		if err != nil || limit != want {
 			t.Errorf("limit at %s = %d %v, want %d", memory, limit, err, want)
@@ -118,14 +118,14 @@ func TestMySQLReplayLimitGrowsWithTheMemoryLeftBesideThePool(t *testing.T) {
 func TestMySQLRestoreRefusesAChangeTooLargeToReplayAndNamesTheWayOut(t *testing.T) {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)
 	lab.restoreReady(t)
-	lab.withChange(t, 17*mib)
+	lab.withChange(t, 25*mib)
 
 	_, err := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(7, 30))}))
 
 	if !errors.Is(err, ErrRestoreTargetInvalid) {
 		t.Fatalf("err %v", err)
 	}
-	for _, part := range []string{"17 MB", "2026-10-11T07:00:00Z", "backup " + backupAfterIt, "nothing was changed"} {
+	for _, part := range []string{"25 MB", "2026-10-11T07:00:00Z", "backup " + backupAfterIt, "nothing was changed"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("%q does not say %q", err, part)
 		}
@@ -140,10 +140,10 @@ func TestMySQLRestoreAllowsWhatTheServerCanReplay(t *testing.T) {
 		size int
 		req  domain.RestoreRequest
 	}{
-		"a change at the limit":          {16 * mib, domain.RestoreRequest{TargetTime: zoned(at(7, 30))}},
-		"the moment before the change":   {17 * mib, domain.RestoreRequest{TargetTime: zoned(at(7, 0))}},
-		"exactly the backup before it":   {17 * mib, domain.RestoreRequest{BackupID: "20261011-060000"}},
-		"exactly the backup that has it": {17 * mib, domain.RestoreRequest{BackupID: backupAfterIt}},
+		"a change at the limit":          {24 * mib, domain.RestoreRequest{TargetTime: zoned(at(7, 30))}},
+		"the moment before the change":   {25 * mib, domain.RestoreRequest{TargetTime: zoned(at(7, 0))}},
+		"exactly the backup before it":   {25 * mib, domain.RestoreRequest{BackupID: "20261011-060000"}},
+		"exactly the backup that has it": {25 * mib, domain.RestoreRequest{BackupID: backupAfterIt}},
 	} {
 		lab := newMySQLAdapterLab(t, sourceKeys()...)
 		lab.restoreReady(t)
@@ -157,10 +157,10 @@ func TestMySQLRestoreAllowsWhatTheServerCanReplay(t *testing.T) {
 // In place the server is the one there is, and it is refused before writes close.
 func TestMySQLInPlaceRestoreRefusesByTheMemoryTheClusterHas(t *testing.T) {
 	wanted := domain.RestoreRequest{TargetTime: zoned(at(7, 30))}
-	for memory, fits := range map[string]bool{"1Gi": false, "4Gi": true} {
+	for memory, fits := range map[string]bool{"1Gi": true, "4Gi": false, "16Gi": true} {
 		lab := newMySQLAdapterLab(t, sourceKeys()...)
 		lab.sourceMemory(t, memory)
-		lab.withChange(t, 17*mib)
+		lab.withChange(t, 20*mib)
 
 		_, err := lab.adapter.InPlaceRecoveryTarget(context.Background(), lab.source, wanted)
 
@@ -232,7 +232,7 @@ func TestMySQLRestoreRefusesAnArchiveWithNoBinlogInIt(t *testing.T) {
 func TestMySQLReplayMeasureIsKeptBesideTheLogs(t *testing.T) {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)
 	lab.restoreReady(t)
-	lab.withChange(t, 17*mib)
+	lab.withChange(t, 25*mib)
 	req := restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(7, 30))})
 	_, first := lab.adapter.Restore(context.Background(), lab.source, req)
 	key := k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject)) + bigRunKey
@@ -263,7 +263,7 @@ func TestHostMySQLRestoreRefusesAChangeTooLargeToReplay(t *testing.T) {
 	f.adapter.SetRestorePlanSource(&fakeRestorePlans{plan: RestorePlan{Tier: domain.Free,
 		Config: config.TierConfig{Instances: 1, Memory: "512Mi", CPU: "1", StorageSize: "5Gi"}}})
 	changed := time.Date(2026, 10, 11, 10, 10, 0, 0, time.UTC)
-	f.storeBinlog(t, "binlog.000006", binlogWithChange(changed, 17*mib))
+	f.storeBinlog(t, "binlog.000006", binlogWithChange(changed, 25*mib))
 	wanted := domain.RestoreRequest{NewProjectName: "copy", TargetProjectID: "copy",
 		TargetTime: &domain.ZonedTime{Time: time.Date(2026, 10, 11, 10, 30, 15, 0, time.UTC)}}
 
@@ -372,7 +372,7 @@ func TestMySQLReplayIgnoresWhatTheBaseBackupHoldsOnlyWhereItIsNotSent(t *testing
 		lab := newMySQLShipLab(t)
 		lab.restoreReady(t)
 		lab.ship(t)
-		lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(binlogWithChange(tc.made, 17*mib))))
+		lab.files.put(lab.shipped()+"binlog.000004.gz", gzipped(string(binlogWithChange(tc.made, 25*mib))))
 
 		_, err := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(12, 30))}))
 
@@ -396,7 +396,7 @@ func TestMySQLReplayScriptsLeaveOutWhatTheServerHasExecuted(t *testing.T) {
 func TestARestoreJobTellsTheCustomerTheRefusal(t *testing.T) {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)
 	lab.restoreReady(t)
-	lab.withChange(t, 17*mib)
+	lab.withChange(t, 25*mib)
 	_, refused := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(7, 30))}))
 	lab.sourceMemory(t, "1Gi")
 	_, inPlace := lab.adapter.InPlaceRecoveryTarget(context.Background(), lab.source, domain.RestoreRequest{TargetTime: zoned(at(7, 30))})

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"io"
 	"log"
@@ -29,14 +28,16 @@ import (
 
 const (
 	// Measured on 8.4.10, rows of 1000 bytes: a replay adds about 11 MiB for each MiB of one statement's rows.
-	// With the 128 MiB pool a 1 GiB server idles at 535 MiB, passed 35 MiB and died at 45; with a full 2.8 GiB
-	// pool a 4 GiB server idles at 3.6 GiB, passed 19 MiB and died at 100.
-	// replayMemoryBesidesPool is what is kept for the server and its two replay clients beside the pool.
-	replayMemoryBesidesPool = 640 << 20
-	// replayMemoryPerByte is 11 with half as much again for other row shapes.
-	replayMemoryPerByte = 16
-	// replayLeastMemory is kept free for a change on a plan whose pool leaves less.
-	replayLeastMemory = 128 << 20
+	// With the 128 MiB pool a 1 GiB server idles at 535 MiB, passed 35 MB three times and died at 45; with a
+	// full 2.8 GiB pool a 4 GiB server idles at 3.6 GiB, passed 19 MB and died at 38.
+	// A small plan keeps 512 MiB beside its pool for the server, and 16 bytes for each byte replayed.
+	replayMemoryBesidesSmallPool = 512 << 20
+	replayMemoryPerByte          = 16
+	// A plan with MOCO's 70% pool has less to spare than the pool leaves on paper: it keeps 640 MiB and 40 bytes.
+	replayMemoryBesidesPool   = 640 << 20
+	replayMemoryPerByteBeside = 40
+	// replayLeastMemory is what a pooled plan is given where its pool leaves less.
+	replayLeastMemory = 256 << 20
 	// replayLargestStatement is what MOCO's restore job (2 GiB, about 2.4 times the statement) and one packet of
 	// base64 text (1 GiB) can carry, whatever memory the server has.
 	replayLargestStatement = 500 << 20
@@ -60,11 +61,12 @@ func mysqlReplayLimit(memory string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	free := quantity.Value() - pool - replayMemoryBesidesPool
-	if quantity.Cmp(resource.MustParse(config.MySQLMinMemory)) > 0 {
-		free = max(free, replayLeastMemory)
+	beside, perByte, least := int64(replayMemoryBesidesSmallPool), int64(replayMemoryPerByte), int64(0)
+	// MOCO's pool takes most of the memory; the small one an eighth at most.
+	if pool > quantity.Value()/2 {
+		beside, perByte, least = replayMemoryBesidesPool, replayMemoryPerByteBeside, replayLeastMemory
 	}
-	return min(max(free, 0)/replayMemoryPerByte, replayLargestStatement), nil
+	return min(max(quantity.Value()-pool-beside, least)/perByte, replayLargestStatement), nil
 }
 
 // replayStatement is one statement large enough to record.

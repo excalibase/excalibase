@@ -33,7 +33,7 @@ func (a *MySQLBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *do
 		return nil, err
 	}
 	memory := func() (string, error) { return a.clusterMemory(ctx, inst) }
-	if err := a.requireReplayFits(ctx, inst, backups, marks, point, memory); err != nil {
+	if err := a.requireHistoryFits(ctx, inst, mysqlHistory{backups, marks, true}, point, memory); err != nil {
 		return nil, err
 	}
 	return map[string]interface{}{mysqlRestorePointKey: point.UTC().Format(time.RFC3339)}, nil
@@ -94,6 +94,7 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 	if err != nil {
 		return notReplaced(err)
 	}
+	wanted := point
 	point, tail, err := a.restoreAt(ctx, inst, backups, marks, point)
 	if err != nil {
 		return notReplaced(fmt.Errorf("in-place restore %s: %w", inst.ProjectID, err))
@@ -104,6 +105,11 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 	}
 	job, err := a.inPlaceJobOpts(inst, template)
 	if err != nil {
+		return notReplaced(err)
+	}
+	// Judged again on what will really be replayed, while the database is still there.
+	memory := func() (string, error) { return a.clusterMemory(ctx, inst) }
+	if err := a.requireReplayFits(ctx, inst, backups, marks, wanted, memory); err != nil {
 		return notReplaced(err)
 	}
 	if err := a.removeCluster(ctx, inst); err != nil {
