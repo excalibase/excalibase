@@ -190,7 +190,7 @@ func (p LockPolicy) inLockedTx(ctx context.Context, db *sql.DB, write func(*sql.
 	if err := pgreadonly.Follow(ctx, tx); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(setLocalLockTimeoutSQL, p.postgresLockMillis())); err != nil {
+	if _, err := tx.ExecContext(ctx, "SELECT /* excalibase:platform */ set_config('lock_timeout', $1, true)", strconv.FormatInt(p.postgresLockMillis(), 10)); err != nil {
 		return fmt.Errorf(setLockTimeoutFormat, err)
 	}
 	if err := write(tx); err != nil {
