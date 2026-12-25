@@ -76,6 +76,7 @@ var unmarked = map[string]string{
 	"provisioner/docker_postgresql_log_login.go:SetLogLinePrefix:ExecInContainerStdin":  readAgain,
 	"provisioner/docker_postgresql_memory_guard.go:SetMemoryGuard:ExecInContainerStdin": readAgain,
 	"service/mysql_disk_guard.go:logins:mysqlBatch":                                     marked,
+	"service/mysql_disk_guard.go:unendedIfGivenBack:mysqlBatch":                         marked,
 	"service/mysql_disk_guard.go:sessions:mysqlBatch":                                   marked,
 	"service/mysql_disk_guard.go:endSessions:mysqlBatch":                                marked,
 	"service/mysql_disk_guard.go:giveRights:mysqlBatch":                                 marked,

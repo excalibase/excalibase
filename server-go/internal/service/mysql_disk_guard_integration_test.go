@@ -20,6 +20,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
@@ -69,14 +70,16 @@ func startGuardedMySQL(ctx context.Context, t *testing.T) *guardedMySQL {
 	if err := imagepull.EnsureLocal(ctx, testimages.MySQL84); err != nil {
 		t.Fatal(err)
 	}
-	server, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{Image: testimages.MySQL84, Env: map[string]string{"MYSQL_ROOT_PASSWORD": password},
-			Entrypoint: []string{"sh", "-c", "mkdir -p /mysql-credentials && printf '[client]\\nuser=root\\npassword=" + password +
-				"\\n' > " + provisioner.MOCOAdminDefaultsFile + " && exec docker-entrypoint.sh mysqld"},
-			// The first start runs a temporary server on port 0; only the real one logs 3306.
-			WaitingFor: wait.ForLog("ready for connections.*port: 3306 ").AsRegexp().WithStartupTimeout(8 * time.Minute)},
-		Started: true,
-	})
+	server, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{Image: testimages.MySQL84, Env: map[string]string{"MYSQL_ROOT_PASSWORD": password},
+				Entrypoint: []string{"sh", "-c", "mkdir -p /mysql-credentials && printf '[client]\\nuser=root\\npassword=" + password +
+					"\\n' > " + provisioner.MOCOAdminDefaultsFile + " && exec docker-entrypoint.sh mysqld"},
+				// The first start runs a temporary server on port 0; only the real one logs 3306.
+				WaitingFor: wait.ForLog("ready for connections.*port: 3306 ").AsRegexp().WithStartupTimeout(8 * time.Minute)},
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	testcontainers.CleanupContainer(t, server)
 	if err != nil {
 		t.Fatalf("start MySQL: %v", err)
@@ -142,6 +145,17 @@ func TestMySQLGuardEndsEverySessionOnARealServer(t *testing.T) {
 	}
 	if left := root(list); left != "" || !lab.writersEnded() {
 		t.Fatalf("sessions left %q, writers ended %v", left, lab.writersEnded())
+	}
+	// A reset grants everything again and a client connects before the next look.
+	again := provisioner.MySQLAccount(logins[0])
+	root("GRANT ALL PRIVILEGES ON `app\\_db`.* TO " + again + ";")
+	mysql.openSession(ctx, t, logins[0], password)
+	awaitSessions(t, 1, func() []string { return strings.Fields(root(list)) })
+	if err := lab.guard.takeRights(ctx, lab.inst, lab.mock.CRDs[sourceClusterKey]); err != nil {
+		t.Fatalf("take the rights again: %v", err)
+	}
+	if left := root(list); left != "" || !lab.writersEnded() {
+		t.Fatalf("after the grant: sessions left %q, writers ended %v", left, lab.writersEnded())
 	}
 	for _, name := range logins {
 		if grants := root("SHOW GRANTS FOR " + provisioner.MySQLAccount(name) + ";"); strings.Contains(grants, "INSERT") || !strings.Contains(grants, "DELETE") {

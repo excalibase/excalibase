@@ -285,6 +285,11 @@ func (g *MySQLDiskGuard) takeRights(ctx context.Context, inst *domain.DatabaseIn
 	if err != nil {
 		return err
 	}
+	// Noted before the rights are taken, so that a stop in between leaves the sessions still to be ended.
+	cluster, err = g.unendedIfGivenBack(ctx, inst, cluster, pod, users)
+	if err != nil {
+		return err
+	}
 	database := mysqlHeldDatabase(inst)
 	var sql strings.Builder
 	for _, user := range users {
@@ -303,6 +308,41 @@ func (g *MySQLDiskGuard) takeRights(ctx context.Context, inst *domain.DatabaseIn
 	}
 	state.WritersEnded = true
 	return g.write(ctx, inst, k8s.WithMySQLDiskReadOnly(cluster, state))
+}
+
+// unendedIfGivenBack notes the sessions as still to be ended when a password reset or a reconcile has
+// granted a login writing rights again since they were: one opened since began with them. It returns
+// the cluster to go on with.
+func (g *MySQLDiskGuard) unendedIfGivenBack(ctx context.Context, inst *domain.DatabaseInstance,
+	cluster *unstructured.Unstructured, pod string, users []mysqlLogin) (*unstructured.Unstructured, error) {
+	state, _ := k8s.ReadDiskReadOnly(cluster)
+	if !state.WritersEnded {
+		return cluster, nil
+	}
+	// The row the REVOKE takes from, named as the grant is.
+	database := strings.ReplaceAll(strings.Trim(mysqlHeldDatabase(inst), "`"), "'", "''")
+	out, err := g.adapter.mysqlBatch(ctx, inst.Namespace, pod,
+		"SELECT COUNT(*) FROM mysql.db WHERE User IN ('"+strings.Join(loginNames(users), "', '")+"') AND Db = '"+database+
+			"' AND 'Y' IN (Insert_priv, Update_priv, Create_priv, Create_tmp_table_priv, Alter_priv, Index_priv);\n")
+	if err != nil {
+		return nil, fmt.Errorf("look for writing rights given back: %w", err)
+	}
+	if strings.TrimSpace(out) == "0" {
+		return cluster, nil
+	}
+	state.WritersEnded = false
+	if err := g.write(ctx, inst, k8s.WithMySQLDiskReadOnly(cluster, state)); err != nil {
+		return nil, err
+	}
+	return g.adapter.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, cluster.GetName())
+}
+
+func loginNames(users []mysqlLogin) []string {
+	names := make([]string, len(users))
+	for i, user := range users {
+		names[i] = user.name
+	}
+	return names
 }
 
 type mysqlLogin struct{ name, account string }
@@ -333,6 +373,9 @@ func (g *MySQLDiskGuard) logins(ctx context.Context, namespace, pod string) ([]m
 // mysqlEndSessionTries bounds one look's tries at ending the sessions; the next look tries again.
 const mysqlEndSessionTries = 5
 
+// mysqlEndSessionPause is given a killed session to roll back and leave before the next list.
+const mysqlEndSessionPause = 300 * time.Millisecond
+
 // endSessions ends every session the customer's logins had when first listed, which is after the
 // rights were taken away. One opened later cannot write, so a client that reconnects is left alone.
 func (g *MySQLDiskGuard) endSessions(ctx context.Context, namespace, pod string, users []mysqlLogin) error {
@@ -349,6 +392,11 @@ func (g *MySQLDiskGuard) endSessions(ctx context.Context, namespace, pod string,
 		if err != nil && !strings.Contains(err.Error(), "Unknown thread") {
 			return fmt.Errorf("end the open sessions: %w", err)
 		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(mysqlEndSessionPause):
+		}
 		open, err := g.sessions(ctx, namespace, pod, users)
 		if err != nil {
 			return err
@@ -359,12 +407,8 @@ func (g *MySQLDiskGuard) endSessions(ctx context.Context, namespace, pod string,
 }
 
 func (g *MySQLDiskGuard) sessions(ctx context.Context, namespace, pod string, users []mysqlLogin) ([]int64, error) {
-	names := make([]string, len(users))
-	for i, user := range users {
-		names[i] = user.name
-	}
 	out, err := g.adapter.mysqlBatch(ctx, namespace, pod,
-		"SELECT ID FROM information_schema.processlist WHERE USER IN ('"+strings.Join(names, "', '")+"');\n")
+		"SELECT ID FROM information_schema.processlist WHERE USER IN ('"+strings.Join(loginNames(users), "', '")+"');\n")
 	if err != nil {
 		return nil, fmt.Errorf("list the open sessions: %w", err)
 	}

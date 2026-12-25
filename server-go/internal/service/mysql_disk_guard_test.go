@@ -21,6 +21,8 @@ type guardPods struct {
 	ran                  []string
 	broken               bool
 	seen                 int
+	// granted says a login holds a writing right on the database again.
+	granted bool
 }
 
 func (p *guardPods) StreamExecInPod(_ context.Context, _, _, _ string, cmd []string, stdin io.Reader, stdout io.Writer) error {
@@ -38,10 +40,16 @@ func (p *guardPods) answer(cmd []string, stdin io.Reader, stdout io.Writer) erro
 		content, _ := io.ReadAll(stdin)
 		input = string(content)
 	}
+	if strings.HasPrefix(input, "REVOKE") {
+		p.granted = false
+	}
 	switch {
 	case stdin == nil && cmd[0] == "sh":
 		_, err := fmt.Fprintf(stdout, "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x %d %d %d 50%% /var/lib/mysql\n%d\n%d\n",
 			8*gib/1024, (8*gib-p.free)/1024, p.free/1024, p.data/1024, p.dataFree)
+		return err
+	case strings.Contains(input, "FROM mysql.db"):
+		_, err := io.WriteString(stdout, map[bool]string{true: "3\n", false: "0\n"}[p.granted])
 		return err
 	case strings.Contains(input, "FROM mysql.user"):
 		_, err := io.WriteString(stdout, strings.Join(p.users, "\n")+"\n")
