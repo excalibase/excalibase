@@ -141,3 +141,27 @@ func TestMySQLWindowNamesTheStretchesThatWereNotSaved(t *testing.T) {
 		t.Fatalf("gaps %+v where everything was saved", whole.Gaps)
 	}
 }
+
+// EXC-1268: the copy of a restored database that was then removed holds nothing of the database that stands. No
+// time leads to it and the window does not reach it; named, it is still restored.
+func TestMySQLDiscardedCopyIsRestoredOnlyByName(t *testing.T) {
+	backups := readMySQLBackups(catalogKeys(), catalogPrefix)
+	backups[2].Discarded = true
+	window, _ := mysqlRestoreWindow(backups, nil)
+	if !window.Latest.Equal(at(6, 0)) {
+		t.Fatalf("the window reaches %s, into the removed database", window.Latest)
+	}
+	if got, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{}); err != nil || !got.Equal(at(6, 0)) {
+		t.Fatalf("latest %v %v", got, err)
+	}
+	if _, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{TargetTime: zoned(at(12, 0))}); err == nil {
+		t.Fatal("a time led to the removed database")
+	}
+	got, err := resolveMySQLRestorePoint(backups, nil, domain.RestoreRequest{BackupID: "20261011-120000"})
+	if err != nil || !got.Equal(at(12, 0)) {
+		t.Fatalf("by name %v %v", got, err)
+	}
+	if point, tail, err := mysqlRestoreAt(backups, nil, got); err != nil || tail != nil || !point.Equal(at(12, 0)) {
+		t.Fatalf("by name restores at %v %v %v", point, tail, err)
+	}
+}

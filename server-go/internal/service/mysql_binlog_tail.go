@@ -36,6 +36,9 @@ func (a *MySQLBackupAdapter) catalog(ctx context.Context, inst *domain.DatabaseI
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := a.markDiscarded(ctx, inst, backups); err != nil {
+		return nil, nil, err
+	}
 	marks := map[string]mysqlShipMark{}
 	var store *domain.S3Credentials
 	var objects mysqlObjectStore
@@ -60,12 +63,39 @@ func (a *MySQLBackupAdapter) catalog(ctx context.Context, inst *domain.DatabaseI
 	return backups, marks, nil
 }
 
+// markDiscarded marks the runs that copied a database a restore then removed.
+func (a *MySQLBackupAdapter) markDiscarded(ctx context.Context, inst *domain.DatabaseInstance, backups []mysqlBackup) error {
+	copies, _ := sinceRestore(inst.RollbackLog)
+	removed := false
+	for _, kind := range copies {
+		removed = removed || kind == restoreCopyChecked
+	}
+	if !removed {
+		return nil
+	}
+	jobs, err := a.backupJobs(ctx, inst)
+	if err != nil {
+		return err
+	}
+	listed, err := a.manualRuns(ctx, inst.ProjectID, completedMySQLBackups(backups), jobs)
+	if err != nil {
+		return err
+	}
+	for i := range backups {
+		backups[i].Discarded = copies[listed[backups[i].ID]] == restoreCopyChecked
+	}
+	return nil
+}
+
 // mysqlRestoreAt is where MOCO restores to for point and the tail replayed
 // after it, nil when MOCO reaches the point itself.
 func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point time.Time) (time.Time, *mysqlTail, error) {
 	var base mysqlBackup
 	var next time.Time
 	for _, backup := range completedMySQLBackups(backups) {
+		if backup.Discarded && !backup.At.Equal(point) {
+			continue
+		}
 		if backup.At.After(point) {
 			next = backup.At
 			break

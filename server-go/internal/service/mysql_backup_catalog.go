@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -84,6 +85,8 @@ type mysqlBackup struct {
 	// name, and ShipMark the key of how far they reach (EXC-587).
 	Shipped  map[string]StoredObject
 	ShipMark string
+	// Discarded is a copy of a database a restore removed: it is restored only by name (EXC-1268).
+	Discarded bool
 }
 
 // readMySQLBackups groups the keys under prefix into runs, oldest first.
@@ -188,10 +191,15 @@ func completedMySQLBackups(backups []mysqlBackup) []mysqlBackup {
 	return completed
 }
 
+// keptMySQLBackups are the runs a time can lead to.
+func keptMySQLBackups(backups []mysqlBackup) []mysqlBackup {
+	return slices.DeleteFunc(slices.Clone(backups), func(backup mysqlBackup) bool { return backup.Discarded })
+}
+
 // mysqlRestoreWindow reaches from the first run to the newest run or, past
 // it, to the last ship of that run's binlogs (EXC-587).
 func mysqlRestoreWindow(backups []mysqlBackup, marks map[string]mysqlShipMark) (RestoreWindow, bool) {
-	completed := completedMySQLBackups(backups)
+	completed := keptMySQLBackups(completedMySQLBackups(backups))
 	if len(completed) == 0 {
 		return RestoreWindow{}, false
 	}
@@ -214,7 +222,7 @@ func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipM
 	}
 	completed := completedMySQLBackups(backups)
 	window, ok := mysqlRestoreWindow(completed, marks)
-	if !ok {
+	if !ok && req.BackupID == "" {
 		return time.Time{}, &RestoreTargetError{"this project has no completed backup to restore from yet"}
 	}
 	switch {
@@ -226,7 +234,7 @@ func resolveMySQLRestorePoint(backups []mysqlBackup, marks map[string]mysqlShipM
 		}
 		return time.Time{}, unknownBackup(req.BackupID)
 	case req.TargetTime != nil:
-		return pointInWindow(completed, marks, window, req.TargetTime.Time)
+		return pointInWindow(keptMySQLBackups(completed), marks, window, req.TargetTime.Time)
 	}
 	return window.Latest, nil
 }
