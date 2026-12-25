@@ -63,7 +63,7 @@ export interface MigrationPlanItem {
   version: string;
   name?: string;
   checksum: string;
-  state: 'pending' | 'applied' | 'drifted';
+  state: 'pending' | 'applied' | 'drifted' | 'outcome unknown';
   appliedChecksum?: string;
   advice?: SqlFinding[];
   safeSql?: string;

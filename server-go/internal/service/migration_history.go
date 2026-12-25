@@ -39,6 +39,9 @@ type MigrationHistoryStore interface {
 	// Settle replaces a RUNNING record by its final form. It reports false, writing nothing, when the row is
 	// missing or no longer RUNNING: the first settlement stays.
 	Settle(ctx context.Context, record domain.MigrationRecord) (bool, error)
+	// Resolve replaces a record whose outcome is unknown with what the database has since said; false means it no
+	// longer is unknown.
+	Resolve(ctx context.Context, record domain.MigrationRecord) (bool, error)
 	// Heartbeat moves the heartbeat of a RUNNING record, and reports false when the row is no longer RUNNING.
 	Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error)
 	// ListRunning is every RUNNING record of every project.
@@ -185,6 +188,10 @@ func (h *MigrationHistory) CopyMigrationHistory(ctx context.Context, sourceID, t
 	}
 	// A run belongs to the database it started on; the copy's reaper would settle it for a database that never ran it.
 	records = slices.DeleteFunc(records, func(r domain.MigrationRecord) bool { return r.Status == migrationStatusRunning })
+	// A transaction id means nothing in the copy's database: its unexplained runs stay unexplained.
+	for i := range records {
+		records[i].TransactionID, records[i].TransactionDatabase = "", ""
+	}
 	if err := h.table.ReplaceAll(ctx, targetID, records); err != nil {
 		return fmt.Errorf("place migration history of %s: %w", targetID, err)
 	}
@@ -203,6 +210,11 @@ func (h *MigrationHistory) Get(ctx context.Context, projectID, id string) (*doma
 // Settle saves the final form of a RUNNING record; false means another settler was first.
 func (h *MigrationHistory) Settle(ctx context.Context, record domain.MigrationRecord) (bool, error) {
 	return h.table.Settle(ctx, record)
+}
+
+// Resolve saves what the database said about a record whose outcome was unknown; false means another was first.
+func (h *MigrationHistory) Resolve(ctx context.Context, record domain.MigrationRecord) (bool, error) {
+	return h.table.Resolve(ctx, record)
 }
 
 // Heartbeat marks a RUNNING record alive; false means it is no longer RUNNING.

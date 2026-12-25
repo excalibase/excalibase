@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -20,8 +19,9 @@ import (
 var (
 	ErrMigrationApplied        = errors.New("migration version already applied")
 	ErrMigrationDrift          = errors.New("migration version was applied with different SQL")
-	ErrMigrationOutcomeUnknown = errors.New("an earlier run of this version may have been applied; check your schema and data, " +
-		"and run it under a new version if it was not")
+	ErrMigrationOutcomeUnknown = errors.New("an earlier run of this version may or may not have been applied, and the database " +
+		"cannot say which right now. Try again later. If it stays so, look at your schema and data: if the change is " +
+		"there, do not run it again; if it is not, run it under a new version")
 	ErrMigrationBusy        = errors.New("another migration is running on this database")
 	ErrMigrationInvalid     = errors.New("invalid migration")
 	ErrMigrationNotRecorded = errors.New("migration applied but was not recorded")
@@ -63,11 +63,6 @@ func appliedVersion(history []domain.MigrationRecord, version string) *domain.Mi
 		}
 	}
 	return nil
-}
-
-// mayHaveApplied is whether a run of the version ended without anyone knowing if it committed.
-func mayHaveApplied(history []domain.MigrationRecord, version string) bool {
-	return slices.ContainsFunc(history, func(r domain.MigrationRecord) bool { return r.OutcomeUnknown && r.Version == version })
 }
 
 // refuseRepeat is why a versioned migration may not run again, or nil when it may.
@@ -167,7 +162,8 @@ func namesRun(held *domain.MigrationRecord, req domain.MigrationRequest) bool {
 }
 
 // PlanMigrations reads candidate migrations against the history and runs nothing: each is pending, applied, or
-// drifted (its version was applied with other SQL). A pending one carries the checker's advice.
+// drifted (its version was applied with other SQL). One whose earlier run the database cannot yet explain is
+// outcome unknown. A pending one carries the checker's advice.
 func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string, items []domain.MigrationRequest) ([]domain.MigrationPlanItem, error) {
 	if err := validatePlan(items); err != nil {
 		return nil, err
@@ -176,7 +172,11 @@ func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string,
 	if err != nil || inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
-	history, err := s.history.List(ctx, projectID)
+	versions := make([]string, 0, len(items))
+	for _, item := range items {
+		versions = append(versions, strings.TrimSpace(item.Version))
+	}
+	history, err := s.explainedHistory(ctx, inst, versions...)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +190,8 @@ func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string,
 			if !checksumMatches(held.Checksum, entry.Checksum) {
 				entry.State, entry.AppliedChecksum = domain.MigrationDrifted, held.Checksum
 			}
+		} else if mayHaveApplied(history, item.Version) {
+			entry.State = domain.MigrationOutcomeUnknown
 		} else {
 			entry.Advice, entry.SafeSQL = migrationAdvice(inst.DBType, item.SQL, true)
 		}

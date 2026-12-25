@@ -150,6 +150,23 @@ func (t *MigrationHistoryTable) Settle(ctx context.Context, record domain.Migrat
 	return rows == 1, err
 }
 
+// Resolve writes over a record whose outcome is unknown, in one statement that checks it still is, so a later
+// answer cannot replace an earlier one.
+func (t *MigrationHistoryTable) Resolve(ctx context.Context, record domain.MigrationRecord) (bool, error) {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return false, fmt.Errorf("marshal migration record %s: %w", record.ID, err)
+	}
+	res, err := t.db.ExecContext(ctx,
+		`UPDATE migration_history_records SET record = $3 WHERE project_id = $1 AND id = $2 AND record->>'outcomeUnknown' = 'true'`,
+		record.ProjectID, record.ID, data)
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows == 1, err
+}
+
 // Heartbeat sets only heartbeatAt of a RUNNING row, so it never undoes a settlement made in between.
 func (t *MigrationHistoryTable) Heartbeat(ctx context.Context, projectID, id string, at time.Time) (bool, error) {
 	stamp, err := json.Marshal(domain.UTCTime{Time: at})

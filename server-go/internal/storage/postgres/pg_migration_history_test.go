@@ -204,3 +204,27 @@ func TestMigrationHistoryTable_ListRunningIsEveryProjectsRunningRecordsOnly(t *t
 		t.Fatalf("got %d running, %v", len(got), err)
 	}
 }
+
+func TestMigrationHistoryTable_ResolveReplacesOnlyARecordWhoseOutcomeIsUnknownOnce(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	record := domain.MigrationRecord{ProjectID: "p", ID: "mig-1", Version: "V1", Status: "FAILED", OutcomeUnknown: true, TransactionID: "742"}
+	if _, err := table.Insert(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	settled := record
+	settled.Status, settled.OutcomeUnknown = "APPLIED", false
+
+	first, err := table.Resolve(ctx, settled)
+	if err != nil || !first {
+		t.Fatalf("resolve = %v, %v", first, err)
+	}
+	late := settled
+	late.Status = "FAILED"
+	if again, err := table.Resolve(ctx, late); err != nil || again {
+		t.Fatalf("a second resolve = %v, %v", again, err)
+	}
+	if got, _ := table.Get(ctx, "p", "mig-1"); got == nil || got.Status != "APPLIED" || got.TransactionID != "742" {
+		t.Errorf("record = %+v", got)
+	}
+}

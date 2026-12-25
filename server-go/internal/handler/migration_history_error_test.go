@@ -36,6 +36,9 @@ func (brokenHistoryTable) Get(context.Context, string, string) (*domain.Migratio
 func (brokenHistoryTable) Settle(context.Context, domain.MigrationRecord) (bool, error) {
 	return false, errHistoryDown
 }
+func (brokenHistoryTable) Resolve(context.Context, domain.MigrationRecord) (bool, error) {
+	return false, errHistoryDown
+}
 func (brokenHistoryTable) Heartbeat(context.Context, string, string, time.Time) (bool, error) {
 	return false, errHistoryDown
 }

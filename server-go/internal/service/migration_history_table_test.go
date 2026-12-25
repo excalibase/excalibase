@@ -328,6 +328,10 @@ func (f failingTable) Get(context.Context, string, string) (*domain.MigrationRec
 func (f failingTable) Settle(context.Context, domain.MigrationRecord) (bool, error) {
 	return false, f.err
 }
+func (f failingTable) Resolve(context.Context, domain.MigrationRecord) (bool, error) {
+	return false, f.err
+}
+
 func (f failingTable) Heartbeat(context.Context, string, string, time.Time) (bool, error) {
 	return false, f.err
 }

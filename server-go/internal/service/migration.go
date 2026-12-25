@@ -63,6 +63,8 @@ type MigrationService struct {
 	// open takes the lock on a project's database; terminate ends the backends a run left behind. Tests replace both.
 	open      func(ctx context.Context, inst *domain.DatabaseInstance) (migrationSession, error)
 	terminate func(ctx context.Context, inst *domain.DatabaseInstance, tag string) ([]reapedBackend, error)
+	// ask is what a project's database says happened to a transaction. Tests replace it.
+	ask func(ctx context.Context, inst *domain.DatabaseInstance, ref schema.TransactionRef) schema.TransactionOutcome
 
 	runsMu  sync.Mutex
 	runs    map[string]*migrationRun
@@ -109,6 +111,7 @@ func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultCli
 	}
 	s.open = s.openPostgresSession
 	s.terminate = s.terminatePostgresBackends
+	s.ask = s.askPostgres
 	return s
 }
 
@@ -242,7 +245,7 @@ func (s *MigrationService) begin(ctx context.Context, inst *domain.DatabaseInsta
 	if held, err := s.attachRunning(ctx, inst.ProjectID, req); held != nil || err != nil {
 		return nil, held, err
 	}
-	if err := s.refuseRepeat(ctx, inst.ProjectID, req); err != nil {
+	if err := s.refuseRepeat(ctx, inst, req); err != nil {
 		return nil, nil, err
 	}
 	now := s.now()
@@ -328,11 +331,11 @@ func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) 
 	}
 }
 
-func (s *MigrationService) refuseRepeat(ctx context.Context, projectID string, req domain.MigrationRequest) error {
+func (s *MigrationService) refuseRepeat(ctx context.Context, inst *domain.DatabaseInstance, req domain.MigrationRequest) error {
 	if req.Version == "" {
 		return nil
 	}
-	history, err := s.history.List(ctx, projectID)
+	history, err := s.explainedHistory(ctx, inst, req.Version)
 	if err != nil {
 		return err
 	}

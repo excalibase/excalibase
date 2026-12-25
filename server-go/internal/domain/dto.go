@@ -618,11 +618,15 @@ type MigrationRecord struct {
 	Atomic      bool     `json:"atomic,omitempty"`
 	// OutcomeUnknown is a run whose COMMIT got no answer: its version is not run again by itself.
 	OutcomeUnknown bool `json:"outcomeUnknown,omitempty"`
+	// TransactionID and TransactionDatabase name that run's transaction, so the database can still be asked.
+	TransactionID       string `json:"transactionId,omitempty"`
+	TransactionDatabase string `json:"transactionDatabase,omitempty"`
 }
 
 // Public is the record as a customer sees it: without the service's own bookkeeping.
 func (r MigrationRecord) Public() MigrationRecord {
 	r.HeartbeatAt, r.Replica, r.Atomic, r.OutcomeUnknown = nil, "", false, false
+	r.TransactionID, r.TransactionDatabase = "", ""
 	return r
 }
 
@@ -644,6 +648,8 @@ const (
 	MigrationPending = "pending"
 	MigrationApplied = "applied"
 	MigrationDrifted = "drifted"
+	// MigrationOutcomeUnknown is a version whose run may or may not have committed.
+	MigrationOutcomeUnknown = "outcome unknown"
 )
 
 // MigrationPlanItem is one candidate migration read against the history. Nothing ran: Advice is what the

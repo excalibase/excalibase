@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
 	"time"
@@ -43,6 +44,12 @@ func (p LockPolicy) ExecPostgresAtomicWithin(ctx context.Context, db *sql.DB, sc
 		affected, execErr = execInTx(ctx, conn, settings, script)
 		return execErr
 	})
+	var lost *CommitUnknownError
+	if errors.As(err, &lost) {
+		// The commit was ours and has closed or spoiled conn: give its place back before asking on another.
+		_ = conn.Close()
+		return affected, settleCommit(ctx, db, lost)
+	}
 	if err != nil {
 		return affected, AsStatementTimeout(err, named)
 	}
@@ -83,7 +90,7 @@ func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script str
 		return 0, err
 	}
 	affected, _ := result.RowsAffected()
-	return affected, commitOutcome(tx.Commit())
+	return affected, commitTx(ctx, tx)
 }
 
 const resetAtomicSessionSQL = "RESET lock_timeout; RESET standard_conforming_strings"
