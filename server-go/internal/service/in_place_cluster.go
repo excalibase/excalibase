@@ -82,10 +82,10 @@ func deleteCluster(ctx context.Context, kube k8s.KubeClient, poller provisioner.
 	return nil
 }
 
-// replacementTemplate is the definition the replacement is built from: the one
-// an earlier replace saved before it deleted the cluster, or else the live
-// cluster, saved now. A definition whose own cluster is still running was
-// saved by a replace that deleted nothing, and is updated where it lies.
+// replacementTemplate is the definition the replacement is built from: the live
+// cluster, saved now, so that a change made to it since an earlier replace is
+// kept (EXC-1219). The saved one is used when no cluster is left to read: none,
+// or one that is going.
 func replacementTemplate(ctx context.Context, kube k8s.KubeClient, gvr schema.GroupVersionResource, inst *domain.DatabaseInstance, name string) (*unstructured.Unstructured, error) {
 	secretName := inPlaceTemplateSecret(inst.Infra)
 	saved, err := savedTemplate(ctx, kube, inst.Namespace, secretName)
@@ -96,9 +96,7 @@ func replacementTemplate(ctx context.Context, kube k8s.KubeClient, gvr schema.Gr
 	if err != nil {
 		return nil, fmt.Errorf("read the project's cluster: %w", err)
 	}
-	// A cluster that is going is not running: its saved definition is all that is left of it.
-	stale := saved != nil && live != nil && live.GetDeletionTimestamp() == nil && live.GetUID() != "" && live.GetUID() == saved.GetUID()
-	if saved != nil && !stale {
+	if saved != nil && (live == nil || live.GetDeletionTimestamp() != nil) {
 		return saved, nil
 	}
 	if live == nil {
@@ -109,7 +107,7 @@ func replacementTemplate(ctx context.Context, kube k8s.KubeClient, gvr schema.Gr
 		return nil, fmt.Errorf("save the cluster definition: %w", err)
 	}
 	write := kube.CreateSecret
-	if stale {
+	if saved != nil {
 		write = kube.UpdateSecret
 	}
 	if err := write(ctx, inst.Namespace, secretName, map[string][]byte{inPlaceTemplateKey: raw}); err != nil {

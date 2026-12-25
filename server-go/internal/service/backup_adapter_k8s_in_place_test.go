@@ -287,3 +287,21 @@ func TestReplaceDatabaseDoesNotDeleteWhenTheSecretsCannotBeKept(t *testing.T) {
 		t.Error("deleting the cluster would take the CA every client certificate is signed by")
 	}
 }
+
+// A replace after a failed one is built from the cluster as it stands, not as it stood before that one.
+func TestReplaceDatabaseKeepsAChangeMadeSinceTheDefinitionWasSaved(t *testing.T) {
+	adapter, mock := inPlaceAdapter(t, "completed")
+	saved, _ := json.Marshal(mock.CRDs[srcCluster].Object)
+	mock.Secrets["org-src/"+inPlaceTemplateSecret(domain.NewInfraNames("src"))] = map[string][]byte{inPlaceTemplateKey: saved}
+	changed := mock.CRDs[srcCluster].DeepCopy()
+	changed.SetUID("rebuilt-since")
+	changed.SetAnnotations(map[string]string{"changed-since": "yes"})
+	mock.CRDs[srcCluster] = changed
+
+	if err := adapter.ReplaceDatabase(context.Background(), backedUpSource(), nil); err != nil {
+		t.Fatalf("ReplaceDatabase: %v", err)
+	}
+	if got := mock.CRDs[srcCluster].GetAnnotations()["changed-since"]; got != "yes" {
+		t.Errorf("the change is gone: %v", mock.CRDs[srcCluster].GetAnnotations())
+	}
+}
