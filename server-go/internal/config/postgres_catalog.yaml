@@ -27,6 +27,11 @@
 # workflow prints the digest it pushed and fails if it is not the one recorded
 # here, so the file cannot quietly fall behind the registry.
 #
+# serverVersion is the minor release `image` runs. A new minor is a layer on the
+# pinned image (.github/workflows/postgres-image-os-patch.yml) that moves the
+# server, its client and Debian's security packages and leaves every extension
+# at its version; running databases take it in their maintenance window.
+#
 # documentdb records whether the image for that major carries the DocumentDB
 # extension, and every `true` here was proven, not assumed: the image was
 # built, started, and made to create a collection, insert a document and read
@@ -73,17 +78,21 @@ documentDBGatewayImageTag: "0.117.0"
 majors:
   - major: "14"
     baseImage: ghcr.io/cloudnative-pg/postgresql@sha256:5e16b178b239f3e6854ae86ce9190b151c0aa30f7f99014659ba24e1a6885084
-    image: excalibase/postgresql@sha256:09178c11b8ad8cf4e4eb4011d1475459a6d472fb3163c5ed8ac7debc71f5745b
+    image: excalibase/postgresql@sha256:75d758ef474d5e6d187960a2c03aed16d6d6b7d5b46d6bade8586176676f9411
+    serverVersion: "14.25"
     documentdb: false
   - major: "15"
     baseImage: ghcr.io/cloudnative-pg/postgresql@sha256:6cca69b026405a5cc8593b6bf2a095010fad51ba338a368a3b5305c1c2c77cf6
-    image: excalibase/postgresql@sha256:36f03348d67fddc50692e8bb308a4572eafca62bd90bfaeab60bc1e8c4549ed1
+    image: excalibase/postgresql@sha256:459e80259c10d6887cf8d32367f99a84afa8dd33f546343d388f77e90d4b5e69
+    serverVersion: "15.20"
     documentdb: true
   - major: "16"
     baseImage: ghcr.io/cloudnative-pg/postgresql@sha256:da9f3d23790ccd052fb4f9620ab0c71eb1c3896c3a1189381c47e8b5f681768d
-    image: excalibase/postgresql@sha256:dcac3cad1a0950104f6cad9bcba2a55b135c4511b9329ab1b880096d8b9211fa
+    image: excalibase/postgresql@sha256:f6ff96c2e17078fb1e3662bf3be137919751901391fc2333f2fca991f8fa5259
+    serverVersion: "16.16"
     documentdb: true
   - major: "17"
     baseImage: ghcr.io/cloudnative-pg/postgresql@sha256:9f9286957d1030e0b5964804b557c635603a296d26c6212372f9d416ebb6f168
-    image: excalibase/postgresql@sha256:78ed31b7fbf9a07375ff22aee8da3e12c072cd72c5f5464cd0df2c390b1bb664
+    image: excalibase/postgresql@sha256:c0bd8c6d17d9431410d596a73c25acd79c517a501cedaecd6ca2c53b88348fe4
+    serverVersion: "17.12"
     documentdb: true
