@@ -303,8 +303,9 @@ describe('ProjectServicesPage', () => {
   test('a MySQL project has no Postgres-only cluster settings in its database panel', async () => {
     stub({ project: project({ databaseType: 'MYSQL' }) });
     renderAt('/project/p1?service=database&tab=settings');
-    expect(await screen.findByTestId('db-settings')).toBeInTheDocument();
-    expect(screen.queryByTestId('cluster-settings-card')).not.toBeInTheDocument();
+    const card = await screen.findByTestId('cluster-settings-card');
+    expect(card).toHaveTextContent('Disk');
+    expect(card).not.toHaveTextContent('Postgres');
   });
 
   test('the database settings tab shows the maintenance card where updates run (EXC-902)', async () => {
