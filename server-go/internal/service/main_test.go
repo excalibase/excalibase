@@ -14,6 +14,9 @@ import (
 // unpublished major on purpose; these suites are about everything downstream
 // of that, so they run against a catalogue whose majors are all published.
 // The refusals themselves are covered in internal/config.
+// atExit holds what a build-tagged file needs removed after the run.
+var atExit []func()
+
 func TestMain(m *testing.M) {
 	restore := config.PublishPostgresCatalogForTest()
 	code := m.Run()
@@ -21,6 +24,9 @@ func TestMain(m *testing.M) {
 	for _, refusal := range proxyexec.Refusals() {
 		fmt.Fprintln(os.Stderr, "FAIL:", refusal)
 		code = 1
+	}
+	for _, remove := range atExit {
+		remove()
 	}
 	restore()
 	os.Exit(code)

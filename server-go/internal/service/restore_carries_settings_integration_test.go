@@ -58,7 +58,7 @@ func TestSingleHostRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 	seedProjectOwner(ctx, t, srcID, pgPwd)
 	_ = dockerExecPSQL(ctx, srcID, pgPwd, "CHECKPOINT;")
 
-	platform := startPlatformPostgres(ctx, t)
+	platform := startPlatformPostgres(t)
 	bucket := "excalibase-restore-settings"
 	history := NewMigrationHistory(pgstore.NewMigrationHistoryTable(platform), t.TempDir())
 	adapter, _ := newRestoreAdapterOn(t, newLocalStackUploader(ctx, t, bucket), bucket, platform, platform, history)
@@ -190,7 +190,7 @@ func TestHostMySQLRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 	if err := mysqlProv.EnsurePlatformUsers(ctx, result.Namespace, source, "shop", passwords); err != nil {
 		t.Fatalf("EnsurePlatformUsers: %v", err)
 	}
-	platform := startPlatformPostgres(ctx, t)
+	platform := startPlatformPostgres(t)
 	inst := &domain.DatabaseInstance{ProjectID: source, OrgID: "org1", DBType: domain.MySQL, DeploymentMode: domain.ModeDocker,
 		Tier: domain.Standard, Namespace: result.Namespace, Host: result.Host, DatabaseName: "shop", MySQLVersion: config.DefaultMySQLVersion(), Status: "ACTIVE"}
 	if err := platform.Create(inst); err != nil {

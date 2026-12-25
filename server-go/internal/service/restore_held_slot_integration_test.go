@@ -24,7 +24,7 @@ import (
 func TestARunningCopyRunsOnItsOwnSlot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	platform := startPlatformPostgres(ctx, t)
+	platform := startPlatformPostgres(t)
 	one := 1
 	source := &domain.DatabaseInstance{
 		Copies:    &one,
