@@ -115,10 +115,22 @@ func TestAClusterRefusesAnLSNOnlyNewerBackupsCouldServe(t *testing.T) {
 	if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), later); err != nil {
 		t.Errorf("an LSN after the backup: %v", err)
 	}
-	// A backup that does not say where it ended is left to the operator.
-	withSourceBackup(mock, backupOfMajor("silent", 17, "20261006T120000"))
-	if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), domain.RestoreRequest{TargetLSN: "0/5000028"}); err != nil {
-		t.Errorf("one of them says nothing: %v", err)
+	// A backup that does not say where it ended cannot be compared: without a backup named that is refused, with
+	// the way out, and a named one is left to the operator.
+	silent := backupOfMajor("silent", 17, "20261006T120000")
+	unstructured.RemoveNestedField(silent.Object, "status", "endLSN")
+	withSourceBackup(mock, silent)
+	unsure := domain.RestoreRequest{TargetLSN: "0/5000028"}
+	requireRefusedPosition(t, "one of them says nothing", adapter.CheckRestoreTarget(ctx, backedUpSource(), unsure), positionBackupUnplaced)
+	_, err := adapter.InPlaceRecoveryTarget(ctx, backedUpSource(), unsure)
+	requireRefusedPosition(t, "in place, one of them says nothing", err, positionBackupUnplaced)
+	unsure.BackupID = "silent"
+	if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), unsure); err != nil {
+		t.Errorf("the silent one named: %v", err)
+	}
+	// One that is known to have ended before it serves it, whatever the others say.
+	if err := adapter.CheckRestoreTarget(ctx, backedUpSource(), domain.RestoreRequest{TargetLSN: "0/9000028"}); err != nil {
+		t.Errorf("after a known one: %v", err)
 	}
 }
 

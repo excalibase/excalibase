@@ -26,6 +26,8 @@ const (
 		"choose a time, or an earlier backup"
 	positionBackupTooNew = "no backup that could be used was taken before that position, and a later one cannot " +
 		"be replayed back to it; choose a time, or an earlier backup"
+	positionBackupUnplaced = "a backup of this project does not record where it ended, so nothing shows that one precedes " +
+		"that position; name the backup taken before it together with it, or choose a time"
 )
 
 func byPosition(req domain.RestoreRequest) bool {
@@ -227,38 +229,51 @@ func (a *K8sBackupAdapter) completedOnMajor(ctx context.Context, src *domain.Dat
 	return kept, nil
 }
 
-// refuseLSNBeforeEveryBackup refuses an LSN that the backup named for it, or else every completed backup of the
-// running major, ended after. A Backup that does not say where it ended is left to the operator.
+// refuseLSNBeforeEveryBackup refuses an LSN that no completed backup of the running major is known to have ended
+// before: CloudNativePG starts from none that did not (barman-cloud, findClosestBackupFromTargetLSN), and would
+// say so only once the database being replaced is gone. A named backup is refused only where it ended after it.
+// Timelines are not compared: with no targetTLI the operator takes a backup of any.
 func (a *K8sBackupAdapter) refuseLSNBeforeEveryBackup(ctx context.Context, src *domain.DatabaseInstance, req domain.RestoreRequest) error {
 	wanted, err := parseLSN(req.TargetLSN)
 	if err != nil {
 		return nil
 	}
-	names := []string{req.BackupID}
-	if req.BackupID == "" {
-		completed, err := a.completedOnMajor(ctx, src)
-		if err != nil {
+	if req.BackupID != "" {
+		end, known, err := a.backupEndLSN(ctx, src, req.BackupID)
+		if err != nil || !known || end <= wanted {
 			return err
 		}
-		if len(completed) == 0 {
-			return &RestoreTargetError{Message: positionNoBackup}
+		return &RestoreTargetError{Message: positionBackupTooNew}
+	}
+	completed, err := a.completedOnMajor(ctx, src)
+	if err != nil {
+		return err
+	}
+	if len(completed) == 0 {
+		return &RestoreTargetError{Message: positionNoBackup}
+	}
+	refusal := positionBackupTooNew
+	for _, backup := range completed {
+		end, known, err := a.backupEndLSN(ctx, src, backup.ID)
+		if err != nil || (known && end < wanted) {
+			return err
 		}
-		names = names[:0]
-		for _, backup := range completed {
-			names = append(names, backup.ID)
+		if !known {
+			refusal = positionBackupUnplaced
 		}
 	}
-	for _, name := range names {
-		obj, err := a.k8sClient.GetCRD(ctx, k8s.CNPGBackupGVR, src.Namespace, name)
-		if err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrRestoreBackupUnusable, name, err)
-		}
-		text, _, _ := unstructured.NestedString(obj.Object, cnpgStatusField, "endLSN")
-		if end, err := parseLSN(text); err != nil || end <= wanted {
-			return nil
-		}
+	return &RestoreTargetError{Message: refusal}
+}
+
+// backupEndLSN is where a Backup says it ended; known is false where it does not say.
+func (a *K8sBackupAdapter) backupEndLSN(ctx context.Context, src *domain.DatabaseInstance, name string) (end uint64, known bool, err error) {
+	obj, err := a.k8sClient.GetCRD(ctx, k8s.CNPGBackupGVR, src.Namespace, name)
+	if err != nil {
+		return 0, false, fmt.Errorf("%w: %s: %w", ErrRestoreBackupUnusable, name, err)
 	}
-	return &RestoreTargetError{Message: positionBackupTooNew}
+	text, _, _ := unstructured.NestedString(obj.Object, cnpgStatusField, "endLSN")
+	end, parseErr := parseLSN(text)
+	return end, parseErr == nil, nil
 }
 
 // refuseUnknownBackup refuses a named backup that is not a completed one of this project (EXC-1284). One
