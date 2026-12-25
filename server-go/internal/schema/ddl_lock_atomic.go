@@ -48,7 +48,7 @@ func (p LockPolicy) ExecPostgresAtomicWithin(ctx context.Context, db *sql.DB, sc
 	if errors.As(err, &lost) {
 		// The commit was ours and has closed or spoiled conn: give its place back before asking on another.
 		_ = conn.Close()
-		return affected, settleCommit(ctx, db, lost)
+		return affected, p.settleCommit(ctx, db, lost)
 	}
 	if err != nil {
 		return affected, AsStatementTimeout(err, named)

@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 )
 
@@ -109,8 +111,14 @@ func applyOutcome(record *domain.MigrationRecord, outcome schema.TransactionOutc
 	}
 }
 
+// openAskingDB opens the project's database to ask about a transaction. The migration's own limit on a read is far
+// too long for that: a server that stays connected and answers nothing would hold a plan, or the migration lock.
+func (s *MigrationService) openAskingDB(inst *domain.DatabaseInstance) (*sql.DB, error) {
+	return s.openTenantDBWithin(inst, "", projectdb.ProbeIOTimeout)
+}
+
 func (s *MigrationService) askPostgres(ctx context.Context, inst *domain.DatabaseInstance, ref schema.TransactionRef) schema.TransactionOutcome {
-	db, err := s.openTenantDB(inst, "")
+	db, err := s.openAskingDB(inst)
 	if err != nil {
 		log.Printf("WARN: transaction %s of %s: its database could not be opened to ask: %v", ref.ID, inst.ProjectID, err)
 		return schema.TransactionUnknown

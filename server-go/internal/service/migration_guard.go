@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,12 +66,34 @@ func appliedVersion(history []domain.MigrationRecord, version string) *domain.Mi
 	return nil
 }
 
+// unexplainedRefusal refuses a version nobody can speak for. A run whose transaction id is gone, as in a copy of a
+// project, can never be asked about, so trying again later is not offered.
+func unexplainedRefusal(history []domain.MigrationRecord, version string) error {
+	askable := slices.ContainsFunc(history, func(r domain.MigrationRecord) bool {
+		return r.OutcomeUnknown && r.Version == version && r.TransactionID != ""
+	})
+	if askable {
+		return fmt.Errorf(namedFormat, ErrMigrationOutcomeUnknown, version)
+	}
+	return &neverAskableError{version: version}
+}
+
+// neverAskableError is ErrMigrationOutcomeUnknown for a run that can never be asked about.
+type neverAskableError struct{ version string }
+
+func (e *neverAskableError) Error() string {
+	return "an earlier run of this version may or may not have been applied, and the database cannot say which. " +
+		"Look at your schema and data: if the change is there, do not run it again; if it is not, run it under a new version: " + e.version
+}
+
+func (e *neverAskableError) Is(target error) bool { return target == ErrMigrationOutcomeUnknown }
+
 // refuseRepeat is why a versioned migration may not run again, or nil when it may.
 func refuseRepeat(history []domain.MigrationRecord, req domain.MigrationRequest) error {
 	held := appliedVersion(history, req.Version)
 	switch {
 	case held == nil && mayHaveApplied(history, req.Version):
-		return fmt.Errorf(namedFormat, ErrMigrationOutcomeUnknown, req.Version)
+		return unexplainedRefusal(history, req.Version)
 	case held == nil:
 		return nil
 	case checksumMatches(held.Checksum, migrationChecksum(req.SQL)):

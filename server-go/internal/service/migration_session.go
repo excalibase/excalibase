@@ -77,7 +77,8 @@ func (p *postgresSession) Exec(ctx context.Context, req domain.MigrationRequest,
 	}
 	var err error
 	if req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL) {
-		_, err = p.svc.locks.ExecPostgresAtomicWithin(ctx, p.runDB, req.SQL, limit)
+		locks := p.svc.locks.AskingOn(func() (*sql.DB, error) { return p.svc.openAskingDB(p.inst) })
+		_, err = locks.ExecPostgresAtomicWithin(ctx, p.runDB, req.SQL, limit)
 	} else {
 		_, err = p.svc.locks.ExecPostgresWithin(ctx, p.runDB, req.SQL, limit)
 	}

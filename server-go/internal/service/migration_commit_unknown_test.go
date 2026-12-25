@@ -218,3 +218,21 @@ func TestUnknownRun_AnAnswerThatCannotBeSavedRefusesThePlanAndTheRun(t *testing.
 		t.Fatalf("plan %v, run %v", planErr, runErr)
 	}
 }
+
+// A copy cannot ask about a run of the database it was copied from, so it is not told to try again.
+func TestRefuseRepeat_AnUnexplainedRunThatCannotBeAskedAboutDoesNotSayTryAgain(t *testing.T) {
+	record := domain.MigrationRecord{Version: "V1", Status: migrationStatusFailed, OutcomeUnknown: true}
+	request := domain.MigrationRequest{Version: "V1", SQL: "SELECT 1"}
+
+	copied := refuseRepeat([]domain.MigrationRecord{record}, request)
+	record.TransactionID = "742"
+	askable := refuseRepeat([]domain.MigrationRecord{record}, request)
+
+	if !errors.Is(copied, ErrMigrationOutcomeUnknown) || strings.Contains(copied.Error(), "Try again") ||
+		!strings.Contains(copied.Error(), "new version") || !strings.Contains(copied.Error(), "V1") {
+		t.Errorf("copy: %v", copied)
+	}
+	if !errors.Is(askable, ErrMigrationOutcomeUnknown) || !strings.Contains(askable.Error(), "Try again later") {
+		t.Errorf("askable: %v", askable)
+	}
+}

@@ -113,7 +113,16 @@ func commitTx(ctx context.Context, tx *sql.Tx) error {
 }
 
 // settleCommit is a lost answer to COMMIT once the database has been asked: nil when it committed.
-func settleCommit(ctx context.Context, db *sql.DB, lost *CommitUnknownError) error {
+func (p LockPolicy) settleCommit(ctx context.Context, db *sql.DB, lost *CommitUnknownError) error {
+	if p.askOn != nil {
+		own, err := p.askOn()
+		if err != nil {
+			log.Printf("WARN: transaction %s: no connection to ask about it: %v", lost.Transaction.ID, err)
+			return lost
+		}
+		defer own.Close()
+		db = own
+	}
 	switch AskTransaction(ctx, db, lost.Transaction) {
 	case TransactionCommitted:
 		return nil

@@ -2,6 +2,7 @@ package schema
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -47,6 +48,15 @@ type LockPolicy struct {
 	Timeout time.Duration
 	Retries int
 	Backoff time.Duration
+	// askOn opens the pool a lost COMMIT is asked about on; nil asks on the run's own.
+	askOn func() (*sql.DB, error)
+}
+
+// AskingOn is the policy with a pool of its own for asking about a lost COMMIT, closed after the question. lib/pq does
+// not end a read when its context ends, so that pool's I/O limit is what bounds the question.
+func (p LockPolicy) AskingOn(open func() (*sql.DB, error)) LockPolicy {
+	p.askOn = open
+	return p
 }
 
 func DefaultLockPolicy() LockPolicy {

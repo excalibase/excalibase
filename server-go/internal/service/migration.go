@@ -148,6 +148,12 @@ func buildTenantDSN(creds map[string]string, o dsnOverrides) (string, error) {
 // migrations work) but is NOT a superuser, so COPY ... TO PROGRAM and other
 // OS-level escapes are rejected by Postgres (SEC-C2).
 func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance, appName string) (*sql.DB, error) {
+	// The migration sets its own statement timeout (MigrationBackgroundTimeout); the read bound is longer still.
+	return s.openTenantDBWithin(inst, appName, s.readBound())
+}
+
+// openTenantDBWithin is openTenantDB with its own limit on each read and write.
+func (s *MigrationService) openTenantDBWithin(inst *domain.DatabaseInstance, appName string, ioTimeout time.Duration) (*sql.DB, error) {
 	projectID := inst.ProjectID
 	creds, err := s.vault.Get(fmt.Sprintf("projects/%s/credentials/excalibase_app", projectID))
 	if err != nil {
@@ -159,8 +165,7 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance, appName s
 	if err != nil {
 		return nil, err
 	}
-	// The migration sets its own statement timeout (MigrationBackgroundTimeout); the read bound is longer still.
-	db, err := projectdb.OpenPostgres(dsn, s.readBound())
+	db, err := projectdb.OpenPostgres(dsn, ioTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("open tenant connection: %w", err)
 	}
