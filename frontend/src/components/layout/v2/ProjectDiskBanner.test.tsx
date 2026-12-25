@@ -57,12 +57,21 @@ describe('ProjectDiskBanner', () => {
     );
     const wayOut = await screen.findByText(/Drop or empty \(TRUNCATE TABLE\)/);
     expect(wayOut).toHaveTextContent('Your MySQL client works as it is');
+    expect(wayOut).toHaveTextContent('After you drop or empty tables, writing can take up to 10 minutes to come back');
     expect(wayOut).toHaveTextContent('gives no disk space back');
     expect(wayOut).toHaveTextContent('OPTIMIZE TABLE cannot be run while it is read-only');
     expect(wayOut).toHaveTextContent('Dropping and emptying are both refused for a table that other tables refer to');
     expect(wayOut).toHaveTextContent('A very large DELETE first needs more disk');
     expect(screen.queryByText(/SET TRANSACTION/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
+  });
+
+  // EXC-1305: writing does not come back the moment the room does.
+  test('says how long writing can take to come back', async () => {
+    renderBanner([alert({ id: 'r1', severity: 'CRITICAL', message: 'The database is read-only', metric: 'database.readOnly' })]);
+    expect(await screen.findByText(/To delete data, start your SQL/)).toHaveTextContent(
+      'After you drop or truncate tables, writing can take up to 10 minutes to come back',
+    );
   });
 
   test('shows the 80% warning with a link to the alerts', async () => {

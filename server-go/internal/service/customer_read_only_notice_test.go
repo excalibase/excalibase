@@ -127,13 +127,21 @@ func TestReadOnlyNotice_AtMostOneMailADayForEachDatabase(t *testing.T) {
 	}
 }
 
-// Writes come back after a while, and the mail says so without naming a time.
-func TestReadOnlyNotice_SaysWritesComeBackAfterSomeMinutes(t *testing.T) {
-	lab := newDiskLab(t, "owner@example.test")
-	lab.inst.Tier = domain.Free
-	lab.readOnly(true, false)
-	if body := lab.sender.sent[0].TextBody; !strings.Contains(body, "takes writes again by itself") {
-		t.Fatalf("%s", body)
+// Writes come back by themselves, and the mail says how long that can take (EXC-1305).
+func TestReadOnlyNotice_SaysHowLongWritesTakeToComeBack(t *testing.T) {
+	for engine, want := range map[domain.DatabaseType]string{
+		domain.PostgreSQL: "After you drop or truncate tables, writing can take up to 10 minutes to come back",
+		domain.MySQL:      "After you drop or empty tables, writing can take up to 10 minutes to come back",
+	} {
+		lab := newDiskLab(t, "owner@example.test")
+		lab.inst.Tier, lab.inst.DBType = domain.Free, engine
+		if err := lab.instances.Update(lab.inst); err != nil {
+			t.Fatal(err)
+		}
+		lab.readOnly(true, false)
+		if body := lab.sender.sent[0].TextBody; !strings.Contains(body, want) {
+			t.Errorf("%s: %s", engine, body)
+		}
 	}
 }
 

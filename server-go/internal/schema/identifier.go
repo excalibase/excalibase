@@ -103,7 +103,8 @@ func capitalize(s string) string {
 // readOnlyDatabaseHint follows a write refused because the database is read-only, which the platform
 // does to a database whose disk is nearly full (EXC-1046).
 const readOnlyDatabaseHint = "If the database is read-only because its disk is nearly full, you can still read and export. " +
-	"To delete data, start your SQL with SET TRANSACTION READ WRITE;"
+	"To delete data, start your SQL with SET TRANSACTION READ WRITE; " +
+	"After you drop or truncate tables, writing can take up to 10 minutes to come back."
 
 func userMessage(err error) string {
 	if text, ok := dbconn.Connection(err); ok {
