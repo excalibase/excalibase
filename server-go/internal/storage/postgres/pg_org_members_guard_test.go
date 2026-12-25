@@ -263,3 +263,14 @@ func TestRemovalWaitsForATransferInFlight(t *testing.T) {
 	}
 	wantRefusal(t, "removing the new accountable owner", <-removed, storage.ErrAccountableOwner)
 }
+
+// An accountable owner who holds attachments alone, a deny among them, cannot be given the Owner role beside it.
+func TestAccountableOwnerTakesNoOwnerRoleBesideADeny(t *testing.T) {
+	env, bob := twoOwners(t)
+	denier := env.policy("denier", true)
+	mustExec(t, env.store, `UPDATE orgs SET owner_id = $1 WHERE id = $2`, bob, writeOrgID)
+	env.mustAttach(env.owner, customOf(denier), iam.ScopeAll)
+	mustExec(t, env.store, `UPDATE orgs SET owner_id = $1 WHERE id = $2`, env.owner, writeOrgID)
+	wantRefusal(t, "an owner role beside the deny",
+		env.store.ChangePrincipalRole(env.ctx(), env.change(bob, env.owner), domain.OrgRoleOwner), storage.ErrAccountableOwner)
+}
