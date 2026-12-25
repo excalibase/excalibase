@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,8 +41,9 @@ const (
 // container; a cluster write applies the read-only parameter and reloads, as CloudNativePG does.
 type smallDiskKube struct {
 	*k8s.MockClient
-	t  *testing.T
-	pg *postgres.PostgresContainer
+	t       *testing.T
+	pg      *postgres.PostgresContainer
+	scripts atomic.Int64
 }
 
 func (k *smallDiskKube) run(ctx context.Context, cmd []string) (string, error) {
@@ -56,7 +59,8 @@ func (k *smallDiskKube) ExecInPod(ctx context.Context, _, _, _ string, cmd []str
 }
 
 func (k *smallDiskKube) ExecInPodStdin(ctx context.Context, _, _, _ string, cmd []string, stdin string) (string, error) {
-	const script = "/tmp/script.sql"
+	// A file for each call: one shared name had psql run the script of another call.
+	script := fmt.Sprintf("/tmp/script-%d.sql", k.scripts.Add(1))
 	if err := k.pg.CopyToContainer(ctx, []byte(stdin), script, 0o644); err != nil {
 		return "", err
 	}
@@ -75,6 +79,29 @@ func (k *smallDiskKube) UpdateCRD(ctx context.Context, gvr schema.GroupVersionRe
 	}
 	_, err := k.run(ctx, []string{"psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", change, "-c", "SELECT pg_reload_conf()"})
 	return err
+}
+
+// The guard looks into the files beside its own look, so two scripts are under way at once: each must be
+// the one its caller gave.
+func TestTheSmallDiskClusterRunsEachScriptItWasGiven(t *testing.T) {
+	ctx := context.Background()
+	pg, _ := startSmallDiskPostgres(t)
+	kube := &smallDiskKube{MockClient: k8s.NewMockClient(), t: t, pg: pg}
+	var callers sync.WaitGroup
+	for caller := range 8 {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			for round := range 5 {
+				mine := fmt.Sprintf("caller-%d-round-%d", caller, round)
+				out, err := kube.ExecInPodStdin(ctx, "", "", "", []string{"psql", "-U", "postgres", "-qtA", "-f", "-"}, `\echo `+mine+"\n")
+				if err != nil || strings.TrimSpace(out) != mine {
+					t.Errorf("gave %s, ran %q: %v", mine, strings.TrimSpace(out), err)
+				}
+			}
+		}()
+	}
+	callers.Wait()
 }
 
 // startSmallDiskPostgres is the database and a connection as the customer's login, which owns the table.
@@ -279,6 +306,18 @@ func (l *planDiskLab) lookUntil(want func(held bool) bool) bool {
 	return false
 }
 
+// liftedAtTheNextLook moves to the guard's next look into the files and says whether it lifted the hold.
+func (l *planDiskLab) liftedAtTheNextLook() bool {
+	l.t.Helper()
+	l.later()
+	if l.lookUntil(func(held bool) bool { return !held }) {
+		return true
+	}
+	look := l.guard.probes[l.inst.ProjectID]
+	l.t.Logf("still held: the last look read %d of %d bytes as free", look.reused, look.files)
+	return false
+}
+
 // A database whose volume has room is read-only when its own data reaches the plan's disk, long before
 // the volume fills: here a 200 MiB plan disk on a volume of 1.6 GiB (EXC-1260).
 func TestDataAtThePlanDiskMakesADatabaseWithRoomReadOnly(t *testing.T) {
@@ -346,18 +385,11 @@ func liftByRoomInsideOnPostgres(t *testing.T, fillfactor string) {
 `); err != nil {
 		t.Fatal(err)
 	}
-	// Rows that stay in the table itself, where the fillfactor counts.
-	fillRows := func() {
-		writing, stop := context.WithTimeout(ctx, 5*time.Minute)
-		defer stop()
-		awaitRefusal(t, fillWith(writing, lab.db, `INSERT INTO filler SELECT repeat(md5(random()::text), 55) FROM generate_series(1, 2000)`), lab.check)
-	}
-	fillRows()
+	lab.fillRows(ctx)
 	if fillfactor == "100" {
-		deleteAndVacuum(ctx, t, lab.db)
+		lab.deleteAndVacuum(ctx)
 	}
-	lab.later()
-	if !lab.lookUntil(func(held bool) bool { return !held }) {
+	if !lab.liftedAtTheNextLook() {
 		t.Fatal("still read-only though there is room inside the files")
 	}
 	if fillfactor == "100" {
@@ -368,20 +400,88 @@ func liftByRoomInsideOnPostgres(t *testing.T, fillfactor string) {
 		_, err := lab.db.ExecContext(ctx, `INSERT INTO filler VALUES ('x')`)
 		return err == nil
 	})
-	fillRows()
+	lab.fillRows(ctx)
 	lab.later()
 	if lab.lookUntil(func(held bool) bool { return !held }) {
 		t.Fatal("lifted a second time on room nothing can use")
 	}
 }
 
-func deleteAndVacuum(ctx context.Context, t *testing.T, db *sql.DB) {
-	t.Helper()
-	got := excschema.NewIntrospector().ExecuteQuery(ctx, db, `SET TRANSACTION READ WRITE; DELETE FROM filler`)
+// A transaction older than the DELETE still sees the rows, so VACUUM keeps them and there is no room
+// yet: the hold stays, and the first look after that transaction ended and VACUUM ran again lifts it.
+func TestRoomAnOlderTransactionStillHoldsLiftsOnALaterLook(t *testing.T) {
+	ctx := context.Background()
+	lab := newPlanDiskLab(t)
+	if _, err := lab.db.ExecContext(ctx, `CREATE TABLE filler (payload text)`); err != nil {
+		t.Fatal(err)
+	}
+	lab.fillRows(ctx)
+	older, err := lab.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = older.Rollback() })
+	var rows int
+	if err := older.QueryRowContext(ctx, `SELECT count(*) FROM filler`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	lab.deleteRows(ctx)
+	lab.vacuum(ctx)
+	lab.later()
+	if lab.lookUntil(func(held bool) bool { return !held }) {
+		t.Fatal("lifted while the deleted rows were still kept")
+	}
+	if err := older.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	lab.vacuumUntilRemoved(ctx)
+	if !lab.liftedAtTheNextLook() {
+		t.Fatal("still read-only though the rows are gone")
+	}
+}
+
+// Rows that stay in the table itself, where the fillfactor counts.
+func (l *planDiskLab) fillRows(ctx context.Context) {
+	l.t.Helper()
+	writing, stop := context.WithTimeout(ctx, 5*time.Minute)
+	defer stop()
+	awaitRefusal(l.t, fillWith(writing, l.db, `INSERT INTO filler SELECT repeat(md5(random()::text), 55) FROM generate_series(1, 2000)`), l.check)
+}
+
+func (l *planDiskLab) deleteRows(ctx context.Context) {
+	l.t.Helper()
+	got := excschema.NewIntrospector().ExecuteQuery(ctx, l.db, `SET TRANSACTION READ WRITE; DELETE FROM filler`)
 	if got.Error != "" {
-		t.Fatalf("the customer could not delete: %s", got.Error)
+		l.t.Fatalf("the customer could not delete: %s", got.Error)
 	}
-	if _, err := db.ExecContext(ctx, `VACUUM (TRUNCATE false) filler`); err != nil {
-		t.Fatalf("the customer could not vacuum: %v", err)
+}
+
+func (l *planDiskLab) vacuum(ctx context.Context) {
+	l.t.Helper()
+	if _, err := l.db.ExecContext(ctx, `VACUUM (TRUNCATE false) filler`); err != nil {
+		l.t.Fatalf("the customer could not vacuum: %v", err)
 	}
+}
+
+// VACUUM succeeds and keeps every row some snapshot may still see, an autovacuum ANALYZE's among them,
+// so it is run again until none is left.
+func (l *planDiskLab) vacuumUntilRemoved(ctx context.Context) {
+	l.t.Helper()
+	l.vacuum(ctx)
+	kube := l.guard.projects.k8sClient.(*smallDiskKube)
+	awaitCondition(l.t, "the deleted rows to be removed", func() bool {
+		out, err := kube.run(ctx, []string{"psql", "-U", "postgres", "-d", "app", "-c", "VACUUM (VERBOSE, TRUNCATE false) filler"})
+		if err != nil {
+			l.t.Fatalf("vacuum: %v", err)
+		}
+		// One report for the table and one for its TOAST table: none may keep a row.
+		const kept = " are dead but not yet removable"
+		return strings.Contains(out, kept) && strings.Count(out, kept) == strings.Count(out, ", 0"+kept)
+	})
+}
+
+func (l *planDiskLab) deleteAndVacuum(ctx context.Context) {
+	l.t.Helper()
+	l.deleteRows(ctx)
+	l.vacuumUntilRemoved(ctx)
 }
