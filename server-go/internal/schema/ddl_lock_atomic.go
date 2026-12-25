@@ -83,7 +83,7 @@ func execInTx(ctx context.Context, conn *sql.Conn, settings []string, script str
 		return 0, err
 	}
 	affected, _ := result.RowsAffected()
-	return affected, tx.Commit()
+	return affected, commitOutcome(tx.Commit())
 }
 
 const resetAtomicSessionSQL = "RESET lock_timeout; RESET standard_conforming_strings"

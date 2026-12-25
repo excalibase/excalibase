@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,8 +18,10 @@ import (
 )
 
 var (
-	ErrMigrationApplied     = errors.New("migration version already applied")
-	ErrMigrationDrift       = errors.New("migration version was applied with different SQL")
+	ErrMigrationApplied        = errors.New("migration version already applied")
+	ErrMigrationDrift          = errors.New("migration version was applied with different SQL")
+	ErrMigrationOutcomeUnknown = errors.New("an earlier run of this version may have been applied; check your schema and data, " +
+		"and run it under a new version if it was not")
 	ErrMigrationBusy        = errors.New("another migration is running on this database")
 	ErrMigrationInvalid     = errors.New("invalid migration")
 	ErrMigrationNotRecorded = errors.New("migration applied but was not recorded")
@@ -62,10 +65,17 @@ func appliedVersion(history []domain.MigrationRecord, version string) *domain.Mi
 	return nil
 }
 
+// mayHaveApplied is whether a run of the version ended without anyone knowing if it committed.
+func mayHaveApplied(history []domain.MigrationRecord, version string) bool {
+	return slices.ContainsFunc(history, func(r domain.MigrationRecord) bool { return r.OutcomeUnknown && r.Version == version })
+}
+
 // refuseRepeat is why a versioned migration may not run again, or nil when it may.
 func refuseRepeat(history []domain.MigrationRecord, req domain.MigrationRequest) error {
 	held := appliedVersion(history, req.Version)
 	switch {
+	case held == nil && mayHaveApplied(history, req.Version):
+		return fmt.Errorf(namedFormat, ErrMigrationOutcomeUnknown, req.Version)
 	case held == nil:
 		return nil
 	case checksumMatches(held.Checksum, migrationChecksum(req.SQL)):

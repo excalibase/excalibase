@@ -26,7 +26,9 @@ var (
 const (
 	interruptedRolledBack = "It was rolled back and nothing was applied. Run it again."
 	interruptedPartial    = "It may have been partly applied; check your schema before running it again."
-	stoppedByOurFault     = "The migration was stopped by an internal error. "
+	commitUnanswered      = "The database did not confirm the commit, so the migration may have been applied. " +
+		"Check your schema and data: if the change is there, do not run it again; if it is not, run it under a new version."
+	stoppedByOurFault = "The migration was stopped by an internal error. "
 )
 
 const crashLogFormat = "ERROR: migration %s of %s panicked: %v\n%s"
@@ -188,6 +190,10 @@ func (r *migrationRun) explain(capped, runCtx context.Context, execErr error) er
 	if execErr == nil {
 		return nil
 	}
+	var unanswered *schema.CommitUnknownError
+	if errors.As(execErr, &unanswered) {
+		return &outcomeUnknownError{lostContact: errors.Is(context.Cause(runCtx), errLostContact)}
+	}
 	switch {
 	case errors.Is(context.Cause(runCtx), errLostContact):
 		return fmt.Errorf("The migration was stopped because the service lost contact with its own database. %s", r.outcomeSentence())
@@ -204,6 +210,16 @@ func (r *migrationRun) outcomeSentence() string {
 	return interruptedPartial
 }
 
+// outcomeUnknownError is a run whose COMMIT got no answer, whatever stopped it.
+type outcomeUnknownError struct{ lostContact bool }
+
+func (e *outcomeUnknownError) Error() string {
+	if e.lostContact {
+		return "The service lost contact with its own database during the migration. " + commitUnanswered
+	}
+	return commitUnanswered
+}
+
 // migrationTooLongError is a run the time limit for the whole migration stopped.
 type migrationTooLongError struct{ limit time.Duration }
 
@@ -217,6 +233,8 @@ func (r *migrationRun) settle(runCtx context.Context, execErr error, elapsed tim
 	final := r.snapshot()
 	advice, safeSQL := finalAdvice(runCtx, r.inst.DBType, r.req.SQL, r.advice, execErr)
 	final.Advice, final.SafeSQL, final.ExecutionTimeMs = advice, safeSQL, elapsed.Milliseconds()
+	var unknown *outcomeUnknownError
+	final.OutcomeUnknown = errors.As(execErr, &unknown)
 	settleRecord(&final, execErr, final.StartedAt.Time)
 	r.save(runCtx, final)
 }

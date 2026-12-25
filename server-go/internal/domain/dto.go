@@ -616,11 +616,13 @@ type MigrationRecord struct {
 	HeartbeatAt *UTCTime `json:"heartbeatAt,omitempty"`
 	Replica     string   `json:"replica,omitempty"`
 	Atomic      bool     `json:"atomic,omitempty"`
+	// OutcomeUnknown is a run whose COMMIT got no answer: its version is not run again by itself.
+	OutcomeUnknown bool `json:"outcomeUnknown,omitempty"`
 }
 
 // Public is the record as a customer sees it: without the service's own bookkeeping.
 func (r MigrationRecord) Public() MigrationRecord {
-	r.HeartbeatAt, r.Replica, r.Atomic = nil, "", false
+	r.HeartbeatAt, r.Replica, r.Atomic, r.OutcomeUnknown = nil, "", false, false
 	return r
 }
 

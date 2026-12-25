@@ -23,6 +23,8 @@ type fakeSession struct {
 	tagged  atomic.Value
 	once    sync.Once
 	tagErr  error
+	// stopped, when set, is what Exec returns once its context ends.
+	stopped error
 }
 
 func newFakeSession() *fakeSession {
@@ -40,6 +42,9 @@ func (f *fakeSession) Exec(ctx context.Context, _ domain.MigrationRequest, _ tim
 	case err := <-f.finish:
 		return err
 	case <-ctx.Done():
+		if f.stopped != nil {
+			return f.stopped
+		}
 		return ctx.Err()
 	}
 }

@@ -3,8 +3,10 @@ package schema
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/pgreadonly"
+	"github.com/lib/pq"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +24,35 @@ type LockBusyError struct {
 func (e *LockBusyError) Error() string { return e.Message + " Guide: " + e.Guide }
 
 func (e *LockBusyError) Unwrap() error { return e.err }
+
+// CommitUnknownError is a COMMIT that got no answer: the database may or may not have applied the transaction.
+type CommitUnknownError struct{ Cause error }
+
+func (e *CommitUnknownError) Error() string {
+	return "the database did not answer COMMIT: " + e.Cause.Error()
+}
+
+func (e *CommitUnknownError) Unwrap() error { return e.Cause }
+
+// SQLSTATE 08007 and 40003: the server cannot say whether the transaction or the statement completed.
+const (
+	transactionResolutionUnknown = "08007"
+	statementCompletionUnknown   = "40003"
+)
+
+// commitOutcome is what tx.Commit returned, marked when it leaves the outcome unknown. A commit database/sql never
+// sent (the context had ended, or it had rolled the transaction back) and one the server refused applied nothing.
+func commitOutcome(err error) error {
+	var refusal *pq.Error
+	switch {
+	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, sql.ErrTxDone), errors.Is(err, pq.ErrInFailedTransaction):
+		return err
+	case errors.As(err, &refusal) && refusal.Code != transactionResolutionUnknown && refusal.Code != statementCompletionUnknown:
+		return err
+	}
+	return &CommitUnknownError{Cause: err}
+}
 
 // runExec is run for a statement whose failure is an error: a lock timeout
 // becomes a LockBusyError, any other failure is returned as it is.

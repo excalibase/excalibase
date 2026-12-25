@@ -28,6 +28,8 @@ type DB struct {
 	Exec func(query string) error
 	// Query answers a statement with one row of these values; nil answers no row.
 	Query func(query string) ([]driver.Value, error)
+	// Commit is what a COMMIT returns; nil succeeds.
+	Commit func() error
 	// Rollback is what a ROLLBACK returns; nil succeeds. driver.ErrBadConn is what lib/pq says after a cancel.
 	Rollback func() error
 
@@ -141,7 +143,10 @@ type tx struct{ db *DB }
 
 func (t *tx) Commit() error {
 	t.db.record(Commit)
-	return nil
+	if t.db.Commit == nil {
+		return nil
+	}
+	return t.db.Commit()
 }
 
 func (t *tx) Rollback() error {
