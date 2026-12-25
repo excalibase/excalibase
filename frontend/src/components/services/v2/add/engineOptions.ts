@@ -12,7 +12,7 @@ export function engineOptions(pg: PostgresCatalog | undefined, mysql: MySQLCatal
   const majors = (pg?.majors ?? []).filter((entry) => entry.available);
   const postgres = majors.map((entry) => ({ value: `pg:${entry.major}`, label: `PostgreSQL ${entry.major}` }));
   const documentDb = majors.filter((entry) => entry.documentDb).map((entry) => ({ value: `docdb:${entry.major}`, label: `DocumentDB on PostgreSQL ${entry.major}` }));
-  const mysqlVersions = mysqlOffered ? (mysql?.versions ?? []).map(({ version }) => ({ value: `mysql:${version}`, label: `MySQL ${version}` })) : [];
+  const mysqlVersions = mysqlOffered ? (mysql?.versions ?? []).map(({ version }) => ({ value: `mysql:${version}`, label: `MySQL ${version} (Beta)` })) : [];
   return [...postgres, ...documentDb, ...mysqlVersions];
 }
 

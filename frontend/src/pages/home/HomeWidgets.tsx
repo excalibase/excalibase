@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { cn } from '../../utils/cn';
 import type { HealthCounts, SecuritySummary } from './model';
 import type { Visit } from './recentlyVisited';
+import { BetaMark } from '../../components/ui/v2/BetaMark';
 import { planLabel } from '../../hooks/useMemberOrgs';
 import type { OrgUsage } from '../usage/usageModel';
 import { projectsValue } from '../usage/UsageParts';
@@ -31,7 +32,7 @@ export function RecentlyVisitedWidget({ visits }: { readonly visits: readonly Vi
           {visits.map((visit) => (
             <li key={visit.to} className="border-b border-border-primary last:border-0">
               <Link to={visit.to} className="flex justify-between gap-3 py-2 text-text-primary hover:underline">
-                <span>{visit.title}</span><span className="text-text-secondary">{visit.kind}</span>
+                <span>{visit.title}</span><span className="text-text-secondary">{visit.kind}{visit.kind === 'MySQL' && <>{' '}<BetaMark /></>}</span>
               </Link>
             </li>
           ))}

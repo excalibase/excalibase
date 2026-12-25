@@ -110,12 +110,22 @@ describe('NewProjectV2', () => {
     renderAt('/provision', '/provision', <NewProjectV2 />);
     const version = await screen.findByLabelText('Postgres version');
     expect(screen.getByRole('radio', { name: 'Postgres' })).toBeChecked();
-    for (const name of ['Empty project', 'Postgres', 'MySQL', 'DocumentDB', 'Deploy an image', 'Static site']) {
+    for (const name of ['Empty project', 'Postgres', 'MySQL Beta', 'DocumentDB', 'Deploy an image', 'Static site']) {
       expect(screen.getByRole('radio', { name })).toBeInTheDocument();
     }
     expect(within(version).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a version', '14', '16', '17 · Not published yet']);
     expect(within(version).getByRole('option', { name: '17 · Not published yet' })).toBeDisabled();
     expect(within(version).getByRole('option', { name: '16' })).toBeEnabled();
+  });
+
+  test('MySQL is marked Beta on its card, with the sentence tied to the radio; Postgres is not', async () => {
+    serve({ config: { mysql: true } });
+    renderAt('/provision', '/provision', <NewProjectV2 />);
+    await screen.findByLabelText('Postgres version');
+    const radio = await screen.findByRole('radio', { name: 'MySQL Beta' });
+    expect(radio).toHaveAccessibleDescription('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.');
+    expect(within(radio.closest('label')!).getByText('Beta')).toBeVisible();
+    expect(within(screen.getByRole('radio', { name: 'Postgres' }).closest('label')!).queryByText('Beta')).toBeNull();
   });
 
   test('DocumentDB is said to be permanent, on its card and on the Postgres card; its versions are only those that carry it', async () => {

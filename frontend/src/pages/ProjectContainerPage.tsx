@@ -11,6 +11,8 @@ import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
+import { BetaMark } from '../components/ui/v2/BetaMark';
+import { MYSQL_BETA_NOTE } from '../utils/engine';
 import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { serviceStatusLabel } from '../components/services/serviceStatus';
@@ -206,9 +208,11 @@ function AddDatabaseForm({ containerId, orgId, holdsDatabase, onIssued, onCancel
             className={`rounded-lg border-2 p-3 text-left text-sm font-semibold text-text-primary ${tileClass(engine === option)}`}
           >
             {label}
+            {option === 'MYSQL' && <>{' '}<BetaMark /></>}
           </button>
         ))}
       </div>
+      {isMySQL && <output className="block text-xs text-text-secondary">{MYSQL_BETA_NOTE}</output>}
       {isMySQL ? (
         <MySQLVersionPicker
           catalog={mysqlCatalog.data}

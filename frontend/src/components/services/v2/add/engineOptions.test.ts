@@ -6,10 +6,10 @@ const mysql = { defaultVersion: '8.4', versions: [{ version: '8.4' }] };
 
 describe('engineOptions', () => {
   test('lists the published Postgres majors, DocumentDB where the major carries it, and MySQL', () => {
-    expect(engineOptions(pg, mysql, true).map((o) => o.label)).toEqual(['PostgreSQL 15', 'PostgreSQL 16', 'DocumentDB on PostgreSQL 16', 'MySQL 8.4']);
+    expect(engineOptions(pg, mysql, true).map((o) => o.label)).toEqual(['PostgreSQL 15', 'PostgreSQL 16', 'DocumentDB on PostgreSQL 16', 'MySQL 8.4 (Beta)']);
   });
   test('leaves MySQL out when the install does not offer it', () => {
-    expect(engineOptions(pg, mysql, false).map((o) => o.label)).not.toContain('MySQL 8.4');
+    expect(engineOptions(pg, mysql, false).map((o) => o.label)).not.toContain('MySQL 8.4 (Beta)');
   });
   test('an unpublished major is not offered', () => {
     expect(engineOptions(pg, undefined, false).map((o) => o.label)).not.toContain('PostgreSQL 17');

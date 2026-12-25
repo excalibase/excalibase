@@ -8,7 +8,9 @@ import type { PanelTab } from './panelState';
 
 interface PanelFrameProps {
   readonly title: string;
-  readonly subtitle?: string;
+  readonly subtitle?: React.ReactNode;
+  // A sentence about the whole service, under the header and above the tabs.
+  readonly note?: string;
   readonly status?: CardStatus;
   readonly onClose: () => void;
   // Names the tab list for assistive technology: the kind of service, e.g. "Database".
@@ -32,7 +34,7 @@ const isHighOnScreen = (element: HTMLElement): boolean => {
 
 // The side panel's header (name, status, close) and its tabs. A service with
 // no tabs shows its one view under the header.
-export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, guardTabs = false, held = false, children }: PanelFrameProps) {
+export function PanelFrame({ title, subtitle, note, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, guardTabs = false, held = false, children }: PanelFrameProps) {
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -76,6 +78,7 @@ export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title
           </button>
         </div>
       </header>
+      {note && <p role="note" className="mb-4 text-xs text-text-secondary">{note}</p>}
       {tabs.length > 0 && onTab ? (
         <PanelTabs label={tabsLabel} tabs={tabs} active={tab} onSelect={onTab} idPrefix={idPrefix} guardLeave={guardTabs}>
           {children}

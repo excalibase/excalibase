@@ -41,6 +41,15 @@ describe('Projects page', () => {
     expect(screen.queryByText(/foreign/)).not.toBeInTheDocument();
   });
 
+  test('a MySQL project is marked Beta beside the engine, others are not', async () => {
+    mountWith({
+      projects: [project('shop', { databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.10' }), project('plain', { postgresVersion: '16' })],
+      apps: { shop: [{ id: 'a1', name: 'api', status: 'ACTIVE' }] },
+    }, <ProjectsPage />);
+    await waitFor(() => expect(screen.getByRole('row', { name: /shop/ })).toHaveTextContent('MySQL 8.4.10 Beta + 1 app'));
+    expect(screen.getByRole('row', { name: /plain/ })).not.toHaveTextContent('Beta');
+  });
+
   test('filters by name, status and what the project contains', async () => {
     mountWith({
       projects: [project('alpha'), project('beta', { status: 'PAUSED' }), project('gamma')],

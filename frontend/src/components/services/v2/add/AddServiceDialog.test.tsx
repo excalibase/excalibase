@@ -142,6 +142,16 @@ describe('AddServiceDialog', () => {
     expect(api.post).toHaveBeenCalledWith('/provision/p1/database', { databaseType: 'POSTGRESQL', postgresVersion: '16', documentDb: false }, expect.anything());
   });
 
+  test('a MySQL choice is marked Beta and says so beside the field; a Postgres one does not', async () => {
+    const { user } = setup();
+    await waitFor(() => expect(screen.getByRole('option', { name: 'MySQL 8.4 (Beta)' })).toBeInTheDocument());
+    const engine = screen.getByLabelText('Engine and version');
+    await user.selectOptions(engine, 'mysql:8.4');
+    expect(engine).toHaveAccessibleDescription('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.');
+    await user.selectOptions(engine, 'pg:16');
+    expect(screen.queryByText('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.')).not.toBeInTheDocument();
+  });
+
   test('the one-time password is shown before the dialog moves on', async () => {
     const { user, onCreated } = setup({ databaseResponse: { projectId: 'p1', noDatabase: false, status: 'PROVISIONING', password: 'pw-once-123' } });
     await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());

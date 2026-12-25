@@ -8,6 +8,8 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { cn } from '../../utils/cn';
 import { containsLabel, lastUsedAt, projectStatus, relativeTime, rowAction, servicesOf, type ProjectServices, type ProjectStatus, type Tone } from './model';
 import { ResumeButton } from './ResumeButton';
+import { BetaMark } from '../../components/ui/v2/BetaMark';
+import { isMySQLProject } from '../../utils/engine';
 import { RestoreInterruptedNotice } from '../../components/shared/RestoreInterrupted';
 import { isRestoreInterrupted } from '../../utils/restoreState';
 import { useProjectServices, type LoadedServices } from './useHomeData';
@@ -55,6 +57,13 @@ function containerColumn(containers: readonly ProjectContainer[]): Column<Projec
   };
 }
 
+// The database is named first in what a project contains, so a MySQL one is marked after that part.
+function Contains({ row }: { readonly row: ProjectRow }) {
+  if (row.project.noDatabase || !isMySQLProject(row.project)) return row.contains;
+  const [database, ...rest] = row.contains.split(' + ');
+  return <span>{database} <BetaMark />{rest.map((part) => ` + ${part}`).join('')}</span>;
+}
+
 function columns(now: Date, containers: readonly ProjectContainer[] | undefined): Column<ProjectRow>[] {
   return [
     {
@@ -67,7 +76,7 @@ function columns(now: Date, containers: readonly ProjectContainer[] | undefined)
         </Link>
       ),
     },
-    { id: 'contains', header: 'Contains', sortValue: (row) => row.contains, cell: (row) => row.contains },
+    { id: 'contains', header: 'Contains', sortValue: (row) => row.contains, cell: (row) => <Contains row={row} /> },
     ...(containers ? [containerColumn(containers)] : []),
     { id: 'plan', header: 'Plan', sortValue: (row) => row.project.tier, cell: (row) => planLabel(row.project.tier) },
     {

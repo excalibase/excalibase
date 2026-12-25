@@ -11,6 +11,8 @@ import { cn } from '../../../utils/cn';
 import { databaseServiceStatus } from '../serviceStatus';
 import { appCardDetail, appCardStatus, bucketCardDetail, databaseCardDetail, functionsCardDetail, functionsCardStatus, siteCardDetail, siteCardStatus, type CardStatus } from './cardStatus';
 import { GuardedLink } from './GuardedLink';
+import { BetaMark } from '../../ui/v2/BetaMark';
+import { isMySQLProject } from '../../../utils/engine';
 import { serviceKey, type ServiceRef } from './panelState';
 import type { ProjectServices } from './useProjectServices';
 
@@ -24,6 +26,7 @@ interface CardProps {
   readonly icon: LucideIcon;
   readonly name: string;
   readonly detail: string;
+  readonly beta?: boolean;
   readonly status?: CardStatus;
   readonly service: ServiceRef;
   readonly selected: boolean;
@@ -53,7 +56,10 @@ function cardClass(variant: CardVariant, selected: boolean): string {
   return cn(CARD_BASE, 'h-24 w-60 rounded-xl p-3.5', selected ? 'border-purple-500 ring-1 ring-purple-500/50' : 'border-border-secondary');
 }
 
-function ServiceCard({ icon: Icon, name, detail, status, service, selected, to, variant }: CardProps) {
+// The narrow rail lets the Beta mark take its own line rather than cut the version and size short.
+const detailClass = (variant: CardVariant) => cn('flex min-w-0 items-center gap-1.5 text-xs text-text-tertiary', variant === 'rail' && 'flex-wrap');
+
+function ServiceCard({ icon: Icon, name, detail, beta = false, status, service, selected, to, variant }: CardProps) {
   const link = (
     <GuardedLink to={to(service)} aria-current={selected ? 'true' : undefined} aria-label={variant === 'icon' ? name : undefined} title={variant === 'icon' ? name : undefined} className={cardClass(variant, selected)}>
       {variant === 'icon' ? (
@@ -64,7 +70,10 @@ function ServiceCard({ icon: Icon, name, detail, status, service, selected, to, 
             <Icon className={cn('h-[18px] w-[18px]', service.kind === 'database' ? 'text-purple-400' : 'text-text-secondary')} aria-hidden="true" />
             <span className="truncate">{name}</span>
           </span>
-          <span className="truncate text-xs text-text-tertiary">{detail}</span>
+          <span className={detailClass(variant)}>
+            <span className="truncate">{detail}</span>
+            {beta && <>{' '}<BetaMark /></>}
+          </span>
           {status && <span className={cn('truncate text-xs', STATUS_TEXT[status.tone])}><span aria-hidden="true">● </span>{status.label}</span>}
         </>
       )}
@@ -76,7 +85,7 @@ function ServiceCard({ icon: Icon, name, detail, status, service, selected, to, 
 function DatabaseCard({ project, ...rest }: { readonly project: DatabaseInstance } & ItemProps) {
   const { data: tiers } = useTiers();
   const cpu = tiers?.find((tier) => tier.tier === project.tier)?.cpu;
-  return <ServiceCard icon={Database} name="Database" detail={databaseCardDetail(project, cpu)} status={databaseServiceStatus(project)} service={{ kind: 'database' }} {...rest} />;
+  return <ServiceCard icon={Database} name="Database" detail={databaseCardDetail(project, cpu)} beta={isMySQLProject(project)} status={databaseServiceStatus(project)} service={{ kind: 'database' }} {...rest} />;
 }
 
 function AppCard({ app, projectId, ...rest }: { readonly app: App; readonly projectId: string } & ItemProps) {
