@@ -13,7 +13,9 @@ import (
 
 const (
 	cannotReach = "cannot be reached right now"
-	unchanged   = "Nothing was changed."
+	// cannotTell is what is said of the gateway's internal error without a reason: it may be either.
+	cannotTell = "may be unreachable right now"
+	unchanged  = "Nothing was changed."
 )
 
 // internalErrorReply is what the gateway answers, word for word, while the
@@ -36,7 +38,7 @@ func TestAGatewayInternalErrorOnAChangeSaysTheDatabaseCannotBeReached(t *testing
 		if errors.As(err, &refused) || !errors.Is(err, ErrUnavailable) {
 			t.Errorf("%s: reported as a refusal of the request: %v", name, err)
 		}
-		if strings.Contains(message, "ActivityId") || !strings.Contains(message, cannotReach) || !strings.HasSuffix(message, unsure) {
+		if strings.Contains(message, "ActivityId") || !strings.Contains(message, cannotTell) || !strings.HasSuffix(message, unsure) {
 			t.Errorf("%s: %q", name, message)
 		}
 	}
@@ -56,7 +58,7 @@ func TestAGatewayInternalErrorOnAReadSaysTheDatabaseCannotBeReached(t *testing.T
 	}
 	for name, read := range reads {
 		message := PublicMessage(read())
-		if strings.Contains(message, "ActivityId") || !strings.Contains(message, cannotReach) || strings.Contains(message, "change") {
+		if strings.Contains(message, "ActivityId") || !strings.Contains(message, cannotTell) || strings.Contains(message, "change") {
 			t.Errorf("%s: %q", name, message)
 		}
 	}
@@ -90,3 +92,35 @@ func TestALostAnswerToAChangeSaysTheDatabaseCannotBeReached(t *testing.T) {
 type failingConnector struct{ err error }
 
 func (c failingConnector) Store(context.Context, string) (Store, error) { return nil, c.err }
+
+// The gateway answers a program limit with the same code and the database's own reason.
+func TestAGatewayInternalErrorThatGivesAReasonShowsIt(t *testing.T) {
+	const reason = "row is too big: size 9000, maximum size 8160"
+	reply := func(string, bson.Raw) bson.D {
+		return bson.D{{Key: "ok", Value: 0.0}, {Key: "code", Value: int32(1)},
+			{Key: "errmsg", Value: "[ActivityId=92e0bd84] " + reason}}
+	}
+	for name, change := range changes(realService(t, gatewayThat(t, reply), false)) {
+		err := change()
+		var refused *QueryError
+		if !errors.As(err, &refused) || PublicMessage(err) != reason {
+			t.Errorf("%s: %q (%v)", name, PublicMessage(err), err)
+		}
+	}
+}
+
+// A login that failed sent nothing, however it failed.
+func TestAFailedLoginChangedNothing(t *testing.T) {
+	refused := func(string, bson.Raw) bson.D {
+		return bson.D{{Key: "ok", Value: 0.0}, {Key: "errmsg", Value: "Authentication failed"}, {Key: "code", Value: int32(18)}}
+	}
+	lost := func(string, bson.Raw) bson.D { return nil }
+	for how, reply := range map[string]func(string, bson.Raw) bson.D{"refused": refused, "lost": lost} {
+		for name, change := range changes(realService(t, gatewayThat(t, reply), true)) {
+			got := PublicMessage(change())
+			if !strings.HasSuffix(got, unchanged) || strings.Contains(got, "Authentication") {
+				t.Errorf("%s, login %s: %q", name, how, got)
+			}
+		}
+	}
+}
