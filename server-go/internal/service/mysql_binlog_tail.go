@@ -64,8 +64,10 @@ func (a *MySQLBackupAdapter) catalog(ctx context.Context, inst *domain.DatabaseI
 // after it, nil when MOCO reaches the point itself.
 func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point time.Time) (time.Time, *mysqlTail, error) {
 	var base mysqlBackup
+	var next time.Time
 	for _, backup := range completedMySQLBackups(backups) {
 		if backup.At.After(point) {
+			next = backup.At
 			break
 		}
 		base = backup
@@ -78,11 +80,10 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 	}
 	mark, ok := marks[base.ID]
 	if ok && mark.Gap && mark.Through.Before(point) {
-		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the change log after %s cannot be used; choose an earlier time or a later backup",
-			mark.Through.UTC().Format(time.RFC3339))}
+		return time.Time{}, nil, unsavedRefusal(point, mark.Through, next)
 	}
 	if !ok || mark.Through.Before(point) {
-		return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("the binlogs after backup %s do not reach %s", base.ID, point.UTC().Format(time.RFC3339))}
+		return time.Time{}, nil, unsavedRefusal(point, mysqlSavedThrough(base, marks), next)
 	}
 	names, err := binlogRange(mark.FirstBinlog, mark.NextBinlog)
 	if err != nil {
@@ -92,8 +93,8 @@ func mysqlRestoreAt(backups []mysqlBackup, marks map[string]mysqlShipMark, point
 	for _, name := range names {
 		object, ok := base.Shipped[name]
 		if !ok {
-			return time.Time{}, nil, &RestoreTargetError{fmt.Sprintf("shipped binlog %s after backup %s is missing, so %s cannot be reached; restore to a backup time instead",
-				name, base.ID, point.UTC().Format(time.RFC3339))}
+			log.Printf("restore to %s: uploaded binlog %s after backup %s is missing", point.UTC().Format(time.RFC3339), name, base.ID)
+			return time.Time{}, nil, unsavedRefusal(point, base.At, next)
 		}
 		tail.files = append(tail.files, object)
 	}

@@ -135,6 +135,8 @@ export interface LatestBackup {
 export interface RestoreWindow {
   readonly earliest: string;
   readonly latest: string;
+  // Stretches inside the window whose changes were not saved.
+  readonly gaps?: readonly { readonly from: string; readonly to: string }[];
 }
 
 interface RestoreFormProps {
@@ -177,11 +179,17 @@ function TimeNote({ mysql, window }: { readonly mysql: boolean; readonly window?
   );
 }
 
+function unsavedStretches(window: RestoreWindow): string {
+  return (window.gaps ?? [])
+    .map((gap) => ` Not restorable: after ${formatInstant(gap.from)} and before ${formatInstant(gap.to)}.`)
+    .join('');
+}
+
 function MySQLWindowNote({ window }: { readonly window?: RestoreWindow }) {
   return (
     <p data-testid="restore-window" className="text-sm text-text-secondary">
       {window
-        ? `Point-in-time within the backup window: ${formatInstant(window.earliest)} – ${formatInstant(window.latest)}. Leave the target time blank to restore the latest backup.`
+        ? `Point-in-time within the backup window: ${formatInstant(window.earliest)} – ${formatInstant(window.latest)}.${unsavedStretches(window)} Leave the target time blank to restore the latest backup.`
         : 'No backup has completed yet, so there is nothing to restore.'}
     </p>
   );
