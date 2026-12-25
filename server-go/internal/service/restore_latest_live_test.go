@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // EXC-1268: "latest backup" is a backup of the database that stands now. The copies a restore takes, and
@@ -138,5 +140,39 @@ func TestABackupStartedBeforeTheReplacementIsNotOfTheDatabaseThatStands(t *testi
 	err := backUpSinceRestore(context.Background(), adapter, &domain.DatabaseInstance{ProjectID: "p", RollbackLog: log})
 	if err != nil || adapter.triggered != 1 {
 		t.Fatalf("%d backups started (%v), want 1", adapter.triggered, err)
+	}
+}
+
+// flakyReplacedRecord refuses the first write that says the database was replaced.
+type flakyReplacedRecord struct {
+	storage.InstanceStore
+	refused bool
+}
+
+func (s *flakyReplacedRecord) UpdateIfStatus(inst *domain.DatabaseInstance, status string) error {
+	if !s.refused && strings.Contains(inst.RollbackLog, restoreReplaced) {
+		s.refused = true
+		return errInjectedStop
+	}
+	return s.InstanceStore.UpdateIfStatus(inst, status)
+}
+
+// Unwritten, the replaced database's backups would pass for the latest again.
+func TestTheReplacementIsRecordedThroughAFailedWrite(t *testing.T) {
+	w, restorer, _ := rebuiltRestore(t)
+	flaky := &flakyReplacedRecord{InstanceStore: restorer.instances}
+	restorer.instances = flaky
+	restorer.after = func(time.Duration) <-chan time.Time {
+		tick := make(chan time.Time, 1)
+		tick <- time.Time{}
+		return tick
+	}
+	restoreOf(w, restorer)
+	row, err := w.instances.FindByProjectID("proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, since := sinceRestore(row.RollbackLog); !flaky.refused || since.IsZero() {
+		t.Fatalf("refused %v, replacement recorded at %v", flaky.refused, since)
 	}
 }

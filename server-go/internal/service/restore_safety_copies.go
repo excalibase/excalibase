@@ -117,8 +117,8 @@ func (r *InPlaceRestore) recordRestoreCopy(inst *domain.DatabaseInstance, backup
 // recordReplaced notes that the database the earlier backups were taken of is gone. A record that cannot be
 // written does not end the restore.
 func (r *InPlaceRestore) recordReplaced(inst *domain.DatabaseInstance, at time.Time) {
-	err := r.recordOnProject(inst, func(rollbackLog string) (string, error) { return withReplaced(rollbackLog, at) })
-	if err != nil {
+	add := func(rollbackLog string) (string, error) { return withReplaced(rollbackLog, at) }
+	if err := r.retried(inst.ProjectID, func() error { return r.recordOnProject(inst, add) }); err != nil {
 		log.Printf(restoreLogLine, inst.ProjectID, err)
 	}
 }
@@ -130,7 +130,12 @@ func (r *InPlaceRestore) recordOnProject(inst *domain.DatabaseInstance, add func
 	if err != nil {
 		return err
 	}
-	ours := row.RollbackLog == inst.RollbackLog
+	// A write that landed with only its answer lost leaves the row as this one would.
+	landed, err := add(inst.RollbackLog)
+	if err != nil {
+		return err
+	}
+	ours := row.RollbackLog == inst.RollbackLog || row.RollbackLog == landed
 	if row.RollbackLog, err = add(row.RollbackLog); err != nil {
 		return err
 	}

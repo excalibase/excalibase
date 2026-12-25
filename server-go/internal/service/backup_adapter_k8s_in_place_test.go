@@ -317,3 +317,15 @@ func TestTakeSafetyBackupCommitsOnTheDatabaseFirst(t *testing.T) {
 		t.Fatalf("no commit before the copy: %q", mock.ExecCommands)
 	}
 }
+
+// The database is closed while it is committed on: a commit that waited for standbys that are down would hold
+// the restore there.
+func TestTheCommitBeforeTheCopyWaitsForNoStandby(t *testing.T) {
+	adapter, mock := inPlaceAdapter(t, "completed")
+	if _, err := adapter.TakeSafetyBackup(context.Background(), backedUpSource()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(mock.ExecCommands, func(cmd string) bool { return strings.Contains(cmd, "synchronous_commit = local") }) {
+		t.Fatalf("the commit waits for standbys: %q", mock.ExecCommands)
+	}
+}

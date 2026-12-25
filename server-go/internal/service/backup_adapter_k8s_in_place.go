@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -82,13 +83,21 @@ func (a *K8sBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.Da
 	return ref.ID, nil
 }
 
+// commitNowLimit bounds that commit: the database is closed while it runs.
+const commitNowLimit = 30 * time.Second
+
+// commitNowCommand commits without waiting for standbys, which may be down.
+var commitNowCommand = []string{"psql", "-X", "-tAq", "-U", defaultPostgresSuperuser, "-v", psqlStopOnError,
+	"-c", "SET synchronous_commit = local", "-c", "SELECT txid_current()"}
+
 // commitNow commits a transaction on the database about to be copied: Postgres reaches a time only by
 // replaying a later commit (EXC-1268). The copy does not depend on it, so a failure is only logged.
 func (a *K8sBackupAdapter) commitNow(ctx context.Context, inst *domain.DatabaseInstance) {
+	ctx, cancel := context.WithTimeout(ctx, commitNowLimit)
+	defer cancel()
 	live, err := readCluster(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 	if err == nil && live != nil {
-		_, err = a.k8sClient.ExecInPod(ctx, inst.Namespace, primaryOf(inst, live), postgresContainer,
-			superuserProbeCommand(inst.DatabaseName, "SELECT txid_current()"))
+		_, err = a.k8sClient.ExecInPod(ctx, inst.Namespace, primaryOf(inst, live), postgresContainer, commitNowCommand)
 	}
 	if err != nil {
 		log.Printf("in-place restore %s: commit before the copy: %v", inst.ProjectID, err)
