@@ -78,7 +78,8 @@ func TestAChangeThatRestartsNothingIsNotNoted(t *testing.T) {
 		"roles":            {value: []string{"spec", "managed", "roles"}, set: []any{map[string]any{"name": "reader"}}},
 		"certificate name": {value: []string{"spec", "certificates", "serverAltDNSNames"}, set: []any{"db.example.test"}},
 		"disk":             {value: []string{"spec", "storage", "size"}, set: "6Gi"},
-		"WAL disk":         {value: []string{"spec", "walStorage", "size"}, set: "2Gi"},
+		// Adding a WAL volume to a cluster without one restarts it.
+		"WAL disk":         {value: []string{"spec", "walStorage", "size"}, set: "2Gi", noted: true},
 		"reloaded setting": {value: []string{"spec", "postgresql", "parameters", "work_mem"}, set: "8MB"},
 		"archive timeout":  {value: []string{"spec", "postgresql", "parameters", "archive_timeout"}, set: "5min"},
 		"a preloaded one":  {value: []string{"spec", "postgresql", "parameters", "pgaudit.log"}, set: "ddl", noted: true},

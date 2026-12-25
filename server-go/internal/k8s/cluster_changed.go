@@ -69,7 +69,7 @@ var reloadedInPlace = [][]string{
 	{postgresqlField, pgHBAField}, {postgresqlField, pgIdentField}, {"managed"},
 	{certificatesField, serverAltDNSNamesField},
 	// A disk is grown under the running database.
-	{storageField, "size"}, {"walStorage", "size"},
+	{storageField, "size"},
 }
 
 // reloadedSettings are the platform's settings Postgres takes without a restart, beside every one a tenant
