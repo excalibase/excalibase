@@ -46,9 +46,12 @@ import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
 import { createRequestWorkers } from "./runtime/request_workers.ts";
 import { platformRefusal } from "./runtime/platform_refusal.ts";
 import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
-import { isStuckWarmWorker, keepWhenWarm, leaseWorker, reviveWarmWorker, type WorkerLease } from "./runtime/worker_lease.ts";
+import { keepWhenWarm, leaseWorker, reviveWarmWorker, type WorkerLease } from "./runtime/worker_lease.ts";
 import { createIdleTimer, evictionNotice, type IdleTimer, warmIdleTtlMs } from "./runtime/idle_timer.ts";
-import { busyResponse } from "./runtime/worker_slots.ts";
+import { BusyError, busyResponse, type WorkerSlots } from "./runtime/worker_slots.ts";
+import { pickToLeave } from "./runtime/rotation.ts";
+import { verifiedClaims } from "./runtime/verified_claims.ts";
+import { ReusedWorker, reuseLimits } from "./runtime/reused_worker.ts";
 import { bootWorker, deployTimeoutReason, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, WorkerInitTimeout, wireWorker } from "./runtime/worker_boot.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
 import type { InvokeResponse } from "./runtime/invoke_errors.ts";
@@ -93,6 +96,18 @@ interface PendingRequest {
   timeout: number;
   // The worker running this request: a crash fails only its own requests.
   worker: Worker;
+  // Set when a kept worker says it has begun the call.
+  started?: boolean;
+}
+
+// The worker a nested call was made from, and how deep that call is.
+interface Caller {
+  meta: ScriptMetadata;
+  worker: Worker;
+}
+interface Nested {
+  caller: Caller;
+  depth: number;
 }
 
 interface LogEntry {
@@ -103,16 +118,24 @@ interface LogEntry {
 
 interface ScriptMetadata {
   id: string;
-  // The long-lived worker of a warm function; null when each invocation
-  // starts its own (EXC-336, see Isolation).
+  // The worker the function's calls share; null before the first call, after it
+  // was given up, and for a function that asks for one per call (see Isolation).
   worker: Worker | null;
   // EXC-339: the boot of a new worker after the idle one was evicted, shared by the requests waiting for it.
   warming: Promise<Worker> | null;
   reviveFailure: { until: number; error: unknown } | null;
   // Requests between taking the worker and giving it back; an idle worker has none.
   leased: number;
-  // Evicts the warm worker when it sits idle; null for a function that is not warm.
+  // When the kept worker first answered, or else took its place; see pickToLeave.
+  since: number;
+  answered: boolean;
+  // Calls of this function that wait for a call they made themselves.
+  nesting: number;
+  // Evicts the kept worker when it sits idle; null for a function without one.
   idle: IdleTimer | null;
+  // When the kept worker is given up; null for a function that asks for one per call.
+  reuse: ReusedWorker | null;
+  lastUsed: number;
   revive?: () => Promise<Worker>;
   spec: WorkerSpec;
   // Wires a worker of this function to the permanent handlers.
@@ -162,6 +185,8 @@ const WORKER_INIT_TIMEOUT_MS = 5_000;
 const WARM_IDLE_TTL_MS = warmIdleTtlMs(Deno.env);
 // After a warm worker failed to restart, requests get that failure for this long instead of each trying to boot.
 const REVIVE_RETRY_MS = 3_000;
+// How long a call waits its turn on a busy worker before it is told to come back.
+const TURN_WAIT_MS = 10_000;
 // Allow dot so the Go side's runtime id (`projectId__moduleName.exportName`)
 // can register the parity-sweep `db.insert` / `db.find` bundle ids.
 // Provisioning's `f.RuntimeID()` is `${projectID}__${f.ID}` and `f.ID` is
@@ -314,6 +339,35 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
   // exports nothing.
   const secretsJSON = JSON.stringify(secrets);
   return String.raw`
+    // --- built-ins kept for the platform's own reads ---
+    // Taken before the function's module loads, so each call is read as sent.
+    const __hasOwn = Object.hasOwn;
+    const __create = Object.create;
+    const __keys = Object.keys;
+    const __assign = Object.assign;
+    const __isArray = Array.isArray;
+    const __isInteger = Number.isInteger;
+    // Claims inherit nothing from Object.prototype; these methods are still there to call.
+    const __claimMethods = Object.preventExtensions(__assign(__create(null), {
+      hasOwnProperty: Object.prototype.hasOwnProperty,
+      toString: Object.prototype.toString,
+    }));
+    const __memoryUsage = Deno.memoryUsage.bind(Deno);
+    const __post = self.postMessage.bind(self);
+    const __own = (value, key) =>
+      value !== null && typeof value === 'object' && __hasOwn(value, key) ? value[key] : undefined;
+    // A nesting depth is a whole number of 0 or more; anything else counts as 0.
+    const __depth = (value) => __isInteger(value) && value >= 0 ? value : 0;
+    // A plain copy at every depth: a field a token does not carry stays absent.
+    const __bare = (value) => {
+      if (value === null || typeof value !== 'object') return value;
+      const array = __isArray(value);
+      const keys = __keys(value);
+      const copy = array ? [] : __create(__claimMethods);
+      for (let i = 0; i < keys.length; i++) copy[keys[i]] = __bare(value[keys[i]]);
+      return copy;
+    };
+
     // --- console interceptor ---
     // Proxy console.* so user log output is streamed back to the runtime
     // and stored in a per-function ring buffer. Original console.* is still
@@ -353,8 +407,8 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     (function() {
       const __secrets = ${secretsJSON};
       const __envApi = {
-        get(key) { return __secrets[key]; },
-        has(key) { return Object.prototype.hasOwnProperty.call(__secrets, key); },
+        get(key) { return __hasOwn(__secrets, key) ? __secrets[key] : undefined; },
+        has(key) { return __hasOwn(__secrets, key); },
         toObject() { return { ...__secrets }; },
         set() { /* read-only inside the worker */ },
         delete() { /* read-only */ },
@@ -453,8 +507,8 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     // Go bundler already targets ES2022 JS, but inline test bundles in
     // the harness rely on the parser tolerating TS syntax.
     let __exportNames = [];
-    // EXC-336: only the exact string "warm" keeps module state between requests.
-    let __isolation = 'request';
+    // EXC-1298: the worker is reused unless the module asks for one per call.
+    let __isolation = 'warm';
     // EXC-339: only an exact idleEviction = false export keeps a warm worker from being stopped when idle.
     let __idleEviction = true;
     {
@@ -464,7 +518,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       try {
         const __userModule = await import(__userUrl);
         __exportNames = __userModule ? Object.keys(__userModule) : [];
-        if (__userModule && __userModule.isolation === 'warm') __isolation = 'warm';
+        if (__userModule && __userModule.isolation === 'request') __isolation = 'request';
         if (__userModule && __userModule.idleEviction === false) __idleEviction = false;
         // Prefer the ESM default export when present; fall back to the
         // legacy global slot for test and historical bundles that did not
@@ -523,36 +577,6 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       return true;
     }
 
-    // __decodeJwtClaims — base64url-decode the JWT payload segment. The Go
-    // gateway has already verified the signature before forwarding; this
-    // worker only reads claims for ctx.auth. Returns null on a malformed
-    // or absent token so the handler can still run unauthenticated.
-    function __decodeJwtClaims(authHeader) {
-      if (typeof authHeader !== 'string') return null;
-      if (!authHeader.toLowerCase().startsWith('bearer ')) return null;
-      const token = authHeader.slice(7).trim();
-      if (!token) return null;
-      const parts = token.split('.');
-      if (parts.length !== 3) return null;
-      try {
-        // base64url → base64 (atob is base64 only)
-        let p = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const pad = p.length % 4;
-        if (pad === 2) p += '==';
-        else if (pad === 3) p += '=';
-        else if (pad !== 0) return null;
-        const json = atob(p);
-        return JSON.parse(json);
-      } catch (_) {
-        return null;
-      }
-    }
-
-    // __verifiedClaims — claims only from a token the gateway verified. The
-    // gateway sets X-Excalibase-Auth-Verified: 1 after checking the token's
-    // signature and project, and drops any marker the caller sent. A function
-    // that skips verification still sees the Authorization header itself,
-    // never as ctx.auth (EXC-518).
     // __postThrown answers a handler's throw. A FunctionError (matched by name,
     // as the lib's class lives in the bundle) refuses with its 4xx status;
     // anything else is a crash: logged here, and marked failed so the caller
@@ -565,16 +589,17 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
           body: JSON.stringify({ error: String(err.message) }) });
         return;
       }
+      // A call this one made found no free worker: the caller may come back.
+      if (err && err.name === 'BusyError' && err.status === 503) {
+        self.postMessage({ type: 'success', reqId, status: 503,
+          headers: { 'content-type': 'application/json', 'retry-after': '1' },
+          body: JSON.stringify({ error: String(err.message) }) });
+        return;
+      }
       console.error('function failed:', err);
       self.postMessage({ type: 'success', reqId, status: 500, failed: true,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ error: String(err && err.message || err) }) });
-    }
-
-    function __verifiedClaims(headers) {
-      const marker = headers['X-Excalibase-Auth-Verified'] || headers['x-excalibase-auth-verified'];
-      if (marker !== '1') return null;
-      return __decodeJwtClaims(headers['Authorization'] || headers['authorization'] || '');
     }
 
     // __buildAuthCtx — Phase 12: typed ctx.auth surface mirroring Convex's
@@ -601,7 +626,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
           // the Convex-shape rename / type-coerced versions of the
           // standard OIDC slots. The spread is shallow — that's enough
           // because OIDC claims are scalar.
-          return Object.assign({}, claims, {
+          return __assign(__create(__claimMethods), claims, {
             tokenIdentifier: iss + '|' + sub,
             subject: sub,
             issuer: iss,
@@ -870,15 +895,14 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     // For an httpAction the default export's handler runs every time.
     // For an httpRouter we look up the matching (path, method) row in
     // the bundled __excalibase_route_handlers map; misses return 404.
-    async function __dispatchHttp(reqId, reqData, fnDef, txnRefId) {
+    async function __dispatchHttp(reqId, reqData, fnDef, txnRefId, claims) {
       try {
-        const headers = reqData.headers || {};
-        const claims = __verifiedClaims(headers);
+        const headers = __own(reqData, 'headers') || {};
         // httpAction/httpRouter don't have an args envelope, so the runX
         // envelope's depth must ride alongside reqData.runDepth (the
         // gateway forwards it that way for internal invocations).
         // Public traffic has no depth, so default to 0.
-        const incomingDepth = typeof reqData.runDepth === 'number' ? reqData.runDepth : 0;
+        const incomingDepth = __depth(__own(reqData, 'runDepth'));
         // http* handlers own no scope (action-equivalent boundary). Forward
         // any incoming ref so a nested ctx.runMutation routes correctly.
         const call = { txnRefId: typeof txnRefId === 'string' ? txnRefId : '', depth: incomingDepth };
@@ -975,11 +999,8 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       return { ok: false, issues };
     }
 
-    async function __dispatchV2(reqId, reqData, fnDef, txnRefId) {
+    async function __dispatchV2(reqId, reqData, fnDef, txnRefId, claims) {
       try {
-        const headers = reqData.headers || {};
-        const claims = __verifiedClaims(headers);
-
         let body = {};
         if (reqData.body) {
           try { body = JSON.parse(reqData.body); } catch (_) {
@@ -989,7 +1010,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
             return;
           }
         }
-        if (!body || typeof body !== 'object' || !('args' in body)) {
+        if (!body || typeof body !== 'object' || !__hasOwn(body, 'args')) {
           self.postMessage({ type: 'success', reqId, status: 400,
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ error: "request body must contain 'args' field" }) });
@@ -1000,7 +1021,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         // for cross-function calls; absent on top-level public traffic).
         // The gateway sets it to 0 for top-level public calls; runX bumps
         // it for each nested call so the chain is end-to-end bounded.
-        const incomingDepth = typeof body.runDepth === 'number' ? body.runDepth : 0;
+        const incomingDepth = __depth(__own(body, 'runDepth'));
         // The scope ref the main thread stamped on this invocation; empty
         // outside a mutation (query, action or v1 fetch handler).
         const call = { txnRefId: typeof txnRefId === 'string' ? txnRefId : '', depth: incomingDepth };
@@ -1098,22 +1119,23 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     // handler also routes RPC replies back to their pending calls.
     self.onmessage = async (e) => {
       const msg = e.data;
+      if (msg && msg.type === 'ping') { __post({ type: 'pong' }); return; }
       // Phase 7: runX RPC reply.
       if (msg && msg.type === 'runXResult') {
         const pending = __runXPending.get(msg.rpcId);
         if (!pending) return;
         __runXPending.delete(msg.rpcId);
-        if (msg.result && msg.result.ok === true) {
-          pending.resolve(msg.result.data);
+        if (__own(msg.result, 'ok') === true) {
+          pending.resolve(__own(msg.result, 'data'));
         } else {
-          const err = new Error(msg.result && msg.result.error || 'runX error');
-          if (msg.result && msg.result.issues) {
+          const err = new Error(__own(msg.result, 'error') || 'runX error');
+          if (__own(msg.result, 'issues')) {
             err.issues = msg.result.issues;
-            err.name = msg.result.errorName || 'ValidationError';
-          } else if (msg.result && msg.result.errorName) {
+            err.name = __own(msg.result, 'errorName') || 'ValidationError';
+          } else if (__own(msg.result, 'errorName')) {
             err.name = msg.result.errorName;
           }
-          if (msg.result && typeof msg.result.status === 'number') err.status = msg.result.status;
+          if (typeof __own(msg.result, 'status') === 'number') err.status = msg.result.status;
           pending.reject(err);
         }
         return;
@@ -1123,10 +1145,10 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         const pending = __schedPending.get(msg.rpcId);
         if (!pending) return;
         __schedPending.delete(msg.rpcId);
-        if (msg.result && msg.result.ok === true) {
-          pending.resolve(msg.result.data);
+        if (__own(msg.result, 'ok') === true) {
+          pending.resolve(__own(msg.result, 'data'));
         } else {
-          pending.reject(new Error(msg.result && msg.result.error || 'scheduler error'));
+          pending.reject(new Error(__own(msg.result, 'error') || 'scheduler error'));
         }
         return;
       }
@@ -1135,20 +1157,24 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         const pending = __storagePending.get(msg.rpcId);
         if (!pending) return;
         __storagePending.delete(msg.rpcId);
-        if (msg.result && msg.result.ok === true) {
-          pending.resolve(msg.result.data);
+        if (__own(msg.result, 'ok') === true) {
+          pending.resolve(__own(msg.result, 'data'));
         } else {
-          pending.reject(new Error(msg.result && msg.result.error || 'storage error'));
+          pending.reject(new Error(__own(msg.result, 'error') || 'storage error'));
         }
         return;
       }
       if (msg && msg.type === 'invoke') {
         const reqId = msg.reqId;
         const reqData = msg.data;
+        // Said before any of the function's code runs for this call: a call
+        // without it did not run.
+        __post({ type: 'started', reqId });
+        const claims = __bare(__own(msg, 'claims') ?? null);
         // The main thread stamps the mutation-scope ref onto every invoke
         // envelope so this worker's scheduler/runX RPCs can echo it back.
         // Empty outside a mutation.
-        const txnRefId = typeof msg.txnRefId === 'string' ? msg.txnRefId : '';
+        const txnRefId = typeof __own(msg, 'txnRefId') === 'string' ? msg.txnRefId : '';
 
         // v2 path — only if the flag is on AND the export matches the
         // tagged FunctionDef shape. Anything else falls through to legacy.
@@ -1156,10 +1182,10 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         if (__V2_ENABLED && __isV2Export(exp)) {
           // Phase 7: httpAction / httpRouter take the raw-Request path.
           if (exp.kind === 'httpAction' || exp.kind === 'httpRouter') {
-            await __dispatchHttp(reqId, reqData, exp, txnRefId);
+            await __dispatchHttp(reqId, reqData, exp, txnRefId, claims);
             return;
           }
-          await __dispatchV2(reqId, reqData, exp, txnRefId);
+          await __dispatchV2(reqId, reqData, exp, txnRefId, claims);
           return;
         }
 
@@ -1197,6 +1223,25 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         }
       }
     };
+    // What this worker holds, said before its first call and after each call it answers.
+    {
+      const __handle = self.onmessage;
+      const __postMemory = () => {
+        const used = __memoryUsage();
+        __post({ type: 'memory', bytes: used.heapUsed + used.external });
+      };
+      let __called = false;
+      self.onmessage = async (e) => {
+        const invoke = e.data && e.data.type === 'invoke';
+        if (invoke && !__called) {
+          __called = true;
+          __postMemory();
+        }
+        await __handle(e);
+        if (invoke) __postMemory();
+      };
+    }
+
     // --- handler contract (EXC-640) ---
     // Refuse at deploy what no invoke could run.
     {
@@ -1262,7 +1307,8 @@ interface RunXMessage {
 // For Phase 7 the in-process path is the only one wired here. Cross-runtime
 // hops can be added in Phase 8 (scheduler) when separate pods need to
 // compose — the gateway's /internal/invoke route is ready to receive them.
-async function dispatchRunX(callerRuntimeID: string, msg: RunXMessage): Promise<unknown> {
+async function dispatchRunX(caller: Caller, msg: RunXMessage): Promise<unknown> {
+  const callerRuntimeID = caller.meta.id;
   if (msg.depth > RUN_MAX_DEPTH) {
     throw new Error(`ctx.${msg.op}: run depth limit exceeded (${RUN_MAX_DEPTH})`);
   }
@@ -1320,7 +1366,10 @@ async function dispatchRunX(callerRuntimeID: string, msg: RunXMessage): Promise<
   };
   let res: InvokeResponse;
   try {
-    res = await runtime.invoke(targetID, invokeReq);
+    // Said by the worker, so held to what a nested call can be.
+    const depth = Number.isInteger(msg.depth) && msg.depth > 0 ? msg.depth : 1;
+    caller.meta.nesting++;
+    res = await runtime.invoke(targetID, invokeReq, { caller, depth }).finally(() => caller.meta.nesting--);
   } catch (err) {
     throw err instanceof Error ? err : new Error(String(err));
   }
@@ -1494,6 +1543,8 @@ class FunctionRuntime {
     // The egress allowlist (EXC-348) and the worker's scoped read access to the
     // vendored @excalibase/server directory (Phase 9b.G).
     const spec: WorkerSpec = { workerCode: buildWorkerCode(code, secrets), net: egressAllowlist(allowedHosts), read: [VENDORED_LIB_DIR, PROCESS_SHIM_PATH], initTimeoutMs: WORKER_INIT_TIMEOUT_MS };
+    // This boot is a worker too: an idle kept one makes room for it when the pool is full.
+    requestWorkers.makeRoom();
     const booted = await bootWorker(spec).catch((err: unknown) => {
       // Only this check, which never calls the handler, may call a load that did not finish the caller's to fix.
       this.refused(id, err instanceof WorkerInitTimeout ? new UserCodeError(deployTimeoutReason(err.initTimeoutMs)) : err);
@@ -1501,8 +1552,10 @@ class FunctionRuntime {
     const initMetadataExports = booted.metadataExports;
     // A function that is not warm only needed this boot to validate its module:
     // every invocation starts its own worker, so this one is not kept.
-    const warmWorker = keepWhenWarm(booted);
-    this.retire(id, existing);
+    const reusable = keepWhenWarm(booted);
+    // Read again: another deploy may have gone live while this one was loading.
+    const replaced = this.scripts.get(id);
+    this.retire(id, replaced);
 
     // Fire-and-forget forward — provisioning callback failures must never
     // affect deploy success. The Go side persists the payload on receipt.
@@ -1525,11 +1578,13 @@ class FunctionRuntime {
     const attach = (target: Worker): void => wireWorker(target, route, onCrash);
     const meta: ScriptMetadata = {
       id,
-      worker: warmWorker, warming: null, reviveFailure: null, leased: 0, idle: null, spec, attach,
+      worker: null, warming: null, reviveFailure: null, leased: 0, since: 0, answered: false, nesting: 0, idle: null, spec, attach, reuse: null,
+      lastUsed: Date.now(),
       createdAt: new Date(),
       invocations: 0,
-      pending: new Map(),
-      nextReqId: 1,
+      // One table for every version, so a delete also reaches the calls an older one still holds.
+      pending: replaced?.pending ?? new Map(),
+      nextReqId: replaced?.nextReqId ?? 1,
       logs: [],
       kind: detectedKind,
     };
@@ -1544,6 +1599,20 @@ class FunctionRuntime {
       if (!msg) return;
       // Anything a worker says, such as a log line or a call it makes, shows it is not idle.
       meta.idle?.touch();
+
+      if (msg.type === "started") {
+        const call = meta.pending.get(msg.reqId);
+        if (call?.worker === worker) call.started = true;
+        return;
+      }
+      if (msg.type === "pong") {
+        meta.reuse?.pong(worker);
+        return;
+      }
+      if (msg.type === "memory") {
+        meta.reuse?.memory(worker, msg.bytes);
+        return;
+      }
 
       if (msg.type === "log") {
         appendLog(meta.logs, logEntryFrom(msg, Date.now()), LOG_RING_SIZE);
@@ -1570,7 +1639,7 @@ class FunctionRuntime {
         // pod) falls back to an HTTP self-call to the gateway's
         // /internal/invoke route. Out of scope for the in-process tests;
         // the gateway side already supports the route.
-        if (typeof msg.rpcId === "number") void serveRpc(worker, "runXResult", msg.rpcId, () => dispatchRunX(meta.id, msg as RunXMessage), runXFailure);
+        if (typeof msg.rpcId === "number") void serveRpc(worker, "runXResult", msg.rpcId, () => dispatchRunX({ meta, worker }, msg as RunXMessage), runXFailure);
         return;
       }
 
@@ -1594,19 +1663,25 @@ class FunctionRuntime {
       }
 
       settleReply(meta.pending, msg, metrics, worker);
+      if (meta.worker === worker && !meta.answered) {
+        meta.answered = true;
+        meta.since = Date.now();
+      }
+      meta.reuse?.settled(worker);
     };
 
     // Permanent error handler: a crash fails the worker's in-flight requests.
     const onCrash = (crashed: Worker, err: ErrorEvent): void => {
-      if (handleWorkerCrash(meta, crashed, err)) {
-        meta.idle?.cancel();
-        this.scripts.delete(id);
+      // A kept worker that crashes takes its calls with it, not the function.
+      meta.reuse?.crashed(crashed, new Error(`worker crashed: ${err.message || "unknown"}`));
+      if (meta.reuse) {
+        err.preventDefault?.();
+        console.error(`[runtime] worker ${id} crashed: ${err.message || "unknown"}`);
+        return;
       }
+      handleWorkerCrash(meta, crashed, err);
     };
-    if (warmWorker) {
-      attach(warmWorker);
-      if (booted.evictWhenIdle && WARM_IDLE_TTL_MS > 0) this.watchIdle(meta);
-    }
+    if (reusable) this.keep(meta, reusable, booted.evictWhenIdle);
 
     metrics.deploysTotal++;
     console.log(`[runtime] deployed ${id} (${Object.keys(secrets).length} secrets)`);
@@ -1625,6 +1700,52 @@ class FunctionRuntime {
     throw err;
   }
 
+  // EXC-1298: the function's calls share one worker, counted against the pool.
+  // The one booted for the deploy check is kept when there is room for it.
+  private keep(meta: ScriptMetadata, booted: Worker, evictWhenIdle: boolean): void {
+    meta.reuse = new ReusedWorker(meta, requestWorkers, REUSE_LIMITS);
+    if (requestWorkers.adopt(meta.id, booted)) {
+      meta.attach(booted);
+      meta.worker = booted;
+      meta.since = Date.now();
+      meta.answered = false;
+    } else {
+      terminateQuietly(booted, "boot worker");
+    }
+    const onReviveFailure = (err: unknown) => {
+      // Only the function's own error is shown; anything else is the runtime's.
+      const reason = err instanceof UserCodeError ? err.message : "the runtime could not start it";
+      appendLog(meta.logs, this.refusals.entry(`warm worker did not restart: ${reason}`), LOG_RING_SIZE);
+    };
+    meta.revive = () =>
+      reviveWarmWorker(meta, (spec) => requestWorkers.start(meta.id, spec, meta.attach), () => this.scripts.get(meta.id) === meta, {
+        retryAfterMs: REVIVE_RETRY_MS,
+        onFailure: onReviveFailure,
+        discard: (worker) => requestWorkers.end(meta.id, worker),
+      }).then((worker) => {
+        // The first of the calls that waited for it.
+        if (meta.nesting === 0 && meta.pending.size === 0) {
+          meta.since = meta.lastUsed = Date.now();
+          meta.answered = false;
+        }
+        meta.idle?.start();
+        return worker;
+      });
+    if (evictWhenIdle && WARM_IDLE_TTL_MS > 0) this.watchIdle(meta);
+  }
+
+  // Calls wait for a place: kept workers give theirs up. One that has calls takes
+  // no new ones and leaves when they are done.
+  reclaimWorkers(wanted: number): void {
+    const holders = [...this.scripts.values()]
+      .filter((s) => s.worker && s.reuse)
+      .map((s) => ({ meta: s, since: s.since, answered: s.answered, lastUsed: s.lastUsed, busy: s.leased > 0 || s.pending.size > 0, waiting: s.nesting > 0 }));
+    for (const { meta } of pickToLeave(holders, wanted, Date.now())) {
+      requestWorkers.noteAsked();
+      if (meta.worker) meta.reuse?.retire(meta.worker);
+    }
+  }
+
   // EXC-339: gives up a warm worker nobody used for the TTL. A request starting after
   // that revives it. The check runs in the timer callback itself, so a request
   // cannot arrive between "idle" and "stopped".
@@ -1633,23 +1754,11 @@ class FunctionRuntime {
     const evict = () => {
       if (this.scripts.get(meta.id) !== meta || !meta.worker) return;
       console.log(`[runtime] evicting idle warm worker ${meta.id}`);
-      terminateQuietly(meta.worker, "idle worker");
-      meta.worker = null;
+      meta.reuse?.retire(meta.worker);
       appendLog(meta.logs, { level: "warn", msg: evictionNotice(WARM_IDLE_TTL_MS), ts: Date.now() }, LOG_RING_SIZE);
-    };
-    const onReviveFailure = (err: unknown) => {
-      // Only the function's own error is shown; anything else is the runtime's.
-      const reason = err instanceof UserCodeError ? err.message : "the runtime could not start it";
-      appendLog(meta.logs, this.refusals.entry(`warm worker did not restart: ${reason}`), LOG_RING_SIZE);
     };
     const idle = createIdleTimer(WARM_IDLE_TTL_MS, isBusy, evict);
     meta.idle = idle;
-    meta.revive = () =>
-      reviveWarmWorker(meta, (spec) => bootWorker(spec).then((booted) => booted.worker), () => this.scripts.get(meta.id) === meta, { retryAfterMs: REVIVE_RETRY_MS, onFailure: onReviveFailure })
-        .then((worker) => {
-          idle.start();
-          return worker;
-        });
     idle.start();
   }
 
@@ -1658,13 +1767,18 @@ class FunctionRuntime {
     this.refusals.clear(id);
     if (!replaced) return;
     replaced.idle?.cancel();
-    if (replaced.worker) terminateQuietly(replaced.worker, "replaced worker");
+    // The calls it holds finish on the version they began on.
+    if (replaced.worker) replaced.reuse?.retire(replaced.worker);
   }
 
-  async invoke(id: string, req: InvokeRequest): Promise<InvokeResponse> {
+  // `nested` is given only for a call that a function made, never from a request.
+  async invoke(id: string, req: InvokeRequest, nested?: Nested): Promise<InvokeResponse> {
     const script = this.scripts.get(id);
     if (!script) throw new Error(`function not found: ${id}`);
-    return await this.invokeOnce(script, req, extractInheritedTxnRefId(req));
+    // A function that calls itself is answered by the worker that asked, which
+    // is there until that call is done, whatever replaces it for others.
+    const own = nested?.caller.meta.id === id && nested.caller.meta.reuse ? nested.caller : null;
+    return await this.invokeOnce(own?.meta ?? script, req, extractInheritedTxnRefId(req), nested?.depth ?? 0, own?.worker);
   }
 
   /**
@@ -1675,6 +1789,8 @@ class FunctionRuntime {
     script: ScriptMetadata,
     req: InvokeRequest,
     inheritedTxnRefId: string,
+    depth: number,
+    callerWorker?: Worker,
   ): Promise<InvokeResponse> {
     const id = script.id;
     script.invocations++;
@@ -1703,37 +1819,62 @@ class FunctionRuntime {
     let lease: WorkerLease | null = null;
     script.leased++;
     script.idle?.touch();
+    script.lastUsed = Date.now();
+    let turns: WorkerSlots | null = null;
+    // Redeployed or deleted while this call waited: it runs on what is there now.
+    const movedOn = async (): Promise<InvokeResponse> => {
+      await finalize("error");
+      const current = this.scripts.get(id);
+      if (!current) throw new Error(`function not found: ${id}`);
+      return await this.invokeOnce(current, req, inheritedTxnRefId, depth);
+    };
+    const replaced = () => !callerWorker && this.scripts.get(id) !== script;
     try {
-      lease = await leaseWorker(script, requestWorkers);
+      if (script.reuse) {
+        const slots = script.reuse.turns(depth);
+        await slots.acquire(TURN_WAIT_MS);
+        turns = slots;
+        if (replaced()) return await movedOn();
+      }
+      if (callerWorker) {
+        lease = { worker: callerWorker, release: () => {} };
+      } else {
+        lease = await leaseWorker(script, requestWorkers).catch((err: unknown) => {
+          if (script.reuse && replaced()) return null;
+          throw err;
+        });
+        if (!lease) return await movedOn();
+        // It waited for a place: the version it was meant for may be gone.
+        if (replaced()) {
+          lease.release();
+          lease = null;
+          return await movedOn();
+        }
+      }
       const worker = lease.worker;
       res = await new Promise<InvokeResponse>((resolve, reject) => {
         const timeout = setTimeout(() => {
+          const began = script.pending.get(reqId)?.started;
           script.pending.delete(reqId);
           metrics.invocationsTotal++;
           metrics.invocationsError++;
           metrics.timeoutsTotal++;
-          reject(new Error(`execution timeout (${INVOKE_TIMEOUT_MS / 1000}s)`));
-
-          // If this was the last pending request and nothing succeeded since
-          // the timeout fired, the worker is likely stuck (infinite loop, deadlock).
-          // Terminate it to reclaim resources. The function can be redeployed
-          // on the next deploy call.
-          if (isStuckWarmWorker(script, worker)) {
-            console.error(`[runtime] terminating stuck worker ${id} (no pending requests after timeout)`);
-            terminateQuietly(worker, "stuck worker");
-            script.idle?.cancel();
-            this.scripts.delete(id);
-          }
+          reject(began || !script.reuse
+            ? new Error(`execution timeout (${INVOKE_TIMEOUT_MS / 1000}s)`)
+            : new BusyError("runtime busy: the call did not run in time, try again"));
+          script.reuse?.timedOut(worker, began === true);
         }, INVOKE_TIMEOUT_MS);
         script.pending.set(reqId, { resolve, reject, timeout, worker });
-        worker.postMessage({ type: "invoke", reqId, data: req, txnRefId: activeTxnRefId });
+        worker.postMessage({ type: "invoke", reqId, data: req, txnRefId: activeTxnRefId, claims: verifiedClaims(req.headers) });
       });
     } catch (err) {
       await finalize("error");
       throw err;
     } finally {
       lease?.release();
+      turns?.release();
       script.leased--;
+      script.lastUsed = Date.now();
       script.idle?.touch();
     }
 
@@ -1843,8 +1984,11 @@ function extractInheritedTxnRefId(req: InvokeRequest): string {
 }
 
 // EXC-336: the workers of functions that are not warm, one per request.
-const requestWorkers = createRequestWorkers(Deno.env, bootWorker, memoryBudget(Deno.env));
+const MEMORY = memoryBudget(Deno.env);
+const requestWorkers = createRequestWorkers(Deno.env, bootWorker, MEMORY);
+const REUSE_LIMITS = reuseLimits(Deno.env, MEMORY);
 const runtime = new FunctionRuntime();
+requestWorkers.reclaim = (wanted) => runtime.reclaimWorkers(wanted);
 
 // Reactive subscriptions live in graphql now (Phase 15a). This runtime is
 // pure RPC: HTTP /invoke + the Phase 15b `{result, reads}` envelope is

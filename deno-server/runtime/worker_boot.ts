@@ -5,12 +5,11 @@ import { failPending, type FailablePending } from "./pending.ts";
 // for every request.
 
 // How a function's module scope relates to the requests it serves.
-//   "request" (default): a fresh worker per invocation, so nothing a request
-//     leaves in a module global, in globalThis or in a cache reaches the next
-//     request, whichever end user sends it.
-//   "warm": one worker for the function's life; only when the function's own
-//     module says `export const isolation = "warm"`. Module state is then
-//     shared by every end user of the function.
+//   "warm" (default): one worker serves the function's calls, so what its code
+//     keeps in a module global, in globalThis or in a cache is still there for
+//     the next call, whichever end user sends it.
+//   "request": a fresh worker per invocation; only when the function's own
+//     module says `export const isolation = "request"`.
 export type Isolation = "request" | "warm";
 
 // Everything needed to start another worker for the same deployed version.
@@ -94,7 +93,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
   // handshake so a failed HTTP callback never blocks the deploy.
   let metadataExports: unknown = null;
   let cronJobs: unknown = null;
-  let isolation: Isolation = "request";
+  let isolation: Isolation = "warm";
   let evictWhenIdle = true;
 
   await new Promise<void>((resolve, reject) => {
@@ -126,7 +125,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
       }
       if (e.data?.type === "ready") {
         clearTimeout(timeout);
-        isolation = e.data.isolation === "warm" ? "warm" : "request";
+        isolation = e.data.isolation === "request" ? "request" : "warm";
         evictWhenIdle = e.data.idleEviction !== false;
         resolve();
       }

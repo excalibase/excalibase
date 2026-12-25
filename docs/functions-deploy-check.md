@@ -10,7 +10,7 @@ The runtime starts the function's worker the way a normal start does: same sandb
 subprocess, reads limited to the vendored library), same egress allowlist, same 5 second limit to finish loading.
 The check runs the module's **top-level code** and waits for the worker to register its handler. **It never calls
 the handler**, so a deploy cannot write data or send mail through your handler. Top-level code does run: at every
-deploy, and again at every start of a worker (with the default per-request isolation, every request). Keep it free of side
+deploy, and again at every start of a worker (with `isolation = "request"`, every call). Keep it free of side
 effects, and do not wait on the network there.
 
 A version is refused, with the reason, when it does not parse, throws while loading (the message is yours:

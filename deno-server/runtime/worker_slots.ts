@@ -1,10 +1,12 @@
-// EXC-336: a function that starts a worker per request must not let a burst
-// start an unbounded number of them. WorkerSlots caps how many run at once;
+// EXC-336: a burst of calls must not start an unbounded number of workers. WorkerSlots caps how many run at once;
 // later requests wait their turn, in order, up to a deadline, and only so many
 // may wait at all.
 
 /** No worker slot could be had in time; the caller should retry shortly. */
-export class BusyError extends Error {}
+export class BusyError extends Error {
+  override readonly name = "BusyError";
+  readonly status = 503;
+}
 
 /** The 503 a busy runtime answers with, or null for any other error. */
 export function busyResponse(err: unknown, headers: Record<string, string>): Response | null {
@@ -24,6 +26,22 @@ export class WorkerSlots {
 
   get idle(): boolean {
     return this.held === 0 && this.waiters.length === 0;
+  }
+
+  get full(): boolean {
+    return this.held >= this.limit;
+  }
+
+  /** How many wait for a slot. */
+  get waiting(): number {
+    return this.waiters.length;
+  }
+
+  /** A slot at once, or none. */
+  tryAcquire(): boolean {
+    if (this.full) return false;
+    this.held++;
+    return true;
   }
 
   acquire(waitMs: number): Promise<void> {

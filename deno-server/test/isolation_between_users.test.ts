@@ -1,6 +1,7 @@
-// EXC-336 — a function's module scope must not carry one end user's data
-// into the next end user's request. Each invocation runs in a fresh worker
-// unless the function opts into `export const isolation = "warm"`.
+// EXC-336, EXC-1298 — a function's worker serves its calls one after another,
+// so module state stays between them. A function that exports
+// `isolation = "request"` gets a fresh worker per call: nothing its module
+// keeps reaches the next end user. Nothing of the platform's stays either way.
 
 import { assertEquals, assertNotEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { makeUnsignedJwt, startRuntime } from "./harness.ts";
@@ -13,6 +14,7 @@ function bearer(sub: string): Record<string, string> {
 
 // Echoes what the module global held BEFORE this request, then stores this
 // request's caller token in it: the shape of an auth-token or user-id leak.
+const FRESH = `export const isolation = "request";\n`;
 const STASH_HANDLER = `
 let stash = null;
 let calls = 0;
@@ -35,7 +37,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime();
     try {
-      assertEquals((await rt.deploy("stash", STASH_HANDLER)).status, 201);
+      assertEquals((await rt.deploy("stash", FRESH + STASH_HANDLER)).status, 201);
       const a = await stashInvoke(rt, "stash", "user-a");
       const b = await stashInvoke(rt, "stash", "user-b");
       assertEquals(a.previous, null);
@@ -53,7 +55,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime();
     try {
-      await rt.deploy("stash", STASH_HANDLER);
+      await rt.deploy("stash", FRESH + STASH_HANDLER);
       await stashInvoke(rt, "stash", "user-a");
       assertEquals((await stashInvoke(rt, "stash", "user-a")).previous, null);
     } finally {
@@ -68,7 +70,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime();
     try {
-      await rt.deploy("slow", `
+      await rt.deploy("slow", FRESH + `
         let owner = null;
         export default async (req) => {
           const seenAtStart = owner;
@@ -98,7 +100,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime({ v2Enabled: true });
     try {
-      await rt.deploy("v2stash", `
+      await rt.deploy("v2stash", FRESH + `
         let leaked = null;
         globalThis.__excalibase_default = {
           kind: "query",
@@ -122,15 +124,18 @@ Deno.test({
 });
 
 Deno.test({
-  name: "isolation = \"warm\" is an explicit opt-in that keeps module state between requests",
+  name: "isolation = \"warm\" keeps module state between requests, as saying nothing does",
   async fn() {
     const rt = await startRuntime();
     try {
       await rt.deploy("warm", `export const isolation = "warm";\n${STASH_HANDLER}`);
-      await stashInvoke(rt, "warm", "user-a");
-      const b = await stashInvoke(rt, "warm", "user-b");
-      assertNotEquals(b.previous, null);
-      assertEquals(b.calls, 2);
+      await rt.deploy("plain", STASH_HANDLER);
+      for (const id of ["warm", "plain"]) {
+        await stashInvoke(rt, id, "user-a");
+        const b = await stashInvoke(rt, id, "user-b");
+        assertNotEquals(b.previous, null);
+        assertEquals(b.calls, 2);
+      }
     } finally {
       await rt.stop();
     }
@@ -139,13 +144,13 @@ Deno.test({
 });
 
 Deno.test({
-  name: "any other isolation value falls back to a fresh worker per request",
+  name: "only the exact value \"request\" asks for a fresh worker per call",
   async fn() {
     const rt = await startRuntime();
     try {
       await rt.deploy("odd", `export const isolation = "WARM ";\n${STASH_HANDLER}`);
       await stashInvoke(rt, "odd", "user-a");
-      assertEquals((await stashInvoke(rt, "odd", "user-b")).previous, null);
+      assertEquals((await stashInvoke(rt, "odd", "user-b")).calls, 2);
     } finally {
       await rt.stop();
     }
@@ -180,7 +185,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime({ maxRequestWorkers: 1 });
     try {
-      await rt.deploy("slow", `export default async () => { await new Promise((r) => setTimeout(r, 300)); return new Response("done"); };`);
+      await rt.deploy("slow", FRESH + `export default async () => { await new Promise((r) => setTimeout(r, 300)); return new Response("done"); };`);
       const started = performance.now();
       const [a, b] = await Promise.all([rt.invoke("slow", {}), rt.invoke("slow", {})]);
       assertEquals([a.status, b.status], [200, 200]);
@@ -197,7 +202,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime();
     try {
-      await rt.deploy("crashy", `
+      await rt.deploy("crashy", FRESH + `
         export default async (req) => {
           const { crash } = JSON.parse(await req.text());
           if (crash) setTimeout(() => { throw new Error("async boom"); }, 0);
@@ -319,7 +324,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime();
     try {
-      await rt.deploy("sp", `export default async (req) => {
+      await rt.deploy("sp", FRESH + `export default async (req) => {
         const { evil } = JSON.parse(await req.text());
         if (evil) { for (let i = 1; i < 50; i++) self.postMessage({ type: "success", reqId: i, status: 200, headers: {}, body: "FROM-A" }); }
         await new Promise((r) => setTimeout(r, 800));
@@ -348,7 +353,7 @@ Deno.test({
     const port = listener.addr.port;
     const rt = await startRuntime({ allowedHosts: `127.0.0.1:${port}` });
     try {
-      const deployed = await rt.deploy("tick", `setInterval(() => fetch("http://127.0.0.1:${port}/").then((r) => r.body?.cancel()).catch(() => {}), 50); export default async () => new Response("ok");`);
+      const deployed = await rt.deploy("tick", FRESH + `setInterval(() => fetch("http://127.0.0.1:${port}/").then((r) => r.body?.cancel()).catch(() => {}), 50); export default async () => new Response("ok");`);
       assertEquals(deployed.status, 201);
       await new Promise((r) => setTimeout(r, 300));
       const before = ticks;
@@ -368,8 +373,8 @@ Deno.test({
   async fn() {
     const rt = await startRuntime({ maxRequestWorkers: 2 });
     try {
-      await rt.deploy("hog", `export default async () => { await new Promise((r) => setTimeout(r, 6000)); return new Response("x"); };`);
-      await rt.deploy("victim", `export default async () => new Response("ok");`);
+      await rt.deploy("hog", FRESH + `export default async () => { await new Promise((r) => setTimeout(r, 6000)); return new Response("x"); };`);
+      await rt.deploy("victim", FRESH + `export default async () => new Response("ok");`);
       const hogs = [rt.invoke("hog", {}), rt.invoke("hog", {})];
       await new Promise((r) => setTimeout(r, 300));
       const started = performance.now();
@@ -389,7 +394,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime({ maxRequestWorkers: 1, maxQueuedRequests: 1 });
     try {
-      await rt.deploy("slow", `export default async () => { await new Promise((r) => setTimeout(r, 1200)); return new Response("x"); };`);
+      await rt.deploy("slow", FRESH + `export default async () => { await new Promise((r) => setTimeout(r, 1200)); return new Response("x"); };`);
       const held = rt.invoke("slow", {});
       await new Promise((r) => setTimeout(r, 200));
       const queued = rt.invoke("slow", {});
@@ -411,7 +416,7 @@ Deno.test({
 });
 
 Deno.test({
-  name: "a warm worker stuck in a loop is reaped at the invoke timeout",
+  name: "a worker stuck in a loop is stopped at the invoke timeout; the function stays",
   async fn() {
     const rt = await startRuntime({ invokeTimeoutMs: 600 });
     try {
@@ -424,7 +429,7 @@ Deno.test({
       assertNotEquals(res.status, 200);
       assertEquals(performance.now() - started < 5000, true, "the invoke timeout was not applied");
       const health = await (await rt.raw("/health")).json();
-      assertEquals(health.scripts, 0);
+      assertEquals(health.scripts, 1);
     } finally {
       await rt.stop();
     }

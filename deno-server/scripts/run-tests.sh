@@ -67,7 +67,7 @@ done
 
 # A worker stopped while it writes its coverage profile leaves a file that is
 # empty or cut short, and `deno coverage` refuses the whole directory over it.
-# Each request of a function runs in its own short-lived worker (EXC-336), so
+# Workers are stopped while the runtime runs (EXC-336, EXC-1298), so
 # that happens; the profile of a worker that was killed holds nothing worth
 # keeping. Drop every profile that is not valid JSON.
 if [[ -n "${DENO_COVERAGE_DIR:-}" && -d "$DENO_COVERAGE_DIR" ]]; then

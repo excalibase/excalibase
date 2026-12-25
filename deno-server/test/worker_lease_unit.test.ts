@@ -1,9 +1,13 @@
 import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { isStuckWarmWorker, keepWhenWarm, leaseWorker, reviveWarmWorker } from "../runtime/worker_lease.ts";
+import { keepWhenWarm, leaseWorker, reviveWarmWorker } from "../runtime/worker_lease.ts";
 import type { WorkerSpec } from "../runtime/worker_boot.ts";
 
 const spec = {} as WorkerSpec;
-const fake = (name: string) => ({ name, terminate() { this.stopped = true; }, stopped: false }) as unknown as Worker & { stopped: boolean };
+const booted = (worker: Worker, isolation: "warm" | "request") => ({ worker, isolation, metadataExports: null, cronJobs: null, evictWhenIdle: true });
+const fake = (name: string) => {
+  const worker = { name, stopped: false, terminate: () => { worker.stopped = true; } };
+  return worker as unknown as Worker & { stopped: boolean };
+};
 
 Deno.test("a warm function's lease is its own worker and releasing it stops nothing", async () => {
   const own = fake("warm");
@@ -31,22 +35,13 @@ Deno.test("a per-request function's lease starts a worker for it and gives it ba
 Deno.test("keepWhenWarm keeps a warm boot worker and stops any other", () => {
   const warm = fake("w");
   const cold = fake("c");
-  assertEquals(keepWhenWarm({ worker: warm, isolation: "warm", metadataExports: null }), warm);
+  assertEquals(keepWhenWarm(booted(warm, "warm")), warm);
   assertEquals(warm.stopped, false);
-  assertEquals(keepWhenWarm({ worker: cold, isolation: "request", metadataExports: null }), null);
+  assertEquals(keepWhenWarm(booted(cold, "request")), null);
   assertEquals(cold.stopped, true);
 });
 
-Deno.test("only the warm worker of a function with nothing else pending is stuck", () => {
-  const warm = fake("w");
-  const other = fake("o");
-  assertEquals(isStuckWarmWorker({ worker: warm, pending: new Map() }, warm), true);
-  assertEquals(isStuckWarmWorker({ worker: warm, pending: new Map([[1, {}]]) }, warm), false);
-  assertEquals(isStuckWarmWorker({ worker: warm, pending: new Map() }, other), false);
-  assertEquals(isStuckWarmWorker({ worker: null, pending: new Map() }, other), false);
-});
-
-const warmFn = (over: Record<string, unknown> = {}) => ({ id: "f", worker: null as Worker | null, warming: null as Promise<Worker> | null, spec, attach: () => {}, ...over });
+const warmFn = (over: Record<string, unknown> = {}) => ({ id: "f", worker: null as Worker | null, warming: null as Promise<Worker> | null, spec, attach: () => {}, reviveFailure: null as { until: number; error: unknown } | null, ...over });
 
 Deno.test("an evicted warm function boots one new worker for concurrent requests and keeps it", async () => {
   const fresh = fake("fresh");
@@ -65,6 +60,14 @@ Deno.test("a worker revived for a function that was deleted meanwhile is stopped
   assertEquals([fresh.stopped, fn.worker, fn.warming], [true, null, null]);
 });
 
+Deno.test("a worker nobody may use is handed to discard, so its slot is given back", async () => {
+  const fresh = fake("fresh");
+  const discarded: Worker[] = [];
+  const discard = (w: Worker) => discarded.push(w);
+  await assertRejects(() => reviveWarmWorker(warmFn(), () => Promise.resolve(fresh), () => false, { discard }), Error, "try again");
+  assertEquals([discarded.length, discarded[0] === fresh, fresh.stopped], [1, true, false]);
+});
+
 Deno.test("a failed revive reports the error and the next request tries again", async () => {
   const fn = warmFn();
   await assertRejects(() => reviveWarmWorker(fn, () => Promise.reject(new Error("boom")), () => true), Error, "boom");
@@ -77,7 +80,7 @@ Deno.test("after a failed boot, requests fail fast for the wait and then boot ag
   let clock = 1000;
   let boots = 0;
   const failures: string[] = [];
-  const fn = warmFn({ reviveFailure: null });
+  const fn = warmFn();
   const opts = { now: () => clock, retryAfterMs: 3000, onFailure: (err: unknown) => failures.push(String(err)) };
   const failing = () => { boots++; return Promise.reject(new Error("boom")); };
   await assertRejects(() => reviveWarmWorker(fn, failing, () => true, opts), Error, "boom");
