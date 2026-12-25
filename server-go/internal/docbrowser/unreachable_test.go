@@ -124,3 +124,29 @@ func TestAFailedLoginChangedNothing(t *testing.T) {
 		}
 	}
 }
+
+// Gateway 0.117.0 says an unavailable database with codes of its own too: it cannot be reached (6), it is
+// shutting down (91), or its pool has no connection (261, with the text that gives no reason).
+func TestAnUnavailableDatabaseIsSaidInPlainWordsWhateverTheCode(t *testing.T) {
+	for _, answer := range []struct {
+		code       int32
+		text, want string
+	}{
+		{6, "could not connect to the node", cannotReach},
+		{91, "Request terminated due to shutdown on the server.", cannotReach},
+		{91, "Graceful shutdown requested", cannotReach},
+		{261, "An unexpected internal error has occurred.", cannotTell},
+	} {
+		reply := func(string, bson.Raw) bson.D {
+			return bson.D{{Key: "ok", Value: 0.0}, {Key: "code", Value: answer.code}, {Key: "errmsg", Value: answer.text}}
+		}
+		for name, change := range changes(realService(t, gatewayThat(t, reply), false)) {
+			err := change()
+			got := PublicMessage(err)
+			if !errors.Is(err, ErrUnavailable) || !strings.Contains(got, answer.want) || !strings.HasSuffix(got, unsure) ||
+				strings.Contains(got, answer.text) {
+				t.Errorf("%s, code %d: %q", name, answer.code, got)
+			}
+		}
+	}
+}

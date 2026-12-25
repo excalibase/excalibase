@@ -36,9 +36,11 @@ type QueryError struct {
 
 func (e *QueryError) Error() string { return e.Message }
 
-// gatewayInternalError is the code the gateway answers with when it failed
-// itself, which is what it does while the database behind it is down.
-const gatewayInternalError = 1
+// The gateway's codes for a database that is not there: its host cannot be reached, or it is shutting down.
+const (
+	gatewayHostUnreachable    = 6
+	gatewayShutdownInProgress = 91
+)
 
 // The gateway marks its internal errors with the request they were, and says
 // the second text when it has no reason to give.
@@ -46,8 +48,8 @@ var activityID = regexp.MustCompile(`^\[ActivityId=[^\]]*\]\s*`)
 
 const gatewayNoReason = "An unexpected internal error has occurred"
 
-// noReasonGiven is an internal error that could be anything, the database being
-// down included. One with words of its own, such as a program limit, is a
+// noReasonGiven is an error that could be anything, the database being down included, whatever its code: the
+// gateway also sends it for a full connection pool. One with words of its own, such as a program limit, is a
 // refusal of what was asked.
 func noReasonGiven(err error) bool {
 	return strings.HasPrefix(activityID.ReplaceAllString(rawServerMessage(err), ""), gatewayNoReason)
@@ -95,7 +97,10 @@ func classify(err error) error {
 	}
 	var serverErr mongo.ServerError
 	answered := errors.As(err, &serverErr)
-	if answered && serverErr.HasErrorCode(gatewayInternalError) && noReasonGiven(err) {
+	if answered && (serverErr.HasErrorCode(gatewayHostUnreachable) || serverErr.HasErrorCode(gatewayShutdownInProgress)) {
+		return fmt.Errorf(causedBy, ErrUnavailable, err)
+	}
+	if answered && noReasonGiven(err) {
 		return fmt.Errorf("%w %w: %w", ErrDatabaseFailed, ErrUnavailable, err)
 	}
 	if mongo.IsDuplicateKeyError(err) {
