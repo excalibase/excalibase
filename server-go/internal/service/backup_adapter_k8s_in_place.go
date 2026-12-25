@@ -54,6 +54,7 @@ func (a *K8sBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *doma
 // TakeSafetyBackup takes a backup of the running database and waits for it
 // to complete. See InPlaceCluster.
 func (a *K8sBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
+	a.commitNow(ctx, inst)
 	ref, err := a.TriggerManual(ctx, inst)
 	if err != nil {
 		return "", err
@@ -79,6 +80,18 @@ func (a *K8sBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.Da
 		return "", err
 	}
 	return ref.ID, nil
+}
+
+// commitNow commits a transaction on the database about to be copied: Postgres reaches a time only by
+// replaying a later commit (EXC-1268). The copy does not depend on it, so a failure is only logged.
+func (a *K8sBackupAdapter) commitNow(ctx context.Context, inst *domain.DatabaseInstance) {
+	run, err := a.primarySQL(ctx, inst)
+	if err == nil {
+		_, err = run(ctx, "SELECT txid_current();")
+	}
+	if err != nil {
+		log.Printf("in-place restore %s: commit before the copy: %v", inst.ProjectID, err)
+	}
 }
 
 // ReplaceDatabase recreates the project's cluster under its own name,

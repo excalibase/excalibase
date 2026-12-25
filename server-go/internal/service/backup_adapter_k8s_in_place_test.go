@@ -305,3 +305,15 @@ func TestReplaceDatabaseKeepsAChangeMadeSinceTheDefinitionWasSaved(t *testing.T)
 		t.Errorf("the change is gone: %v", mock.CRDs[srcCluster].GetAnnotations())
 	}
 }
+
+// EXC-1268: recovery to a time needs a commit after it. The history a restore leaves gets one once its writes
+// are stopped, so every time before that stays reachable on it.
+func TestTakeSafetyBackupCommitsOnTheDatabaseFirst(t *testing.T) {
+	adapter, mock := inPlaceAdapter(t, "completed")
+	if _, err := adapter.TakeSafetyBackup(context.Background(), backedUpSource()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(mock.ExecStdin, func(script string) bool { return strings.Contains(script, "txid_current()") }) {
+		t.Fatalf("no commit before the copy: %q", mock.ExecStdin)
+	}
+}

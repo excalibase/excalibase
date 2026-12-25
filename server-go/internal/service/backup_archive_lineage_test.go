@@ -112,8 +112,9 @@ func TestPointInTimeStartsFromABackupOnTheTimelineThatWasLiveThen(t *testing.T) 
 		target             time.Time
 		backupID, timeline string
 	}{
-		"before any restore":                 {decDay(17, 0), "20261217T163907", "1"},
-		"on timeline 1 before the fork":      {decDay(12, 0), "20261217T104836", "1"},
+		"before any restore": {decDay(17, 0), "20261217T163907", "1"},
+		// Timeline 5 forked after the backup that ended after this time, so it holds the same history.
+		"on timeline 1 before the fork":      {decDay(12, 0), "20261217T104836", "5"},
 		"just after a restore":               {decDay(18, 36), "20261217T163907", "2"},
 		"a backup of the live timeline":      {decDay(18, 39), "20261217T183642", "2"},
 		"the dead branch backup is skipped":  {decDay(19, 30), "20261217T184227", "3"},
@@ -303,5 +304,23 @@ func TestRestoreByBackupIDPinsItsTimelineBeforeTheArchiveHasBranches(t *testing.
 	}
 	if target["targetTLI"] != "1" || target["backupID"] != "20261217T183642" {
 		t.Errorf("got %v", target)
+	}
+}
+
+// EXC-1268: a failed restore puts the database back from a copy taken when its writes were stopped, on a new
+// timeline. A time after the last write has no later commit on the old timeline, so recovery along it ends
+// short of the time asked; the current timeline holds the same history and has one.
+func TestATimeAPutBackDatabaseHoldsIsRecoveredAlongTheCurrentTimeline(t *testing.T) {
+	f := &fakeArchive{objects: map[string]fakeArchiveObject{}}
+	f.backup(srcArchive, "20261217T104836", 1, "0/5000120", decDay(10, 49))
+	f.backup(srcArchive, "20261217T120000", 1, "0/9000100", decDay(12, 1))
+	f.fork(srcArchive, 2, decDay(12, 5), "1\t0/5000120\tbefore\n")
+	f.fork(srcArchive, 3, decDay(12, 10), "1\t0/9000100\tbefore\n")
+	target, err := pinnedInPlace(t, f, domain.RestoreRequest{TargetTime: zonedAt(decDay(11, 59))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target["backupID"] != "20261217T104836" || target["targetTLI"] != "3" {
+		t.Fatalf("got %v, want the backup before the time, recovered along timeline 3", target)
 	}
 }
