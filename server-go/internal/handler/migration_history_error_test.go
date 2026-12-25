@@ -39,6 +39,9 @@ func (brokenHistoryTable) Settle(context.Context, domain.MigrationRecord) (bool,
 func (brokenHistoryTable) Resolve(context.Context, domain.MigrationRecord) (bool, error) {
 	return false, errHistoryDown
 }
+func (brokenHistoryTable) SettleRead(context.Context, domain.MigrationRecord, string) (bool, error) {
+	return false, errHistoryDown
+}
 func (brokenHistoryTable) SaveTransaction(context.Context, string, string, string, string) (bool, error) {
 	return false, errHistoryDown
 }

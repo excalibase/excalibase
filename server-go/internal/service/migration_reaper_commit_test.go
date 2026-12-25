@@ -201,3 +201,54 @@ func TestMigrationRun_APanicAfterTheTransactionWasSavedIsNotCalledRolledBack(t *
 		t.Errorf("record = %+v", got)
 	}
 }
+
+// savesAfterRead saves a transaction right after the reaper's last read of the record.
+type savesAfterRead struct {
+	MigrationHistoryStore
+	reads *int
+}
+
+func (s savesAfterRead) Get(ctx context.Context, projectID, id string) (*domain.MigrationRecord, error) {
+	record, err := s.MigrationHistoryStore.Get(ctx, projectID, id)
+	if *s.reads++; *s.reads == 2 && err == nil {
+		_, err = s.MigrationHistoryStore.SaveTransaction(ctx, projectID, id, lostRef.ID, lostRef.Database)
+	}
+	return record, err
+}
+
+// EXC-1297: the reaper's write stands only for the record it read. An id saved since is kept, and asked about on
+// the next pass.
+func TestReaper_DoesNotOverwriteATransactionSavedSinceItRead(t *testing.T) {
+	for name, held := range map[string]string{"none when read": "", "another when read": "741"} {
+		t.Run(name, func(t *testing.T) { requireSavedTransactionKept(t, held) })
+	}
+}
+
+// requireSavedTransactionKept reaps a record that held a transaction when read and holds another when written.
+func requireSavedTransactionKept(t *testing.T, held string) {
+	t.Helper()
+	env, _, rec := reaperEnv(t, true, 2*time.Minute)
+	if held != "" {
+		if _, err := env.table.SaveTransaction(context.Background(), asyncProject, rec.ID, held, "d"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := &databaseSays{}
+	says.outcome.Store(int32(schema.TransactionAborted))
+	env.svc.ask = says.ask
+	reads := 0
+	env.history.table = savesAfterRead{MigrationHistoryStore: env.table, reads: &reads}
+
+	n, err := env.svc.ReapOnce(context.Background())
+
+	if err != nil || n != 0 {
+		t.Fatalf("reaped %d err=%v", n, err)
+	}
+	if got := env.record(rec.ID); got.Status != migrationStatusRunning || got.TransactionID != lostRef.ID {
+		t.Fatalf("record = %+v", got)
+	}
+	env.reap(t, rec.ID)
+	if asked := says.asked.Load(); asked != lostRef {
+		t.Errorf("asked about %v", asked)
+	}
+}

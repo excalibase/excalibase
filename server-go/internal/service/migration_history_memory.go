@@ -106,6 +106,17 @@ func (m *MemoryMigrationHistoryStore) Resolve(_ context.Context, record domain.M
 	return true, nil
 }
 
+func (m *MemoryMigrationHistoryStore) SettleRead(_ context.Context, record domain.MigrationRecord, readTransactionID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held, ok := m.rows[record.ProjectID][record.ID]
+	if !ok || held.Status != migrationStatusRunning || held.TransactionID != readTransactionID {
+		return false, nil
+	}
+	m.rows[record.ProjectID][record.ID] = record
+	return true, nil
+}
+
 func (m *MemoryMigrationHistoryStore) SaveTransaction(_ context.Context, projectID, id, transactionID, database string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

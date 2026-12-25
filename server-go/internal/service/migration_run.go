@@ -188,30 +188,63 @@ func (r *migrationRun) execute(ctx context.Context) {
 // How often a run tries to keep its transaction before it gives up on the COMMIT.
 const transactionSaveTries = 3
 
+// commitSaveLimit is short because the script's locks are held while it lasts.
+const commitSaveLimit = 5 * time.Second
+
 var errCommitNotRecorded = errors.New("The migration was stopped before its commit because the service could not " +
-	"record it. Nothing was applied. Run it again.")
+	"record it in time. Nothing was changed. You can run it again.")
 
 // saveBeforeCommit puts the run's transaction on its RUNNING record, so that whoever settles the run after this
-// process is gone asks the database and does not guess. An error means COMMIT must not be sent.
+// process is gone asks the database and does not guess. An error means COMMIT must not be sent. The wait ends at
+// transactionSaveLimit whatever the store does: a write still on its way then can only reach a RUNNING record, where
+// it names a transaction that is rolled back, and the run's own settlement replaces it.
 func (r *migrationRun) saveBeforeCommit(ctx context.Context, ref schema.TransactionRef) error {
+	ctx, cancel := context.WithTimeout(ctx, r.svc.transactionSaveLimit)
+	defer cancel()
+	answer := make(chan error, 1)
+	go func() {
+		defer func() {
+			if cause := recover(); cause != nil {
+				log.Printf(crashLogFormat, r.id, r.projectID, cause, debug.Stack())
+				answer <- errCommitNotRecorded
+			}
+		}()
+		answer <- r.saveTransaction(ctx, ref)
+	}()
+	select {
+	case err := <-answer:
+		if err == nil {
+			r.commitOf = ref
+		}
+		return err
+	case <-ctx.Done():
+		log.Printf("ERROR: migration %s of %s: its transaction was not saved within %s, so it is not committed",
+			r.id, r.projectID, r.svc.transactionSaveLimit)
+		return errCommitNotRecorded
+	}
+}
+
+// saveTransaction tries the write a few times, and starts none once ctx has ended.
+func (r *migrationRun) saveTransaction(ctx context.Context, ref schema.TransactionRef) error {
 	s := r.svc
 	wait := s.recordBackoff
 	for try := 1; ; try++ {
-		attemptCtx, cancel := context.WithTimeout(ctx, s.recordTimeout)
-		running, err := s.history.SaveTransaction(attemptCtx, r.projectID, r.id, ref)
-		cancel()
+		running, err := s.history.SaveTransaction(ctx, r.projectID, r.id, ref)
 		switch {
 		case err == nil && running:
-			r.commitOf = ref
 			return nil
 		case err == nil:
 			log.Printf("WARN: migration %s of %s was settled before its COMMIT, which is not sent", r.id, r.projectID)
 			return errCommitNotRecorded
-		case try >= transactionSaveTries || ctx.Err() != nil:
+		case try >= transactionSaveTries:
 			log.Printf("ERROR: migration %s of %s: its transaction could not be saved, so it is not committed: %v", r.id, r.projectID, err)
 			return errCommitNotRecorded
 		}
-		time.Sleep(wait)
+		select {
+		case <-ctx.Done():
+			return errCommitNotRecorded
+		case <-time.After(wait):
+		}
 		wait *= 2
 	}
 }

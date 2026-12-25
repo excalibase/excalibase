@@ -150,6 +150,22 @@ func (t *MigrationHistoryTable) Settle(ctx context.Context, record domain.Migrat
 	return rows == 1, err
 }
 
+// SettleRead is Settle that also leaves alone a row whose transaction is not the one the caller read.
+func (t *MigrationHistoryTable) SettleRead(ctx context.Context, record domain.MigrationRecord, readTransactionID string) (bool, error) {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return false, fmt.Errorf("marshal migration record %s: %w", record.ID, err)
+	}
+	res, err := t.db.ExecContext(ctx,
+		`UPDATE migration_history_records SET record = $3 WHERE project_id = $1 AND id = $2 AND record->>'status' = 'RUNNING' AND coalesce(record->>'transactionId', '') = $4`,
+		record.ProjectID, record.ID, data, readTransactionID)
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows == 1, err
+}
+
 // Resolve writes over a record whose outcome is unknown, in one statement that checks it still is, so a later
 // answer cannot replace an earlier one.
 func (t *MigrationHistoryTable) Resolve(ctx context.Context, record domain.MigrationRecord) (bool, error) {

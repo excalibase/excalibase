@@ -48,7 +48,9 @@ type MigrationService struct {
 	queueWait     time.Duration
 	recordBackoff time.Duration
 	recordTimeout time.Duration
-	locks         schema.LockPolicy
+	// transactionSaveLimit is all the time a run has to save its transaction, tries together, before its COMMIT.
+	transactionSaveLimit time.Duration
+	locks                schema.LockPolicy
 	// statementTimeout is how long one statement of a migration, and the whole run, may take.
 	statementTimeout time.Duration
 	syncWait         time.Duration
@@ -85,14 +87,15 @@ type dsnOverrides struct {
 func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultClient, history *MigrationHistory) *MigrationService {
 	host, _ := os.Hostname()
 	s := &MigrationService{
-		store:         store,
-		vault:         vault,
-		history:       history,
-		now:           time.Now,
-		queueWait:     migrationQueueWait,
-		recordBackoff: recordWait,
-		recordTimeout: recordAttemptTimeout,
-		locks:         schema.DefaultLockPolicy(),
+		store:                store,
+		vault:                vault,
+		history:              history,
+		now:                  time.Now,
+		queueWait:            migrationQueueWait,
+		recordBackoff:        recordWait,
+		recordTimeout:        recordAttemptTimeout,
+		transactionSaveLimit: commitSaveLimit,
+		locks:                schema.DefaultLockPolicy(),
 
 		statementTimeout: MigrationBackgroundTimeout,
 		syncWait:         MigrationSyncWait,

@@ -253,3 +253,26 @@ func TestMigrationHistoryTable_SaveTransactionMarksOnlyARunningRecordAndKeepsThe
 		}
 	}
 }
+
+func TestMigrationHistoryTable_SettleReadWritesOnlyOverTheTransactionItRead(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	ctx := context.Background()
+	_, _ = table.Insert(ctx, runningRow("p", "m1"))
+	_, _ = table.Insert(ctx, runningRow("p", "m2"))
+	if _, err := table.SaveTransaction(ctx, "p", "m1", "742", "d"); err != nil {
+		t.Fatal(err)
+	}
+	final := func(id string) domain.MigrationRecord {
+		record := runningRow("p", id)
+		record.Status = "FAILED"
+		return record
+	}
+	for _, tc := range []struct {
+		id, read string
+		want     bool
+	}{{"m1", "", false}, {"m1", "741", false}, {"m2", "742", false}, {"m2", "", true}, {"m1", "742", true}, {"m1", "742", false}} {
+		if settled, err := table.SettleRead(ctx, final(tc.id), tc.read); err != nil || settled != tc.want {
+			t.Errorf("%s read %q: settled=%v err=%v", tc.id, tc.read, settled, err)
+		}
+	}
+}
