@@ -3,7 +3,10 @@
 // may wait at all.
 
 /** No worker slot could be had in time; the caller should retry shortly. */
-export class BusyError extends Error {}
+export class BusyError extends Error {
+  override readonly name = "BusyError";
+  readonly status = 503;
+}
 
 /** The 503 a busy runtime answers with, or null for any other error. */
 export function busyResponse(err: unknown, headers: Record<string, string>): Response | null {

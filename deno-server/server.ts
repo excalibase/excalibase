@@ -588,6 +588,13 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
           body: JSON.stringify({ error: String(err.message) }) });
         return;
       }
+      // A call this one made found no free worker: the caller may come back.
+      if (err && err.name === 'BusyError' && err.status === 503) {
+        self.postMessage({ type: 'success', reqId, status: 503,
+          headers: { 'content-type': 'application/json', 'retry-after': '1' },
+          body: JSON.stringify({ error: String(err.message) }) });
+        return;
+      }
       console.error('function failed:', err);
       self.postMessage({ type: 'success', reqId, status: 500, failed: true,
         headers: { 'content-type': 'application/json' },
@@ -1215,15 +1222,22 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         }
       }
     };
-    // What this worker holds, said after each call it answers.
+    // What this worker holds, said before its first call and after each call it answers.
     {
       const __handle = self.onmessage;
+      const __postMemory = () => {
+        const used = __memoryUsage();
+        __post({ type: 'memory', bytes: used.heapUsed + used.external });
+      };
+      let __called = false;
       self.onmessage = async (e) => {
-        await __handle(e);
-        if (e.data && e.data.type === 'invoke') {
-          const used = __memoryUsage();
-          __post({ type: 'memory', bytes: used.heapUsed + used.external });
+        const invoke = e.data && e.data.type === 'invoke';
+        if (invoke && !__called) {
+          __called = true;
+          __postMemory();
         }
+        await __handle(e);
+        if (invoke) __postMemory();
       };
     }
 

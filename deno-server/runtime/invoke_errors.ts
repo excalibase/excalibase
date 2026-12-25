@@ -35,6 +35,9 @@ export function runXTargetError(status: number, parsed: { error?: string; issues
   } else if (status >= 400 && status <= 499) {
     Object.assign(err, { status });
     err.name = "FunctionError";
+  } else if (status === 503) {
+    Object.assign(err, { status });
+    err.name = "BusyError";
   }
   return err;
 }

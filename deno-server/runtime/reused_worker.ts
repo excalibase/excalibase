@@ -18,6 +18,10 @@ export interface ReuseLimits {
 // Under the 24 MiB a worker is budgeted: calls side by side add their memory to it.
 const MIN_MEMORY_MARK_BYTES = 20 * 1024 * 1024;
 
+// How far a worker may grow past what its loaded module holds, when that alone
+// is near or over the mark. Small on purpose: every worker's share adds up.
+const HEADROOM_BYTES = 4 * 1024 * 1024;
+
 export function reuseLimits(
   env: { get(name: string): string | undefined },
   memory: { limitBytes: number; baselineBytes: number },
@@ -63,6 +67,7 @@ export class ReusedWorker {
   private readonly byDepth = new Map<number, WorkerSlots>();
   private readonly calls = new WeakMap<Worker, number>();
   private readonly draining = new Set<Worker>();
+  private readonly loaded = new WeakMap<Worker, number>();
   private readonly pings = new Map<Worker, number>();
 
   constructor(private readonly fn: Host, private readonly pool: Pool, private readonly limits: ReuseLimits) {}
@@ -92,9 +97,13 @@ export class ReusedWorker {
     else this.endIfDrained(worker);
   }
 
-  /** The worker's own report of what it holds. */
+  /** The worker's own report of what it holds; the first one is from before its first call. */
   memory(worker: Worker, bytes: unknown): void {
-    if (typeof bytes === "number" && bytes > this.limits.memoryMarkBytes && this.fn.worker === worker) {
+    if (typeof bytes !== "number") return;
+    const loaded = this.loaded.get(worker) ?? bytes;
+    this.loaded.set(worker, loaded);
+    // Replacing a worker whose module alone fills the mark would free nothing.
+    if (bytes > Math.max(this.limits.memoryMarkBytes, loaded + HEADROOM_BYTES) && this.fn.worker === worker) {
       console.warn(`[runtime] ${this.fn.id}: worker holds ${Math.round(bytes / 1048576)} MB, starting a new one`);
       this.retire(worker);
     }

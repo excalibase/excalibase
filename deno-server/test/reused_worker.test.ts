@@ -401,3 +401,49 @@ reuseTest("a call with isolation \"request\" that waited through a redeploy runs
   assertEquals((await waiting).body.env, "two");
   assertEquals((await held).body.env, "one");
 });
+
+// `p__a` calls `p__b`, which calls `p__c`: each needs a place of its own.
+const link = (next: string | null) => `globalThis.__excalibase_default = {
+  kind: "action",
+  args: { parse: (a) => a },
+  handler: async (ctx) => ${next ? `await ctx.runAction({ moduleName: "${next}", exportName: "default" }, {})` : `"done"`},
+};`;
+
+Deno.test({
+  name: "a chain that finds no free place is answered 503 with a retry hint",
+  async fn() {
+    const rt = await startRuntime({ v2Enabled: true, maxRequestWorkers: 2 });
+    try {
+      for (const [id, next] of [["p__a", "b"], ["p__b", "c"], ["p__c", null]] as const) {
+        assertEquals((await rt.deploy(id, link(next))).status, 201);
+      }
+      const res = await rt.invoke("p__a", { args: {} });
+      assertEquals([res.status, res.headers["retry-after"]], [503, "1"]);
+      assertEquals(res.body.includes("runtime busy"), true, res.body);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+reuseTest("a function whose module alone is over the memory mark keeps its worker", { memoryLimitBytes: 128 * 1024 * 1024 }, async (rt) => {
+  const big = `const table = new Uint8Array(30 * 1048576).fill(1);\n${PROBE}`;
+  assertEquals((await rt.deploy("p__big", big)).status, 201);
+  const boots = new Set<string>();
+  for (let i = 0; i < 6; i++) boots.add((await call(rt, "p__big")).body.boot!);
+  assertEquals(boots.size, 1);
+});
+
+Deno.test("a worker is judged by the mark, or by what it held once loaded and a little more", () => {
+  const limits = reuseLimits({ get: () => undefined }, { limitBytes: 128 * 1048576, baselineBytes: 64 * 1048576 });
+  const retired = (loaded: number, later: number) => {
+    const worker = {} as Worker;
+    const fn = { id: "f", worker: worker as Worker | null, pending: new Map() };
+    const reused = new ReusedWorker(fn, { end: () => {} }, limits);
+    reused.memory(worker, loaded * 1048576);
+    reused.memory(worker, later * 1048576);
+    return fn.worker === null;
+  };
+  assertEquals([retired(12, 19), retired(12, 21), retired(39, 42), retired(39, 44)], [false, true, false, true]);
+});
