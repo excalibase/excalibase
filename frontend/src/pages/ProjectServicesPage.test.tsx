@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -23,6 +23,8 @@ interface World {
   functions?: unknown[];
   functionsMissing?: boolean;
   functionsError?: boolean;
+  // Refused as a project waiting to be deleted refuses its services.
+  functionsLeaving?: boolean;
   // A single host with no function runtime answers 503 and this code (EXC-965).
   functionsUnavailable?: boolean;
   sites?: unknown[];
@@ -49,6 +51,7 @@ function stub(world: World) {
     if (url.endsWith('/storage/buckets')) return world.bucketsError ? Promise.reject(new Error('buckets down')) : data(world.buckets ?? []);
     if (url.endsWith('/functions') && world.functionsMissing) return Promise.reject(Object.assign(new Error('Request failed with status code 404'), { response: { status: 404, data: {} } }));
     if (url.endsWith('/functions') && world.functionsUnavailable) return Promise.reject(Object.assign(new Error('Request failed with status code 503'), { response: { status: 503, data: { error: 'functions are not available here', code: 'functions_unavailable' } } }));
+    if (url.endsWith('/functions') && world.functionsLeaving) return Promise.reject(Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data: { error: 'project is scheduled for deletion' } } }));
     if (url.endsWith('/functions') && world.functionsError) return Promise.reject(new Error('functions down'));
     if (url.endsWith('/functions/runtime/status')) return data({ status: 'healthy', healthy: true });
     if (url.endsWith('/functions')) return data(world.functions ?? []);
@@ -193,6 +196,34 @@ describe('ProjectServicesPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not load the project/i);
     expect(screen.queryByTestId('services-empty')).not.toBeInTheDocument();
   });
+  // EXC-1305: a project waiting to be deleted says when, and where to cancel.
+  const leaving = project({ status: 'PENDING_DELETION', deletionDueAt: '2026-10-08T10:00:00Z' });
+
+  test('a project scheduled for deletion says when and links to the cancel in Settings', async () => {
+    stub({ project: leaving, apps: [app], deploys: [deploy('succeeded')], functionsLeaving: true });
+    renderAt('/project/p1');
+    const notice = await screen.findByTestId('services-deletion-scheduled');
+    // The refusal the services answer with is not repeated beside the notice, once it has arrived.
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(notice).toHaveTextContent('This project is scheduled for deletion on');
+    expect(notice).toHaveTextContent('2026');
+    expect(within(notice).getByRole('link', { name: 'Cancel the deletion in Settings' })).toHaveAttribute('href', '/project/p1/settings');
+  });
+
+  test('a project scheduled for deletion says so when it holds no service', async () => {
+    stub({ project: project({ status: 'PENDING_DELETION', noDatabase: true }) });
+    renderAt('/project/p1');
+    expect(await screen.findByTestId('services-deletion-scheduled')).toHaveTextContent('on its due date');
+  });
+
+  test('a project that is not leaving shows no deletion notice', async () => {
+    stub({ apps: [app], deploys: [deploy('succeeded')] });
+    renderAt('/project/p1');
+    await screen.findByRole('link', { name: /api/ });
+    expect(screen.queryByTestId('services-deletion-scheduled')).not.toBeInTheDocument();
+  });
+
   test('functions are one card with the count and the runtime state, and an add entry', async () => {
     stub({ apps: [app], deploys: [deploy('succeeded')], functions: [{ id: 'f', files: [] }, { id: 'g', files: [] }] });
     renderAt('/project/p1');
