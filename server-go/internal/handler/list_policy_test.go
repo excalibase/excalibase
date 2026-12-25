@@ -376,3 +376,39 @@ func TestListsRefuseWhenTheCallersOrgsCannotBeRead(t *testing.T) {
 		})
 	}
 }
+
+// boundKey is a request from a member whose access key is bound to one project.
+func boundKey(path, boundTo string) *http.Request {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	ctx := auth.SetUser(req.Context(), &domain.User{ID: roleOnly, Role: "user", Active: true})
+	return req.WithContext(auth.SetToken(ctx, &domain.AccessToken{ProjectID: boundTo}))
+}
+
+// A key bound to one project names that project only, spelled as a project or as one of its databases.
+func TestAKeyBoundToOneProjectListsNoOtherProject(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleOwner, 0)
+	f.orgs.AddMember(listOrgID, roleOnly, domain.OrgRoleOwner)
+	own, other := "prj-aaaaaaaaaaaa", "prj-bbbbbbbbbbbb"
+	addContainer(t, f, own)
+	addContainer(t, f, other)
+	f.projects.Hold("db-own", own, false)
+	f.projects.Hold("db-other", other, false)
+
+	for boundTo, want := range map[string]int{own: 1, "db-own": 1, "db-gone": 0, "": 2} {
+		w := httptest.NewRecorder()
+		f.handler.List(w, boundKey("/api/projects", boundTo))
+		ids := listedIDs(t, w)
+		if len(ids) != want || want == 1 && ids[0] != own {
+			t.Errorf("containers for a key bound to %q: %v, want %d", boundTo, ids, want)
+		}
+	}
+	databases := instanceListHandler(t, fixedHomes{}, "db-own", "db-other")
+	for boundTo, want := range map[string]int{"db-own": 1, "db-gone": 0, "": 2} {
+		w := httptest.NewRecorder()
+		databases.ListInstances(w, boundKey("/api/provision/", boundTo))
+		ids := listedIDs(t, w)
+		if len(ids) != want || want == 1 && ids[0] != "db-own" {
+			t.Errorf("databases for a key bound to %q: %v, want %d", boundTo, ids, want)
+		}
+	}
+}
