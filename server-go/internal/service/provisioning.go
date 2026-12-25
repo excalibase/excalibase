@@ -63,6 +63,9 @@ type ProvisioningService struct {
 	runInBackground func(func())
 	// buildTimeout overrides defaultBuildTimeout; zero keeps the default.
 	buildTimeout time.Duration
+	// buildClock overrides how that limit is put on the build's context, so a test can have it pass at a chosen
+	// step instead of after a time; nil is context.WithTimeoutCause.
+	buildClock func(context.Context, time.Duration, error) (context.Context, context.CancelFunc)
 	// imagePullTimeout overrides defaultImagePullTimeout; zero keeps the default.
 	imagePullTimeout time.Duration
 	rollbackRetries  rollbackRetrySchedule
@@ -512,7 +515,7 @@ func (s *ProvisioningService) buildDatabase(ctx context.Context, admitted *admit
 	// commit waits on dead standbys would hold the row PROVISIONING for good.
 	limit := s.buildLimit()
 	deadline := fmt.Errorf("the database build did not finish within %s", limit)
-	ctx, stopClock := context.WithTimeoutCause(ctx, limit, deadline)
+	ctx, stopClock := s.startBuildClock(ctx, limit, deadline)
 	defer stopClock()
 	// A teardown that claims the project mid-build owns it from that moment.
 	// The pipeline must stop rather than keep creating resources the
@@ -619,13 +622,6 @@ func (s *ProvisioningService) prepareBuildImages(ctx context.Context, prov provi
 // errBuildPanicked is what a project records when its build panicked; the panic
 // itself goes to the log only.
 var errBuildPanicked = errors.New("the database build stopped on an internal error")
-
-func (s *ProvisioningService) buildLimit() time.Duration {
-	if s.buildTimeout > 0 {
-		return s.buildTimeout
-	}
-	return defaultBuildTimeout
-}
 
 // prepareProvisioning validates the request and creates the initial instance record.
 func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *domain.ProvisioningRequest) (*domain.DatabaseInstance, provisioner.DatabaseProvisioner, config.TierConfig, error) {
