@@ -203,6 +203,7 @@ func decideAtZero(used, change, ceiling Size) error {
 	var refusal *Refusal
 	if errors.As(err, &refusal) {
 		refusal.CreditExhausted = true
+		refusal.NothingHeld = used.IsZero()
 	}
 	return err
 }

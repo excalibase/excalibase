@@ -480,3 +480,23 @@ func waitingDatabase(id string, gib int64) []driver.Value {
 func rights(see, remove bool) Rights {
 	return func(string, bool) (bool, bool) { return see, remove }
 }
+
+// An organisation that holds nothing has no other service to pause or delete.
+func TestAtZeroAdvisesFreeingServicesOnlyWhenTheOrgHoldsSome(t *testing.T) {
+	step := Size{DiskBytes: 5 << 30, Services: 1}
+	for name, tc := range map[string]struct {
+		used    Size
+		advised bool
+	}{
+		"nothing held": {Size{}, false},
+		"one service":  {Size{CPUMilli: 500, Services: 1}, true},
+	} {
+		err := decideAtZero(tc.used, step, Size{Services: 5})
+		if err == nil || !strings.Contains(err.Error(), "Contact support to add credit") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := strings.Contains(err.Error(), "other services"); got != tc.advised {
+			t.Errorf("%s: advises freeing services = %v: %v", name, got, err)
+		}
+	}
+}

@@ -48,6 +48,8 @@ type Refusal struct {
 	// CreditExhausted says the ceiling is the free allowance because the org's
 	// credit is used up, not the plan's own budget.
 	CreditExhausted bool
+	// NothingHeld says the org holds no service, so none can be paused or deleted to make room.
+	NothingHeld bool
 	// NeedsTerms says the ceiling is the free allowance because the org's owner never accepted the credit
 	// terms, so no credit was ever given: the credit is not used up, the terms come first.
 	NeedsTerms bool
@@ -134,8 +136,12 @@ func (r *Refusal) numbers() string {
 			r.amount(r.Need), r.Dimension, r.amount(r.Left))
 	}
 	if r.CreditExhausted {
-		return fmt.Sprintf("your credit is used up, so this cannot start or grow: it needs %s more %s but only %s is left of your free allowance. Contact support to add credit, or pause or delete other services",
+		text := fmt.Sprintf("your credit is used up, so this cannot start or grow: it needs %s more %s but only %s is left of your free allowance. Contact support to add credit",
 			r.amount(r.Need), r.Dimension, r.amount(r.Left))
+		if r.NothingHeld {
+			return text
+		}
+		return text + ", or pause or delete other services"
 	}
 	return fmt.Sprintf("plan budget exceeded: this needs %s more %s but only %s is left (your plan allows %s)",
 		r.amount(r.Need), r.Dimension, r.amount(r.Left), r.amount(r.Budget))
