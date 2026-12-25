@@ -304,3 +304,21 @@ func TestAClusterOnTheEarlierWorkMemIsMovedByThatSettingAlone(t *testing.T) {
 		t.Errorf("more than work_mem changed:\n%v\n%v", moved.Object, earlier.Object)
 	}
 }
+
+func TestThePlatformKnowsItsOwnGuardValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        bool
+	}{
+		{workMemParameter, smallPlanWorkMem, true},
+		{workMemParameter, earlierSmallPlanWorkMem, true},
+		{workMemParameter, "8MB", false},
+		{jitParameter, "off", true},
+		{jitParameter, "on", false},
+		{"max_connections", "60", false},
+	} {
+		if got := MemoryGuardWrote(tc.name, tc.value); got != tc.want {
+			t.Errorf("MemoryGuardWrote(%q, %q) = %v, want %v", tc.name, tc.value, got, tc.want)
+		}
+	}
+}
