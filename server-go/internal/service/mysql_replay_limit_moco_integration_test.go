@@ -40,11 +40,11 @@ func TestMOCOReplayLimit(t *testing.T) {
 	lab.count, lab.mocoAlone = "SELECT SUM(v) FROM app.big", true
 	lab.sql(ctx, t, lab.namespace, lab.project, "CREATE TABLE app.big (id INT AUTO_INCREMENT PRIMARY KEY, v INT NOT NULL DEFAULT 0, body VARCHAR(1000))",
 		"INSERT INTO app.big (body) VALUES (REPEAT('a', 1000))")
-	for range 13 {
+	for range 14 {
 		lab.sql(ctx, t, lab.namespace, lab.project, "INSERT INTO app.big (body) SELECT body FROM app.big")
 	}
 	lab.backup(ctx, t)
-	// An update writes each row twice, about 2 KiB of binlog: 4000 rows are just under 8 MiB.
+	// An update writes each row twice, about 2 KiB of binlog: 4000 rows are about 8 MiB, under the 16 MiB limit at 1 GiB; 8700 are over it.
 	update := func(rows int, letter string) time.Time {
 		time.Sleep(1100 * time.Millisecond)
 		lab.sql(ctx, t, lab.namespace, lab.project,
@@ -55,7 +55,7 @@ func TestMOCOReplayLimit(t *testing.T) {
 		return moment
 	}
 	under := update(4000, "b")
-	over := update(4300, "c")
+	over := update(8700, "c")
 	// The second backup has MOCO save the first one's binlogs: its own replay reads them.
 	lab.backup(ctx, t)
 
@@ -85,7 +85,7 @@ func TestMOCOReplayLimit(t *testing.T) {
 		t.Fatalf("a change under the limit, in shipped binlogs: %v", err)
 	}
 	lab.mocoAlone = false
-	lab.restoreAndCount(ctx, t, "s", third, 4000+4300+4000)
+	lab.restoreAndCount(ctx, t, "s", third, 4000+8700+4000)
 	logPeakMemory(ctx, t, lab, lab.project+"s")
 
 	// A probe of the room above the limit, not part of the proof.
@@ -94,7 +94,7 @@ func TestMOCOReplayLimit(t *testing.T) {
 		if err := lab.adapter.ShipBinlogs(ctx, lab.inst); err != nil {
 			t.Fatalf("ship: %v", err)
 		}
-		lab.restoreAndCount(ctx, t, "p", probe, 4000+4300+4000+rows)
+		lab.restoreAndCount(ctx, t, "p", probe, 4000+8700+4000+rows)
 		logPeakMemory(ctx, t, lab, lab.project+"p")
 	}
 }

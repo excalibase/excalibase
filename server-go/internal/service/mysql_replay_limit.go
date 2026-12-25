@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"io"
 	"log"
 	"path"
@@ -26,13 +28,18 @@ import (
 // compared with what the target server can hold.
 
 const (
-	// replayIdleMemory is what a restoring mysqld and its two replay clients
-	// hold before the first change: 654 MiB measured, plus room to reclaim.
-	replayIdleMemory = 768 << 20
-	// replayMemoryPerByte is the free memory wanted for each byte of one
-	// statement's rows. A 20 MiB statement killed a 1 GiB server, which has
-	// 370 MiB free (18 bytes each), so this keeps well clear of that.
-	replayMemoryPerByte = 32
+	// Measured on 8.4.10, rows of 1000 bytes: a replay adds about 11 MiB for each MiB of one statement's rows.
+	// With the 128 MiB pool a 1 GiB server idles at 535 MiB, passed 35 MiB and died at 45; with a full 2.8 GiB
+	// pool a 4 GiB server idles at 3.6 GiB, passed 19 MiB and died at 100.
+	// replayMemoryBesidesPool is what is kept for the server and its two replay clients beside the pool.
+	replayMemoryBesidesPool = 640 << 20
+	// replayMemoryPerByte is 11 with half as much again for other row shapes.
+	replayMemoryPerByte = 16
+	// replayLeastMemory is kept free for a change on a plan whose pool leaves less.
+	replayLeastMemory = 128 << 20
+	// replayLargestStatement is what MOCO's restore job (2 GiB, about 2.4 times the statement) and one packet of
+	// base64 text (1 GiB) can carry, whatever memory the server has.
+	replayLargestStatement = 500 << 20
 	// replayNoted is the smallest statement worth recording: below every limit.
 	replayNoted = 4 << 20
 	// replayRecordDir holds the records of measured logs, apart from the logs:
@@ -42,14 +49,22 @@ const (
 	replayRecordBytes  = 4 << 20
 )
 
-// mysqlReplayLimit is the largest statement, in bytes of its rows, a server
-// with memory can replay.
+// mysqlReplayLimit is the largest statement, in bytes of its rows, a server with memory can replay beside the
+// buffer pool its plan gives it.
 func mysqlReplayLimit(memory string) (int64, error) {
 	quantity, err := resource.ParseQuantity(memory)
 	if err != nil {
 		return 0, fmt.Errorf("server memory %q: %w", memory, err)
 	}
-	return max(quantity.Value()-replayIdleMemory, 0) / replayMemoryPerByte, nil
+	pool, err := k8s.MySQLPlanPool(quantity)
+	if err != nil {
+		return 0, err
+	}
+	free := quantity.Value() - pool - replayMemoryBesidesPool
+	if quantity.Cmp(resource.MustParse(config.MySQLMinMemory)) > 0 {
+		free = max(free, replayLeastMemory)
+	}
+	return min(max(free, 0)/replayMemoryPerByte, replayLargestStatement), nil
 }
 
 // replayStatement is one statement large enough to record.

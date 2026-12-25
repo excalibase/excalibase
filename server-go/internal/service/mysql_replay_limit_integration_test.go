@@ -54,14 +54,14 @@ func TestHostMySQLReplayLimitOnARealServer(t *testing.T) {
 	db := hostMySQL(ctx, t, docker, result.Namespace, passwords.Admin)
 	execAll(ctx, t, db, "CREATE TABLE big (id INT AUTO_INCREMENT PRIMARY KEY, v INT NOT NULL DEFAULT 0, body VARCHAR(1000))",
 		"INSERT INTO big (body) VALUES (REPEAT('a', 1000))")
-	for range 13 { // 8192 rows
+	for range 14 { // 16384 rows
 		execAll(ctx, t, db, "INSERT INTO big (body) SELECT body FROM big")
 	}
 	if _, err := adapter.TriggerManual(ctx, inst); err != nil {
 		t.Fatalf("first backup: %v", err)
 	}
-	// An update writes each row twice, about 2 KiB of binlog: 4000 rows are just
-	// under the 8 MiB a 1 GiB server is given, 4300 just over it.
+	// An update writes each row twice, about 2 KiB of binlog: 4000 rows are
+	// under the 16 MiB a 1 GiB server is given, 8700 just over it.
 	update := func(rows int, letter string) time.Time {
 		execAll(ctx, t, db, fmt.Sprintf("UPDATE big SET v = v + 1, body = REPEAT('%s', 1000) ORDER BY id LIMIT %d", letter, rows))
 		time.Sleep(1100 * time.Millisecond)
@@ -70,7 +70,7 @@ func TestHostMySQLReplayLimitOnARealServer(t *testing.T) {
 		return moment
 	}
 	under := update(4000, "b")
-	over := update(4300, "c")
+	over := update(8700, "c")
 	_ = db.Close()
 	if _, err := adapter.RunScheduled(ctx, inst); err != nil {
 		t.Fatalf("second backup: %v", err)

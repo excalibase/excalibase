@@ -37,6 +37,8 @@ const (
 	smallLogBuffer     = "16777216"
 	smallTableCache    = "1000"
 	minTempTableMemory = 32 << 20
+	// mocoPoolPercent is MOCO's share of memory for the buffer pool.
+	mocoPoolPercent = 70
 	// mysqlMaxConnections replaces MOCO's 100000 with what a tenant gets on
 	// Postgres by default.
 	mysqlMaxConnections = "100"
@@ -252,6 +254,15 @@ func smallMySQLPlan(plan config.TierConfig) (bool, error) {
 		return false, fmt.Errorf("plan memory %q: %w", plan.Memory, err)
 	}
 	return memory.Cmp(resource.MustParse(smallPlanMemory)) < 0, nil
+}
+
+// MySQLPlanPool is the buffer pool, in bytes, a server with memory runs: the small one under 2 GiB, and MOCO's
+// 70% of the memory from there.
+func MySQLPlanPool(memory resource.Quantity) (int64, error) {
+	if memory.Cmp(resource.MustParse(smallPlanMemory)) < 0 {
+		return strconv.ParseInt(smallBufferPool, 10, 64)
+	}
+	return memory.Value() * mocoPoolPercent / 100, nil
 }
 
 // MySQLSettings are the mysqld settings a plan gets: the connection cap, the
