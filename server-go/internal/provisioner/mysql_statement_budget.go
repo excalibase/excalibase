@@ -20,19 +20,18 @@ const MySQLStatementBudgetHealSQL = "SET GLOBAL init_connect = IF(@@GLOBAL.max_e
 	"CONCAT('SET@@SESSION.max_execution_time=IF(LEFT(CURRENT_USER(),5)=0x6D6F636F2D,0,', @@GLOBAL.max_execution_time, ')'), " +
 	"@@GLOBAL.init_connect);\nSET GLOBAL max_execution_time = 0;"
 
+// mysqlReplicasField is where a MySQLCluster says how many instances it has.
+const mysqlReplicasField = "replicas"
+
 // statementBudgetHealLimit bounds one database's healing.
 const statementBudgetHealLimit = 30 * time.Second
-
-func healStatementBudget(ctx context.Context, query mysqlQuery) error {
-	_, err := dbscript.MySQL(ctx, MySQLStatementBudgetHealSQL, dbscript.Run(query))
-	return err
-}
 
 // HealStatementBudget heals the single host's mysqld.
 func (p *DockerMySQLProvisioner) HealStatementBudget(ctx context.Context, namespace, _ string) error {
 	ctx, cancel := context.WithTimeout(ctx, statementBudgetHealLimit)
 	defer cancel()
-	return healStatementBudget(ctx, mysqlQuery(p.into(namespace)))
+	_, err := dbscript.MySQL(ctx, MySQLStatementBudgetHealSQL, p.into(namespace))
+	return err
 }
 
 // HealStatementBudget heals every instance: MOCO dumps from a replica where there is one.
@@ -44,11 +43,11 @@ func (p *MySQLProvisioner) HealStatementBudget(ctx context.Context, namespace, p
 	if err != nil {
 		return fmt.Errorf("read MySQL cluster: %w", err)
 	}
-	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
+	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mysqlReplicasField)
 	var failures []error
 	for i := int64(0); i < instances; i++ {
 		pod := k8s.MySQLPodName(names, i)
-		if err := healStatementBudget(ctx, p.podQuery(namespace, pod)); err != nil {
+		if _, err := dbscript.MySQL(ctx, MySQLStatementBudgetHealSQL, dbscript.Run(p.podQuery(namespace, pod))); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", pod, err))
 		}
 	}
