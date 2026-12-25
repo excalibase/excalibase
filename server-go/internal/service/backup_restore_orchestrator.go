@@ -235,7 +235,30 @@ func (o *RestoreOrchestrator) slotFor(ctx context.Context, source *domain.Databa
 
 // Get retrieves a restore job by id, within the project polling for it.
 func (o *RestoreOrchestrator) Get(ctx context.Context, projectID, id string) (*domain.RestoreJob, error) {
-	return o.jobs.FindRestoreJob(ctx, projectID, id)
+	job, err := o.jobs.FindRestoreJob(ctx, projectID, id)
+	if err != nil || job == nil {
+		return job, err
+	}
+	return o.asOfNow(job), nil
+}
+
+// RestoreReopenedReason is what a job says once the database its restore left closed is open again.
+const RestoreReopenedReason = "the restore did not start and nothing was changed. The database is open again"
+
+// asOfNow is job without its claim that the database is not open yet, once the project says it is: the job was
+// written when that was true, and the reopening may come before or after it (EXC-1219). A project that cannot
+// be read proves nothing, so the job stands.
+func (o *RestoreOrchestrator) asOfNow(job *domain.RestoreJob) *domain.RestoreJob {
+	if o.instances == nil || job.Mode != domain.RestoreModeInPlace || job.FailureReason != RestoreWritesStillStopped {
+		return job
+	}
+	row, err := o.instances.FindByProjectID(job.NewProjectID)
+	if err != nil || row == nil || !domain.IsActive(row.Status) && row.Status != string(domain.StatusPaused) {
+		return job
+	}
+	now := *job
+	now.FailureReason = RestoreReopenedReason
+	return &now
 }
 
 // ErrInPlaceTargetMismatch refuses an in-place restore aimed at a project
