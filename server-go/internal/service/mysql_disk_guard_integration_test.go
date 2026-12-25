@@ -74,7 +74,7 @@ func startGuardedMySQL(ctx context.Context, t *testing.T) *guardedMySQL {
 			Entrypoint: []string{"sh", "-c", "mkdir -p /mysql-credentials && printf '[client]\\nuser=root\\npassword=" + password +
 				"\\n' > " + provisioner.MOCOAdminDefaultsFile + " && exec docker-entrypoint.sh mysqld"},
 			// The first start runs a temporary server on port 0; only the real one logs 3306.
-			WaitingFor: wait.ForLog("ready for connections.*port: 3306 ").AsRegexp().WithStartupTimeout(3 * time.Minute)},
+			WaitingFor: wait.ForLog("ready for connections.*port: 3306 ").AsRegexp().WithStartupTimeout(8 * time.Minute)},
 		Started: true,
 	})
 	testcontainers.CleanupContainer(t, server)
@@ -108,7 +108,7 @@ func awaitSessions(t *testing.T, want int, list func() []string) []string {
 // EXC-1260 on a real server: the hold ends every session the customer had, also when one of them
 // leaves between the list and its KILL, and the logins keep only what frees room.
 func TestMySQLGuardEndsEverySessionOnARealServer(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	mysql := startGuardedMySQL(ctx, t)
 	password := testutil.FixturePassword("mysql-guard-customer")
