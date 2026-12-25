@@ -97,7 +97,7 @@ func (h *FunctionHandler) applyRuntime(ctx context.Context, projectID, namespace
 	if err := h.refuseNewRuntime(ctx, projectID, namespace); err != nil {
 		return err
 	}
-	if err := h.host().Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+	if err := h.host().Ensure(ctx, namespace, h.liveRuntimeSpec(projectID)); err != nil {
 		return fmt.Errorf("ensure deno runtime: %w", err)
 	}
 	return nil
@@ -153,7 +153,7 @@ func (h *FunctionHandler) ReconcileRuntimes(ctx context.Context) {
 		if err != nil || !exists {
 			continue
 		}
-		if err := host.Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+		if err := host.Ensure(ctx, namespace, h.liveRuntimeSpec(projectID)); err != nil {
 			log.Printf("WARN: reconcile function runtime %s: %v", projectID, err)
 		}
 		h.watchRollout(projectID, namespace)

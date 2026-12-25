@@ -400,6 +400,8 @@ type DenoRuntimeSpec struct {
 	RuntimeClass string
 	// Release is the provisioning release asking (EXC-1290).
 	Release ReleaseStamp
+	// Refresh, when set, builds the spec as wanted now, for a write that is tried again (EXC-1290).
+	Refresh func() DenoRuntimeSpec
 	// EgressBitsPerSecond caps what the runtime's pod sends, as the CNI's bandwidth
 	// annotation (EXC-899); 0 is no cap. A live runtime takes it only when it is
 	// next updated for another reason: it is never rolled to apply a cap.

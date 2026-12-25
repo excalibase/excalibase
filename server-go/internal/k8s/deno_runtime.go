@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -69,24 +70,47 @@ func denoTierResources(tier string) (cpuReq, cpuLim, memReq, memLim string) {
 // http://deno-runtime.{namespace}.svc.cluster.local:8000
 //
 // Callers and replicas do this at the same moment: one whose write another got
-// in before reads again and retries (EXC-1290).
+// in before reads again, builds its spec again and retries (EXC-1290). Only a
+// call that first found the runtime stopped starts it again.
 func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
+	turn := ensureTurn{}
 	return retry.OnError(retry.DefaultRetry, writtenByAnother, func() error {
-		return c.ensureDenoRuntime(ctx, namespace, spec)
+		if turn.read && spec.Refresh != nil {
+			spec = spec.Refresh()
+		}
+		return c.ensureDenoRuntime(ctx, namespace, spec, &turn)
 	})
 }
+
+// ensureTurn is what one call keeps from one attempt to the next.
+type ensureTurn struct {
+	read, mayRestart bool
+}
+
+// errRuntimeStopped: a deletion or suspension stopped the runtime after this call began.
+var errRuntimeStopped = errors.New("the function runtime was stopped while it was being updated")
 
 func writtenByAnother(err error) bool {
 	return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
 }
 
-func (c *Client) ensureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
+func (c *Client) ensureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec, turn *ensureTurn) error {
 	existing, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, denoRuntimeName, metav1.GetOptions{})
+	stopped := false
+	if err == nil {
+		_, stopped = existing.Annotations[appPausedReplicasAnnotation]
+	}
+	if !turn.read {
+		turn.read, turn.mayRestart = true, stopped
+	}
 	switch {
 	case err == nil:
-		if _, stopped := existing.Annotations[appPausedReplicasAnnotation]; stopped {
+		if stopped {
+			if !turn.mayRestart {
+				return errRuntimeStopped
+			}
 			// A cancelled project deletion left it stopped; a function deploy starts it again.
-			return c.restartAndReconcile(ctx, namespace, spec)
+			return c.restartAndReconcile(ctx, namespace, spec, turn)
 		}
 		return c.reconcileDenoEgress(ctx, namespace, existing, spec)
 	case !apierrors.IsNotFound(err):
@@ -116,10 +140,11 @@ func (c *Client) ensureDenoRuntime(ctx context.Context, namespace string, spec D
 	return nil
 }
 
-func (c *Client) restartAndReconcile(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
+func (c *Client) restartAndReconcile(ctx context.Context, namespace string, spec DenoRuntimeSpec, turn *ensureTurn) error {
 	if err := c.RestartFunctionRuntime(ctx, namespace); err != nil {
 		return err
 	}
+	turn.mayRestart = false
 	restarted, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, denoRuntimeName, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("read deno deployment: %w", err)
