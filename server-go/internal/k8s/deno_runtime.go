@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/imageref"
@@ -66,7 +67,20 @@ func denoTierResources(tier string) (cpuReq, cpuLim, memReq, memLim string) {
 // in lock-step, so the sandbox permission and the infra backstop never
 // disagree. The runtime is reachable at
 // http://deno-runtime.{namespace}.svc.cluster.local:8000
+//
+// Callers and replicas do this at the same moment: one whose write another got
+// in before reads again and retries (EXC-1290).
 func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
+	return retry.OnError(retry.DefaultRetry, writtenByAnother, func() error {
+		return c.ensureDenoRuntime(ctx, namespace, spec)
+	})
+}
+
+func writtenByAnother(err error) bool {
+	return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+}
+
+func (c *Client) ensureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
 	existing, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, denoRuntimeName, metav1.GetOptions{})
 	switch {
 	case err == nil:
