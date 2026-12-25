@@ -7,6 +7,8 @@
 import { delay } from "https://deno.land/std@0.224.0/async/delay.ts";
 
 export interface RuntimeOptions {
+  /** Further settings of the runtime, by their environment names. */
+  env?: Record<string, string>;
   v2Enabled?: boolean;
   allowedHosts?: string;
   /**
@@ -134,6 +136,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
     // The platform always says the memory limit; tests run as a roomy pod.
     EXCALIBASE_MEMORY_LIMIT_BYTES: String(512 * 1024 * 1024),
   };
+  Object.assign(env, opts.env ?? {});
   if (opts.secretFile) {
     const dir = Deno.makeTempDirSync({ prefix: "excalibase-secret-" });
     Deno.writeTextFileSync(`${dir}/runtime-secret`, `${SECRET}\n`);

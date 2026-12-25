@@ -2,6 +2,7 @@
 import type { BootedWorker, WorkerSpec } from "./worker_boot.ts";
 import { terminateQuietly } from "./worker_boot.ts";
 import type { RequestWorkers } from "./request_workers.ts";
+import { BusyError } from "./worker_slots.ts";
 
 interface LeasableFunction {
   id: string;
@@ -38,19 +39,13 @@ export function keepWhenWarm(booted: BootedWorker): Worker | null {
   return null;
 }
 
-/** After a timeout: a warm worker with nothing else pending is stuck (a loop, a deadlock) and is given up on. */
-export function isStuckWarmWorker(
-  fn: { worker: Worker | null; pending: Map<number, unknown> },
-  worker: Worker,
-): boolean {
-  return fn.worker === worker && fn.pending.size === 0;
-}
-
 export interface ReviveOptions {
   now?: () => number;
   // After a failed boot, requests get that error for this long instead of booting again.
   retryAfterMs?: number;
   onFailure?: (err: unknown) => void;
+  // What becomes of a worker nobody may use; terminated when not said.
+  discard?: (worker: Worker) => void;
 }
 
 /**
@@ -68,14 +63,15 @@ export function reviveWarmWorker(
   },
   boot: (spec: WorkerSpec) => Promise<Worker>,
   isCurrent: () => boolean,
-  { now = Date.now, retryAfterMs = 0, onFailure }: ReviveOptions = {},
+  { now = Date.now, retryAfterMs = 0, onFailure, discard }: ReviveOptions = {},
 ): Promise<Worker> {
   if (fn.reviveFailure && now() < fn.reviveFailure.until) return Promise.reject(fn.reviveFailure.error);
   fn.warming ??= boot(fn.spec)
     .then((worker) => {
       if (!isCurrent()) {
-        terminateQuietly(worker, "worker of a replaced function");
-        throw new Error("function replaced or deleted while its worker was starting");
+        if (discard) discard(worker);
+        else terminateQuietly(worker, "worker of a replaced function");
+        throw new BusyError("function replaced or deleted while its worker was starting, try again");
       }
       fn.worker = worker;
       fn.reviveFailure = null;
@@ -83,6 +79,8 @@ export function reviveWarmWorker(
       return worker;
     })
     .catch((err: unknown) => {
+      // No free slot says nothing about the function, so it is not held against it.
+      if (err instanceof BusyError) throw err;
       if (retryAfterMs > 0) fn.reviveFailure = { until: now() + retryAfterMs, error: err };
       onFailure?.(err);
       throw err;

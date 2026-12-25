@@ -29,14 +29,17 @@ Deno.test({
 });
 
 Deno.test({
-  name: "bootWorker treats anything but \"warm\" as per-request isolation",
+  name: "bootWorker treats anything but \"request\" as a reused worker",
   async fn() {
-    const booted = await bootWorker(specFor(`self.postMessage({ type: "ready", isolation: "Warm" });`));
-    booted.worker.terminate();
-    assertEquals(booted.isolation, "request");
+    const odd = await bootWorker(specFor(`self.postMessage({ type: "ready", isolation: "Request" });`));
+    odd.worker.terminate();
+    assertEquals(odd.isolation, "warm");
     const bare = await bootWorker(specFor(`self.postMessage({ type: "ready" });`));
     bare.worker.terminate();
-    assertEquals(bare.isolation, "request");
+    assertEquals(bare.isolation, "warm");
+    const fresh = await bootWorker(specFor(`self.postMessage({ type: "ready", isolation: "request" });`));
+    fresh.worker.terminate();
+    assertEquals(fresh.isolation, "request");
   },
   ...NO_SANITIZE,
 });

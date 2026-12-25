@@ -1,5 +1,4 @@
-// EXC-336: a function that starts a worker per request must not let a burst
-// start an unbounded number of them. WorkerSlots caps how many run at once;
+// EXC-336: a burst of calls must not start an unbounded number of workers. WorkerSlots caps how many run at once;
 // later requests wait their turn, in order, up to a deadline, and only so many
 // may wait at all.
 
@@ -24,6 +23,21 @@ export class WorkerSlots {
 
   get idle(): boolean {
     return this.held === 0 && this.waiters.length === 0;
+  }
+
+  get full(): boolean {
+    return this.held >= this.limit;
+  }
+
+  get contended(): boolean {
+    return this.waiters.length > 0;
+  }
+
+  /** A slot at once, or none. */
+  tryAcquire(): boolean {
+    if (this.full) return false;
+    this.held++;
+    return true;
   }
 
   acquire(waitMs: number): Promise<void> {

@@ -1,10 +1,10 @@
-// EXC-336: how many per-request workers the container can hold. A worker costs
+// EXC-336: how many workers the container can hold. A worker costs
 // memory (measured about 22 MB for a 200 KB bundle), and a runtime pod's limit
 // is as small as 128Mi, so the cap comes from the container's memory limit.
 // Deno will not let a process read /sys or /proc, so the platform tells the
 // runtime its limit in EXCALIBASE_MEMORY_LIMIT_BYTES.
 
-/** Memory one per-request worker is budgeted, a little above the measured 22 MB. */
+/** Memory one worker is budgeted, a little above the measured 22 MB. */
 export const WORKER_MEMORY_BYTES = 24 * 1024 * 1024;
 
 /** A positive number from the environment, `fallback` when unset; a set value that is not one is an error. */

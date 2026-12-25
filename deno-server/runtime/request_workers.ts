@@ -1,5 +1,5 @@
-// EXC-336: the workers started for single requests. A function that is not
-// warm gets one per invocation; this tracks them so a burst cannot start an
+// EXC-336, EXC-1298: every worker that serves calls, the kept one of a function
+// and the one of a single call, is counted here, so a burst cannot start an
 // unbounded number, one function cannot take every slot, and deleting a
 // function can stop the ones in flight or still starting.
 import { requestWorkerCap } from "./worker_budget.ts";
@@ -16,6 +16,8 @@ export class RequestWorkers {
   // still booting at that moment can tell it is no longer wanted.
   private readonly stoppedAt = new Map<string, number>();
   private clock = 0;
+  // Stops one kept worker that has no call, when a slot is wanted; see ReusedWorker.
+  reclaim: () => void = () => {};
 
   constructor(
     private readonly limit: number,
@@ -38,6 +40,7 @@ export class RequestWorkers {
       this.forgetIfIdle(owner);
       throw err;
     });
+    this.makeRoom();
     try {
       await this.slots.acquire(this.waitMs);
     } catch (err) {
@@ -57,10 +60,36 @@ export class RequestWorkers {
       throw new Error(`function deleted: ${owner}`);
     }
     wire(booted.worker);
-    const live = this.byOwner.get(owner) ?? new Set<Worker>();
-    live.add(booted.worker);
-    this.byOwner.set(owner, live);
+    this.track(owner, booted.worker);
     return booted.worker;
+  }
+
+  /** With no slot free, ask for an idle kept worker to be stopped. */
+  makeRoom(): void {
+    if (this.slots.full) this.reclaim();
+  }
+
+  /** Count a worker booted elsewhere (at deploy) if there is room for it now. */
+  adopt(owner: string, worker: Worker): boolean {
+    const own = this.slotsOf(owner);
+    if (own.full || !this.slots.tryAcquire()) {
+      this.forgetIfIdle(owner);
+      return false;
+    }
+    own.tryAcquire();
+    this.track(owner, worker);
+    return true;
+  }
+
+  /** Whether a request is waiting for a slot of the pool. */
+  get contended(): boolean {
+    return this.slots.contended;
+  }
+
+  private track(owner: string, worker: Worker): void {
+    const live = this.byOwner.get(owner) ?? new Set<Worker>();
+    live.add(worker);
+    this.byOwner.set(owner, live);
   }
 
   /**

@@ -115,7 +115,9 @@ Deno.test({
       // Loads at once at deploy; a request that comes after `hangAfter` finds the same module stuck at its top level
       // (a slow host, a registry that stopped answering), which is not something the caller's code was refused for.
       const hangAfter = Date.now() + 1500;
-      const code = `if (Date.now() > ${hangAfter}) await new Promise(() => {});
+      // It asks for a worker per call, so a request loads the module again.
+      const code = `export const isolation = "request";
+if (Date.now() > ${hangAfter}) await new Promise(() => {});
 export default () => new Response("ok");`;
       assertEquals((await rt.deploy("slow-start", code)).status, 201);
       await new Promise((resolve) => setTimeout(resolve, 2000));

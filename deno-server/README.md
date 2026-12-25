@@ -20,7 +20,7 @@ Studio UI
 Platform (Go)
   ↓ POST /deploy { id, code, secrets, allowedHosts? }   (X-Runtime-Secret header)
 Deno runtime (this server)
-  ↓ spawn a fresh Web Worker per request (warm per function only on opt-in)
+  ↓ hand the call to the function's Web Worker (a fresh one per call only on request)
   ↓ inject secrets via Deno.env mock
   ↓ user code runs
 ```
@@ -216,10 +216,12 @@ curl -X POST http://localhost:24006/invoke/hello \
 | Max scripts per pod | 100 | Exceeding throws on `/deploy` |
 | Max code size | 512 KB | Bundled — uncompressed |
 | Max invoke body | 1 MB | Refused with 413 via `Content-Length` before reading |
-| Invoke timeout | 30 s | Worker killed on timeout |
+| Invoke timeout | 30 s | The worker is replaced; one that no longer answers is killed |
 | Worker init timeout | 5 s | Orphan worker is `terminate()`'d |
-| Warm worker idle TTL | 10 min (`EXCALIBASE_WARM_IDLE_TTL_MS`: milliseconds, `0` turns it off, anything else that is not a positive number stops the runtime from starting) | A warm function's worker is stopped after that long with no request running and no message from it; the next request boots a new one, so module state starts empty. A line in the function's logs says so. A module opts out with `export const idleEviction = false` (that exact value, like `isolation`). A failed restart is logged and answered with the same error for 3 s before booting is tried again; a redeploy clears the wait |
-| Concurrent invokes | as many fresh workers as the container memory holds (override `EXCALIBASE_MAX_REQUEST_WORKERS`); a warm function is unlimited per worker | Further requests wait up to 10 s and the queue is bounded; past either: 503 with `Retry-After` |
+| Worker idle TTL | 10 min (`EXCALIBASE_WARM_IDLE_TTL_MS`: milliseconds, `0` turns it off, anything else that is not a positive number stops the runtime from starting) | A reused worker is stopped after that long with no request running and no message from it; the next request boots a new one, so module state starts empty. A line in the function's logs says so. A module opts out with `export const idleEviction = false` (that exact value). A failed restart is logged and answered with the same error for 3 s before booting is tried again; a redeploy clears the wait |
+| Workers at once | as many as the container memory holds (override `EXCALIBASE_MAX_REQUEST_WORKERS`) | A call waits up to 10 s for one and the queue is bounded; past either: 503 with `Retry-After` |
+| Calls on one worker | 64 at once (`EXCALIBASE_WORKER_MAX_IN_FLIGHT`) | Further calls wait up to 10 s, then 503 |
+| Worker replaced | after `EXCALIBASE_WORKER_MAX_CALLS` calls (10000), or over `EXCALIBASE_WORKER_MEMORY_MARK_BYTES` (24 MiB, or an eighth of spare memory if more) | Calls it holds finish on it |
 
 ### Worker permissions (per-script V8 isolate)
 
@@ -244,11 +246,11 @@ that wraps user code. The real `Deno.env` is unreachable.
   the platform pod and egress to the project's CNPG postgres only.
 - **Isolation**: each function runs in its own Deno Web Worker = separate V8
   isolate, separate heap. A misbehaving function can't read another's memory.
-- **Between requests (EXC-336)**: every invocation gets a fresh worker, so module
-  globals never carry one end user's data into the next request. A function can
-  opt out with `export const isolation = "warm"`; see
-  [docs/functions-isolation.md](../docs/functions-isolation.md) for the cost
-  and the warning.
+- **Between calls**: a function's worker is reused, so **module variables and
+  `globalThis` survive from one call to the next, whoever makes it. Do not keep
+  one user's data in a module variable.** `export const isolation = "request"`
+  gives a fresh worker per call. See
+  [docs/functions-isolation.md](../docs/functions-isolation.md).
 - **Resource caps**: per-pod CPU/memory limits are enforced by k8s. There is
   no per-function CPU cap inside the worker — a tight loop will be terminated
   by the 30s invoke timeout.
