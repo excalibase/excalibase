@@ -368,7 +368,7 @@ for (const [name, env] of [
         assertEquals(wide.body, '{"data":8}');
         // Calls made by calls are bounded too: past the turns and their queue they are refused.
         if ("EXCALIBASE_WORKER_MAX_IN_FLIGHT" in env) {
-          assertEquals((await rt.invoke("p__self", { args: { levels: 1, wide: 40 } })).body, '{"error":"internal error"}');
+          assertEquals((await rt.invoke("p__self", { args: { levels: 1, wide: 40 } })).status, 503);
         }
         assertEquals(performance.now() - started < 8000, true, "a call waited for a turn its caller held");
       } finally {

@@ -68,7 +68,7 @@ export class ReusedWorker {
   private readonly calls = new WeakMap<Worker, number>();
   private readonly draining = new Set<Worker>();
   private readonly loaded = new WeakMap<Worker, number>();
-  private readonly pings = new Map<Worker, number>();
+  private readonly pings = new Map<Worker, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly fn: Host, private readonly pool: Pool, private readonly limits: ReuseLimits) {}
 
