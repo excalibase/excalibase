@@ -88,7 +88,7 @@ export function DocumentList({ collectionRef }: DocumentListProps) {
             <Plus className="w-3.5 h-3.5" /> Insert document
           </button>
         </RoleGate>
-        <Pagination skip={skip} shown={documents.length} total={total} onSkip={setSkip} />
+        {!page.isError && <Pagination skip={skip} shown={documents.length} total={total} onSkip={setSkip} />}
       </div>
 
       {editing && (

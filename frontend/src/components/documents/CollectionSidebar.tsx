@@ -15,11 +15,15 @@ interface CollectionSidebarProps {
   readonly onCollection: (collection: string) => void;
   // The sidebar's width classes; the new console stacks it above the documents on a phone.
   readonly sideClass?: string;
+  // Set while the list of databases is not known, so an empty one is never claimed.
+  readonly unread?: 'loading' | 'failed';
 }
+
+const NO_DATABASE_LABEL = { loading: 'Loading…', failed: 'Could not be read', read: 'No databases yet' };
 
 const inputClass = 'w-full px-2 py-1.5 rounded-md text-sm bg-surface-card border border-border-primary text-text-primary';
 
-export function CollectionSidebar({ projectId, databases, database, collection, onDatabase, onCollection, sideClass = 'w-64' }: CollectionSidebarProps) {
+export function CollectionSidebar({ projectId, databases, database, collection, onDatabase, onCollection, sideClass = 'w-64', unread }: CollectionSidebarProps) {
   const collections = useDocumentCollections(projectId, database);
   const create = useCreateCollection(projectId, database);
   const drop = useDropCollection(projectId, database);
@@ -72,7 +76,7 @@ export function CollectionSidebar({ projectId, databases, database, collection, 
       <label className="flex flex-col gap-1 text-xs font-medium text-text-secondary">
         <span>Database</span>
         <select aria-label="Database" value={database} onChange={(e) => onDatabase(e.target.value)} className={inputClass}>
-          {knownDatabases.length === 0 && <option value="">No databases yet</option>}
+          {knownDatabases.length === 0 && <option value="">{NO_DATABASE_LABEL[unread ?? 'read']}</option>}
           {knownDatabases.map((name) => (
             <option key={name} value={name}>
               {name}
