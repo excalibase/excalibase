@@ -20,7 +20,7 @@ export function backupView(listed: unknown, paused: boolean, pauseBackupId?: str
   const all: BackupInfo[] = Array.isArray(listed) ? listed : [];
   const backups = paused ? all.filter((b) => !(b.status === 'FAILED' && isHibernatedFailure(b))) : all;
   const newestCompleted = paused
-    ? backups.filter((b) => b.status === 'COMPLETED').sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0]
+    ? backups.filter((b) => b.status === 'COMPLETED' && !b.restoreCopy).sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0]
     : undefined;
   return { backups, newestCompleted, isPauseBackup: !!newestCompleted && newestCompleted.id === pauseBackupId };
 }

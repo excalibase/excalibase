@@ -334,8 +334,10 @@ func (s *BackupService) ListBackups(projectID string) ([]map[string]interface{},
 	if err != nil {
 		return nil, err
 	}
+	copies, _ := sinceRestore(inst.RollbackLog)
 	result := make([]map[string]interface{}, 0, len(refs))
 	for _, ref := range refs {
+		ref.RestoreCopy = copies[ref.ID]
 		result = append(result, refToMap(ref))
 	}
 	return result, nil
@@ -567,6 +569,9 @@ func refToMap(ref BackupRef) map[string]interface{} {
 	}
 	if ref.Error != "" {
 		m["error"] = ref.Error
+	}
+	if ref.RestoreCopy != "" {
+		m["restoreCopy"] = ref.RestoreCopy
 	}
 	return m
 }

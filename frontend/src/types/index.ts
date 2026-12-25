@@ -202,6 +202,8 @@ export interface BackupInfo {
   type?: string;
   // Why a failed backup failed, as the engine reported it.
   error?: string;
+  // A copy a restore took; it is restored only when chosen.
+  restoreCopy?: 'BEFORE_RESTORE' | 'DURING_RESTORE_CHECK';
 }
 
 export interface PodMetrics {

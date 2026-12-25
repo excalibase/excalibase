@@ -530,6 +530,9 @@ func (r *InPlaceRestore) safetyPoint(ctx context.Context, cluster InPlaceCluster
 		}
 		return nil, &InPlaceRestoreError{Public: public, Cause: err}
 	}
+	if err := r.recordRestoreCopy(inst, id, restoreCopyBefore, takenAt); err != nil {
+		return nil, &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+	}
 	target, err := cluster.InPlaceRecoveryTarget(ctx, inst, domain.RestoreRequest{BackupID: id})
 	if err != nil {
 		return nil, &InPlaceRestoreError{

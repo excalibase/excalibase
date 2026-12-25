@@ -72,7 +72,7 @@ function LiveState({ project }: { readonly project: DatabaseInstance }) {
 
 function latestBackup(backups: readonly BackupInfo[] | undefined): BackupInfo | undefined {
   if (!Array.isArray(backups)) return undefined;
-  return [...backups].sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
+  return backups.filter((b) => !b.restoreCopy).sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
 }
 
 // "None yet" is a statement about the list, so it is made only once the list was read.

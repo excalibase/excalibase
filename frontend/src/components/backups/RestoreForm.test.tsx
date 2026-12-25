@@ -181,7 +181,7 @@ describe('RestoreForm progress', () => {
 describe('RestoreForm on a MySQL project', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  function renderMySQL(window?: { earliest: string; latest: string }) {
+  function renderMySQL(window?: { earliest: string; latest: string; gaps?: { from: string; to: string }[] }) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     render(
       <QueryClientProvider client={client}>

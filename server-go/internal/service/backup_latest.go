@@ -11,7 +11,7 @@ import (
 
 // ErrNoCompletedBackup refuses a restore that was left to go back to the
 // project's newest backup when it has none that completed. Its words are shown.
-var ErrNoCompletedBackup = errors.New("this project has no completed backup to go back to yet; take a backup first, or restore to a time")
+var ErrNoCompletedBackup = errors.New("there is no completed backup of the database as it is now; take a backup first, restore to a time, or choose a backup from the list")
 
 // backupInstant is when a backup's data was fixed: its finish, or its start
 // where the engine does not record one. An unreadable time sorts first.
@@ -40,7 +40,7 @@ func newestCompletedBackup(refs []BackupRef) (BackupRef, bool) {
 	return newest, found
 }
 
-// LatestRestorePoint is the newest completed backup of projectID, or nil when
+// LatestRestorePoint is the newest completed backup of projectID's database as it stands, or nil when
 // it has none: what a restore with nothing chosen goes back to.
 func (s *BackupService) LatestRestorePoint(ctx context.Context, projectID string) (*BackupRef, error) {
 	inst, err := s.store.FindByProjectID(projectID)
@@ -55,7 +55,7 @@ func (s *BackupService) LatestRestorePoint(ctx context.Context, projectID string
 	if err != nil {
 		return nil, err
 	}
-	newest, ok := newestCompletedBackup(refs)
+	newest, ok := newestLiveBackup(refs, inst.RollbackLog)
 	if !ok {
 		return nil, nil
 	}
@@ -78,7 +78,7 @@ func (s *BackupService) PinLatestBackup(ctx context.Context, inst *domain.Databa
 	if err != nil {
 		return req, fmt.Errorf("list backups of %s: %w", inst.ProjectID, err)
 	}
-	newest, ok := newestCompletedBackup(refs)
+	newest, ok := newestLiveBackup(refs, inst.RollbackLog)
 	if !ok {
 		return req, ErrNoCompletedBackup
 	}

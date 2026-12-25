@@ -159,7 +159,7 @@ interface RestoreFormProps {
 // Says, before the click, which backup the restore goes back to.
 function LatestBackupNote({ latest, inPlace }: { readonly latest: LatestBackup | null; readonly inPlace: boolean }) {
   if (latest === null) {
-    return <p data-testid="restore-latest-none" role="alert" className="text-sm text-red-400">No backup has completed yet, so there is nothing to go back to. Take a backup first, or restore to a time.</p>;
+    return <p data-testid="restore-latest-none" role="alert" className="text-sm text-red-400">No completed backup of the database as it is now, so there is nothing to go back to. Take a backup first, restore to a time, or choose a backup from the list.</p>;
   }
   return (
     <p data-testid="restore-latest" className="text-sm text-text-primary">
