@@ -8,6 +8,7 @@ import { useSupportEmail } from '../../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import { useProjectRead } from '../../../hooks/useProjectGate';
 import { useDeprovisionDatabase, useListBackups, usePauseProject, useResumeProject } from '../../../hooks/useProvisioning';
+import { stoppedPartWay } from '../../../utils/pausedSentence';
 import { projectOperationMessage } from '../../../hooks/projectFollow';
 import { useTiers } from '../../../api/tiers';
 import { useClusterSettings } from '../../../api/clusterSettings';
@@ -127,7 +128,8 @@ function PauseCard({ project }: { readonly project: DatabaseInstance }) {
   const resume = useResumeProject();
   const { data: tiers } = useTiers();
   const autoPauseDays = tiers?.find((t) => t.tier === project.tier)?.autoPauseAfterDays ?? 0;
-  const paused = project.status === 'PAUSED';
+  const stopped = stoppedPartWay(project);
+  const paused = project.status === 'PAUSED' || stopped !== undefined;
   const busy = pause.isPending || resume.isPending;
   const failure = pause.error ?? resume.error;
   const refusal = budgetRefusal(resume.error);
@@ -144,9 +146,9 @@ function PauseCard({ project }: { readonly project: DatabaseInstance }) {
     <section aria-labelledby="db-pause" className={card}>
       <h3 id="db-pause" className="text-sm font-semibold text-text-primary">{paused ? 'Resume this database' : 'Pause this database'}</h3>
       <p className="text-sm text-text-secondary">
-        {paused
+        {stopped ?? (paused
           ? 'The database is stopped. Your data and backups are kept. Resuming starts it again, which can take a few minutes.'
-          : 'Pausing stops the database to save credits. A backup is taken first, and your data and backups are kept. Resuming takes a few minutes.'}
+          : 'Pausing stops the database to save credits. A backup is taken first, and your data and backups are kept. Resuming takes a few minutes.')}
       </p>
       {!paused && (
         <div className="grid gap-4 sm:grid-cols-2">

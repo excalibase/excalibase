@@ -147,6 +147,13 @@ describe('Lifecycle', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/resume', undefined, expect.anything()));
   });
 
+  test('a project stopped part way says what the server says and offers Resume', async () => {
+    const said = 'The pause did not complete and the database is stopped or stopping. Resume the project to use it again.';
+    await open({ status: 'PAUSING', canResume: true, failureMessage: said });
+    expect(screen.getByTestId('lifecycle-section')).toHaveTextContent(said);
+    expect(screen.getByTestId('resume-project-btn')).toBeEnabled();
+  });
+
   test('a refused pause shows the reason', async () => {
     vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'Backup storage is full' } } });
     await open();

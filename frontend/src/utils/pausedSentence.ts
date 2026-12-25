@@ -15,6 +15,12 @@ export function pauseReasonWords(reason: string | undefined): string | undefined
   return reason && Object.hasOwn(PAUSE_REASON, reason) ? PAUSE_REASON[reason] : undefined;
 }
 
+// A project stopped part way that the server says a resume would act on: what it says of itself.
+export function stoppedPartWay({ status, canResume, failureMessage }: Pick<DatabaseInstance, 'status' | 'canResume' | 'failureMessage'>): string | undefined {
+  if (status !== 'PAUSING' || !canResume) return undefined;
+  return failureMessage ?? 'This project did not finish pausing. Resume the project to bring it back online.';
+}
+
 // What a paused project says of itself. A deletion that was asked for and not yet scheduled is finished by the platform.
 export function pausedSentence({ pauseReason, deletionScheduledAt }: Pick<DatabaseInstance, 'pauseReason' | 'deletionScheduledAt'>): string {
   if (pauseReason === 'deletion' && deletionScheduledAt) {

@@ -77,3 +77,17 @@ describe('database overview, failed provisioning: no support address', () => {
     expect(view.container.textContent).not.toContain('Need help');
   });
 });
+
+describe('database overview, stopped part way', () => {
+  beforeEach(resetPlane);
+
+  test('says what the server says and offers Resume', async () => {
+    const said = 'The pause did not complete and the database is stopped or stopping. Resume the project to use it again.';
+    const project = database({ status: 'PAUSING', canResume: true, failureMessage: said });
+    plane.routes['/provision/p1'] = project;
+    renderTab(<DbOverviewTab project={project} />);
+    expect(await screen.findByRole('button', { name: 'Resume database' })).toBeInTheDocument();
+    await settle();
+    expect(screen.getByRole('region', { name: 'Resume this database' })).toHaveTextContent(said);
+  });
+});

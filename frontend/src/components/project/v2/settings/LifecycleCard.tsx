@@ -1,4 +1,4 @@
-import { pausedSentence } from '../../../../utils/pausedSentence';
+import { pausedSentence, stoppedPartWay } from '../../../../utils/pausedSentence';
 import { usePauseProject, useResumeProject } from '../../../../hooks/useProvisioning';
 import { projectOperationMessage } from '../../../../hooks/projectFollow';
 import { formatInstant } from '../../../../utils/instant';
@@ -11,7 +11,8 @@ export function LifecycleCard({ project }: { readonly project: DatabaseInstance 
   const pause = usePauseProject();
   const resume = useResumeProject();
   const failure = pause.error ?? resume.error;
-  const paused = project.status === 'PAUSED';
+  const stopped = stoppedPartWay(project);
+  const paused = project.status === 'PAUSED' || stopped !== undefined;
   return (
     <PageSection id="settings-lifecycle" title="Lifecycle" testId="lifecycle-section">
       {(pause.isPending || resume.isPending) && (
@@ -30,7 +31,7 @@ export function LifecycleCard({ project }: { readonly project: DatabaseInstance 
         {paused ? (
           <>
             <p className="text-xs text-text-secondary">
-              {pausedSentence(project)}
+              {stopped ?? pausedSentence(project)}
               {project.lastActiveAt && <> Last active: {formatInstant(project.lastActiveAt)}.</>}
             </p>
             <button type="button" className="pri" data-testid="resume-project-btn" disabled={resume.isPending} onClick={() => resume.mutate(project.projectId)}>Resume project</button>

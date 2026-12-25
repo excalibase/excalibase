@@ -206,6 +206,16 @@ func takeDeletionBack(inst *domain.DatabaseInstance) bool {
 	return true
 }
 
+// ResumeOffered reports a project the customer can be offered a resume of, judged on the row alone: paused, or
+// stopped part way by a run that has ended and told them to resume. A run still under way has said nothing yet.
+func ResumeOffered(inst *domain.DatabaseInstance) bool {
+	if inst.Status == string(domain.StatusPaused) {
+		return true
+	}
+	return inst.Status == string(domain.StatusPausing) && inst.FailureReason != "" &&
+		(deletionRecorded(inst) || toldToResume(inst))
+}
+
 // resumable decides whether a resume has work to do, from observation rather
 // than from the label. PAUSED and RESUMING are plainly resumable. PAUSING is
 // the interesting one: a pause that failed after the database was already
