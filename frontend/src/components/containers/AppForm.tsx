@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { SharedNames } from '../../api/projectDatabases';
 import { Heading } from '../ui/Heading';
 import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -20,8 +21,9 @@ import { cn } from '../../utils/cn';
 interface AppFormProps {
   readonly tier?: TierType;
   readonly databaseName?: string;
-  // The names of the project's databases, given only when it has several (EXC-946).
+  // What refers to each of the project's databases, given only when it has several (EXC-946).
   readonly databases?: readonly string[];
+  readonly sharedNames?: SharedNames;
   readonly mysql?: boolean;
   readonly initial?: App;
   readonly submitLabel: string;
@@ -215,6 +217,7 @@ export function AppForm({
   tier,
   databaseName,
   databases,
+  sharedNames,
   mysql,
   initial,
   submitLabel,
@@ -401,6 +404,7 @@ export function AppForm({
         {databases && databases.length > 1 && (
           <AppDatabasesPicker
             databases={databases}
+            shared={sharedNames}
             firstDatabase={databaseName}
             rows={values.env}
             onChange={(env) => set({ env })}
@@ -410,6 +414,7 @@ export function AppForm({
           rows={values.env}
           errors={errors.env}
           databaseName={databaseName}
+          shared={sharedNames}
           mysql={mysql}
           onChange={(env) => set({ env })}
         />

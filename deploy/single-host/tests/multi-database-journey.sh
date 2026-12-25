@@ -1,6 +1,6 @@
 # Sourced by boot-smoke.sh after apps-journey.sh when APPS=1 and MULTI_DATABASE=1 (EXC-946): a second
 # database in project A's container. A's app reaches it by name with its own login; project B's app does
-# not; the database reaches neither B nor the metadata service; a name two databases share is refused;
+# not; the database reaches neither B nor the metadata service; a name another database has is refused at the add;
 # it is backed up and restored in place on its own; a stopped one comes off a removed network and back on.
 # Needs from boot-smoke.sh: c ok ko DOCKER T W mirror_ref; from apps-journey.sh: API api json app_spec
 # wait_deploy deploys app_container remove_app PID PID2 BC DBHOST.
@@ -126,23 +126,12 @@ mdb_refused "B's database cannot reach A's second database" "$(mdb_from "$B_DB" 
 mdb_refused "the second database reaches neither B's database, B's app nor the metadata service" \
   "$(mdb_from "$DB2C" "$BDBIP" 5432)" "$(mdb_from "$DB2C" "$BAPPIP" 8080)" "$(mdb_from "$DB2C" 169.254.169.254 80)"
 
-echo "== multi-database: a name two databases share is refused"
-DB3=$(mdb_add orders third)
-st=$(mdb_wait "$DB3" ACTIVE)
-case "$st" in ACTIVE*) ;; *) ko "third database: '$DB3' $st" ;; esac
-LAST=$(deploys "$PID" "$MID" | json 'd[0]["id"]')
-api -X POST "$API/projects/$PID/apps/$MID/deploy" -o "$W/mdb-deploy.out" -w '%{http_code}' > "$W/mdb-deploy.code"
-dstate=refused
-case "$(cat "$W/mdb-deploy.code")" in 2*) dstate=$(wait_deploy "$PID" "$MID" "$LAST") ;; esac
-case "$(cat "$W/mdb-deploy.code") $dstate $(cat "$W/mdb-deploy.out") $(deploys "$PID" "$MID" | head -c 600)" in
-  2*" succeeded"*) ko "a deploy went on with 'orders' naming two databases" ;;
-  *"more than one database"*) ok "a deploy naming 'orders', which two databases share, is refused" ;;
-  *) ko "shared name: $(cat "$W/mdb-deploy.code") $dstate $(head -c 300 "$W/mdb-deploy.out") $(deploys "$PID" "$MID" | head -c 300)" ;;
+echo "== multi-database: a database name another database has is refused (EXC-1185)"
+code=$(api -X POST "$API/projects/$PRJ/databases" -d '{"databaseType":"POSTGRESQL","postgresVersion":"17","databaseName":"orders","projectName":"third"}' -o "$W/mdb-add.out" -w '%{http_code}')
+case "$code $(cat "$W/mdb-add.out")" in
+  "409 "*"already has that name"*) ok "a third database may not take the name 'orders'" ;;
+  *) ko "a third database named 'orders': $code $(head -c 300 "$W/mdb-add.out")" ;;
 esac
-mdb_on_network "excalibase-$DB3-postgres" "excalibase-net-$PID" 90 || ko "the third database never joined A's network"
-mdb_delete "$DB3" && ok "the third database deleted: no container left" || ko "the third database's container is left"
-api -X POST "$API/projects/$PID/apps/$MID/deploy" >/dev/null
-[ "$(wait_deploy "$PID" "$MID" "$LAST")" = succeeded ] && ok "the name is the second database's alone again: the deploy succeeds" || ko "redeploy: $(deploys "$PID" "$MID" | head -c 300)"
 MC=$(app_container "$MID")
 
 echo "== multi-database: backed up and restored on its own"

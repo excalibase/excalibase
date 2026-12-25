@@ -1,5 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { DATABASE_VARIABLES, MYSQL_DATABASE_VARIABLES, type VarKind } from '../../api/apps';
+import type { SharedNames } from '../../api/projectDatabases';
+import { databaseLabel } from './databaseLabel';
 import { emptyEnvRow, looksSecret, needsSecretValue, type EnvRow } from './appFormModel';
 import { PORT_VARIABLE_NOTE } from './pipelineCopy';
 import { cn } from '../../utils/cn';
@@ -11,6 +13,7 @@ interface EnvVarEditorProps {
   readonly rows: EnvRow[];
   readonly errors?: Record<number, string>;
   readonly databaseName?: string;
+  readonly shared?: SharedNames;
   readonly mysql?: boolean;
   readonly onChange: (rows: EnvRow[]) => void;
 }
@@ -19,6 +22,7 @@ interface RowProps {
   readonly index: number;
   readonly row: EnvRow;
   readonly databaseName?: string;
+  readonly shared?: SharedNames;
   readonly mysql?: boolean;
   readonly update: (patch: Partial<EnvRow>) => void;
 }
@@ -28,7 +32,7 @@ const smallButton =
 
 // The value is never shown: a stored secret reads "Set" and can only be
 // replaced by typing a new one.
-function SecretField({ index, row, update }: Omit<RowProps, 'databaseName' | 'mysql'>) {
+function SecretField({ index, row, update }: Omit<RowProps, 'databaseName' | 'shared' | 'mysql'>) {
   if (!needsSecretValue(row)) {
     return (
       <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -72,12 +76,13 @@ function SecretField({ index, row, update }: Omit<RowProps, 'databaseName' | 'my
   );
 }
 
-function ValueField({ index, row, databaseName, mysql, update }: RowProps) {
+function ValueField({ index, row, databaseName, shared, mysql, update }: RowProps) {
+  const source = row.source ?? databaseName;
   if (row.kind === 'reference') {
     return (
       <div className="flex items-center gap-2 flex-1 min-w-[16rem]">
         <span className="text-xs text-text-tertiary whitespace-nowrap">
-          database {row.source ?? databaseName ?? '(none)'} ·
+          database {source ? databaseLabel(source, shared) : '(none)'} ·
         </span>
         <select
           aria-label={`Database value for variable ${index + 1}`}
@@ -108,7 +113,7 @@ function ValueField({ index, row, databaseName, mysql, update }: RowProps) {
   );
 }
 
-export function EnvVarEditor({ rows, errors, databaseName, mysql, onChange }: EnvVarEditorProps) {
+export function EnvVarEditor({ rows, errors, databaseName, shared, mysql, onChange }: EnvVarEditorProps) {
   const updateRow = (index: number, patch: Partial<EnvRow>) =>
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   const removeRow = (index: number) => onChange(rows.filter((_, i) => i !== index));
@@ -153,6 +158,7 @@ export function EnvVarEditor({ rows, errors, databaseName, mysql, onChange }: En
               index={index}
               row={row}
               databaseName={databaseName}
+              shared={shared}
               mysql={mysql}
               update={(patch) => updateRow(index, patch)}
             />

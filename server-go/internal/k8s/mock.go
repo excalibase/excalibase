@@ -618,10 +618,8 @@ func (m *MockClient) writeClusterAppSecret(namespace, cluster string) {
 		return
 	}
 	m.Secrets[key] = map[string][]byte{"username": []byte("app"), "password": []byte(ClusterAppPassword(cluster))}
+	m.nameSecretDatabase(key, namespace+"/"+cluster)
 }
-
-// ClusterAppPassword is the owner password the mock's operator gives a Cluster.
-func ClusterAppPassword(cluster string) string { return "operator-generated-" + cluster }
 
 // markClusterHealthy writes the status a reconciled CNPG Cluster carries.
 // Callers that observe readiness read this; without it an applied Cluster

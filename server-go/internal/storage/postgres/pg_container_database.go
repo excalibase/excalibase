@@ -46,6 +46,9 @@ func (w *projectWriter) InsertContainerDatabase(ctx context.Context, inst *domai
 	if err := refuseTakenDatabaseName(ctx, w.tx, containerID, inst); err != nil {
 		return "", err
 	}
+	if err := nameBesideOthers(ctx, w.tx, containerID, inst); err != nil {
+		return "", err
+	}
 	if err := w.store.admitInsert(ctx, w.tx, inst, containerID); err != nil {
 		return "", err
 	}
@@ -141,6 +144,22 @@ func refuseTakenDatabaseName(ctx context.Context, tx *sql.Tx, containerID string
 		return fmt.Errorf(refusedNameFormat, storage.ErrDatabaseNameTaken, inst.ProjectName)
 	}
 	return nil
+}
+
+// nameBesideOthers gives a database added beside others a database name none of them has, one being deleted
+// included, and refuses a caller's that one has (EXC-1185). Read under the org lock an add takes.
+func nameBesideOthers(ctx context.Context, tx *sql.Tx, containerID string, inst *domain.DatabaseInstance) error {
+	if inst.IsReadReplica() {
+		return nil
+	}
+	var others pq.StringArray
+	err := tx.QueryRowContext(ctx, `
+		SELECT coalesce(array_agg(coalesce(database_name, '')), '{}') FROM database_instances
+		WHERE container_id = $1 AND kind <> 'READ_REPLICA'`, containerID).Scan(&others)
+	if err != nil {
+		return fmt.Errorf("read the database names of %s: %w", containerID, err)
+	}
+	return inst.NameBesideOthers(others)
 }
 
 const refusedNameFormat = "%w: %s"

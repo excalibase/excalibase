@@ -22,6 +22,7 @@ type databaseView struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	DatabaseName  string   `json:"databaseName"`
+	BindName      string   `json:"bindName"`
 	DatabaseType  string   `json:"databaseType,omitempty"`
 	Status        string   `json:"status"`
 	DatabaseState string   `json:"databaseState,omitempty"`
@@ -35,18 +36,18 @@ type appDatabaseBinding struct {
 
 type bindAppDatabaseArgs struct {
 	appArgs
-	DatabaseName string   `json:"database_name" jsonschema:"the name of the database inside its server, as list_project_databases shows it in databaseName"`
+	DatabaseName string   `json:"database_name" jsonschema:"the database to read, as list_project_databases shows it in bindName"`
 	Variables    []string `json:"variables,omitempty" jsonschema:"the variables to fill from that database at deploy time; left out takes DATABASE_URL. The credential never passes through MCP"`
 }
 
 func projectDatabaseTools() []entry {
 	return []entry{
-		tool("list_project_databases", "List the databases of a project container, each with the name apps bind to (databaseName), its type, status and the apps that read it. databaseState, when present, is DOWN or UNKNOWN: the database is not seen running whatever status says. "+
+		tool("list_project_databases", "List the databases of a project container, each with its name inside its server (databaseName), the value apps bind it by (bindName), its type, status and the apps that read it. databaseState, when present, is DOWN or UNKNOWN: the database is not seen running whatever status says. "+
 			"project_id is the container's id (prj-...), from list_project_containers. Never returns a password. Read-only.", readTool, listProjectDatabases),
 		tool("get_app_databases", "Show which databases an app reads, by name: one binding per variable that points at a database. "+
 			"Values and secrets are never shown. Read-only.", readTool, getAppDatabases),
-		tool("bind_app_database", "Make an app read a database of its project by name (databaseName from list_project_databases). "+
-			"The platform refuses a name two databases share, a database of another project, and any database but the project's first while more than one per project is off. "+
+		tool("bind_app_database", "Make an app read a database of its project (bindName from list_project_databases). "+
+			"The platform refuses a name two databases share and a database of another project. "+
 			"Other variables of the app are kept; the change reaches the running app on the next deploy_app.", writeTool, bindAppDatabase),
 	}
 }
@@ -88,6 +89,14 @@ func databaseViews(services []domain.ProjectService, rows []projectDatabase) []d
 		}
 		views = append(views, view)
 	}
+	named := make([]domain.NamedDatabase, len(views))
+	for i, view := range views {
+		named[i] = domain.NamedDatabase{ID: view.ID, DatabaseName: view.DatabaseName}
+	}
+	for i := range views {
+		// The apps here are the first database's (listProjectDatabases).
+		views[i].BindName = domain.DatabaseReferenceName(named, views[i].ID, views[0].ID)
+	}
 	return views
 }
 
@@ -104,7 +113,7 @@ func addAppUsage(ctx context.Context, c *call, appsProject string, views []datab
 		}
 		for _, binding := range bindings {
 			for i := range views {
-				if views[i].DatabaseName == binding.Database && !slices.Contains(views[i].Apps, app.Name) {
+				if (views[i].BindName == binding.Database || views[i].ID == binding.Database) && !slices.Contains(views[i].Apps, app.Name) {
 					views[i].Apps = append(views[i].Apps, app.Name)
 				}
 			}
@@ -149,7 +158,7 @@ func getAppDatabases(ctx context.Context, c *call, in appArgs) (any, error) {
 
 func bindAppDatabase(ctx context.Context, c *call, in bindAppDatabaseArgs) (any, error) {
 	if strings.TrimSpace(in.DatabaseName) == "" {
-		return nil, errors.New("database_name is required: use the databaseName list_project_databases shows")
+		return nil, errors.New("database_name is required: use the bindName list_project_databases shows")
 	}
 	variables := in.Variables
 	if len(variables) == 0 {

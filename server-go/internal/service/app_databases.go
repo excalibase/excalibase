@@ -15,8 +15,8 @@ const (
 	lookUpNamespaceFormat = "look up project namespace: %w"
 )
 
-// ErrDatabaseNameAmbiguous refuses a reference to a name two databases of the project share: which one an
-// app meant is not guessed.
+// ErrDatabaseNameAmbiguous refuses a reference to a name two databases of the project share where which one
+// was meant is not certain (EXC-1185): it is not guessed.
 var ErrDatabaseNameAmbiguous = errors.New("more than one database of the project has that name")
 
 // ContainerDatabaseReader reads which container holds a database and what else that container holds.
@@ -43,7 +43,8 @@ func (a *AppDatabases) multi(ctx context.Context) bool {
 	return a.containers != nil
 }
 
-// Find is the database named name that apps of projectID may use, or nil when there is none.
+// Find is the database that name refers to for apps of projectID, by its database name or its id, or nil when
+// there is none.
 func (a *AppDatabases) Find(ctx context.Context, projectID, name string) (*domain.DatabaseInstance, error) {
 	own, err := a.instances.FindByProjectID(projectID)
 	if err != nil || own == nil {
@@ -59,8 +60,7 @@ func (a *AppDatabases) Find(ctx context.Context, projectID, name string) (*domai
 	return a.inContainer(ctx, own, ownMatch, name)
 }
 
-// inContainer is the one database of own's container named name, own included, so a name the first
-// database shares with another is refused rather than answered with the first. A project with no
+// inContainer is the database of own's container that name refers to, own included. A project with no
 // container has only its own database.
 func (a *AppDatabases) inContainer(ctx context.Context, own, ownMatch *domain.DatabaseInstance, name string) (*domain.DatabaseInstance, error) {
 	containerID, err := a.containerOf(ctx, own.ProjectID)
@@ -74,17 +74,33 @@ func (a *AppDatabases) inContainer(ctx context.Context, own, ownMatch *domain.Da
 	if err != nil {
 		return nil, err
 	}
-	var found *domain.DatabaseInstance
+	return referred(all, own.ProjectID, name)
+}
+
+// referred is the database of all, listed oldest first, that name refers to for apps of appsDatabase. A name
+// several share means the oldest database to that database's own apps: its apps existed only beside it, and
+// no newer database could be referred to while the name was shared. For anyone else it is refused.
+func referred(all []*domain.DatabaseInstance, appsDatabase, name string) (*domain.DatabaseInstance, error) {
+	var named []*domain.DatabaseInstance
 	for _, inst := range all {
-		if inst.DatabaseName == "" || inst.DatabaseName != name {
+		if inst.DatabaseName == "" {
 			continue
 		}
-		if found != nil {
-			return nil, ErrDatabaseNameAmbiguous
+		if inst.ProjectID == name {
+			return inst, nil
 		}
-		found = inst
+		if inst.DatabaseName == name {
+			named = append(named, inst)
+		}
 	}
-	return found, nil
+	switch {
+	case len(named) == 0:
+		return nil, nil
+	case len(named) == 1, named[0] == all[0] && all[0].ProjectID == appsDatabase:
+		return named[0], nil
+	default:
+		return nil, ErrDatabaseNameAmbiguous
+	}
 }
 
 // OthersOf are the databases besides projectID's own that its apps reach, with the flag on: every other

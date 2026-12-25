@@ -18,6 +18,24 @@ export interface ProjectDatabase {
   name: string;
   databaseName: string;
   status: string;
+  // what the first database's apps write in a variable to read it; '' while it has no name
+  ref: string;
+}
+
+// Two databases that have the same name inside their servers are told apart by these (EXC-1185).
+export type SharedNames = Readonly<Record<string, { readonly name: string; readonly databaseName: string }>>;
+
+// The same rule the server resolves a reference by: the database's name where that says which one, else its
+// id. A shared name says the first database only to the first database's own apps.
+export function referenceName(
+  databases: readonly Pick<ProjectDatabase, 'id' | 'databaseName'>[],
+  id: string,
+  appsDatabase: string,
+): string {
+  const at = databases.findIndex((database) => database.id === id);
+  const name = databases[at]?.databaseName ?? '';
+  const shared = databases.some((database) => database.id !== id && database.databaseName === name);
+  return name !== '' && shared && (at !== 0 || appsDatabase !== id) ? id : name;
 }
 
 const DATABASE = 'database';
@@ -29,7 +47,7 @@ export function databasesOf(
   // A read replica is not a database of the project: the server leaves it out when it counts what stays.
   const isReplica = (id: string) =>
     instances.some((instance) => instance.projectId === id && instance.kind === 'READ_REPLICA');
-  return services
+  const databases = services
     .filter((service) => service.kind === DATABASE && !isReplica(service.id))
     .map((service) => ({
       id: service.id,
@@ -38,17 +56,21 @@ export function databasesOf(
       databaseName:
         instances.find((instance) => instance.projectId === service.id)?.databaseName ?? '',
     }));
+  return databases.map((database) => ({
+    ...database,
+    ref: referenceName(databases, database.id, databases[0]?.id ?? ''),
+  }));
 }
 
-// The apps whose variables read the database called databaseName, in the order the project lists them.
-export const appsReading = (apps: readonly App[], databaseName: string): string[] =>
-  databaseName === ''
+// The apps whose variables read the database referred to as ref, in the order the project lists them.
+export const appsReading = (apps: readonly App[], ref: string): string[] =>
+  ref === ''
     ? []
     : apps
         .filter((app) =>
           app.env.some(
             (variable) =>
-              variable.kind === 'reference' && variable.reference?.sourceName === databaseName,
+              variable.kind === 'reference' && variable.reference?.sourceName === ref,
           ),
         )
         .map((app) => app.name);
@@ -68,20 +90,38 @@ export function useContainerDatabases(container: ProjectContainer | undefined) {
     appsError: apps.isError,
     databases: databasesOf(container.services, instances.data ?? []),
     // undefined until the project's apps have been read
-    appsReading: (databaseName: string) =>
-      apps.data ? appsReading(apps.data, databaseName) : undefined,
+    appsReading: (ref: string) => (apps.data ? appsReading(apps.data, ref) : undefined),
   };
 }
 
-// The names of the databases of the project a database belongs to, when there are several.
-export function useDatabaseNamesOf(databaseId: string): string[] | undefined {
+// How the apps of one database refer to the databases of its project, when there are several.
+export interface DatabaseChoices {
+  readonly refs: string[];
+  readonly shared: SharedNames;
+  readonly own: string;
+}
+
+// A database still being built is not offered: the server refuses a reference to it.
+export function choicesOf(all: readonly ProjectDatabase[], databaseId: string): DatabaseChoices | undefined {
+  const databases = all.filter((database) => database.databaseName);
+  const shared: Record<string, { name: string; databaseName: string }> = {};
+  const refs: string[] = [];
+  for (const database of databases) {
+    if (database.status === 'PROVISIONING') continue;
+    const ref = referenceName(databases, database.id, databaseId);
+    if (databases.some((other) => other.id !== database.id && other.databaseName === database.databaseName))
+      shared[ref] = { name: database.name, databaseName: database.databaseName };
+    refs.push(ref);
+  }
+  if (refs.length < 2) return undefined;
+  return { refs, shared, own: referenceName(databases, databaseId, databaseId) };
+}
+
+export function useDatabaseChoicesOf(databaseId: string): DatabaseChoices | undefined {
   const container = useContainerOfDatabase(databaseId, true);
   const instances = useInstances(true);
   if (!container) return undefined;
-  const names = databasesOf(container.services, instances.data ?? [])
-    .map((database) => database.databaseName)
-    .filter(Boolean);
-  return names.length > 1 ? names : undefined;
+  return choicesOf(databasesOf(container.services, instances.data ?? []), databaseId);
 }
 
 // A database seen among its project's: which one it is, which others stay beside it, and which apps read it.
@@ -159,7 +199,7 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
     return { state: 'loading' };
   const databases = databasesOf(container.services, instances.data);
   const self = databases.find((database) => database.id === databaseId);
-  const readers = self && apps.data ? appsReading(apps.data, self.databaseName) : [];
+  const readers = self && apps.data ? appsReading(apps.data, self.ref) : [];
   const siblings = siblingsOf(container, databases, databaseId, readers);
   return siblings ? { state: 'ready', siblings } : { state: 'off' };
 }
@@ -174,6 +214,6 @@ export function useKnownSiblings(databaseId: string): DatabaseSiblings | undefin
     container,
     usage.databases,
     databaseId,
-    self ? (usage.appsReading(self.databaseName) ?? []) : [],
+    self ? (usage.appsReading(self.ref) ?? []) : [],
   );
 }

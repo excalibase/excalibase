@@ -71,10 +71,12 @@ func TestAppEnvResolverChecksTheSecondDatabasesOwnState(t *testing.T) {
 	}
 }
 
-func TestAppEnvResolverRefusesTheFirstDatabasesNameOnceASecondSharesIt(t *testing.T) {
+// EXC-1185: an app of the first database keeps reading it after a newer database took the same name.
+func TestAppEnvResolverKeepsTheFirstDatabaseOnceASecondSharesItsName(t *testing.T) {
 	resolver, f := containerResolverWith(t, true)
 	f.addDatabase(t, f.containerA, "proj-third1", resolverDatabase, appDBOrg+"-proj-third1")
-	if got, err := resolver.ResolveReference(appDBFirst, refTo(resolverDatabase)); err == nil {
-		t.Errorf("a name the first database shares with another was resolved to %s", got)
+	got, err := resolver.ResolveReference(appDBFirst, refTo(resolverDatabase))
+	if err != nil || !strings.Contains(got, appDBFirst+"@") {
+		t.Errorf("the first database was expected, got %q (%v)", got, err)
 	}
 }

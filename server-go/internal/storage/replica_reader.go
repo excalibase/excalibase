@@ -66,7 +66,7 @@ func (e *DatabaseHoldsAppsError) Unwrap() error { return ErrDatabaseHoldsApps }
 var ErrDatabasesChanged = errors.New("the project's databases changed since the delete was confirmed: reload and confirm again")
 
 // ErrDatabaseNameTaken refuses a database name another database of the project already has.
-var ErrDatabaseNameTaken = errors.New("another database of this project already has that name")
+var ErrDatabaseNameTaken = domain.ErrDatabaseNameShared
 
 // SiblingChecker answers whether a database of the project, other than projectID, stays: it is not scheduled
 // for deletion or being deleted. A store that holds containers answers under the org lock an add and a
