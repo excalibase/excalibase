@@ -274,12 +274,12 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	if err != nil {
 		return err
 	}
-	running := !before.gone && inst.Status == string(domain.StatusActive)
+	running := !before.nothingToKeep() && inst.Status == string(domain.StatusActive)
 	release := func() error { return nil }
 	// A database that is there is closed before its copy, so that no row lands
 	// between the copy and the replace, a stopped project's included (EXC-1286).
 	var unanswered error
-	if !before.gone {
+	if !before.nothingToKeep() {
 		// On record before anything is closed, a running project out of service.
 		if err := r.closeProject(inst, running); err != nil {
 			r.returnUntouched(ctx, inst)
@@ -299,8 +299,8 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		}
 	}
 	var rollback *safetyBackup
-	// With no database left there is nothing to back up or to roll back to.
-	if !before.gone {
+	// With no database left, or none that ever opened, there is nothing to back up or to roll back to.
+	if !before.nothingToKeep() {
 		if rollback, err = r.safetyPoint(ctx, cluster, inst); err != nil {
 			// Whatever is there may hold rows applications wrote, whoever built
 			// it: one that cannot be copied is never replaced (EXC-1228).

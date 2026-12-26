@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ type mysqlAdapterLab struct {
 	records *fakeBackupRecordStore
 	source  *domain.DatabaseInstance
 	now     time.Time
+	shut    *writablePods
 }
 
 func newMySQLAdapterLab(t *testing.T, keys ...string) *mysqlAdapterLab {
@@ -51,6 +54,8 @@ func newMySQLAdapterLab(t *testing.T, keys ...string) *mysqlAdapterLab {
 	})
 	lab.adapter.SetClock(func() time.Time { return lab.now })
 	lab.adapter.SetReadyPoller(poll)
+	lab.shut = &writablePods{}
+	lab.adapter.SetPodStreamer(lab.shut)
 	enabled, retention, port := true, 7, 3306
 	lab.source = &domain.DatabaseInstance{
 		ProjectID: mysqlSourceProject, Infra: domain.NewInfraNames(mysqlSourceProject), OrgID: "org1", Namespace: mysqlSourceNS, DBType: domain.MySQL,
@@ -443,4 +448,27 @@ func TestMySQLAdapterManualBackupKeepsItsTriggerID(t *testing.T) {
 		}
 		delete(lab.mock.CRDs, mysqlSourceNS+"/"+ref.ID)
 	}
+}
+
+// writablePods is a primary that does what it is told about being read-only, and keeps what it was told.
+type writablePods struct{ statements []string }
+
+func (p *writablePods) StreamExecInPod(_ context.Context, _, _, _ string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	return answerWithEndRow(cmd, stdin, stdout, func(statements io.Reader, out io.Writer) error {
+		raw, err := io.ReadAll(statements)
+		if err != nil {
+			return err
+		}
+		p.statements = append(p.statements, string(raw))
+		// Read-only after it was turned so, writable otherwise; it has no customer sessions.
+		answer := "0\n"
+		switch {
+		case strings.Contains(string(raw), "PROCESSLIST"):
+			answer = ""
+		case strings.Contains(string(raw), "SET GLOBAL super_read_only = ON"):
+			answer = "1\n"
+		}
+		_, err = io.WriteString(out, answer)
+		return err
+	})
 }

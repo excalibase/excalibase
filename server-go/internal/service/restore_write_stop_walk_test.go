@@ -44,7 +44,8 @@ func writesOpen(r *cutRestore) bool {
 		return !held
 	case *MySQLBackupAdapter:
 		live := r.mock.CRDs[r.key]
-		return live == nil || (!k8s.RestoreStoppedWrites(live) && live.GetAnnotations()["moco.cybozu.com/clustering-stopped"] == "")
+		// A rebuilt cluster still shut (EXC-1293) is not a stopped database: shutUnderActive looks at it.
+		return live == nil || k8s.ShutForRestore(live) || (!k8s.RestoreStoppedWrites(live) && live.GetAnnotations()["moco.cybozu.com/clustering-stopped"] == "")
 	case *DockerBackupAdapter:
 		var sent []string
 		for _, call := range adapter.docker.(*faultyPostgresHost).stdin {
@@ -85,9 +86,21 @@ func requireOpenAfterTheRecoveryPass(t *testing.T, r *cutRestore, hit string) {
 	if !writesOpen(r) || writesStoppedOn(row) {
 		t.Errorf("cut at %s: after the recovery pass writes open=%v, record %q", hit, writesOpen(r), row.RollbackLog)
 	}
+	if row.Status == string(domain.StatusActive) && stillShut(r) {
+		t.Errorf("cut at %s: the project reads running over a cluster that is still shut", hit)
+	}
 	if row.FailureReason == RestoreWritesStillStopped {
 		t.Errorf("cut at %s: opened, and the project still says it is not", hit)
 	}
+}
+
+// stillShut says the cluster is one a restore rebuilt and has not admitted anyone to (EXC-1293).
+func stillShut(r *cutRestore) bool {
+	if r.mock == nil {
+		return false
+	}
+	live := r.mock.CRDs[r.key]
+	return live != nil && k8s.ShutForRestore(live)
 }
 
 type walkVariant struct{ lasting, killed bool }

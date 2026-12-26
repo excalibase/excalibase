@@ -7,11 +7,22 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
+// ShutDatabase is a cluster that can say the database there was rebuilt by a restore that admitted nobody to it.
+// It holds nothing a copy would keep, and it cannot be copied: a restore replaces it as it is (EXC-1293).
+type ShutDatabase interface {
+	NeverOpened(ctx context.Context, inst *domain.DatabaseInstance) (bool, error)
+}
+
 // databaseState is the database as it was before a restore changed anything.
 type databaseState struct {
 	id   string
 	gone bool
+	// neverOpened is one a restore rebuilt and admitted nobody to (ShutDatabase).
+	neverOpened bool
 }
+
+// nothingToKeep says no copy is owed before this database is replaced.
+func (d databaseState) nothingToKeep() bool { return d.gone || d.neverOpened }
 
 func databaseBefore(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, error) {
 	if reviver, ok := cluster.(DatabaseReviver); ok {
@@ -19,7 +30,13 @@ func databaseBefore(ctx context.Context, cluster InPlaceCluster, inst *domain.Da
 			return databaseState{}, fmt.Errorf("start the project's database again: %w", err)
 		}
 	}
-	return databaseNow(ctx, cluster, inst)
+	now, err := databaseNow(ctx, cluster, inst)
+	if shut, ok := cluster.(ShutDatabase); ok && err == nil && !now.gone {
+		if now.neverOpened, err = shut.NeverOpened(ctx, inst); err != nil {
+			err = fmt.Errorf("see whether the database ever opened: %w", err)
+		}
+	}
+	return now, err
 }
 
 func databaseNow(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (databaseState, error) {

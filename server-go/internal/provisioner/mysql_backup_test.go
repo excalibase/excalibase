@@ -174,6 +174,50 @@ func TestMySQLAwaitRestored_FailsWithTheRestoreJob(t *testing.T) {
 	}
 }
 
+// EXC-1293: a cluster shut for a restore is never Ready: it is loaded once MOCO says so and its primary answers.
+func TestMySQLAwaitLoaded(t *testing.T) {
+	cases := []struct {
+		name    string
+		restore func(*k8s.MockClient)
+		want    string
+	}{
+		{"loaded and answering, with no pod ready", func(*k8s.MockClient) {}, ""},
+		{"the restore job failed", func(mock *k8s.MockClient) {
+			name := k8s.MySQLRestoreJobName(domain.NewInfraNames(mysqlTestProject))
+			mock.CRDs[mysqlTestNS+"/"+name] = &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]interface{}{"name": name, "namespace": mysqlTestNS},
+				"status": map[string]interface{}{"conditions": []interface{}{
+					map[string]interface{}{"type": "Failed", "status": "True", "message": "no available backup"}}},
+			}}
+		}, "no available backup"},
+		{"not loaded yet", func(mock *k8s.MockClient) {
+			unstructured.RemoveNestedField(mock.CRDs[mysqlClusterKey].Object, "status", "restoredTime")
+		}, "load of"},
+		{"loaded and not answering", func(mock *k8s.MockClient) {
+			mock.ExecOutput[mysqlTestNS+"/moco-proj-my1-mysql-0"] = ""
+		}, "load of"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mock, prov := newMySQLTest(t)
+			mock.WildcardPodReady = false
+			opts := k8s.MySQLClusterOpts{ProjectID: mysqlTestProject, Namespace: mysqlTestNS, Tier: mysqlFree, Image: mysqlTestImage(t)}
+			source := k8s.MySQLRestoreSource{Namespace: "org1-proj-src", ProjectID: "proj-src", Point: time.Now(), CredentialsSecret: k8s.MySQLRestoreSourceAccessName}
+			if err := prov.ApplyRestoredCluster(context.Background(), opts, source, restoreJobOpts()); err != nil {
+				t.Fatalf("ApplyRestoredCluster: %v", err)
+			}
+			tc.restore(mock)
+			inst := &domain.DatabaseInstance{ProjectID: mysqlTestProject, Namespace: mysqlTestNS, Infra: domain.NewInfraNames(mysqlTestProject)}
+
+			err := prov.AwaitLoaded(context.Background(), mysqlPoller(), inst)
+
+			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("AwaitLoaded = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func mysqlTestImage(t *testing.T) string {
 	t.Helper()
 	image, err := config.MySQLImage("8.4.9")

@@ -332,3 +332,40 @@ func TestMySQLPrimaryPodStrictRefusesAClusterThatReportsNoPrimary(t *testing.T) 
 		}
 	}
 }
+
+// EXC-1293: a cluster rebuilt by a restore in place stays shut until it is admitted, whatever else writes it.
+func TestAClusterShutForARestoreIsOpenedOnlyByItsAdmission(t *testing.T) {
+	plain := &unstructured.Unstructured{Object: map[string]interface{}{"metadata": map[string]interface{}{"name": "c"}}}
+	shut := WithRestoreShut(plain)
+	if !ShutForRestore(shut) || shut.GetAnnotations()[mocoClusteringStopped] != "true" {
+		t.Fatalf("shut cluster %v", shut.GetAnnotations())
+	}
+	if ShutForRestore(plain) || len(plain.GetAnnotations()) != 0 {
+		t.Errorf("the source object was changed: %v", plain.GetAnnotations())
+	}
+
+	noted := shut.DeepCopy()
+	annotations := noted.GetAnnotations()
+	annotations[restoreStoppedWrites] = clusteringWasRunning
+	noted.SetAnnotations(annotations)
+	released, _ := WithoutClusteringStop(noted)
+	handedBack, _ := WithClusteringHandedBack(noted)
+	for name, cluster := range map[string]*unstructured.Unstructured{
+		"resumed": WithMySQLOffline(shut, false), "paused and resumed": WithMySQLOffline(WithMySQLOffline(shut, true), false),
+		"writes released": released, "clustering handed back": handedBack,
+	} {
+		if !ShutForRestore(cluster) || cluster.GetAnnotations()[mocoClusteringStopped] != "true" {
+			t.Errorf("%s: a shut cluster was opened: %v", name, cluster.GetAnnotations())
+		}
+	}
+
+	open, changed := WithoutRestoreShut(shut)
+	if !changed || ShutForRestore(open) || open.GetAnnotations()[mocoClusteringStopped] != "" {
+		t.Errorf("admitted cluster %v %v", changed, open.GetAnnotations())
+	}
+	// A cluster no restore shut keeps whatever stopped its clustering.
+	paused := WithMySQLOffline(plain, true)
+	if got, changed := WithoutRestoreShut(paused); changed || got.GetAnnotations()[mocoClusteringStopped] != "true" {
+		t.Errorf("a cluster that is not shut was changed: %v", got.GetAnnotations())
+	}
+}

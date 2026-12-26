@@ -43,6 +43,9 @@ func TestMOCORestoreWindowMovesOnAfterARestore(t *testing.T) {
 	if err := lab.adapter.ReplaceDatabase(ctx, lab.inst, target); err != nil {
 		t.Fatalf("ReplaceDatabase: %v", err)
 	}
+	if err := lab.adapter.AdmitCustomers(ctx, lab.inst); err != nil {
+		t.Fatalf("AdmitCustomers: %v", err)
+	}
 	replaced := time.Now().UTC()
 	if err := lab.adapter.BackupReplaced(ctx, lab.inst); err != nil {
 		t.Fatalf("BackupReplaced: %v", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -240,6 +241,26 @@ func (p *MySQLProvisioner) AwaitRestored(ctx context.Context, poller Poller, nam
 			return false, nil
 		}
 		return p.serving(ctx, namespace, projectID, instances)
+	})
+}
+
+// answersStatement is the smallest question a server answers.
+const answersStatement = "SELECT 1"
+
+// AwaitLoaded returns once MOCO has loaded a restore into a cluster whose clustering is stopped and its
+// primary answers. Such a cluster is never Ready or Available. A failed restore Job ends the wait at once.
+func (p *MySQLProvisioner) AwaitLoaded(ctx context.Context, poller Poller, inst *domain.DatabaseInstance) error {
+	namespace, projectID, name := inst.Namespace, inst.ProjectID, k8s.MySQLClusterName(inst.Infra)
+	return poller.WaitUntilReady(ctx, "load of "+name, func(ctx context.Context) (bool, error) {
+		if err := p.restoreJobFailure(ctx, namespace, projectID); err != nil {
+			return false, err
+		}
+		cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, name)
+		if err != nil || !k8s.MySQLClusterRestored(cluster) {
+			return false, nil
+		}
+		out, err := p.query(ctx, namespace, projectID, answersStatement)
+		return err == nil && strings.TrimSpace(out) == "1", nil
 	})
 }
 

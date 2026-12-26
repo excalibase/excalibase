@@ -454,7 +454,7 @@ func WithMySQLOffline(cluster *unstructured.Unstructured, offline bool) *unstruc
 	}
 	if offline {
 		annotations[mocoClusteringStopped] = "true"
-	} else {
+	} else if !ShutForRestore(cluster) {
 		delete(annotations, mocoClusteringStopped)
 	}
 	out.SetAnnotations(annotations)
