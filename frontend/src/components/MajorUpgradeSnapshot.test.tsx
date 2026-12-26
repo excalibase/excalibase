@@ -14,4 +14,9 @@ describe('MajorUpgradeSnapshot', () => {
     await userEvent.setup().click(screen.getByRole('checkbox'));
     expect(onAcknowledge).toHaveBeenCalledWith(true);
   });
+
+  test('shows the command that loads the file (EXC-1334)', () => {
+    render(<MajorUpgradeSnapshot projectId="p-9" currentName="PostgreSQL 15" disabled={false} acknowledged={false} onAcknowledge={vi.fn()} />);
+    expect(screen.getByTestId('snapshot-load-help')).toHaveTextContent('pg_restore --no-owner --no-privileges');
+  });
 });

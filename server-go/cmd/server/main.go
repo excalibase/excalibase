@@ -879,7 +879,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 
 	realtimeHandler := handler.NewRealtimeHandler(sqlStore, sqlStore, vc)
-	if name := os.Getenv("REALTIME_PUBLICATION_NAME"); name != "" {
+	if name := os.Getenv(publicationNameEnv); name != "" {
 		realtimeHandler.SetPublicationName(name)
 	}
 	provHandler := handler.NewProvisioningHandler(provSvc, sqlStore)

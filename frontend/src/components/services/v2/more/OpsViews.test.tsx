@@ -207,6 +207,23 @@ describe('snapshots', () => {
   });
 });
 
+describe('how a snapshot is loaded (EXC-1334)', () => {
+  test('the page shows the command for the custom file, and names that format for loading when plain SQL is picked', async () => {
+    renderTab(<SnapshotsView project={database()} />, '/project/p1');
+    expect(screen.getByTestId('snapshot-load-help')).toBeInTheDocument();
+    expect(screen.getByTestId('snapshots-page')).toHaveTextContent('Scheduled functions and cron jobs are not in it either.');
+    await waitFor(() => expect(screen.getByLabelText('Format')).toBeEnabled());
+    await userEvent.selectOptions(screen.getByLabelText('Format'), 'plain');
+    expect(screen.queryByTestId('snapshot-load-help')).not.toBeInTheDocument();
+    expect(screen.getByTestId('snapshots-page')).toHaveTextContent('pick Custom');
+  });
+
+  test('a DocumentDB project, whose snapshot is a bundle, gets no pg_restore command', () => {
+    renderTab(<SnapshotsView project={database({ documentDb: true })} />, '/project/p1');
+    expect(screen.queryByTestId('snapshot-load-help')).not.toBeInTheDocument();
+  });
+});
+
 describe('what a snapshot leaves out (EXC-1326)', () => {
   test('the page says the app users are not in the file, and that a backup keeps them', () => {
     renderTab(<SnapshotsView project={database()} />, '/project/p1');

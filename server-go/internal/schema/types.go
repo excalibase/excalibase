@@ -294,4 +294,6 @@ type RowsResult struct {
 	Columns    []ColumnMeta    `json:"columns"`
 	Rows       [][]interface{} `json:"rows"`
 	TotalCount int64           `json:"totalCount"`
+	// RowPolicy is set on an empty table whose row policies can hide rows (EXC-1334).
+	RowPolicy *RowPolicyNote `json:"rowPolicy,omitempty"`
 }

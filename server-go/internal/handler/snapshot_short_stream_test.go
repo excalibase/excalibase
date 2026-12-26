@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,5 +68,45 @@ func TestAShortDumpInsideTheDocumentBundleSendsNoArchive(t *testing.T) {
 	}
 	if _, err := tar.NewReader(response.Body).Next(); err == nil {
 		t.Fatal("the answer reads as an archive")
+	}
+}
+
+// dyingArchiveClient streams an archive's header and part of a large entry, and then the dump dies (EXC-1334).
+type dyingArchiveClient struct{ *k8s.MockClient }
+
+func (dyingArchiveClient) StreamExecInPod(_ context.Context, _, _, _ string, _ []string, _ io.Reader, out io.Writer) error {
+	archive := []byte("PGDMP\x01\x10\x00\x04\x08\x01\x01")
+	number := func(n int) { archive = binary.LittleEndian.AppendUint32(append(archive, 0), uint32(n)) }
+	for range 7 { // creation time
+		number(1)
+	}
+	for range 3 { // database and versions
+		number(0)
+	}
+	number(1)     // entries
+	number(1)     // dump id
+	number(0)     // has data
+	for range 4 { // catalog ids, tag, type
+		number(0)
+	}
+	number(2)       // section
+	number(4 << 20) // a definition of which only half arrives
+	_, _ = out.Write(append(archive, bytes.Repeat([]byte("x"), 2<<20)...))
+	return errors.New("exec: the connection to the pod broke")
+}
+
+// The table of contents streams as it is read, so a dump that dies inside it has already sent bytes: the
+// connection must be cut, never ended as a whole file.
+func TestADumpThatDiesInTheContentsFailsTheDownload(t *testing.T) {
+	server := httptest.NewServer(snapshotRouter(t, dyingArchiveClient{k8s.NewMockClient()}))
+	defer server.Close()
+	res, err := http.Post(server.URL+snapshotPath, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || len(body) < 1<<20 || err == nil {
+		t.Fatalf("status %d, %d bytes, read error %v; want a cut download", res.StatusCode, len(body), err)
 	}
 }

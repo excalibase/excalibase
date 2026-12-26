@@ -302,7 +302,7 @@ func schemaError(w http.ResponseWriter, err error, code int) {
 		if code == http.StatusInternalServerError {
 			code = postgresRefusalStatus(pqErr.Code)
 		}
-		httpError(w, truncate(pqErr.Message, 200), code)
+		httpError(w, schema.ExplainNotOwner(truncate(pqErr.Message, 200)), code)
 		return
 	}
 	var mysqlErr *mysql.MySQLError

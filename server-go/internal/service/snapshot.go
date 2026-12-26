@@ -21,6 +21,8 @@ type SnapshotService struct {
 	spool     snapshotSpool
 	slots     chan struct{} // nil: no cap
 	locker    ExportLocker  // one dump at a time per project, across replicas
+	// publication is the platform's realtime publication, left out of a dump.
+	publication string
 }
 
 // DocumentDumper writes a DocumentDB project's collections in mongodump's
@@ -34,7 +36,7 @@ type DocumentDumper interface {
 var ErrInvalidSnapshotRequest = errors.New("invalid snapshot request")
 
 func NewSnapshotService(store storage.InstanceStore, client k8s.KubeClient) *SnapshotService {
-	return &SnapshotService{store: store, k8sClient: client, locker: &memoryExportLocker{}}
+	return &SnapshotService{store: store, k8sClient: client, locker: &memoryExportLocker{}, publication: defaultPublicationName}
 }
 
 // ErrDocumentExportUnavailable is a DocumentDB project on an install that has no document export: a dump
@@ -44,6 +46,12 @@ var ErrDocumentExportUnavailable = errors.New("snapshot export is not available 
 // ErrExportInProgress is a second export of a project that is already being
 // dumped. A dump reads the whole database, so one runs at a time per project.
 var ErrExportInProgress = errors.New("a snapshot of this project is already being exported; wait for it to finish")
+
+// SetPublicationName names the platform's realtime publication, as
+// REALTIME_PUBLICATION_NAME does for registration.
+func (s *SnapshotService) SetPublicationName(name string) {
+	s.publication = name
+}
 
 // SetExportLocker shares the one-dump-per-project rule across replicas. Without
 // it the rule holds within this process only.
@@ -162,11 +170,33 @@ func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string,
 	}}, nil
 }
 
-func (s *SnapshotService) streamDump(ctx context.Context, inst *domain.DatabaseInstance, command []string, w io.Writer) error {
-	if err := s.k8sClient.StreamExecInPod(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), defaultPostgresSuperuser, command, nil, w); err != nil {
-		return fmt.Errorf("pg_dump: %w", err)
+// streamDump writes the project's pg_dump into w, without the platform's own
+// entries (EXC-1334). The dump runs on the caller's goroutine, so a panic in it
+// stays one the server recovers.
+func (s *SnapshotService) streamDump(ctx context.Context, inst *domain.DatabaseInstance, command []string, w io.Writer) (err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dump, sink := io.Pipe()
+	copied := make(chan error, 1)
+	go func() {
+		copyErr := copyWithoutPlatformEntries(w, dump, s.publication)
+		dump.CloseWithError(copyErr)
+		if copyErr != nil {
+			cancel() // a copy that stopped early ends the dump too
+		}
+		copied <- copyErr
+	}()
+	var dumpErr error
+	defer func() {
+		sink.CloseWithError(dumpErr)
+		if copyErr := <-copied; copyErr != nil {
+			err = copyErr
+		}
+	}()
+	if failed := s.k8sClient.StreamExecInPod(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), defaultPostgresSuperuser, command, nil, sink); failed != nil {
+		dumpErr = fmt.Errorf("pg_dump: %w", failed)
 	}
-	return nil
+	return dumpErr
 }
 
 func snapshotFormat(req domain.SnapshotExportRequest) (string, error) {
@@ -188,7 +218,10 @@ func pgDumpCommand(database, format string, req domain.SnapshotExportRequest) []
 	// users' tables (EXC-628). -t outranks --exclude-schema, so the auth
 	// tables are excluded by name as well.
 	cmd := []string{"pg_dump", "-U", "postgres", "-d", database, fmt.Sprintf("--format=%s", format),
-		"--exclude-schema=auth", "--exclude-table=auth.*"}
+		"--exclude-schema=auth", "--exclude-table=auth.*",
+		// The platform's own schemas, which a load cannot create (EXC-1334).
+		"--exclude-schema=excalibase", "--exclude-table=excalibase.*",
+		"--exclude-schema=excalibase_cdc", "--exclude-table=excalibase_cdc.*"}
 	if req.SchemaOnly {
 		cmd = append(cmd, "--schema-only")
 	}

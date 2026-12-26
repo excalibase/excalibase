@@ -151,11 +151,12 @@ func (c *chunkingClient) StreamExecInPod(_ context.Context, _, _, _ string, _ []
 	return nil
 }
 
-type countingWriter struct{ writes, bytes int }
+type countingWriter struct{ writes, bytes, largest int }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
 	c.writes++
 	c.bytes += len(p)
+	c.largest = max(c.largest, len(p))
 	return len(p), nil
 }
 
@@ -171,8 +172,9 @@ func TestAnExportPassesEachChunkOnWithoutBufferingTheDump(t *testing.T) {
 	if err := export.WriteTo(context.Background(), sink); err != nil {
 		t.Fatal(err)
 	}
-	if sink.writes != 64 || sink.bytes != 64<<20 {
-		t.Fatalf("writes=%d bytes=%d", sink.writes, sink.bytes)
+	// The pieces may be cut smaller on the way, never gathered into larger ones.
+	if sink.writes < 64 || sink.largest > 1<<20 || sink.bytes != 64<<20 {
+		t.Fatalf("writes=%d largest=%d bytes=%d", sink.writes, sink.largest, sink.bytes)
 	}
 }
 
@@ -584,4 +586,41 @@ func TestExportsOverTheCapAreRefusedWithTooManyExports(t *testing.T) {
 	if err := second.WriteTo(context.Background(), io.Discard); err != nil {
 		t.Fatalf("export after a slot freed: %v", err)
 	}
+}
+
+// EXC-1334: the platform's own schemas are not the customer's to load again.
+func TestSnapshotDumpLeavesThePlatformSchemasOut(t *testing.T) {
+	got := strings.Join(pgDumpCommand("app", "custom", domain.SnapshotExportRequest{}), " ")
+	for _, want := range []string{
+		"--exclude-schema=excalibase ", "--exclude-table=excalibase.*", "--exclude-schema=excalibase_cdc", "--exclude-table=excalibase_cdc.*",
+	} {
+		if !strings.Contains(got+" ", want) {
+			t.Errorf("%q lacks %q", got, want)
+		}
+	}
+}
+
+type panickingDumpClient struct{ *k8s.MockClient }
+
+func (panickingDumpClient) StreamExecInPod(context.Context, string, string, string, []string, io.Reader, io.Writer) error {
+	panic("no client")
+}
+
+// A single host has no Kubernetes client, and the export panics there. It must
+// do so on the request's goroutine, where the server recovers it: on one of its
+// own it would end the process.
+func TestAnExportThatPanicsDoesSoOnTheCallersGoroutine(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	_ = store.Create(&domain.DatabaseInstance{ProjectID: testSnapDB, Namespace: "org-snap", Status: "ACTIVE", DatabaseName: "app"})
+	export, err := NewSnapshotService(store, panickingDumpClient{k8s.NewMockClient()}).
+		PrepareSnapshot(context.Background(), testSnapDB, domain.SnapshotExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("the panic did not reach the caller")
+		}
+	}()
+	_ = export.WriteTo(context.Background(), io.Discard)
 }

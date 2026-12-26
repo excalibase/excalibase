@@ -208,6 +208,10 @@ END
 $excalibase_reserved_create$;
 `
 
+// defaultPublicationName is the realtime publication unless
+// REALTIME_PUBLICATION_NAME names another.
+const defaultPublicationName = "cdc_watcher_pub"
+
 // reservedSchemaGuardSQL refuses a non-superuser's CREATE EXTENSION or ALTER
 // EXTENSION that puts anything in a reserved schema. Creating a trusted
 // extension checks CREATE on the database, not on the schema it names, and
@@ -290,7 +294,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s IN SCHEMA auth REVOKE ALL ON SEQUENCES F
 // is; anything else it would hash, so a password here still works and leaks.
 func BuildProjectRoleSQL(authVerifier, appVerifier, watcherVerifier, dbName, publicationName string) string {
 	if publicationName == "" {
-		publicationName = "cdc_watcher_pub"
+		publicationName = defaultPublicationName
 	}
 	authRole := schema.QuoteIdent("auth_admin")
 	appRole := schema.QuoteIdent("excalibase_app")

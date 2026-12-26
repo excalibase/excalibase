@@ -386,6 +386,9 @@ func newBackupHandler(backupSvc *service.BackupService, sqlStore any) *handler.B
 	return backups
 }
 
+// publicationNameEnv names the realtime publication when it is not the default.
+const publicationNameEnv = "REALTIME_PUBLICATION_NAME"
+
 // buildSnapshotService exports through the gateway connector when there is
 // one; without it a DocumentDB project's export is refused (EXC-531).
 // The one-dump-per-project rule lives in the platform database when there is one, so
@@ -393,6 +396,9 @@ func newBackupHandler(backupSvc *service.BackupService, sqlStore any) *handler.B
 func buildSnapshotService(cfg config.AppConfig, lifecycleLock func(int64) storage.LeaderLock, store storage.InstanceStore, k8sClient k8s.KubeClient,
 	connector *docbrowser.GatewayConnector) *service.SnapshotService {
 	snapshots := service.NewSnapshotService(store, k8sClient)
+	if name := os.Getenv(publicationNameEnv); name != "" {
+		snapshots.SetPublicationName(name)
+	}
 	snapshots.SetSpool(cfg.SnapshotSpoolPath, cfg.SnapshotSpoolMaxBytes)
 	if err := snapshots.PurgeSpool(); err != nil {
 		log.Printf("ERROR: %v", err)
