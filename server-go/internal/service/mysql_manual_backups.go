@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -43,29 +45,168 @@ func (a *MySQLBackupAdapter) manualRuns(ctx context.Context, projectID string, c
 	if err != nil {
 		return nil, err
 	}
+	live := jobsByName(jobs)
+	claims, err := a.claimManualRuns(ctx, records, live, completed)
+	if err != nil {
+		return nil, err
+	}
 	manual := map[string]string{}
-	live := map[string]*unstructured.Unstructured{}
-	for _, job := range jobs {
-		live[job.GetName()] = job
-		if _, recorded := records[job.GetName()]; recorded || !k8s.IsManualMySQLBackupJob(job) {
+	for id, run := range claims {
+		manual[run.ID] = id
+	}
+	for _, name := range slices.Sorted(maps.Keys(live)) {
+		job := live[name]
+		if _, recorded := records[name]; recorded || !k8s.IsManualMySQLBackupJob(job) {
 			continue
 		}
 		if state := k8s.MySQLBackupJobState(job); state.Phase == k8s.MySQLJobSucceeded {
-			if run, ok := firstRunBetween(completed, state.Started, state.Finished); ok {
+			if run, ok := firstRunBetween(unclaimed(completed, manual), state.Started, state.Finished); ok {
 				manual[run.ID] = run.ID
 			}
 		}
 	}
-	for _, record := range records {
-		run, ok, err := a.manualRunOf(ctx, record, live[record.ID], completed)
-		if err != nil {
+	return manual, nil
+}
+
+func jobsByName(jobs []*unstructured.Unstructured) map[string]*unstructured.Unstructured {
+	byName := map[string]*unstructured.Unstructured{}
+	for _, job := range jobs {
+		byName[job.GetName()] = job
+	}
+	return byName
+}
+
+// runClaims is which run each manual record holds.
+type runClaims struct {
+	byRecord map[string]mysqlBackup
+	// taken maps a held run's id to its record.
+	taken map[string]string
+}
+
+func (c runClaims) claim(recordID string, run mysqlBackup) {
+	c.byRecord[recordID], c.taken[run.ID] = run, recordID
+}
+
+// claimManualRuns gives each manual record its own run, the same on every
+// read (EXC-1310): pinned records keep theirs, then those whose Job is there
+// to bound their run, then the rest take the runs left, each in the order
+// they were asked for, which is the order of their names. A copy taken before
+// a restore is seen by its Job, so no record without one can take its run. Of
+// records pinned to one run, the later ones move to the next run left.
+func (a *MySQLBackupAdapter) claimManualRuns(ctx context.Context, records map[string]domain.BackupRecord,
+	live map[string]*unstructured.Unstructured, completed []mysqlBackup) (map[string]mysqlBackup, error) {
+	claims := runClaims{byRecord: map[string]mysqlBackup{}, taken: map[string]string{}}
+	doubled, open, err := claimPinned(claims, records, completed)
+	if err != nil {
+		return nil, err
+	}
+	claimOpen := func(seen bool) error {
+		for _, record := range open {
+			if job := live[record.ID]; (job != nil) == seen {
+				if err := a.claimOpenRecord(ctx, claims, record, job, completed); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := claimOpen(true); err != nil {
+		return nil, err
+	}
+	for _, record := range doubled {
+		if err := a.claimNextRun(ctx, claims, record, completed); err != nil {
 			return nil, err
 		}
-		if ok {
-			manual[run.ID] = record.ID
+	}
+	return claims.byRecord, claimOpen(false)
+}
+
+// claimPinned claims the runs records are pinned to, and returns the records
+// whose run another one holds and those not pinned yet.
+func claimPinned(claims runClaims, records map[string]domain.BackupRecord,
+	completed []mysqlBackup) (doubled, open []domain.BackupRecord, err error) {
+	for _, id := range slices.Sorted(maps.Keys(records)) {
+		record := records[id]
+		if record.Status != backupStatusCompleted {
+			open = append(open, record)
+			continue
+		}
+		run, ok, _, err := manualRunOf(record, nil, completed)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, held := claims.taken[run.ID]; ok && held {
+			doubled = append(doubled, record)
+		} else if ok {
+			claims.claim(id, run)
 		}
 	}
-	return manual, nil
+	return doubled, open, nil
+}
+
+func (a *MySQLBackupAdapter) claimNextRun(ctx context.Context, claims runClaims, record domain.BackupRecord, completed []mysqlBackup) error {
+	at, err := recordTime(record)
+	if err != nil {
+		return err
+	}
+	run, ok := firstRunBetween(unclaimed(completed, claims.taken), at, at.Add(manualRunStartWindow))
+	if !ok {
+		return nil
+	}
+	claims.claim(record.ID, run)
+	return a.pin(ctx, record, backupStatusCompleted, run.At)
+}
+
+// claimOpenRecord claims a run for a record not pinned yet, and records what
+// its Job came to.
+func (a *MySQLBackupAdapter) claimOpenRecord(ctx context.Context, claims runClaims, record domain.BackupRecord,
+	job *unstructured.Unstructured, completed []mysqlBackup) error {
+	run, ok, outcome, err := manualRunOf(record, job, unclaimed(completed, claims.taken))
+	if err != nil {
+		return err
+	}
+	if ok {
+		claims.claim(record.ID, run)
+	}
+	switch outcome {
+	case backupStatusCompleted:
+		return a.pin(ctx, record, outcome, run.At)
+	case backupStatusFailed:
+		at, err := recordTime(record)
+		if err != nil {
+			return err
+		}
+		return a.pin(ctx, record, outcome, at)
+	}
+	return nil
+}
+
+// unclaimed are the runs no record holds yet; taken is keyed by run id.
+func unclaimed(completed []mysqlBackup, taken map[string]string) []mysqlBackup {
+	return slices.DeleteFunc(slices.Clone(completed), func(run mysqlBackup) bool {
+		_, held := taken[run.ID]
+		return held
+	})
+}
+
+// recordedRun is the run a record's id names: the one it claims, else, where
+// every run it could mean is claimed, the one it would name alone.
+func (a *MySQLBackupAdapter) recordedRun(ctx context.Context, inst *domain.DatabaseInstance, backupID string,
+	records map[string]domain.BackupRecord, completed []mysqlBackup) (mysqlBackup, bool, error) {
+	jobs, err := a.backupJobs(ctx, inst)
+	if err != nil {
+		return mysqlBackup{}, false, err
+	}
+	live := jobsByName(jobs)
+	claims, err := a.claimManualRuns(ctx, records, live, completed)
+	if err != nil {
+		return mysqlBackup{}, false, err
+	}
+	if run, ok := claims[backupID]; ok {
+		return run, true, nil
+	}
+	run, ok, _, err := manualRunOf(records[backupID], live[backupID], completed)
+	return run, ok, err
 }
 
 // runIDOf is the run a backup id names: a run's own time, or the trigger id
@@ -79,15 +220,10 @@ func (a *MySQLBackupAdapter) runIDOf(ctx context.Context, inst *domain.DatabaseI
 	if err != nil {
 		return "", err
 	}
-	record, ok := records[backupID]
-	if !ok {
+	if _, ok := records[backupID]; !ok {
 		return backupID, nil
 	}
-	job, err := a.kube.GetCRD(ctx, k8s.JobGVR, inst.Namespace, backupID)
-	if err != nil || !k8s.IsMySQLBackupJob(job, inst.Infra) {
-		job = nil
-	}
-	run, found, err := a.manualRunOf(ctx, record, job, completed)
+	run, found, err := a.recordedRun(ctx, inst, backupID, records, completed)
 	if err != nil || !found {
 		return backupID, err
 	}
@@ -111,36 +247,42 @@ func (a *MySQLBackupAdapter) manualRecords(ctx context.Context, projectID string
 	return byJob, nil
 }
 
-// manualRunOf is the run a manual record names, pinning the record when its
-// Job is seen finished.
-func (a *MySQLBackupAdapter) manualRunOf(ctx context.Context, record domain.BackupRecord, job *unstructured.Unstructured, completed []mysqlBackup) (mysqlBackup, bool, error) {
-	at, err := time.Parse(time.RFC3339, record.Timestamp)
+// manualRunOf is the run among completed a manual record names, and the
+// status to record once its Job is seen finished.
+func manualRunOf(record domain.BackupRecord, job *unstructured.Unstructured, completed []mysqlBackup) (mysqlBackup, bool, string, error) {
+	at, err := recordTime(record)
 	if err != nil {
-		return mysqlBackup{}, false, fmt.Errorf("manual backup record %s has no time: %w", record.ID, err)
+		return mysqlBackup{}, false, "", err
 	}
 	switch record.Status {
 	case backupStatusFailed:
-		return mysqlBackup{}, false, nil
+		return mysqlBackup{}, false, "", nil
 	case backupStatusCompleted:
 		run, ok := firstRunBetween(completed, at, at)
-		return run, ok, nil
+		return run, ok, "", nil
 	}
 	if job == nil {
 		run, ok := firstRunBetween(completed, at, at.Add(manualRunStartWindow))
-		return run, ok, nil
+		return run, ok, "", nil
 	}
 	state := k8s.MySQLBackupJobState(job)
 	switch state.Phase {
 	case k8s.MySQLJobFailed:
-		return mysqlBackup{}, false, a.pin(ctx, record, backupStatusFailed, at)
+		return mysqlBackup{}, false, backupStatusFailed, nil
 	case k8s.MySQLJobSucceeded:
-		run, ok := firstRunBetween(completed, at, state.Finished)
-		if !ok {
-			return mysqlBackup{}, false, nil
+		if run, ok := firstRunBetween(completed, at, state.Finished); ok {
+			return run, true, backupStatusCompleted, nil
 		}
-		return run, true, a.pin(ctx, record, backupStatusCompleted, run.At)
 	}
-	return mysqlBackup{}, false, nil
+	return mysqlBackup{}, false, "", nil
+}
+
+func recordTime(record domain.BackupRecord) (time.Time, error) {
+	at, err := time.Parse(time.RFC3339, record.Timestamp)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("manual backup record %s has no time: %w", record.ID, err)
+	}
+	return at, nil
 }
 
 func (a *MySQLBackupAdapter) pin(ctx context.Context, record domain.BackupRecord, status string, at time.Time) error {
@@ -168,14 +310,34 @@ func firstRunBetween(completed []mysqlBackup, from, until time.Time) (mysqlBacku
 }
 
 // dropManualRecordsThrough removes the records of manual runs retention
-// deleted: every record asked for by the newest deleted run claims a run no
-// later than it, and every run up to it is gone.
-func (a *MySQLBackupAdapter) dropManualRecordsThrough(ctx context.Context, projectID string, expired []mysqlBackup) error {
+// deletes. A record asked for by the newest deleted run may hold a later one
+// (EXC-1310), so those are first pinned to the runs they keep.
+func (a *MySQLBackupAdapter) dropManualRecordsThrough(ctx context.Context, inst *domain.DatabaseInstance, backups, expired []mysqlBackup) error {
 	if a.records == nil || len(expired) == 0 {
 		return nil
 	}
-	if err := a.records.DeleteThrough(ctx, projectID, expired[len(expired)-1].At); err != nil {
-		return fmt.Errorf("delete the records of expired backups of %s: %w", projectID, err)
+	through := expired[len(expired)-1].At
+	records, err := a.manualRecords(ctx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	jobs, err := a.backupJobs(ctx, inst)
+	if err != nil {
+		return err
+	}
+	claims, err := a.claimManualRuns(ctx, records, jobsByName(jobs), completedMySQLBackups(backups))
+	if err != nil {
+		return err
+	}
+	for id, run := range claims {
+		if run.At.After(through) {
+			if err := a.pin(ctx, records[id], backupStatusCompleted, run.At); err != nil {
+				return err
+			}
+		}
+	}
+	if err := a.records.DeleteThrough(ctx, inst.ProjectID, through); err != nil {
+		return fmt.Errorf("delete the records of expired backups of %s: %w", inst.ProjectID, err)
 	}
 	return nil
 }
