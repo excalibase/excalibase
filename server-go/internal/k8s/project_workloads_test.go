@@ -305,7 +305,7 @@ func TestPauseAppWorkload_AnswersThePausedPageAndAResumeEndsIt(t *testing.T) {
 	if servicePaused(t, c, app) {
 		t.Fatal("a restored route must serve the app again")
 	}
-	if svc, _ = c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{}); strings.Contains(svc.Annotations[haproxyBackendSnippet], "http-request return") {
+	if svc, _ = c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{}); strings.Contains(svc.Annotations[haproxyBackendSnippet], pausedPageRule) {
 		t.Fatalf("the paused rule is left behind: %q", svc.Annotations[haproxyBackendSnippet])
 	}
 }
