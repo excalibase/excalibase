@@ -15,6 +15,7 @@ const refusals: Record<string, string> = {
   setup_required: 'This platform has no administrator yet. Finish setup first.',
   invite_only: 'Sign-up here needs an invite. Use the link from your invite.',
   invite_invalid: 'That invite is invalid, expired, or was issued to a different email address.',
+  invite_paused: 'This organization is not taking new people at the moment. Ask the person who invited you.',
   unavailable: 'That sign-in provider is not available.',
   admin_github_not_configured: 'GitHub sign-in is not set up for this admin host. Use Google or your password.',
   email_not_allowed: 'Temporary or disposable email addresses are not accepted. Use a permanent address.',

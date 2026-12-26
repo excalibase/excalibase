@@ -72,6 +72,11 @@ func (s *PostgresStore) endHold(ctx context.Context, userID string, after time.D
 	if err != nil {
 		return false, err
 	}
+	// A delete-now would end the way back for good, and the purge never removes an organization somebody else
+	// uses: leave it held, where the stuck-deletion list shows it.
+	if len(holdings.SharedOrgs()) > 0 {
+		return false, nil
+	}
 	projects := []string{}
 	for _, project := range holdings.Projects {
 		projects = append(projects, project.ID)

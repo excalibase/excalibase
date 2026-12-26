@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../Button';
-import { listOrgMembers } from '../../api/orgs';
+import { listOrgMembers, type OrgMember } from '../../api/orgs';
 import { transferOrgOwnership, type DeletionOrg } from '../../api/accountDelete';
 import { useAuthStore } from '../../stores/auth-store';
 import { serverErrorMessage } from '../../utils/serverError';
@@ -15,6 +16,34 @@ interface TransferOwnershipProps {
   readonly onTransferred: () => void;
 }
 
+// "custom" is someone with policies and no member row, who cannot take ownership.
+const CUSTOM_ROLE = 'custom';
+
+const accessOf = (member: OrgMember) => `${member.email} (${member.role === CUSTOM_ROLE ? 'custom access' : member.role})`;
+
+// Who keeps the org from being deleted with the account, and the way out besides handing it over.
+function WhoHasAccess({ orgId, others }: { readonly orgId: string; readonly others: readonly OrgMember[] }) {
+  const canTake = others.some((member) => member.role !== CUSTOM_ROLE);
+  // Another Owner cannot be removed on the members page, so for them the handover is the way.
+  const canRemoveAll = others.every((member) => member.role !== 'owner');
+  return (
+    <div className="space-y-1 text-sm text-text-secondary">
+      <p data-testid="transfer-others">Also has access: {others.map(accessOf).join(', ')}.</p>
+      {!canTake && (
+        <p data-testid="transfer-nobody" className="text-warn-text">
+          People with custom access cannot take ownership. To hand it over, one of them needs a role for the whole organization and no deny policy: under Edit policies on the members page, detach any policy marked deny and attach a built-in role for the whole organization.
+        </p>
+      )}
+      {canRemoveAll && (
+        <p>
+          To delete this organization with your account instead,{' '}
+          <Link to={`/orgs/${encodeURIComponent(orgId)}?tab=members`} className="text-purple-400 hover:underline">remove everyone else</Link> first.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // Hands a shared org to another member, which is what unblocks the account's deletion.
 // Any active member can take over and is made Owner.
 export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwnershipProps) {
@@ -25,8 +54,8 @@ export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwn
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // "custom" is someone with policies and no member row, who cannot take ownership.
-  const others = (members.data ?? []).filter((member) => member.userId !== ownId && member.role !== 'custom');
+  const others = (members.data ?? []).filter((member) => member.userId !== ownId);
+  const eligible = others.filter((member) => member.role !== CUSTOM_ROLE);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -47,13 +76,14 @@ export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwn
       <p className="font-medium text-text-primary">{org.name} <span className="font-normal text-text-tertiary">({countOf(org.otherMembers, 'other member')})</span></p>
       {members.isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading members" />}
       {members.isError && <p role="alert" className="text-bad-text">Could not read the members of {org.name}.</p>}
-      {members.isSuccess && others.length > 0 && (
+      {others.length > 0 && <WhoHasAccess orgId={org.id} others={others} />}
+      {eligible.length > 0 && (
         <form className="space-y-2" onSubmit={(event) => void submit(event)}>
           <label className="block text-sm text-text-secondary">
             <span>New owner</span>
             <select className={`mt-1 block ${FIELD_CLASS}`} value={target} onChange={(event) => setTarget(event.target.value)}>
               <option value="">Choose a member</option>
-              {others.map((member) => <option key={member.userId} value={member.userId}>{member.email}</option>)}
+              {eligible.map((member) => <option key={member.userId} value={member.userId}>{member.email}</option>)}
             </select>
           </label>
           <ReauthFields value={reauth} onChange={setReauth} twoStepOn={twoStepOn}

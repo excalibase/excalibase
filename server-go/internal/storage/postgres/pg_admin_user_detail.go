@@ -21,13 +21,13 @@ const userProfileSQL = `
 	LEFT JOIN abuse_suspensions s ON s.user_id = u.id
 	WHERE u.id = $1`
 
-// userOrgsSQL is the orgs the account belongs to or owns; an owner without a
-// membership row still shows, as owner.
+// userOrgsSQL is the orgs the account belongs to, holds a policy in, or owns. Without a member row an owner
+// shows as owner and anyone else as custom.
 const userOrgsSQL = `
-	SELECT o.id, o.name, o.slug, o.tier, COALESCE(m.role, 'owner'), o.owner_id = $1
+	SELECT o.id, o.name, o.slug, o.tier, COALESCE(m.role, CASE WHEN o.owner_id = $1 THEN 'owner' ELSE 'custom' END), o.owner_id = $1
 	FROM orgs o
 	LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = $1
-	WHERE m.user_id IS NOT NULL OR o.owner_id = $1
+	WHERE m.user_id IS NOT NULL OR o.owner_id = $1 OR EXISTS (SELECT 1 FROM iam_attachments a WHERE a.org_id = o.id AND a.user_id = $1)
 	ORDER BY o.name, o.id
 	LIMIT ` + "100"
 
@@ -36,7 +36,7 @@ const userProjectsSQL = `
 	FROM database_instances di
 	JOIN orgs o ON o.id = di.org_id
 	LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = $1
-	WHERE m.user_id IS NOT NULL OR o.owner_id = $1
+	WHERE m.user_id IS NOT NULL OR o.owner_id = $1 OR EXISTS (SELECT 1 FROM iam_attachments a WHERE a.org_id = o.id AND a.user_id = $1)
 	ORDER BY o.name, di.project_id
 	LIMIT ` + "100"
 

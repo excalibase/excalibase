@@ -59,9 +59,17 @@ var (
 
 // SharedOrgsError refuses a deletion while the account is the accountable
 // owner of an org with other members: ownership must be transferred first.
-type SharedOrgsError struct{ Orgs []Org }
+type SharedOrgsError struct {
+	Orgs []Org
+	// DuringGrace says the account is already switched off: the way on is the mailed cancel link.
+	DuringGrace bool
+}
 
 func (e *SharedOrgsError) Error() string {
+	if e.DuringGrace {
+		return "someone else has access to an organization you own, so it cannot be deleted now; open the cancel link " +
+			"to keep your account, then hand the organization over or remove them"
+	}
 	return "transfer ownership of your shared organizations first"
 }
 
@@ -84,7 +92,7 @@ func (e *UnscheduledProjectsError) Error() string {
 type Org struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// OtherMembers counts the members besides the account; zero makes the org solo.
+	// OtherMembers counts the people besides the account who are members or hold a policy; zero makes the org solo.
 	OtherMembers int `json:"otherMembers"`
 }
 
@@ -286,7 +294,7 @@ type Store interface {
 	// ClaimScheduling leases the pending deletion for one project's schedule; nil when it is no longer
 	// pending or another schedule holds it. Each step is a short transaction: no connection is kept.
 	ClaimScheduling(ctx context.Context, userID string) (*SchedulingClaim, error)
-	// OwnsProject is false for a project whose organization belongs to another account.
+	// OwnsProject is false for a project whose organization belongs to another account or has other people in it.
 	OwnsProject(ctx context.Context, userID, projectID string) (bool, error)
 	// SetQueued records, or takes back, that the deletion moved the project toward deletion.
 	SetQueued(ctx context.Context, claim *SchedulingClaim, projectID string, queued bool) error

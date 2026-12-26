@@ -284,8 +284,8 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string, del
 	return pending
 }
 
-// stillOwns says the project's organization is still the account's. One an undo gave back to someone else is
-// not this deletion's to touch (EXC-1301); when it cannot be read, the sweep tries again.
+// stillOwns says the project's organization is still the account's alone. One an undo gave back to someone else
+// (EXC-1301), or one somebody else uses, is not this deletion's to touch; when it cannot be read, the sweep tries again.
 func (s *Service) stillOwns(ctx context.Context, userID, projectID string) bool {
 	owns, err := s.deps.Store.OwnsProject(ctx, userID, projectID)
 	if err != nil {

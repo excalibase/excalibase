@@ -107,6 +107,11 @@ func claimExpedite(ctx context.Context, tx *sql.Tx, userID string, key ExpediteK
 	case err != nil:
 		return fmt.Errorf("read the deletion to make it due: %w", err)
 	}
+	// Delete now ends the cancel link, the only way back: never for an organization somebody else uses. The org
+	// rows are locked, so access given meanwhile has either committed and is read, or waits.
+	if shared := holdings.SharedOrgs(); len(shared) > 0 {
+		return &SharedOrgsError{Orgs: shared, DuringGrace: true}
+	}
 	if protected := holdings.ProtectedProjects(); len(protected) > 0 {
 		return &ProtectedProjectsError{Projects: protected}
 	}

@@ -44,14 +44,18 @@ function JoinedNotice({ orgId }: { readonly orgId: string }) {
   );
 }
 
+const inviteRefusals: Record<string, string> = {
+  already_member: 'You are already a member of the organization that invite was for.',
+  invite_paused: 'You are signed in, but you have not joined: this organization is not taking new people at the moment. Ask the person who invited you.',
+};
+const badInvite = 'You are signed in, but the invite was not accepted: it is invalid, expired, or was issued to a different email address. Sign in with the invited address, or ask for a new invite.';
+
 // The sign-in worked and the invite it carried did not. The reason is a code from the address bar, so only
 // sentences written here are shown.
 function InviteRefusedNotice({ reason }: { readonly reason: string }) {
   return (
     <p role="alert" data-testid="invite-refused" className="rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-primary">
-      {reason === 'already_member'
-        ? 'You are already a member of the organization that invite was for.'
-        : 'You are signed in, but the invite was not accepted: it is invalid, expired, or was issued to a different email address. Sign in with the invited address, or ask for a new invite.'}
+      {inviteRefusals[reason] ?? badInvite}
     </p>
   );
 }
