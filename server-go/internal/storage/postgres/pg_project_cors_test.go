@@ -230,3 +230,39 @@ func TestProjectCors_ListOwnersAnswersOnlyThePrefixAcrossProjects(t *testing.T) 
 		t.Fatalf("an owner outside the prefix was listed: %v", got)
 	}
 }
+
+// A renamed app leaves its old address to be taken by another: the origin goes only with the last app using it.
+func TestProjectCors_AnOriginTwoAppsUseGoesWithTheLast(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	const web = "https://web.apps.example.com"
+	for _, owner := range []string{"app-first", "app-second", "app-second"} {
+		if _, _, err := store.AddCorsOrigin(ctx, "proj_shared", web, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if released, err := store.ReleaseAppCorsOrigins(ctx, "proj_shared", "app-first"); err != nil || len(released) != 0 {
+		t.Fatalf("release of the first: %v %v", released, err)
+	}
+	released, err := store.ReleaseAppCorsOrigins(ctx, "proj_shared", "app-second")
+	if err != nil || !reflect.DeepEqual(released, []string{web}) {
+		t.Fatalf("release of the last: %v %v", released, err)
+	}
+}
+
+// An origin a person listed is never claimed, however often an app offers it.
+func TestProjectCors_AHandAddedOriginIsNeverClaimed(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	const mine = "https://mine.example.com"
+	for _, owner := range []string{"", "app-web", "app-other"} {
+		if _, _, err := store.AddCorsOrigin(ctx, "proj_hand", mine, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, owner := range []string{"app-web", "app-other"} {
+		if released, err := store.ReleaseAppCorsOrigins(ctx, "proj_hand", owner); err != nil || len(released) != 0 {
+			t.Fatalf("release by %s: %v %v", owner, released, err)
+		}
+	}
+}

@@ -103,11 +103,20 @@ func (s *Store) editCors(ctx context.Context, projectID string, edit func(*corsR
 }
 
 // AddCorsOrigin adds one canonical origin. appID, when set, records that the
-// app added it, and only when it was not there already.
+// app added it, and only when it was not there already or another app had added it.
 func (s *Store) AddCorsOrigin(ctx context.Context, projectID, origin, appID string) (bool, []string, error) {
-	row, added, err := s.editCors(ctx, projectID, func(row *corsRow) (bool, error) {
-		if domain.IsCorsWildcard(row.origins) || slices.Contains(row.origins, origin) {
+	shared := false
+	row, changed, err := s.editCors(ctx, projectID, func(row *corsRow) (bool, error) {
+		if domain.IsCorsWildcard(row.origins) {
 			return false, nil
+		}
+		if slices.Contains(row.origins, origin) {
+			// Claimed here without being added: added stays false for the caller.
+			shared = appID != "" && claimed(row, origin) && !slices.Contains(row.apps[appID], origin)
+			if shared {
+				row.apps[appID] = append(slices.Clone(row.apps[appID]), origin)
+			}
+			return shared, nil
 		}
 		next, err := domain.ParseCorsOrigins(append(slices.Clone(row.origins), origin), false)
 		if err != nil {
@@ -122,7 +131,17 @@ func (s *Store) AddCorsOrigin(ctx context.Context, projectID, origin, appID stri
 	if err != nil {
 		return false, nil, err
 	}
-	return added, row.origins, nil
+	return changed && !shared, row.origins, nil
+}
+
+// claimed reports whether some app holds the origin, as opposed to a person who listed it.
+func claimed(row *corsRow, origin string) bool {
+	for _, owned := range row.apps {
+		if slices.Contains(owned, origin) {
+			return true
+		}
+	}
+	return false
 }
 
 // RemoveCorsOrigin removes one origin; an app that added it no longer owns it.
@@ -136,8 +155,8 @@ func (s *Store) RemoveCorsOrigin(ctx context.Context, projectID, origin string) 
 	return removed, row.origins, nil
 }
 
-// ReleaseAppCorsOrigins removes the origins appID added that are still listed,
-// and answers them.
+// ReleaseAppCorsOrigins removes the origins appID added that are still listed
+// and that no other app uses, and answers them.
 func (s *Store) ReleaseAppCorsOrigins(ctx context.Context, projectID, appID string) ([]string, error) {
 	var released []string
 	_, _, err := s.editCors(ctx, projectID, func(row *corsRow) (bool, error) {
@@ -147,7 +166,7 @@ func (s *Store) ReleaseAppCorsOrigins(ctx context.Context, projectID, appID stri
 		}
 		delete(row.apps, appID)
 		for _, origin := range owned {
-			if removeOrigin(row, origin) {
+			if !claimed(row, origin) && removeOrigin(row, origin) {
 				released = append(released, origin)
 			}
 		}

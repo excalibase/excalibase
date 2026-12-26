@@ -561,6 +561,14 @@ func (f *fakeDeployStore) GetLatest(projectID, appID string) (*apphost.Deploy, e
 	return deploys[0], nil
 }
 
+func (f *fakeDeployStore) HasDeployedURL(projectID, appID, url string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.deploys, func(d *apphost.Deploy) bool {
+		return d.ProjectID == projectID && d.AppID == appID && d.Spec.URL == url
+	}), f.listErr
+}
+
 func (f *fakeDeployStore) GetLastSucceeded(projectID, appID string) (*apphost.Deploy, error) {
 	deploys, err := f.ListByApp(projectID, appID, 0)
 	if err != nil {

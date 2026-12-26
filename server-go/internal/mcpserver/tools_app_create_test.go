@@ -6,44 +6,19 @@ import (
 	"testing"
 )
 
-const createdApp = `{"id":"app-1","name":"web","status":"PROVISIONING","url":"https://web-proj-a.apps.example.test:443/"}`
-
 func createWeb(t *testing.T, routes *fakeRoutes) map[string]any {
 	t.Helper()
 	cs := session(t, routes, &recordingAudit{}, writeCaller())
 	return structured(t, callTool(t, cs, "create_app", map[string]any{"project_id": testProjectA, "name": "web", "image": "ghcr.io/a/web:1"}))
 }
 
-func TestCreateAppAddsTheOriginTheWayTheServerStoresIt(t *testing.T) {
+// The server lists an app's origin when a deploy first serves it, so the tool has no step of its own.
+func TestCreateAppLeavesTheAllowlistToTheServer(t *testing.T) {
 	routes := newFakeRoutes()
-	routes.on(http.MethodPost, projectsA+"/apps/", 201, createdApp)
-	routes.on(http.MethodPost, projectsA+"/cors/origins", 200, `{"allowedOrigins":["*"],"allowWildcard":true,"added":false}`)
+	routes.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","status":"PROVISIONING","url":"https://web-proj-a.apps.example.test"}`)
 	out := createWeb(t, routes)
-	if len(routes.calls) != 2 || out["corsOriginAdded"] != nil {
+	if len(routes.calls) != 1 || out["corsOriginAdded"] != nil || out["corsError"] != nil {
 		t.Fatalf("calls %+v out %v", routes.calls, out)
-	}
-	if body := routes.calls[1].Body; body != `{"appId":"app-1","origin":"https://web-proj-a.apps.example.test"}` {
-		t.Fatalf("a default port is the same origin: %s", body)
-	}
-}
-
-func TestCreateAppKeepsTheAppWhenTheAllowlistCannotChange(t *testing.T) {
-	routes := newFakeRoutes()
-	routes.on(http.MethodPost, projectsA+"/apps/", 201, createdApp)
-	routes.on(http.MethodPost, projectsA+"/cors/origins", 503, `{"error":"cors allowlist not configured"}`)
-	out := createWeb(t, routes)
-	app, _ := out["app"].(map[string]any)
-	if app["id"] != "app-1" || !strings.Contains(out["corsError"].(string), "cors allowlist not configured") {
-		t.Fatalf("out = %v", out)
-	}
-}
-
-func TestCreateAppWithoutAnAddressTouchesNoAllowlist(t *testing.T) {
-	routes := newFakeRoutes()
-	routes.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","status":"PROVISIONING"}`)
-	createWeb(t, routes)
-	if len(routes.calls) != 1 {
-		t.Fatalf("calls = %+v", routes.calls)
 	}
 }
 

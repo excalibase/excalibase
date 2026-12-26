@@ -13,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -348,10 +349,18 @@ func (r *recordingOriginReleaser) ReleaseAppCorsOrigins(_ context.Context, proje
 	return []string{"https://web.apps.example.test"}, nil
 }
 
+func (r *recordingOriginReleaser) AddCorsOrigin(context.Context, string, string, string) (bool, []string, error) {
+	return false, nil, nil
+}
+
+func (r *recordingOriginReleaser) ListOwners(context.Context, string) ([]storage.CorsOwner, error) {
+	return nil, nil
+}
+
 func TestDeleteApp_ReleasesTheOriginTheAppAdded(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusRunning)
 	origins := &recordingOriginReleaser{}
-	f.svc.SetCorsOriginReleaser(origins)
+	f.svc.SetCorsOrigins(origins)
 	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err != nil {
 		t.Fatalf("DeleteApp: %v", err)
 	}
@@ -362,7 +371,7 @@ func TestDeleteApp_ReleasesTheOriginTheAppAdded(t *testing.T) {
 
 func TestDeleteApp_AFailedOriginReleaseKeepsTheRow(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusRunning)
-	f.svc.SetCorsOriginReleaser(&recordingOriginReleaser{err: errors.New("platform db down")})
+	f.svc.SetCorsOrigins(&recordingOriginReleaser{err: errors.New("platform db down")})
 	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err == nil {
 		t.Fatal("want the release failure")
 	}

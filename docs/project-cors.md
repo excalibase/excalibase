@@ -7,7 +7,20 @@ straight from browsers, so it must answer CORS. It does so **per project**:
 each project carries its own list of allowed origins, stored by provisioning
 and enforced by excalibase-graphql (GraphQL, REST) and by provisioning
 (functions, read on every call). A project starts with **no origins** —
-browser apps are blocked until the project opts them in.
+browser apps are blocked until the project opts them in, except for the
+addresses below.
+
+## Origins the platform adds
+
+| Address | Added | Removed |
+|---|---|---|
+| A container app's own | by the first deploy that serves it: a new app, a new name or a new app domain | when the app is deleted |
+| A container app's custom domain | when the domain is verified | when the domain is removed or detached, or the app is deleted |
+| A site and its custom domains | by the deploy or the verification | when the site or the domain is deleted |
+
+Only the exact origin is added. One you remove stays removed: a later deploy of the same address does not add it
+again. One you listed yourself is never removed. A full list does not stop a deploy. Preview API access is a
+separate choice.
 
 ## Set the allowlist
 

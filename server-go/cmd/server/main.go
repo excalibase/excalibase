@@ -907,7 +907,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	withRegistryCredentials(appDeploySvc, registryCreds)
 	appDeploySvc.SetInternalRegistry(internalRegistry)
 	if origins := projectCorsList(sqlStore, provSvc); origins != nil {
-		appDeploySvc.SetCorsOriginReleaser(origins)
+		appDeploySvc.SetCorsOrigins(origins)
 	}
 	imageRegistry := imagedigest.NewResolverWithRoutes(cfg.ExtraDenyPrefixes(), imageRegistryRoutes(cfg))
 	appDeploySvc.SetImageResolver(imageRegistry)

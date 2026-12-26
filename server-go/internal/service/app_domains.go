@@ -170,14 +170,31 @@ func (s *AppDomainService) Verify(ctx context.Context, projectID, appID, id stri
 	if err := s.domains.Verify(projectID, appID, id, s.now()); err != nil {
 		return nil, err
 	}
-	if err := s.SyncApp(ctx, "", app); err != nil {
-		return nil, errors.Join(err, s.domains.SetStatus(id, apphost.DomainPending, routeNotWrittenReason, 0, s.now()))
+	if err := s.publish(ctx, app, domain); err != nil {
+		return nil, err
 	}
 	domain, err = s.domains.Get(projectID, appID, id)
 	if err != nil || domain == nil {
 		return nil, fmt.Errorf("read domain: %w", errors.Join(err, apphost.ErrDomainNotFound))
 	}
 	return s.view(app, domain)
+}
+
+// publish lists a verified domain's origin and writes its route. A failure puts the domain back to pending, but
+// only without its origin: the sweep visits routed domains alone, so one whose release failed stays routed.
+func (s *AppDomainService) publish(ctx context.Context, app *apphost.App, domain *apphost.Domain) error {
+	owner := appDomainOwner(app.ID, domain.ID)
+	err := s.leases.addOrigin(ctx, app.ProjectID, "https://"+domain.Hostname, owner)
+	if err == nil {
+		err = s.SyncApp(ctx, "", app)
+	}
+	if err == nil {
+		return nil
+	}
+	if released := s.leases.releaseOrigins(ctx, app.ProjectID, owner); released != nil {
+		return errors.Join(err, released)
+	}
+	return errors.Join(err, s.domains.SetStatus(domain.ID, apphost.DomainPending, routeNotWrittenReason, 0, s.now()))
 }
 
 // proveOwnership records why a domain is not yet proven; a lookup that failed says nothing either way.
@@ -211,6 +228,9 @@ func (s *AppDomainService) Remove(ctx context.Context, projectID, appID, id stri
 	defer release()
 	app, _, err := s.lookup(projectID, appID, id)
 	if err != nil {
+		return err
+	}
+	if err := s.leases.releaseOrigins(ctx, projectID, appDomainOwner(appID, id)); err != nil {
 		return err
 	}
 	if err := s.domains.Delete(projectID, appID, id); err != nil {
@@ -381,6 +401,10 @@ func (s *AppDomainService) recheck(ctx context.Context, namespace string, app *a
 	}
 	if lookupErr != nil {
 		reason = lookupDetachedReason(domain.Hostname)
+	}
+	// The domain may be someone else's now. Released before it is marked: a detached domain is not swept again.
+	if err := s.leases.releaseOrigins(ctx, domain.ProjectID, appDomainOwner(domain.AppID, domain.ID)); err != nil {
+		return false, err
 	}
 	if err := s.domains.SetStatus(domain.ID, apphost.DomainDetached, reason, failures, s.now()); err != nil {
 		return false, err
