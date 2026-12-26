@@ -305,5 +305,6 @@ export interface MajorUpgradeInfo {
   reason?: string;
   blockers: string[];
   downtime?: string;
+  notice?: string;
   latest: MajorUpgradeRun | null;
 }

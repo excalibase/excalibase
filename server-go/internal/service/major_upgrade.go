@@ -91,6 +91,9 @@ type MajorUpgrader interface {
 	WaitServing(ctx context.Context, inst *domain.DatabaseInstance) error
 	// AfterSteps refreshes statistics and extensions; it returns warnings.
 	AfterSteps(ctx context.Context, inst *domain.DatabaseInstance) []string
+	// KeepsBackup reports whether the backup taken before the upgrade is
+	// still listed and can be restored. A "no" or "cannot tell" is false.
+	KeepsBackup(ctx context.Context, inst *domain.DatabaseInstance, run domain.MajorUpgrade) bool
 	// Cleanup removes what the run left behind once it is over.
 	Cleanup(ctx context.Context, inst *domain.DatabaseInstance, run domain.MajorUpgrade)
 }
@@ -161,6 +164,18 @@ func newMajorUpgradeID() string {
 	return "mu-" + hex.EncodeToString(b)
 }
 
+// explainRefusal adds to the unconfirmed refusal what confirming gives up.
+func (s *MajorUpgradeService) explainRefusal(projectID string, refusal error) error {
+	if !errors.Is(refusal, domain.ErrMajorUpgradeUnconfirmed) {
+		return refusal
+	}
+	inst, err := s.cfg.Instances.FindByProjectID(projectID)
+	if err != nil || inst == nil || noticeFor(modeOf(inst)) == "" {
+		return refusal
+	}
+	return fmt.Errorf("%w. %s", refusal, noticeFor(modeOf(inst)))
+}
+
 // Start checks the request, takes the lease, records the run and drives it
 // in the background. The returned run is the record as started.
 func (s *MajorUpgradeService) Start(ctx context.Context, projectID string, req domain.MajorUpgradeRequest, actor string) (*domain.MajorUpgrade, error) {
@@ -168,7 +183,7 @@ func (s *MajorUpgradeService) Start(ctx context.Context, projectID string, req d
 		return nil, err
 	}
 	if err := req.Validate(); err != nil {
-		return nil, err
+		return nil, s.explainRefusal(projectID, err)
 	}
 	inst, release, err := s.cfg.Projects.HoldForMajorUpgrade(context.WithoutCancel(ctx), projectID, func(status string) error {
 		return requireActive(projectID, status)
@@ -314,7 +329,7 @@ func (s *MajorUpgradeService) conclude(ctx context.Context, engine MajorUpgrader
 	}
 	switch {
 	case outcome.Unsettled:
-		s.leaveOpen(ctx, run, outcome.Public)
+		s.leaveOpen(ctx, engine, inst, run, outcome.Public)
 	case outcome.Converted && run.Converted:
 		s.finishConverted(ctx, engine, inst, run)
 	case outcome.RolledBack:
@@ -323,19 +338,28 @@ func (s *MajorUpgradeService) conclude(ctx context.Context, engine MajorUpgrader
 		}
 		s.end(ctx, run, domain.MajorUpgradeRolledBack, publicOr(outcome.Public, rolledBackSentence(run)), domain.StatusActive, "")
 	default:
-		s.endFailed(ctx, inst, run, outcome.Public)
+		s.endFailed(ctx, engine, inst, run, outcome.Public)
 	}
 }
 
 // leaveOpen keeps a run whose conversion has not settled RUNNING, and the
 // project UPGRADING, for recovery to check again once this actor is gone.
-func (s *MajorUpgradeService) leaveOpen(ctx context.Context, run *domain.MajorUpgrade, public string) {
+func (s *MajorUpgradeService) leaveOpen(ctx context.Context, engine MajorUpgrader, inst *domain.DatabaseInstance,
+	run *domain.MajorUpgrade, public string) {
 	if run.SafetyBackupID != "" {
-		public += fmt.Sprintf(". To leave it instead: restore backup %s, taken before the upgrade, into a new project and move over to it; delete this one only once nothing in it is still needed", run.SafetyBackupID)
+		public += ". " + wayOutWhileWaiting(ctx, engine, inst, run)
 	}
 	run.Step = domain.MajorUpgradeStepWaiting
 	run.Error = public
 	_ = s.record(ctx, run, domain.StatusUpgrading, domain.MajorUpgradeStepWaiting, public)
+}
+
+// wayOutWhileWaiting names the backup only while it can be restored (EXC-1321).
+func wayOutWhileWaiting(ctx context.Context, engine MajorUpgrader, inst *domain.DatabaseInstance, run *domain.MajorUpgrade) string {
+	if engine.KeepsBackup(ctx, inst, *run) {
+		return fmt.Sprintf("To leave it instead: restore backup %s, taken before the upgrade, into a new project and move over to it; delete this one only once nothing in it is still needed", run.SafetyBackupID)
+	}
+	return fmt.Sprintf("If you cannot wait: load the snapshot you downloaded before the upgrade, if you took one, into another PostgreSQL %s database with pg_restore. Keep this project until nothing in it is still needed", run.FromVersion)
 }
 
 func rolledBackSentence(run *domain.MajorUpgrade) string {
@@ -362,11 +386,11 @@ func (s *MajorUpgradeService) finishConverted(ctx context.Context, engine MajorU
 		log.Printf("major upgrade %s: wait serving: %v", inst.ProjectID, err)
 		// Cleanup below removes the old database: not until the new one serves, fence lifted.
 		if errors.Is(err, provisioner.ErrHostFirewallDown) {
-			s.leaveOpen(ctx, run, waitingForFirewallPublic)
+			s.leaveOpen(ctx, engine, inst, run, waitingForFirewallPublic)
 			return
 		}
 		if errors.Is(err, ErrMajorUpgradeNotServing) {
-			s.leaveOpen(ctx, run, notServingPublic)
+			s.leaveOpen(ctx, engine, inst, run, notServingPublic)
 			return
 		}
 		warnings = append(warnings, "not every copy of the database was serving when the upgrade finished; replicas may still be copying data")
@@ -424,16 +448,30 @@ func (s *MajorUpgradeService) endBeforeChange(ctx context.Context, run *domain.M
 }
 
 // endFailed ends a run the deployment could not put back. The project stays
-// usable if its database answers; either way the user is told which backup
-// holds the data from just before.
-func (s *MajorUpgradeService) endFailed(ctx context.Context, inst *domain.DatabaseInstance, run *domain.MajorUpgrade, public string) {
-	advice := fmt.Sprintf("%s. Its data from just before the upgrade is in backup %s; restore that backup into a new project if the database does not come back",
-		publicOr(public, "the upgrade stopped before it finished"), run.SafetyBackupID)
+// usable if its database answers; either way the user is told what still
+// holds the data from just before. engine is nil when there is none.
+func (s *MajorUpgradeService) endFailed(ctx context.Context, engine MajorUpgrader, inst *domain.DatabaseInstance,
+	run *domain.MajorUpgrade, public string) {
+	advice := publicOr(public, "the upgrade stopped before it finished") + ". " + wayOutAfterFailure(ctx, engine, inst, run)
 	status, reason := domain.StatusActive, ""
 	if err := s.cfg.Probe.Probe(ctx, inst.ProjectID); err != nil {
 		status, reason = domain.StageFailed, advice
 	}
 	s.end(ctx, run, domain.MajorUpgradeFailed, advice, status, reason)
+}
+
+func wayOutAfterFailure(ctx context.Context, engine MajorUpgrader, inst *domain.DatabaseInstance, run *domain.MajorUpgrade) string {
+	if engine == nil || !engine.KeepsBackup(ctx, inst, *run) {
+		if modeOf(inst) == domain.ModeDocker {
+			return "Keep this project and contact support"
+		}
+		return fmt.Sprintf("Keep this project and contact support. If you downloaded a snapshot before the upgrade, you can load it into another PostgreSQL %s database with pg_restore", run.FromVersion)
+	}
+	advice := fmt.Sprintf("Its data from just before the upgrade is in backup %s; restore that backup into a new project if the database does not come back", run.SafetyBackupID)
+	if modeOf(inst) == domain.ModeK8s {
+		advice += " (this needs a free project slot; if you have none, keep this project and contact support)"
+	}
+	return advice
 }
 
 // end writes the run's outcome and the project's status together; a run

@@ -22,15 +22,19 @@ type MajorUpgradeStatus struct {
 	// Reason says why there is nothing to offer, in fixed wording.
 	Reason string `json:"reason,omitempty"`
 	// Blockers must be fixed before an upgrade can start.
-	Blockers []string             `json:"blockers"`
-	Downtime string               `json:"downtime,omitempty"`
-	Latest   *domain.MajorUpgrade `json:"latest"`
+	Blockers []string `json:"blockers"`
+	Downtime string   `json:"downtime,omitempty"`
+	// Notice is what a caller should know before starting one.
+	Notice string               `json:"notice,omitempty"`
+	Latest *domain.MajorUpgrade `json:"latest"`
 }
 
 const (
 	downtimeKubernetes = "Every copy of the database stops while its data is converted, usually a few minutes whatever its size. " +
 		"With more than one copy, writes then wait until one replica has copied the data again, which takes longer for a larger database."
 	downtimeSingleHost = "The database stops taking connections while its data is copied into the new version, which takes longer for a larger database."
+	// olderBackupsLost holds on Kubernetes only (EXC-1321).
+	olderBackupsLost = "After the upgrade, the backups from before it cannot be restored; download a snapshot first if you may need the old data"
 )
 
 // Status reports the project's current version, the majors it may move to,
@@ -56,6 +60,7 @@ func (s *MajorUpgradeService) Status(ctx context.Context, projectID string) (*Ma
 	}
 	status.Supported = true
 	status.Downtime = downtimeFor(modeOf(inst))
+	status.Notice = noticeFor(modeOf(inst))
 	status.Targets = config.PostgresUpgradeTargets(inst.PostgresVersion)
 	if len(status.Targets) == 0 {
 		status.Reason = fmt.Sprintf("Postgres %s is the newest version offered here", inst.PostgresVersion)
@@ -161,4 +166,11 @@ func downtimeFor(mode domain.DeploymentMode) string {
 		return downtimeSingleHost
 	}
 	return downtimeKubernetes
+}
+
+func noticeFor(mode domain.DeploymentMode) string {
+	if mode == domain.ModeDocker {
+		return ""
+	}
+	return olderBackupsLost
 }

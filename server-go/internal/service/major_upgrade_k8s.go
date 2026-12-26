@@ -93,6 +93,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 }
 
 const (
+	backupLookupFailed    = "major upgrade %s: look for the backup: %v"
 	cnpgPostgresContainer = "postgres"
 	readOnlyBlocker       = "this database is read-only because its disk is nearly full; free space first"
 	noArchiveBlocker      = "this database has no backup archive; turn on backups for this project"
@@ -182,6 +183,35 @@ func (u *K8sMajorUpgrader) Preflight(ctx context.Context, inst *domain.DatabaseI
 // TakeBackup takes a CNPG backup and waits for it. See MajorUpgrader.
 func (u *K8sMajorUpgrader) TakeBackup(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
 	return u.backups.TakeSafetyBackup(ctx, inst)
+}
+
+// KeepsBackup: CloudNativePG's backup plugin deletes the records of backups
+// that are not in the archive the cluster writes to now (EXC-1321), so the
+// one taken before is kept only while the cluster writes the old archive and
+// the record is still there. See MajorUpgrader.
+func (u *K8sMajorUpgrader) KeepsBackup(ctx context.Context, inst *domain.DatabaseInstance, run domain.MajorUpgrade) bool {
+	if run.SafetyBackupID == "" {
+		return false
+	}
+	plan, err := u.plan(ctx, inst, run)
+	if err != nil {
+		log.Printf(backupLookupFailed, inst.ProjectID, err)
+		return false
+	}
+	cluster, err := u.getCluster(ctx, plan.namespace, plan.name)
+	if err != nil {
+		log.Printf(backupLookupFailed, inst.ProjectID, err)
+		return false
+	}
+	store, server, ok := k8s.ClusterArchive(cluster)
+	if !ok || store != plan.fromStore || server != plan.fromServer {
+		return false
+	}
+	exists, err := u.client.CRDExists(ctx, k8s.CNPGBackupGVR, plan.namespace, run.SafetyBackupID)
+	if err != nil {
+		log.Printf(backupLookupFailed, inst.ProjectID, err)
+	}
+	return err == nil && exists
 }
 
 // Convert points the cluster at the new major and watches the operator

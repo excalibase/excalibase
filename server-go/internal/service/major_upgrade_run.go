@@ -181,7 +181,7 @@ func (s *MajorUpgradeService) recoverClaimed(ctx context.Context, inst *domain.D
 	engine, _ := s.engineFor(inst)
 	switch {
 	case engine == nil:
-		s.endFailed(ctx, inst, run, "the upgrade was interrupted")
+		s.endFailed(ctx, engine, inst, run, "the upgrade was interrupted")
 	case run.Converted:
 		s.finishConverted(ctx, engine, inst, run)
 	default:

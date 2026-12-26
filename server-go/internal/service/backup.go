@@ -43,8 +43,18 @@ type BackupService struct {
 
 // ErrRestorePointBeforeMajorUpgrade refuses an in-place restore to a point on
 // a major the project has since been upgraded from: it would put the old
-// major back under the new one. A copy into a new project can reach it.
-var ErrRestorePointBeforeMajorUpgrade = errors.New("that restore point is from before this project's last major upgrade; restore it into a new project instead")
+// major back under the new one.
+var ErrRestorePointBeforeMajorUpgrade = errors.New("that restore point is from before this project's last major upgrade")
+
+// restorePointBeforeUpgrade is the refusal with the way on. A single host
+// keeps every backup and has no project limit; elsewhere the older backups
+// are dropped after an upgrade (EXC-1321).
+func restorePointBeforeUpgrade(inst *domain.DatabaseInstance) error {
+	if modeOf(inst) == domain.ModeDocker {
+		return fmt.Errorf("%w; restore it into a new project instead", ErrRestorePointBeforeMajorUpgrade)
+	}
+	return fmt.Errorf("%w, so this project cannot be restored to it. If you downloaded a snapshot before the upgrade, you can load it into another database with pg_restore", ErrRestorePointBeforeMajorUpgrade)
+}
 
 // backupMajorer is an adapter that knows which major a backup was taken on.
 type backupMajorer interface {
@@ -94,7 +104,7 @@ func (s *BackupService) CheckInPlaceRestorePoint(ctx context.Context, projectID 
 		return err
 	}
 	if view.PostgresVersion != inst.PostgresVersion {
-		return ErrRestorePointBeforeMajorUpgrade
+		return restorePointBeforeUpgrade(inst)
 	}
 	return nil
 }
