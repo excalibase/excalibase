@@ -20,7 +20,7 @@ type addProjectDatabaseArgs struct {
 	Name            string `json:"name" jsonschema:"a name for the database, e.g. ledger; required once the project already holds a database, and unique in the project; the first database takes the project's name, so leave it out there"`
 	DatabaseType    string `json:"database_type" jsonschema:"POSTGRESQL or MYSQL"`
 	PostgresVersion string `json:"postgres_version,omitempty" jsonschema:"a Postgres major version the platform offers, e.g. 17; left out takes the platform's default"`
-	DatabaseName    string `json:"database_name,omitempty" jsonschema:"the name of the database inside the server; left out takes the default"`
+	DatabaseName    string `json:"database_name,omitempty" jsonschema:"the name of the database inside the server; left out takes the default; for MySQL lowercase letters and digits only"`
 }
 
 // addDatabaseBody is the add route's request, in the route's own field names.

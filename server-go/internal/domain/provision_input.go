@@ -57,6 +57,18 @@ func ValidateDatabaseName(name string) error {
 	return nil
 }
 
+// ErrMySQLDatabaseName refuses a MySQL database name with an underscore. In a grant MySQL reads one as a
+// wildcard or as itself, depending on a server setting, so the logins could be locked out.
+var ErrMySQLDatabaseName = errors.New("a MySQL databaseName must be 1-63 lowercase letters and digits, not starting with a digit and without underscores, for example myshop")
+
+// ValidateMySQLDatabaseName is ValidateDatabaseName for MySQL, where an underscore is refused too.
+func ValidateMySQLDatabaseName(name string) error {
+	if ValidateDatabaseName(name) != nil || strings.Contains(name, "_") {
+		return ErrMySQLDatabaseName
+	}
+	return nil
+}
+
 // Recovery targets are written into postgresql.auto.conf inside quotes, so
 // each is held to the shape Postgres itself accepts for it.
 var (
