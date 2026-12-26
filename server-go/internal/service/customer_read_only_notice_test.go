@@ -145,8 +145,9 @@ func TestReadOnlyNotice_SaysHowLongWritesTakeToComeBack(t *testing.T) {
 	}
 }
 
-// A MongoDB client cannot switch the hold off, so a document database is not told to delete with SQL.
-func TestReadOnlyNotice_ADocumentDatabaseIsSentToUsNotToSQL(t *testing.T) {
+// A MongoDB client cannot switch the hold off, so a document database is not told to delete with SQL. Gateway
+// 0.117.0 still takes deletes and drops while it is held, so its owner is told to make the room (EXC-1225).
+func TestReadOnlyNotice_ADocumentDatabaseIsToldToDropOrDelete(t *testing.T) {
 	for _, rescued := range []bool{false, true} {
 		lab := newDiskLab(t, "owner@example.test")
 		lab.inst.Tier, lab.inst.DocumentDB = domain.Free, true
@@ -161,12 +162,42 @@ func TestReadOnlyNotice_ADocumentDatabaseIsSentToUsNotToSQL(t *testing.T) {
 				t.Errorf("rescued=%v: says %q: %s", rescued, wrong, body)
 			}
 		}
-		if !strings.Contains(body, "through your MongoDB client are refused") || !strings.Contains(body, "Contact us") {
-			t.Errorf("rescued=%v: no way out: %s", rescued, body)
-		}
+		checkDocumentWayOut(t, rescued, body)
 		if rescued != strings.Contains(body, "1 GB") {
 			t.Errorf("rescued=%v: %s", rescued, body)
 		}
+	}
+}
+
+func checkDocumentWayOut(t *testing.T, rescued bool, body string) {
+	t.Helper()
+	for _, right := range []string{
+		"deleting and dropping still work", "With your MongoDB client or on the Documents page", "drop a collection",
+		"deleteOne", "findOneAndDelete is refused", "up to 10 minutes", "move the database to a plan with a bigger disk",
+	} {
+		if !strings.Contains(body, right) {
+			t.Errorf("rescued=%v: does not say %q: %s", rescued, right, body)
+		}
+	}
+	for _, wrong := range []string{"deletes through your MongoDB client are refused", "writing is refused", "Writing is refused", "Contact us and we"} {
+		if strings.Contains(body, wrong) {
+			t.Errorf("rescued=%v: says %q: %s", rescued, wrong, body)
+		}
+	}
+}
+
+// A paid plan's disk is made larger, not left for another plan.
+func TestReadOnlyNotice_APaidDocumentDatabaseIsToldToDropOrGrow(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.Tier, lab.inst.DocumentDB = domain.Standard, true
+	if err := lab.instances.Update(lab.inst); err != nil {
+		t.Fatal(err)
+	}
+	lab.notices.ReadOnly(context.Background(), lab.inst, true, false, false)
+	lab.notices.Flush(context.Background())
+	body := lab.sender.sent[0].TextBody
+	if !strings.Contains(body, "drop a collection") || !strings.Contains(body, "make the disk larger") || strings.Contains(body, "plan with a bigger disk") {
+		t.Errorf("a paid plan's way out: %s", body)
 	}
 }
 

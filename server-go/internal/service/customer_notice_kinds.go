@@ -21,11 +21,13 @@ const (
 	// readOnlyRescuedMetric is the hold of a database that was given its one extra gigabyte.
 	readOnlyRescuedMetric = "database.readOnly.rescued"
 	documentSecondOpening = "After it was opened once this way, it opens again after deleting documents only when your " +
-		"data takes less room than at the last opening."
+		"data takes less room than at the last opening; dropping collections and a bigger disk always work."
 	// secondOpening is the honest limit of opening a database again after a DELETE.
 	secondOpening = "After it was opened once this way, it opens again after a DELETE only when your data takes less room " +
 		"than at the last opening; dropping or emptying tables and a bigger disk always work."
-	readOnlyMessage       = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
+	readOnlyMessage         = "The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused"
+	documentReadOnlyMessage = "The database is read-only because its disk is nearly full. Reading data, signing in to your app, " +
+		"deleting and dropping still work; adding and changing data is refused"
 	readOnlyUploadsReason = "The database is read-only because files of ours, not your data, filled its disk. " +
 		"This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything"
 	rescueAdded    = "We added 1 GB to its disk, once and free of charge"
@@ -129,9 +131,9 @@ func readOnlyKind(uploads, rescued, documentDB bool) (metric, message string) {
 	case uploads:
 		return readOnlyUploadsMetric, readOnlyUploadsReason
 	case rescued:
-		return readOnlyRescuedMetric, readOnlyMessage + ". " + rescueSentenceFor(documentDB)
+		return readOnlyRescuedMetric, readOnlyMessageFor(documentDB) + ". " + rescueSentenceFor(documentDB)
 	}
-	return readOnlyMetric, readOnlyMessage
+	return readOnlyMetric, readOnlyMessageFor(documentDB)
 }
 
 // tooYoung is a notice that has not been open as long as its kind waits before it is mailed: a figure that
@@ -209,14 +211,28 @@ const (
 		"enough. A very large DELETE first needs more disk. OPTIMIZE TABLE cannot be run while the database is " +
 		"read-only. If a table has a trigger that writes on delete, drop the trigger first. The database takes writes again " +
 		"by itself. After you drop or empty tables, writing can take up to 10 minutes to come back.\n"
-	// A MongoDB client cannot switch the hold off, and Studio has no SQL editor that would help with documents.
-	documentReadOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nWrites and deletes through your MongoDB client are refused " +
-		"while the database is read-only. Contact us and we will help you free space, or move the database to a plan " +
-		"with a bigger disk. " + backupFilesNote
+	// A MongoDB client cannot switch the hold off, but gateway 0.117.0 takes deleteOne, deleteMany, drop and
+	// dropDatabase through it; inserts, updates and findOneAndDelete are refused (EXC-1225).
+	documentReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
+		"Deleting documents and dropping collections work too. Adding and changing data is refused until there is room again.\n\n" +
+		needsYou + "What to do\nWith your MongoDB client or on the Documents page in Studio, drop a collection you no longer need, " +
+		"or move the database to a plan with a bigger disk. Dropping gives the space back at once. Documents removed with " +
+		"deleteOne or deleteMany leave their room inside the collection; that room is looked for about every 10 minutes, and " +
+		"not every delete frees enough. findOneAndDelete is refused. A very large delete first needs more disk. The database " +
+		"takes writes again by itself. After you drop collections, writing can take up to 10 minutes to come back. If it stays " +
+		"read-only, drop more, move to a bigger disk or write to support. " + documentSecondOpening + " " + backupFilesNote
 	readOnlyUploadsAdvice = readOnlyStillWorks + "What to do\nNothing. This is a problem on our side: we have been told and are " +
 		"working on it. You do not need to delete anything.\n"
 	onceForThisHold = "We send at most one of these a day for each database."
 )
+
+// readOnlyMessageFor is the alert's own line: a document database still takes deletes and drops.
+func readOnlyMessageFor(documentDB bool) string {
+	if documentDB {
+		return documentReadOnlyMessage
+	}
+	return readOnlyMessage
+}
 
 func rescueSentenceFor(documentDB bool) string {
 	if documentDB {

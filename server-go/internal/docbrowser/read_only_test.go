@@ -90,3 +90,16 @@ func TestTheHoldIsReadFromTheClustersRecord(t *testing.T) {
 type holdProjects map[string]*domain.DatabaseInstance
 
 func (f holdProjects) FindByProjectID(id string) (*domain.DatabaseInstance, error) { return f[id], nil }
+
+// Deletes and drops go through while the disk hold is on, so the refusal of a write names them (EXC-1225).
+func TestTheFullDiskRefusalSaysWhatStillWorks(t *testing.T) {
+	said := ErrDiskFull.Error()
+	for _, right := range []string{"you can delete documents and drop collections", "adding and changing data is refused"} {
+		if !strings.Contains(said, right) {
+			t.Errorf("does not say %q: %s", right, said)
+		}
+	}
+	if strings.Contains(said, "Contact us") {
+		t.Errorf("sends the customer to wait for us: %s", said)
+	}
+}

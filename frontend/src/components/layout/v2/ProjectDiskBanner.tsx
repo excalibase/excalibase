@@ -55,12 +55,16 @@ function WayOut({ projectId }: { readonly projectId: string }) {
   );
 }
 
-// A MongoDB client cannot switch the hold off, so SQL is not the way out of a document database.
+// A MongoDB client cannot switch the hold off, so SQL is not the way out of a document database. Deletes and drops
+// still go through (EXC-1225).
 function DocumentWayOut() {
   return (
     <span className="basis-full pl-7 text-zinc-300">
-      Writes and deletes through your MongoDB client are refused while it is read-only. Contact us and we will help you free
-      space, make the disk larger on a paid plan, or move the database to a plan with a bigger disk.
+      Adding and changing data is refused until there is room again; reading, exporting, deleting documents and dropping
+      collections still work, findOneAndDelete does not. Drop a collection you no longer need (Documents page or MongoDB
+      client) to get space back, make the disk larger on a paid plan, or move to a plan with a bigger disk. After one opening,
+      deletes reopen it only if your data takes less room than last time. Dropping collections or a bigger disk always works,
+      or write to support. Writes come back by themselves, up to 10 minutes after a drop.
     </span>
   );
 }
