@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/dbconn"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/permissions"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
@@ -431,7 +433,7 @@ func TestTrackFunction_Refusals(t *testing.T) {
 		{"session argument not json", `{"function":"public.search_orders","sessionArgument":"term"}`, nil, http.StatusBadRequest, "session argument"},
 		{"project not running", `{"function":"public.search_orders"}`, func(i *fakeInspector) { i.err = projectdb.ErrNotServable }, http.StatusConflict, "not running"},
 		{"no database", `{"function":"public.search_orders"}`, func(i *fakeInspector) { i.err = domain.ErrNoDatabase }, http.StatusConflict, ""},
-		{"database unreachable", `{"function":"public.search_orders"}`, func(i *fakeInspector) { i.err = errors.New("dial tcp 10.0.0.1: refused") }, http.StatusBadGateway, "could not inspect"},
+		{"database unreachable", `{"function":"public.search_orders"}`, func(i *fakeInspector) { i.err = errors.New("dial tcp 10.0.0.1: refused") }, http.StatusServiceUnavailable, "could not inspect"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -551,7 +553,7 @@ func TestPutPermission_RefusesWhenTheSchemaCannotBeRead(t *testing.T) {
 	}{
 		{projectdb.ErrNotServable, http.StatusConflict},
 		{domain.ErrNoDatabase, http.StatusConflict},
-		{errors.New("dial tcp: connection refused"), http.StatusBadGateway},
+		{errors.New("dial tcp: connection refused"), http.StatusServiceUnavailable},
 	} {
 		f := newPermissionFixture()
 		f.inspector.schemaErr = c.err
@@ -561,6 +563,24 @@ func TestPutPermission_RefusesWhenTheSchemaCannotBeRead(t *testing.T) {
 		}
 		if len(f.store.perms) != 0 {
 			t.Errorf("%v: stored %v", c.err, f.store.perms)
+		}
+	}
+}
+
+// A database that cannot be reached is answered as the SQL editor answers it (EXC-1070).
+func TestPermissionsSayTheDatabaseCannotBeReached(t *testing.T) {
+	refused := fmt.Errorf("read the schema: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")})
+
+	saving := newPermissionFixture()
+	saving.inspector.schemaErr = refused
+	tracking := newPermissionFixture()
+	tracking.inspector.err = refused
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"save":  saving.do(http.MethodPut, permSelectPath, `{"filter":{},"columns":"*"}`),
+		"track": tracking.do(http.MethodPost, trackedPath, `{"function":"public.search_orders"}`),
+	} {
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), dbconn.NotRun) {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body.String())
 		}
 	}
 }

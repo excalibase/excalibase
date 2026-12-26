@@ -240,24 +240,25 @@ func TestEndUsersSetRolePassesAuthRefusalsThroughAndAuditsThem(t *testing.T) {
 	}
 }
 
-func TestEndUsersAuthFailuresAreA502WithAStableCode(t *testing.T) {
+// 503, not 502: a proxy in front replaces the body of a 502 with its own page.
+func TestEndUsersAuthFailuresAreA503WithAStableCode(t *testing.T) {
 	for _, status := range []int{http.StatusInternalServerError, http.StatusServiceUnavailable} {
 		f := newEndUsersFixture(t, status, `{"error":"db: connection refused at 10.0.0.4"}`)
 		w := f.studioRequest("PUT", "/api/projects/proj-a/end-users/7/role", `{"role":"editor"}`)
-		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `"code":"auth_unavailable"`) ||
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"code":"auth_unavailable"`) ||
 			strings.Contains(w.Body.String(), "10.0.0.4") {
 			t.Errorf("auth %d: got %d %s", status, w.Code, w.Body.String())
 		}
 		if details := auditDetails(t, f.onlyAuditEntry(t)); details["outcome"] != "auth_unavailable" {
 			t.Errorf("auth %d: audit %v", status, details)
 		}
-		if w := f.studioRequest("GET", "/api/projects/proj-a/end-users/", ""); w.Code != http.StatusBadGateway {
+		if w := f.studioRequest("GET", "/api/projects/proj-a/end-users/", ""); w.Code != http.StatusServiceUnavailable {
 			t.Errorf("list with auth %d: got %d", status, w.Code)
 		}
 	}
 
 	router, audit := endUsersRouter(endusers.NewClient("http://127.0.0.1:1", fixedSigner{}, &http.Client{Timeout: time.Second}), "admin-1")
-	if w := doRequest(router, "PUT", "/api/projects/proj-a/end-users/7/role", `{"role":"editor"}`); w.Code != http.StatusBadGateway ||
+	if w := doRequest(router, "PUT", "/api/projects/proj-a/end-users/7/role", `{"role":"editor"}`); w.Code != http.StatusServiceUnavailable ||
 		!strings.Contains(w.Body.String(), `"code":"auth_unavailable"`) {
 		t.Fatalf("unreachable: %d %s", w.Code, w.Body.String())
 	}

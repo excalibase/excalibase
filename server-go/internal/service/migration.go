@@ -240,7 +240,7 @@ func (s *MigrationService) afterOpenFailure(ctx context.Context, projectID strin
 	record.Advice = advice
 	advice, record.SafeSQL = finalAdvice(ctx, inst.DBType, req.SQL, advice, failed.err)
 	record.Advice = advice
-	settleRecord(record, failed.err, now)
+	settleRecord(record, lockStepFailure(projectID, failed.err), now)
 	if err := s.recordWithRetry(ctx, now, record); err != nil {
 		log.Printf("ERROR: migration %q of %s was not recorded: %v", req.Version, projectID, err)
 	}

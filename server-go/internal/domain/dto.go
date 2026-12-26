@@ -626,11 +626,13 @@ type MigrationRecord struct {
 	TransactionDatabase string `json:"transactionDatabase,omitempty"`
 }
 
-// Public is the record as a customer sees it: without the service's own bookkeeping.
+// Public is the record as a customer sees it: without the service's own bookkeeping, and with a stored
+// connection failure in our words.
 func (r MigrationRecord) Public() MigrationRecord {
 	r.HeartbeatAt, r.Replica, r.Atomic, r.OutcomeUnknown = nil, "", false, false
 	r.SavesTransaction = false
 	r.TransactionID, r.TransactionDatabase = "", ""
+	r.ErrorMessage, r.Output = MigrationFailureText(r.ErrorMessage), MigrationFailureText(r.Output)
 	return r
 }
 

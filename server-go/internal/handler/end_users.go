@@ -289,7 +289,8 @@ func writeEndUserError(w http.ResponseWriter, err error) {
 		writeJSONStatus(w, refused.Status, body)
 	case errors.Is(err, endusers.ErrAuthUnavailable):
 		log.Printf("ERROR: end users: %v", err)
-		writeCodedError(w, http.StatusBadGateway, codeAuthUnavailable, "the auth service is unavailable; try again")
+		// 503, not 502: a proxy in front replaces the body of a 502 with its own page.
+		writeCodedError(w, http.StatusServiceUnavailable, codeAuthUnavailable, "the auth service is unavailable; try again")
 	default:
 		log.Printf("ERROR: end users: %v", err)
 		writeCodedError(w, http.StatusInternalServerError, codeInternalError, "failed to manage end users")

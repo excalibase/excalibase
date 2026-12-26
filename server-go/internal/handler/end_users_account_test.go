@@ -144,7 +144,7 @@ func TestEndUserDeleteRefusalsAreRelayedAndAudited(t *testing.T) {
 		}
 	}
 	f := newEndUsersFixture(t, http.StatusServiceUnavailable, `{"error":"db at 10.0.0.4"}`)
-	if w := f.studioRequest("DELETE", endUserSeven, ""); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "10.0.0.4") {
+	if w := f.studioRequest("DELETE", endUserSeven, ""); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "10.0.0.4") {
 		t.Fatalf("auth down: %d %s", w.Code, w.Body.String())
 	}
 }
