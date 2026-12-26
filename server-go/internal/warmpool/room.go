@@ -13,13 +13,18 @@ import (
 // take from what awake databases were sold. The caller waits and asks again.
 var ErrNoRoom = errors.New("warmpool: the server has no room to wake the database at its sold size")
 
+// NodeCapacityReader reads what one server has and what is requested on it.
+type NodeCapacityReader interface {
+	GetNodeCapacity(ctx context.Context, name string) (k8s.NodeCapacity, error)
+}
+
 // Room checks, before a wake grows anything, that the server holding the disk
 // has room for what the wake adds: the sold size less what the pod holds now
 // (all of it for a cold database), within the admission headroom (EXC-995).
 // Wakes on one server take turns, so two cannot pass one reading; the kubelet's
 // resize admission is the guard across replicas.
 type Room struct {
-	capacity CapacityReader
+	capacity NodeCapacityReader
 	disks    DiskInspector
 	headroom int
 	mu       sync.Mutex
@@ -27,7 +32,7 @@ type Room struct {
 }
 
 // NewRoom returns the room check.
-func NewRoom(capacity CapacityReader, disks DiskInspector, headroomPercent int) (*Room, error) {
+func NewRoom(capacity NodeCapacityReader, disks DiskInspector, headroomPercent int) (*Room, error) {
 	if capacity == nil || disks == nil {
 		return nil, errors.New("warmpool: the room check needs capacity and the disks' servers")
 	}
@@ -65,24 +70,18 @@ func wakeNeed(db Database, pod PodState) Size {
 }
 
 func (r *Room) check(ctx context.Context, node string, need Size) error {
-	capacity, err := r.capacity.GetClusterCapacity(ctx)
+	n, err := r.capacity.GetNodeCapacity(ctx, node)
 	if err != nil {
 		return fmt.Errorf("read the room on %s: %w", node, err)
 	}
-	for _, n := range capacity.Nodes {
-		if n.Name != node {
-			continue
-		}
-		usable := k8s.ClusterCapacity{
-			AllocatableCPUMilli: n.AllocatableCPUMilli, AllocatableMemBytes: n.AllocatableMemBytes,
-			RequestedCPUMilli: n.RequestedCPUMilli, RequestedMemBytes: n.RequestedMemBytes, HeadroomPercent: r.headroom,
-		}
-		if need.CPUMilli > usable.FreeCPUMilli() || need.MemBytes > usable.FreeMemBytes() {
-			return fmt.Errorf("%w: %s needs %dm and %d bytes", ErrNoRoom, node, need.CPUMilli, need.MemBytes)
-		}
-		return nil
+	usable := k8s.ClusterCapacity{
+		AllocatableCPUMilli: n.AllocatableCPUMilli, AllocatableMemBytes: n.AllocatableMemBytes,
+		RequestedCPUMilli: n.RequestedCPUMilli, RequestedMemBytes: n.RequestedMemBytes, HeadroomPercent: r.headroom,
 	}
-	return fmt.Errorf("warmpool: server %s is not in the capacity reading", node)
+	if need.CPUMilli > usable.FreeCPUMilli() || need.MemBytes > usable.FreeMemBytes() {
+		return fmt.Errorf("%w: %s needs %dm and %d bytes", ErrNoRoom, node, need.CPUMilli, need.MemBytes)
+	}
+	return nil
 }
 
 // turn waits for the server's turn, or for ctx.

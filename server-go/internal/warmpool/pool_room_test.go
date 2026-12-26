@@ -56,6 +56,7 @@ func TestWakeHoldsTheServersTurnUntilTheSizeIsApplied(t *testing.T) {
 	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
 		t.Fatal(err)
 	}
+	w.pool.WaitWatchers() // the backup resumes after the answer
 	want := []string{"room", "attach", "resize sold", "room released", "attach", "stamp", "unfence", "resume backups"}
 	if got := w.actions(); !slices.Equal(got, want) {
 		t.Fatalf("steps %v, want %v", got, want)

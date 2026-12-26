@@ -15,9 +15,15 @@ type roomCapacity struct {
 	reads int
 }
 
-func (f *roomCapacity) GetClusterCapacity(context.Context) (k8s.ClusterCapacity, error) {
+// GetNodeCapacity is the only read the room check makes: one server.
+func (f *roomCapacity) GetNodeCapacity(_ context.Context, name string) (k8s.NodeCapacity, error) {
 	f.reads++
-	return k8s.ClusterCapacity{Nodes: f.nodes}, f.err
+	for _, node := range f.nodes {
+		if node.Name == name {
+			return node, f.err
+		}
+	}
+	return k8s.NodeCapacity{}, errors.Join(errors.New("no such server"), f.err)
 }
 
 type diskNodes map[DiskID]string

@@ -95,7 +95,10 @@ func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	if !warmPoolWanted(cfg) {
 		return nil, nil
 	}
-	reader, reads := kube.(interface{ Clientset() kubernetes.Interface })
+	reader, reads := kube.(interface {
+		Clientset() kubernetes.Interface
+		warmpool.NodeCapacityReader
+	})
 	if store == nil || !reads || leader == nil || afterWake == nil {
 		return nil, errWarmPoolNeeds
 	}
@@ -117,7 +120,7 @@ func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	if err != nil || holder == "" {
 		return nil, errors.New("serverless warm pool: this replica has no hostname to hold disk leases under")
 	}
-	room, err := warmpool.NewRoom(kube, inspector, cfg.CapacityHeadroomPercent)
+	room, err := warmpool.NewRoom(reader, inspector, cfg.CapacityHeadroomPercent)
 	if err != nil {
 		return nil, err
 	}
