@@ -117,6 +117,7 @@ func assertMarkerOff(t *testing.T, env *iamEnv) {
 
 // The down file puts back the function of the migration before it.
 func TestRowMoveMarkerMigrationDownRestoresTheOldFunction(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	source := func() string {
 		var body string

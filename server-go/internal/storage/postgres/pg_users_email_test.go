@@ -52,6 +52,7 @@ func TestAnAddressDifferingOnlyByCaseIsRefused(t *testing.T) {
 }
 
 func TestEmailFoldMigrationRefusesExistingCaseDuplicates(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	ctx := credgen.Unchecked(context.Background())
 	if err := store.migrateTo(migrationBeforeEmailFold); err != nil {
@@ -72,6 +73,7 @@ func TestEmailFoldMigrationRefusesExistingCaseDuplicates(t *testing.T) {
 }
 
 func TestEmailFoldMigrationDownAllowsCaseVariantsAgain(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	ctx := credgen.Unchecked(context.Background())
 	if err := store.migrateTo(migrationBeforeEmailFold); err != nil {

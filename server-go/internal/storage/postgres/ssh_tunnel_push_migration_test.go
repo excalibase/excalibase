@@ -8,6 +8,7 @@ const sshTunnelPushMigration = 184
 
 // The push migration goes down cleanly, leaving none of its objects, and comes up again.
 func TestSSHTunnelPushMigrationUpDownUp(t *testing.T) {
+	ownServer(t)
 	store, _ := setupOrgTest(t)
 	if err := store.migrateTo(sshTunnelPushMigration - 1); err != nil {
 		t.Fatalf("down: %v", err)

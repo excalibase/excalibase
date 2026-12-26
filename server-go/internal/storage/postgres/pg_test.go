@@ -4,11 +4,6 @@ package postgres
 
 import (
 	"errors"
-	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/imagepull"
-	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
-	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
-	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +11,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 const (
@@ -29,44 +23,6 @@ const (
 	testOrgInv      = "org-inv"
 	testNewGuyEmail = "newguy@test.com"
 )
-
-func testStore(t *testing.T) *Store {
-	t.Helper()
-	ctx := uncheckedCtx()
-
-	containerPwd := testutil.FixturePassword("pg-container")
-	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
-		t.Fatal(err)
-	}
-	pgContainer, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
-		return postgres.Run(ctx, testimages.Postgres16Alpine,
-			postgres.WithDatabase("platform_test"),
-			postgres.WithUsername("platform"),
-			postgres.WithPassword(containerPwd),
-			pgready.Wait(),
-		)
-	}, containerstart.Terminate)
-	if err != nil {
-		t.Fatalf("start postgres container: %v", err)
-	}
-	t.Cleanup(func() { pgContainer.Terminate(ctx) })
-
-	host, _ := pgContainer.Host(ctx)
-	port, _ := pgContainer.MappedPort(ctx, "5432/tcp")
-
-	dsn := fmt.Sprintf("postgres://platform:%s@%s:%s/platform_test?sslmode=disable", containerPwd, host, port.Port())
-
-	store, err := New(dsn)
-	if err != nil {
-		t.Fatalf("New postgres store: %v", err)
-	}
-	t.Cleanup(func() { store.Close() })
-	// Most tests seed projects for orgs they never create.
-	if err := store.RelaxOrgGuardForTests(); err != nil {
-		t.Fatal(err)
-	}
-	return store
-}
 
 // TestInstance_DeploymentMode_RoundTrips covers the new column added by
 // migration 000007. Without persistence here, BackupAdapter dispatch

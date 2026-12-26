@@ -82,6 +82,7 @@ func TestLegacyContainerWithNullLegacyIdStillMirrorsAndFreesItsSlot(t *testing.T
 }
 
 func TestContainerCreatedBeforeTheMigrationIsNative(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	if err := store.migrateTo(versionBeforeNative(t)); err != nil {
 		t.Fatal(err)

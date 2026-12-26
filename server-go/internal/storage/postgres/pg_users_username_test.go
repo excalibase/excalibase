@@ -54,6 +54,7 @@ func TestAUsernameDifferingOnlyByCaseIsRefused(t *testing.T) {
 }
 
 func TestUsernameFoldMigrationRefusesExistingCaseDuplicates(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	ctx := context.Background()
 	if err := store.migrateTo(migrationBeforeUsernameFold); err != nil {
@@ -74,6 +75,7 @@ func TestUsernameFoldMigrationRefusesExistingCaseDuplicates(t *testing.T) {
 }
 
 func TestUsernameFoldMigrationDownAllowsCaseVariantsAgain(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	ctx := context.Background()
 	if err := store.migrateTo(migrationBeforeUsernameFold); err != nil {

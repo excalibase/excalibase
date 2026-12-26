@@ -3,9 +3,9 @@
 # 300 ms per test. The shard planner balances shards by this cost and cuts a
 # package into pieces of about SHARD_PIECE_MS so each piece stays well under the
 # 12 minute go test timeout.
-./internal/storage/postgres 3700
+./internal/storage/postgres 700
 ./internal/sshtunnel 3600
-./internal/accountdelete 2800
+./internal/accountdelete 200
 ./internal/logdelete 8700
 ./internal/testutil/containerexec 17000
 ./internal/apidiff 3200
@@ -26,7 +26,7 @@
 ./internal/edgefn 550
 ./internal/migrationcheck 500
 ./internal/tableimport 420
-./internal/handler 360
+./internal/handler 170
 ./pkg/vault 360
 ./internal/service 330
 ./internal/k8s 1030

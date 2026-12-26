@@ -22,6 +22,7 @@ func iamObjectsExist(t *testing.T, store *Store) (tables, triggers int) {
 
 // The down file restores the previous behaviour: no tables, no triggers, membership writes as before.
 func TestIAMMigrationUpDownUp(t *testing.T) {
+	ownServer(t)
 	store, owner := setupOrgTest(t)
 	ctx := uncheckedCtx()
 	seedOrgWithOwner(t, store, "org-cycle", owner)
@@ -59,6 +60,7 @@ func TestIAMMigrationUpDownUp(t *testing.T) {
 
 // The migration copies no rows: members that exist before it have no mirror until the reconcile runs.
 func TestIAMMigrationOnADatabaseThatAlreadyHasMembers(t *testing.T) {
+	ownServer(t)
 	store, owner := setupOrgTest(t)
 	seedOrgWithOwner(t, store, "org-before", owner)
 	if err := store.migrateTo(beforeIAM); err != nil {

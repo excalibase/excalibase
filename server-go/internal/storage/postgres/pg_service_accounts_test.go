@@ -410,6 +410,7 @@ func TestDisabledServiceAccountKeyIsRefused(t *testing.T) {
 }
 
 func TestServiceAccountMigrationUpDownUp(t *testing.T) {
+	ownServer(t)
 	store, owner := setupOrgTest(t)
 	seedOrgWithOwner(t, store, "org-mig", owner)
 	seedServiceAccount(t, store, "org-mig", "ci")

@@ -94,6 +94,7 @@ func TestMigrationAddsProjectsAndContainerIds(t *testing.T) {
 }
 
 func TestMigrationRefusesDatabaseIdStartingWithPrj(t *testing.T) {
+	ownServer(t)
 	store := strictStore(t)
 	if err := store.migrateTo(priorMigration); err != nil {
 		t.Fatal(err)

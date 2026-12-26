@@ -17,7 +17,7 @@ import (
 func TestInterruptedInPlaceRestoreIsStoppedOnARealPlatformDatabase(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	platform := startPlatformPostgres(ctx, t)
+	platform := startPlatformPostgres(t)
 	enabled := true
 	if err := platform.Create(&domain.DatabaseInstance{
 		ProjectID: "proj-stuck", OrgID: "org-stuck", Tier: domain.Free, StorageSize: "5Gi",

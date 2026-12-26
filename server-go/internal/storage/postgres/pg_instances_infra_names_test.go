@@ -55,6 +55,7 @@ func TestInstances_RowWithoutNamesIsFilledFromProjectID(t *testing.T) {
 
 // Rows that exist before the migration keep exactly today's derivation.
 func TestMigrationBackfillsInfraNamesWithTheProjectID(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	if err := store.migrateTo(147); err != nil {
 		t.Fatal(err)

@@ -86,5 +86,40 @@ want_merged=$'mode: atomic\nx.go:1.1,2.2 1 3\ny.go:3.1,4.2 2 5\nz.go:5.1,6.2 1 0
 [[ "$(cat "$work/merged.out")" == "$want_merged" ]] || fail "merged profile is: $(cat "$work/merged.out")"
 if "$merge" "$work/none.out" >/dev/null 2>&1; then fail "a merge of no profiles was accepted"; fi
 
+# The runner: every unit of the plan runs, never more at once than asked, and one failed unit fails the shard. A
+# stand-in for go writes the profile it was asked for and notes how many of its kind were running.
+runner="$work/runner"; mkdir -p "$runner/scripts" "$runner/bin" "$work/now"
+cp "$here/integration-run.sh" "$merge" "$runner/scripts/"
+printf '#!/usr/bin/env bash\nprintf "run\\t./internal/a\\t^(TestA)$\\t1\\nrun\\t./internal/b\\t^(TestB)$\\t1\\nrun\\t./internal/c\\t^(TestC)$\\t1\\npkgs\\t./internal/d ./internal/e\\t2\\n"\n' > "$runner/scripts/integration-shard.sh"
+cat > "$runner/bin/go" <<'GO'
+#!/usr/bin/env bash
+touch "$FAKE_NOW/$$"; ls "$FAKE_NOW" | wc -l >> "$FAKE_NOW.most"; sleep 0.3
+echo "$(ls "$FAKE_NOW" | wc -l) $*" >> "$FAKE_NOW.who"
+for arg in "$@"; do [[ $arg == -coverprofile=* ]] && printf 'mode: atomic\n%s:1.1,2.2 1 1\n' "${!#}" > "${arg#*=}"; done
+rm -f "$FAKE_NOW/$$"
+[[ "$*" != *"$FAKE_FAIL"* ]]
+GO
+chmod +x "$runner/bin/go" "$runner/scripts/"*.sh
+run_shard() { rm -f "$work/now.most"; PATH="$runner/bin:$PATH" FAKE_NOW="$work/now" FAKE_FAIL=$1 SHARD_SIDE_BY_SIDE=$2 "$runner/scripts/integration-run.sh" 2 8; }
+for side in 1 3; do
+  out=$(run_shard none "$side" 2>&1) || fail "a green shard failed with $side side by side: $out"
+  [[ $(grep -c '^::group::' <<< "$out") -eq 4 ]] || fail "not every unit ran with $side side by side: $out"
+  [[ $(grep -vc '^mode' "$runner/coverage-2.out") -eq 4 ]] || fail "a unit's coverage is missing with $side side by side"
+  [[ $(sort -n "$work/now.most" | tail -1) -le $side ]] || fail "more than $side units ran at once"
+done
+[[ $(sort -n "$work/now.most" | tail -1) -ge 2 ]] || fail "units asked to run side by side ran one after another"
+for broken in TestB internal/e; do
+  if out=$(run_shard "$broken" 3 2>&1); then fail "a failed unit ($broken) left the shard green"; fi
+  grep -q 'FAILED' <<< "$out" || fail "a failed unit ($broken) is not named: $out"
+done
+
+# Packages named to run alone run after the others with nothing beside them, also one that shares a unit in the plan.
+rm -f "$work/now.who"
+out=$(SHARD_ALONE="./internal/b ./internal/e" run_shard none 3 2>&1) || fail "a green shard with packages alone failed: $out"
+[[ $(grep -c '^::group::' <<< "$out") -eq 5 ]] || fail "not every unit ran with packages alone: $out"
+[[ $(tail -2 "$work/now.who" | grep -cE '^1 .* \./internal/(b|e)$') -eq 2 ]] || fail "b and e did not run last and alone: $(cat "$work/now.who")"
+grep -q -- '-run ^(TestB)\$ ./internal/b$' "$work/now.who" || fail "b lost its test names: $(cat "$work/now.who")"
+if out=$(SHARD_ALONE=./internal/e run_shard internal/e 3 2>&1); then fail "a failed package that ran alone left the shard green"; fi
+
 [[ $failures -eq 0 ]] || { echo "$failures failure(s)"; exit 1; }
 echo "integration shard checks passed"
