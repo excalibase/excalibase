@@ -129,7 +129,7 @@ func serviceEdgeRules(workload *AppWorkload) string { return workload.Service.An
 func TestACappedAppsServiceLimitsItsResponsesAtTheEdgeToTheSameRate(t *testing.T) {
 	workload := renderLimited(t, testRoute, config.PlanLimits{EgressBitsPerSecond: 8_000_000})
 	for _, want := range []string{
-		"stick-table type string len 8 size 1 store bytes_out_rate(1s)",
+		"stick-table type string len 45 size 20k expire 1m store http_req_rate(10s),bytes_out_rate(1s)",
 		"filter bwlim-out plan-egress limit 1000000 key str(app)",
 		"http-response set-bandwidth-limit plan-egress",
 	} {
@@ -155,10 +155,33 @@ func TestNoIngressOfACappedAppCarriesTheEdgeLimit(t *testing.T) {
 	}
 }
 
-func TestAnUncappedAppsServiceHasNoEdgeLimit(t *testing.T) {
+func TestAnUncappedAppsServiceHasNoBandwidthLimit(t *testing.T) {
 	workload := renderLimited(t, testRoute, config.PlanLimits{DenyWebSocket: true})
-	if _, ok := workload.Service.Annotations[snippetKey]; ok {
-		t.Errorf("no cap, no limit: %q", serviceEdgeRules(workload))
+	if rules := serviceEdgeRules(workload); strings.Contains(rules, "bwlim") || strings.Contains(rules, "set-bandwidth-limit") || strings.Contains(rules, "bytes_out_rate") {
+		t.Errorf("no cap, no bandwidth limit: %q", rules)
+	}
+}
+
+// EXC-1319: apps are reached at the edge directly, so one visitor flooding one app took the
+// edge every other app shares. Capped or not, on every host of the app, each visitor is limited.
+func TestEveryPublicAppLimitsTheRequestsOfOneVisitorAtTheEdge(t *testing.T) {
+	for name, limits := range map[string]config.PlanLimits{"capped": {EgressBitsPerSecond: 8_000_000}, "uncapped": {}} {
+		rules := serviceEdgeRules(renderLimited(t, wildcardRoute(), limits))
+		if strings.Count(rules, "stick-table") != 1 {
+			t.Errorf("%s: HAProxy keeps one table per backend, got:\n%s", name, rules)
+		}
+		table, track, refuse := strings.Index(rules, "http_req_rate(10s)"), strings.Index(rules, "http-request track-sc1 src,ipmask(32,64)"), strings.Index(rules, "status 429")
+		if table < 0 || track < table || refuse < track || !strings.Contains(rules, "if { sc1_http_req_rate gt 1000 }") {
+			t.Errorf("%s: want table, count, refusal in that order:\n%s", name, rules)
+		}
+	}
+}
+
+func TestAnInternalServiceHasNoEdgeRules(t *testing.T) {
+	app := minimalApp()
+	app.Internal = true
+	if got := edgeLimitAnnotations(app, 8_000_000); got != nil {
+		t.Errorf("nothing reaches it through the edge: %v", got)
 	}
 }
 
@@ -240,7 +263,7 @@ func TestARedeployAppliesAChangedOrRemovedEdgeLimitToTheLiveService(t *testing.T
 	}
 	deployWith(t, c, app, config.PlanLimits{})
 	live := appServiceNow(t, c, app)
-	if _, ok := live.Annotations[snippetKey]; ok {
+	if strings.Contains(live.Annotations[snippetKey], "bwlim") {
 		t.Errorf("a plan with no cap must lose the limit: %q", live.Annotations[snippetKey])
 	}
 	if live.Annotations["example.org/keep"] != "yes" {
@@ -324,8 +347,8 @@ func TestApplyAppLimitsPatchesTheLiveWorkloadInPlace(t *testing.T) {
 	if after.Annotations[appDeployAnnotation] != "dep-1" || after.Spec.Template.Spec.Containers[0].Image != before.Spec.Template.Spec.Containers[0].Image {
 		t.Errorf("only the cap may change: deploy %q", after.Annotations[appDeployAnnotation])
 	}
-	if got := appServiceNow(t, c, app).Annotations[snippetKey]; got != "" {
-		t.Errorf("the Service must lose the edge cap: %q", got)
+	if got := appServiceNow(t, c, app).Annotations[snippetKey]; strings.Contains(got, "bwlim") || !strings.Contains(got, visitorRequestCounter) {
+		t.Errorf("the Service must lose the edge cap and keep the visitor limit: %q", got)
 	}
 	ingress, err := c.clientset.NetworkingV1().Ingresses(testNamespace).Get(context.Background(), AppObjectName(app.Name), metav1.GetOptions{})
 	if err != nil || strings.Contains(ingress.Annotations[snippetKey], denyWebSocketSnippet) {

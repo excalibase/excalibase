@@ -46,23 +46,36 @@ const (
 	// an Upgrade header of any kind (websocket, h2c and every tunnel a client names) and a
 	// CONNECT, which HTTP/2 WebSockets use. Naming only "websocket" left a free tunnel.
 	denyWebSocketSnippet = `http-request deny deny_status 403 if { req.hdr(Upgrade) -m found } || { req.hdr(Connection) -i -m sub upgrade } || { method CONNECT }`
+	// One visitor's requests to one app: 1000 in 10 seconds, so a page may load hundreds of files at
+	// once while a flood is refused (EXC-1319). Each edge pod counts for itself. An IPv6 visitor holds a
+	// whole /64, so that is what is counted. sc1, as the controller's own limits use sc0.
+	visitorRequestCounter = "http_req_rate(10s)"
+	countVisitorSnippet   = "http-request track-sc1 src,ipmask(32,64)"
+	refuseVisitorSnippet  = `http-request return status 429 content-type text/plain string "Too many requests. Wait a few seconds and try again." hdr Retry-After 10 if { sc1_http_req_rate gt 1000 }`
 )
 
-// edgeLimitAnnotations put the plan's response-rate limit on the app's Service, in the
-// backend snippet the ingress controller applies to the Service's backend. It is not on an
-// Ingress: the controller lets the oldest Ingress of a Service own the backend and drops the
-// snippets of the others, so a rule there would vanish for every host when that Ingress is
-// re-created, while a Service's own snippet holds whichever Ingress owns the backend.
-// One token of a one-row table is shared by every connection (HAProxy 2.7+ bwlim-out; the
-// controller the platform pins ships 3.2). No cap, an internal service (no edge): no rules.
+// edgeLimitAnnotations put the app's edge limits on its Service, in the backend snippet the
+// ingress controller applies to the Service's backend: how many requests one visitor may send,
+// and the plan's response rate. They are not on an Ingress: the controller lets the oldest
+// Ingress of a Service own the backend and drops the snippets of the others, so a rule there
+// would vanish for every host when that Ingress is re-created, while a Service's own snippet
+// holds whichever Ingress owns the backend, custom domains included. A backend has one table,
+// so both limits share it: a row per visitor, and one row "app" every connection shares
+// (HAProxy 2.7+ bwlim-out; the controller the platform pins ships 3.2). No cap: no response
+// limit. An internal service (no edge): no rules.
 func edgeLimitAnnotations(app *apphost.App, bitsPerSecond int64) map[string]string {
-	if bitsPerSecond <= 0 || app.Internal {
+	if app.Internal {
 		return nil
 	}
-	rules := []string{
-		"stick-table type string len 8 size 1 store bytes_out_rate(1s)",
-		fmt.Sprintf("filter bwlim-out plan-egress limit %d key str(app)", max(bitsPerSecond/8, 1)),
-		"http-response set-bandwidth-limit plan-egress",
+	stored := visitorRequestCounter
+	if bitsPerSecond > 0 {
+		stored += ",bytes_out_rate(1s)"
+	}
+	rules := []string{"stick-table type string len 45 size 20k expire 1m store " + stored, countVisitorSnippet, refuseVisitorSnippet}
+	if bitsPerSecond > 0 {
+		rules = append(rules,
+			fmt.Sprintf("filter bwlim-out plan-egress limit %d key str(app)", max(bitsPerSecond/8, 1)),
+			"http-response set-bandwidth-limit plan-egress")
 	}
 	return map[string]string{haproxyBackendSnippet: strings.Join(rules, "\n")}
 }
