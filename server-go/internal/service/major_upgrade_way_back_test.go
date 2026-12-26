@@ -44,8 +44,10 @@ func TestAFailedUpgradeNamesNoBackupThatCannotBeRestored(t *testing.T) {
 func TestAFailedUpgradeNamesTheBackupItStillHas(t *testing.T) {
 	run, inst := failedUpgrade(t, false)
 	for _, text := range []string{run.Error, inst.FailureReason} {
-		if !strings.Contains(text, "backup-16") || !strings.Contains(text, "free project slot") {
-			t.Errorf("%q", text)
+		for _, want := range []string{"backup-16", "free project slot", "keep this project and contact support"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%q does not say %q", text, want)
+			}
 		}
 	}
 }
@@ -158,5 +160,58 @@ func TestTheRefusalOfAPointBeforeTheUpgradeSaysAWayThatWorks(t *testing.T) {
 	host := restorePointBeforeUpgrade(&domain.DatabaseInstance{DeploymentMode: domain.ModeDocker})
 	if !errors.Is(host, ErrRestorePointBeforeMajorUpgrade) || !strings.Contains(host.Error(), "restore it into a new project instead") {
 		t.Fatalf("single host: %v", host)
+	}
+}
+
+func singleHostUpgradeProject() *domain.DatabaseInstance {
+	project := upgradeProject()
+	project.DeploymentMode = domain.ModeDocker
+	return project
+}
+
+// A single host has no snapshot export, so no text there may send anyone to one.
+func TestASingleHostRunThatFailsSpeaksOfNoSnapshot(t *testing.T) {
+	w, svc := newUpgradeWorld(t, singleHostUpgradeProject())
+	run := &domain.MajorUpgrade{ID: "r", ProjectID: "proj-up", FromVersion: "16", ToVersion: "17", SafetyBackupID: "backup-16"}
+	if err := w.runs.StartMajorUpgrade(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	svc.cfg.Engines = nil
+	svc.recoverClaimed(context.Background(), singleHostUpgradeProject(), run)
+	if strings.Contains(run.Error, "snapshot") || !strings.Contains(run.Error, "contact support") {
+		t.Errorf("%q", run.Error)
+	}
+}
+
+const lostBackups = "backups from before it cannot be restored"
+
+func TestAnAPICallerReadsThatTheOlderBackupsAreLost(t *testing.T) {
+	for name, project := range map[string]*domain.DatabaseInstance{"cluster": upgradeProject(), "single host": singleHostUpgradeProject()} {
+		cluster := name == "cluster"
+		_, svc := newUpgradeWorld(t, project)
+		status, err := svc.Status(context.Background(), "proj-up")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = svc.Start(context.Background(), "proj-up", domain.MajorUpgradeRequest{TargetVersion: "17"}, "u")
+		if !errors.Is(err, domain.ErrMajorUpgradeUnconfirmed) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for where, text := range map[string]string{"status": status.Notice, "refusal": err.Error()} {
+			if got := strings.Contains(text, lostBackups); got != cluster {
+				t.Errorf("%s %s: %q", name, where, text)
+			}
+			if got := strings.Contains(text, "snapshot"); got != cluster {
+				t.Errorf("%s %s: %q", name, where, text)
+			}
+		}
+	}
+}
+
+func TestAnUnconfirmedRequestForAnUnknownProjectIsStillRefused(t *testing.T) {
+	_, svc := newUpgradeWorld(t, upgradeProject())
+	_, err := svc.Start(context.Background(), "nope", domain.MajorUpgradeRequest{TargetVersion: "17"}, "u")
+	if !errors.Is(err, domain.ErrMajorUpgradeUnconfirmed) || strings.Contains(err.Error(), "snapshot") {
+		t.Fatal(err)
 	}
 }

@@ -63,6 +63,35 @@ test.describe('Major version upgrade', () => {
     await button.click();
     expect((await download).suggestedFilename()).toBe('shop.dump');
     expect(posted).toBe('format=custom');
+    await expect(page.getByTestId('major-upgrade-snapshot-failed')).toHaveCount(0);
+  });
+
+  test('a download refused before it starts is told in the card, and Studio stays', async ({ page }) => {
+    await mockProject(page, true);
+    await json(page, UPGRADE_URL, upgradeInfo());
+    await page.context().route(`**/api/provision/${PROJECT_ID}/snapshot/export`, (route) => route.fulfill({
+      status: 429, contentType: 'application/json', headers: { 'x-frame-options': 'DENY' },
+      body: JSON.stringify({ error: 'a snapshot of this project is already being exported; wait for it to finish' }),
+    }));
+    await page.goto(`/project/${PROJECT_ID}/settings`);
+    const button = page.getByRole('button', { name: 'Download snapshot' });
+    await expect(button).toBeEnabled({ timeout: FIRST_RENDER });
+    await button.click();
+    await expect(page.getByTestId('major-upgrade-snapshot-failed')).toContainText('did not start');
+    await expect(page).toHaveURL(new RegExp(`/project/${PROJECT_ID}/settings`));
+    await expect(page.getByTestId('major-upgrade-card')).toBeVisible();
+  });
+
+  test('a single host upgrades without a snapshot step', async ({ page }) => {
+    await mockProject(page, true);
+    await json(page, UPGRADE_URL, upgradeInfo({ deploymentMode: 'docker' }));
+    await page.goto(`/project/${PROJECT_ID}/settings`);
+    await expect(page.getByTestId('major-upgrade-btn')).toBeEnabled({ timeout: FIRST_RENDER });
+    await expect(page.getByTestId('major-upgrade-card')).not.toContainText(/snapshot/i);
+    await page.getByTestId('major-upgrade-btn').click();
+    await page.getByTestId('confirm-input').fill(PROJECT_ID);
+    await expect(page.getByTestId('modal-confirm')).toBeEnabled();
+    await page.getByTestId('modal-cancel').click();
   });
 
   test('blockers keep the upgrade from starting', async ({ page }) => {

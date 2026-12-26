@@ -164,6 +164,18 @@ func newMajorUpgradeID() string {
 	return "mu-" + hex.EncodeToString(b)
 }
 
+// explainRefusal adds to the unconfirmed refusal what confirming gives up.
+func (s *MajorUpgradeService) explainRefusal(projectID string, refusal error) error {
+	if !errors.Is(refusal, domain.ErrMajorUpgradeUnconfirmed) {
+		return refusal
+	}
+	inst, err := s.cfg.Instances.FindByProjectID(projectID)
+	if err != nil || inst == nil || noticeFor(modeOf(inst)) == "" {
+		return refusal
+	}
+	return fmt.Errorf("%w. %s", refusal, noticeFor(modeOf(inst)))
+}
+
 // Start checks the request, takes the lease, records the run and drives it
 // in the background. The returned run is the record as started.
 func (s *MajorUpgradeService) Start(ctx context.Context, projectID string, req domain.MajorUpgradeRequest, actor string) (*domain.MajorUpgrade, error) {
@@ -171,7 +183,7 @@ func (s *MajorUpgradeService) Start(ctx context.Context, projectID string, req d
 		return nil, err
 	}
 	if err := req.Validate(); err != nil {
-		return nil, err
+		return nil, s.explainRefusal(projectID, err)
 	}
 	inst, release, err := s.cfg.Projects.HoldForMajorUpgrade(context.WithoutCancel(ctx), projectID, func(status string) error {
 		return requireActive(projectID, status)
@@ -450,11 +462,14 @@ func (s *MajorUpgradeService) endFailed(ctx context.Context, engine MajorUpgrade
 
 func wayOutAfterFailure(ctx context.Context, engine MajorUpgrader, inst *domain.DatabaseInstance, run *domain.MajorUpgrade) string {
 	if engine == nil || !engine.KeepsBackup(ctx, inst, *run) {
+		if modeOf(inst) == domain.ModeDocker {
+			return "Keep this project and contact support"
+		}
 		return fmt.Sprintf("Keep this project and contact support. If you downloaded a snapshot before the upgrade, you can load it into another PostgreSQL %s database with pg_restore", run.FromVersion)
 	}
 	advice := fmt.Sprintf("Its data from just before the upgrade is in backup %s; restore that backup into a new project if the database does not come back", run.SafetyBackupID)
 	if modeOf(inst) == domain.ModeK8s {
-		advice += " (this needs a free project slot)"
+		advice += " (this needs a free project slot; if you have none, keep this project and contact support)"
 	}
 	return advice
 }

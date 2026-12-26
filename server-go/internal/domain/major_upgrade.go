@@ -40,7 +40,7 @@ const (
 var (
 	// ErrMajorUpgradeUnconfirmed refuses a request the caller has not
 	// confirmed: a major upgrade cannot be undone in place.
-	ErrMajorUpgradeUnconfirmed = errors.New("a major upgrade cannot be undone in place; download a snapshot first if you may need a way back, then confirm it to continue")
+	ErrMajorUpgradeUnconfirmed = errors.New("a major upgrade cannot be undone in place; confirm it to continue")
 	// ErrMajorUpgradeTarget refuses a target that is not a bare major version.
 	ErrMajorUpgradeTarget = errors.New("targetVersion must be a major version such as 17")
 )

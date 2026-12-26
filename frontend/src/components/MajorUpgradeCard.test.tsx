@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MajorUpgradeCard } from './MajorUpgradeCard';
@@ -74,12 +74,14 @@ function renderCard({
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const invalidate = vi.spyOn(client, 'invalidateQueries');
-  render(
+  const card = (shown: DatabaseInstance) => (
     <QueryClientProvider client={client}>
-      <MajorUpgradeCard project={project} />
-    </QueryClientProvider>,
+      <MajorUpgradeCard project={shown} />
+    </QueryClientProvider>
   );
-  return { invalidate, upgradeCalls: () => vi.mocked(api.get).mock.calls.filter(([url]) => url === UPGRADE_URL).length };
+  const view = render(card(project));
+  const show = (shown: DatabaseInstance) => view.rerender(card(shown));
+  return { show, client, invalidate, upgradeCalls: () => vi.mocked(api.get).mock.calls.filter(([url]) => url === UPGRADE_URL).length };
 }
 
 describe('MajorUpgradeCard', () => {
@@ -89,12 +91,15 @@ describe('MajorUpgradeCard', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  test('a single host keeps its backups and its texts', async () => {
+  test('a single host keeps its backups, and offers no snapshot it cannot make', async () => {
     renderCard({ responses: [info({ deploymentMode: 'docker' })] });
     const warning = await screen.findByTestId('major-upgrade-warning');
     expect(warning).toHaveTextContent(/new project on PostgreSQL 16/i);
     expect(warning).not.toHaveTextContent(/cannot be restored/i);
-    expect(screen.getByRole('button', { name: 'Download snapshot' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download snapshot' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByTestId('major-upgrade-card')).not.toHaveTextContent(/snapshot/i);
+    await waitFor(() => expect(screen.getByTestId('major-upgrade-btn')).toBeEnabled());
   });
 
   test('says the older backups are lost and offers a snapshot', async () => {
@@ -102,12 +107,52 @@ describe('MajorUpgradeCard', () => {
     const warning = await screen.findByTestId('major-upgrade-warning');
     expect(warning).toHaveTextContent(/the backups from before it, this one too, cannot be restored/i);
     expect(warning).toHaveTextContent(/cannot go back to a moment before the upgrade/i);
-    expect(warning).toHaveTextContent(/way back is a snapshot you download now/i);
+    expect(warning).toHaveTextContent(/to keep a copy of your data, download a snapshot now/i);
+    expect(warning).toHaveTextContent(/does not hold everything/i);
+    expect(warning).not.toHaveTextContent(/way back is/i);
     expect(warning).not.toHaveTextContent(/new project/i);
     const snapshot = screen.getByTestId('major-upgrade-snapshot');
     expect(snapshot).toHaveTextContent(/pg_restore/);
     expect(snapshot).toHaveTextContent(/users and sign-in data \(the auth schema\)/i);
     expect(snapshot).toHaveTextContent(/database logins and any other database/i);
+  });
+
+  test('a project that stops running can no longer be downloaded', async () => {
+    const { show } = renderCard();
+    const button = await screen.findByRole('button', { name: 'Download snapshot' });
+    await waitFor(() => expect(button).toBeEnabled());
+    show({ ...project, status: 'PAUSED' } as DatabaseInstance);
+    expect(screen.getByRole('button', { name: 'Download snapshot' })).toBeDisabled();
+  });
+
+  test('a download that answers with a page says so in the card, until the next try', async () => {
+    renderCard();
+    const button = await screen.findByRole('button', { name: 'Download snapshot' });
+    await waitFor(() => expect(button).toBeEnabled());
+    const form = button.closest('form') as HTMLFormElement;
+    const frame = screen.getByTitle('Snapshot download') as HTMLIFrameElement;
+    expect(form.target).toBe(frame.name);
+
+    fireEvent.load(frame); // the empty frame itself
+    expect(screen.queryByTestId('major-upgrade-snapshot-failed')).not.toBeInTheDocument();
+    fireEvent.submit(form);
+    fireEvent.load(frame);
+    expect(screen.getByTestId('major-upgrade-snapshot-failed')).toHaveTextContent(/did not start/i);
+    fireEvent.submit(form);
+    expect(screen.queryByTestId('major-upgrade-snapshot-failed')).not.toBeInTheDocument();
+  });
+
+  test('a dialog whose target is taken away cannot be confirmed', async () => {
+    const user = userEvent.setup();
+    const { client } = renderCard({ responses: [info(), info({ targets: ['18'] })] });
+    await acknowledge(user);
+    const button = screen.getByTestId('major-upgrade-btn');
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await user.type(screen.getByTestId('confirm-input'), 'p-1');
+    expect(screen.getByTestId('modal-confirm')).toBeEnabled();
+    void client.invalidateQueries({ queryKey: ['major-upgrade', 'p-1'] });
+    await waitFor(() => expect(screen.getByTestId('modal-confirm')).toBeDisabled());
   });
 
   test('the snapshot button posts the complete custom export of this project', async () => {
@@ -181,14 +226,16 @@ describe('MajorUpgradeCard', () => {
     expect(dialog).not.toHaveTextContent(/backup is taken first/i);
   });
 
-  test('a single host dialog keeps its text', async () => {
+  test('a single host dialog keeps its text and needs no tick', async () => {
     const user = userEvent.setup();
     renderCard({ responses: [info({ deploymentMode: 'docker' })] });
-    await acknowledge(user);
+    await screen.findByTestId('major-upgrade-warning');
     const button = screen.getByTestId('major-upgrade-btn');
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     expect(screen.getByRole('dialog')).toHaveTextContent('A backup is taken first. The upgrade cannot be undone in place.');
+    await user.type(screen.getByTestId('confirm-input'), 'p-1');
+    expect(screen.getByTestId('modal-confirm')).toBeEnabled();
   });
 
   test.each(['FAILED', 'RUNNING'] as const)('a %s run adds no restore advice of its own where backups are dropped', async (status) => {

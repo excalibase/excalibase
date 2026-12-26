@@ -23,8 +23,8 @@ const STEP_LABEL: Record<MajorUpgradeStep, string> = {
 
 const engineName = (engine: string) => (engine.toUpperCase() === 'MYSQL' ? 'MySQL' : 'PostgreSQL');
 
-// Only a single host keeps the backups taken before an upgrade restorable
-// (EXC-1321); the server says which kind of install this is.
+// Only a single host keeps the backups taken before an upgrade restorable, and
+// it has no snapshot export (EXC-1321); the server says which kind of install this is.
 const keepsOldBackups = (info: MajorUpgradeInfo) => info.deploymentMode === 'docker';
 
 const newestFirst = (versions: string[]) => [...versions].sort((a, b) => Number(b) - Number(a));
@@ -124,7 +124,7 @@ function WayBackFacts({ info }: { readonly info: MajorUpgradeInfo }) {
             After the upgrade, the backups from before it, this one too, cannot be restored, and this project cannot go
             back to a moment before the upgrade.
           </li>
-          <li>The way back is a snapshot you download now.</li>
+          <li>To keep a copy of your data, download a snapshot now. It does not hold everything: see below.</li>
         </>
       )}
     </ul>
@@ -155,7 +155,9 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
   const [confirming, setConfirming] = useState(false);
   // The tick holds for the target it was made for.
   const [tickedFor, setTickedFor] = useState<string | null>(null);
-  const acknowledged = tickedFor === target;
+  const offersSnapshot = !keepsOldBackups(info);
+  // A single host keeps its backups, so there is nothing to acknowledge there.
+  const acknowledged = !offersSnapshot || tickedFor === target;
   const role = useProjectRole(project.projectId);
   const start = useStartMajorUpgrade(project.projectId);
   const engine = engineName(info.engine);
@@ -196,13 +198,15 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
       )}
       <WayBackFacts info={info} />
 
-      <MajorUpgradeSnapshot
-        projectId={project.projectId}
-        currentName={`${engine} ${info.currentVersion}`}
-        disabled={!role.canAdmin || project.status !== 'ACTIVE'}
-        acknowledged={acknowledged}
-        onAcknowledge={(ticked) => setTickedFor(ticked ? target : null)}
-      />
+      {offersSnapshot && (
+        <MajorUpgradeSnapshot
+          projectId={project.projectId}
+          currentName={`${engine} ${info.currentVersion}`}
+          disabled={!role.canAdmin || project.status !== 'ACTIVE'}
+          acknowledged={acknowledged}
+          onAcknowledge={(ticked) => setTickedFor(ticked ? target : null)}
+        />
+      )}
 
       {project.status !== 'ACTIVE' && (
         <p className="text-xs text-text-tertiary mb-2" data-testid="major-upgrade-not-active">
