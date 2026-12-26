@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -575,6 +576,10 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 	}
 	if err := refuseHolderOfAttachments(ctx, tx, inv.OrgID, userID); err != nil {
 		return nil, err
+	}
+	// Rolled back with the delete, so it reads as an invite that is no longer good.
+	if may, err := mayRedeemFrom(ctx, tx, inv.OrgID, inv.InvitedBy); err != nil || !may {
+		return nil, cmp.Or(err, storage.ErrInviteInvalid)
 	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)

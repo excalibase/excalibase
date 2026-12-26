@@ -580,6 +580,16 @@ It needs `FEATURE_ACCESSKEYS` and `FEATURE_IAMENFORCE` on (400 while either is o
 
 `GET /api/auth/tokens` shows `policyId` for each key that has one.
 
+## Removing a member or lowering a role
+
+Their sign-in and own access keys stop working for the organization, or are cut down to the new role, at once.
+Invites they sent that they may no longer send are cancelled in the same change.
+
+Secret keys and database passwords they may have copied keep working until you revoke the keys (the project's
+**API keys** page) and reset the passwords (**Reset password**).
+Database logins and DocumentDB users they created keep their own passwords: change or delete those too. Also look at
+the other things they could set up, for example log drains, sign-in redirect addresses and deployed code.
+
 ## API routes
 
 All of these are under `/api/orgs/{orgId}/iam/`, need `FEATURE_IAM` on (404 while off) and need Admin on the
