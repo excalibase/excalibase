@@ -283,7 +283,7 @@ func (a *MySQLBackupAdapter) recordedStatusOf(ctx context.Context, inst *domain.
 	if err != nil {
 		return "", err
 	}
-	if _, found, err := a.manualRunOf(ctx, record, nil, completedMySQLBackups(backups)); err != nil || found {
+	if _, found, err := a.recordedRun(ctx, inst, backupID, records, completedMySQLBackups(backups)); err != nil || found {
 		return backupStatusCompleted, err
 	}
 	return backupStatusInProgress, nil
@@ -354,7 +354,7 @@ func (a *MySQLBackupAdapter) PurgeExpired(ctx context.Context, inst *domain.Data
 			return start, fmt.Errorf("delete expired backups of %s: %w", inst.ProjectID, err)
 		}
 	}
-	return len(doomed), a.dropManualRecordsThrough(ctx, inst.ProjectID, expired)
+	return len(doomed), a.dropManualRecordsThrough(ctx, inst, backups, expired)
 }
 
 // backups reads the project's runs from the bucket with the platform key.
