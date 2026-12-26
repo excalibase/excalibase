@@ -94,6 +94,7 @@ printf '#!/usr/bin/env bash\nprintf "run\\t./internal/a\\t^(TestA)$\\t1\\nrun\\t
 cat > "$runner/bin/go" <<'GO'
 #!/usr/bin/env bash
 touch "$FAKE_NOW/$$"; ls "$FAKE_NOW" | wc -l >> "$FAKE_NOW.most"; sleep 0.3
+echo "$(ls "$FAKE_NOW" | wc -l) $*" >> "$FAKE_NOW.who"
 for arg in "$@"; do [[ $arg == -coverprofile=* ]] && printf 'mode: atomic\n%s:1.1,2.2 1 1\n' "${!#}" > "${arg#*=}"; done
 rm -f "$FAKE_NOW/$$"
 [[ "$*" != *"$FAKE_FAIL"* ]]
@@ -111,6 +112,14 @@ for broken in TestB internal/e; do
   if out=$(run_shard "$broken" 3 2>&1); then fail "a failed unit ($broken) left the shard green"; fi
   grep -q 'FAILED' <<< "$out" || fail "a failed unit ($broken) is not named: $out"
 done
+
+# Packages named to run alone run after the others with nothing beside them, also one that shares a unit in the plan.
+rm -f "$work/now.who"
+out=$(SHARD_ALONE="./internal/b ./internal/e" run_shard none 3 2>&1) || fail "a green shard with packages alone failed: $out"
+[[ $(grep -c '^::group::' <<< "$out") -eq 5 ]] || fail "not every unit ran with packages alone: $out"
+[[ $(tail -2 "$work/now.who" | grep -cE '^1 .* \./internal/(b|e)$') -eq 2 ]] || fail "b and e did not run last and alone: $(cat "$work/now.who")"
+grep -q -- '-run ^(TestB)\$ ./internal/b$' "$work/now.who" || fail "b lost its test names: $(cat "$work/now.who")"
+if out=$(SHARD_ALONE=./internal/e run_shard internal/e 3 2>&1); then fail "a failed package that ran alone left the shard green"; fi
 
 [[ $failures -eq 0 ]] || { echo "$failures failure(s)"; exit 1; }
 echo "integration shard checks passed"

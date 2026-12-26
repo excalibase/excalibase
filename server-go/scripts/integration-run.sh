@@ -13,8 +13,10 @@ plan=$("$here/integration-shard.sh" "$shard" "$total") || { echo "no plan for sh
 rm -f "coverage-$shard".out "coverage-$shard"-*.out
 # Most of a unit's time is waiting for containers, so SHARD_SIDE_BY_SIDE units (default 3) run at once. Each writes
 # its own profile and log; a log is printed whole when its unit ends, never mixed with another's.
+# The SHARD_ALONE packages hold tests that must answer within a set time, so they run after the others, one at a time.
 side=${SHARD_SIDE_BY_SIDE:-3}
 [[ $side =~ ^[1-9][0-9]*$ ]] || { echo "SHARD_SIDE_BY_SIDE must be a number of units" >&2; exit 2; }
+alone=" ${SHARD_ALONE-./internal/apidiff ./internal/dockerapps} "
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rc=0 unit=0 profiles=()
@@ -34,14 +36,34 @@ run_unit() {
   } 9> "$work/print.lock"
 }
 
-while IFS=$'\t' read -r kind pkgs regex count; do
+start_unit() {
+  local most=$1 kind=$2 pkgs=$3 regex=$4 count=$5 args
   unit=$((unit + 1))
   args=(-tags=integration -race -cover "-coverprofile=coverage-$shard-$unit.out" -timeout 20m)
-  if [[ $kind == run ]]; then args+=(-run "$regex"); else count=$regex; fi
-  while (($(jobs -rp | wc -l) >= side)); do wait -n || true; done
+  [[ $kind != run ]] || args+=(-run "$regex")
+  while (($(jobs -rp | wc -l) >= most)); do wait -n || true; done
   echo "starting unit $unit: $pkgs ($count tests)"
   run_unit "$unit" "$pkgs" "$count" "${args[@]}" < /dev/null &
+}
+
+last=()
+while IFS=$'\t' read -r kind pkgs regex count; do
+  if [[ $kind == run ]]; then
+    if [[ $alone == *" $pkgs "* ]]; then last+=("$pkgs"$'\t'"$regex"$'\t'"$count"); else start_unit "$side" run "$pkgs" "$regex" "$count"; fi
+    continue
+  fi
+  together=()
+  for pkg in $pkgs; do
+    if [[ $alone == *" $pkg "* ]]; then last+=("$pkg"$'\t'$'\t'all); else together+=("$pkg"); fi
+  done
+  [[ ${#together[@]} -eq 0 ]] || start_unit "$side" pkgs "${together[*]}" "" "$regex"
 done <<< "$plan"
+for entry in "${last[@]}"; do
+  pkgs=${entry%%$'\t'*} regex=${entry#*$'\t'} count=${entry##*$'\t'}
+  regex=${regex%$'\t'*} kind=run
+  [[ -n $regex ]] || kind=pkgs
+  start_unit 1 "$kind" "$pkgs" "$regex" "$count"
+done
 wait
 for ((i = 1; i <= unit; i++)); do
   # A unit that left no result did not finish, which is a failure too.
