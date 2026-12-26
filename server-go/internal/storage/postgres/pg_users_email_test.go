@@ -89,9 +89,7 @@ func TestReinvitingAnAddressInAnotherCaseReplacesTheInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
 	ctx := credgen.Unchecked(context.Background())
 	const org = "org-email-fold"
-	if err := store.CreateOrg(ctx, &domain.Org{ID: org, Name: "Fold", Slug: "fold", Tier: domain.Free, OwnerID: inviter}); err != nil {
-		t.Fatalf("CreateOrg: %v", err)
-	}
+	seedOrgWithOwner(t, store, org, inviter)
 	expires := &domain.FlexTime{Time: time.Now().Add(time.Hour)}
 	for i, address := range []string{"Dev@X.example.com", "dev@x.example.com"} {
 		invite := &domain.PendingInvite{OrgID: org, Email: address, Role: domain.OrgRoleDeveloper,

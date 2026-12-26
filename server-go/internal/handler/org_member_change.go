@@ -16,6 +16,11 @@ import (
 
 const paramMemberID = "userId"
 
+const (
+	errRoleBeyondActor      = "you cannot give somebody more rights than you have; choose a lower role, or ask an owner"
+	errRoleChangeNotAllowed = "you may no longer change members or roles in this organization; ask an owner"
+)
+
 // memberChange names the member in the path and the caller changing them.
 func memberChange(r *http.Request, orgID, actorID string) storage.MemberChange {
 	return storage.MemberChange{OrgID: orgID, ActorID: actorID, UserID: chi.URLParam(r, paramMemberID)}
@@ -70,12 +75,14 @@ func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string)
 		httpError(w, storage.ErrAccountableOwner.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrLastOwner):
 		httpError(w, storage.ErrLastOwner.Error(), http.StatusConflict)
-	case errors.Is(err, storage.ErrActorNotAllowed):
-		httpError(w, errInsufficientPerms, http.StatusForbidden)
 	case errors.Is(err, storage.ErrDeniedRemoval):
 		httpError(w, storage.ErrDeniedRemoval.Error(), http.StatusForbidden)
 	case errors.Is(err, storage.ErrOwnerOnly):
 		httpError(w, storage.ErrOwnerOnly.Error(), http.StatusForbidden)
+	case errors.Is(err, storage.ErrBeyondActor):
+		httpError(w, errRoleBeyondActor, http.StatusForbidden)
+	case errors.Is(err, storage.ErrActorNotAllowed):
+		httpError(w, errRoleChangeNotAllowed, http.StatusForbidden)
 	default:
 		log.Printf("org member change: %v", err)
 		httpError(w, failure, http.StatusInternalServerError)

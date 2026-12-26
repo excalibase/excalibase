@@ -19,6 +19,7 @@ type memberOrgStore struct {
 	lookup   error // a failure other than "not a member"
 	added    []string
 	invites  int
+	refusal  error
 }
 
 func (s *memberOrgStore) GetOrgMember(_ context.Context, _, userID string) (*domain.OrgMember, error) {
@@ -38,6 +39,9 @@ func (s *memberOrgStore) AddOrgMember(_ context.Context, member *domain.OrgMembe
 }
 
 func (s *memberOrgStore) CreatePendingInvite(context.Context, *domain.PendingInvite) error {
+	if s.refusal != nil {
+		return s.refusal
+	}
 	s.invites++
 	return nil
 }
@@ -81,6 +85,46 @@ func TestInviteByAddressAlwaysFilesAPendingInvite(t *testing.T) {
 				t.Errorf("invites %d, added %v: want one pending invite and nobody added", tc.orgs.invites, tc.orgs.added)
 			}
 		})
+	}
+}
+
+// EXC-1320: a refused invite says which of the two it is and what to do; a failure says nothing internal.
+func TestARefusedInviteSaysWhyAndTheWayOn(t *testing.T) {
+	cases := []struct {
+		refusal error
+		status  int
+		says    string
+	}{
+		{storage.ErrBeyondActor, http.StatusForbidden, "choose a lower role"},
+		{storage.ErrActorNotAllowed, http.StatusForbidden, "you may no longer invite"},
+		{sql.ErrConnDone, http.StatusInternalServerError, "failed to create invite"},
+	}
+	for _, c := range cases {
+		w := httptest.NewRecorder()
+		NewOrgHandler(&memberOrgStore{refusal: fmt.Errorf("%w: detail", c.refusal)}, &emailUserStore{}).
+			resolveAndAddMember(w, inviteRequest(), "org1", "", "new@x.test", "admin")
+		if w.Code != c.status || !strings.Contains(w.Body.String(), c.says) || strings.Contains(w.Body.String(), "detail") {
+			t.Errorf("%v: got %d %s", c.refusal, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestARefusedRoleChangeSaysWhyAndTheWayOn(t *testing.T) {
+	cases := []struct {
+		refusal error
+		status  int
+		says    string
+	}{
+		{storage.ErrBeyondActor, http.StatusForbidden, "choose a lower role"},
+		{storage.ErrActorNotAllowed, http.StatusForbidden, "you may no longer change members or roles"},
+		{sql.ErrConnDone, http.StatusInternalServerError, "failed to update role"},
+	}
+	for _, c := range cases {
+		w := httptest.NewRecorder()
+		writeOrgMemberChangeError(w, fmt.Errorf("%w: detail", c.refusal), "failed to update role")
+		if w.Code != c.status || !strings.Contains(w.Body.String(), c.says) || strings.Contains(w.Body.String(), "detail") {
+			t.Errorf("%v: got %d %s", c.refusal, w.Code, w.Body.String())
+		}
 	}
 }
 

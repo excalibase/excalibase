@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -222,6 +221,11 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	// owner, and every owner is already locked and read here.
 	if err := storage.MemberChangeRefusal(roles, member, newRole, accountableID); err != nil {
 		return err
+	}
+	if newRole != "" {
+		if err := refuseRoleFrom(ctx, tx, member.OrgID, member.ActorID, newRole); err != nil {
+			return err
+		}
 	}
 	if err := recordRoleChange(ctx, tx, member, roles, newRole); err != nil {
 		return err
@@ -500,6 +504,9 @@ func (s *Store) CreatePendingInvite(ctx context.Context, invite *domain.PendingI
 		if err := credgen.Hold(ctx, tx, invite.InvitedBy); err != nil {
 			return err
 		}
+		if err := refuseInviteFrom(ctx, tx, invite.OrgID, invite.InvitedBy, invite.Role); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx,
 			`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at)
 			 VALUES ($1, $2, $3, $4, $5, $6)
@@ -582,8 +589,10 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 		return nil, err
 	}
 	// Rolled back with the delete, so it reads as an invite that is no longer good.
-	if may, err := mayRedeemFrom(ctx, tx, inv.OrgID, inv.InvitedBy); err != nil || !may {
-		return nil, cmp.Or(err, storage.ErrInviteInvalid)
+	if err := refuseInviteFrom(ctx, tx, inv.OrgID, inv.InvitedBy, inv.Role); isInviteRefusal(err) {
+		return nil, storage.ErrInviteInvalid
+	} else if err != nil {
+		return nil, err
 	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)

@@ -15,12 +15,12 @@ import (
 
 const denyInviteDocument = `{"version":1,"statements":[{"effect":"deny","actions":["iam:InviteMember"],"resources":["*"]}]}`
 
-// invite files sender's invite into the org and returns its token hash.
+// invite puts sender's invite into the org, whatever they may do, and returns its token hash.
 func (e *iamEnv) invite(orgID, sender, address string) string {
 	e.t.Helper()
 	hash := "hash-" + orgID + "-" + address
-	if err := e.store.CreatePendingInvite(e.ctx(), &domain.PendingInvite{OrgID: orgID, Email: address + "@test.com",
-		Role: domain.OrgRoleAdmin, InvitedBy: sender, TokenHash: hash, ExpiresAt: &domain.FlexTime{Time: time.Now().Add(time.Hour)}}); err != nil {
+	if _, err := e.store.db.Exec(`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+		orgID, address+"@test.com", domain.OrgRoleAdmin, sender, hash, time.Now().Add(time.Hour)); err != nil {
 		e.t.Fatal(err)
 	}
 	return hash

@@ -23,7 +23,9 @@ type principalChange struct {
 	detaching bool
 	// removing takes the person out with everything they hold.
 	removing bool
-	derive   func(have held, policyDenies bool) (access, error)
+	// role is the org role a role change gives: the actor must hold what it allows.
+	role   string
+	derive func(have held, policyDenies bool) (access, error)
 }
 
 // AttachPolicy: see storage.IAMStore. A managed policy org-wide is a role change.
@@ -87,7 +89,7 @@ func (s *Store) ChangePrincipalRole(ctx context.Context, change storage.MemberCh
 	if !validRole(role) {
 		return storage.ErrRoleInvalid
 	}
-	return s.changePrincipal(ctx, principalChange{who: change, needs: authz.IAMUpdateMember,
+	return s.changePrincipal(ctx, principalChange{who: change, needs: authz.IAMUpdateMember, role: role,
 		derive: func(have held, _ bool) (access, error) {
 			if have.access.role == "" {
 				return have.access, storage.ErrOrgMemberNotFound
@@ -162,12 +164,15 @@ func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChang
 }
 
 // refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused,
-// taking one from anyone else is for an Owner, and so is giving or taking away what the actor does not hold. A removal
-// takes denies away too, so one of a person who holds any is for an Owner. Another change that names no policy is judged
-// by the owner rules alone.
+// taking one from anyone else is for an Owner, and so is giving or taking away what the actor does not hold. A role
+// change gives what its role allows. A removal takes denies away too, so one of a person who holds any is for an Owner.
+// Another change that names no policy is judged by the owner rules alone.
 func refuseGrant(actor actorState, change principalChange, have held, attaching lockedPolicy) error {
 	if change.removing && denyNeedsOwner(actor, have.access.bearsDeny()) {
 		return storage.ErrDeniedRemoval
+	}
+	if change.role != "" {
+		return actor.refuseRole(change.role)
 	}
 	if change.named == nil {
 		return nil
