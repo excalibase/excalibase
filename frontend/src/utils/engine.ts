@@ -28,3 +28,7 @@ export function hasMaintenanceWindow(project: { databaseType?: string; documentD
 // Said where a customer chooses MySQL and on a MySQL database's own panel.
 export const MYSQL_BETA_NOTE =
   'MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.';
+
+// The backup kept after a MySQL database is deleted is a dump of that database alone. The app's users are in a database
+// of their own, which it does not read (EXC-1331).
+export const MYSQL_USERS_NOT_KEPT = "The kept backup does not hold your app's users and sign-in data. They are deleted for good.";

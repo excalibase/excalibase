@@ -11,6 +11,7 @@ import { DELETION_PROTECTED_REASON } from '../../../../utils/deletionProtection'
 import { isRestoreInterrupted, STOPPED_RESTORE_DELETE } from '../../../../utils/restoreState';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import { formatInstant } from '../../../../utils/instant';
+import { isMySQLProject, MYSQL_USERS_NOT_KEPT } from '../../../../utils/engine';
 import type { DatabaseInstance } from '../../../../types';
 import { PageSection } from '../ProjectPage';
 import { RoleGate } from '../../../shared/RoleGate';
@@ -28,15 +29,16 @@ interface Props {
 }
 
 function graceNote(several: ReturnType<typeof useKnownSiblings>, project: DatabaseInstance): string {
+  const usersNote = isMySQLProject(project) ? ` ${MYSQL_USERS_NOT_KEPT}` : '';
   // A project whose restore stopped is not kept: the server deletes it at once (EXC-1278).
   if (isRestoreInterrupted(project)) return STOPPED_RESTORE_DELETE;
   if (several) {
-    return `Deleting stops the database ${several.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${several.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.`;
+    return `Deleting stops the database ${several.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${several.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.${usersNote}`;
   }
   if (project.noDatabase === true) {
     return 'Deleting takes its containers offline now and permanently removes the project, with its files, 7 days later. Until then an org owner can cancel.';
   }
-  return 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 13 days after that.';
+  return `Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 13 days after that.${usersNote}`;
 }
 
 // Deletion protection, deletion and its 7-day grace.

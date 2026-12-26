@@ -27,7 +27,7 @@ import { useProjectEndpoint } from '../api/projectEndpoint';
 import type { DatabaseInstance } from '../types';
 import { DELETION_PROTECTED_REASON, isDeletionProtected } from '../utils/deletionProtection';
 import { serverErrorMessage } from '../utils/serverError';
-import { engineLabel, hasMaintenanceWindow, isMySQLProject } from '../utils/engine';
+import { engineLabel, hasMaintenanceWindow, isMySQLProject, MYSQL_USERS_NOT_KEPT } from '../utils/engine';
 import { describeBackupSchedule } from '../utils/backupSchedule';
 import { projectOperationMessage } from '../hooks/projectFollow';
 import { PageHeader } from '../components/ui/v2/PageParts';
@@ -336,13 +336,14 @@ function DeletionScheduled({ project, cancelDeletion }: Readonly<{ project: Data
 }
 
 function graceNote(ofSeveral: ReturnType<typeof useKnownSiblings>, project: DatabaseInstance): string {
+  const usersNote = isMySQLProject(project) ? ` ${MYSQL_USERS_NOT_KEPT}` : '';
   if (ofSeveral) {
-    return `Deleting stops the database ${ofSeveral.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${ofSeveral.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.`;
+    return `Deleting stops the database ${ofSeveral.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${ofSeveral.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 13 days after that.${usersNote}`;
   }
   if (project.noDatabase === true) {
     return 'Deleting takes its containers offline now and permanently removes the project, with its files, 7 days later. Until then an org owner can cancel.';
   }
-  return 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 13 days after that.';
+  return `Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 13 days after that.${usersNote}`;
 }
 
 // Why a control is off for someone whose role or policies do not allow it.

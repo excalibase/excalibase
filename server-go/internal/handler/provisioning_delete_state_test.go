@@ -269,3 +269,22 @@ func TestDeleteRefusesToDowngradeAConfirmedPurge(t *testing.T) {
 		t.Error("row must survive a refused retry")
 	}
 }
+
+// EXC-1331: the kept backup of a MySQL database leaves the app's users behind, and the answer that names the kept
+// backups says so.
+func TestDeleteSaysWhatAMySQLBackupLeavesOut(t *testing.T) {
+	const said = "The kept backup does not hold your app's users and sign-in data. They are deleted for good."
+	svc := service.NewProvisioningService(&inMemoryInstanceStore{}, provisioner.NewFactory(), nil)
+	svc.SetBackupPurger(service.NewBackupPurger(service.StaticBackupStorage(&domain.S3Credentials{AccessKeyID: "k", SecretAccessKey: "s", Bucket: "b"}), "backups/", nil))
+	h := NewProvisioningHandler(svc, &adminOrgStore{})
+	for _, dbType := range []domain.DatabaseType{domain.MySQL, domain.PostgreSQL} {
+		inst := &domain.DatabaseInstance{ProjectID: "proj-1", OrgID: "org1", DBType: dbType, DeploymentMode: domain.ModeK8s}
+		note, _ := h.deleteResponse("proj-1", inst)["retainedBackupsNote"].(string)
+		if note == "" {
+			t.Fatalf("%s: no note about the kept backups", dbType)
+		}
+		if got := strings.Contains(note, said); got != (dbType == domain.MySQL) {
+			t.Errorf("%s: note says the users are left out = %v: %q", dbType, got, note)
+		}
+	}
+}

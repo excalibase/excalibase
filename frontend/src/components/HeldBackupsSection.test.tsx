@@ -112,6 +112,48 @@ describe('HeldBackupsSection', () => {
     expect(screen.queryByTestId('held-restore-confirm')).toBeNull();
   });
 
+  // What each engine's restore leaves out (EXC-1331): the Postgres file holds the users, the MySQL dump never had them.
+  test.each([
+    ['pg_dump', 'The downloaded file still holds them.'],
+    ['mysqldump', 'The downloaded file does not hold them either.'],
+  ])('a %s restore says the app users are not brought back, before the start and after it', async (type, inFile) => {
+    const said = `Your app's users and sign-in data are not brought back. ${inFile}`;
+    mockApi({ projectcontainers: true }, [{ ...backup, kind: 'database', type }]);
+    vi.mocked(api.post).mockResolvedValue({ data: { databaseId: 'newdb', projectId: 'prj-1', status: 'PROVISIONING' } } as never);
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByTestId('held-restore-confirm')).toHaveTextContent(said);
+    await userEvent.click(screen.getByRole('button', { name: 'Restore into a new database' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(said);
+  });
+
+  test('a type it does not know says nothing about what the file holds', async () => {
+    mockApi({ projectcontainers: true }, [backup]);
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    const confirm = await screen.findByTestId('held-restore-confirm');
+    expect(confirm).toHaveTextContent("Your app's users and sign-in data are not brought back.");
+    expect(confirm).not.toHaveTextContent('downloaded file');
+  });
+
+  test.each([
+    ['mysqldump', "This file does not hold your app's users and sign-in data."],
+    ['pg_basebackup', "This file is a copy of the whole database server, so your app's users and sign-in data are in it."],
+  ])('beside Download, a %s file says what it holds', async (type, said) => {
+    mockApi({ projectcontainers: true }, [{ ...backup, kind: 'database', type }]);
+    renderSection();
+    expect(await screen.findByTestId('held-backup')).toHaveTextContent(said);
+  });
+
+  test.each([
+    ['a Postgres dump', { kind: 'database', type: 'pg_dump' }],
+    ['a MySQL one with nothing to download', { kind: 'database', type: 'mysqldump', downloadable: false }],
+  ])('%s gets no line beside Download', async (_name, extra) => {
+    mockApi({ projectcontainers: true }, [{ ...backup, ...extra }]);
+    renderSection();
+    expect(await screen.findByTestId('held-backup')).not.toHaveTextContent('This file');
+  });
+
   test('Cancel posts nothing', async () => {
     mockApi({ projectcontainers: true }, [backup]);
     renderSection();

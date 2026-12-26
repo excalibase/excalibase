@@ -71,6 +71,13 @@ describe('SettingsPage — MySQL', () => {
     }
   });
 
+  test('the danger zone says the kept backup leaves out the app users', async () => {
+    renderSettings();
+    expect(await screen.findByTestId('deletion-grace-note')).toHaveTextContent(
+      "The kept backup does not hold your app's users and sign-in data. They are deleted for good.",
+    );
+  });
+
   // EXC-584: the owner's login, as MySQL clients take it, TLS required.
   test('shows the MySQL login and its connection strings with a password placeholder, no internal host', async () => {
     renderSettings();
