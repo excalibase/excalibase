@@ -6,7 +6,7 @@ import {
   useDropTable, useAddColumn, useAlterColumn, useDropColumn,
 } from './useSchemaTables';
 import {
-  useRoles, useCreateRole, useDropRole, useExtensions, useCreateExtension,
+  useRoles, useCreateRole, useSetRolePassword, useDropRole, useExtensions, useCreateExtension,
   useDropExtension, usePolicies, useCreatePolicy, useDropPolicy,
   useFunctions, useCreateFunction, useDropFunction,
   useTriggers, useCreateTrigger, useDropTrigger, useIndexes,
@@ -16,7 +16,7 @@ import { useRows, useInsertRow, useUpdateRow, useDeleteRow } from './useSchemaDa
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({
-  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), put: vi.fn() },
 }));
 
 function makeWrapper() {
@@ -91,6 +91,15 @@ describe('useSchemaObjects', () => {
     result.current.mutate({ name: 'r1' });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(api.post).toHaveBeenCalledWith('/schema/p1/roles', { name: 'r1' });
+  });
+
+  test('useSetRolePassword', async () => {
+    vi.mocked(api.put).mockResolvedValueOnce({} as never);
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useSetRolePassword('p1'), { wrapper: Wrapper });
+    result.current.mutate({ name: 'a/b', password: 'pw' });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(api.put).toHaveBeenCalledWith('/schema/p1/roles/a%2Fb/password', { password: 'pw' });
   });
 
   test('useDropRole', async () => {

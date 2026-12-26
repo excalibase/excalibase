@@ -611,6 +611,7 @@ PUT /api/provision/{projectId}/maintenance-window
 PUT /api/provision/{projectId}/parameters
 PUT /api/provision/{projectId}/permissions/tables/{table}/roles/{role}/{operation}
 PUT /api/provision/{projectId}/serverless
+PUT /api/schema/{projectId}/roles/{roleName}/password
 PUT /api/vault/secrets/*
 PUT /functions/v1/{projectId}/http/*
 PUT /functions/v1/{projectId}/{fnId}

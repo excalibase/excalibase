@@ -230,6 +230,7 @@ func (h *SchemaHandler) routes(r chi.Router) {
 	r.Get("/connection-test", h.TestConnection)
 	r.Get("/roles", h.GetRoles)
 	r.Post("/roles", h.CreateRole)
+	r.Put("/roles/{roleName}/password", h.SetRolePassword)
 	r.Delete("/roles/{roleName}", h.DropRole)
 	r.Get("/extensions", h.GetExtensions)
 	r.Post("/extensions", h.CreateExtension)

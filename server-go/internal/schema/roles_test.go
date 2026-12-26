@@ -2,8 +2,10 @@ package schema
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -20,6 +22,9 @@ func TestStudioRefusesEveryReservedRoleName(t *testing.T) {
 		}
 		if err := introspector.DropRole(context.Background(), nil, name); !errors.Is(err, ErrProtectedRole) {
 			t.Errorf("drop %s: %v", name, err)
+		}
+		if err := introspector.SetRolePassword(context.Background(), nil, name, "a new one"); !errors.Is(err, ErrProtectedRole) {
+			t.Errorf("set the password of %s: %v", name, err)
 		}
 	}
 }
@@ -70,4 +75,42 @@ func TestTheRolesListMarksTheRolesThatCannotBeDropped(t *testing.T) {
 	if err != nil || len(roles) != 3 || !roles[0].Protected || !roles[1].Protected || roles[2].Protected {
 		t.Fatalf("roles %+v, %v", roles, err)
 	}
+}
+
+// The database gets the SCRAM verifier as a bind parameter, never the password.
+func TestSetRolePasswordSendsTheVerifierOnly(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectExec("excalibase.alter_role_password").WithArgs("reporting", scramOnly{}).WillReturnResult(sqlmock.NewResult(0, 0))
+
+	if err := NewIntrospector().SetRolePassword(context.Background(), db, "reporting", "plain words"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSetRolePasswordKeepsTheDatabaseRefusal(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	refusal := errors.New("refused by the database")
+	mock.ExpectExec("excalibase.alter_role_password").WillReturnError(refusal)
+
+	if err := NewIntrospector().SetRolePassword(context.Background(), db, "reporting", "plain words"); !errors.Is(err, refusal) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+type scramOnly struct{}
+
+func (scramOnly) Match(value driver.Value) bool {
+	text, ok := value.(string)
+	return ok && strings.HasPrefix(text, "SCRAM-SHA-256$") && !strings.Contains(text, "plain words")
 }

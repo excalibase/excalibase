@@ -98,6 +98,9 @@ func TestDDLRefusesLongNamesBeforeTouchingTheDatabase(t *testing.T) {
 	if err := i.CreateTrigger(t.Context(), nil, CreateTriggerRequest{Name: long}); !errors.As(err, &nameErr) {
 		t.Errorf("trigger: %v", err)
 	}
+	if err := i.SetRolePassword(t.Context(), nil, long, "x"); !errors.As(err, &nameErr) {
+		t.Errorf("set role password: %v", err)
+	}
 	if err := i.CreateRole(t.Context(), nil, CreateRoleRequest{Name: long}); !errors.As(err, &nameErr) {
 		t.Errorf("role: %v", err)
 	}

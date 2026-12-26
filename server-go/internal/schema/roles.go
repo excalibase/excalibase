@@ -66,6 +66,26 @@ func (i *Introspector) CreateRole(ctx context.Context, db *sql.DB, req CreateRol
 	return nil
 }
 
+// SetRolePassword gives one of the project's own roles a new password through
+// excalibase.alter_role_password, which refuses any role the owner did not
+// create. Like CreateRole it sends the SCRAM verifier, never the password.
+func (i *Introspector) SetRolePassword(ctx context.Context, db *sql.DB, name, password string) error {
+	if err := checkNameLength("role", name); err != nil {
+		return err
+	}
+	if pgroles.IsReserved(name) {
+		return fmt.Errorf("cannot set the password of role %q: %w", name, ErrProtectedRole)
+	}
+	verifier, err := pgscram.Verifier(password)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, "SELECT /* excalibase:platform */ excalibase.alter_role_password($1, $2)", name, verifier); err != nil {
+		return fmt.Errorf("set role password: %w", err)
+	}
+	return nil
+}
+
 // DropRole drops one of the project's own roles through excalibase.drop_role,
 // which refuses any role the owner did not create, Mongo users included.
 func (i *Introspector) DropRole(ctx context.Context, db *sql.DB, name string) error {

@@ -117,6 +117,8 @@ func schemaWriteRows() []Row {
 			"a NOLOGIN role is Developer; a LOGIN role or one with a password is a credential and the handler refuses it below Admin (EXC-761)"), mysqlNoRoles),
 		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/tables")),
 		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/triggers"), mysqlNoTriggers),
+		refusedOnMySQL(withNote(schemaWrite(authz.SchemaManageRoles, http.MethodPut, "/roles/{roleName}/password"),
+			"a password is a credential and the handler refuses it below Admin, as for a new LOGIN role (EXC-761)"), mysqlNoRoles),
 		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/tables/{tableName}/columns")),
 		mysqlCapable(schemaWrite(authz.SchemaWriteRows, http.MethodPost, tableRowsPattern)),
 		schemaWrite(authz.SchemaRunDDL, http.MethodPatch, "/tables/{tableName}"),

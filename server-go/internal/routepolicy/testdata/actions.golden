@@ -468,6 +468,7 @@ GET	/api/schema/{projectId}/relationships	schema:Read	viewer
 GET	/api/schema/{projectId}/roles	schema:Read	viewer
 POST	/api/schema/{projectId}/roles	schema:ManageRoles	developer
 DELETE	/api/schema/{projectId}/roles/{roleName}	schema:ManageRoles	developer
+PUT	/api/schema/{projectId}/roles/{roleName}/password	schema:ManageRoles	developer
 GET	/api/schema/{projectId}/tables	schema:Read	viewer
 POST	/api/schema/{projectId}/tables	schema:RunDDL	developer
 DELETE	/api/schema/{projectId}/tables/{tableName}	schema:RunDDL	developer

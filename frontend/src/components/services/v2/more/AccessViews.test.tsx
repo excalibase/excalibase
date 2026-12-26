@@ -92,6 +92,77 @@ describe('roles', () => {
   });
 });
 
+describe('changing the password of a role', () => {
+  const role = (name: string, more: object = {}) => ({ name, login: true, superuser: false, createDb: false, createRole: false, connLimit: -1, ...more });
+  const ROLES = [role('postgres', { superuser: true }), role('excalibase_app', { protected: true }), role('a_group', { login: false }), role('team reads')];
+  const change = () => screen.findByRole('button', { name: 'Change password of role team reads' });
+
+  beforeEach(() => {
+    plane.routes['/schema/p1/roles'] = ROLES;
+    vi.mocked(api.put).mockReset().mockResolvedValue({ data: {} } as never);
+  });
+
+  test('is offered for a role the customer made that can log in, and no other', async () => {
+    renderTab(<RolesView project={database()} />);
+    expect(await change()).toBeEnabled();
+    for (const name of ['postgres', 'excalibase_app', 'a_group']) {
+      expect(screen.queryByRole('button', { name: `Change password of role ${name}` })).not.toBeInTheDocument();
+    }
+  });
+
+  test('says what happens to the old password and sends the new one', async () => {
+    renderTab(<RolesView project={database()} />);
+    await userEvent.click(await change());
+    expect(dialog().getByText(/old password can no longer sign in/)).toHaveTextContent('Connections already open stay open');
+    expect(dialog().getByLabelText('New password')).toHaveAttribute('type', 'password');
+    expect(dialog().getByRole('button', { name: 'Change password' })).toBeDisabled();
+    await userEvent.type(dialog().getByLabelText('New password'), 'n3w-words');
+    await userEvent.click(dialog().getByRole('button', { name: 'Change password' }));
+    expect(api.put).toHaveBeenCalledWith('/schema/p1/roles/team%20reads/password', { password: 'n3w-words' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  test('a cancelled change sends nothing and the next dialog starts empty', async () => {
+    renderTab(<RolesView project={database()} />);
+    await userEvent.click(await change());
+    await userEvent.type(dialog().getByLabelText('New password'), 'n3w-words');
+    await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
+    expect(api.put).not.toHaveBeenCalled();
+    await userEvent.click(await change());
+    expect(dialog().getByLabelText('New password')).toHaveValue('');
+  });
+
+  test('a refusal stays in the dialog with its reason and never shows the password', async () => {
+    vi.mocked(api.put).mockRejectedValue(refusal('role "team reads" is not one this project created'));
+    renderTab(<RolesView project={database()} />);
+    await userEvent.click(await change());
+    await userEvent.type(dialog().getByLabelText('New password'), 'n3w-words');
+    await userEvent.click(dialog().getByRole('button', { name: 'Change password' }));
+    expect(await dialog().findByRole('alert')).toHaveTextContent('is not one this project created');
+    expect(document.body.textContent).not.toContain('n3w-words');
+  });
+
+  test.each([
+    ['developer', /needs the Admin role/i],
+    ['viewer', /You are a Viewer/],
+  ])('a %s cannot use it, and the button says why', async (rung, reason) => {
+    plane.role = rung;
+    renderTab(<RolesView project={database()} />);
+    const button = await change();
+    await waitFor(() => expect(button).toHaveAttribute('title', expect.stringMatching(reason)));
+    expect(button).toBeDisabled();
+  });
+
+  test('an admin can use it', async () => {
+    plane.role = 'admin';
+    renderTab(<RolesView project={database()} />);
+    const button = await change();
+    await settle();
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('title');
+  });
+});
+
 describe('row-level security', () => {
   const TABLES = [{ name: 'orders', schema: 'public', type: 'BASE TABLE' }, { name: 'v_orders', schema: 'public', type: 'VIEW' }];
   const POLICIES = [{ name: 'own_rows', table: 'orders', command: 'SELECT', roles: 'public', using: 'owner_id = 42', withCheck: null, permissive: true }];

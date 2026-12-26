@@ -34,6 +34,19 @@ export function useCreateRole(projectId: string) {
   });
 }
 
+// The password is a credential: it goes in the body and nowhere else.
+export function useSetRolePassword(projectId: string) {
+  return useMutation({
+    mutationFn: async ({ name, password }: { name: string; password: string }) => {
+      await api.put(`/schema/${projectId}/roles/${encodeURIComponent(name)}/password`, { password });
+    },
+    onSuccess: () => {
+      toast.success('Password changed');
+    },
+    onError: onMutationError('change the password'),
+  });
+}
+
 export function useDropRole(projectId: string) {
   const qc = useQueryClient();
   return useMutation({

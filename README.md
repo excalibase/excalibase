@@ -367,6 +367,7 @@ All schema endpoints require auth and an unsealed vault. The `?schema=` query pa
 | DELETE | `/api/schema/{projectId}/tables/{name}/rows` | Delete row |
 | GET | `/api/schema/{projectId}/roles` | List roles |
 | POST | `/api/schema/{projectId}/roles` | Create role |
+| PUT | `/api/schema/{projectId}/roles/{name}/password` | Change a role's password |
 | DELETE | `/api/schema/{projectId}/roles/{name}` | Drop role |
 | GET | `/api/schema/{projectId}/extensions` | List extensions |
 | GET | `/api/schema/{projectId}/policies` | List RLS policies |
