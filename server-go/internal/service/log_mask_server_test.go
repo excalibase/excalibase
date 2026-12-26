@@ -91,3 +91,21 @@ func TestCustomerTextHidesOurNamesBeforeCustomerWriting(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// EXC-1070: a settings reload names the operator's own setting; the customer's settings stay readable.
+func TestCustomerTextHidesTheOperatorsSettings(t *testing.T) {
+	cases := map[string]string{
+		`LOG:  parameter "cnpg.config_sha256" changed to "d55f0a"`:                                  `LOG:  parameter "[platform setting]" changed to "[hidden]"`,
+		`LOG:  parameter "cnpg.config_sha256" removed from configuration file, reset to default`:    `LOG:  parameter "[platform setting]" removed from configuration file, reset to default`,
+		`LOG:  parameter "cnpg.config_sha256" cannot be changed without restarting the server`:      `LOG:  parameter "[platform setting]" cannot be changed without restarting the server`,
+		`LOG:  connection authorized: user=app database=app application_name=cnpg_metrics_exporter`: `LOG:  connection authorized: user=app database=app application_name=[platform setting]`,
+		`LOG:  parameter "work_mem" changed to "8MB"`:                                               `LOG:  parameter "work_mem" changed to "8MB"`,
+		`LOG:  statement: select 'cnpg.config_sha256', 'cnpg_x'`:                                    `LOG:  statement: select 'cnpg.config_sha256', 'cnpg_x'`,
+		`ERROR:  relation "my_cnpg.notes" does not exist`:                                           `ERROR:  relation "my_cnpg.notes" does not exist`,
+	}
+	for line, want := range cases {
+		if got := customerText(line); got != want {
+			t.Errorf("%q\n got %q\nwant %q", line, got, want)
+		}
+	}
+}
