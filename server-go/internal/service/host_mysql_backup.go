@@ -275,14 +275,16 @@ func (a *HostMySQLBackupAdapter) listRuns(ctx context.Context, projectID string)
 	return readHostMySQLRuns(objects, a.runsPrefix(projectID)), nil
 }
 
-// nextRunID is the run's time; a second run within the same second waits for
-// the next one so ids stay unique.
+// nextRunID is the run's time, or the first second after it that no run has: a run under a name that is taken
+// would overwrite the backup there.
 func (a *HostMySQLBackupAdapter) nextRunID(runs []hostMySQLRun) string {
-	id := a.now().UTC().Format(k8s.MOCOBackupTimeFormat)
+	taken := make(map[string]bool, len(runs))
 	for _, run := range runs {
-		if run.ID == id {
-			return a.now().UTC().Add(time.Second).Format(k8s.MOCOBackupTimeFormat)
-		}
+		taken[run.ID] = true
 	}
-	return id
+	at := a.now().UTC()
+	for taken[at.Format(k8s.MOCOBackupTimeFormat)] {
+		at = at.Add(time.Second)
+	}
+	return at.Format(k8s.MOCOBackupTimeFormat)
 }
