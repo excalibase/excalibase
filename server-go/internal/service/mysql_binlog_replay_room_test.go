@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // replayingPods is a replay that lasts until binlogs were removed under it, or gives up.
@@ -75,5 +77,22 @@ func TestMySQLReplayGoesOnWhenNothingCanBeRemoved(t *testing.T) {
 	replay, err := replayOver(t, time.Hour, time.Millisecond, func(pods *purgePods) { pods.down = "2" })
 	if err != nil || len(replay.purged) != 0 {
 		t.Fatalf("purged %v: %v", replay.purged, err)
+	}
+}
+
+// EXC-1293: the replicas of a shut cluster are empty until it is admitted; the primary's files must not wait for them.
+func TestMySQLReplayIntoAShutClusterRemovesThePrimarysBinlogs(t *testing.T) {
+	lab, pods := newPurgeLab(t)
+	key := mysqlSourceNS + "/" + k8s.MySQLClusterName(lab.source.Infra)
+	lab.mock.CRDs[key] = k8s.WithRestoreShut(lab.mock.CRDs[key])
+	pods.executed["1"], pods.executed["2"] = 0, 0
+	replaying := &replayingPods{purgePods: pods, removed: make(chan struct{}, 1), wait: time.Millisecond}
+	lab.adapter.SetPodStreamer(replaying)
+	lab.adapter.replayPurgeEvery = time.Hour
+
+	err := lab.adapter.replayTail(context.Background(), mysqlSourceNS, mysqlSourceProject, &mysqlTail{stopAt: at(13, 0)})
+
+	if got := strings.Join(pods.purged, ","); err != nil || got != "0:binlog.000008" {
+		t.Fatalf("purged %q: %v", got, err)
 	}
 }

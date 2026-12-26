@@ -114,6 +114,10 @@ func allStored(ctx context.Context, objects ObjectDeleter, bucket, dir string, m
 func (a *MySQLBackupAdapter) executedByEveryCopy(ctx context.Context, inst *domain.DatabaseInstance,
 	cluster *unstructured.Unstructured) (pods, executed []string, err error) {
 	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField)
+	// A shut cluster's replicas hold nothing and are cloned from the primary later: they need none of its files.
+	if k8s.ShutForRestore(cluster) {
+		replicas = 1
+	}
 	for index := range max(replicas, 1) {
 		pod := k8s.MySQLPodName(inst.Infra, index)
 		out, err := a.mysqlBatch(ctx, inst.Namespace, pod, mysqlExecutedSQL)

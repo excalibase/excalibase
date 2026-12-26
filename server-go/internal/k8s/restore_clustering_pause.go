@@ -73,7 +73,7 @@ func WithoutClusteringStop(cluster *unstructured.Unstructured) (*unstructured.Un
 	annotations := changed.GetAnnotations()
 	// A project paused meanwhile needs clustering stopped: MOCO cannot cluster an offline cluster.
 	offline, _, _ := unstructured.NestedBool(cluster.Object, "spec", "offline")
-	if annotations[restoreStoppedWrites] == clusteringWasRunning && !offline {
+	if annotations[restoreStoppedWrites] == clusteringWasRunning && !offline && !ShutForRestore(cluster) {
 		delete(annotations, mocoClusteringStopped)
 	}
 	delete(annotations, restoreStoppedWrites)

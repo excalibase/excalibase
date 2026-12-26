@@ -40,7 +40,7 @@ func (r *InPlaceRestore) keepRebuilt(ctx context.Context, cluster InPlaceCluster
 	switch {
 	case err != nil && !neverReady:
 		return "", err
-	case err != nil || now.gone:
+	case err != nil || now.nothingToKeep():
 		return "", nil
 	}
 	if err := r.stillOurs(inst); err != nil {

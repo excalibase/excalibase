@@ -20,6 +20,7 @@ import (
 
 var (
 	_ InPlaceCluster            = (*MySQLBackupAdapter)(nil)
+	_ ShutDatabase              = (*MySQLBackupAdapter)(nil)
 	_ ReplacedDatabaseBackupper = (*MySQLBackupAdapter)(nil)
 )
 
@@ -112,13 +113,43 @@ func (a *MySQLBackupAdapter) runOfJob(ctx context.Context, inst *domain.Database
 	return "", fmt.Errorf("backup job %s finished but its run is not in the bucket", jobName)
 }
 
-// AdmitCustomers has nothing to open: ReplaceDatabase holds no customer out of a MySQL database.
-func (a *MySQLBackupAdapter) AdmitCustomers(context.Context, *domain.DatabaseInstance) error {
-	return nil
+// AdmitCustomers hands a cluster ReplaceDatabase left shut to MOCO's clustering, which labels the primary for
+// the Services and clones the replicas, and waits until it serves. See InPlaceCluster.
+func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error {
+	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil || cluster == nil {
+		return fmt.Errorf(readMySQLClusterFailed, errOrNoCluster(err))
+	}
+	if !k8s.ShutForRestore(cluster) {
+		return nil
+	}
+	// Read-only again, as the restore left it: MOCO labels a primary for the Services only when it has to
+	// open it, and takes one it finds writable for one it has labelled already.
+	run, err := a.primaryBatch(ctx, inst)
+	if err != nil {
+		return err
+	}
+	if err := stopMySQLWrites(ctx, run, mysqlStopWritesSQL); err != nil {
+		return err
+	}
+	if err := a.rewriteMySQLCluster(ctx, inst, k8s.WithoutRestoreShut); err != nil {
+		return err
+	}
+	return a.mysql.AwaitRestored(ctx, a.poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster))
+}
+
+// NeverOpened says the cluster there is one a restore rebuilt and admitted nobody to. See ShutDatabase.
+func (a *MySQLBackupAdapter) NeverOpened(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil {
+		return false, fmt.Errorf(readMySQLClusterFailed, err)
+	}
+	return cluster != nil && k8s.ShutForRestore(cluster), nil
 }
 
 // ReplaceDatabase deletes the project's cluster, waits until its pods and
-// volumes are gone, and recreates it under the same name restored to target.
+// volumes are gone, and recreates it under the same name restored to target,
+// shut until AdmitCustomers.
 func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
 	raw, _ := target[mysqlRestorePointKey].(string)
 	point, err := time.Parse(time.RFC3339, raw)
@@ -155,10 +186,11 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 		Namespace: inst.Namespace, ProjectID: inst.ProjectID, Point: point,
 		CredentialsSecret: k8s.MySQLBackupAccessName,
 	}
-	if err := a.mysql.ApplyRestore(ctx, freshMySQLCluster(template), source, job); err != nil {
+	// Shut from the write that creates it: the dump brings the logins of its own time (EXC-1293).
+	if err := a.mysql.ApplyRestore(ctx, k8s.WithRestoreShut(freshMySQLCluster(template)), source, job); err != nil {
 		return err
 	}
-	if err := a.mysql.AwaitRestored(ctx, a.poller, inst.Namespace, inst.ProjectID, mysqlReplicas(template)); err != nil {
+	if err := a.awaitShutAndWritable(ctx, inst); err != nil {
 		return err
 	}
 	if err := a.replayTail(ctx, inst.Namespace, inst.ProjectID, tail); err != nil {
@@ -171,6 +203,19 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 		log.Printf("in-place restore %s: remove the saved cluster definition: %v", inst.ProjectID, err)
 	}
 	return nil
+}
+
+// awaitShutAndWritable waits for the restore to be loaded and takes the primary out of read-only, which MOCO
+// does only for a cluster it clusters: the replay and the account statements write to it.
+func (a *MySQLBackupAdapter) awaitShutAndWritable(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if err := a.mysql.AwaitLoaded(ctx, a.poller, inst); err != nil {
+		return err
+	}
+	run, err := a.primaryBatch(ctx, inst)
+	if err != nil {
+		return err
+	}
+	return resumeMySQLWrites(ctx, run, mysqlResumeWritesSQL)
 }
 
 // inPlaceJobOpts sizes the restore job from the cluster it rebuilds.

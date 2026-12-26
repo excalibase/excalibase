@@ -190,3 +190,60 @@ func slicesContain(values []string, want string) bool {
 	}
 	return false
 }
+
+// EXC-1293: the rebuilt cluster is shut from its first write until it is admitted, and is loaded while shut.
+func TestMySQLReplaceDatabaseKeepsTheRebuiltClusterShut(t *testing.T) {
+	lab := newMySQLAdapterLab(t, sourceKeys()...)
+	lab.liveSourceCluster(t)
+	// No pod of a shut cluster is ever ready.
+	lab.mock.WildcardPodReady = false
+	if err := lab.adapter.ReplaceDatabase(context.Background(), lab.source, map[string]interface{}{"restorePoint": "2026-10-11T06:00:00Z"}); err != nil {
+		t.Fatalf("ReplaceDatabase: %v", err)
+	}
+	if !k8s.ShutForRestore(lab.mock.CRDs[sourceClusterKey]) {
+		t.Errorf("the rebuilt cluster is not shut: %v", lab.mock.CRDs[sourceClusterKey].GetAnnotations())
+	}
+	if !strings.Contains(strings.Join(lab.shut.statements, ""), mysqlResumeWritesSQL) {
+		t.Errorf("the shut server was left read-only: %q", lab.shut.statements)
+	}
+	if shut, err := lab.adapter.NeverOpened(context.Background(), lab.source); err != nil || !shut {
+		t.Errorf("NeverOpened %v %v", shut, err)
+	}
+	// The recovery pass leaves it shut.
+	if err := lab.adapter.ResumeWrites(context.Background(), lab.source); err != nil || !k8s.ShutForRestore(lab.mock.CRDs[sourceClusterKey]) {
+		t.Errorf("ResumeWrites %v %v", err, lab.mock.CRDs[sourceClusterKey].GetAnnotations())
+	}
+
+	if err := lab.adapter.AdmitCustomers(context.Background(), lab.source); err == nil {
+		t.Error("admitted before its pods serve")
+	}
+	lab.mock.WildcardPodReady = true
+	lab.mock.CRDs[sourceClusterKey] = k8s.WithRestoreShut(lab.mock.CRDs[sourceClusterKey])
+	// MOCO labels a primary for the Services only when it finds it read-only, as the restore left it.
+	lab.shut.statements = nil
+	if err := lab.adapter.AdmitCustomers(context.Background(), lab.source); err != nil {
+		t.Fatalf("AdmitCustomers: %v", err)
+	}
+	if !strings.Contains(strings.Join(lab.shut.statements, ""), mysqlStopWritesSQL) {
+		t.Errorf("admitted while writable: %q", lab.shut.statements)
+	}
+	cluster := lab.mock.CRDs[sourceClusterKey]
+	if k8s.ShutForRestore(cluster) || cluster.GetAnnotations()["moco.cybozu.com/clustering-stopped"] != "" {
+		t.Errorf("admitted cluster %v", cluster.GetAnnotations())
+	}
+	if shut, err := lab.adapter.NeverOpened(context.Background(), lab.source); err != nil || shut {
+		t.Errorf("NeverOpened after admission %v %v", shut, err)
+	}
+}
+
+func TestMySQLRestoreIntoANewProjectIsNotShut(t *testing.T) {
+	lab := newMySQLAdapterLab(t, sourceKeys()...)
+	lab.restoreReady(t)
+	if _, err := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(7, 30))})); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	cluster := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(domain.NewInfraNames(restoredProject))]
+	if k8s.ShutForRestore(cluster) || cluster.GetAnnotations()["moco.cybozu.com/clustering-stopped"] != "" {
+		t.Errorf("annotations %v", cluster.GetAnnotations())
+	}
+}
