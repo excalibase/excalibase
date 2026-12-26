@@ -723,6 +723,7 @@ type OrgStore interface {
 	UpdateOrgMemberRole(ctx context.Context, change MemberChange, role string) error
 	ListOrgMembers(ctx context.Context, orgID string) ([]*domain.OrgMember, error)
 	GetOrgMember(ctx context.Context, orgID, userID string) (*domain.OrgMember, error)
+	RowlessStore
 
 	AddProjectMember(ctx context.Context, m *domain.ProjectMember) error
 	RemoveProjectMember(ctx context.Context, projectID, userID string) error

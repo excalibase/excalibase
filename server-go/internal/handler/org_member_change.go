@@ -1,11 +1,15 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -15,6 +19,43 @@ const paramMemberID = "userId"
 // memberChange names the member in the path and the caller changing them.
 func memberChange(r *http.Request, orgID, actorID string) storage.MemberChange {
 	return storage.MemberChange{OrgID: orgID, ActorID: actorID, UserID: chi.URLParam(r, paramMemberID)}
+}
+
+// everyMember is the member rows and, as custom, the people who hold attachments without one.
+func (h *OrgHandler) everyMember(ctx context.Context, orgID string) ([]*domain.OrgMember, error) {
+	members, err := membership.Members(ctx, h.orgStore, orgID)
+	if err != nil {
+		return nil, err
+	}
+	rowless, err := h.orgStore.ListRowlessPrincipals(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	listed := make(map[string]bool, len(members))
+	for _, member := range members {
+		listed[member.UserID] = true
+	}
+	for _, person := range rowless {
+		// The two reads are not one snapshot: a person who just lost their row is in both.
+		if !listed[person.UserID] {
+			members = append(members, &domain.OrgMember{OrgID: orgID, UserID: person.UserID,
+				Role: policyctx.RoleCustom, Email: person.Email, Username: person.Username})
+		}
+	}
+	return members, nil
+}
+
+// removeMember removes a member row or, for a person without one, everything they hold.
+func (h *OrgHandler) removeMember(ctx context.Context, member storage.MemberChange) error {
+	err := h.orgStore.RemoveOrgMember(ctx, member)
+	if !errors.Is(err, storage.ErrOrgMemberNotFound) {
+		return err
+	}
+	err = h.orgStore.RemovePrincipal(ctx, member)
+	if errors.Is(err, storage.ErrUserNotFound) || errors.Is(err, storage.ErrOrgNotFound) {
+		return storage.ErrOrgMemberNotFound
+	}
+	return err
 }
 
 // writeOrgMemberChangeError answers a refused membership change with its
@@ -29,6 +70,10 @@ func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string)
 		httpError(w, storage.ErrAccountableOwner.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrLastOwner):
 		httpError(w, storage.ErrLastOwner.Error(), http.StatusConflict)
+	case errors.Is(err, storage.ErrActorNotAllowed):
+		httpError(w, errInsufficientPerms, http.StatusForbidden)
+	case errors.Is(err, storage.ErrDeniedRemoval):
+		httpError(w, storage.ErrDeniedRemoval.Error(), http.StatusForbidden)
 	case errors.Is(err, storage.ErrOwnerOnly):
 		httpError(w, storage.ErrOwnerOnly.Error(), http.StatusForbidden)
 	default:

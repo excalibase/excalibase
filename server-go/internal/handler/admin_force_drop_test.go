@@ -51,6 +51,10 @@ func (a *adminOrgStore) AddOrgMember(context.Context, *domain.OrgMember) error {
 	return nil
 }
 func (a *adminOrgStore) RemoveOrgMember(context.Context, storage.MemberChange) error { return nil }
+func (a *adminOrgStore) RemovePrincipal(context.Context, storage.MemberChange) error { return nil }
+func (a *adminOrgStore) ListRowlessPrincipals(context.Context, string) ([]*storage.RowlessPrincipal, error) {
+	return nil, nil
+}
 func (a *adminOrgStore) UpdateOrgMemberRole(context.Context, storage.MemberChange, string) error {
 	return nil
 }

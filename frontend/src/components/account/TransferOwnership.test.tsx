@@ -51,6 +51,13 @@ describe('TransferOwnership', () => {
     expect(await screen.findByText('(1 other member)')).toBeInTheDocument();
   });
 
+  test('someone listed as custom is not offered as the new owner', async () => {
+    renderTransfer([ME, BO, { ...CY, userId: 'u-4', role: 'custom', email: 'cus@test.com' }]);
+    const select = await screen.findByLabelText('New owner');
+    const options = Array.from((select as HTMLSelectElement).options).map((option) => option.value).filter(Boolean);
+    expect(options).toEqual(['u-2']);
+  });
+
   test('every other member can be picked, whatever their role', async () => {
     renderTransfer([ME, BO, CY]);
     const select = await screen.findByLabelText('New owner');

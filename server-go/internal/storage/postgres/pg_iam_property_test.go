@@ -145,7 +145,7 @@ func (r *propertyRun) inviteAndAccept(step int, person string) error {
 
 var refusals = []error{storage.ErrLastOwner, storage.ErrOwnerOnly, storage.ErrAccountableOwner, storage.ErrOrgMemberNotFound,
 	storage.ErrAttachmentExists, storage.ErrAttachmentNotFound, storage.ErrAttachmentLimit, storage.ErrPolicyDenyFlagChanged, storage.ErrPolicyAttached, storage.ErrActorNotAllowed,
-	storage.ErrBeyondActor, storage.ErrDenyOwnRemoval}
+	storage.ErrBeyondActor, storage.ErrDenyOwnRemoval, storage.ErrDeniedRemoval}
 
 func refusalOrNil(err error) bool {
 	for _, known := range refusals {

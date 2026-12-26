@@ -2,12 +2,16 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { serverErrorMessage } from '../../utils/serverError';
 import type { Attachment, AttachmentChange, Policy } from '../../api/iam';
+import { useProjectContainers } from '../../api/projectContainers';
 
 const FIELD = 'inp text-xs';
 const ALL_SCOPE = '*';
 const PROJECT_PREFIX = 'project/';
 
 interface Props {
+  readonly orgId: string;
+  // Called after an attach or detach, for what else it changes on the page.
+  readonly onChanged?: () => void;
   readonly queryKey: readonly unknown[];
   readonly policies: readonly Policy[];
   readonly load: () => Promise<Attachment[]>;
@@ -15,19 +19,34 @@ interface Props {
   readonly detach: (change: AttachmentChange) => Promise<void>;
 }
 
-// The server takes a scope as "*" or "project/{id}"; a bare id is refused.
-function projectScope(id: string): string {
-  const bare = id.trim();
-  return bare.startsWith(PROJECT_PREFIX) ? bare : `${PROJECT_PREFIX}${bare}`;
-}
-
 function scopeText(scope: string): string {
   return scope === ALL_SCOPE ? 'Whole organization' : scope;
 }
 
+interface PickerProps {
+  readonly orgId: string;
+  readonly value: string;
+  readonly onChange: (projectId: string) => void;
+  readonly className: string;
+}
+
+// The organization's projects, picked by name; the value is the project's id.
+function ProjectPicker({ orgId, value, onChange, className }: PickerProps) {
+  const { containers, loaded, error } = useProjectContainers();
+  if (!loaded && error) return <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(error, 'The projects could not be loaded')}</p>;
+  return (
+    <label className="text-xs text-text-secondary"><span>Project</span>
+      <select aria-label="Project" value={value} onChange={(e) => onChange(e.target.value)} className={className}>
+        <option value="">{loaded ? 'Choose a project' : 'Loading projects…'}</option>
+        {containers.filter((one) => one.orgId === orgId).map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 // What one member or service account holds, with the controls to attach and detach. The server judges every
 // change; a refusal is shown as it words it.
-export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: Props) {
+export function AttachmentsPanel({ orgId, onChanged, queryKey, policies, load, attach, detach }: Props) {
   const client = useQueryClient();
   const held = useQuery({ queryKey, queryFn: load });
   const [policy, setPolicy] = useState('');
@@ -37,7 +56,10 @@ export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: P
 
   const change = useMutation({
     mutationFn: (action: () => Promise<void>) => action(),
-    onSuccess: () => client.invalidateQueries({ queryKey }),
+    onSuccess: () => {
+      onChanged?.();
+      return client.invalidateQueries({ queryKey });
+    },
     onError: (err) => setRefusal(serverErrorMessage(err, 'The change was not made')),
   });
   const run = (action: () => Promise<void>) => {
@@ -47,7 +69,8 @@ export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: P
 
   const nameOf = (id: string) => policies.find((p) => p.id === id)?.name ?? id;
   const chosen = policy || policies[0]?.id || '';
-  const scope = wholeOrg ? ALL_SCOPE : projectId.trim() && projectScope(projectId);
+  // The server takes a scope as "*" or "project/{id}"; a bare id is refused.
+  const scope = wholeOrg ? ALL_SCOPE : projectId && `${PROJECT_PREFIX}${projectId}`;
 
   return (
     <div className="space-y-3" data-testid="attachments">
@@ -78,9 +101,7 @@ export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: P
           </select>
         </label>
         {!wholeOrg && (
-          <label className="text-xs text-text-secondary"><span>Project id</span>
-            <input aria-label="Project id" value={projectId} onChange={(e) => setProjectId(e.target.value)} placeholder="prj-…" className={`${FIELD} block`} />
-          </label>
+          <ProjectPicker orgId={orgId} value={projectId} onChange={setProjectId} className={`${FIELD} block`} />
         )}
         <button type="button" className="pri" disabled={!chosen || !scope || change.isPending} onClick={() => run(() => attach({ policy: chosen, scope }))}>Attach</button>
       </div>

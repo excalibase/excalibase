@@ -180,11 +180,15 @@ func (s *Store) UpdateOrgMemberRole(ctx context.Context, member storage.MemberCh
 	})
 }
 
-// recordRoleChange keeps what the member held before a role change or removal, for an undo's list.
-func recordRoleChange(ctx context.Context, tx *sql.Tx, member storage.MemberChange, rowRole string) error {
-	before, err := loadHeld(ctx, tx, member, rowRole)
+// recordRoleChange keeps what the member held before a role change or removal, for an undo's list. A removal
+// (no new role) of someone who holds a deny is refused unless an Owner makes it.
+func recordRoleChange(ctx context.Context, tx *sql.Tx, member storage.MemberChange, roles map[string]string, newRole string) error {
+	before, err := loadHeld(ctx, tx, member, roles[member.UserID])
 	if err != nil {
 		return err
+	}
+	if newRole == "" && denyNeedsOwner(actorState{rowRole: roles[member.ActorID]}, before.access.bearsDeny()) {
+		return storage.ErrDeniedRemoval
 	}
 	return recordAccessChange(ctx, tx, member, before.access)
 }
@@ -219,7 +223,7 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	if err := storage.MemberChangeRefusal(roles, member, newRole, accountableID); err != nil {
 		return err
 	}
-	if err := recordRoleChange(ctx, tx, member, roles[member.UserID]); err != nil {
+	if err := recordRoleChange(ctx, tx, member, roles, newRole); err != nil {
 		return err
 	}
 	if err := change(tx); err != nil {

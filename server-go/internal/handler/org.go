@@ -369,7 +369,7 @@ func (h *OrgHandler) ListOrgMembers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	members, err := membership.Members(r.Context(), h.orgStore, orgID)
+	members, err := h.everyMember(r.Context(), orgID)
 	if err != nil {
 		httpError(w, "failed to list members", http.StatusInternalServerError)
 		return
@@ -535,7 +535,7 @@ func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	member := memberChange(r, orgID, user.ID)
-	if err := h.orgStore.RemoveOrgMember(r.Context(), member); err != nil {
+	if err := h.removeMember(r.Context(), member); err != nil {
 		writeOrgMemberChangeError(w, err, "failed to remove member")
 		return
 	}

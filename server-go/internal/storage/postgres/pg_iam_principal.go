@@ -21,7 +21,9 @@ type principalChange struct {
 	named     *storage.PolicyRef
 	scope     string
 	detaching bool
-	derive    func(have held, policyDenies bool) (access, error)
+	// removing takes the person out with everything they hold.
+	removing bool
+	derive   func(have held, policyDenies bool) (access, error)
 }
 
 // AttachPolicy: see storage.IAMStore. A managed policy org-wide is a role change.
@@ -98,7 +100,7 @@ func (s *Store) ChangePrincipalRole(ctx context.Context, change storage.MemberCh
 
 // RemovePrincipal: see storage.IAMStore.
 func (s *Store) RemovePrincipal(ctx context.Context, change storage.MemberChange) error {
-	return s.changePrincipal(ctx, principalChange{who: change, needs: authz.IAMRemoveMember,
+	return s.changePrincipal(ctx, principalChange{who: change, needs: authz.IAMRemoveMember, removing: true,
 		derive: func(have held, _ bool) (access, error) {
 			if have.rowRole == "" && len(have.stored) == 0 {
 				return have.access, storage.ErrOrgMemberNotFound
@@ -160,9 +162,13 @@ func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChang
 }
 
 // refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused,
-// taking one from anyone else is for an Owner, and so is giving or taking away what the actor does not hold. A change that names no policy (a role change or a
-// removal) is judged by the owner rules alone.
+// taking one from anyone else is for an Owner, and so is giving or taking away what the actor does not hold. A removal
+// takes denies away too, so one of a person who holds any is for an Owner. Another change that names no policy is judged
+// by the owner rules alone.
 func refuseGrant(actor actorState, change principalChange, have held, attaching lockedPolicy) error {
+	if change.removing && denyNeedsOwner(actor, have.access.bearsDeny()) {
+		return storage.ErrDeniedRemoval
+	}
 	if change.named == nil {
 		return nil
 	}
@@ -183,11 +189,14 @@ func refuseGiven(actor actorState, given *iam.Policy, scope string, detaching, o
 	if ownDeny {
 		return storage.ErrDenyOwnRemoval
 	}
-	if detaching && given.DenyBearing() && !actor.isOwner() {
+	if detaching && denyNeedsOwner(actor, given.DenyBearing()) {
 		return storage.ErrOwnerOnly
 	}
 	return actor.refuseBeyond(given, scope, "")
 }
+
+// denyNeedsOwner is the one rule on taking a deny away, by a detach or with the person who holds it.
+func denyNeedsOwner(actor actorState, bearsDeny bool) bool { return bearsDeny && !actor.isOwner() }
 
 // policyNamed is the policy a reference names: a built-in one, or a custom one the person holds.
 func policyNamed(ref storage.PolicyRef, held map[string]*iam.Policy) *iam.Policy {

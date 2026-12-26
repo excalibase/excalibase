@@ -25,6 +25,7 @@ var (
 	ErrActorNotAllowed       = errors.New("the acting person may not make this change")
 	ErrBeyondActor           = errors.New("the change gives more than the acting person holds")
 	ErrDenyOwnRemoval        = errors.New("a person cannot remove a deny that applies to themselves")
+	ErrDeniedRemoval         = errors.New("only an owner can remove this person, because their access is limited by a deny policy; ask an owner")
 )
 
 // Limits of one organization and one person.
@@ -76,8 +77,7 @@ type AttachmentChange struct {
 	Scope  string
 }
 
-// RowlessPrincipal holds attachments in an org but has no org_members row, so the flag-off server
-// sees them as outsiders.
+// RowlessPrincipal holds attachments in an org but has no org_members row.
 type RowlessPrincipal struct {
 	OrgID       string
 	UserID      string
@@ -110,6 +110,11 @@ type IAMStore interface {
 	DetachPolicy(ctx context.Context, change AttachmentChange) error
 	// ChangePrincipalRole replaces the org-wide managed role of someone who holds one, member row or not.
 	ChangePrincipalRole(ctx context.Context, change MemberChange, role string) error
+	RowlessStore
+}
+
+// RowlessStore reaches the people an org's member rows do not show.
+type RowlessStore interface {
 	// RemovePrincipal removes the person's membership and every attachment, rowless people included.
 	RemovePrincipal(ctx context.Context, change MemberChange) error
 	ListRowlessPrincipals(ctx context.Context, orgID string) ([]*RowlessPrincipal, error)
