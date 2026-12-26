@@ -35,27 +35,32 @@ func ReservedDatabaseName(name string) bool {
 }
 
 // DatabaseNameBesideOthers makes a database's name from its display name: lowercase letters, digits and
-// underscores, not reserved, not the default and none of taken.
-func DatabaseNameBesideOthers(display string, taken map[string]bool) string {
-	base := plainDatabaseName(display)
+// underscores, not reserved, not the default and none of taken. A MySQL name has no underscore, see
+// ErrMySQLDatabaseName.
+func DatabaseNameBesideOthers(engine DatabaseType, display string, taken map[string]bool) string {
+	between := "_"
+	if engine == MySQL {
+		between = ""
+	}
+	base := plainDatabaseName(display, between)
 	name := base
 	for n := 2; name == DefaultDatabaseName || taken[name] || ReservedDatabaseName(name); n++ {
-		suffix := "_" + strconv.Itoa(n)
+		suffix := between + strconv.Itoa(n)
 		name = base[:min(len(base), maxInternalDatabaseName-len(suffix))] + suffix
 	}
 	return name
 }
 
-func plainDatabaseName(display string) string {
+func plainDatabaseName(display, between string) string {
 	words := strings.FieldsFunc(strings.ToLower(display), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	})
-	name := strings.Join(words, "_")
+	name := strings.Join(words, between)
 	switch {
 	case name == "":
 		return "db"
 	case name[0] >= '0' && name[0] <= '9', ReservedDatabaseName(name) && !reservedDatabaseNames[name], name == "excalibase":
-		name = "db_" + name
+		name = "db" + between + name
 	}
 	return name[:min(len(name), maxInternalDatabaseName)]
 }
@@ -71,7 +76,7 @@ func (inst *DatabaseInstance) NameBesideOthers(others []string) error {
 		taken[name] = true
 	}
 	if inst.DatabaseName == "" {
-		inst.DatabaseName = DatabaseNameBesideOthers(inst.ProjectName, taken)
+		inst.DatabaseName = DatabaseNameBesideOthers(inst.DBType, inst.ProjectName, taken)
 		return nil
 	}
 	if taken[inst.DatabaseName] {
