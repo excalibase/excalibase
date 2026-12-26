@@ -206,6 +206,48 @@ describe('Users of the Access (IAM) page', () => {
   });
 });
 
+// Someone who holds policies and no org-wide role: the server lists them as "custom".
+describe('a person listed as custom', () => {
+  const CUSTOM = { orgId: 'o1', userId: 'u-cus', role: 'custom', email: 'cus@x.test', username: 'cus' };
+  const listed = () => setup({ members: [...MEMBERS, CUSTOM] });
+
+  test('is labelled Custom, with no role to pick, and keeps Edit policies and Remove', async () => {
+    listed();
+    const row = await rowOf('cus');
+    expect(within(row).getByText('Custom')).toBeInTheDocument();
+    expect(within(row).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Edit policies for cus' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Remove cus' })).toBeInTheDocument();
+  });
+
+  test('is removed by their user id', async () => {
+    listed();
+    vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
+    await userEvent.click(within(await rowOf('cus')).getByRole('button', { name: 'Remove cus' }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-cus'));
+  });
+
+  test('a removal only an owner may make says what to do', async () => {
+    const refusal = 'only an owner can remove this person, because their access is limited by a deny policy; ask an owner';
+    listed();
+    vi.mocked(api.delete).mockRejectedValue({ response: { status: 403, data: { error: refusal } } });
+    await userEvent.click(within(await rowOf('cus')).getByRole('button', { name: 'Remove cus' }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+  });
+
+  test('a detach reads the member list again, so the row does not keep its old role', async () => {
+    setup();
+    vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
+    await userEvent.click(within(await rowOf('dev')).getByRole('button', { name: 'Edit policies for dev' }));
+    const reads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/orgs/o1/members').length;
+    const before = reads();
+    await userEvent.click(await screen.findByRole('button', { name: 'Detach ReadOnly' }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+});
+
 describe('inviting', () => {
   test('sends email and role; the one-time link is held until Done', async () => {
     setup();

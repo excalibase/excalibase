@@ -44,7 +44,7 @@ const listContainers = async () => (await api.get<ProjectContainer[]>('/projects
 // The caller's project containers.
 export function useProjectContainers() {
   const query = useQuery({ queryKey: containersKey, queryFn: listContainers });
-  return { containers: query.data ?? [], loaded: query.data !== undefined };
+  return { containers: query.data ?? [], loaded: query.data !== undefined, error: query.error };
 }
 
 // One organization's project containers; undefined while the list is unread.

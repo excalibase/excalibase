@@ -25,7 +25,8 @@ export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwn
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const others = (members.data ?? []).filter((member) => member.userId !== ownId);
+  // "custom" is someone with policies and no member row, who cannot take ownership.
+  const others = (members.data ?? []).filter((member) => member.userId !== ownId && member.role !== 'custom');
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();

@@ -33,6 +33,9 @@ function keptBecause(member: OrgMember, currentUserId: string | undefined, accou
   return member.role === 'owner' ? 'Owners cannot be removed here.' : null;
 }
 
+// "custom" holds policies and no org-wide role, so there is no role to pick.
+const CUSTOM_ROLE = 'custom';
+
 // Users of the Access (IAM) board: people, their roles and policies, the invite form and the pending invites.
 export function UsersSection({ orgId, currentUserId, can, showAccess, accountableId, accessRead = false }: Props) {
   const client = useQueryClient();
@@ -43,9 +46,10 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
   const [cancelling, setCancelling] = useState<PendingInvite | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const reread = () => client.invalidateQueries({ queryKey: membersKey(orgId) });
   const change = useMutation({
     mutationFn: (action: () => Promise<void>) => action(),
-    onSuccess: () => client.invalidateQueries({ queryKey: membersKey(orgId) }),
+    onSuccess: reread,
   });
   const attempt = async (action: () => Promise<void>, fallback: string) => {
     setError(null);
@@ -93,7 +97,8 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
             </thead>
             <tbody>
               {members.data.map((m) => {
-                const editable = m.role !== 'owner' && m.userId !== currentUserId;
+                const custom = m.role === CUSTOM_ROLE;
+                const editable = m.role !== 'owner' && !custom && m.userId !== currentUserId;
                 const kept = keptBecause(m, currentUserId, accountableId);
                 return (
                   <Fragment key={m.userId}>
@@ -104,7 +109,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
                           <select className="inp" aria-label={`Role for ${m.username}`} value={m.role} onChange={(e) => { const role = e.target.value; void attempt(() => updateOrgMemberRole(orgId, m.userId, role), 'The role was not changed'); }}>
                             <option value="admin">Admin</option><option value="developer">Developer</option><option value="viewer">Viewer</option>
                           </select>
-                        ) : <span className="rounded-full border border-border-secondary px-2 py-0.5 text-xs text-text-secondary">{m.role}</span>}
+                        ) : <span className="rounded-full border border-border-secondary px-2 py-0.5 text-xs text-text-secondary">{custom ? 'Custom' : m.role}</span>}
                       </td>
                       {showAccess && <td className="px-3 py-2.5"><MemberPolicyChips orgId={orgId} userId={m.userId} /></td>}
                       <td className="whitespace-nowrap px-3 py-2.5 text-right">
@@ -119,7 +124,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
                       </td>
                     </tr>
                     {showAccess && policiesOf === m.userId && (
-                      <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={columns + 0}><MemberPolicies orgId={orgId} userId={m.userId} /></td></tr>
+                      <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={columns + 0}><MemberPolicies orgId={orgId} userId={m.userId} onChanged={() => { void reread(); }} /></td></tr>
                     )}
                   </Fragment>
                 );

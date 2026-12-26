@@ -70,6 +70,10 @@ func (s *pinStore) ListOrgMembers(context.Context, string) ([]*domain.OrgMember,
 	return s.listed, nil
 }
 
+func (s *pinStore) ListRowlessPrincipals(context.Context, string) ([]*storage.RowlessPrincipal, error) {
+	return nil, nil
+}
+
 func pinRequest(method string) *http.Request {
 	req := httptest.NewRequest(method, "/orgs/"+pinOrg+"/x", nil)
 	rctx := chi.NewRouteContext()

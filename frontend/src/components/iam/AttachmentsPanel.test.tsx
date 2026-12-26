@@ -4,6 +4,14 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AttachmentsPanel } from './AttachmentsPanel';
 import type { Attachment, Policy } from '../../api/iam';
+import { api } from '../../api/client';
+
+vi.mock('../../api/client', () => ({ api: { get: vi.fn() } }));
+
+const PROJECTS = [
+  { id: 'prj-abc', orgId: 'o1', name: 'shop', status: 'ACTIVE', createdAt: '', services: [] },
+  { id: 'prj-other', orgId: 'o2', name: 'elsewhere', status: 'ACTIVE', createdAt: '', services: [] },
+];
 
 const policies = [
   { id: 'Viewer', name: 'Viewer', managed: true },
@@ -20,14 +28,17 @@ function setup(overrides: Partial<Parameters<typeof AttachmentsPanel>[0]> = {}) 
   const detach = vi.fn().mockResolvedValue(undefined);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AttachmentsPanel queryKey={['held', 'u1']} policies={policies} load={load} attach={attach} detach={detach} {...overrides} />
+      <AttachmentsPanel orgId="o1" queryKey={['held', 'u1']} policies={policies} load={load} attach={attach} detach={detach} {...overrides} />
     </QueryClientProvider>,
   );
   return { load, attach, detach };
 }
 
 describe('AttachmentsPanel', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.get).mockResolvedValue({ data: PROJECTS } as never);
+  });
 
   test('lists what is held, naming a custom policy by its name', async () => {
     setup({ load: vi.fn().mockResolvedValue([...held, { policy: 'pol-1', managed: false, scope: 'prj-abc', denyBearing: true }]) });
@@ -49,34 +60,36 @@ describe('AttachmentsPanel', () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
-  test('attaches at one project when a project id is given', async () => {
+  test('a project of this organization is picked by name', async () => {
     const u = userEvent.setup();
     const { attach } = setup();
     await screen.findByTestId('held-row');
     await u.selectOptions(screen.getByLabelText('Scope'), 'project');
-    await u.type(screen.getByLabelText('Project id'), 'prj-abc');
+    await screen.findByRole('option', { name: 'shop' });
+    expect(screen.queryByRole('option', { name: 'elsewhere' })).not.toBeInTheDocument();
+    await u.selectOptions(screen.getByLabelText('Project'), 'shop');
     await u.click(screen.getByRole('button', { name: 'Attach' }));
     await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'Viewer', scope: 'project/prj-abc' }));
     expect(serverTakesScope(attach.mock.calls[0][0].scope)).toBe(true);
   });
 
-  test('a project id typed with its project/ prefix is not prefixed twice', async () => {
+  test('a project scope with no project picked is not sent', async () => {
     const u = userEvent.setup();
     const { attach } = setup();
     await screen.findByTestId('held-row');
     await u.selectOptions(screen.getByLabelText('Scope'), 'project');
-    await u.type(screen.getByLabelText('Project id'), ' project/prj-abc ');
-    await u.click(screen.getByRole('button', { name: 'Attach' }));
-    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'Viewer', scope: 'project/prj-abc' }));
-  });
-
-  test('a project scope with no id is not sent', async () => {
-    const u = userEvent.setup();
-    const { attach } = setup();
-    await screen.findByTestId('held-row');
-    await u.selectOptions(screen.getByLabelText('Scope'), 'project');
+    await screen.findByRole('option', { name: 'shop' });
     expect(screen.getByRole('button', { name: 'Attach' })).toBeDisabled();
     expect(attach).not.toHaveBeenCalled();
+  });
+
+  test('a project list that cannot be read says so', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.get).mockRejectedValue({ response: { status: 500, data: { error: 'projects unavailable' } } });
+    setup();
+    await screen.findByTestId('held-row');
+    await u.selectOptions(screen.getByLabelText('Scope'), 'project');
+    expect(await screen.findByRole('alert')).toHaveTextContent('projects unavailable');
   });
 
   test('detaches at the held scope', async () => {

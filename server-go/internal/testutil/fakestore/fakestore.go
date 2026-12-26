@@ -382,6 +382,15 @@ func (s *Orgs) RemoveOrgMember(_ context.Context, change storage.MemberChange) e
 	return nil
 }
 
+// RemovePrincipal and ListRowlessPrincipals: this fake keeps every member as a row.
+func (s *Orgs) RemovePrincipal(context.Context, storage.MemberChange) error {
+	return storage.ErrOrgMemberNotFound
+}
+
+func (s *Orgs) ListRowlessPrincipals(context.Context, string) ([]*storage.RowlessPrincipal, error) {
+	return nil, nil
+}
+
 // UpdateOrgMemberRole sets the member's role under the real store's rules.
 func (s *Orgs) UpdateOrgMemberRole(_ context.Context, change storage.MemberChange, role string) error {
 	if err := storage.MemberChangeRefusal(s.roles(change.OrgID), change, role, s.accountable(change.OrgID)); err != nil {

@@ -30,6 +30,7 @@ function AccountDetail({ orgId, accountId }: Readonly<{ orgId: string; accountId
       <div>
         <h4 className="mb-2 text-xs font-medium text-text-primary">Policies</h4>
         <AttachmentsPanel
+          orgId={orgId}
           queryKey={['iam-account-policies', orgId, accountId]}
           policies={policies.data ?? []}
           load={() => listAccountPolicies(orgId, accountId)}
