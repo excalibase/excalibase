@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Proves the integration shards cover the suite: every test function of the
-# tree runs in exactly one of the TOTAL shards (default 8), none twice, none
+# Proves the integration shards cover the suite: every integration test of the
+# tree (integration-shard.sh --list) runs in exactly one of the TOTAL shards (default 8), none twice, none
 # invented, and no run regex nears the argument limit. Usage: [TOTAL] [DIR].
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,10 +10,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Every "package name" the tree defines.
-find internal pkg -name '*_test.go' -printf '%h\n' | sort -u | while read -r dir; do
-  grep -hoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' "$dir"/*_test.go \
-    | sed -E 's/^func //; s/\($//' | grep -vx TestMain | sort -u | sed "s|^|./$dir |"
-done | sort > "$work/want"
+"$here/integration-shard.sh" --list "$root" > "$work/want"
 
 # Every "package name" the shards select, one line per selection.
 : > "$work/got"
@@ -21,7 +18,7 @@ for i in $(seq 1 "$total"); do
   "$here/integration-shard.sh" "$i" "$total" "$root" > "$work/plan"
   while IFS=$'\t' read -r kind pkgs regex _; do
     if [[ $kind == pkgs ]]; then
-      for pkg in $pkgs; do grep "^$pkg " "$work/want" >> "$work/got"; done
+      for pkg in $pkgs; do grep "^$pkg " "$work/want" | grep -E " ${regex#^}" >> "$work/got"; done
     else
       ((${#regex} <= 65536)) || { echo "FAIL: regex for $pkgs is ${#regex} bytes"; exit 1; }
       tr '|' '\n' <<< "${regex#^(}" | sed -E 's/\)\$$//' | sed "s|^|$pkgs |" >> "$work/got"

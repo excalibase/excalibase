@@ -1,41 +1,50 @@
-# Measured milliseconds per test of the integration packages (mean of the main
-# runs 51494955635, 51540719002 and 51589362906). A package not listed costs
-# 300 ms per test. The shard planner balances shards by this cost and cuts a
-# package into pieces of about SHARD_PIECE_MS so each piece stays well under the
-# 12 minute go test timeout.
-./internal/storage/postgres 700
-./internal/sshtunnel 3600
-./internal/accountdelete 200
-./internal/logdelete 8700
-./internal/testutil/containerexec 17000
-./internal/apidiff 3200
-./internal/ratelimit 2600
-./internal/projectdb 2300
-./internal/sshkeys 1850
-./internal/backfill 1750
-./internal/schema 1600
-./internal/dockerapps 1450
-./internal/natsauth 1400
-./internal/dockerbuilds 1350
-./internal/imagepull 1100
-./internal/provisioner 900
-./internal/hostlogs 700
-./internal/mcpserver 700
-./internal/scheduler 650
-./internal/iam 600
-./internal/edgefn 550
-./internal/migrationcheck 500
-./internal/tableimport 420
-./internal/handler 170
-./pkg/vault 360
-./internal/service 330
-./internal/k8s 1030
-./internal/engineproxy 190
-./internal/warmpool 130
-./internal/sitebuilds 120
-# Long tests with a cost of their own (25 Dec 2026): the Postgres walks from the
-# red main and pull request runs and a local run, the MySQL ones an upper bound
-# from the green group that held both.
+# Measured milliseconds per integration test of each package: the time its tests took in run 51846952974 (three
+# units side by side), divided by its integration tests. A package not listed costs 300 ms per test. The shard planner
+# balances shards by this cost and cuts a package into pieces of about SHARD_PIECE_MS so each piece stays well under
+# the go test timeout.
+./internal/mcpserver 128100
+./internal/logdelete 84000
+./internal/k8s 62290
+./internal/natsauth 49000
+./internal/dockerbuilds 41760
+./internal/s3gateway 35040
+./internal/dockerapps 31180
+./internal/provisioner 21250
+./internal/attackview 20840
+./internal/hostlogs 18160
+./internal/testutil/pgready 16760
+./internal/warmpool 16560
+./internal/backfill 16230
+./internal/engineproxy 16150
+./internal/projectdb 14450
+./internal/docbrowser 13900
+./internal/advisors 12670
+./internal/sshtunnel 12160
+./internal/sshhostkey 10760
+./internal/service 10360
+./internal/appregistry 10280
+./internal/permissions 9520
+./internal/duework 8590
+./internal/edgefn 5760
+./internal/schema 4840
+./internal/s3keys 3420
+./internal/loginguard 3090
+./internal/platformdb 2820
+./internal/handler 2790
+./pkg/vault 2650
+./internal/tableimport 2290
+./internal/email 2220
+./cmd/server 2100
+./internal/scheduler 1650
+./internal/ratelimit 1190
+./internal/testutil/pgtemplate 1060
+./internal/sshkeys 950
+./internal/storage/postgres 750
+./internal/sitebuilds 690
+./internal/apppreviews 540
+./internal/accountdelete 520
+./internal/sites 310
+./internal/apphost 160
 ./internal/service:TestARestoreToAMomentFollowsTheLiveHistory_Postgres 310000
 ./internal/service:TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_Postgres 280000
 ./internal/service:TestARestoreThatFailedBeforeItsArchiveExistsGoesBack_Postgres 90000

@@ -790,7 +790,7 @@ jobs:
       # Tagged tests only run in their own jobs; compile them on every PR.
       - run: go vet -tags=integration ./... && go vet -tags=live ./...
       - name: Integration shard scripts
-        run: scripts/integration_shard_test.sh && scripts/integration-shard-check.sh 8
+        run: scripts/integration_shard_test.sh && scripts/integration-shard-check.sh 4
       - name: Integration test images are in the pre-pull list
         working-directory: .
         run: sh deploy/ci/third-party-images.sh check
@@ -812,8 +812,11 @@ jobs:
   go-test:
     name: Go Test
     runs-on: ubuntu-24.04
-    needs: [changes, go-lint]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true'
+    # Beside the lint, not after it: it takes longer than the lint.
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
+    env:
+      EXCALIBASE_REQUIRE_DENO: '1'
     defaults:
       run:
         working-directory: server-go
@@ -822,15 +825,46 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
-          cache-dependency-path: server-go/go.sum
-      # Fast unit smoke (default build tags, no Docker). The 70% coverage gate
-      # + coverage artifact live in the go-integration job, which runs the full
-      # suite (-tags integration) where the store + handler tests execute — that
-      # is the true total. Measuring coverage here would see only ~52% because
-      # those suites are integration-tagged.
-      - run: go test ./internal/... -race -cover -timeout 10m
-      # The route, role and feature-flag guards live here; no shard runs cmd.
-      - run: go test ./cmd/... -timeout 10m
+          cache: false
+      # The compiled code of the last days, kept once a day by the first run on main. Without it every run compiles all
+      # packages again with -race. The tests run with -count=1: this folder also holds test results.
+      - name: Day of the build cache
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Go build cache
+        id: go-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-race-unit-${{ steps.day.outputs.day }}
+          restore-keys: go-race-unit-
+      - name: Install the Deno version of the runtime image
+        working-directory: .
+        run: |
+          DENO_VERSION="$(sed -n 's/^FROM .*denoland\/deno:alpine-\([0-9][0-9.]*\).*/\1/p' deno-server/Dockerfile)"
+          test -n "$DENO_VERSION"
+          curl -fsSL https://deno.land/install.sh | sh -s "v$DENO_VERSION"
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          "$HOME/.deno/bin/deno" --version
+      # Every test without the integration build tag runs here, once, and nowhere else. Its coverage is added to
+      # the shards' in the go-integration job, which holds the 70% gate.
+      - run: go test ./internal/... ./pkg/... -race -cover -coverprofile=coverage-unit.out -count=1 -timeout 15m
+      # The route, role and feature-flag guards live here.
+      - run: go test ./cmd/... -count=1 -timeout 10m
+      - name: Keep the Go build cache of main
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-race-unit-${{ steps.day.outputs.day }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-coverage-shard-unit
+          path: server-go/coverage-unit.out
 
   frontend-lint:
     name: Frontend Lint and Type Check
@@ -1043,7 +1077,7 @@ jobs:
         # tool advisory, Vitest, not shipped in the app bundle).
         run: cd frontend && npm ci && npm audit --audit-level=critical
 
-  # EXC-880: the shards' testcontainers images are pulled once here, not eight times at once.
+  # EXC-880: the shards' testcontainers images are pulled once here, not once per shard at the same moment.
   go-integration-images:
     name: Go Integration images
     runs-on: ubuntu-24.04
@@ -1081,7 +1115,7 @@ jobs:
           compression-level: 0
 
   go-integration-shard:
-    name: Go Integration shard ${{ matrix.shard }}/8
+    name: Go Integration shard ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
     needs: [changes, go-lint, go-integration-images]
     permissions:
@@ -1097,7 +1131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4]
     env:
       # The handler suites that start the real Deno runtime fail, not skip, without it (EXC-1054).
       EXCALIBASE_REQUIRE_DENO: '1'
@@ -1134,7 +1168,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
-          cache-dependency-path: server-go/go.sum
+          cache: false
+      # The compiled code of the last days, kept once a day by the first run on main. Without it every run compiles all
+      # packages again with -race. The tests run with -count=1: this folder also holds test results.
+      - name: Day of the build cache
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Go build cache
+        id: go-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-race-shard-${{ matrix.shard }}-${{ steps.day.outputs.day }}
+          restore-keys: go-race-shard-${{ matrix.shard }}-
       # The Deno of the runtime image, read from its Dockerfile like the Deno Unit job does.
       - name: Install the Deno version of the runtime image
         working-directory: .
@@ -1145,11 +1193,12 @@ jobs:
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
           "$HOME/.deno/bin/deno" --version
       - name: Run integration shard
-        # Packages are dealt across eight jobs by measured cost; a costly one is
+        # Integration tests only; the others run in the Go Test job. Packages are
+        # dealt across the shards by measured cost; a costly one is
         # cut into pieces by test name, so no -run regex nears the argument limit.
         # -tags integration is the only build that runs the store + handler
         # suites, so coverage is measured here (coverage-N.out, merged per shard).
-        run: scripts/integration-run.sh ${{ matrix.shard }} 8
+        run: scripts/integration-run.sh ${{ matrix.shard }} 4
       # EXC-1083: the superuser's extension installs, on the published project
       # image of the catalogue's major 17. The other image tests stay with the
       # image publish workflow.
@@ -1164,6 +1213,14 @@ jobs:
         env:
           EXCALIBASE_POSTGRES_IMAGE_TESTS: '1'
           EXCALIBASE_POSTGRES_IMAGE_MAJOR: '17'
+      - name: Keep the Go build cache of main
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-race-shard-${{ matrix.shard }}-${{ steps.day.outputs.day }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1175,7 +1232,7 @@ jobs:
     # coverage of the shards together.
     name: Go Integration (testcontainers)
     runs-on: ubuntu-24.04
-    needs: [changes, go-integration-shard]
+    needs: [changes, go-test, go-integration-shard]
     # !cancelled(): a failed shard must fail this check, not skip it.
     if: ${{ !cancelled() && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true') }}
     defaults:
@@ -1183,8 +1240,8 @@ jobs:
         working-directory: server-go
     steps:
       - name: Every shard passed
-        if: needs.go-integration-shard.result != 'success'
-        run: echo "integration shards ${{ needs.go-integration-shard.result }}" && exit 1
+        if: needs.go-integration-shard.result != 'success' || needs.go-test.result != 'success'
+        run: echo "integration shards ${{ needs.go-integration-shard.result }}, unit tests ${{ needs.go-test.result }}" && exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

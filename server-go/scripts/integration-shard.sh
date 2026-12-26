@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Prints the plan of shard SHARD (1-based) of TOTAL for the integration suite.
+# Prints the plan of shard SHARD (1-based) of TOTAL for the integration suite:
+# the tests in files with the integration build tag (--list prints them). The
+# other tests need no container and run once, all together, in the unit job.
 # Whole packages are dealt to shards, heaviest first onto the lightest shard.
 # A package with more than SHARD_SPLIT_OVER tests (default 800) is cut into
 # pieces by test name, each piece a small -run regex, so no argument nears the
@@ -7,13 +9,30 @@
 # Shards are balanced by cost (integration-shard-costs.txt, ms per test; a line
 # "package:TestName" gives one long test its own), and a package is also cut so
 # a piece costs about SHARD_PIECE_MS (default 200000).
-# Shard 1 also runs the project-image extension step and compiles the packages
-# without tests, so it starts with SHARD_FIRST_MS (default 200000) of load.
+# Shard 1 also runs the project-image extension step, so it starts with SHARD_FIRST_MS (default 200000) of load.
 # Plan lines, tab separated:
-#   pkgs <TAB> ./internal/a ./internal/b <TAB> TEST_COUNT
+#   pkgs <TAB> ./internal/a ./internal/b <TAB> ^(TestA|TestB)$ <TAB> TEST_COUNT
 #   run  <TAB> ./internal/big <TAB> ^(TestA|TestB)$ <TAB> TEST_COUNT
 set -euo pipefail
-usage() { echo "usage: $0 SHARD TOTAL [SERVER_GO_DIR]" >&2; exit 2; }
+usage() { echo "usage: $0 SHARD TOTAL [SERVER_GO_DIR] | --list [SERVER_GO_DIR]" >&2; exit 2; }
+
+# The integration tests of the tree in the current directory, one "./package TestName" per line: the test functions
+# of files whose build line names the integration tag.
+list_tests() {
+  local roots=() root file
+  for root in internal pkg cmd; do [[ -d $root ]] && roots+=("$root"); done
+  grep -rlE --include='*_test.go' '^//go:build .*\bintegration\b' "${roots[@]}" | sort | while read -r file; do
+    # A tagged file may hold helpers only, so no match is no error.
+    { grep -hoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' "$file" || true; } \
+      | sed -E 's/^func //; s/\($//' | { grep -vx TestMain || true; } | sed "s|^|./$(dirname "$file") |"
+  done | sort -u
+}
+if [[ ${1:-} == --list ]]; then
+  cd "${2:-$(cd "$(dirname "$0")/.." && pwd)}"
+  list_tests
+  exit
+fi
+
 [[ $# -ge 2 ]] || usage
 shard=$1 total=$2 root=${3:-$(cd "$(dirname "$0")/.." && pwd)}
 [[ $shard =~ ^[0-9]+$ && $total =~ ^[0-9]+$ ]] || usage
@@ -27,13 +46,7 @@ max_regex=${SHARD_MAX_REGEX:-65536}
 
 cost_table=$(grep -vE '^\s*(#|$)' "$costs_file" | awk '{ printf "%s=%s,", $1, $2 }')
 cd "$root"
-{
-  find internal pkg -name '*_test.go' -printf '%h\n' | sort -u | while read -r dir; do
-    grep -hoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' "$dir"/*_test.go \
-      | sed -E 's/^func //; s/\($//' | grep -vx TestMain | sort -u \
-      | sed "s|^|./$dir |"
-  done
-} | awk -v shard="$shard" -v total="$total" -v over="$split_over" -v maxre="$max_regex" -v piece_ms="$piece_ms" -v first_ms="$first_ms" -v cost_table="$cost_table" '
+list_tests | awk -v shard="$shard" -v total="$total" -v over="$split_over" -v maxre="$max_regex" -v piece_ms="$piece_ms" -v first_ms="$first_ms" -v cost_table="$cost_table" '
   BEGIN { m = split(cost_table, kv, ","); for (i = 1; i < m; i++) { split(kv[i], c, "="); perTest[c[1]] = c[2] } }
   { n[$1]++; name[$1, n[$1]] = $2; if (!($1 in seen)) { seen[$1] = 1; dirs[++nd] = $1 } }
   END {
@@ -62,11 +75,11 @@ cd "$root"
       }
       for (p = 0; p < pieces; p++) {
         u++; udir[u] = dir; ucount[u] = 0; ure[u] = ""
-        if (pieces > 1) for (i = 1; i <= n[dir]; i++) if (piece[i] == p) {
+        for (i = 1; i <= n[dir]; i++) if (piece[i] == p) {
           ure[u] = ure[u] (ure[u] == "" ? "" : "|") name[dir, i]; ucount[u]++
         }
-        if (pieces == 1) ucount[u] = n[dir]
         ucost[u] = pload[p]
+        whole[u] = (pieces == 1)
         if (pieces > 1) {
           ure[u] = "^(" ure[u] ")$"
           if (length(ure[u]) > maxre) { print "regex for " dir " is " length(ure[u]) " bytes, over " maxre > "/dev/stderr"; exit 1 }
@@ -84,9 +97,10 @@ cd "$root"
       load[best] += ucost[x]; owner[x] = best
     }
     for (i = 1; i <= u; i++) if (owner[i] == shard) {
-      if (ure[i] == "") { pk = pk (pk == "" ? "" : " ") udir[i]; pc += ucount[i] }
+      if (whole[i]) { pk = pk (pk == "" ? "" : " ") udir[i]; pr = pr (pr == "" ? "" : "|") ure[i]; pc += ucount[i] }
       else runs = runs "run\t" udir[i] "\t" ure[i] "\t" ucount[i] "\n"
     }
-    if (pk != "") print "pkgs\t" pk "\t" pc
+    if (length(pr) + 4 > maxre) { print "regex for the whole packages is " length(pr) + 4 " bytes, over " maxre > "/dev/stderr"; exit 1 }
+    if (pk != "") print "pkgs\t" pk "\t^(" pr ")$\t" pc
     ORS = ""; print runs
   }'
