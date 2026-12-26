@@ -62,6 +62,40 @@ func (h *SchemaHandler) CreateRole(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "created"})
 }
 
+// SetRolePassword changes the password of a role the project created. A
+// password is a credential, so it takes the rung that creating a login takes.
+func (h *SchemaHandler) SetRolePassword(w http.ResponseWriter, r *http.Request) {
+	if !callerMay(r, authz.DatabaseCreateLoginRole) {
+		httpError(w, errCredentialAdminOnly, http.StatusForbidden)
+		return
+	}
+	roleName, ok := pathParam(r, "roleName")
+	if !ok {
+		httpError(w, "invalid role name", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	if req.Password == "" {
+		httpError(w, "a password is required", http.StatusBadRequest)
+		return
+	}
+	db, err := h.getOwnerDB(chi.URLParam(r, "projectId"))
+	if err != nil {
+		h.handleDBError(w, err)
+		return
+	}
+	if err := h.introspector.SetRolePassword(r.Context(), db, roleName, req.Password); err != nil {
+		schemaError(w, err, roleErrorStatus(err))
+		return
+	}
+	writeJSON(w, map[string]string{"status": "password changed"})
+}
+
 func (h *SchemaHandler) DropRole(w http.ResponseWriter, r *http.Request) {
 	db, err := h.getOwnerDB(chi.URLParam(r, "projectId"))
 	if err != nil {
