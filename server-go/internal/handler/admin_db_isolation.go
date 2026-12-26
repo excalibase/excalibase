@@ -34,7 +34,7 @@ func (h *AdminDBIsolationHandler) SetAPI(api service.DBIsolationAPI) { h.api = a
 // Routes mounts under /api/admin/db-isolation. Anyone but a platform admin's
 // session gets an unmounted route's 404.
 func (h *AdminDBIsolationHandler) Routes(r chi.Router) {
-	r.Use(staffOnlyOr404)
+	r.Use(StaffOnlyOr404)
 	r.Get("/", h.status)
 	r.Post("/{projectId}/isolate", h.move("admin.db_isolate", func(ctx context.Context, projectID string) (service.DBIsolationResult, error) {
 		return h.api.Isolate(ctx, projectID)

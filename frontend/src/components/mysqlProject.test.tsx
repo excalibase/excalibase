@@ -69,7 +69,7 @@ describe('MySQL projects in Studio', () => {
   });
 
   test('the navigation lists only what works on MySQL', () => {
-    const sections = visibleProjectNav({ appHosting: true, postgres: false, platformStaff: true });
+    const sections = visibleProjectNav({ appHosting: true, postgres: false, platformAdmin: true });
     const keys = sections.map((section) => section.key);
     expect(keys).not.toContain('auth');
     // EXC-1215: a MySQL project's API keys are made as a Postgres project's are.

@@ -170,6 +170,10 @@ func expectSession(row Row, method string, p Principal) Expectation {
 	if row.Param == ParamProject && p.ForeignProject {
 		return Deny404
 	}
+	// A hidden project route gives platform authority no reach into a customer's project.
+	if row.HiddenFromOthers && platformAdminOutsider(row, p) {
+		return Deny404
+	}
 	if row.HiddenFromOthers {
 		return expectHidden(method, p)
 	}

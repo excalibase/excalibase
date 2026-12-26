@@ -24,13 +24,13 @@ func NewAdminAuditHandler(log *adminconsole.AuditLog, accounts *adminconsole.Use
 
 // AuditRoutes mounts under /api/admin/audit; the caller has authenticated the request.
 func (h *AdminAuditHandler) AuditRoutes(r chi.Router) {
-	r.Use(staffOnlyOr404)
+	r.Use(StaffOnlyOr404)
 	r.Get("/", h.List)
 }
 
 // AccountRoutes mounts under /api/admin/accounts; the caller has authenticated the request.
 func (h *AdminAuditHandler) AccountRoutes(r chi.Router) {
-	r.Use(staffOnlyOr404)
+	r.Use(StaffOnlyOr404)
 	r.Get("/{userId}", h.Account)
 }
 
@@ -62,9 +62,9 @@ func (h *AdminAuditHandler) Account(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, detail)
 }
 
-// staffOnlyOr404 lets a platform admin on a signed-in session through and
+// StaffOnlyOr404 lets a platform admin on a signed-in session through and
 // answers everyone else exactly as the router answers a path it does not have.
-func staffOnlyOr404(next http.Handler) http.Handler {
+func StaffOnlyOr404(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := auth.GetUser(r.Context())
 		if user == nil || !auth.HasPermission(user.Role, auth.PermManageOrgs) || !auth.IsSessionToken(auth.GetToken(r.Context())) {

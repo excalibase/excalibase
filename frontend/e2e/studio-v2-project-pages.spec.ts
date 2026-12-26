@@ -53,7 +53,6 @@ async function mockWorld(page: Page) {
   await at('**/api/provision/p1/permissions/', { tables: [] });
   await at('**/api/vault/status', { initialized: true, sealed: false });
   await at('**/api/auth/tokens', []);
-  await at('**/api/provision/p1/secrets', { paths: ['projects/p1/credentials/app'] });
   await at('**/api/projects/p1/realtime/tables', [{ schema: 'public', table: 'orders', enabled: true }, { schema: 'public', table: 'users', enabled: false }]);
   await at('**/api/projects/p1/ai-activity**', { calls: [] });
   await at('**/api/provision/p1/performance/summary', { available: true, cacheHitRatio: 99.4, activeConnections: 3, totalConnections: 12, databaseSize: '48 MB', slowQueryCount: 2, avgQueryTimeMs: 12.5 });
@@ -71,7 +70,7 @@ const PAGES: [string, string, string][] = [
   ['settings', 'Settings', 'settings-page'],
   ['api-keys', 'API keys', 'sdk-keys-page'],
   ['api', 'API', 'api-info-page'],
-  ['vault', 'Secrets', 'vault-page'],
+  ['vault', 'Page not found', 'not-found-page'],
   ['ai-tools', 'Connect your AI tool', 'connect-ai-tool-page'],
   ['realtime', 'Realtime', 'realtime-page'],
   ['monitoring/performance', 'Performance', 'performance-page'],

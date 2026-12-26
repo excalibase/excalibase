@@ -305,9 +305,10 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(owner).Post("/deletion/cancel", d.provHandler.CancelDeletion)
 			r.With(auth.RequireWriteCapableForSecrets, admin, db).Get("/credentials", d.provHandler.GetCredentials)
 			r.With(admin, db).Post("/credentials/rotate", d.provHandler.RotateCredentials)
-			// Admin+ — which secrets are stored for this project: names, never values.
+			// Platform staff — which secrets are stored for this project: names, never values. To
+			// anyone else the route does not exist (EXC-1070).
 			if d.vaultHandler != nil {
-				r.With(admin).Get(secretsRoute, d.vaultHandler.ListProjectSecretNames)
+				r.With(handler.StaffOnlyOr404, admin).Get(secretsRoute, d.vaultHandler.ListProjectSecretNames)
 			}
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)

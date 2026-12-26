@@ -29,7 +29,7 @@ func NewAdminNetworkHandler(attacks AttackReader) *AdminNetworkHandler {
 // Routes mounts under /api/admin/network. Anyone but a platform admin's session
 // gets an unmounted route's 404.
 func (h *AdminNetworkHandler) Routes(r chi.Router) {
-	r.Use(staffOnlyOr404)
+	r.Use(StaffOnlyOr404)
 
 	r.Get("/attacks", h.read)
 }

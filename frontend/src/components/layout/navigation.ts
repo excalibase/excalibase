@@ -67,17 +67,15 @@ export interface NavSection {
   unlessOff?: keyof NavCapabilities;
   // Works only on a PostgreSQL database; hidden for MySQL projects (ADR 0041).
   postgresOnly?: boolean;
-  // Shown to platform staff and to project admins and owners; the server refuses everyone else (EXC-761).
-  adminOnly?: boolean;
+  // Shown to platform admins only; for everyone else the server answers as for an unknown page (EXC-1070).
+  platformAdminOnly?: boolean;
   // Marked "Alpha" or "Beta" wherever the section is offered.
   mark?: Stage;
 }
 
 export interface NavCapabilities {
-  // The caller is platform staff (admin or operator).
-  platformStaff?: boolean;
-  // The caller is an Admin or Owner of the project's org, who may list the project's secret names.
-  projectAdmin?: boolean;
+  // The caller is a platform admin.
+  platformAdmin?: boolean;
   appHosting: boolean;
   // Static frontend hosting, only where the server reports it (EXC-353).
   sites?: boolean;
@@ -168,7 +166,7 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Migrations', icon: ArrowUpDown, to: 'operations/migrations', postgresOnly: true },
     ],
   },
-  { key: 'vault', label: 'Vault', icon: KeyRound, to: 'vault', adminOnly: true },
+  { key: 'vault', label: 'Vault', icon: KeyRound, to: 'vault', platformAdminOnly: true },
   { key: 'settings', label: 'Settings', icon: Settings, to: 'settings' },
 ];
 
@@ -204,7 +202,7 @@ export const visibleProjectNav = (capabilities: NavCapabilities): NavSection[] =
       (!section.requires || capabilities[section.requires]) &&
       (!section.unlessOff || capabilities[section.unlessOff] !== false) &&
       (!section.postgresOnly || capabilities.postgres !== false) &&
-      (!section.adminOnly || capabilities.platformStaff === true || capabilities.projectAdmin === true)
+      (!section.platformAdminOnly || capabilities.platformAdmin === true)
   );
 
 // The section a project page belongs to, by its path; null for a page that is no section's child.

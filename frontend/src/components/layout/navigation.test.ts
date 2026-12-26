@@ -79,14 +79,13 @@ describe('project navigation', () => {
   });
 });
 
-describe('vault nav entry (EXC-761)', () => {
-  const keys = (platformStaff: boolean) =>
-    visibleProjectNav({ appHosting: true, platformStaff }).map((section) => section.key);
+describe('vault nav entry (EXC-761, EXC-1070)', () => {
+  const keys = (platformAdmin: boolean) =>
+    visibleProjectNav({ appHosting: true, platformAdmin }).map((section) => section.key);
 
-  test('is offered to platform staff and to project admins, not to anyone else', () => {
+  test('is offered to a platform admin and to nobody else', () => {
     expect(keys(true)).toContain('vault');
     expect(keys(false)).not.toContain('vault');
-    expect(visibleProjectNav({ appHosting: true, projectAdmin: true }).map((section) => section.key)).toContain('vault');
   });
 });
 
