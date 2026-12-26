@@ -20,6 +20,7 @@ require (
 	github.com/docker/go-connections v0.6.0
 	github.com/dop251/goja v0.0.0-20260311135729-065cd970411c
 	github.com/evanw/esbuild v0.28.0
+	github.com/expr-lang/expr v1.18.2
 	github.com/go-chi/chi/v5 v5.2.5
 	github.com/go-sql-driver/mysql v1.8.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
