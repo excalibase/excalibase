@@ -46,7 +46,7 @@ const accountDeleteHTMLClose = `</div></body></html>`
 
 const deletionRequestedHTML = accountDeleteHTMLOpen + `<p>Your {{.ProductName}} account ({{.UserEmail}}) is scheduled for deletion on {{.Due}}.</p>
 <p>You have been signed out everywhere, and your personal access tokens, SSH keys, S3 keys, site deploy tokens and the service account keys you made no longer work. Projects of organizations you own alone are stopped and will be deleted with the account.</p>
-<p>Changed your mind? <a href="{{.CancelURL}}">Cancel the deletion</a> before {{.Due}}. Your account and projects come back; you then sign in again and make new keys.</p>
+<p>Changed your mind? <a href="{{.CancelURL}}">Cancel the deletion</a> before {{.Due}}. Your account and projects come back; you then sign in again and make new keys. Paused databases and apps do not start by themselves: open the project, then press Resume database on the database and Start app on each app.</p>
 <p style="font-size:12px;word-break:break-all;">{{.CancelURL}}</p>
 <p>Want it gone now instead of waiting? The same page lets you <a href="{{.CancelURL}}">delete everything now</a>. That cannot be undone.</p>
 <p>If you did not ask for this, use the link now and change your password.</p>
@@ -56,7 +56,7 @@ const deletionRequestedText = `Your {{.ProductName}} account ({{.UserEmail}}) is
 
 You have been signed out everywhere, and your personal access tokens, SSH keys, S3 keys, site deploy tokens and the service account keys you made no longer work. Projects of organizations you own alone are stopped and will be deleted with the account.
 
-Changed your mind? Cancel the deletion before {{.Due}}. Your account and projects come back; you then sign in again and make new keys:
+Changed your mind? Cancel the deletion before {{.Due}}. Your account and projects come back; you then sign in again and make new keys. Paused databases and apps do not start by themselves: open the project, then press Resume database on the database and Start app on each app. The link to cancel:
 {{.CancelURL}}
 
 Want it gone now instead of waiting? The same page lets you delete everything now. That cannot be undone.

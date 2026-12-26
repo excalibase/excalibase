@@ -49,6 +49,8 @@ describe('CancelDeletionPage', () => {
     expect(screen.getByTestId('hash')).toBeEmptyDOMElement();
     await u.click(screen.getByRole('button', { name: KEEP }));
     expect(await screen.findByTestId('deletion-cancelled')).toHaveTextContent(/sign in again/i);
+    // The databases and apps stay paused after a cancel: the page says so and how to start them.
+    expect(screen.getByTestId('deletion-cancelled')).toHaveTextContent('Your databases and apps were paused for the deletion and do not start by themselves. After you sign in, open the project and press Resume database on the database, and Start app on each app.');
     expect(api.post).toHaveBeenCalledWith('/auth/account/delete/cancel', { token: 'tok-cancel' });
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
   });
