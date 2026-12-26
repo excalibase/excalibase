@@ -132,7 +132,7 @@ export function ServiceItems({ projectId, services, selected, to, variant, place
         const service: ServiceRef = { kind: 'storage', id: bucket.name };
         return wrap(service, <ServiceCard icon={FolderOpen} name={bucket.name} detail={bucketCardDetail(bucket)} service={service} {...item(service)} />);
       })}
-      {services.functionsOffered && wrap({ kind: 'functions' }, <FunctionsCard projectId={projectId} count={services.functions.length} {...item({ kind: 'functions' })} />)}
+      {services.functionsOffered && !services.functionsUnlisted && wrap({ kind: 'functions' }, <FunctionsCard projectId={projectId} count={services.functions.length} {...item({ kind: 'functions' })} />)}
     </>
   );
 }

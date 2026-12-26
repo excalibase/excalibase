@@ -25,6 +25,7 @@ interface World {
   functionsError?: boolean;
   // Refused as a project waiting to be deleted refuses its services.
   functionsLeaving?: boolean;
+  appsLeaving?: boolean;
   // A single host with no function runtime answers 503 and this code (EXC-965).
   functionsUnavailable?: boolean;
   sites?: unknown[];
@@ -43,6 +44,7 @@ function stub(world: World) {
     if (url === '/postgres/catalog') return data({ majors: [{ major: '17', available: true }] });
     if (url === '/orgs') return data([{ id: 'org-1', name: 'Acme', role: 'owner' }]);
     if (url === '/tiers') return data([{ tier: 'FREE', cpu: '1', memory: '2Gi' }]);
+    if (url.endsWith('/apps/') && world.appsLeaving) return Promise.reject(Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data: { error: 'project is scheduled for deletion' } } }));
     if (url.endsWith('/apps/')) return data(world.apps ?? []);
     if (url.endsWith('/apps/api')) return data(app);
     if (url.includes('/apps/api/deploys')) return data(world.deploys ?? []);
@@ -215,6 +217,18 @@ describe('ProjectServicesPage', () => {
     stub({ project: project({ status: 'PENDING_DELETION', noDatabase: true }) });
     renderAt('/project/p1');
     expect(await screen.findByTestId('services-deletion-scheduled')).toHaveTextContent('on its due date');
+  });
+
+  test('a leaving project does not claim it has no functions or lost an app it could not list', async () => {
+    stub({ project: leaving, appsLeaving: true, functionsLeaving: true });
+    renderAt('/project/p1?service=app:api');
+    const notice = await screen.findByTestId('services-deletion-scheduled');
+    await screen.findByRole('link', { name: /Database/ });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(notice).toHaveTextContent('Its apps and other services are not listed while it waits.');
+    expect(screen.queryByRole('link', { name: /Functions/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('No functions yet')).not.toBeInTheDocument();
+    expect(screen.queryByText(/not in this project/)).not.toBeInTheDocument();
   });
 
   test('a project that is not leaving shows no deletion notice', async () => {
