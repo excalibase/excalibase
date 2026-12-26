@@ -157,6 +157,7 @@ func TestPreviousReleasePolicyEditIsRefusedWhileAnAccountHoldsTheDocument(t *tes
 
 // Down removes the table and the guard and leaves the previous schema; up again brings them back.
 func TestServiceAccountAttachmentsMigrationUpDownUp(t *testing.T) {
+	ownServer(t)
 	env := newIAMEnv(t)
 	account := seedServiceAccount(t, env.store, writeOrgID, "cycler")
 	mustExec(t, env.store, saGrantColumns+`($1, $2, 'ViewerAccess', NULL, '*')`, writeOrgID, account)

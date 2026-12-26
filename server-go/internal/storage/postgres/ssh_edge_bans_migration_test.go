@@ -18,6 +18,7 @@ const sshEdgeBansObjectsSQL = `SELECT (SELECT count(*) FROM pg_class WHERE relna
 // The edge-ban migration goes down cleanly, leaving none of its objects, and
 // comes up again with all ten.
 func TestSSHEdgeBansMigrationUpDownUp(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	count := func() int {
 		var objects int

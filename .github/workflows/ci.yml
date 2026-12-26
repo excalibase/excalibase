@@ -1047,7 +1047,8 @@ jobs:
   go-integration-images:
     name: Go Integration images
     runs-on: ubuntu-24.04
-    needs: [changes, go-lint]
+    # Beside the lint, not after it: the shards wait for both.
+    needs: [changes]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
     timeout-minutes: 30
     permissions:

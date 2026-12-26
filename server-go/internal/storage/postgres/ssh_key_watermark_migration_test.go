@@ -39,6 +39,7 @@ func versionBefore(t *testing.T, version int) uint {
 // The key watermark migration goes down cleanly, leaving none of its objects,
 // and comes up again with all four.
 func TestSSHKeyWatermarkMigrationUpDownUp(t *testing.T) {
+	ownServer(t)
 	store := testStore(t)
 	count := func() int {
 		var objects int
