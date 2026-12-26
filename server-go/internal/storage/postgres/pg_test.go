@@ -885,7 +885,7 @@ func TestPendingInvites(t *testing.T) {
 	store, userID := setupOrgTest(t)
 	ctx := uncheckedCtx()
 
-	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: userID})
+	seedOrgWithOwner(t, store, testOrgInv, userID)
 
 	expires := &domain.FlexTime{Time: time.Now().Add(time.Hour)}
 	if err := store.CreatePendingInvite(ctx, &domain.PendingInvite{

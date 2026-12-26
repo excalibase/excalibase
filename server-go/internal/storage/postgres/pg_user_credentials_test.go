@@ -146,6 +146,7 @@ func projectOf(userID string) string {
 func (p emailChangeProbe) parentsFor(userID string) {
 	p.t.Helper()
 	p.orgOwnedBy("org-"+userID, userID)
+	p.must(p.store.AddOrgMember(uncheckedCtx(), &domain.OrgMember{OrgID: "org-" + userID, UserID: userID, Role: domain.OrgRoleOwner, AddedBy: userID}))
 	p.file(`INSERT INTO service_accounts (id, org_id, name, created_by, created_at) VALUES ($1, $2, 'sa', $3, now())`, "sa-"+userID, "org-"+userID, userID)
 	p.file(`INSERT INTO projects (id, org_id) VALUES ($1, $2)`, projectOf(userID), "org-"+userID)
 	p.file(`INSERT INTO sites (id, project_id, name, hostname, created_by, created_at, updated_at, container_id) VALUES ($1, $2, $1, $1, $3, now(), now(), $2)`, "site-"+userID, projectOf(userID), userID)

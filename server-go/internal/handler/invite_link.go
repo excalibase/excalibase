@@ -52,6 +52,11 @@ func inviteErrorMessage(err error) string {
 	}
 }
 
+const (
+	errInviteBeyondSender = "you cannot invite somebody with more rights than you have; choose a lower role, or ask an owner"
+	errInviteNotAllowed   = "you may no longer invite people to this organization; ask an owner"
+)
+
 // createInviteLink files a pending invite and answers with its one-time link.
 // Only the token's hash is stored, so the link cannot be shown again; inviting
 // the same address again issues a fresh one.
@@ -70,7 +75,13 @@ func (h *OrgHandler) createInviteLink(w http.ResponseWriter, r *http.Request, or
 	if err := h.orgStore.CreatePendingInvite(r.Context(), &domain.PendingInvite{
 		OrgID: orgID, Email: email, Role: role, InvitedBy: inviter.ID,
 		TokenHash: hash, ExpiresAt: &domain.FlexTime{Time: expires},
-	}); err != nil {
+	}); errors.Is(err, storage.ErrBeyondActor) {
+		httpError(w, errInviteBeyondSender, http.StatusForbidden)
+		return
+	} else if errors.Is(err, storage.ErrActorNotAllowed) {
+		httpError(w, errInviteNotAllowed, http.StatusForbidden)
+		return
+	} else if err != nil {
 		httpError(w, "failed to create invite", http.StatusInternalServerError)
 		return
 	}

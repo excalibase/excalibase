@@ -60,7 +60,7 @@ func TestAcceptPendingInviteJoinsOnce(t *testing.T) {
 func TestAcceptPendingInviteRefusesAnExpiredInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
 	ctx := credgen.Unchecked(uncheckedCtx())
-	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
+	seedOrgWithOwner(t, store, testOrgInv, inviter)
 	addInvitee(t, store, "invitee-1")
 	seedAcceptableInvite(t, store, inviter, "hash-old", time.Now().Add(-time.Minute))
 
@@ -75,7 +75,7 @@ func TestAcceptPendingInviteRefusesAnExpiredInvite(t *testing.T) {
 func TestAcceptPendingInviteLeavesTheInviteForAnExistingMember(t *testing.T) {
 	store, inviter := setupOrgTest(t)
 	ctx := credgen.Unchecked(uncheckedCtx())
-	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
+	seedOrgWithOwner(t, store, testOrgInv, inviter)
 	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: testOrgInv, UserID: inviter, Role: "owner", AddedBy: inviter})
 	seedAcceptableInvite(t, store, inviter, "hash-m", time.Now().Add(time.Hour))
 

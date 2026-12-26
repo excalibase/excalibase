@@ -84,7 +84,8 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 	store, owner := setupOrgTest(t)
 	seedOrgWithOwner(t, store, "org-stress", owner)
 	seedOrgWithOwner(t, store, "org-stress-2", owner)
-	execWithoutTriggers(t, store, `DELETE FROM iam_attachments`)
+	// The owner keeps their rights: they give the roles below, and nobody gives more than they hold.
+	execWithoutTriggers(t, store, `DELETE FROM iam_attachments WHERE user_id <> $1`, owner)
 	workers := make([]string, stressWorkers)
 	for i := range workers {
 		workers[i] = fmt.Sprintf("u-stress-%d", i)

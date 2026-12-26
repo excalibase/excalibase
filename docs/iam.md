@@ -584,6 +584,7 @@ It needs `FEATURE_ACCESSKEYS` and `FEATURE_IAMENFORCE` on (400 while either is o
 
 Their sign-in and own access keys stop working for the organization, or are cut down to the new role, at once.
 Invites they sent that they may no longer send are cancelled in the same change.
+Nobody can invite with, or change a member to, a role that allows more than they may do themselves.
 
 Secret keys and database passwords they may have copied keep working until you revoke the keys (the project's
 **API keys** page) and reset the passwords (**Reset password**).
