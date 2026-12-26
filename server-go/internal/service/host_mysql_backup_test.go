@@ -437,3 +437,17 @@ func TestHostMySQLNeverStoresABinlogTheStreamCutShort(t *testing.T) {
 		t.Fatalf("stored %v", binlogs)
 	}
 }
+
+// Backups started within one second each get their own name: one that is taken already would be overwritten.
+func TestHostMySQLRunsOfOneSecondEachGetTheirOwnName(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	adapter := &HostMySQLBackupAdapter{now: func() time.Time { return at }}
+	runs := []hostMySQLRun{}
+	for _, want := range []string{"20260101-000000", "20260101-000001", "20260101-000002", "20260101-000003"} {
+		got := adapter.nextRunID(runs)
+		if got != want {
+			t.Fatalf("with %d runs the next is %s, want %s", len(runs), got, want)
+		}
+		runs = append(runs, hostMySQLRun{ID: got})
+	}
+}
