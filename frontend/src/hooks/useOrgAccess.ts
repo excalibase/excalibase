@@ -5,6 +5,8 @@ export interface OrgAccess {
   // True only when the server said so; while loading, on failure and for an unknown org it is false.
   can: (action: OrgAction) => boolean;
   isLoading: boolean;
+  // True once the server has answered: only then does a false `can` mean "not allowed".
+  isRead: boolean;
 }
 
 // Hides the buttons the signed-in person cannot use in an org. The answer is
@@ -17,5 +19,5 @@ export function useOrgAccess(orgId: string | undefined): OrgAccess {
     enabled: !!orgId,
     staleTime: 30_000,
   });
-  return { can: (action) => data?.[action] === true, isLoading };
+  return { can: (action) => data?.[action] === true, isLoading, isRead: data !== undefined };
 }

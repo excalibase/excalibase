@@ -122,6 +122,11 @@ describe('Access (IAM)', () => {
     expect(screen.queryByRole('tab', { name: 'Policies' })).not.toBeInTheDocument();
   });
 
+  test('someone who may not remove members is told so', async () => {
+    setup('/orgs/o1?tab=members', { actions: [] });
+    expect(await screen.findByText('You do not have permission to remove members.')).toBeInTheDocument();
+  });
+
   test('an unknown organization says so', async () => {
     setup('/orgs/o1?tab=members', { orgFail: true });
     expect(await screen.findByTestId('org-load-error')).toHaveTextContent('organization not found');

@@ -21,6 +21,7 @@ describe('useOrgAccess', () => {
     vi.mocked(api.get).mockResolvedValue({ data: { actions: { 'iam:InviteMember': true, 'org:Delete': false } } } as never);
     const { result } = renderHook(() => useOrgAccess('o1'), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.isRead).toBe(true);
     expect(api.get).toHaveBeenCalledWith('/orgs/o1/my-access');
     expect(result.current.can('iam:InviteMember')).toBe(true);
     expect(result.current.can('org:Delete')).toBe(false);
@@ -33,6 +34,7 @@ describe('useOrgAccess', () => {
     expect(result.current.can('iam:InviteMember')).toBe(false);
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.can('iam:InviteMember')).toBe(false);
+    expect(result.current.isRead).toBe(false);
   });
 
   test('asks nothing without an org', () => {
