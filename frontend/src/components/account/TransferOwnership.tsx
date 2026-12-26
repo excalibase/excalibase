@@ -56,7 +56,7 @@ export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwn
             </select>
           </label>
           <ReauthFields value={reauth} onChange={setReauth} twoStepOn={twoStepOn}
-            passwordHint="Signed up with Google or GitHub and never set a password? Set one through the reset link on the sign-in page first, then come back to transfer." />
+            passwordHint="Signed up with Google or GitHub and never set a password? Set one through the reset link on the sign-in page first, then come back to transfer 7 days later: ownership stays put for 7 days after a change of password, email or two-step sign-in." />
           <Button type="submit" disabled={busy || target === '' || reauth.password === ''}>
             {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Transfer ownership
           </Button>

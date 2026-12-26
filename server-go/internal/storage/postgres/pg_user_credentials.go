@@ -55,6 +55,8 @@ type revokeScope struct {
 	now      time.Time
 	// held is what the undo locked of the orgs it removes members from, before any credential.
 	held heldMembers
+	// returned are the organizations the account handed over since the cut-off, which the undo gives back.
+	returned []handedOverOrg
 }
 
 // credentialKind is one kind of credential an account holds or made, and how the undo takes it.
@@ -83,6 +85,7 @@ var userCredentialKinds = []credentialKind{
 	{[]string{"email_invites"}, counted(dropRecentEmailInvitesSQL, userAndSince, func(u *domain.StudioEmailRevert) *int { return &u.InvitesDropped })},
 	// After the invites: an accept holds the inviter's row before it spends its invite, so one in flight
 	// has either committed its grant or waits for this commit and finds its invite gone.
+	{[]string{"org_ownership_transfers"}, returnOwnership},
 	{[]string{"member_grants", "org_members", "iam_attachments", "project_members"}, takeGrants},
 	{[]string{"studio_identities"}, takeMovedIdentities},
 	{[]string{"studio_mfa", "studio_mfa_recovery_codes"}, takeRecentSecondStep},

@@ -13,6 +13,9 @@ const (
 	StudioSessionTTL = 12 * time.Hour
 	// StudioUndoReviewTTL is how long Studio shows the access changes an undo listed.
 	StudioUndoReviewTTL = 30 * 24 * time.Hour
+	// OwnershipHold is how long after a change of password, address or second step an account cannot hand an
+	// organization over: someone who took the account could otherwise give it away before the holder notices.
+	OwnershipHold = 7 * 24 * time.Hour
 )
 
 // The access changes an undo lists for review instead of rolling back.
@@ -97,6 +100,13 @@ type StudioEmailRevert struct {
 	MembersRemoved            int
 	LogDrainsRemoved          int
 	SecondStepRemoved         bool
+	// OwnershipReturned names the organizations the account had handed over, which are its own again.
+	OwnershipReturned []string
+	// DatabasesRestoring says another account's deletion had scheduled databases of those organizations,
+	// which are being brought back.
+	DatabasesRestoring bool
+	// OwnershipTaken names who each of those organizations was taken back from, to be told.
+	OwnershipTaken []TakenOwnership
 	// SDKKeys are the account's SDK keys and those of the members it removed; the auth service holds them,
 	// so they are revoked there after the commit. Each stays on the ledger, pending, until auth revokes it.
 	SDKKeys []SDKKeyMade
@@ -104,6 +114,12 @@ type StudioEmailRevert struct {
 	SDKKeysNotRevoked int
 	// Listed counts, by kind, the access changes the undo recorded for review instead of rolling back.
 	Listed map[string]int
+}
+
+// TakenOwnership is an organization an undo took back, and the address of the account that owned it until then.
+type TakenOwnership struct {
+	OrgName string
+	Email   string
 }
 
 // SDKKeyMade is an SDK key a Studio account made; excalibase-auth mints and keeps the key.

@@ -85,3 +85,5 @@ func (n *fakeNotifier) DeletionNowConfirm(_ context.Context, _, token string) er
 	n.nowTok = token
 	return nil
 }
+
+func (f *fakeStore) OwnsProject(context.Context, string, string) (bool, error) { return true, nil }

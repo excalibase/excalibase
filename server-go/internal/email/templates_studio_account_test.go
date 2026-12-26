@@ -100,6 +100,69 @@ func TestBuildStudioEmailRevertedEmail_SaysToSetANewPassword(t *testing.T) {
 	bodiesContain(t, removed, "two-step sign-in set up since the change was removed")
 }
 
+func TestStudioEmailRevertedNamesTheOrganizationsGivenBack(t *testing.T) {
+	data := StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password", ProductName: studioProduct}
+	without, err := BuildStudioEmailRevertedEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(without.TextBody, "owner again") || strings.Contains(without.HTMLBody, "owner again") {
+		t.Fatal("the mail speaks of ownership although none was given back")
+	}
+	data.OwnershipReturned = []string{"Team", "Shop"}
+	returned, err := BuildStudioEmailRevertedEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, returned, "You are the owner again of: Team, Shop.")
+}
+
+// The person an organization was taken from is told; its name, which a user chose, carries no markup or link.
+func TestBuildStudioOwnershipTakenBackEmail(t *testing.T) {
+	msg, err := BuildStudioOwnershipTakenBackEmail(StudioAccountMailData{UserEmail: studioNew, OrgName: "Team Shop", ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Tags["template"] != "studio_ownership_taken_back" || msg.Subject != "Ownership of Team Shop on "+studioProduct+" went back to its previous owner" {
+		t.Fatalf("tags %v subject %q", msg.Tags, msg.Subject)
+	}
+	bodiesContain(t, msg, "Team Shop", "went back to its previous owner", studioNew, "contact support")
+
+	long := "<b>Pay</b> http://evil.example/x\r\nBcc: " + strings.Repeat("a", 200)
+	hostile, err := BuildStudioOwnershipTakenBackEmail(StudioAccountMailData{UserEmail: studioNew, OrgName: long, ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{hostile.Subject, hostile.TextBody, hostile.HTMLBody} {
+		if strings.Contains(text, "<b>") || strings.Contains(text, "evil.example") || strings.Contains(text, strings.Repeat("a", 41)) {
+			t.Fatalf("the organization's name reached the mail as typed: %s", text)
+		}
+	}
+	nameless, err := BuildStudioOwnershipTakenBackEmail(StudioAccountMailData{UserEmail: studioNew, OrgName: "://", ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, nameless, "an organization")
+}
+
+func TestBuildStudioEmailRevertedEmail_CleansNamesAndSaysDatabasesComeBack(t *testing.T) {
+	data := StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password",
+		ProductName: studioProduct, OwnershipReturned: []string{"see http://evil.example"}}
+	without, err := BuildStudioEmailRevertedEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(without.TextBody, "evil.example") || strings.Contains(without.TextBody, "being restored") {
+		t.Fatalf("mail:\n%s", without.TextBody)
+	}
+	data.DatabasesRestoring = true
+	with, err := BuildStudioEmailRevertedEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, with, "are being restored", "stay paused until you resume them")
+}
+
 func TestStudioAccountMail_RefusesABadAddressOrLink(t *testing.T) {
 	cases := map[string]func() (Message, error){
 		"display name": func() (Message, error) {

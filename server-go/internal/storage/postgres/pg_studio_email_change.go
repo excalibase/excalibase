@@ -25,7 +25,7 @@ const (
 		WHERE token_hash = $1 AND user_id = $2 AND confirmed_at IS NULL AND expires_at > $3
 		AND NOT EXISTS (SELECT 1 FROM studio_email_changes done WHERE done.user_id = $2 AND done.confirmed_at IS NOT NULL AND done.reverted_at IS NULL AND done.revert_expires_at > $3)
 		RETURNING id, user_id, old_email, new_email, requested_at, expires_at`
-	moveUserEmailSQL = `UPDATE users SET email = $3, email_verified_at = $4, updated_at = $4
+	moveUserEmailSQL = `UPDATE users SET email = $3, email_verified_at = $4, updated_at = $4, security_changed_at = $4
 		WHERE id = $1 AND lower(email) = lower($2) AND kind = 'human'`
 	spendPasswordResetsSQL     = `UPDATE password_resets SET consumed_at = $2 WHERE user_id = $1 AND consumed_at IS NULL`
 	spendEmailVerificationsSQL = `UPDATE email_verifications SET consumed_at = $2 WHERE user_id = $1 AND consumed_at IS NULL`
@@ -34,7 +34,7 @@ const (
 		RETURNING id, user_id, old_email, new_email, requested_at, expires_at`
 	// The generation moves on in the statement that first locks the user row, so a credential
 	// made by a request that read the old one is refused, or lands before the revokes below run.
-	revertUserEmailSQL = `UPDATE users SET email = $3, email_verified_at = $4, password_hash = $5, updated_at = $4, credential_generation = credential_generation + 1
+	revertUserEmailSQL = `UPDATE users SET email = $3, email_verified_at = $4, password_hash = $5, updated_at = $4, security_changed_at = $4, credential_generation = credential_generation + 1
 		WHERE id = $1 AND lower(email) = lower($2) AND kind = 'human'`
 	// A provider account links to an existing one only by the address it holds,
 	// so every link made to the moved-to address goes with the undo.
@@ -154,6 +154,9 @@ func (s *Store) revertStudioEmailChange(ctx context.Context, revertHash, passwor
 		return nil, err
 	}
 	scope := revokeScope{changeID: change.ID, userID: change.UserID, newEmail: change.NewEmail, since: since.UTC(), now: now}
+	if scope.returned, err = lockHandedOverOrgs(ctx, tx, scope); err != nil {
+		return nil, err
+	}
 	if scope.held, err = lockAddedMembers(ctx, tx, scope); err != nil {
 		return nil, err
 	}

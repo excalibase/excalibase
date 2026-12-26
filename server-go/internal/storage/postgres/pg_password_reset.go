@@ -18,7 +18,7 @@ const (
 		RETURNING token_hash`
 	// The link reached the account's mailbox, which proves the address.
 	// The new generation refuses a session or a credential saved by anything that read the account before.
-	setResetPasswordSQL = `UPDATE users SET password_hash = $2, email_verified_at = COALESCE(email_verified_at, $3), updated_at = $3,
+	setResetPasswordSQL = `UPDATE users SET password_hash = $2, email_verified_at = COALESCE(email_verified_at, $3), updated_at = $3, security_changed_at = $3,
 		credential_generation = credential_generation + 1 WHERE id = $1`
 	dropPasswordlessSQL    = `DELETE FROM studio_passwordless_users WHERE user_id = $1`
 	endResetCredentialsSQL = `WITH gone AS (DELETE FROM access_tokens WHERE user_id = $1 AND status = 'active' RETURNING scopes)

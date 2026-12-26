@@ -47,7 +47,10 @@ func (s *Store) BeginStudioMFA(ctx context.Context, userID string) error {
 	return tx.Commit()
 }
 
-const moveGenerationSQL = `UPDATE users SET credential_generation = credential_generation + 1 WHERE id = $1`
+const (
+	moveGenerationSQL  = `UPDATE users SET credential_generation = credential_generation + 1, security_changed_at = $2 WHERE id = $1`
+	stampSecondStepSQL = `UPDATE users SET security_changed_at = $2 WHERE id = $1 AND EXISTS (SELECT 1 FROM studio_mfa m WHERE m.user_id = users.id AND m.enrolled_at IS NOT NULL)`
+)
 
 func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64, recoveryHashes []string, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -81,7 +84,7 @@ func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64,
 		}
 	}
 	// A sign-in that found the second step off can no longer save its session.
-	if _, err := tx.ExecContext(ctx, moveGenerationSQL, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, moveGenerationSQL, userID, now.UTC()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -93,6 +96,10 @@ func (s *Store) RemoveStudioMFA(ctx context.Context, userID string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// The account's row first, as every change of its sign-in takes it. A set-up never finished protected nothing.
+	if _, err := tx.ExecContext(ctx, stampSecondStepSQL, userID, time.Now().UTC()); err != nil {
+		return err
+	}
 	for _, table := range []string{"studio_mfa_challenges", "studio_mfa_recovery_codes", "studio_mfa"} {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, table), userID); err != nil {
 			return err

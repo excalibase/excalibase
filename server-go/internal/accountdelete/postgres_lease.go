@@ -16,8 +16,10 @@ const DefaultLease = time.Hour
 
 const (
 	claimSchedulingSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $2), busy_token = $3, busy_since = now() WHERE user_id = $1 AND status = 'pending' AND (busy_until IS NULL OR busy_until <= now()) RETURNING requested_at, queued_projects`
-	queueProjectSQL    = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $3), $3) WHERE user_id = $1 AND requested_at = $2 AND status = 'pending'`
-	unqueueProjectSQL  = `UPDATE account_deletions SET queued_projects = array_remove(queued_projects, $3) WHERE user_id = $1 AND requested_at = $2 AND status = 'pending'`
+	// A project that is gone has no other owner; its status is read next.
+	ownsProjectSQL    = `SELECT NOT EXISTS (SELECT 1 FROM database_instances d JOIN orgs o ON o.id = d.org_id WHERE d.project_id = $2 AND o.owner_id <> $1)`
+	queueProjectSQL   = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $3), $3) WHERE user_id = $1 AND requested_at = $2 AND status = 'pending'`
+	unqueueProjectSQL = `UPDATE account_deletions SET queued_projects = array_remove(queued_projects, $3) WHERE user_id = $1 AND requested_at = $2 AND status = 'pending'`
 	// The release locks the account's row, so it orders with a cancel, a restore's end and a request.
 	lockReleaseSQL = `SELECT status, requested_at = $2, COALESCE(busy_token = $3, false) FROM account_deletions WHERE user_id = $1 FOR UPDATE`
 	// Only the lease's own token ends it; a restoring row keeps its restore lease. busy_since stays: the last
@@ -58,6 +60,15 @@ func (s *PostgresStore) ClaimScheduling(ctx context.Context, userID string) (*Sc
 		return nil, fmt.Errorf("lease the deletion: %w", err)
 	}
 	return claim, nil
+}
+
+// OwnsProject says no other account owns the project's organization.
+func (s *PostgresStore) OwnsProject(ctx context.Context, userID, projectID string) (bool, error) {
+	var owns bool
+	if err := s.db.QueryRowContext(ctx, ownsProjectSQL, userID, projectID).Scan(&owns); err != nil {
+		return false, fmt.Errorf("read the project's owner: %w", err)
+	}
+	return owns, nil
 }
 
 // SetQueued adds the project to, or takes it off, the projects the deletion queued.

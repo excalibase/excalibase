@@ -151,7 +151,7 @@ func lockAddedMembers(ctx context.Context, tx *sql.Tx, scope revokeScope) (heldM
 		return nil, err
 	}
 	held := heldMembers{}
-	return held, held.lock(ctx, tx, added)
+	return held, held.lock(ctx, tx, withReturnedOwner(added, scope.returned, scope.userID))
 }
 
 // lock takes the locks of the added members it does not hold yet, an org at a time.
@@ -231,8 +231,8 @@ func takeGrants(ctx context.Context, tx *sql.Tx, scope revokeScope, undone *doma
 
 func removeGrantedMember(ctx context.Context, tx *sql.Tx, member addedMember, scope revokeScope, undone *domain.StudioEmailRevert) error {
 	org := scope.held[member.orgID]
-	// Judged as the member leaving the org: its last owner stays. No accountable owner is named: the undo
-	// takes back what a hijacked account added, ownership it handed on included.
+	// Judged as the member leaving the org: its last owner stays. No accountable owner is named: ownership
+	// the account handed on since the cut-off is already back with it (returnOwnership).
 	leaving := storage.MemberChange{OrgID: member.orgID, ActorID: member.userID, UserID: member.userID}
 	refused := storage.MemberChangeRefusal(org.roles, leaving, "", "")
 	if errors.Is(refused, storage.ErrLastOwner) {

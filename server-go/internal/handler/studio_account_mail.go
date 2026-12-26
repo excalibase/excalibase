@@ -86,9 +86,13 @@ func (m *StudioAccountMailer) AddressChanged(userID, oldEmail, newEmail, revertT
 // Reverted tells the restored address the change was undone and a new password is needed.
 func (m *StudioAccountMailer) Reverted(userID string, undone *domain.StudioEmailRevert) {
 	data := email.StudioAccountMailData{UserEmail: undone.Change.OldEmail, NewEmail: undone.Change.NewEmail, LinkURL: m.studioURL + studioForgotPath,
-		SecondStepRemoved: undone.SecondStepRemoved, Revoked: revokedCounts(undone), NotRevoked: notRevokedCount(undone),
+		SecondStepRemoved: undone.SecondStepRemoved, OwnershipReturned: undone.OwnershipReturned, DatabasesRestoring: undone.DatabasesRestoring, Revoked: revokedCounts(undone), NotRevoked: notRevokedCount(undone),
 		Listed: listedCounts(undone.Listed), ReviewURL: m.studioURL + studioSecurityPath}
 	m.send("studio_email_reverted", userID, data, email.BuildStudioEmailRevertedEmail)
+	for _, taken := range undone.OwnershipTaken {
+		m.send("studio_ownership_taken_back", userID, email.StudioAccountMailData{UserEmail: taken.Email, OrgName: taken.OrgName},
+			email.BuildStudioOwnershipTakenBackEmail)
+	}
 }
 
 // send builds and sends one mail in the background. Failures are logged by

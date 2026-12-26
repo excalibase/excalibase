@@ -47,9 +47,9 @@ func (s *Store) CreateUser(ctx context.Context, u *domain.User) error {
 // A new password moves the credential generation on, so what a sign-in or a
 // request read before it can no longer save a session or a credential.
 const (
-	setUserPasswordSQL = `UPDATE users SET password_hash = $2, updated_at = $3, credential_generation = credential_generation + 1
+	setUserPasswordSQL = `UPDATE users SET password_hash = $2, updated_at = $3, security_changed_at = $3, credential_generation = credential_generation + 1
 		WHERE lower(username) = lower($1) RETURNING id, credential_generation`
-	changeUserPasswordSQL = `UPDATE users SET password_hash = $2, updated_at = $3, credential_generation = credential_generation + 1
+	changeUserPasswordSQL = `UPDATE users SET password_hash = $2, updated_at = $3, security_changed_at = $3, credential_generation = credential_generation + 1
 		WHERE id = $1 AND credential_generation = $4 RETURNING id, credential_generation`
 )
 

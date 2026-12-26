@@ -18,6 +18,12 @@ type StudioAccountMailData struct {
 	IPAddress    string
 	// SecondStepRemoved says an undo removed a two-step sign-in set up since the change.
 	SecondStepRemoved bool
+	// OwnershipReturned names the organizations an undo gave back to the account.
+	OwnershipReturned []string
+	// DatabasesRestoring says databases of those organizations are being brought back from another account's deletion.
+	DatabasesRestoring bool
+	// OrgName is the organization taken back, in the mail to the account it was taken from.
+	OrgName string
 	// Revoked counts what else an undo took, one "<count> <kind>" per kind it took any of.
 	Revoked []string
 	// NotRevoked names the SDK keys an undo could not revoke, empty when there are none.
@@ -94,16 +100,25 @@ If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it 
 Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.
 `
 
-const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}{{if .Listed}} These access changes were not undone; review them on <a href="{{.ReviewURL}}">{{.ReviewURL}}</a>: {{range $i, $item := .Listed}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}</p>
+const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .OwnershipReturned}} You are the owner again of: {{range $i, $item := .OwnershipReturned}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .DatabasesRestoring}} Databases there that another account's deletion had scheduled for deletion are being restored; they stay paused until you resume them.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}{{if .Listed}} These access changes were not undone; review them on <a href="{{.ReviewURL}}">{{.ReviewURL}}</a>: {{range $i, $item := .Listed}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}</p>
 <p>Choose a new password at <a href="{{.LinkURL}}">{{.LinkURL}}</a> before you sign in again.</p>
 <p>If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.</p>
 ` + studioAccountHTMLClose
 
-const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}{{if .Listed}} These access changes were not undone; review them on {{.ReviewURL}}: {{range $i, $item := .Listed}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}
+const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .OwnershipReturned}} You are the owner again of: {{range $i, $item := .OwnershipReturned}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .DatabasesRestoring}} Databases there that another account's deletion had scheduled for deletion are being restored; they stay paused until you resume them.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}{{if .Listed}} These access changes were not undone; review them on {{.ReviewURL}}: {{range $i, $item := .Listed}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}
 
 Choose a new password at {{.LinkURL}} before you sign in again.
 
 If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.
+`
+
+const studioOwnershipTakenBackHTML = studioAccountHTMLOpen + `<p>Ownership of {{.OrgName}} on {{.ProductName}} went back to its previous owner, who undid a change to their account. You are no longer its accountable owner. This mail went to {{.UserEmail}}.</p>
+<p>If this was not expected, contact support.</p>
+` + studioAccountHTMLClose
+
+const studioOwnershipTakenBackText = `Ownership of {{.OrgName}} on {{.ProductName}} went back to its previous owner, who undid a change to their account. You are no longer its accountable owner. This mail went to {{.UserEmail}}.
+
+If this was not expected, contact support.
 `
 
 const studioSignInLinkedHTML = studioAccountHTMLOpen + `<p>{{.ProviderLabel}} sign-in was added to your {{.ProductName}} account ({{.UserEmail}}) on {{.LinkedAt}}. That {{.ProviderLabel}} account can now sign in to it.</p>
@@ -175,7 +190,30 @@ func BuildStudioEmailChangedEmail(d StudioAccountMailData) (Message, error) {
 
 // BuildStudioEmailRevertedEmail tells the restored address the change was undone and a new password is needed.
 func BuildStudioEmailRevertedEmail(d StudioAccountMailData) (Message, error) {
+	names := make([]string, len(d.OwnershipReturned))
+	for i, name := range d.OwnershipReturned {
+		names[i] = mailOrgName(name)
+	}
+	d.OwnershipReturned = names
 	return buildStudioAccountMail(d, true, studioEmailRevertedHTML, studioEmailRevertedText, accountSubject("A change of address was undone on your "), "studio_email_reverted")
+}
+
+// mailOrgName is an organization's name in a security mail: cut down as a project's name is, so a name
+// someone chose carries no markup and no link.
+func mailOrgName(name string) string {
+	if plain := PlainProjectName(name); plain != "" {
+		return plain
+	}
+	return "an organization"
+}
+
+// BuildStudioOwnershipTakenBackEmail tells the account an undo took an organization back from.
+func BuildStudioOwnershipTakenBackEmail(d StudioAccountMailData) (Message, error) {
+	d.OrgName = mailOrgName(d.OrgName)
+	subject := func(product string) string {
+		return "Ownership of " + d.OrgName + " on " + product + " went back to its previous owner"
+	}
+	return buildStudioAccountMail(d, false, studioOwnershipTakenBackHTML, studioOwnershipTakenBackText, subject, "studio_ownership_taken_back")
 }
 
 // BuildStudioSignInLinkedEmail tells an existing account that Google or GitHub can now sign in to it.
