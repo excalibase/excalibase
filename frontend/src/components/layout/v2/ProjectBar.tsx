@@ -13,6 +13,7 @@ import { usePopup } from './TopBar';
 import { ContainerBackLink, containerPath } from '../../containers/ContainerNav';
 import { containerOfDatabase, useProjectContainers } from '../../../api/projectContainers';
 import { useKnownSiblings } from '../../../api/projectDatabases';
+import { useProjectPages, type Destination } from './useProjectPages';
 
 // Org / Project ▾: the project list holds only projects of the person's own orgs.
 export function ProjectCrumb() {
@@ -72,6 +73,8 @@ interface Tab {
   readonly postgres?: boolean;
   // Left out of a phone's row, which holds four; the phone's menu lists every page.
   readonly wideOnly?: boolean;
+  // Sections of the project navigation listed in a second row while one of their pages is open.
+  readonly sections?: readonly string[];
 }
 
 // The project's own pages. What one service has (data, backups, metrics) is in its panel.
@@ -79,10 +82,11 @@ const TABS: readonly Tab[] = [
   { label: 'Services', to: '' },
   { label: 'Shared variables', to: 'variables' },
   // Logs of every service of the project, not only the database's: the page the Logs tab of a panel cannot replace.
-  { label: 'Logs', to: 'monitoring/logs' },
+  { label: 'Logs', to: 'monitoring/logs', sections: ['monitoring'] },
+  { label: 'Authentication', to: 'auth/users', postgres: true, wideOnly: true, sections: ['auth'] },
   { label: 'Realtime', to: 'realtime', postgres: true, wideOnly: true },
   { label: 'AI Tools', to: 'ai-tools', wideOnly: true },
-  { label: 'Settings', to: 'settings' },
+  { label: 'Settings', to: 'settings', sections: ['settings', 'api-keys'] },
 ];
 
 // Where a page of the project sits among the tabs; pages with no tab keep none selected.
@@ -95,25 +99,62 @@ function tabPath(projectId: string, to: string): string {
   return to ? `/project/${projectId}/${to}` : `/project/${projectId}`;
 }
 
+function currentMark(active: boolean, exact: boolean): 'page' | 'true' | undefined {
+  if (!active) return undefined;
+  return exact ? 'page' : 'true';
+}
+
+const sectionOf = (page: Destination) => page.key.split(':')[0];
+
+// The pages beside the open one. Without this row they would have no link on a computer, only the search.
+function useSiblingPages(projectId: string, pathname: string) {
+  const pages = useProjectPages(projectId);
+  const open = pages.find((page) => page.key !== 'home:' && `${pathname}/`.startsWith(`${page.to}/`));
+  const tab = open && TABS.find((t) => t.sections?.includes(sectionOf(open)));
+  const siblings = (tab?.sections ?? []).flatMap((section) => pages.filter((page) => sectionOf(page) === section));
+  return { tab, siblings };
+}
+
+function SiblingRow({ name, siblings, pathname }: { readonly name: string; readonly siblings: readonly Destination[]; readonly pathname: string }) {
+  return (
+    <nav aria-label={`${name} pages`} className="flex flex-shrink-0 flex-wrap gap-1 border-b border-border-primary bg-surface-card px-4 max-md:hidden">
+      {siblings.map((page) => {
+        const here = pathname.replace(/\/$/, '') === page.to;
+        return (
+          <GuardedLink key={page.key} to={page.to} aria-current={here ? 'page' : undefined}
+            className={cn('whitespace-nowrap px-3 py-2 text-xs', here ? 'font-medium text-text-primary' : 'text-text-secondary hover:text-text-primary')}>
+            {page.label.split(': ').at(-1)}
+          </GuardedLink>
+        );
+      })}
+    </nav>
+  );
+}
+
 // On a phone the menu button leads the same row, so the header stays two rows high.
 export function ProjectTabs({ leading }: { readonly leading?: ReactNode }) {
   const projectId = useRouteProjectId();
   const { pathname } = useLocation();
-  const active = activeTab(pathname, projectId);
+  const { tab: parent, siblings } = useSiblingPages(projectId, pathname);
+  const active = activeTab(pathname, projectId) ?? parent?.to;
+  const exact = activeTab(pathname, projectId) !== undefined;
   // Nothing is offered before the project says what it has.
   const { data: project } = useInstance(projectId);
   const postgres = project !== undefined && !project.noDatabase && !isMySQLProject(project);
   return (
-    <div className="flex flex-shrink-0 items-center border-b border-border-primary bg-surface-card max-md:pl-1">
-      {leading}
-      <nav aria-label="Project" className="flex min-w-0 flex-1 flex-wrap gap-1 px-4 max-md:flex-nowrap max-md:gap-0 max-md:overflow-x-auto max-md:px-0">
-        {TABS.filter((tab) => !tab.postgres || postgres).map((tab) => (
-          <GuardedLink key={tab.label} to={tabPath(projectId, tab.to)} aria-current={active === tab.to ? 'page' : undefined}
-            className={cn('whitespace-nowrap border-b-2 px-3 py-3 text-sm max-md:px-2', active === tab.to ? 'border-purple-500 text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary', tab.wideOnly && 'max-md:hidden')}>
-            {tab.label}
-          </GuardedLink>
-        ))}
-      </nav>
-    </div>
+    <>
+      <div className="flex flex-shrink-0 items-center border-b border-border-primary bg-surface-card max-md:pl-1">
+        {leading}
+        <nav aria-label="Project" className="flex min-w-0 flex-1 flex-wrap gap-1 px-4 max-md:flex-nowrap max-md:gap-0 max-md:overflow-x-auto max-md:px-0">
+          {TABS.filter((tab) => !tab.postgres || postgres).map((tab) => (
+            <GuardedLink key={tab.label} to={tabPath(projectId, tab.to)} aria-current={currentMark(active === tab.to, exact)}
+              className={cn('whitespace-nowrap border-b-2 px-3 py-3 text-sm max-md:px-2', active === tab.to ? 'border-purple-500 text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary', tab.wideOnly && 'max-md:hidden')}>
+              {tab.label}
+            </GuardedLink>
+          ))}
+        </nav>
+      </div>
+      {parent && siblings.length > 1 && <SiblingRow name={parent.label} siblings={siblings} pathname={pathname} />}
+    </>
   );
 }

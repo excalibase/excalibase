@@ -71,7 +71,7 @@ describe('ProjectShell', () => {
     const tabs = await screen.findByRole('navigation', { name: 'Project' });
     // EXC-1214: Realtime and AI Tools have a link, not only an address.
     await within(tabs).findByRole('link', { name: 'Realtime' });
-    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual(['Services', 'Shared variables', 'Logs', 'Realtime', 'AI Tools', 'Settings']);
+    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual(['Services', 'Shared variables', 'Logs', 'Authentication', 'Realtime', 'AI Tools', 'Settings']);
     expect(within(tabs).getByRole('link', { name: 'Realtime' })).toHaveAttribute('href', '/project/p1/realtime');
     expect(within(tabs).getByRole('link', { name: 'AI Tools' })).toHaveAttribute('href', '/project/p1/ai-tools');
     // A phone's row holds four: the other two are in its menu, which lists every page.
