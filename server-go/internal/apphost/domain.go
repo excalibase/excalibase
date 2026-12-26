@@ -103,6 +103,13 @@ func NormalizeCustomDomain(raw, platformDomain string) (string, error) {
 	}
 	registered, err := publicsuffix.EffectiveTLDPlusOne(host)
 	if err != nil || registered == host {
+		if !strings.Contains(host, ".") {
+			return "", fmt.Errorf("%w: %q is not a full domain name; give a host name such as www.example.com", ErrInvalidDomain, host)
+		}
+		// Never suggest a name that would be refused in turn.
+		if platformErr := CheckPlatformHost(host, []string{platformDomain}); platformErr != nil {
+			return "", platformErr
+		}
 		return "", fmt.Errorf("%w: %q is a registered domain or a public suffix; use a subdomain such as www.%s", ErrInvalidDomain, host, host)
 	}
 	platform := strings.ToLower(platformDomain)

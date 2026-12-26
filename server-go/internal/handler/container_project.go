@@ -180,6 +180,9 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
 				return
 			}
+			if !boundKeyNames(auth.GetToken(r.Context()), projects[i].ID, services) {
+				continue
+			}
 			views = append(views, containerView(r.Context(), &projects[i], withDatabaseStates(shownServices(visibleServices(list, org.ID, projects[i].ID, services)), states)))
 		}
 	}

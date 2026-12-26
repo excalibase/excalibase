@@ -49,6 +49,17 @@ describe('serverErrorMessage', () => {
       .toBe('Could not save: the server hit an error. Try again in a moment.');
   });
 
+  test('a fallback that is already a sentence is not glued into a second one', () => {
+    const fallback = 'Nothing was changed; try again in a moment.';
+    expect(serverErrorMessage(axiosFailure(502, ''), fallback))
+      .toBe('The server hit an error. Nothing was changed; try again in a moment.');
+    expect(serverErrorMessage(axiosFailure(undefined), fallback))
+      .toBe('The server could not be reached. Nothing was changed; try again in a moment.');
+    const slow = new AxiosError('timeout of 10ms exceeded', 'ECONNABORTED');
+    expect(serverErrorMessage(slow, fallback))
+      .toBe('The request took too long. It may still be running, so check before you try again.');
+  });
+
   test('a refusal without a reason falls back to the action', () => {
     expect(serverErrorMessage(axiosFailure(403, {}), 'Could not save')).toBe('Could not save');
   });

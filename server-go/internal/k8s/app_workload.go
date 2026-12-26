@@ -548,7 +548,8 @@ func buildAppDeployment(
 	}
 	// Zero included: an absent count means one to Kubernetes, restarting a stopped app.
 	replicas := int32(app.Replicas)
-	automount := false
+	// No Kubernetes Service addresses in the environment of customer code.
+	automount, serviceLinks := false, false
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      AppObjectName(app.Name),
@@ -569,6 +570,7 @@ func buildAppDeployment(
 					RuntimeClassName: &runtimeClass,
 					// Customer code that escapes must not find a cluster API token beside it.
 					AutomountServiceAccountToken: &automount,
+					EnableServiceLinks:           &serviceLinks,
 					SecurityContext:              podSecurityContext(),
 					Containers:                   []corev1.Container{container},
 				},

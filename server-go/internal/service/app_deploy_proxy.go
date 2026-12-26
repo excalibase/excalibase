@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -64,7 +65,7 @@ func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace st
 	}
 	newest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
 	if err != nil {
-		return fmt.Errorf("look up the newest deploy: %w", err)
+		return fmt.Errorf(errLookUpNewestDeploy, err)
 	}
 	if newest != nil {
 		if err := s.proxyGuard.Check(ctx, appSubjectWithCommand(app, newest.Config.Image, newest.Config.Env, newest.Config.Args, newest.Config.PreDeployCommand, actor, "resume")); err != nil {
@@ -76,6 +77,9 @@ func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace st
 
 func (s *AppDeployService) refusePausedImages(ctx context.Context, namespace string, app *apphost.App, actor string) error {
 	images, err := s.runtime.PausedAppImages(ctx, namespace, app.ID, app.Name)
+	if errors.Is(err, k8s.ErrAppNotPaused) {
+		return k8s.ErrAppNotPaused // the customer's answer, without our step in front of it
+	}
 	if err != nil {
 		return fmt.Errorf("read the images the paused workload would run: %w", err)
 	}

@@ -200,6 +200,9 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 		return nil
 	}
 	hardenDeno(updated, spec.RuntimeSecret)
+	// Here only, past the early return: this pod is being replaced anyway.
+	serviceLinks := false
+	updated.Spec.Template.Spec.EnableServiceLinks = &serviceLinks
 	runtimeClass := denoRuntimeClass(spec)
 	updated.Spec.Template.Spec.RuntimeClassName = &runtimeClass
 	updated.Spec.Template.Spec.Containers[0].Image = image
@@ -378,6 +381,8 @@ func buildDenoDeployment(namespace string, spec DenoRuntimeSpec) *appsv1.Deploym
 					// the k8s API — don't mount a service-account token it could pivot
 					// with if a function escapes its isolate (EXC-322).
 					AutomountServiceAccountToken: &falseVal,
+					// No Kubernetes Service addresses in the environment of tenant code.
+					EnableServiceLinks: &falseVal,
 					// A policy controller may fence a new pod only after it starts (EXC-622).
 					InitContainers: []corev1.Container{denoFenceContainer(spec.Image, spec.Tier)},
 					Containers:     []corev1.Container{buildDenoContainer(spec, allowed)},

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
@@ -96,13 +97,22 @@ func (h *ProvisioningHandler) visibleInstances(ctx context.Context, userID strin
 	for _, org := range orgs {
 		inOrg[org.ID] = true
 	}
+	token := auth.GetToken(ctx)
 	kept := []*domain.DatabaseInstance{}
 	for _, inst := range all {
-		if inOrg[inst.OrgID] && mayListDatabase(list, homes, inst.ProjectID) {
+		if inOrg[inst.OrgID] && auth.TokenBoundToProject(token, inst.ProjectID) && mayListDatabase(list, homes, inst.ProjectID) {
 			kept = append(kept, inst)
 		}
 	}
 	return kept, nil
+}
+
+// boundKeyNames is whether a caller's key may be told of this project: a key bound to one project hears only of
+// that one, whether it is bound to the project's id or to one of its databases.
+func boundKeyNames(token *domain.AccessToken, containerID string, services []domain.ProjectService) bool {
+	return auth.TokenBoundToProject(token, containerID) || slices.ContainsFunc(services, func(service domain.ProjectService) bool {
+		return service.Kind == domain.ServiceDatabase && auth.TokenBoundToProject(token, service.ID)
+	})
 }
 
 // visibleServices is the services of a container the policies, where they have a say, let the caller see: a
