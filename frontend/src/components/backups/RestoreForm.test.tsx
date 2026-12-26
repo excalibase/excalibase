@@ -251,3 +251,11 @@ describe('RestoreForm with nothing chosen says which backup it goes back to', ()
     expect(screen.queryByTestId('restore-latest')).toBeNull();
   });
 });
+
+describe('the latest backup of a run started by hand (EXC-1070)', () => {
+  test.each(['manual-20261224-101010', 'moco-backup-proj-abc-mysql-manual-20261224101010', 'scheduled-100001'])('is named by its date and time, not as %s', (id) => {
+    renderPage({ latestBackup: { id, at: '2026-12-24T10:10:10Z' } });
+    expect(screen.getByTestId('restore-latest')).toHaveTextContent(/Goes back to the backup from .*2026/);
+    expect(screen.getByTestId('restore-latest')).not.toHaveTextContent(/manual|moco|scheduled-/);
+  });
+});

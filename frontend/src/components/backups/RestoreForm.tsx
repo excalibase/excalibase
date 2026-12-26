@@ -14,6 +14,7 @@ import { toLocalInput, toZonedInstant } from '../../utils/zonedInstant';
 import { serverErrorCode, serverErrorMessage } from '../../utils/serverError';
 import { formatInstant } from '../../utils/instant';
 import { useProjectRoom, type ProjectRoom } from './useProjectRoom';
+import { shownBackupId } from '../../utils/backupName';
 
 type RestoreTone = 'pending' | 'ok' | 'error';
 
@@ -163,7 +164,7 @@ function LatestBackupNote({ latest, inPlace }: { readonly latest: LatestBackup |
   }
   return (
     <p data-testid="restore-latest" className="text-sm text-text-primary">
-      Goes back to the backup from {formatInstant(latest.at)} <span className="font-mono text-xs text-text-secondary">{latest.id}</span>.
+      Goes back to the backup from {formatInstant(latest.at)} <span className="font-mono text-xs text-text-secondary">{shownBackupId(latest.id)}</span>.
       {inPlace ? ' Everything written after that time is lost.' : ' Changes made after that time are not in the copy.'}
     </p>
   );

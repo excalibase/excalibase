@@ -20,22 +20,31 @@ const (
 	loginRuleInText = "pg_hba.conf"
 )
 
-// MigrationFailureText is a stored migration failure as a customer reads it: rows kept before EXC-1070 hold the
-// driver's own text. The server log had that text when it happened.
+// MigrationFailureText is a stored migration failure as a customer reads it: the database's sentence without the
+// driver's name in front, and rows kept before EXC-1070, which hold the driver's own report, in our words. The
+// server log had that text when it happened.
 func MigrationFailureText(stored string) string {
+	if ours, replaced := MigrationConnectionText(stored); replaced {
+		return ours
+	}
+	return strings.Replace(stored, databasePrefix, "", 1)
+}
+
+// MigrationConnectionText is our sentence for a failure that reports the connection rather than a statement.
+func MigrationConnectionText(stored string) (string, bool) {
 	for _, prefix := range lockStepPrefixes {
 		if strings.HasPrefix(stored, prefix) {
-			return dbconn.NotRun
+			return dbconn.NotRun, true
 		}
 	}
 	if strings.Contains(stored, databasePrefix) {
 		if strings.Contains(stored, loginRuleInText) {
-			return dbconn.Reported
+			return dbconn.Reported, true
 		}
-		return stored
+		return "", false
 	}
 	if connectionText.MatchString(stored) {
-		return dbconn.Lost
+		return dbconn.Lost, true
 	}
-	return stored
+	return "", false
 }

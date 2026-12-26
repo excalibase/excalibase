@@ -16,11 +16,12 @@ func TestAStoredMigrationFailureIsReadWithoutTheInside(t *testing.T) {
 		"write tcp 10.0.0.2:4000->10.0.0.9:5432: write: broken pipe":                              dbconn.Lost,
 		"open connection: x509: certificate is valid for db.internal, not other":                  dbconn.Lost,
 		`pq: no pg_hba.conf entry for host "10.0.0.2", user "app", database "app", no encryption`: dbconn.Reported,
-		// The customer's own statement and our own sentences stay as they are.
-		`pq: syntax error at or near "dial tcp "`:    `pq: syntax error at or near "dial tcp "`,
-		`pq: relation "nope" does not exist`:         `pq: relation "nope" does not exist`,
-		"Nothing was applied. Run it again.":         "Nothing was applied. Run it again.",
-		"create the lookup table first: no columns.": "create the lookup table first: no columns.",
+		// The database's sentence and our own stay, without the driver's name in front (EXC-1070).
+		`pq: syntax error at or near "dial tcp "`:      `syntax error at or near "dial tcp "`,
+		`pq: relation "nope" does not exist`:           `relation "nope" does not exist`,
+		`statement 2: pq: duplicate key value "pq: x"`: `statement 2: duplicate key value "pq: x"`,
+		"Nothing was applied. Run it again.":           "Nothing was applied. Run it again.",
+		"create the lookup table first: no columns.":   "create the lookup table first: no columns.",
 		"": "",
 	} {
 		record := MigrationRecord{ErrorMessage: stored, Output: stored}

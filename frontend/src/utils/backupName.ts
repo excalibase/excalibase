@@ -1,7 +1,7 @@
 import { formatWhen } from '../components/containers/appCopy';
 
-// A MySQL run started as a job is filed under a name the platform made: it says nothing to a customer.
-const PLATFORM_NAMED = /^moco-backup-/;
+// A MySQL run is filed under a name the platform made: it is named by its date and time.
+const PLATFORM_NAMED = /^(moco-backup-|manual-\d{8}-\d{6}$|scheduled-\d+$)/;
 
 // The id a customer may read under a backup, or nothing for a name of the platform's own.
 export const shownBackupId = (id: string): string | undefined => (PLATFORM_NAMED.test(id) ? undefined : id);

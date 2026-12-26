@@ -22,7 +22,7 @@ func runFailure(id, projectID string, execErr error) error {
 	text, broken := dbconn.Connection(execErr)
 	if !broken {
 		// A failure dbconn has no kind for, a refused certificate or login, is known by its words.
-		if text = domain.MigrationFailureText(execErr.Error()); text == execErr.Error() {
+		if text, broken = domain.MigrationConnectionText(execErr.Error()); !broken {
 			return execErr
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/go-chi/chi/v5"
 )
@@ -28,7 +29,7 @@ func (h *MetricsHandler) GetCurrent(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, metrics)
+	writeJSON(w, copyNamesForCaller(r.Context(), *metrics))
 }
 
 func (h *MetricsHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
@@ -44,5 +45,10 @@ func (h *MetricsHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, history)
+	shown := *history
+	shown.Metrics = make([]domain.DatabaseMetrics, len(history.Metrics))
+	for i, sample := range history.Metrics {
+		shown.Metrics[i] = copyNamesForCaller(r.Context(), sample)
+	}
+	writeJSON(w, shown)
 }

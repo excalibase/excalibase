@@ -76,7 +76,7 @@ func (h *BackupHandler) Copy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.recordCopy(r, job, body)
-	writeJSON(w, job)
+	writeJSON(w, h.scrubbedJob(job, inst.Namespace))
 }
 
 // copySource reads the source project and refuses a copy it cannot give,

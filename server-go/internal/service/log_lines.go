@@ -38,7 +38,11 @@ func logFetchLines(search LogSearch) int {
 // customerText hides taken out, and then the term filters what is left, so a search cannot tell a hidden word from an absent one (EXC-1072).
 // newestFirst says which end of the lines is the newest, the end the cut keeps.
 func publicLogLines(raw string, search LogSearch, newestFirst bool) string {
-	shown := filterLogLines(customerText(customerLogLines(raw, search.singleHost, (*logReader).customer, newestFirst)), search.Term)
+	logged := runtimeLogError.ReplaceAllString(raw, "")
+	shown := filterLogLines(customerText(customerLogLines(logged, search.singleHost, (*logReader).customer, newestFirst)), search.Term)
+	if shown == "" && search.Term == "" && logged != raw {
+		return logsGone + "\n"
+	}
 	return cutLogLines(shown, clampLogLines(search.Lines), newestFirst)
 }
 
