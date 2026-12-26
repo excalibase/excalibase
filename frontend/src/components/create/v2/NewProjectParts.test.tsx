@@ -90,3 +90,11 @@ describe('the MySQL card says what MySQL has (EXC-1215)', () => {
     expect(card?.text).not.toContain('APIs are not available');
   });
 });
+
+describe('the image card is marked Alpha', () => {
+  test('with the sentence, and no other card but MySQL has one', () => {
+    const cards = startCards({ mysql: true, apps: true, sites: true, documentDbReason: null });
+    expect(cards.find((c) => c.start === 'image')?.mark).toEqual({ stage: 'alpha', note: 'Apps are in alpha, an early stage: things can change or stop working for a while, so do not run anything important on them yet.' });
+    expect(cards.filter((c) => c.mark).map((c) => [c.start, c.mark?.stage])).toEqual([['mysql', 'beta'], ['image', 'alpha']]);
+  });
+});

@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
@@ -20,6 +21,7 @@ import { useProjectGate } from '../../hooks/useProjectGate';
 import { containerOfDatabase, useProjectContainers, type ProjectContainer } from '../../api/projectContainers';
 import { formatInstant, parseInstant } from '../../utils/instant';
 import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
+import { APPS_STAGE, type Stage } from '../../utils/stage';
 
 interface ProjectRow {
   project: DatabaseInstance;
@@ -57,11 +59,25 @@ function containerColumn(containers: readonly ProjectContainer[]): Column<Projec
   };
 }
 
-// The database is named first in what a project contains, so a MySQL one is marked after that part.
+// MySQL is in beta and Apps in alpha: the part of what a project contains that names one of them is marked.
+const APPS_PART = /^\d+ apps?$/;
+
 function Contains({ row }: { readonly row: ProjectRow }) {
-  if (row.project.noDatabase || !isMySQLProject(row.project)) return row.contains;
-  const [database, ...rest] = row.contains.split(' + ');
-  return <span>{database} <BetaMark />{rest.map((part) => ` + ${part}`).join('')}</span>;
+  const mysql = !row.project.noDatabase && isMySQLProject(row.project);
+  const stageOf = (part: string, index: number): Stage | undefined => {
+    // The database is named first, so a MySQL one is the first part.
+    if (mysql && index === 0) return 'beta';
+    return APPS_PART.test(part) ? APPS_STAGE.stage : undefined;
+  };
+  const parts = row.contains.split(' + ').map((part, index) => ({ part, stage: stageOf(part, index) }));
+  if (parts.every(({ stage }) => !stage)) return row.contains;
+  return (
+    <span>
+      {parts.map(({ part, stage }, index) => (
+        <Fragment key={part}>{index > 0 && ' + '}{part}{stage && <>{' '}<BetaMark stage={stage} /></>}</Fragment>
+      ))}
+    </span>
+  );
 }
 
 function columns(now: Date, containers: readonly ProjectContainer[] | undefined): Column<ProjectRow>[] {

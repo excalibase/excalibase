@@ -1,4 +1,5 @@
 import type { ProjectServices } from '../useProjectServices';
+import { APPS_STAGE, FUNCTIONS_STAGE, type StageNote } from '../../../../utils/stage';
 
 // 'sibling' is another database beside the one the project has.
 export type AddKind = 'database' | 'app' | 'site' | 'functions' | 'storage' | 'sibling';
@@ -9,13 +10,15 @@ export interface AddChoice {
   readonly detail: string;
   // What the footer button says for this choice.
   readonly cta: string;
+  // Marked "Alpha" or "Beta" beside its name, with a sentence saying what that means.
+  readonly mark?: StageNote;
 }
 
 const ALL: readonly AddChoice[] = [
   { kind: 'database', label: 'Database', detail: 'Postgres, MySQL (Beta) or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.', cta: 'Create database' },
-  { kind: 'app', label: 'App from an image', detail: 'Run a container your CI builds. Next: image, port and variables.', cta: 'Continue' },
+  { kind: 'app', label: 'App from an image', detail: 'Run a container your CI builds. Next: image, port and variables.', cta: 'Continue', mark: APPS_STAGE },
   { kind: 'site', label: 'Static site', detail: 'Upload a build folder or connect a repo.', cta: 'Continue' },
-  { kind: 'functions', label: 'Function', detail: 'An edge function on a URL or a schedule.', cta: 'Continue' },
+  { kind: 'functions', label: 'Function', detail: 'An edge function on a URL or a schedule.', cta: 'Continue', mark: FUNCTIONS_STAGE },
   { kind: 'storage', label: 'Storage bucket', detail: 'Files with public or signed links. S3 compatible. One step.', cta: 'Create bucket' },
   { kind: 'sibling', label: 'Another database', detail: 'A second database in this project, with its own data and login. Next: engine and name.', cta: 'Continue' },
 ];

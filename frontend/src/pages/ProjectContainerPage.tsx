@@ -13,6 +13,7 @@ import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
 import { BetaMark } from '../components/ui/v2/BetaMark';
 import { MYSQL_BETA_NOTE } from '../utils/engine';
+import { APPS_STAGE, FUNCTIONS_STAGE, type Stage } from '../utils/stage';
 import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { serviceStatusLabel } from '../components/services/serviceStatus';
@@ -52,6 +53,7 @@ const NO_DATABASE = 'NO_DATABASE';
 export const ADD_DENIED = 'Only an owner or admin can add a database.';
 
 const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
+const KIND_STAGES: Readonly<Record<string, Stage>> = { app: APPS_STAGE.stage, functions: FUNCTIONS_STAGE.stage };
 const databasesFirst = (services: readonly ContainerService[]): ContainerService[] =>
   [...services].sort((a, b) => Number(b.kind === DATABASE) - Number(a.kind === DATABASE));
 
@@ -116,6 +118,7 @@ function ServiceRow({ service, database, readers, readersFailed }: ServiceRowPro
         <span className="flex items-center gap-3">
           <span className="text-xs uppercase tracking-wide text-text-tertiary w-20">
             {kindLabel(service.kind)}
+            {KIND_STAGES[service.kind] && <BetaMark stage={KIND_STAGES[service.kind]} />}
           </span>
           {name}
         </span>

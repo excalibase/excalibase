@@ -337,3 +337,29 @@ describe('storage panel', () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe('apps are marked Alpha and functions Beta on their panels, sites and storage are not', () => {
+  const head = () => within(screen.getByTestId('service-panel').querySelector('header')!.parentElement!);
+
+  test("an app's panel", async () => {
+    renderPanel({ kind: 'app', id: 'api' }, 'deploys');
+    expect(await screen.findByRole('heading', { name: 'api' })).toBeInTheDocument();
+    expect(head().getByText('Alpha')).toBeVisible();
+    expect(head().getByRole('note')).toHaveTextContent('Apps are in alpha, an early stage: things can change or stop working for a while, so do not run anything important on them yet.');
+  });
+
+  test('the functions panel', async () => {
+    vi.mocked(api.get).mockImplementation(((url: string) => (url.includes('/functions') ? Promise.resolve({ data: [] }) : route(url))) as never);
+    renderPanel({ kind: 'functions' }, 'functions');
+    expect(await screen.findByRole('tab', { name: 'Functions' })).toBeInTheDocument();
+    expect(head().getByText('Beta')).toBeVisible();
+    expect(head().getByRole('note')).toHaveTextContent('Functions are in beta. They work, and we are still improving them.');
+  });
+
+  test.each([[{ kind: 'site', id: 'web' } as ServiceRef, 'deploys', 'web'], [{ kind: 'storage', id: 'avatars' } as ServiceRef, 'objects', 'avatars']])('%o has no mark', async (service, tab, name) => {
+    renderPanel(service, tab);
+    expect(await screen.findByRole('heading', { name })).toBeInTheDocument();
+    expect(screen.queryByText(/^(Alpha|Beta)$/)).toBeNull();
+    expect(screen.queryByText(/in (alpha|beta)/)).toBeNull();
+  });
+});

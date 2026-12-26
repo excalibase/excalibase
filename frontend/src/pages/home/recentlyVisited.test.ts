@@ -94,6 +94,13 @@ describe('describeVisit', () => {
     expect(describeVisit('/project/p1/containers/a7', projects)?.title).toBe('Reading list › Containers');
   });
 
+  test('apps pages are alpha and functions pages beta, a site or a tables page is not', () => {
+    expect(describeVisit('/project/p1/containers/a7', projects)?.mark).toBe('alpha');
+    expect(describeVisit('/project/p1/edge-functions', projects)?.mark).toBe('beta');
+    expect(describeVisit('/project/p1/sites/s1', projects)?.mark).toBeUndefined();
+    expect(describeVisit('/project/p1/database/functions', projects)?.mark).toBeUndefined();
+  });
+
   test('a project that is gone is dropped once projects are known, kept while they load', () => {
     expect(describeVisit('/project/zzz', projects)).toBeNull();
     expect(describeVisit('/project/zzz', undefined)?.title).toBe('zzz');

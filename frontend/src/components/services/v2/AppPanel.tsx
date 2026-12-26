@@ -10,6 +10,7 @@ import { AppVariablesTab } from './app/AppVariablesTab';
 import { appCardStatus } from './cardStatus';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
+import { APPS_STAGE } from '../../../utils/stage';
 
 const POLL_MS = 2000;
 
@@ -67,7 +68,7 @@ export function AppPanel({ projectId, appId, tab, onTab, onClose }: AppPanelProp
     );
   }
   return (
-    <PanelFrame title={app.name} subtitle={app.image} status={appCardStatus(app, deploys)} tabsLabel="App" tabs={tabsFor('app')} tab={tab} onTab={onTab} onClose={onClose} idPrefix="app">
+    <PanelFrame title={app.name} subtitle={app.image} status={appCardStatus(app, deploys)} mark={APPS_STAGE.stage} note={APPS_STAGE.note} tabsLabel="App" tabs={tabsFor('app')} tab={tab} onTab={onTab} onClose={onClose} idPrefix="app">
       <TabBody tab={tab} projectId={projectId} app={app} deploys={deploys} onClose={onClose} />
     </PanelFrame>
   );

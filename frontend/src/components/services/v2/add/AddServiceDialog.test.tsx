@@ -300,3 +300,24 @@ describe('another database from Add a service (EXC-1214)', () => {
     expect(screen.queryByTestId('add-another-database-admin-only')).not.toBeInTheDocument();
   });
 });
+
+describe('Apps are marked Alpha and Functions Beta in Add a service', () => {
+  const card = (value: string) => screen.getAllByRole('radio').find((r) => (r as HTMLInputElement).value === value)!.parentElement!;
+
+  test('on their two cards, with the sentence, and on no other card', () => {
+    setup();
+    expect(card('app')).toHaveTextContent('Alpha');
+    expect(card('app')).toHaveTextContent('Apps are in alpha, an early stage: things can change or stop working for a while, so do not run anything important on them yet.');
+    expect(card('functions')).toHaveTextContent('Beta');
+    expect(card('functions')).toHaveTextContent('Functions are in beta. They work, and we are still improving them.');
+    for (const other of ['database', 'site', 'storage']) expect(card(other)).not.toHaveTextContent(/are in (alpha|beta)/);
+  });
+
+  test('on the second step of an app', async () => {
+    const { user } = setup({ kind: 'app' });
+    await user.type(screen.getByLabelText('Name'), 'api');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    const dialog = screen.getByRole('dialog', { name: 'App from an image' });
+    expect(dialog.querySelector('[data-dialog-header]')).toHaveTextContent('Alpha');
+  });
+});

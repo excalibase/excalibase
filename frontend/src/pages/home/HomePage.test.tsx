@@ -209,6 +209,11 @@ describe('Home', () => {
 });
 
 describe('Recently visited widget, MySQL', () => {
+  test('marks an app page Alpha beside its title, not beside the engine', () => {
+    render(<MemoryRouter><RecentlyVisitedWidget visits={[{ to: '/a', title: 'shop › Containers', kind: 'Postgres', mark: 'alpha' }]} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: /shop/ })).toHaveTextContent(/^shop › Containers AlphaPostgres$/);
+  });
+
   test('marks a MySQL page Beta and leaves the others alone', () => {
     render(<MemoryRouter><RecentlyVisitedWidget visits={[{ to: '/a', title: 'shop › Tables', kind: 'MySQL' }, { to: '/b', title: 'desk › Tables', kind: 'Postgres' }]} /></MemoryRouter>);
     expect(screen.getByRole('link', { name: /shop/ })).toHaveTextContent('MySQL Beta');

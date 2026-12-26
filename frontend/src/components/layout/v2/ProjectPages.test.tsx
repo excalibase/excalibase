@@ -34,6 +34,16 @@ async function renderPages(accountRole: string, orgRole: string) {
   });
 }
 
+describe('the Beta mark in the project page list', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('is on Edge Functions and not on Settings', async () => {
+    await renderPages('user', 'owner');
+    expect(screen.getByRole('link', { name: 'Edge Functions Beta' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Settings' })).not.toHaveTextContent('Beta');
+  });
+});
+
 describe('the Secrets (vault) entry of the project menu', () => {
   beforeEach(() => vi.clearAllMocks());
 

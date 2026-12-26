@@ -32,7 +32,7 @@ export function RecentlyVisitedWidget({ visits }: { readonly visits: readonly Vi
           {visits.map((visit) => (
             <li key={visit.to} className="border-b border-border-primary last:border-0">
               <Link to={visit.to} className="flex justify-between gap-3 py-2 text-text-primary hover:underline">
-                <span>{visit.title}</span><span className="text-text-secondary">{visit.kind}{visit.kind === 'MySQL' && <>{' '}<BetaMark /></>}</span>
+                <span>{visit.title}{visit.mark && <>{' '}<BetaMark stage={visit.mark} /></>}</span><span className="text-text-secondary">{visit.kind}{visit.kind === 'MySQL' && <>{' '}<BetaMark /></>}</span>
               </Link>
             </li>
           ))}

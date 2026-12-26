@@ -4,6 +4,7 @@ import { LoadingRows } from '../project/v2/ProjectPage';
 import { useAppHostingEnabled } from '../../hooks/useDeploymentMode';
 import { cn } from '../../utils/cn';
 import type { Tone } from './appCopy';
+import type { StageNote } from '../../utils/stage';
 
 const TONE_STYLE: Record<Tone, string> = {
   neutral: 'border-border-secondary text-text-secondary',
@@ -41,12 +42,13 @@ interface PageHeaderProps {
   readonly title: string;
   readonly subtitle: string;
   readonly actions?: React.ReactNode;
+  readonly mark?: StageNote;
 }
 
-export function ContainersHeader({ title, subtitle, actions }: PageHeaderProps) {
+export function ContainersHeader({ title, subtitle, actions, mark }: PageHeaderProps) {
   return (
     <div className="mb-6">
-      <PageHeader title={title} description={subtitle} actions={actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>} />
+      <PageHeader title={title} description={subtitle} mark={mark} actions={actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>} />
     </div>
   );
 }

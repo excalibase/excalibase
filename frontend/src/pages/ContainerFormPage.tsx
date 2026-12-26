@@ -1,4 +1,5 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { APPS_STAGE } from '../utils/stage';
 import {
   apiErrorMessage,
   useApp,
@@ -48,7 +49,7 @@ function CreateForm({ projectId, tier, databaseName, choices, mysql, headless }:
 
   return (
     <>
-      {!headless && <ContainersHeader title="New container" subtitle={NEW_CONTAINER_NOTE} />}
+      {!headless && <ContainersHeader title="New container" subtitle={NEW_CONTAINER_NOTE} mark={APPS_STAGE} />}
       {isTrustRequired(create.error) && <div className="mb-4"><VerifyAccountCard /></div>}
       <AppForm
         registryCredentialsHref={`/project/${projectId}/containers#registry-credentials`}
@@ -85,6 +86,7 @@ function EditForm({ projectId, app, databaseName, choices, mysql }: FormProps & 
     <>
       <ContainersHeader
         title={`Edit ${app.name}`}
+        mark={APPS_STAGE}
         subtitle="Changes take effect on the next deploy."
       />
       <AppForm

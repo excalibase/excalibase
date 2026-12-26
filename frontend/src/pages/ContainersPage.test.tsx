@@ -73,6 +73,13 @@ describe('ContainersPage', () => {
     vi.mocked(api.get).mockReset();
   });
 
+  test('the page is marked Alpha with the sentence', async () => {
+    renderPage();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Containers' })).toBeInTheDocument();
+    expect(screen.getByText('Alpha')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Apps are in alpha, an early stage: things can change or stop working for a while, so do not run anything important on them yet.');
+  });
+
   test('offers the templates gallery beside a new container', async () => {
     renderPage();
     expect(await screen.findByTestId('containers-templates')).toHaveAttribute(

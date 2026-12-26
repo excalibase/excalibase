@@ -8,6 +8,7 @@ import { DOCS_LINKS, shellNav } from './navV2';
 import { useProjectPages, type Destination } from './useProjectPages';
 import { containerPath } from '../../containers/ContainerNav';
 import { useProjectContainers } from '../../../api/projectContainers';
+import { BetaMark } from '../../ui/v2/BetaMark';
 
 const ITEM = 'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary cursor-pointer data-[selected=true]:bg-purple-500/10 data-[selected=true]:text-purple-400';
 const GROUP = '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-text-tertiary';
@@ -106,6 +107,7 @@ export function CommandPalette({ open, onOpenChange, noProject = false }: Palett
             {pages.map((d) => (
               <Command.Item key={d.key} value={`project ${d.label}`} onSelect={() => go(d.to)} className={ITEM}>
                 <Compass className="w-4 h-4" aria-hidden="true" /> {d.label}
+                {d.mark && <>{' '}<BetaMark stage={d.mark} /></>}
               </Command.Item>
             ))}
           </Command.Group>

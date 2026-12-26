@@ -85,6 +85,14 @@ describe('ProjectContainerPage', () => {
     expect(row).not.toHaveTextContent('Active');
   });
 
+  test('an app row is marked Alpha, a database row is not', async () => {
+    world.container = { ...base, services: [db('ACTIVE'), app] };
+    renderPage();
+    const rows = await screen.findAllByTestId('service-row');
+    expect(rows[0]).not.toHaveTextContent(/Alpha|Beta/);
+    expect(rows[1]).toHaveTextContent('AppAlpha');
+  });
+
   test('a database scheduled for deletion says so in words, not as Pending_deletion', async () => {
     world.container = { ...base, services: [db('PENDING_DELETION')] };
     renderPage();

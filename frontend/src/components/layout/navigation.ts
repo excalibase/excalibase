@@ -37,6 +37,7 @@ import {
   Radio,
 } from 'lucide-react';
 import type { Feature } from '../../hooks/useDeploymentMode';
+import type { Stage } from '../../utils/stage';
 
 export interface NavItem {
   label: string;
@@ -68,6 +69,8 @@ export interface NavSection {
   postgresOnly?: boolean;
   // Shown to platform staff and to project admins and owners; the server refuses everyone else (EXC-761).
   adminOnly?: boolean;
+  // Marked "Alpha" or "Beta" wherever the section is offered.
+  mark?: Stage;
 }
 
 export interface NavCapabilities {
@@ -120,7 +123,7 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Mongo Users', icon: UserCog, to: 'database/mongo-users', documentDbOnly: true, mysqlUnavailable: MYSQL_REASONS.documentDb },
     ],
   },
-  { key: 'containers', label: 'Containers', icon: Container, to: 'containers', requires: 'appHosting' },
+  { key: 'containers', label: 'Containers', icon: Container, to: 'containers', requires: 'appHosting', mark: 'alpha' },
   { key: 'sites', label: 'Sites', icon: Globe, to: 'sites', requires: 'sites' },
   {
     key: 'auth',
@@ -132,7 +135,7 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Settings', icon: Settings, to: 'auth/settings' },
     ],
   },
-  { key: 'edge-functions', label: 'Edge Functions', icon: Code2, to: 'edge-functions', unlessOff: 'functions' },
+  { key: 'edge-functions', label: 'Edge Functions', icon: Code2, to: 'edge-functions', unlessOff: 'functions', mark: 'beta' },
   // Temporarily hidden — pending integration with excalibase-rest/watcher/serverless
   // { key: 'api', label: 'API', icon: Globe, to: 'api' },
   { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime', postgresOnly: true },

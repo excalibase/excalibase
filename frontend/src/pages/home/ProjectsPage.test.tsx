@@ -46,8 +46,19 @@ describe('Projects page', () => {
       projects: [project('shop', { databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.10' }), project('plain', { postgresVersion: '16' })],
       apps: { shop: [{ id: 'a1', name: 'api', status: 'ACTIVE' }] },
     }, <ProjectsPage />);
-    await waitFor(() => expect(screen.getByRole('row', { name: /shop/ })).toHaveTextContent('MySQL 8.4.10 Beta + 1 app'));
+    await waitFor(() => expect(screen.getByRole('row', { name: /shop/ })).toHaveTextContent('MySQL 8.4.10 Beta + 1 app Alpha'));
     expect(screen.getByRole('row', { name: /plain/ })).not.toHaveTextContent('Beta');
+  });
+
+  test('the apps of a project are marked Alpha; a site and Postgres are not', async () => {
+    mountWith({
+      projects: [project('web', { postgresVersion: '16' })],
+      apps: { web: [{ id: 'a1', name: 'api', status: 'ACTIVE' }] },
+      sites: { web: [{ id: 's1', name: 'blog' }] },
+    }, <ProjectsPage />);
+    await waitFor(() => expect(screen.getByRole('row', { name: /web/ })).toHaveTextContent('Postgres 16 + 1 app Alpha + 1 site'));
+    expect(screen.getAllByText('Alpha')).toHaveLength(1);
+    expect(screen.queryByText('Beta')).toBeNull();
   });
 
   test('filters by name, status and what the project contains', async () => {
