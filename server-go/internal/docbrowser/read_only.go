@@ -24,8 +24,8 @@ const (
 var (
 	ErrReadOnly = errors.New("The database is not taking changes right now.") //nolint:staticcheck // shown to the user as written
 	// The two holds are said in the words of the disk alert and its banner.
-	ErrDiskFull     = errors.New("The database is read-only because its disk is nearly full. Reading data and signing in to your app still work; writing is refused. Contact us and we will help you free space, make the disk larger on a paid plan, or move the database to a plan with a bigger disk.") //nolint:staticcheck // shown to the user as written
-	ErrDiskFullOurs = errors.New("The database is read-only because files of ours, not your data, filled its disk. This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything.")                                                                        //nolint:staticcheck // shown to the user as written
+	ErrDiskFull     = errors.New("The database is read-only because its disk is nearly full. Reading data and signing in to your app still work, and you can delete documents and drop collections; adding and changing data is refused. Drop a collection you no longer need to free space, make the disk larger on a paid plan, or move the database to a plan with a bigger disk.") //nolint:staticcheck // shown to the user as written
+	ErrDiskFullOurs = errors.New("The database is read-only because files of ours, not your data, filled its disk. This is a problem on our side and we are working on it. Your data is safe; you do not need to delete anything.")                                                                                                                                                    //nolint:staticcheck // shown to the user as written
 )
 
 // HoldReader says whether the platform holds the project's database read-only, and whether files of ours

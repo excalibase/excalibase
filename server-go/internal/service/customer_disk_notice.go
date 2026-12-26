@@ -247,10 +247,13 @@ type diskWords func(inst *domain.DatabaseInstance, at float64) string
 const dataDiskPrefix = "Your database has used over"
 
 // dataDiskMessage warns of a database measured as its own data: the platform's files have their own room.
-func dataDiskMessage(_ *domain.DatabaseInstance, at float64) string {
+func dataDiskMessage(inst *domain.DatabaseInstance, at float64) string {
 	message := fmt.Sprintf(dataDiskPrefix+" %.0f%% of its plan's disk with your own data", at)
 	if !config.DiskGuardEnabled() {
 		return message
+	}
+	if inst.DocumentDB {
+		return message + ". At 100% it becomes read-only: reading, deleting and dropping still work, adding and changing data is refused"
 	}
 	return message + ". At 100% it becomes read-only: reading still works"
 }

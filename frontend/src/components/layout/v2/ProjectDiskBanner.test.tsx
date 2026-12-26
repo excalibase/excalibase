@@ -32,7 +32,7 @@ describe('ProjectDiskBanner', () => {
   beforeEach(() => vi.clearAllMocks());
 
   // A MongoDB client cannot switch the hold off, so a document database is not told to delete with SQL.
-  test('sends a read-only document database to us, not to the SQL Editor', async () => {
+  test('tells a read-only document database to drop or delete, not to use the SQL Editor', async () => {
     const readOnly = alert({ id: 'r1', severity: 'CRITICAL', message: 'The database is read-only', metric: 'database.readOnly' });
     vi.mocked(api.get).mockImplementation((async (path: string) =>
       ({ data: path.startsWith('/provision/') ? { projectId: 'p1', documentDb: true } : [readOnly] })) as never);
@@ -41,7 +41,16 @@ describe('ProjectDiskBanner', () => {
         <MemoryRouter><ProjectDiskBanner projectId="p1" /></MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/through your MongoDB client are refused/)).toHaveTextContent('Contact us');
+    const way = await screen.findByText(/Adding and changing data is refused/);
+    expect(way).toHaveTextContent('deleting documents and dropping collections still work');
+    expect(way).toHaveTextContent('Drop a collection you no longer need (Documents page or MongoDB client)');
+    expect(way).toHaveTextContent('up to 10 minutes');
+    // The same claims as the server's texts (document_read_only_words_test.go).
+    expect(way).toHaveTextContent('findOneAndDelete');
+    expect(way).toHaveTextContent('to get space back');
+    expect(way).toHaveTextContent('deletes reopen it only if your data takes less room than last time');
+    expect(way).toHaveTextContent('Dropping collections or a bigger disk always works, or write to support');
+    expect(way).not.toHaveTextContent(/Contact us/);
     expect(screen.queryByRole('link', { name: 'SQL Editor' })).not.toBeInTheDocument();
   });
 
