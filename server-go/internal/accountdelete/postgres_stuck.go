@@ -23,13 +23,13 @@ const (
 )
 
 // stuckBlockersSQL is what keeps the purge from finishing, as PurgeAccount reads it: a project of an org the
-// account owned alone (a database, or a container with none), an org that has other members now, a suspension of an account
+// account owned alone (a database, or a container with none), an org somebody else uses now, a suspension of an account
 // that asked itself, and a cancel link not sent yet. The five selects return the same eight columns.
-const stuckBlockersSQL = `SELECT o.owner_id, 'project', d.project_id, COALESCE(d.project_name, ''), o.id, o.name, d.status, COALESCE(d.failure_reason, '') FROM database_instances d JOIN orgs o ON o.id = d.org_id WHERE o.owner_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = o.id AND m.user_id <> o.owner_id) AND NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.org_id = o.id AND pm.user_id <> o.owner_id)
+const stuckBlockersSQL = `SELECT o.owner_id, 'project', d.project_id, COALESCE(d.project_name, ''), o.id, o.name, d.status, COALESCE(d.failure_reason, '') FROM database_instances d JOIN orgs o ON o.id = d.org_id WHERE o.owner_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM org_other_people(o.id, o.owner_id))
 		UNION ALL
-		SELECT o.owner_id, 'container', p.id, p.name, o.id, o.name, p.status, '' FROM projects p JOIN orgs o ON o.id = p.org_id WHERE o.owner_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = p.id) AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = o.id AND m.user_id <> o.owner_id) AND NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.org_id = o.id AND pm.user_id <> o.owner_id)
+		SELECT o.owner_id, 'container', p.id, p.name, o.id, o.name, p.status, '' FROM projects p JOIN orgs o ON o.id = p.org_id WHERE o.owner_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = p.id) AND NOT EXISTS (SELECT 1 FROM org_other_people(o.id, o.owner_id))
 		UNION ALL
-		SELECT o.owner_id, 'shared_org', '', '', o.id, o.name, '', '' FROM orgs o WHERE o.owner_id = ANY($1) AND (EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = o.id AND m.user_id <> o.owner_id) OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.org_id = o.id AND pm.user_id <> o.owner_id))
+		SELECT o.owner_id, 'shared_org', '', '', o.id, o.name, '', '' FROM orgs o WHERE o.owner_id = ANY($1) AND EXISTS (SELECT 1 FROM org_other_people(o.id, o.owner_id))
 		UNION ALL
 		SELECT d.user_id, 'cancel_link', '', '', '', '', '', '' FROM account_deletions d WHERE d.user_id = ANY($1) AND d.status = 'pending' AND d.requested_by = 'self' AND NOT d.delete_now AND d.link_owed AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id)
 		UNION ALL

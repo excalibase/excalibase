@@ -48,7 +48,6 @@ var homeDirs = []string{"internal/iam/membership", "internal/testutil"}
 var stillOutside = []reader{
 	{"internal/accountdelete", "lockOrgOwnerSQL", tokenTable, "the ownership transfer checks the new owner's member row under the org's row lock, in its own transaction; moves with the tables"},
 	{"internal/accountdelete", "saveConfirmSQL", tokenTable, "the account deletion's mail list of a team's other owners, read in the request's transaction; moves with the tables"},
-	{"internal/accountdelete", "userStateSQL", tokenTable, "counts an owned org's other members under the deletion's locks to tell a solo org from a shared one; moves with the tables"},
 	{"internal/handler", "rightsOf", "RoleAtLeast", "asks the ProjectAccess the gate resolved, which asks membership; no store read"},
 	{"internal/handler", "OrgHandler.Routes", "ListOrgMembers", "names the route's own handler method, not a store read"},
 	{"internal/iam", "managedDocument", "RoleHolds", "builds the managed policy from the role table; reads no row"},
@@ -76,7 +75,6 @@ var stillOutside = []reader{
 	{"internal/storage/postgres", "staleMirrorSQL", "org_members", whyMirror},
 	{"internal/storage/postgres", "userOrgsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 	{"internal/storage/postgres", "userProjectsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
-	{"internal/accountdelete", "stuckBlockersSQL", "org_members", "reads the members of an org the account owned, to tell a shared org from a solo one when a deletion cannot finish (EXC-1127); read-only, for the admin alert and list; moves with the tables"},
 	{"internal/storage/postgres", "grantOrgMember", "org_members", "the member_grants kind label for an org membership (EXC-988); names the table, reads no row"},
 	{"internal/storage/postgres", "userCredentialKinds", "org_members", "the undo of a change of address lists the tables it takes, in lock order (EXC-988); the removal itself goes through the grants it recorded"},
 }

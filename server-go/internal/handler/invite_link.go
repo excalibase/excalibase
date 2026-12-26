@@ -33,7 +33,7 @@ func inviteErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, storage.ErrInviteInvalid):
 		return http.StatusBadRequest
-	case errors.Is(err, storage.ErrAlreadyOrgMember):
+	case errors.Is(err, storage.ErrAlreadyOrgMember), errors.Is(err, storage.ErrOrgTakesNoNewPeople):
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError
@@ -46,6 +46,8 @@ func inviteErrorMessage(err error) string {
 		return storage.ErrInviteInvalid.Error()
 	case errors.Is(err, storage.ErrAlreadyOrgMember):
 		return storage.ErrAlreadyOrgMember.Error()
+	case errors.Is(err, storage.ErrOrgTakesNoNewPeople):
+		return storage.ErrOrgTakesNoNewPeople.Error()
 	default:
 		log.Printf("ERROR: invite: %v", err)
 		return "failed to accept invite"

@@ -77,6 +77,23 @@ func TestOAuthNewAccountIsRemovedWhenItsInviteCannotBeSpent(t *testing.T) {
 	}
 }
 
+func TestOAuthNewAccountIsToldWhenTheOrgTakesNobodyNew(t *testing.T) {
+	h := newOAuthHarness(t, false)
+	h.orgs.tokenHash, h.orgs.email = hashToken("tok"), "dev@example.com"
+	h.orgs.acceptErr = storage.ErrOrgTakesNoNewPeople
+	h.signIn.inviteHash = hashToken("tok")
+	before := len(h.users.users)
+
+	w := h.callback("st4te")
+
+	if got := redirectedTo(t, w).Query().Get("oauth_error"); got != "invite_paused" || sessionCookie(w) != nil {
+		t.Fatalf("oauth_error=%q", got)
+	}
+	if len(h.users.users) != before {
+		t.Fatal("the account created for a refused invite was kept")
+	}
+}
+
 func TestOAuthLinkedAccountThatWasDeactivatedCannotSignIn(t *testing.T) {
 	h := newOAuthHarness(t, false)
 	h.identities.links["github/4242"] = "u0"
@@ -97,6 +114,7 @@ func TestOAuthExistingAccountInviteRefusalsAreReportedButSignIn(t *testing.T) {
 	}{
 		"already a member": {storage.ErrAlreadyOrgMember, "already_member"},
 		"invite spent":     {storage.ErrInviteInvalid, "invite_invalid"},
+		"nobody new":       {storage.ErrOrgTakesNoNewPeople, "invite_paused"},
 	}
 	for name, tc := range cases {
 		h := newOAuthHarness(t, false)
