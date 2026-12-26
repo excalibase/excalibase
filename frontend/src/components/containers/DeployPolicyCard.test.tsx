@@ -308,3 +308,20 @@ describe('DeployPolicyCard', () => {
     });
   });
 });
+
+// EXC-1305: the server drops the saved share and hold, so the card names neither.
+describe('DeployPolicyCard leaving a saved canary', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test.each(['', 'blue-green'])('saves the strategy %j without the canary values', async (chosen) => {
+    vi.mocked(api.patch).mockResolvedValue({ data: app } as never);
+    mount({ deployStrategy: 'canary', canaryPercent: 50, canaryHoldMinutes: 5 });
+    fireEvent.change(screen.getByTestId('deploy-strategy'), { target: { value: chosen } });
+    fireEvent.click(screen.getByTestId('deploy-policy-save'));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    const sent = vi.mocked(api.patch).mock.calls[0][1] as Record<string, unknown>;
+    expect(sent.deployStrategy).toBe(chosen);
+    expect(sent).not.toHaveProperty('canaryPercent');
+    expect(sent).not.toHaveProperty('canaryHoldMinutes');
+  });
+});

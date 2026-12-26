@@ -15,6 +15,9 @@ func TestAWriteRefusedByAReadOnlyDatabaseSaysHowToGoOn(t *testing.T) {
 	if !strings.Contains(got, refused.Message) || !strings.Contains(got, "SET TRANSACTION READ WRITE") {
 		t.Fatalf("message %q", got)
 	}
+	if !strings.Contains(got, "After you drop or truncate tables, writing can take up to 10 minutes to come back.") {
+		t.Fatalf("message %q does not say how long writing takes to come back", got)
+	}
 	other := userMessage(errors.New("boom"))
 	if other != "boom" {
 		t.Fatalf("another error was changed: %q", other)

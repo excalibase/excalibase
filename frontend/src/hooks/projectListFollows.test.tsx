@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { api } from '../api/client';
 import { useProjectContainers } from '../api/projectContainers';
@@ -33,5 +33,24 @@ describe('the project list after a change', () => {
     await act(async () => { await result.current.change.mutateAsync(input as never); });
 
     await waitFor(() => expect(reads()).toBe(2));
+  });
+});
+
+// EXC-1305: cards refused while the project was leaving must not keep their refusal after a cancel.
+describe('after a deletion is cancelled', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('a read that was refused is read again', async () => {
+    const card = vi.fn().mockRejectedValueOnce(new Error('project is scheduled for deletion')).mockResolvedValue('ok');
+    vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => ({ card: useQuery({ queryKey: ['some-card', 'p1'], queryFn: card }), cancel: useCancelDeletion() }), { wrapper });
+    await waitFor(() => expect(result.current.card.isError).toBe(true));
+
+    await act(async () => { await result.current.cancel.mutateAsync('p1'); });
+
+    await waitFor(() => expect(result.current.card.data).toBe('ok'));
+    expect(result.current.card.error).toBeNull();
   });
 });

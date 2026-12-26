@@ -46,7 +46,8 @@ function WayOut({ projectId }: { readonly projectId: string }) {
     <span className="basis-full pl-7 text-zinc-300">
       To delete data, start your SQL in the <Link to={`/project/${projectId}/sql`} className="font-medium underline">SQL Editor</Link> with{' '}
       <code className="rounded bg-black/30 px-1">SET TRANSACTION READ WRITE;</code> DROP and TRUNCATE give the space back at once. Room left by DELETE is looked for
-      about every 10 minutes, and not every delete frees enough. The database takes writes again by itself. After it was opened once this way, it opens again after a DELETE only when
+      about every 10 minutes, and not every delete frees enough. The database takes writes again by itself. After you drop or truncate tables, writing can take up to 10
+      minutes to come back. After it was opened once this way, it opens again after a DELETE only when
       your data takes less room than at the last opening. Backup files
       waiting to be uploaded can take part of the disk too; that room comes back as they upload. This needs you: nothing is
       deleted for you.
@@ -73,7 +74,8 @@ function MySQLWayOut() {
       Dropping and emptying are both refused for a table that other tables refer to. DELETE works too, but gives no disk space back. MySQL keeps the
       room inside the table for new rows, so deleting rows may not be enough. A very large DELETE first needs more disk. OPTIMIZE
       TABLE cannot be run while it is read-only. If a table has a
-      trigger that writes on delete, drop the trigger first. The database takes writes again by itself some minutes after there is room.
+      trigger that writes on delete, drop the trigger first. The database takes writes again by itself. After you drop or empty tables, writing can take up to 10
+      minutes to come back.
     </span>
   );
 }

@@ -198,8 +198,8 @@ const (
 		"or run this in your own database client first\n  SET default_transaction_read_only = off;\n" +
 		"DROP and TRUNCATE give the space back at once. Rows removed with DELETE leave their room inside the table; " +
 		"that room is looked for about every 10 minutes, and not every delete frees enough. Do not run VACUUM FULL, " +
-		"which needs room for a second copy of the table. The database takes writes again by itself. If it stays " +
-		"read-only, drop or empty tables, move to a bigger disk or write to support. " + secondOpening + " " + backupFilesNote
+		"which needs room for a second copy of the table. The database takes writes again by itself. After you drop or " +
+		"truncate tables, writing can take up to 10 minutes to come back. If it stays read-only, drop or empty tables, move to a bigger disk or write to support. " + secondOpening + " " + backupFilesNote
 	// A MySQL database is held by its logins' rights: DELETE and DROP need no setting.
 	mysqlReadOnlyAdvice = "What still works\nReading your data, exporting it and signing in to your application. " +
 		"Adding and changing data is refused until there is room again.\n\nWhat to do\nDrop or empty (TRUNCATE TABLE) " +
@@ -208,7 +208,7 @@ const (
 		"but gives no disk space back. MySQL keeps the room inside the table for new rows, so deleting rows may not be " +
 		"enough. A very large DELETE first needs more disk. OPTIMIZE TABLE cannot be run while the database is " +
 		"read-only. If a table has a trigger that writes on delete, drop the trigger first. The database takes writes again " +
-		"by itself after some minutes, once there is room.\n"
+		"by itself. After you drop or empty tables, writing can take up to 10 minutes to come back.\n"
 	// A MongoDB client cannot switch the hold off, and Studio has no SQL editor that would help with documents.
 	documentReadOnlyAdvice = readOnlyStillWorks + needsYou + "What to do\nWrites and deletes through your MongoDB client are refused " +
 		"while the database is read-only. Contact us and we will help you free space, or move the database to a plan " +

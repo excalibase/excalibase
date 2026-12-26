@@ -120,3 +120,53 @@ func TestAppStrategy_CanarySavesItsShareAndHold(t *testing.T) {
 		t.Fatalf("a hold over two hours: %d %s", code, body)
 	}
 }
+
+// patchSavedApp changes an app that was changed once since it was created.
+func patchSavedApp(t *testing.T, r chi.Router, id string, body map[string]any) (int, string) {
+	t.Helper()
+	w := doAppRequestWithVersion(t, r, http.MethodPatch, "/api/projects/"+appTestProject+"/apps/"+id+"/", body, 2)
+	return w.Code, w.Body.String()
+}
+
+// EXC-1305: leaving canary drops the stored share and hold, so the app is not stuck on it.
+func TestAppStrategy_LeavingCanaryDropsTheStoredShareAndHold(t *testing.T) {
+	for _, to := range []string{"", "rolling", "blue-green"} {
+		t.Run("to "+to, func(t *testing.T) {
+			r := canaryRouter(t)
+			created := createAppForTest(t, r)
+			patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary", "canaryPercent": 50, "canaryHoldMinutes": 20})
+			code, body := patchSavedApp(t, r, created.ID, map[string]any{"deployStrategy": to})
+			if code != http.StatusOK || strings.Contains(body, "canaryPercent") || strings.Contains(body, "canaryHoldMinutes") {
+				t.Fatalf("%d %s", code, body)
+			}
+		})
+	}
+}
+
+func TestAppStrategy_CanaryValuesNamedWithAnotherStrategyAreRefused(t *testing.T) {
+	for _, field := range []string{"canaryPercent", "canaryHoldMinutes"} {
+		t.Run(field, func(t *testing.T) {
+			r := canaryRouter(t)
+			created := createAppForTest(t, r)
+			patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary", "canaryPercent": 50, "canaryHoldMinutes": 20})
+			code, body := patchSavedApp(t, r, created.ID, map[string]any{"deployStrategy": "rolling", field: 10})
+			if code != http.StatusBadRequest || !strings.Contains(body, "apply only to deployStrategy canary") {
+				t.Fatalf("%d %s", code, body)
+			}
+		})
+	}
+}
+
+// A change that does not name the strategy, or names canary again, keeps what was saved.
+func TestAppStrategy_CanaryValuesStayWhileTheStrategyStaysCanary(t *testing.T) {
+	r := canaryRouter(t)
+	created := createAppForTest(t, r)
+	patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary", "canaryPercent": 50, "canaryHoldMinutes": 20})
+	for i, change := range []map[string]any{{"port": 9090}, {"deployStrategy": "canary"}} {
+		w := doAppRequestWithVersion(t, r, http.MethodPatch, "/api/projects/"+appTestProject+"/apps/"+created.ID+"/", change, 2+i)
+		code, body := w.Code, w.Body.String()
+		if code != http.StatusOK || !strings.Contains(body, `"canaryPercent":50`) || !strings.Contains(body, `"canaryHoldMinutes":20`) {
+			t.Fatalf("%v: %d %s", change, code, body)
+		}
+	}
+}

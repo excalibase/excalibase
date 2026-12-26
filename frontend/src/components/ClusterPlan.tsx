@@ -20,6 +20,65 @@ function pickedTime(value: string): string | null {
   return ahead > 0 && ahead <= HORIZON_MS ? new Date(at).toISOString() : null;
 }
 
+interface PlannedMoveProps {
+  readonly planned: NonNullable<ClusterSettings['scheduledPlanChange']>;
+  readonly canChange: boolean;
+  readonly disabled: boolean;
+  // What the owner of a missed move can do about it.
+  readonly retry: string;
+  readonly onCancel: () => void;
+}
+
+function PlannedMove({ planned, canChange, disabled, retry, onCancel }: PlannedMoveProps) {
+  const at = new Date(planned.at).toLocaleString();
+  return (
+    <p className={planned.missed ? 'text-color-error' : ''} data-testid="planned-change">
+      {planned.missed
+        ? `The move onto ${planned.tier} planned for ${at} was not made. ${retry}`
+        : `The database moves onto ${planned.tier} on ${at}.`}{' '}
+      {canChange && (
+        <button
+          type="button"
+          className="underline disabled:opacity-50"
+          disabled={disabled}
+          onClick={onCancel}
+          aria-label={planned.missed ? 'Dismiss the missed move' : 'Cancel the planned move'}
+        >
+          {planned.missed ? 'Dismiss' : 'Cancel'}
+        </button>
+      )}
+    </p>
+  );
+}
+
+function ChangeRefusal({ error }: { readonly error: unknown }) {
+  return (
+    <p className="text-color-error" data-testid="cluster-settings-error">
+      {refusalMessage(error)}
+    </p>
+  );
+}
+
+// PausedPlan is all a paused project offers of the plan: the move planned before it was paused, and its cancel.
+export function PausedPlan({ projectId, settings }: Omit<ClusterPlanProps, 'busy'>) {
+  const change = useChangeTier(projectId);
+  const planned = settings.scheduledPlanChange;
+  return (
+    <div className="mt-2 space-y-2 text-xs text-text-secondary">
+      {planned && (
+        <PlannedMove
+          planned={planned}
+          canChange={settings.canChange}
+          disabled={change.isPending}
+          retry="Choose a new time or move when the project is active."
+          onCancel={() => change.mutate({ tier: planned.tier, cancelScheduled: true })}
+        />
+      )}
+      {change.isError && <ChangeRefusal error={change.error} />}
+    </div>
+  );
+}
+
 // ClusterPlan moves the database onto the organization's plan. A database with
 // one copy restarts for that, so the owner confirms it or picks a time (EXC-1086).
 export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
@@ -49,28 +108,15 @@ export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
       </div>
 
       {planned && (
-        <p className={planned.missed ? 'text-color-error' : ''} data-testid="planned-change">
-          {planned.missed
-            ? `The move onto ${planned.tier} planned for ${new Date(planned.at).toLocaleString()} was not made. Choose a new time or move now.`
-            : `The database moves onto ${planned.tier} on ${new Date(planned.at).toLocaleString()}.`}{' '}
-          {settings.canChange && (
-            <button
-              type="button"
-              className="underline disabled:opacity-50"
-              disabled={disabled}
-              onClick={() => change.mutate({ tier: planned.tier, cancelScheduled: true })}
-              aria-label={planned.missed ? 'Dismiss the missed move' : 'Cancel the planned move'}
-            >
-              {planned.missed ? 'Dismiss' : 'Cancel'}
-            </button>
-          )}
-        </p>
+        <PlannedMove
+          planned={planned}
+          canChange={settings.canChange}
+          disabled={disabled}
+          retry="Choose a new time or move now."
+          onCancel={() => change.mutate({ tier: planned.tier, cancelScheduled: true })}
+        />
       )}
-      {change.isError && (
-        <p className="text-color-error" data-testid="cluster-settings-error">
-          {refusalMessage(change.error)}
-        </p>
-      )}
+      {change.isError && <ChangeRefusal error={change.error} />}
 
       {confirming && (
         <PlanDialog

@@ -546,6 +546,10 @@ func applyDeployPolicyUpdate(app *apphost.App, req appUpdateRequest) {
 	}
 	if req.DeployStrategy != nil {
 		app.DeployStrategy = *req.DeployStrategy
+		// Leaving canary drops its stored values; ones named in the same request are still checked.
+		if app.DeployStrategy != apphost.StrategyCanary {
+			app.CanaryPercent, app.CanaryHoldMinutes = 0, 0
+		}
 	}
 	if req.StandbyMinutes != nil {
 		app.StandbyMinutes = *req.StandbyMinutes

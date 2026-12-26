@@ -174,10 +174,8 @@ export const useCancelDeletion = () => {
     mutationFn: async (projectId: string) => {
       await api.post(`/provision/${projectId}/deletion/cancel`);
     },
-    onSuccess: (_data, projectId) => {
-      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
-      queryClient.invalidateQueries({ queryKey: ['instances'] });
-    },
+    // Every read of a leaving project was refused, so all of them are read again, not only the record.
+    onSuccess: () => queryClient.invalidateQueries(),
   });
 };
 

@@ -82,7 +82,11 @@ export function appDisplayStatus(app: App, lastDeploy?: Deploy): { label: string
     case undefined:
       return { label: 'Not deployed', tone: 'neutral' };
     case 'succeeded':
+    // An aborted canary never replaced the version that was serving.
+    case 'aborted':
       return { label: 'Running', tone: 'success' };
+    case 'canary':
+      return DEPLOY_STATUS.canary;
     case 'failed':
       return { label: 'Failed', tone: 'error' };
     case 'pending':

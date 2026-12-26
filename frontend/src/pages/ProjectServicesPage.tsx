@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams, useSearchParams, type To } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams, type To } from 'react-router-dom';
 import { apiErrorMessage } from '../api/apps';
 import { SitesUnavailable } from '../components/services/SitesUnavailable';
 import { AddServiceButton, EmptyServices } from '../components/services/v2/AddService';
@@ -17,8 +17,19 @@ import { panelSearch, parsePanelState, serviceKey, type ServiceRef } from '../co
 import { hasService, isEmptyProject, useProjectServices } from '../components/services/v2/useProjectServices';
 import { ErrorState } from '../components/ui/v2/ErrorState';
 import { PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
+import { formatInstant } from '../utils/instant';
 import { isRestoreInterrupted } from '../utils/restoreState';
 import { serverErrorStatus } from '../utils/serverError';
+
+// Its services are refused while it waits, so the tab says why and where the deletion is cancelled.
+function DeletionNotice({ projectId, dueAt }: { readonly projectId: string; readonly dueAt?: string }) {
+  return (
+    <output data-testid="services-deletion-scheduled" className="mx-5 mt-3 block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-secondary">
+      This project is scheduled for deletion on {dueAt ? formatInstant(dueAt) : 'its due date'}. An org owner can cancel it.{' '}
+      <Link to={`/project/${projectId}/settings`} className="text-accent-primary-hover underline">Cancel the deletion in Settings</Link>
+    </output>
+  );
+}
 
 // The project's Services tab: a card per service on the left, the
 // selected service's panel beside it, stacked under the cards on a phone. The
@@ -62,12 +73,19 @@ export function ProjectServicesPage() {
 
   // While a restore is interrupted the database reads answer 409 "being restored"; the notice above says what is true.
   const refusedByRestore = services.project !== undefined && isRestoreInterrupted(services.project) && serverErrorStatus(services.error) === 409;
-  const failed = services.error != null && !refusedByRestore;
+  const leaving = services.project?.status === 'PENDING_DELETION';
+  const refusedByDeletion = leaving && serverErrorStatus(services.error) === 409;
+  const failed = services.error != null && !refusedByRestore && !refusedByDeletion;
   const dialog = dialogKind && (
     <AddServiceDialog projectId={projectId} services={services} kind={dialogKind} step={add.step} onChange={changeAdd} onClose={closeAdd} onCreated={created} />
   );
   const reason = add.kind && !dialogKind ? unavailableReason(add.kind, services) : null;
-  const notice = reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />;
+  const notice = (
+    <>
+      {leaving && <DeletionNotice projectId={projectId} dueAt={services.project?.deletionDueAt} />}
+      {reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />}
+    </>
+  );
   const empty = (
     <>
       {notice}
