@@ -12,6 +12,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
@@ -41,6 +42,9 @@ frontend app
 
 func startEdge(ctx context.Context, t *testing.T, rules string) string {
 	t.Helper()
+	if err := imagepull.EnsureLocal(ctx, testimages.HAProxy32Alpine); err != nil {
+		t.Fatal(err)
+	}
 	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
 		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 			ContainerRequest: testcontainers.ContainerRequest{
