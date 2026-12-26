@@ -26,6 +26,8 @@ export interface ProjectServices {
   readonly storageOffered: boolean;
   // False when the install does not mount edge functions: its list answers 404.
   readonly functionsOffered: boolean;
+  // A project waiting to be deleted refuses the list, so there is no count to show.
+  readonly functionsUnlisted?: boolean;
   // What this caller may add: an app, site, function or bucket needs Developer, a database Admin.
   readonly canDevelop: boolean;
   readonly canAdmin: boolean;
@@ -68,6 +70,7 @@ export function useProjectServices(projectId: string): ProjectServices {
     sitesOn,
     storageOffered,
     functionsOffered,
+    functionsUnlisted: project?.status === 'PENDING_DELETION' && functions.data === undefined,
     canDevelop: role.canDevelop,
     canAdmin: role.canAdmin,
     containerId: container?.id,

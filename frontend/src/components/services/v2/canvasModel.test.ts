@@ -23,6 +23,10 @@ describe('canvasNodes', () => {
     expect(byKey.functions.x).toBe(byKey['storage:avatars'].x);
   });
 
+  test('functions whose list was refused get no place', () => {
+    expect(canvasNodes({ ...base, functionsOffered: true, functionsUnlisted: true })).toHaveLength(0);
+  });
+
   test('cards in one column never overlap', () => {
     const nodes = canvasNodes({ ...base, database: db, apps: [app('a'), app('b'), app('c')] });
     const left = nodes.filter((n) => n.service.kind === 'app').sort((a, b) => a.y - b.y);

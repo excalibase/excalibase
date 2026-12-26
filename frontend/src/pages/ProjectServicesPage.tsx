@@ -22,10 +22,11 @@ import { isRestoreInterrupted } from '../utils/restoreState';
 import { serverErrorStatus } from '../utils/serverError';
 
 // Its services are refused while it waits, so the tab says why and where the deletion is cancelled.
-function DeletionNotice({ projectId, dueAt }: { readonly projectId: string; readonly dueAt?: string }) {
+function DeletionNotice({ projectId, dueAt, unlisted }: { readonly projectId: string; readonly dueAt?: string; readonly unlisted: boolean }) {
   return (
     <output data-testid="services-deletion-scheduled" className="mx-5 mt-3 block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-secondary">
       This project is scheduled for deletion on {dueAt ? formatInstant(dueAt) : 'its due date'}. An org owner can cancel it.{' '}
+      {unlisted && 'Its apps and other services are not listed while it waits. '}
       <Link to={`/project/${projectId}/settings`} className="text-accent-primary-hover underline">Cancel the deletion in Settings</Link>
     </output>
   );
@@ -58,7 +59,8 @@ export function ProjectServicesPage() {
   );
   const dialogKind = useOpenAddKind(add.kind, services);
   const open = service && !services.loading && hasService(services, service) ? service : null;
-  const gone = service !== null && !services.loading && open === null;
+  // A project waiting to be deleted lists nothing, so a missing service is not known to be gone.
+  const gone = service !== null && !services.loading && open === null && services.project?.status !== 'PENDING_DELETION';
 
   if (services.error && !services.project) {
     return (
@@ -82,7 +84,7 @@ export function ProjectServicesPage() {
   const reason = add.kind && !dialogKind ? unavailableReason(add.kind, services) : null;
   const notice = (
     <>
-      {leaving && <DeletionNotice projectId={projectId} dueAt={services.project?.deletionDueAt} />}
+      {leaving && <DeletionNotice projectId={projectId} dueAt={services.project?.deletionDueAt} unlisted={refusedByDeletion} />}
       {reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />}
     </>
   );

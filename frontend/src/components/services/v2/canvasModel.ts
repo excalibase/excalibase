@@ -33,7 +33,7 @@ export function canvasNodes(services: ProjectServices): CanvasNode[] {
   ];
   const right: ServiceRef[] = [
     ...services.buckets.map((bucket): ServiceRef => ({ kind: 'storage', id: bucket.name })),
-    ...(services.functionsOffered ? [{ kind: 'functions' } as ServiceRef] : []),
+    ...(services.functionsOffered && !services.functionsUnlisted ? [{ kind: 'functions' } as ServiceRef] : []),
   ];
   const leftHeight = Math.max(left.length, 1) * ROW_STEP - (ROW_STEP - CARD_HEIGHT);
   const middleTop = TOP + Math.max(0, (leftHeight - CARD_HEIGHT) / 2);
