@@ -193,6 +193,9 @@ func decideHidden(in Input) Decision {
 	switch {
 	case isWrite(in.Method) && caller.ReadOnly:
 		return deny(in, http.StatusForbidden, ReasonTokenLimit)
+	// A hidden project route gives platform authority no reach into a customer's project.
+	case isPlatformOutsider(in):
+		return deny(in, http.StatusNotFound, ReasonPlatformOutsider)
 	case caller.PlatformAdmin && !caller.ReadOnly && !caller.Restricted && !caller.NonSession:
 		return allow(in, ReasonPlatformPermission)
 	}

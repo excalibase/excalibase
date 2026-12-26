@@ -1,12 +1,12 @@
 import { describe, test, expect } from 'vitest';
 import { projectPages } from './useProjectPages';
 
-const BASE = { appHosting: true, sites: true, postgres: true, platformStaff: true };
+const BASE = { appHosting: true, sites: true, postgres: true, platformAdmin: true };
 const labels = (pages: { label: string }[]) => pages.map((p) => p.label);
 
 describe('project pages in the palette follow the navigation', () => {
-  test('no Secrets (the vault) for anyone but platform staff and project admins', () => {
-    expect(labels(projectPages('p1', { ...BASE, platformStaff: false }, false, {}))).not.toContain('Secrets');
+  test('no Secrets (the vault) for anyone but a platform admin', () => {
+    expect(labels(projectPages('p1', { ...BASE, platformAdmin: false }, false, {}))).not.toContain('Secrets');
     expect(labels(projectPages('p1', BASE, false, {}))).toContain('Secrets');
   });
 

@@ -15,7 +15,7 @@ const signIn = (role: string) => useAuthStore.setState({ user: { username: 'u', 
 
 beforeEach(() => {
   resetPlane();
-  signIn('platform_operator');
+  signIn('platform_admin');
   plane.routes['/vault/status'] = { initialized: true, sealed: false };
   plane.routes[LIST] = { paths: [PATH, 'projects/p1/credentials/readonly', 'pki/ca'] };
   plane.routes[`/vault/secrets/${PATH}`] = { username: 'app', password: 'hunter2-value' };
@@ -54,37 +54,19 @@ describe('Vault page', () => {
     expect(write).toHaveBeenCalledWith('hunter2-value');
   });
 
-  test('a project owner reads the names, with no reveal or delete, and is told why', async () => {
-    signIn('user');
+  // The names are the platform's internals (EXC-1070): to anyone else there is no such page, and nothing asks for them.
+  test.each(['user', 'platform_operator', 'platform_viewer'])('a %s gets the page not found, with no request for the names', async (role) => {
+    signIn(role);
     renderTab(<VaultV2 />, '/project/p1');
-    await screen.findByText('credentials/app');
-    expect(screen.getByText('2 secrets')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: `Reveal ${PATH}` })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: `Delete ${PATH}` })).not.toBeInTheDocument();
-    expect(screen.getByTestId('vault-names-only')).toHaveTextContent('Stored values are not shown');
-  });
-
-  test('a locked store tells a project owner what to do, without naming the product', async () => {
-    signIn('user');
-    plane.routes['/vault/status'] = { initialized: true, sealed: true };
-    renderTab(<VaultV2 />, '/project/p1');
-    expect(await screen.findByText('Secrets cannot be read right now')).toBeInTheDocument();
-    expect(screen.getByTestId('vault-page')).toHaveTextContent('Try again in a few minutes.');
-    expect(screen.getByTestId('vault-page')).not.toHaveTextContent(/vault/i);
-    expect(screen.queryByTestId('vault-secrets-list')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('not-found-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('vault-page')).not.toBeInTheDocument();
+    expect(vi.mocked(api.get)).not.toHaveBeenCalledWith(LIST);
   });
 
   test('a locked store tells platform staff to unseal it', async () => {
     plane.routes['/vault/status'] = { initialized: true, sealed: true };
     renderTab(<VaultV2 />, '/project/p1');
     expect(await screen.findByText(/Unseal the vault/)).toBeInTheDocument();
-  });
-
-  test('a project owner reads a name, not the path the platform keeps it under', async () => {
-    signIn('user');
-    renderTab(<VaultV2 />, '/project/p1');
-    expect(await screen.findByText('credentials/app')).toBeInTheDocument();
-    expect(screen.queryByText(PATH)).not.toBeInTheDocument();
   });
 
   test('a failed list says why and can be retried', async () => {

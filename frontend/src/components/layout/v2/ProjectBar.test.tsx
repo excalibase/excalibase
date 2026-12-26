@@ -38,14 +38,14 @@ const IN_A_PANEL = new Set([
   'database/types', 'database/advisors', 'database/documents', 'database/mongo-users', // database panel: More
   'operations/backups', 'operations/snapshots', 'operations/migrations', // database panel: Backups and More
   'containers', 'sites', 'edge-functions', 'storage', // a card of its own
-  'vault', // only staff can use it; the search finds it
+  'vault', // only a platform admin can use it; the search finds it
 ]);
 
 describe('ProjectTabs', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('every page of a project is one or two visible links away on a computer', async () => {
-    const all = projectPages('p1', { appHosting: true, sites: true, postgres: true, platformStaff: false, projectAdmin: true, functions: true, storage: true }, true, {}, true)
+    const all = projectPages('p1', { appHosting: true, sites: true, postgres: true, platformAdmin: false, functions: true, storage: true }, true, {}, true)
       .map((page) => page.to.replace(/^\/project\/p1\/?/, ''));
     const seen = new Set<string>();
     const first = renderTabs('');

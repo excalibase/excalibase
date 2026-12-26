@@ -6,6 +6,7 @@ import { ErrorState } from '../../ui/v2/ErrorState';
 import { Alert } from '../../ui/v2/PageParts';
 import { card } from '../../services/v2/sections';
 import { useDeleteVaultSecret, useProjectSecretNames, useVaultSecret, useVaultStatus } from '../../../hooks/useVault';
+import { ProjectNotFoundPage } from '../../../pages/ProjectNotFoundPage';
 import { useAuthStore } from '../../../stores/auth-store';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { toast } from '../../../utils/toast';
@@ -15,13 +16,18 @@ const PKI_PREFIX = 'pki/';
 const REVEAL_MS = 30_000;
 const rowId = (path: string) => path.replaceAll('/', '-');
 
-// The secrets stored under this project's path in the vault. Only platform staff can reveal or delete one;
-// a revealed value hides itself after 30 seconds.
+// The stored names are the platform's internals (EXC-1070): to anyone but a platform admin there is no such
+// page, and nothing is asked of the server.
 export function VaultV2() {
+  const platformAdmin = useAuthStore((s) => s.user?.role === 'platform_admin');
+  return platformAdmin ? <ProjectSecrets /> : <ProjectNotFoundPage />;
+}
+
+// The secrets stored under this project's path in the vault. A revealed value hides itself after 30 seconds.
+function ProjectSecrets() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data: status } = useVaultStatus();
   const list = useProjectSecretNames(projectId ?? '');
-  const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
   const [search, setSearch] = useState('');
   const [revealed, setRevealed] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -43,7 +49,7 @@ export function VaultV2() {
       <ProjectPage testId="vault-page" title="Secrets">
         <EmptyNote>
           <span className="block font-semibold text-text-primary">Secrets cannot be read right now</span>
-          {platformStaff ? 'Unseal the vault to view them.' : 'Try again in a few minutes.'}
+          Unseal the vault to view them.
         </EmptyNote>
       </ProjectPage>
     );
@@ -64,11 +70,6 @@ export function VaultV2() {
       {deleteError && <Alert testId="vault-delete-error">{deleteError}</Alert>}
       <input type="search" aria-label="Filter secrets" placeholder="Filter secrets..." className="inp w-full" value={search}
         onChange={(e) => setSearch(e.target.value)} data-testid="vault-search" />
-      {!platformStaff && (
-        <p className="text-[13px] text-text-secondary" data-testid="vault-names-only">
-          Only names are listed. Stored values are not shown here. If you lost a database password, reset it from the Connect tab of the database.
-        </p>
-      )}
       {list.isLoading && <LoadingRows label="Loading secrets" />}
       {list.isError && (
         <ErrorState title="The secrets could not be read" onRetry={() => { void list.refetch(); }}>{serverErrorMessage(list.error, 'Nothing was changed; try again in a moment.')}</ErrorState>
@@ -76,7 +77,7 @@ export function VaultV2() {
       {list.isSuccess && paths.length === 0 && <EmptyNote>No secrets found.</EmptyNote>}
       <ul className="space-y-2" data-testid="vault-secrets-list">
         {paths.map((path) => (
-          <SecretRow key={path} path={path} name={platformStaff ? path : path.replace(`projects/${projectId}/`, '')} open={revealed === path} actions={platformStaff}
+          <SecretRow key={path} path={path} open={revealed === path}
             onToggle={() => setRevealed(revealed === path ? null : path)} onDelete={() => setDeleting(path)} />
         ))}
       </ul>
@@ -89,16 +90,12 @@ export function VaultV2() {
 
 interface RowProps {
   readonly path: string;
-  // What the row is called on screen.
-  readonly name: string;
   readonly open: boolean;
-  // Whether this caller may reveal and delete.
-  readonly actions: boolean;
   readonly onToggle: () => void;
   readonly onDelete: () => void;
 }
 
-function SecretRow({ path, name, open, actions, onToggle, onDelete }: RowProps) {
+function SecretRow({ path, open, onToggle, onDelete }: RowProps) {
   const id = rowId(path);
   const secret = useVaultSecret(open ? path : null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -111,17 +108,15 @@ function SecretRow({ path, name, open, actions, onToggle, onDelete }: RowProps) 
   return (
     <li className={card} data-testid={`vault-secret-row-${id}`}>
       <div className="flex items-center justify-between gap-3">
-        <code className="min-w-0 truncate text-[13px] text-text-primary">{name}</code>
-        {actions && (
-          <div className="flex gap-1">
-            <button type="button" className="ghost" aria-label={`${open ? 'Hide' : 'Reveal'} ${path}`} aria-pressed={open} onClick={onToggle} data-testid={`vault-reveal-${id}`}>
-              {open ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
-            </button>
-            <button type="button" className="ghost" aria-label={`Delete ${path}`} onClick={onDelete} data-testid={`vault-delete-${id}`}>
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        )}
+        <code className="min-w-0 truncate text-[13px] text-text-primary">{path}</code>
+        <div className="flex gap-1">
+          <button type="button" className="ghost" aria-label={`${open ? 'Hide' : 'Reveal'} ${path}`} aria-pressed={open} onClick={onToggle} data-testid={`vault-reveal-${id}`}>
+            {open ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+          </button>
+          <button type="button" className="ghost" aria-label={`Delete ${path}`} onClick={onDelete} data-testid={`vault-delete-${id}`}>
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
       {open && secret.isLoading && <LoadingRows label="Loading the secret" />}
       {open && secret.isError && <Alert>{serverErrorMessage(secret.error, 'The secret could not be read')}</Alert>}

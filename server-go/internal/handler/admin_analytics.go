@@ -23,7 +23,7 @@ func NewAdminAnalyticsHandler(reads adminconsole.AnalyticsReader) *AdminAnalytic
 // request. Anyone but a platform admin's session gets an unmounted route's 404, so a
 // caller who is not staff learns nothing about whether the feature exists.
 func (h *AdminAnalyticsHandler) Routes(r chi.Router) {
-	r.Use(staffOnlyOr404)
+	r.Use(StaffOnlyOr404)
 
 	r.Get("/users", analyticsRead(h.reads.UserAnalytics, adminconsole.AnalyticsWindowDays, "analytics users"))
 	r.Get("/abuse", analyticsRead(h.reads.AbuseAnalytics, adminconsole.AnalyticsWindowDays, "analytics abuse"))

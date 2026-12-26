@@ -29,7 +29,7 @@ async function renderPages(accountRole: string, orgRole: string) {
   );
   await screen.findByRole('link', { name: 'Settings' });
   await waitFor(() => {
-    expect(client.getQueryState(['my-orgs'])?.status).toBe('success');
+    if (accountRole !== 'platform_admin') expect(client.getQueryState(['my-orgs'])?.status).toBe('success');
     expect(client.getQueryState(['instance', 'p1'])?.status).toBe('success');
   });
 }
@@ -47,18 +47,18 @@ describe('the Beta mark in the project page list', () => {
 describe('the Secrets (vault) entry of the project menu', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test.each(['owner', 'admin'])('an org %s of the project sees it', async (orgRole) => {
-    await renderPages('user', orgRole);
-    expect(await screen.findByRole('link', { name: 'Secrets' })).toHaveAttribute('href', '/project/p1/vault');
-  });
-
-  test.each(['developer', 'viewer'])('an org %s does not see it, since the server refuses them', async (orgRole) => {
+  test.each(['owner', 'admin', 'developer', 'viewer'])('an org %s does not see it: the page is the platform staff\'s', async (orgRole) => {
     await renderPages('user', orgRole);
     expect(screen.queryByRole('link', { name: 'Secrets' })).not.toBeInTheDocument();
   });
 
-  test('platform staff see it without an org role', async () => {
-    await renderPages('platform_operator', 'viewer');
-    expect(await screen.findByRole('link', { name: 'Secrets' })).toBeInTheDocument();
+  test('a platform operator does not see it either', async () => {
+    await renderPages('platform_operator', 'owner');
+    expect(screen.queryByRole('link', { name: 'Secrets' })).not.toBeInTheDocument();
+  });
+
+  test('a platform admin sees it without an org role', async () => {
+    await renderPages('platform_admin', 'viewer');
+    expect(await screen.findByRole('link', { name: 'Secrets' })).toHaveAttribute('href', '/project/p1/vault');
   });
 });

@@ -58,8 +58,8 @@ function mockVaultEndpoints(page: import('@playwright/test').Page) {
 
 test.describe('Vault Page', () => {
   test.beforeEach(async ({ page }) => {
-    // Reveal and delete are offered to platform staff only.
-    await loginAs(page, { id: '1', username: 'admin', email: 'admin@test.com', role: 'platform_operator' });
+    // The page is a platform admin's only (EXC-1070).
+    await loginAs(page, { id: '1', username: 'admin', email: 'admin@test.com', role: 'platform_admin' });
     await mockProject(page);
     await mockSchemaEndpoints(page);
     await mockVaultEndpoints(page);
@@ -141,14 +141,16 @@ test.describe('Vault Page', () => {
   });
 });
 
-test('a project owner sees the names of their secrets, with no reveal or delete', async ({ page }) => {
+// The names are the platform's internals (EXC-1070): a customer finds no entry and no page, and Studio asks for nothing.
+test('a project owner finds no Secrets entry, no page and no request for the names', async ({ page }) => {
   await loginAs(page);
   await mockProject(page);
   await mockSchemaEndpoints(page);
   await mockVaultEndpoints(page);
+  const asked: string[] = [];
+  page.on('request', (request) => { if (request.url().includes('/provision/test-project/secrets')) asked.push(request.url()); });
   await page.goto('/project/test-project/vault');
-  await expect(page.locator('[data-testid^="vault-secret-row-"]')).toHaveCount(4);
-  await expect(page.getByTestId('vault-names-only')).toBeVisible();
-  await expect(page.locator('[data-testid^="vault-reveal-"]')).toHaveCount(0);
-  await expect(page.locator('[data-testid^="vault-delete-"]')).toHaveCount(0);
+  await expect(page.getByTestId('not-found-page')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Secrets' })).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
