@@ -37,6 +37,28 @@ func TestMySQLProjectBacksUpWithItsOwnPrefixCredential(t *testing.T) {
 	}
 }
 
+// EXC-1315: the credential was minted before the organization was filled in, so it
+// named a prefix the project's backups never go to and every upload was refused.
+func TestMySQLAddedToAnEmptyProjectBacksUpWithItsOwnPrefixCredential(t *testing.T) {
+	svc, store, mock := setupMySQLTest(t)
+	withPlatformBackupKey(t, svc)
+	svc.SetBackupCredentials(newTestIssuer(t, &recordingMinter{}, newFakeObjectDeleter()))
+	created := createWithoutDatabase(t, svc)
+	if _, err := svc.AddDatabase(context.Background(), created.ProjectID, domain.ProvisioningRequest{DBType: domain.MySQL}); err != nil {
+		t.Fatalf("add MySQL: %v", err)
+	}
+
+	inst, err := store.FindByProjectID(created.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra)
+	data := projectSecret(t, mock, inst.Namespace, k8s.MySQLBackupAccessName)
+	if string(data["AWS_ACCESS_KEY_ID"]) != "tmp-"+prefix {
+		t.Errorf("credential minted for %q, want %q", data["AWS_ACCESS_KEY_ID"], prefix)
+	}
+}
+
 func TestStandardMySQLProjectIsBackedUpOnceADay(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	setOrgTier(svc, "org1", domain.Standard)

@@ -291,6 +291,7 @@ func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain
 		}
 		return nil, err
 	}
+	req.OrgID = inst.OrgID // before the backups are settled: MySQL's credential is minted for the org's prefix
 	prov, major, err := s.admitDatabase(ctx, &req, inst.Tier, tier, inst.ProjectID)
 	if err != nil {
 		return nil, err
@@ -305,7 +306,6 @@ func (s *ProvisioningService) startDatabaseAdd(ctx context.Context, inst *domain
 	}
 
 	req.ProjectName = inst.ProjectID
-	req.OrgID = inst.OrgID
 	req.IntoExistingNamespace = true
 	return &admittedProject{svc: s, start: begun, inst: inst, req: req, prov: prov, tier: tier,
 		fail: s.handleAddDatabaseFailure, opts: RegistrationOptions{AddingDatabase: true}}, nil
