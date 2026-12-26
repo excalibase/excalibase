@@ -1,5 +1,6 @@
 import type { AppFormErrors, AppFormValues } from '../../../containers/appFormModel';
 import { Field } from '../add/Field';
+import { DISK_NOT_BACKED_UP } from '../../../../utils/diskNotice';
 
 interface Props {
   readonly values: AppFormValues;
@@ -22,6 +23,7 @@ export function DiskSettings({ values, errors, disabled, onChange }: Props) {
       <p className="text-xs text-text-tertiary">
         Files on the disk survive restarts, redeploys and pauses. An app with a disk runs one copy, and each deploy stops the old copy before the new one starts, so it is briefly unavailable. Deleting the app deletes the disk. The size is capped by the plan.
       </p>
+      <p className="text-xs text-text-secondary">{DISK_NOT_BACKED_UP}</p>
       {values.diskEnabled && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field id="app-set-mount" label="Mount path" hint="An absolute path such as /data." error={errors.diskMountPath}>

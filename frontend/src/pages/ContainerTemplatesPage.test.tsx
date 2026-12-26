@@ -314,3 +314,17 @@ describe('ContainerTemplatesPage app limit', () => {
     );
   });
 });
+
+describe('a template that adds a disk says it has no backup (EXC-1326)', () => {
+  test('where the template is shown, before it is deployed', async () => {
+    renderPage([webRedis()]);
+    expect(await screen.findByText(/no backup and lives on one server: if that server is lost/)).toHaveTextContent('Keep a copy of important files in your database or file storage.');
+  });
+
+  test('and says nothing of disks for a template without one', async () => {
+    const template = webRedis();
+    renderPage([{ ...template, apps: template.apps.map((app) => ({ ...app, disk: undefined })) }]);
+    expect(await screen.findByText('Web app + Redis starter')).toBeInTheDocument();
+    expect(screen.queryByText(/no backup and lives on one server: if that server is lost/)).not.toBeInTheDocument();
+  });
+});

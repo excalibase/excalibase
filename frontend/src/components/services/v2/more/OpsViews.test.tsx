@@ -207,6 +207,15 @@ describe('snapshots', () => {
   });
 });
 
+describe('what a snapshot leaves out (EXC-1326)', () => {
+  test('the page says the app users are not in the file, and that a backup keeps them', () => {
+    renderTab(<SnapshotsView project={database()} />, '/project/p1');
+    const page = screen.getByTestId('snapshots-page');
+    expect(page).toHaveTextContent("It leaves out your app's users and sign-in data (the auth schema), database logins and any other database.");
+    expect(page).toHaveTextContent("a backup keeps your app's users and sign-in data");
+  });
+});
+
 describe('snapshots of a DocumentDB project (EXC-1201)', () => {
   test('are not offered on a single host, and the page says why', () => {
     const { container } = renderTab(<SnapshotsView project={{ ...database(), documentDb: true, deploymentMode: 'docker' }} />, '/project/p1');

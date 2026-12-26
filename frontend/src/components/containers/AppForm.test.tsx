@@ -306,6 +306,8 @@ describe('AppForm', () => {
     await user.click(screen.getByTestId('app-disk-enabled'));
     expect(screen.getByTestId('app-disk-note')).toHaveTextContent(/one copy/i);
     expect(screen.getByTestId('app-disk-note')).toHaveTextContent(/briefly unavailable/i);
+    expect(screen.getByTestId('app-disk-note')).toHaveTextContent('no backup and lives on one server: if that server is lost');
+    expect(screen.getByTestId('app-disk-note')).toHaveTextContent('Keep a copy of important files in your database or file storage.');
     expect(screen.getByTestId('app-disk-mount')).toHaveValue('/data');
     const copies = Array.from(
       (screen.getByTestId('app-replicas') as HTMLSelectElement).options,

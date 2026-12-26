@@ -173,3 +173,12 @@ describe('AppDiskCard', () => {
     );
   });
 });
+
+describe('AppDiskCard says the disk is not backed up (EXC-1326)', () => {
+  test('beside the size, before anything is measured', () => {
+    renderCard();
+    const card = screen.getByTestId('app-disk');
+    expect(card).toHaveTextContent('no backup and lives on one server: if that server is lost');
+    expect(card).toHaveTextContent('Keep a copy of important files in your database or file storage.');
+  });
+});

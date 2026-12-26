@@ -22,7 +22,7 @@ export function SnapshotsView({ project }: { readonly project: DatabaseInstance 
   }
   return (
     <div data-testid="snapshots-page">
-      <ViewHead title="Snapshots" description="Download a dump of this database. The platform keeps no copy." />
+      <ViewHead title="Snapshots" description="Download a dump of this database. It leaves out your app's users and sign-in data (the auth schema), database logins and any other database. The platform keeps no copy." />
       <RoleGate projectId={project.projectId} need="admin" what="downloading a snapshot" className="block">
         <form method="post" action={snapshotExportAction(project.projectId)} className={formCard}>
           {snapshotExportFields({ format, schemaOnly, dataOnly }).map(([name, value]) => <input key={`${name}=${value}`} type="hidden" name={name} value={value} />)}
@@ -37,7 +37,7 @@ export function SnapshotsView({ project }: { readonly project: DatabaseInstance 
             <label className="flex items-center gap-2 pb-2 text-sm text-text-secondary"><input type="checkbox" checked={dataOnly} onChange={(e) => { setDataOnly(e.target.checked); if (e.target.checked) setSchemaOnly(false); }} />Data only</label>
             <button type="submit" className="pri ml-auto">Download snapshot</button>
           </div>
-          <p className="text-xs text-text-tertiary">The dump streams to your browser as it is made. The platform keeps no copy, so download again whenever you need one. To restore a database, use Backups.</p>
+          <p className="text-xs text-text-tertiary">The dump streams to your browser as it is made. The platform keeps no copy, so download again whenever you need one. To restore a database, use Backups: a backup keeps your app&apos;s users and sign-in data.</p>
         </form>
       </RoleGate>
     </div>
