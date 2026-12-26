@@ -55,7 +55,7 @@ function Blockers({ preview, twoStepOn, onChanged }: { readonly preview: Deletio
       {preview.lastAdmin && <p>You are the last platform admin. Make another account an admin first.</p>}
       {preview.sharedOrgs.length > 0 && (
         <div className="space-y-2">
-          <p>You own organizations other people use. Hand each one to another of its Owners first:</p>
+          <p>You own organizations other people use. Hand each one to another active member first. That member becomes an Owner:</p>
           {preview.sharedOrgs.map((org) => <TransferOwnership key={org.id} org={org} twoStepOn={twoStepOn} onTransferred={onChanged} />)}
         </div>
       )}

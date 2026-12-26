@@ -21,13 +21,13 @@ const POLICIES = [{ id: 'ReadOnly', name: 'ReadOnly', managed: true, version: 1,
 const HELD = [{ policy: 'ReadOnly', managed: true, scope: '*', denyBearing: false }];
 const ALL: OrgAction[] = ['iam:InviteMember', 'iam:UpdateMember', 'iam:RemoveMember'];
 
-interface Setup { can?: OrgAction[]; showAccess?: boolean; membersFail?: boolean; accountableId?: string }
+interface Setup { can?: OrgAction[]; showAccess?: boolean; membersFail?: boolean; accountableId?: string; members?: typeof MEMBERS; accessRead?: boolean }
 
-function setup({ can = ALL, showAccess = true, membersFail = false, accountableId }: Setup = {}) {
+function setup({ can = ALL, showAccess = true, membersFail = false, accountableId, members = MEMBERS, accessRead = true }: Setup = {}) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/orgs/o1/members') {
       if (membersFail) throw { response: { status: 500, data: { error: 'members unavailable' } } };
-      return { data: MEMBERS } as never;
+      return { data: members } as never;
     }
     if (url === '/orgs/o1/invites') return { data: INVITES } as never;
     if (url === '/orgs/o1/iam/policies/') return { data: { policies: POLICIES } } as never;
@@ -37,7 +37,7 @@ function setup({ can = ALL, showAccess = true, membersFail = false, accountableI
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <UsersSection orgId="o1" currentUserId="u-me" can={(a) => can.includes(a)} showAccess={showAccess} accountableId={accountableId} />
+      <UsersSection orgId="o1" currentUserId="u-me" can={(a) => can.includes(a)} showAccess={showAccess} accountableId={accountableId} accessRead={accessRead} />
     </QueryClientProvider>,
   );
 }
@@ -70,6 +70,45 @@ describe('Users of the Access (IAM) page', () => {
     const dev = await rowOf('dev');
     expect(within(dev).queryByRole('button', { name: 'Remove dev' })).not.toBeInTheDocument();
     expect(within(dev).getByLabelText('Role for dev')).toBeInTheDocument();
+  });
+
+  // EXC-1301: a missing Remove says why.
+  const SECOND_OWNER = { orgId: 'o1', userId: 'u-two', role: 'owner', email: 'two@x.test', username: 'two' };
+  const ACCOUNTABLE = 'Accountable owner: cannot be removed until ownership is transferred.';
+
+  test('a row without Remove says which reason holds for it', async () => {
+    setup({ members: [...MEMBERS, SECOND_OWNER], accountableId: 'u-dev' });
+    expect(within(await rowOf('dev')).getByText(ACCOUNTABLE)).toBeInTheDocument();
+    expect(within(await rowOf('me')).getByText('You cannot remove yourself here.')).toBeInTheDocument();
+    expect(within(await rowOf('two')).getByText('Owners cannot be removed here.')).toBeInTheDocument();
+    expect(screen.queryByText('You do not have permission to remove members.')).not.toBeInTheDocument();
+  });
+
+  test('the accountable owner looking at their own row is told to transfer ownership', async () => {
+    setup({ accountableId: 'u-me' });
+    const me = await rowOf('me');
+    expect(within(me).getByText(ACCOUNTABLE)).toBeInTheDocument();
+    expect(within(me).queryByText('You cannot remove yourself here.')).not.toBeInTheDocument();
+  });
+
+  test('a row with Remove gives no reason', async () => {
+    setup();
+    const dev = await rowOf('dev');
+    expect(within(dev).getByRole('button', { name: 'Remove dev' })).toBeInTheDocument();
+    expect(within(dev).queryByText(/cannot/)).not.toBeInTheDocument();
+  });
+
+  test('without the right to remove, one sentence says so and no row adds another', async () => {
+    setup({ can: [], accountableId: 'u-me' });
+    await rowOf('dev');
+    expect(screen.getByText('You do not have permission to remove members.')).toBeInTheDocument();
+    expect(screen.queryByText(/cannot/)).not.toBeInTheDocument();
+  });
+
+  test('nothing is said about the right to remove before the server has answered', async () => {
+    setup({ can: [], accessRead: false });
+    await rowOf('dev');
+    expect(screen.queryByText(/permission to remove/)).not.toBeInTheDocument();
   });
 
   test('a role change goes to the server for that user id, not for a row position', async () => {

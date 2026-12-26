@@ -29,7 +29,7 @@ export function OrgV2Page() {
   const [params, setParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const org = useQuery({ queryKey: ['org', orgId], queryFn: () => getOrg(orgId), enabled: orgId !== '' });
-  const { can } = useOrgAccess(orgId);
+  const { can, isRead } = useOrgAccess(orgId);
   const lifecycle = useOrgLifecycle();
   const tab = params.get('tab');
   const showAccess = can('iam:WritePolicy');
@@ -45,7 +45,7 @@ export function OrgV2Page() {
     const section = sectionOf(asked, tab);
     return (
       <OrgAccessPage
-        orgId={org.data.id} orgName={org.data.name} currentUserId={user?.id} accountableId={org.data.ownerId} can={can} showAccess={showAccess}
+        orgId={org.data.id} orgName={org.data.name} currentUserId={user?.id} accountableId={org.data.ownerId} can={can} accessRead={isRead} showAccess={showAccess}
         section={section} onSection={(next) => setParams({ tab, section: next })}
       />
     );

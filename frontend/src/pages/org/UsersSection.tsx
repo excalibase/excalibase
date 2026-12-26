@@ -16,6 +16,8 @@ interface Props {
   readonly orgId: string;
   readonly currentUserId: string | undefined;
   readonly can: (action: OrgAction) => boolean;
+  // The server has said what the caller may do.
+  readonly accessRead?: boolean;
   // The caller may read and attach policies (iam on, Admin or Owner).
   readonly showAccess: boolean;
   // The org's accountable owner, who transfers ownership before they can be removed.
@@ -24,8 +26,15 @@ interface Props {
 
 const TH = 'px-3 py-2.5 font-medium';
 
+// Why a row has no Remove button for someone who may remove members.
+function keptBecause(member: OrgMember, currentUserId: string | undefined, accountableId: string | undefined): string | null {
+  if (member.userId === accountableId) return 'Accountable owner: cannot be removed until ownership is transferred.';
+  if (member.userId === currentUserId) return 'You cannot remove yourself here.';
+  return member.role === 'owner' ? 'Owners cannot be removed here.' : null;
+}
+
 // Users of the Access (IAM) board: people, their roles and policies, the invite form and the pending invites.
-export function UsersSection({ orgId, currentUserId, can, showAccess, accountableId }: Props) {
+export function UsersSection({ orgId, currentUserId, can, showAccess, accountableId, accessRead = false }: Props) {
   const client = useQueryClient();
   const members = useOrgMembers(orgId);
   const invites = useOrgInvites(orgId);
@@ -69,6 +78,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
     <section aria-label="Users" className="flex flex-col gap-3.5">
       <h2 className="text-[15px] font-semibold">Users</h2>
       {error && <Alert testId="org-action-error">{error}</Alert>}
+      {accessRead && !canRemove && <p className="text-xs text-text-secondary">You do not have permission to remove members.</p>}
       {members.isLoading && <SkeletonTable rows={3} cols={4} />}
       {members.isError && <ErrorState title="Could not load the members" onRetry={() => { void members.refetch(); }}>{serverErrorMessage(members.error, 'Nothing was changed; try again in a moment.')}</ErrorState>}
       {members.data && (
@@ -84,6 +94,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
             <tbody>
               {members.data.map((m) => {
                 const editable = m.role !== 'owner' && m.userId !== currentUserId;
+                const kept = keptBecause(m, currentUserId, accountableId);
                 return (
                   <Fragment key={m.userId}>
                     <tr className="border-t border-border-primary align-top">
@@ -101,9 +112,10 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
                           <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-expanded={policiesOf === m.userId} aria-label={`Edit policies for ${m.username}`}
                             onClick={() => setPoliciesOf(policiesOf === m.userId ? null : m.userId)}>Edit policies</button>
                         )}
-                        {canRemove && editable && m.userId !== accountableId && (
+                        {canRemove && !kept && (
                           <button type="button" className="btn ml-2 !min-h-8 !border-bad-border !px-2.5 !py-1 !text-bad-text" aria-label={`Remove ${m.username}`} onClick={() => setRemoving(m)}>Remove</button>
                         )}
+                        {canRemove && kept && <span className="ml-2 inline-block max-w-[14rem] whitespace-normal text-left text-xs text-text-secondary">{kept}</span>}
                       </td>
                     </tr>
                     {showAccess && policiesOf === m.userId && (

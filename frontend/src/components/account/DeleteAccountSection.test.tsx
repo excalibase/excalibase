@@ -191,6 +191,8 @@ describe('DeleteAccountSection', () => {
     const blocked = await screen.findByTestId('delete-blocked');
     expect(blocked).toHaveTextContent('Acme team');
     expect(blocked).toHaveTextContent(/2 other members/);
+    // EXC-1301: the server takes any active member, not only an Owner.
+    expect(blocked).toHaveTextContent('Hand each one to another active member first. That member becomes an Owner:');
     expect(within(blocked).getByTestId(`transfer-${SHARED_ORG.id}`)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: DELETE_BUTTON })).not.toBeInTheDocument();
   });
