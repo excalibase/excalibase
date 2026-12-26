@@ -13,6 +13,7 @@ import { appCardDetail, appCardStatus, bucketCardDetail, databaseCardDetail, fun
 import { GuardedLink } from './GuardedLink';
 import { BetaMark } from '../../ui/v2/BetaMark';
 import { isMySQLProject } from '../../../utils/engine';
+import { APPS_STAGE, FUNCTIONS_STAGE, type Stage } from '../../../utils/stage';
 import { serviceKey, type ServiceRef } from './panelState';
 import type { ProjectServices } from './useProjectServices';
 
@@ -26,7 +27,7 @@ interface CardProps {
   readonly icon: LucideIcon;
   readonly name: string;
   readonly detail: string;
-  readonly beta?: boolean;
+  readonly mark?: Stage;
   readonly status?: CardStatus;
   readonly service: ServiceRef;
   readonly selected: boolean;
@@ -59,7 +60,7 @@ function cardClass(variant: CardVariant, selected: boolean): string {
 // The narrow rail lets the Beta mark take its own line rather than cut the version and size short.
 const detailClass = (variant: CardVariant) => cn('flex min-w-0 items-center gap-1.5 text-xs text-text-tertiary', variant === 'rail' && 'flex-wrap');
 
-function ServiceCard({ icon: Icon, name, detail, beta = false, status, service, selected, to, variant }: CardProps) {
+function ServiceCard({ icon: Icon, name, detail, mark, status, service, selected, to, variant }: CardProps) {
   const link = (
     <GuardedLink to={to(service)} aria-current={selected ? 'true' : undefined} aria-label={variant === 'icon' ? name : undefined} title={variant === 'icon' ? name : undefined} className={cardClass(variant, selected)}>
       {variant === 'icon' ? (
@@ -72,7 +73,7 @@ function ServiceCard({ icon: Icon, name, detail, beta = false, status, service, 
           </span>
           <span className={detailClass(variant)}>
             <span className="truncate">{detail}</span>
-            {beta && <>{' '}<BetaMark /></>}
+            {mark && <>{' '}<BetaMark stage={mark} /></>}
           </span>
           {status && <span className={cn('truncate text-xs', STATUS_TEXT[status.tone])}><span aria-hidden="true">● </span>{status.label}</span>}
         </>
@@ -85,12 +86,12 @@ function ServiceCard({ icon: Icon, name, detail, beta = false, status, service, 
 function DatabaseCard({ project, ...rest }: { readonly project: DatabaseInstance } & ItemProps) {
   const { data: tiers } = useTiers();
   const cpu = tiers?.find((tier) => tier.tier === project.tier)?.cpu;
-  return <ServiceCard icon={Database} name="Database" detail={databaseCardDetail(project, cpu)} beta={isMySQLProject(project)} status={databaseServiceStatus(project)} service={{ kind: 'database' }} {...rest} />;
+  return <ServiceCard icon={Database} name="Database" detail={databaseCardDetail(project, cpu)} mark={isMySQLProject(project) ? 'beta' : undefined} status={databaseServiceStatus(project)} service={{ kind: 'database' }} {...rest} />;
 }
 
 function AppCard({ app, projectId, ...rest }: { readonly app: App; readonly projectId: string } & ItemProps) {
   const { data: deploys } = useDeploys(projectId, app.id, POLL_MS, DEPLOYS_READ);
-  return <ServiceCard icon={Box} name={app.name} detail={appCardDetail(app)} status={appCardStatus(app, deploys)} service={{ kind: 'app', id: app.id }} {...rest} />;
+  return <ServiceCard icon={Box} name={app.name} detail={appCardDetail(app)} mark={APPS_STAGE.stage} status={appCardStatus(app, deploys)} service={{ kind: 'app', id: app.id }} {...rest} />;
 }
 
 function SiteCard({ site, projectId, ...rest }: { readonly site: Site; readonly projectId: string } & ItemProps) {
@@ -100,7 +101,7 @@ function SiteCard({ site, projectId, ...rest }: { readonly site: Site; readonly 
 
 function FunctionsCard({ projectId, count, ...rest }: { readonly projectId: string; readonly count: number } & ItemProps) {
   const { data: runtime } = useRuntimeStatus(projectId);
-  return <ServiceCard icon={Code2} name="Functions" detail={functionsCardDetail(count)} status={functionsCardStatus(runtime)} service={{ kind: 'functions' }} {...rest} />;
+  return <ServiceCard icon={Code2} name="Functions" detail={functionsCardDetail(count)} mark={FUNCTIONS_STAGE.stage} status={functionsCardStatus(runtime)} service={{ kind: 'functions' }} {...rest} />;
 }
 
 interface ItemsProps {

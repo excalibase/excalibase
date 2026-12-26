@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
+import { APPS_STAGE } from '../utils/stage';
 import {
   apiErrorMessage,
   isDeployInProgress,
@@ -39,7 +40,7 @@ function Pipeline({
 
   return (
     <>
-      <ContainersHeader title={`${app.name} pipeline`} subtitle={app.image} />
+      <ContainersHeader title={`${app.name} pipeline`} subtitle={app.image} mark={APPS_STAGE} />
       {redeploy.error && (
         <Alert>{apiErrorMessage(redeploy.error, 'The deploy could not be started')}</Alert>
       )}

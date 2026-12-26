@@ -65,6 +65,13 @@ describe('DeployFunctionV2', () => {
     expect(screen.getByRole('link', { name: 'All functions' })).toHaveAttribute('href', '/project/p1?service=functions&tab=functions');
   });
 
+  test('the page is marked Beta with the sentence', async () => {
+    mount();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Deploy a function' })).toBeInTheDocument();
+    expect(screen.getByText('Beta')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Functions are in beta. They work, and we are still improving them.');
+  });
+
   test('an install with no function runtime says so and asks for nothing', async () => {
     world.offered = false;
     mount();

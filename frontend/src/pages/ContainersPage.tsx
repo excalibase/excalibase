@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
+import { APPS_STAGE } from '../utils/stage';
 import { useApps, useDeploys, type App } from '../api/apps';
 import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
 import { appDisplayStatus, formatWhen, restartSummary } from '../components/containers/appCopy';
@@ -115,6 +116,7 @@ export function ContainersPage() {
     <div data-testid="containers-page">
       <ContainersHeader
         title="Containers"
+        mark={APPS_STAGE}
         subtitle="Run your own container image next to this project's database."
         actions={
           enabled && canCreate && (

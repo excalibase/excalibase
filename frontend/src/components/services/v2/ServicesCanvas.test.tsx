@@ -61,3 +61,22 @@ describe('ServicesCanvas, a MySQL database', () => {
     expect(screen.getByRole('link', { name: /Database.*Postgres 17/ })).not.toHaveTextContent('Beta');
   });
 });
+
+describe('ServicesCanvas, apps and functions', () => {
+  const app = { id: 'api', projectId: 'p1', name: 'api', image: 'ghcr.io/me/api:1', env: [], status: 'ACTIVE' } as never;
+  const site = { id: 'web', projectId: 'p1', name: 'web', hostname: 'web.example.test' } as never;
+
+  test.each([true, false])('apps are marked Alpha, functions Beta (phone: %s); a site, a bucket and Postgres are not', (phone) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: phone, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter><ServicesCanvas projectId="p1" services={{ ...services, apps: [app], sites: [site], functionsOffered: true }} to={(service) => `/project/p1?service=${serviceKey(service)}`} /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const card = (service: string) => screen.getAllByRole('link').find((link) => link.getAttribute('href') === `/project/p1?service=${service}`)!;
+    expect(card('app:api')).toHaveTextContent('Alpha');
+    expect(card('app:api')).not.toHaveTextContent('Beta');
+    expect(card('functions')).toHaveTextContent('Beta');
+    for (const other of ['database', 'site:web', 'storage:avatars']) expect(card(other)).not.toHaveTextContent(/Alpha|Beta/);
+  });
+});

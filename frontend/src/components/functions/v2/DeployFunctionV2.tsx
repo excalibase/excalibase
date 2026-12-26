@@ -8,6 +8,7 @@ import { PageHeader } from '../../ui/v2/PageParts';
 import { PAGE_CONTAINER_CLASS } from '../../ui/v2/pageStyles';
 import { DeployForm } from './DeployForm';
 import { ExistingFunctions } from './ExistingFunctions';
+import { FUNCTIONS_STAGE } from '../../../utils/stage';
 
 // What every surface says when this install runs no function runtime (EXC-965).
 const FUNCTIONS_UNAVAILABLE = 'functions are not available here';
@@ -37,6 +38,7 @@ function Deploying({ projectId }: { readonly projectId: string }) {
     <div data-testid="edge-functions-page" className={PAGE_CONTAINER_CLASS}>
       <PageHeader
         title="Deploy a function"
+        mark={FUNCTIONS_STAGE}
         description="Write a function's files and send them to the project's function runtime."
         actions={<Links projectId={projectId} />}
       />

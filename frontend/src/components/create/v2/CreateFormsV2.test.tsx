@@ -110,7 +110,7 @@ describe('NewProjectV2', () => {
     renderAt('/provision', '/provision', <NewProjectV2 />);
     const version = await screen.findByLabelText('Postgres version');
     expect(screen.getByRole('radio', { name: 'Postgres' })).toBeChecked();
-    for (const name of ['Empty project', 'Postgres', 'MySQL Beta', 'DocumentDB', 'Deploy an image', 'Static site']) {
+    for (const name of ['Empty project', 'Postgres', 'MySQL Beta', 'DocumentDB', 'Deploy an image Alpha', 'Static site']) {
       expect(screen.getByRole('radio', { name })).toBeInTheDocument();
     }
     expect(within(version).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a version', '14', '16', '17 · Not published yet']);
@@ -203,7 +203,7 @@ describe('NewProjectV2', () => {
     const user = userEvent.setup();
     renderAt('/provision', '/provision', <NewProjectV2 />);
     await screen.findByLabelText('Postgres version');
-    await pick(user, 'Deploy an image');
+    await pick(user, 'Deploy an image Alpha');
     await user.type(screen.getByLabelText('Project name'), 'img');
     await user.click(screen.getByTestId('provision-submit'));
     await waitFor(() => expect(vi.mocked(api.post).mock.calls[0][1]).toEqual({ projectName: 'img', orgId: 'o1', noDatabase: true }));
@@ -218,7 +218,7 @@ describe('NewProjectV2', () => {
     serve({ config: { appHosting: false, sites: false } });
     renderAt('/provision', '/provision', <NewProjectV2 />);
     await screen.findByLabelText('Postgres version');
-    expect(screen.queryByRole('radio', { name: 'Deploy an image' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Deploy an image Alpha' })).not.toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: 'Static site' })).not.toBeInTheDocument();
   });
 
@@ -247,7 +247,7 @@ describe('NewProjectV2', () => {
     await pick(user, 'Static site');
     expect(screen.getByText(/then the New site form opens/)).toBeInTheDocument();
     expect(screen.queryByText(/Add site dialog/)).not.toBeInTheDocument();
-    await pick(user, 'Deploy an image');
+    await pick(user, 'Deploy an image Alpha');
     expect(screen.getByText(/then the Add app dialog opens/)).toBeInTheDocument();
   });
 

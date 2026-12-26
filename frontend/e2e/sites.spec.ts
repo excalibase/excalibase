@@ -440,7 +440,7 @@ test.describe('Sites', () => {
   }) => {
     await mockConfig(page, false);
     await page.goto('/project/test-project');
-    await expectProjectPages(page, { shown: ['Apps'], hidden: ['Sites'] });
+    await expectProjectPages(page, { shown: ['Apps Alpha'], hidden: ['Sites'] });
     await expect(page.getByTestId('sites-unavailable')).toContainText(
       "Static frontend hosting isn't available here; deploy your frontend as a container.",
     );

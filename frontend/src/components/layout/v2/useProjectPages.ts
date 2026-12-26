@@ -6,8 +6,9 @@ import { useProjectIsDocumentDB } from '../../../hooks/useDocuments';
 import { isMySQLProject } from '../../../utils/engine';
 import { useAuthStore } from '../../../stores/auth-store';
 import { useProjectRole } from '../../../hooks/useProjectRole';
+import type { Stage } from '../../../utils/stage';
 
-export interface Destination { key: string; label: string; to: string; external?: boolean }
+export interface Destination { key: string; label: string; to: string; external?: boolean; mark?: Stage }
 
 // Pages of the project that is open: the leaf pages the project navigation itself shows, by the same rules.
 export function projectPages(
@@ -27,6 +28,7 @@ export function projectPages(
       key: `${section.key}:${page.to}`,
       label: section.children ? `${sectionLabel(section)}: ${page.label}` : page.label,
       to: `/project/${projectId}/${page.to}`.replace(/\/$/, ''),
+      mark: section.mark,
     }));
   });
 }

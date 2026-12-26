@@ -56,7 +56,7 @@ describe('project navigation names', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Menu' }));
     const drawer = screen.getByRole('dialog', { name: 'Project navigation' });
     const pages = await within(drawer).findByTestId('project-pages');
-    expect(within(pages).getByRole('link', { name: 'Apps' })).toBeInTheDocument();
+    expect(within(pages).getByRole('link', { name: 'Apps Alpha' })).toBeInTheDocument();
     expect(within(pages).getByRole('link', { name: 'Secrets' })).toBeInTheDocument();
     expect(within(pages).getByRole('link', { name: 'Database: Overview' })).toBeInTheDocument();
     for (const old of ['Databases', 'Containers', 'Vault']) expect(within(drawer).queryByText(old)).not.toBeInTheDocument();

@@ -34,6 +34,12 @@ describe('project pages in the palette follow the navigation', () => {
     expect(labels(projectPages('p1', BASE, false, {}))).toContain('Storage');
   });
 
+  test('Apps is marked Alpha and Edge Functions Beta, no other page is', () => {
+    const pages = projectPages('p1', BASE, false, {});
+    expect(pages.filter((p) => p.mark).map((p) => [p.label, p.mark])).toEqual([['Apps', 'alpha'], ['Edge Functions', 'beta']]);
+    expect(labels(pages)).toContain('Database: Functions');
+  });
+
   test('links point under the project', () => {
     expect(projectPages('p1', BASE, false, {}).find((p) => p.label === 'Settings')?.to).toBe('/project/p1/settings');
   });

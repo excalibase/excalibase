@@ -67,7 +67,7 @@ test.describe('Studio v2 demo bugs', () => {
     await page.goto('/project/p1/database/overview');
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     const drawer = page.getByRole('dialog', { name: 'Project navigation' });
-    await expect(drawer.getByRole('link', { name: 'Apps', exact: true })).toBeVisible();
+    await expect(drawer.getByRole('link', { name: 'Apps Alpha', exact: true })).toBeVisible();
     await expect(drawer.getByRole('link', { name: 'Database: Overview' })).toBeVisible();
     await expect(drawer.getByText(/^(Databases|Containers|Vault)$/)).toHaveCount(0);
   });

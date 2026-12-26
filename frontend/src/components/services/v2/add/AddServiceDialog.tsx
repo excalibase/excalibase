@@ -9,6 +9,7 @@ import { AppStep } from './AppStep';
 import { ChoiceStep } from './ChoiceStep';
 import { DialogFrame } from './DialogFrame';
 import type { AddKind } from './addModel';
+import { APPS_STAGE } from '../../../../utils/stage';
 
 interface Props {
   readonly projectId: string;
@@ -49,6 +50,7 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
       titleId="add-title"
       title={onApp ? 'App from an image' : 'Add a service'}
       aside={onApp ? 'Step 2 of 2' : undefined}
+      mark={onApp ? APPS_STAGE.stage : undefined}
       onBack={onApp ? () => onChange('app', 1) : undefined}
       onClose={onClose}
       locked={locked}

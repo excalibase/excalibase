@@ -5,12 +5,16 @@ import { ToneBadge } from '../../containers/ContainerBits';
 import type { CardStatus } from './cardStatus';
 import { PanelTabs } from './PanelTabs';
 import type { PanelTab } from './panelState';
+import type { Stage } from '../../../utils/stage';
+import { BetaMark } from '../../ui/v2/BetaMark';
 
 interface PanelFrameProps {
   readonly title: string;
   readonly subtitle?: React.ReactNode;
   // A sentence about the whole service, under the header and above the tabs.
   readonly note?: string;
+  // Marks the service "Alpha" or "Beta" beside its name.
+  readonly mark?: Stage;
   readonly status?: CardStatus;
   readonly onClose: () => void;
   // Names the tab list for assistive technology: the kind of service, e.g. "Database".
@@ -34,7 +38,7 @@ const isHighOnScreen = (element: HTMLElement): boolean => {
 
 // The side panel's header (name, status, close) and its tabs. A service with
 // no tabs shows its one view under the header.
-export function PanelFrame({ title, subtitle, note, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, guardTabs = false, held = false, children }: PanelFrameProps) {
+export function PanelFrame({ title, subtitle, note, mark, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, guardTabs = false, held = false, children }: PanelFrameProps) {
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -68,7 +72,10 @@ export function PanelFrame({ title, subtitle, note, status, onClose, tabsLabel =
     <section ref={panel} tabIndex={-1} aria-label={`${title} panel`} className="min-w-0 flex-1 border-l md:overflow-y-auto border-border-primary bg-bg-secondary px-5 pb-5 pt-[18px] outline-none" data-testid="service-panel">
       <header className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold text-text-primary">{title}</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-lg font-semibold text-text-primary">{title}</h2>
+            {mark && <BetaMark stage={mark} />}
+          </div>
           {subtitle && <p className="truncate text-xs text-text-tertiary">{subtitle}</p>}
         </div>
         <div className="flex items-center gap-2">

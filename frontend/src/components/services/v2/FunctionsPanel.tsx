@@ -8,6 +8,7 @@ import { FunctionSecretsTab } from './FunctionSecretsTab';
 import { FunctionsTab } from './FunctionsTab';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
+import { FUNCTIONS_STAGE } from '../../../utils/stage';
 
 interface FunctionsPanelProps {
   readonly projectId: string;
@@ -37,6 +38,8 @@ export function FunctionsPanel({ projectId, tab, onTab, onClose }: FunctionsPane
       title="Functions"
       subtitle={functionsCardDetail(functions.length)}
       status={functionsCardStatus(runtime)}
+      mark={FUNCTIONS_STAGE.stage}
+      note={FUNCTIONS_STAGE.note}
       tabsLabel="Functions"
       tabs={tabs}
       tab={active}

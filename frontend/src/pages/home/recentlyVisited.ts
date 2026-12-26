@@ -1,6 +1,7 @@
 import { useAuthStore } from '../../stores/auth-store';
 import { pruneVisits, visitsKey } from '../../utils/visitStorage';
 import type { DatabaseInstance } from '../../types';
+import { APPS_STAGE, FUNCTIONS_STAGE, type Stage } from '../../utils/stage';
 
 export const MAX_VISITS = 10;
 
@@ -47,7 +48,7 @@ export function recordVisit(path: string): void {
   }
 }
 
-export interface Visit { to: string; title: string; kind: string }
+export interface Visit { to: string; title: string; kind: string; mark?: Stage }
 
 const PAGES: Record<string, Visit> = {
   '/instances': { to: '/instances', title: 'Projects', kind: 'Console' },
@@ -63,6 +64,8 @@ const humanize = (segment: string) => {
 
 // Pages with a detail page below them are named by the list they belong to.
 const DETAIL_SECTIONS = new Set(['containers', 'sites']);
+// The pages of Apps and Functions, by their first address segment.
+const SECTION_STAGES: Readonly<Record<string, Stage>> = { containers: APPS_STAGE.stage, 'edge-functions': FUNCTIONS_STAGE.stage };
 
 const engineName = (project: DatabaseInstance) => (project.databaseType === 'MYSQL' ? 'MySQL' : 'Postgres');
 
@@ -85,5 +88,6 @@ export function describeVisit(path: string, projects: readonly DatabaseInstance[
     to: path,
     title: section ? `${name} › ${section}` : name,
     kind: section ? detailKind(project) : 'Overview',
+    ...(Object.hasOwn(SECTION_STAGES, segments[0] ?? '') ? { mark: SECTION_STAGES[segments[0]] } : {}),
   };
 }

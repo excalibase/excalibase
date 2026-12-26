@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { GuardedLink } from './GuardedLink';
 import { addChoices, addSearch, type AddKind } from './add/addModel';
 import type { ProjectServices } from './useProjectServices';
+import { BetaMark } from '../../ui/v2/BetaMark';
 
 const addLink = (params: URLSearchParams, kind: AddKind) => ({ search: addSearch(params, kind, 1).toString() });
 
@@ -24,11 +25,12 @@ export function EmptyServices({ services }: { readonly services: ProjectServices
       </p>
       {!services.canDevelop && <p className="text-sm text-text-tertiary">Adding a service needs the Developer role or above on this project.</p>}
       <ul className="grid gap-3 text-left sm:grid-cols-2">
-        {addChoices(services).map(({ kind, label, detail }) => (
+        {addChoices(services).map(({ kind, label, detail, mark }) => (
           <li key={kind}>
             <Link to={addLink(params, kind)} className="flex h-full flex-col gap-1 rounded-xl border border-border-primary bg-surface-card p-4 hover:bg-surface-hover">
-              <span className="text-sm font-semibold text-text-primary">{label}</span>
+              <span className="text-sm font-semibold text-text-primary">{label}{mark && <>{' '}<BetaMark stage={mark.stage} /></>}</span>
               <span className="text-xs text-text-tertiary">{detail}</span>
+              {mark && <span className="text-xs text-text-secondary">{mark.note}</span>}
             </Link>
           </li>
         ))}

@@ -1,4 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { BetaMark } from '../../../ui/v2/BetaMark';
+import type { Stage } from '../../../../utils/stage';
 
 interface Props {
   readonly titleId: string;
@@ -6,6 +8,7 @@ interface Props {
   readonly onClose: () => void;
   readonly onBack?: () => void;
   readonly aside?: string;
+  readonly mark?: Stage;
   // Nothing closes it while this is set: a one-time secret is on screen.
   readonly locked?: boolean;
   // A request is in flight: nothing closes it either, but focus stays where it is.
@@ -26,7 +29,7 @@ function firstFocus(root: HTMLElement | null): HTMLElement | null {
 }
 
 // The modal of the Add service boards: a scrim, a titled panel, Escape closes, Tab stays inside, focus returns to where it was.
-export function DialogFrame({ titleId, title, onClose, onBack, aside, locked = false, busy = false, children }: Props) {
+export function DialogFrame({ titleId, title, onClose, onBack, aside, mark, locked = false, busy = false, children }: Props) {
   const panel = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   const hold = useRef(locked);
@@ -67,6 +70,7 @@ export function DialogFrame({ titleId, title, onClose, onBack, aside, locked = f
         <div data-dialog-header className="flex items-center gap-2 border-b border-border-primary px-5 py-4">
           {onBack && !locked && !busy && <button type="button" className="ghost" aria-label="Back to the choice" onClick={onBack}>‹</button>}
           <h2 id={titleId} className="m-0 text-lg font-semibold">{title}</h2>
+          {mark && <BetaMark stage={mark} />}
           {aside && <span className="text-xs text-text-tertiary">{aside}</span>}
           {!locked && !busy && <button type="button" aria-label="Close" className="ghost ml-auto h-10 w-10 justify-center" onClick={onClose}>✕</button>}
         </div>
