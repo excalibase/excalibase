@@ -31,7 +31,7 @@ func TestRealLokiCountsTheDatabasesLinesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(logs, "\n"), "\n")
-	if len(lines) != 10 || strings.Contains(logs, "\n\n") || !strings.Contains(lines[0], "cnpg_metrics_exporter") ||
+	if len(lines) != 10 || strings.Contains(logs, "\n\n") || !strings.HasPrefix(lines[0], "t20 ") ||
 		!strings.HasPrefix(lines[1], "t19 ") {
 		t.Fatalf("logs = %q", logs)
 	}

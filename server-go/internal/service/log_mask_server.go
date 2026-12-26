@@ -20,7 +20,8 @@ var (
 	ownDetails = []string{"Connection matched", "a platform command", "the platform's archive command failed"}
 )
 
-// serverPatterns are the names, logins, admin port and addresses of a MySQL cluster.
+// serverPatterns are the names, logins, admin port and addresses of a MySQL cluster, and the settings and clients the
+// Postgres operator keeps in a database.
 var serverPatterns = []struct {
 	pattern *regexp.Regexp
 	replace string
@@ -28,6 +29,8 @@ var serverPatterns = []struct {
 	{regexp.MustCompile(`\bmoco-[a-z0-9]+(?:-[a-z0-9]+)*-mysql(?:-(?:\d+|primary|replica))?\b`), "[database instance]"},
 	{regexp.MustCompile(`'moco-(?:admin|agent|backup|clone-donor|exporter|readonly|repl|writable)'`), "'[platform role]'"},
 	{regexp.MustCompile(`\bport: 33062\b`), "port: [internal port]"},
+	{regexp.MustCompile(`"cnpg\.[a-z0-9_]+" changed to "[^"]*"`), `"[platform setting]" changed to "[hidden]"`},
+	{regexp.MustCompile(`\bcnpg[._][a-z0-9_]+\b`), "[platform setting]"},
 	{regexp.MustCompile(`(resolves to '|on IP: ')` + privateAddress), "${1}" + addressMark},
 }
 
