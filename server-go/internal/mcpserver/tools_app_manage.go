@@ -41,7 +41,7 @@ func appManageTools() []entry {
 		tool("update_app", "Change a container app's image or tag, port, replicas (within the plan), health check path, a pre-deploy command (for example migrations: it runs once before traffic moves, and a failure keeps the previous deploy serving), how long a deploy may take, environment variables, the database variables it reads (database_env, e.g. DATABASE_URL for a backend), or the project's private network between apps. "+
 			"Only what you pass changes; variables not named are kept and secrets stay as they are. A change reaches the running app on the next deploy_app.", writeTool, updateApp),
 		tool("delete_app", "Delete one container app: it stops, and the CORS origin its create_app added goes with it. Other apps, the database and the rest of the CORS list are untouched. "+
-			"An app that has a disk is refused: its data would be lost, so that one is deleted in Studio."+confirmNote, writeTool, deleteApp),
+			"An app that has a disk is refused: its data would be lost, so that one is deleted in Studio. "+diskNote+confirmNote, writeTool, deleteApp),
 	}
 }
 

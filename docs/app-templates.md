@@ -25,7 +25,7 @@ With the flag on, the Templates page lists self-managed services after the start
 | `rabbitmq` | `rabbitmq`: RabbitMQ 4.2 (MPL-2.0) on `rabbitmq:5672`, 1Gi disk, password generated; `RABBITMQ_URL` shown once | private network; 1Gi memory per app (STANDARD and up) |
 | `cloudflare-tunnel` | `cloudflared`: your own Cloudflare Tunnel connector (Apache-2.0), dials out only; the tunnel token is typed in on deploy. Also needs the flag `tunneltemplate`. Guide: [cloudflare-tunnel.md](cloudflare-tunnel.md) | a vault; no private network |
 
-You run these services: Excalibase does not back them up, upgrade them or watch them. A disk is kept across deploys, pause and resume, and is deleted with its app. To upgrade, change the app's image and redeploy. For a MongoDB-compatible database use a DocumentDB project; real MongoDB is an image you deploy and manage yourself.
+You run these services: Excalibase does not back them up, upgrade them or watch them. A disk is kept across deploys, pause and resume, and is deleted with its app. It has no backup and lives on one server: if that server is lost, its files are gone, so keep a copy of important files in your database or file storage. To upgrade, change the app's image and redeploy. For a MongoDB-compatible database use a DocumentDB project; real MongoDB is an image you deploy and manage yourself.
 
 Images are pinned by digest. The `web` image is a placeholder: change the app's image to your own after the deploy. The storefront image is published by the `Publish the storefront demo image` workflow from a commit on excalibase-sdk-js main; a new build means a new digest here.
 

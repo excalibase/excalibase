@@ -1292,13 +1292,13 @@
       "updated": 1796206571014,
       "link": null,
       "locked": false,
-      "text": "Snapshot\nDownload a dump of the\ndatabase; the platform\nkeeps no copy",
+      "text": "Snapshot\nA dump without your\napp's users; the\nplatform keeps no copy",
       "fontSize": 16,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "snap",
-      "originalText": "Snapshot\nDownload a dump of the\ndatabase; the platform\nkeeps no copy",
+      "originalText": "Snapshot\nA dump without your\napp's users; the\nplatform keeps no copy",
       "autoResize": true,
       "lineHeight": 1.15
     }

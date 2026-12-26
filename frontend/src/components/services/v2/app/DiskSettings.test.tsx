@@ -30,6 +30,11 @@ describe('DiskSettings', () => {
     expect(screen.getByLabelText('Mount path')).toBeEnabled();
   });
 
+  test('says before the box is ticked that a disk has no backup (EXC-1326)', () => {
+    render(<DiskSettings values={base} errors={{}} disabled={false} onChange={vi.fn()} />);
+    expect(screen.getByText(/no backup and lives on one server: if that server is lost/)).toHaveTextContent('Keep a copy of important files in your database or file storage.');
+  });
+
   test('a viewer cannot change anything', () => {
     render(<DiskSettings values={{ ...base, diskEnabled: true }} errors={{}} disabled onChange={vi.fn()} />);
     expect(screen.getByRole('checkbox', { name: 'Persistent disk' })).toBeDisabled();

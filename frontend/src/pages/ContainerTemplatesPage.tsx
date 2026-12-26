@@ -32,6 +32,7 @@ import { TemplateInputs, inputsFilled } from '../components/containers/TemplateI
 import { useHoldSecret } from '../hooks/useHoldSecret';
 import { formatAppSize } from '../components/services/v2/add/appSize';
 import { RoleGate, RoleReason } from '../components/shared/RoleGate';
+import { DISK_NOT_BACKED_UP } from '../utils/diskNotice';
 
 const SOURCE_TEXT: Record<TemplateVar['source'], string> = {
   literal: '',
@@ -252,6 +253,9 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
         <p className="text-xs text-text-secondary mt-1 flex items-center gap-1" data-testid="template-network">
           {network}
         </p>
+      )}
+      {template.apps.some((app) => app.disk) && (
+        <p className="text-xs text-text-secondary mt-1" data-testid="template-disk-notice">{DISK_NOT_BACKED_UP}</p>
       )}
       {template.needsDatabase && (
         <p className="text-xs text-text-secondary mt-1 flex items-center gap-1">

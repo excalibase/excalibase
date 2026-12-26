@@ -17,6 +17,7 @@ import {
   type AppFormValues,
 } from './appFormModel';
 import { cn } from '../../utils/cn';
+import { DISK_NOT_BACKED_UP } from '../../utils/diskNotice';
 
 interface AppFormProps {
   readonly tier?: TierType;
@@ -122,7 +123,7 @@ function DiskFields({ values, errors, onChange }: DiskFieldsProps) {
         runs one copy, and each deploy stops the old copy before starting the new one, so the
         container is briefly unavailable (usually under a minute). Deleting the container deletes
         the disk. The size is capped by the project's plan and is changed later from the container
-        page.
+        page. {DISK_NOT_BACKED_UP}
       </p>
       {values.diskEnabled && (
         <div className="grid gap-4 sm:grid-cols-2">

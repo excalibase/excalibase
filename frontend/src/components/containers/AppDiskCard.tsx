@@ -11,6 +11,7 @@ import { secondaryButton } from './ContainerBits';
 import { AppDiskResize } from './AppDiskResize';
 import { cn } from '../../utils/cn';
 import { RoleGate } from '../shared/RoleGate';
+import { DISK_NOT_BACKED_UP } from '../../utils/diskNotice';
 
 interface AppDiskCardProps {
   readonly app: App & { disk: AppDisk };
@@ -124,6 +125,7 @@ export function AppDiskCard({ app }: AppDiskCardProps) {
         briefly unavailable while the old copy stops before the new one starts. Deleting the
         container deletes the disk.
       </p>
+      <p className="text-xs text-text-secondary">{DISK_NOT_BACKED_UP}</p>
       <RoleGate projectId={app.projectId} need="developer" what="measuring and resizing the disk" className="block">
         <AppDiskResize app={app} usedBytes={disk.data?.usedBytes} />
       </RoleGate>

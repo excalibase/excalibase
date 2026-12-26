@@ -64,10 +64,13 @@ type appView struct {
 	Restarts         *appRestarts    `json:"restarts,omitempty"`
 }
 
+// diskNote says what an app's disk does not keep (EXC-1326).
+const diskNote = "An app's disk has no backup and lives on one server: if that server is lost, its files are gone, so keep a copy of important files in the database or file storage. "
+
 func appTools() []entry {
 	return []entry{
-		tool("list_apps", "List the project's container apps with their image, status and public URL. NOT_DEPLOYED means no deploy has run yet. "+digestNote, readTool, listApps),
-		tool("create_app", "Create a container app: the way to host a web page or a server. Give it an image; then call deploy_app. Its public URL is added to the project's CORS allowlist so the page can call the project's APIs from the browser.", writeTool, createApp),
+		tool("list_apps", "List the project's container apps with their image, status and public URL. NOT_DEPLOYED means no deploy has run yet. "+diskNote+digestNote, readTool, listApps),
+		tool("create_app", "Create a container app: the way to host a web page or a server. Give it an image; then call deploy_app. Its public URL is added to the project's CORS allowlist so the page can call the project's APIs from the browser. A new app has no disk; one is attached in Studio. "+diskNote, writeTool, createApp),
 		tool("deploy_app", "Deploy a container app. With no image it runs the image the app already names; with an image (by digest, or a tag resolved to its digest) it runs that; an image from a private registry works when the project has a credential saved for that registry in Studio (Registry credentials), otherwise the error says where to add one. The deploy is pinned to a digest when the registry is public. "+digestNote, writeTool, deployApp),
 		tool("get_deploy_status", "An app's status with one deploy (deploy_id) or its most recent deploys; poll it until state is succeeded or failed. state is \"rolling out\" while a new deploy runs (never the previous deploy's failure), \"succeeded\" only once the app's URL answers, and \"running, URL not answering yet\" with the reason (certificate pending, DNS, no ready app) until then. "+
 			"A succeeded deploy whose https says the certificate is still issuing is running, but browsers refuse its URL until the certificate is active: poll again.", readTool, getDeployStatus),
