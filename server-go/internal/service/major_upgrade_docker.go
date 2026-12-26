@@ -120,6 +120,12 @@ func (u *DockerMajorUpgrader) TakeBackup(ctx context.Context, inst *domain.Datab
 	return u.adapter.TakeSafetyBackup(ctx, inst)
 }
 
+// KeepsBackup: a single host records its backups in the platform's own
+// database, where an upgrade removes none. See MajorUpgrader.
+func (u *DockerMajorUpgrader) KeepsBackup(_ context.Context, _ *domain.DatabaseInstance, run domain.MajorUpgrade) bool {
+	return run.SafetyBackupID != ""
+}
+
 // swap is what a conversion has done so far, for putting it back.
 type swap struct {
 	inst     *domain.DatabaseInstance

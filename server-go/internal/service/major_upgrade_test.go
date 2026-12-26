@@ -34,8 +34,10 @@ type upgradeWorld struct {
 	servingErr   error
 	afterWarns   []string
 	probeErrs    []error
-	failOnce     map[string]error
-	statuses     []string
+	// backupGone: the backup taken before the upgrade can no longer be restored.
+	backupGone bool
+	failOnce   map[string]error
+	statuses   []string
 	// midConvert runs inside Convert before the conversion is recorded.
 	midConvert func()
 	// midBackup runs inside the first TakeBackup.
@@ -185,6 +187,10 @@ func (w *upgradeWorld) WaitServing(context.Context, *domain.DatabaseInstance) er
 func (w *upgradeWorld) AfterSteps(context.Context, *domain.DatabaseInstance) []string {
 	w.record("after-steps")
 	return w.afterWarns
+}
+
+func (w *upgradeWorld) KeepsBackup(context.Context, *domain.DatabaseInstance, domain.MajorUpgrade) bool {
+	return !w.backupGone
 }
 
 func (w *upgradeWorld) Cleanup(context.Context, *domain.DatabaseInstance, domain.MajorUpgrade) {

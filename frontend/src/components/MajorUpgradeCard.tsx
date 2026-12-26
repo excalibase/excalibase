@@ -3,6 +3,7 @@ import { ArrowUpCircle, Loader2 } from 'lucide-react';
 import { useMajorUpgrade, useStartMajorUpgrade } from '../hooks/useMajorUpgrade';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { ConfirmModal } from './ui/ConfirmModal';
+import { MajorUpgradeSnapshot } from './MajorUpgradeSnapshot';
 import { serverErrorMessage } from '../utils/serverError';
 import type { DatabaseInstance, MajorUpgradeInfo, MajorUpgradeRun, MajorUpgradeStep } from '../types';
 
@@ -22,6 +23,10 @@ const STEP_LABEL: Record<MajorUpgradeStep, string> = {
 
 const engineName = (engine: string) => (engine.toUpperCase() === 'MYSQL' ? 'MySQL' : 'PostgreSQL');
 
+// Only a single host keeps the backups taken before an upgrade restorable
+// (EXC-1321); the server says which kind of install this is.
+const keepsOldBackups = (info: MajorUpgradeInfo) => info.deploymentMode === 'docker';
+
 const newestFirst = (versions: string[]) => [...versions].sort((a, b) => Number(b) - Number(a));
 
 function startRefusal(error: unknown) {
@@ -33,8 +38,14 @@ function startRefusal(error: unknown) {
 }
 
 // A run left open is not working on anything: it waits on what stopped it, and the server says what.
-function RunWaiting({ run }: { readonly run: MajorUpgradeRun }) {
-  const backup = run.safetyBackupId;
+interface RunProps {
+  readonly run: MajorUpgradeRun;
+  readonly backupsKept: boolean;
+}
+
+// Where older backups are dropped, only the server knows whether one is left, and its error says so.
+function RunWaiting({ run, backupsKept }: RunProps) {
+  const backup = backupsKept ? run.safetyBackupId : undefined;
   return (
     <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 mb-3 text-sm text-amber-400" data-testid="major-upgrade-waiting">
       <p>{run.error || `The upgrade to ${engineName(run.engine)} ${run.toVersion} is waiting; it is checked again every few minutes.`}</p>
@@ -48,10 +59,10 @@ function RunWaiting({ run }: { readonly run: MajorUpgradeRun }) {
   );
 }
 
-function RunOutcome({ run }: { readonly run: MajorUpgradeRun }) {
+function RunOutcome({ run, backupsKept }: RunProps) {
   const engine = engineName(run.engine);
   if (run.status === 'RUNNING' && run.step === 'UPGRADE_WAITING') {
-    return <RunWaiting run={run} />;
+    return <RunWaiting run={run} backupsKept={backupsKept} />;
   }
   if (run.status === 'RUNNING') {
     return (
@@ -84,7 +95,7 @@ function RunOutcome({ run }: { readonly run: MajorUpgradeRun }) {
   return (
     <div role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 p-3 mb-3" data-testid="major-upgrade-failed">
       <p className="text-sm font-medium text-red-400">{run.error || 'The upgrade failed.'}</p>
-      {run.safetyBackupId && (
+      {backupsKept && run.safetyBackupId && (
         <p className="text-xs text-text-secondary mt-1">
           The backup taken before the upgrade is <span className="font-mono">{run.safetyBackupId}</span>. Restore it
           into a new project to get the data back.
@@ -92,6 +103,43 @@ function RunOutcome({ run }: { readonly run: MajorUpgradeRun }) {
       )}
     </div>
   );
+}
+
+function WayBackFacts({ info }: { readonly info: MajorUpgradeInfo }) {
+  const current = `${engineName(info.engine)} ${info.currentVersion}`;
+  return (
+    <ul className="list-disc pl-5 text-xs text-text-secondary mb-3" data-testid="major-upgrade-warning">
+      <li>A backup is taken first, before anything changes.</li>
+      {keepsOldBackups(info) ? (
+        <>
+          <li>
+            The upgrade cannot be undone in place. The way back is restoring that backup into a new project on {current}.
+          </li>
+          <li>Point-in-time restore cannot reach back across the upgrade.</li>
+        </>
+      ) : (
+        <>
+          <li>The upgrade cannot be undone.</li>
+          <li>
+            After the upgrade, the backups from before it, this one too, cannot be restored, and this project cannot go
+            back to a moment before the upgrade.
+          </li>
+          <li>The way back is a snapshot you download now.</li>
+        </>
+      )}
+    </ul>
+  );
+}
+
+function confirmMessage(info: MajorUpgradeInfo, name: string, target: string) {
+  const engine = engineName(info.engine);
+  return [
+    `This moves "${name}" from ${engine} ${info.currentVersion} to ${target}.`,
+    info.downtime,
+    keepsOldBackups(info)
+      ? 'A backup is taken first. The upgrade cannot be undone in place.'
+      : 'After the upgrade, the backups from before it cannot be restored, and this project cannot go back to a moment before the upgrade. It cannot be undone.',
+  ].filter(Boolean).join(' ');
 }
 
 interface UpgradeFormProps {
@@ -105,6 +153,9 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
   // A target list refreshed under the form keeps the choice only if still offered.
   const target = targets.includes(picked) ? picked : targets[0];
   const [confirming, setConfirming] = useState(false);
+  // The tick holds for the target it was made for.
+  const [tickedFor, setTickedFor] = useState<string | null>(null);
+  const acknowledged = tickedFor === target;
   const role = useProjectRole(project.projectId);
   const start = useStartMajorUpgrade(project.projectId);
   const engine = engineName(info.engine);
@@ -118,7 +169,10 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
         Upgrade to{' '}
         <select
           value={target}
-          onChange={(event) => setPicked(event.target.value)}
+          onChange={(event) => {
+            setPicked(event.target.value);
+            setTickedFor(null);
+          }}
           className="ml-1 px-2 py-1 rounded-md border border-border-primary bg-bg-primary text-text-primary text-sm"
           data-testid="major-upgrade-target"
         >
@@ -140,14 +194,15 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
       {info.downtime && (
         <p className="text-xs text-text-secondary mb-2" data-testid="major-upgrade-downtime">{info.downtime}</p>
       )}
-      <ul className="list-disc pl-5 text-xs text-text-secondary mb-3" data-testid="major-upgrade-warning">
-        <li>A backup is taken first, before anything changes.</li>
-        <li>
-          The upgrade cannot be undone in place. The way back is restoring that backup into a new project on {engine}{' '}
-          {info.currentVersion}.
-        </li>
-        <li>Point-in-time restore cannot reach back across the upgrade.</li>
-      </ul>
+      <WayBackFacts info={info} />
+
+      <MajorUpgradeSnapshot
+        projectId={project.projectId}
+        currentName={`${engine} ${info.currentVersion}`}
+        disabled={!role.canAdmin || project.status !== 'ACTIVE'}
+        acknowledged={acknowledged}
+        onAcknowledge={(ticked) => setTickedFor(ticked ? target : null)}
+      />
 
       {project.status !== 'ACTIVE' && (
         <p className="text-xs text-text-tertiary mb-2" data-testid="major-upgrade-not-active">
@@ -164,7 +219,7 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
       <button
         type="button"
         onClick={() => setConfirming(true)}
-        disabled={!role.canAdmin || blocked || start.isPending || project.status !== 'ACTIVE'}
+        disabled={!role.canAdmin || blocked || !acknowledged || start.isPending || project.status !== 'ACTIVE'}
         data-testid="major-upgrade-btn"
         className="flex items-center gap-2 px-4 py-2 bg-accent-primary hover:opacity-90 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
       >
@@ -191,11 +246,8 @@ function UpgradeForm({ project, info }: UpgradeFormProps) {
           start.mutate(target);
         }}
         title={`Upgrade to ${engine} ${target}`}
-        message={[
-          `This moves "${confirmName}" from ${engine} ${info.currentVersion} to ${target}.`,
-          info.downtime,
-          'A backup is taken first. The upgrade cannot be undone in place.',
-        ].filter(Boolean).join(' ')}
+        message={confirmMessage(info, confirmName, target)}
+        confirmDisabled={!acknowledged}
         confirmText={project.projectId}
         confirmLabel="Upgrade"
         destructive
@@ -230,11 +282,11 @@ export function MajorUpgradeCard({ project }: MajorUpgradeCardProps) {
         <p className="text-xs text-text-secondary mb-3">
           This project runs {engineName(info.engine)} {info.currentVersion}.
         </p>
-        {info.latest && <RunOutcome run={info.latest} />}
+        {info.latest && <RunOutcome run={info.latest} backupsKept={keepsOldBackups(info)} />}
         {!running && !canOffer && (
           <p className="text-xs text-text-secondary" data-testid="major-upgrade-reason">{reason}</p>
         )}
-        {!running && canOffer && <UpgradeForm project={project} info={info} />}
+        {!running && canOffer && <UpgradeForm key={project.projectId} project={project} info={info} />}
       </>
     );
   }

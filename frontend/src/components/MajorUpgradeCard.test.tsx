@@ -51,6 +51,10 @@ function run(overrides: Partial<MajorUpgradeRun> = {}): MajorUpgradeRun {
   };
 }
 
+async function acknowledge(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByTestId('major-upgrade-way-back-ack'));
+}
+
 const refusal = (status: number, data: unknown) => Object.assign(new Error('x'), { response: { status, data } });
 
 function renderCard({
@@ -85,6 +89,117 @@ describe('MajorUpgradeCard', () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  test('a single host keeps its backups and its texts', async () => {
+    renderCard({ responses: [info({ deploymentMode: 'docker' })] });
+    const warning = await screen.findByTestId('major-upgrade-warning');
+    expect(warning).toHaveTextContent(/new project on PostgreSQL 16/i);
+    expect(warning).not.toHaveTextContent(/cannot be restored/i);
+    expect(screen.getByRole('button', { name: 'Download snapshot' })).toBeInTheDocument();
+  });
+
+  test('says the older backups are lost and offers a snapshot', async () => {
+    renderCard();
+    const warning = await screen.findByTestId('major-upgrade-warning');
+    expect(warning).toHaveTextContent(/the backups from before it, this one too, cannot be restored/i);
+    expect(warning).toHaveTextContent(/cannot go back to a moment before the upgrade/i);
+    expect(warning).toHaveTextContent(/way back is a snapshot you download now/i);
+    expect(warning).not.toHaveTextContent(/new project/i);
+    const snapshot = screen.getByTestId('major-upgrade-snapshot');
+    expect(snapshot).toHaveTextContent(/pg_restore/);
+    expect(snapshot).toHaveTextContent(/users and sign-in data \(the auth schema\)/i);
+    expect(snapshot).toHaveTextContent(/database logins and any other database/i);
+  });
+
+  test('the snapshot button posts the complete custom export of this project', async () => {
+    renderCard();
+    const button = await screen.findByRole('button', { name: 'Download snapshot' });
+    await waitFor(() => expect(button).toBeEnabled());
+    const form = button.closest('form') as HTMLFormElement;
+    expect(form).toHaveAttribute('method', 'post');
+    expect(form.getAttribute('action')).toMatch(/\/provision\/p-1\/snapshot\/export$/);
+    expect([...new FormData(form).entries()]).toEqual([['format', 'custom']]);
+  });
+
+  test('a member below Admin cannot download the snapshot', async () => {
+    renderCard({ orgRole: 'developer' });
+    await screen.findByTestId('major-upgrade-admin-only');
+    expect(screen.getByRole('button', { name: 'Download snapshot' })).toBeDisabled();
+  });
+
+  test('the upgrade needs the tick, and another target clears it', async () => {
+    const user = userEvent.setup();
+    renderCard({ responses: [info({ currentVersion: '15', targets: ['16', '17'] })] });
+    const button = await screen.findByTestId('major-upgrade-btn');
+    const box = screen.getByRole('checkbox', { name: 'I have downloaded a snapshot, or I do not need a way back' });
+    expect(box).not.toBeChecked();
+    expect(button).toBeDisabled();
+    await user.click(box);
+    await waitFor(() => expect(button).toBeEnabled());
+
+    await user.selectOptions(screen.getByTestId('major-upgrade-target'), '16');
+    expect(box).not.toBeChecked();
+    expect(button).toBeDisabled();
+    await user.selectOptions(screen.getByTestId('major-upgrade-target'), '17');
+    expect(box).not.toBeChecked();
+  });
+
+  test('another project starts unticked', async () => {
+    const user = userEvent.setup();
+    const other = { ...project, projectId: 'p-2' } as DatabaseInstance;
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url.endsWith('/major-upgrade')) return Promise.resolve({ data: info() } as never);
+      if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'O', slug: 'o', role: 'admin' }] } as never);
+      return Promise.resolve({ data: url.endsWith('p-2') ? other : project } as never);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const card = (shown: DatabaseInstance) => (
+      <QueryClientProvider client={client}>
+        <MajorUpgradeCard project={shown} />
+      </QueryClientProvider>
+    );
+    // Both projects are read once first, so neither switch passes through a spinner.
+    const view = render(card(other));
+    await screen.findByRole('checkbox');
+    view.rerender(card(project));
+    await acknowledge(user);
+    view.rerender(card(other));
+    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeChecked());
+    view.rerender(card(project));
+    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeChecked());
+  });
+
+  test('the dialog says the same', async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await acknowledge(user);
+    const button = screen.getByTestId('major-upgrade-btn');
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(/backups from before it cannot be restored/i);
+    expect(dialog).toHaveTextContent(/cannot be undone/i);
+    expect(dialog).not.toHaveTextContent(/backup is taken first/i);
+  });
+
+  test('a single host dialog keeps its text', async () => {
+    const user = userEvent.setup();
+    renderCard({ responses: [info({ deploymentMode: 'docker' })] });
+    await acknowledge(user);
+    const button = screen.getByTestId('major-upgrade-btn');
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    expect(screen.getByRole('dialog')).toHaveTextContent('A backup is taken first. The upgrade cannot be undone in place.');
+  });
+
+  test.each(['FAILED', 'RUNNING'] as const)('a %s run adds no restore advice of its own where backups are dropped', async (status) => {
+    const latest = run({ status, step: 'UPGRADE_WAITING', error: 'The server said what is true.' });
+    renderCard({ responses: [info({ latest })] });
+    const outcome = await screen.findByTestId(status === 'FAILED' ? 'major-upgrade-failed' : 'major-upgrade-waiting');
+    expect(outcome).toHaveTextContent('The server said what is true.');
+    expect(outcome).not.toHaveTextContent('backup-42');
+    expect(outcome).not.toHaveTextContent('new project');
+  });
+
   test('shows the current version, the downtime and what cannot be undone', async () => {
     renderCard();
     const card = await screen.findByTestId('major-upgrade-card');
@@ -93,8 +208,6 @@ describe('MajorUpgradeCard', () => {
     const warning = screen.getByTestId('major-upgrade-warning');
     expect(warning).toHaveTextContent(/backup is taken first/i);
     expect(warning).toHaveTextContent(/cannot be undone/i);
-    expect(warning).toHaveTextContent(/new project on PostgreSQL 16/i);
-    expect(warning).toHaveTextContent(/point-in-time restore/i);
   });
 
   test('an unsupported project shows the reason and no controls', async () => {
@@ -121,6 +234,7 @@ describe('MajorUpgradeCard', () => {
 
     await user.selectOptions(select, '16');
     const button = screen.getByTestId('major-upgrade-btn');
+    await acknowledge(user);
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     await user.click(screen.getByTestId('modal-cancel'));
@@ -152,7 +266,7 @@ describe('MajorUpgradeCard', () => {
   test('a run left open says why, with no spinner, and names the backup and the way out', async () => {
     const error =
       'the upgraded database has not started serving yet; the old one is kept and the upgrade is checked again every few minutes';
-    renderCard({ responses: [info({ latest: run({ step: 'UPGRADE_WAITING', converted: true, error }) })] });
+    renderCard({ responses: [info({ deploymentMode: 'docker', latest: run({ step: 'UPGRADE_WAITING', converted: true, error }) })] });
 
     const waiting = await screen.findByTestId('major-upgrade-waiting');
     expect(waiting).toHaveTextContent(error);
@@ -177,6 +291,7 @@ describe('MajorUpgradeCard', () => {
     renderCard();
 
     const button = await screen.findByTestId('major-upgrade-btn');
+    await acknowledge(user);
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
 
@@ -201,6 +316,7 @@ describe('MajorUpgradeCard', () => {
     renderCard();
 
     const button = await screen.findByTestId('major-upgrade-btn');
+    await acknowledge(user);
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     await user.type(screen.getByTestId('confirm-input'), 'p-1');
@@ -273,7 +389,7 @@ describe('MajorUpgradeCard', () => {
 
   test('a failed upgrade shows the error and the backup taken before it', async () => {
     renderCard({
-      responses: [info({ latest: run({ status: 'FAILED', error: 'The database did not start on 17.' }) })],
+      responses: [info({ deploymentMode: 'docker', latest: run({ status: 'FAILED', error: 'The database did not start on 17.' }) })],
     });
     const outcome = await screen.findByTestId('major-upgrade-failed');
     expect(outcome).toHaveAttribute('role', 'alert');
@@ -312,7 +428,9 @@ describe('MajorUpgradeCard', () => {
     const user = userEvent.setup();
     vi.mocked(api.post).mockRejectedValue(refusal(409, { error: 'a major upgrade of this project is already running' }));
     const { invalidate } = renderCard();
-    await user.click(await screen.findByTestId('major-upgrade-btn'));
+    await acknowledge(user);
+    await waitFor(() => expect(screen.getByTestId('major-upgrade-btn')).toBeEnabled());
+    await user.click(screen.getByTestId('major-upgrade-btn'));
     await user.type(screen.getByTestId('confirm-input'), 'p-1');
     await user.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByTestId('major-upgrade-start-error')).toHaveTextContent('already running');

@@ -45,6 +45,26 @@ test.describe('Major version upgrade', () => {
   });
 
 
+  test('the snapshot is downloaded from the card as a complete custom dump', async ({ page }) => {
+    await mockProject(page, true);
+    await json(page, UPGRADE_URL, upgradeInfo());
+    let posted = '';
+    await page.context().route(`**/api/provision/${PROJECT_ID}/snapshot/export`, (route) => {
+      posted = route.request().postData() ?? '';
+      return route.fulfill({
+        status: 200, contentType: 'application/octet-stream',
+        headers: { 'content-disposition': 'attachment; filename="shop.dump"' }, body: 'PGDMP',
+      });
+    });
+    await page.goto(`/project/${PROJECT_ID}/settings`);
+    const button = page.getByRole('button', { name: 'Download snapshot' });
+    await expect(button).toBeEnabled({ timeout: FIRST_RENDER });
+    const download = page.waitForEvent('download');
+    await button.click();
+    expect((await download).suggestedFilename()).toBe('shop.dump');
+    expect(posted).toBe('format=custom');
+  });
+
   test('blockers keep the upgrade from starting', async ({ page }) => {
     await mockProject(page, true);
     await json(page, UPGRADE_URL, upgradeInfo({ blockers: ['the extension "foo" is not offered on newer majors'] }));
@@ -75,7 +95,11 @@ test.describe('Major version upgrade', () => {
     await page.goto(`/project/${PROJECT_ID}/settings`);
     await expect(page.getByTestId('major-upgrade-target')).toHaveValue('17', { timeout: FIRST_RENDER });
     await expect(page.getByTestId('major-upgrade-warning')).toContainText('cannot be undone');
+    await expect(page.getByTestId('major-upgrade-warning')).toContainText('cannot be restored');
 
+    await expect(page.getByRole('button', { name: 'Download snapshot' })).toBeEnabled();
+    await expect(page.getByTestId('major-upgrade-btn')).toBeDisabled();
+    await page.getByTestId('major-upgrade-way-back-ack').check();
     await page.getByTestId('major-upgrade-btn').click();
     await page.getByTestId('confirm-input').fill('shop');
     await expect(page.getByTestId('modal-confirm')).toBeDisabled();

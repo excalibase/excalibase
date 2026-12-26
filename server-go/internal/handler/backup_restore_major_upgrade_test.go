@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func (c convertedRuns) ConvertedMajorUpgrades(context.Context, string) ([]domain
 }
 
 // EXC-668: replacing a project's database with a point from before its major
-// upgrade is refused before a job is filed; a copy is the way to reach it.
+// upgrade is refused before a job is filed, and says what still works (EXC-1321).
 func TestRestoreInPlaceToAPointBeforeAMajorUpgradeIsRefused(t *testing.T) {
 	project := backedUpProject()
 	project.PostgresVersion = "17"
@@ -33,7 +34,9 @@ func TestRestoreInPlaceToAPointBeforeAMajorUpgradeIsRefused(t *testing.T) {
 		WritesStoppedAt: &stopped, ConvertedAt: &converted,
 	}}))
 	w, body := h.post(`{"mode":"in_place","confirmReplace":true,"targetTime":"2026-10-19T10:00:00Z"}`)
-	if w.Code != 409 || body["error"] != service.ErrRestorePointBeforeMajorUpgrade.Error() {
+	refusal, _ := body["error"].(string)
+	if w.Code != 409 || !strings.HasPrefix(refusal, service.ErrRestorePointBeforeMajorUpgrade.Error()) ||
+		!strings.Contains(refusal, "pg_restore") || strings.Contains(refusal, "new project") {
 		t.Fatalf("%d %v", w.Code, body)
 	}
 	if len(h.jobs.jobs) != 0 {
