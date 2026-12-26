@@ -30,6 +30,21 @@ const ACTION_CLASS = 'px-2 py-1 rounded border border-border-primary text-text-p
 
 const UNSAFE_LINK_TEXT = 'The download link was not a secure link, so it was not opened.';
 
+// A restore never brings back the app's users (heldPlatformSchemas). Whether the file holds them depends on the dump:
+// pg_dump takes the whole database, and MySQL keeps the users in a database of their own that mysqldump does not read.
+const USERS_LEFT_OUT = "Your app's users and sign-in data are not brought back.";
+const USERS_IN_FILE: Record<string, string> = {
+  pg_dump: ' The downloaded file still holds them.',
+  mysqldump: ' The downloaded file does not hold them either.',
+};
+
+// What a downloaded file holds, said beside Download where a customer could take it wrong. A DocumentDB backup is a
+// physical copy of the whole server.
+const FILE_HOLDS: Record<string, string> = {
+  mysqldump: "This file does not hold your app's users and sign-in data.",
+  pg_basebackup: "This file is a copy of the whole database server, so your app's users and sign-in data are in it.",
+};
+
 // Only a secure link is followed: the link comes from the server, but a javascript: or data: URL would run in this page.
 function isSecureLink(url: string): boolean {
   try {
@@ -44,6 +59,7 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
   const [confirming, setConfirming] = useState(false);
   const [name, setName] = useState('');
   const restore = useRestoreHeldBackup(orgId);
+  const usersNote = `${USERS_LEFT_OUT}${USERS_IN_FILE[backup.type] ?? ''}`;
   const download = useHeldBackupDownload(orgId);
   const [unsafeLink, setUnsafeLink] = useState(false);
   const startRestore = () => {
@@ -76,6 +92,9 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
             title={backup.restorable ? undefined : 'Cannot be restored; download it instead'} onClick={() => { download.reset(); setConfirming(true); }}>Restore</button>
           <button type="button" className={ACTION_CLASS} disabled={!backup.downloadable || download.isPending}
             title={backup.downloadable ? undefined : 'Nothing to download'} onClick={startDownload}>Download</button>
+          {backup.downloadable && FILE_HOLDS[backup.type] && (
+            <p className="mt-1 max-w-[18rem] whitespace-normal text-xs text-text-secondary">{FILE_HOLDS[backup.type]}</p>
+          )}
         </td>
       </tr>
       {confirming && (
@@ -84,6 +103,7 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
             <div className="p-3 rounded border border-border-primary space-y-2">
               <p className="text-text-primary">Restore into a new database of {backup.projectName || backup.projectId}?</p>
               <p>Nothing that exists is changed: the data is loaded into a new database, which counts against your plan and credit like any new database.</p>
+              <p className="text-text-primary">{usersNote}</p>
               <label className="block">Name for the new database (needed if the project already has one)
                 <input className="ml-2 px-2 py-1 rounded border border-border-primary bg-transparent" value={name} maxLength={63}
                   onChange={(event) => setName(event.target.value)} />
@@ -98,7 +118,7 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
       )}
       {restore.data && (
         <tr><td colSpan={8} role="status" className="pb-2 text-text-primary">
-          Restoring into a new database ({restore.data.databaseId}). It shows as restoring in the project and becomes active when its data is in.
+          Restoring into a new database ({restore.data.databaseId}). It shows as restoring in the project and becomes active when its data is in. {usersNote}
         </td></tr>
       )}
       {restore.error && (

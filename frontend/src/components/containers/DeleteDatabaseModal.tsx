@@ -3,6 +3,7 @@ import { ConfirmModal } from '../ui/ConfirmModal';
 import { Button } from '../Button';
 import { useDatabaseSiblings, type DatabaseSiblings } from '../../api/projectDatabases';
 import { isRestoreInterrupted, STOPPED_RESTORE_DELETE } from '../../utils/restoreState';
+import { isMySQLProject, MYSQL_USERS_NOT_KEPT } from '../../utils/engine';
 import type { DatabaseInstance } from '../../types';
 
 interface DeleteDatabaseModalProps {
@@ -59,11 +60,12 @@ interface BackupsChoiceProps {
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly leavesApps: boolean;
+  readonly mysql: boolean;
   // Delete now always deletes the backups: the box stays ticked and cannot be changed.
   readonly locked?: boolean;
 }
 
-function BackupsChoice({ checked, onChange, leavesApps, locked = false }: Readonly<BackupsChoiceProps>) {
+function BackupsChoice({ checked, onChange, leavesApps, mysql, locked = false }: Readonly<BackupsChoiceProps>) {
   return (
     <div className="space-y-2">
       <label className="flex items-start gap-2 text-sm text-text-primary">
@@ -73,6 +75,7 @@ function BackupsChoice({ checked, onChange, leavesApps, locked = false }: Readon
       <p className="text-xs text-text-secondary" data-testid="delete-backups-effect">
         {backupsEffect(checked, leavesApps)}
       </p>
+      {mysql && !checked && <p className="text-sm text-warn-text">{MYSQL_USERS_NOT_KEPT}</p>}
     </div>
   );
 }
@@ -182,7 +185,7 @@ export function DeleteDatabaseModal({
         loading={loading}
       >
         <div className="space-y-3">
-          <BackupsChoice checked={deleteBackups} onChange={setDeleteBackups} leavesApps />
+          <BackupsChoice checked={deleteBackups} onChange={setDeleteBackups} leavesApps mysql={isMySQLProject(project)} />
           {lastBackup}
         </div>
       </ConfirmModal>
@@ -209,7 +212,7 @@ export function DeleteDatabaseModal({
     >
       <div className="space-y-3">
         {!atOnce && <TimingChoice now={deleteNow} onChange={setDeleteNow} />}
-        <BackupsChoice checked={deleteNow || deleteBackups} onChange={setDeleteBackups} leavesApps={false} locked={deleteNow} />
+        <BackupsChoice checked={deleteNow || deleteBackups} onChange={setDeleteBackups} leavesApps={false} mysql={isMySQLProject(project)} locked={deleteNow} />
         {lastBackup}
       </div>
     </ConfirmModal>

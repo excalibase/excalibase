@@ -94,14 +94,14 @@ function install() {
   });
 }
 
-function open(projectId: string, onConfirm = vi.fn(), onClose = vi.fn(), failureMessage?: string) {
+function open(projectId: string, onConfirm = vi.fn(), onClose = vi.fn(), failureMessage?: string, engine: Partial<DatabaseInstance> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <DeleteDatabaseModal
           open
-          project={{ projectId, projectName: projectId, failureMessage } as DatabaseInstance}
+          project={{ projectId, projectName: projectId, failureMessage, ...engine } as DatabaseInstance}
           legacyMessage={LEGACY_MESSAGE}
           onClose={onClose}
           onConfirm={onConfirm}
@@ -499,5 +499,46 @@ describe('DeleteDatabaseModal', () => {
     expect(await screen.findByText(/last database/)).toBeTruthy();
     expect(document.body.textContent).toMatch(/apps, files and members go with it/);
     expect(screen.getByPlaceholderText('db-2')).toBeTruthy();
+  });
+});
+
+// EXC-1331: the backup kept of a MySQL database leaves the app's users behind, said before the delete.
+const NOT_KEPT = "The kept backup does not hold your app's users and sign-in data. They are deleted for good.";
+
+describe('DeleteDatabaseModal: what a MySQL kept backup leaves out', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    world = { multi: true, services: two, apps: [], listCalls: 0 };
+    install();
+  });
+
+  test.each([
+    ['the only database', 'db-1', [two[0]], 'db-1'],
+    ['one database of several', 'db-2', two, 'ledger'],
+  ])('%s: said while the backups are kept, not once they go too', async (_name, id, services, placeholder) => {
+    world.services = services;
+    open(id, vi.fn(), vi.fn(), undefined, { databaseType: 'MYSQL' } as Partial<DatabaseInstance>);
+    await screen.findByPlaceholderText(placeholder);
+    expect(screen.getByRole('dialog', { hidden: true })).toHaveTextContent(NOT_KEPT);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Also delete the backups/ }));
+    expect(screen.queryByText(NOT_KEPT)).toBeNull();
+  });
+
+  test('delete now keeps no backup, so it says nothing of one', async () => {
+    world.services = [two[0]];
+    open('db-1', vi.fn(), vi.fn(), undefined, { databaseType: 'MYSQL' } as Partial<DatabaseInstance>);
+    await screen.findByPlaceholderText('db-1');
+    fireEvent.click(screen.getByTestId('delete-timing-now'));
+    expect(screen.queryByText(NOT_KEPT)).toBeNull();
+  });
+
+  test.each([
+    ['Postgres', { databaseType: 'POSTGRESQL' }],
+    ['DocumentDB', { databaseType: 'POSTGRESQL', documentDb: true }],
+  ])('%s keeps its users, so it is not said', async (_name, engine) => {
+    world.services = [two[0]];
+    open('db-1', vi.fn(), vi.fn(), undefined, engine as Partial<DatabaseInstance>);
+    await screen.findByPlaceholderText('db-1');
+    expect(screen.queryByText(NOT_KEPT)).toBeNull();
   });
 });

@@ -7,6 +7,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
+// mysqlUsersNotKept is what the backup a customer can download of a deleted MySQL database leaves out: a dump of that
+// database alone, while the app's users are in a database of their own (EXC-1331).
+const mysqlUsersNotKept = "The kept backup does not hold your app's users and sign-in data. They are deleted for good."
+
 // deleteResponse reports the deletion and, when the project's backups were
 // kept, the object-store prefix they remain under. The platform has no
 // endpoint that lists or purges the backups of a project whose record is
@@ -22,6 +26,9 @@ func (h *ProvisioningHandler) deleteResponse(projectID string, inst *domain.Data
 		resp["retainedBackupsNote"] = "the project's backups were kept and are no longer reachable through this API; " +
 			fmt.Sprintf("they remain in the platform's object store under the prefix above until they are purged "+
 				"%d days after the deletion", int(service.RetainedBackupPeriod.Hours()/24))
+		if inst.DBType == domain.MySQL {
+			resp["retainedBackupsNote"] = fmt.Sprint(resp["retainedBackupsNote"], ". ", mysqlUsersNotKept)
+		}
 	}
 	return resp
 }

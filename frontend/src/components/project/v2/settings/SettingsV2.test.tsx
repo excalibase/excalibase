@@ -179,6 +179,15 @@ describe('Danger zone', () => {
     expect(screen.getByTestId('delete-project-btn')).toHaveAttribute('title', 'Your role in this organization does not allow this.');
   });
 
+  test('a MySQL project is told its kept backup leaves out the app users, a Postgres one is not', async () => {
+    const said = "The kept backup does not hold your app's users and sign-in data. They are deleted for good.";
+    await open({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.9' });
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent(said);
+    cleanup();
+    await open({});
+    expect(screen.getByTestId('deletion-grace-note')).not.toHaveTextContent('users and sign-in data');
+  });
+
   test('deleting asks for the name, says the 7-day grace and then deletes', async () => {
     await open();
     expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('7 days');
