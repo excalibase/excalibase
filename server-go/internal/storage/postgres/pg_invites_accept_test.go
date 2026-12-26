@@ -36,7 +36,7 @@ func addInvitee(t *testing.T, store *Store, id string) {
 func TestAcceptPendingInviteJoinsOnce(t *testing.T) {
 	store, inviter := setupOrgTest(t)
 	ctx := credgen.Unchecked(uncheckedCtx())
-	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
+	seedOrgWithOwner(t, store, testOrgInv, inviter)
 	addInvitee(t, store, "invitee-1")
 	addInvitee(t, store, "invitee-2")
 	seedAcceptableInvite(t, store, inviter, "hash-a", time.Now().Add(time.Hour))
@@ -113,7 +113,7 @@ func TestPendingInviteTokenIsRequired(t *testing.T) {
 func TestRestorePendingInviteBringsBackASpentInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
 	ctx := credgen.Unchecked(uncheckedCtx())
-	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
+	seedOrgWithOwner(t, store, testOrgInv, inviter)
 	addInvitee(t, store, "invitee-1")
 	seedAcceptableInvite(t, store, inviter, "hash-r", time.Now().Add(time.Hour))
 	spent, err := store.AcceptPendingInvite(ctx, "hash-r", "invitee-1", time.Now())
@@ -133,7 +133,7 @@ func TestRestorePendingInviteBringsBackASpentInvite(t *testing.T) {
 func TestRestorePendingInviteNeverOverwritesANewerInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
 	ctx := credgen.Unchecked(uncheckedCtx())
-	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
+	seedOrgWithOwner(t, store, testOrgInv, inviter)
 	addInvitee(t, store, "invitee-1")
 	seedAcceptableInvite(t, store, inviter, "hash-old", time.Now().Add(time.Hour))
 	spent, err := store.AcceptPendingInvite(ctx, "hash-old", "invitee-1", time.Now())

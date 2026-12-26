@@ -111,6 +111,15 @@ describe('Users of the Access (IAM) page', () => {
     expect(screen.queryByText(/permission to remove/)).not.toBeInTheDocument();
   });
 
+  test('removing someone says what stops at once and what keeps working', async () => {
+    setup();
+    await userEvent.click(within(await rowOf('dev')).getByRole('button', { name: 'Remove dev' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Their sign-in and own access keys stop working here at once.');
+    expect(dialog).toHaveTextContent('Secret keys and database passwords they may have copied keep working until you revoke the keys and reset the passwords.');
+    expect(dialog).not.toHaveTextContent('lose access to its projects');
+  });
+
   test('a role change goes to the server for that user id, not for a row position', async () => {
     setup();
     vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);

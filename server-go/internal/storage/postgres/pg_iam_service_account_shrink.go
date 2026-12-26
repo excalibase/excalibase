@@ -15,11 +15,14 @@ const revokeMakerKeysSQL = `UPDATE service_account_keys SET status = 'revoked', 
 	WHERE service_account_id = $1 AND created_by = $2 AND status = 'active'`
 
 // revokeKeysBeyondMakers is the other half of "a key never acts with more than its maker holds": when what a
-// person holds shrinks, the keys they made for an account that now holds more than they do are revoked, in the
-// transaction of the change. It reads each maker as the transaction has them now, so call it after the write, with
+// person holds shrinks, the keys they made for an account that now holds more than they do are revoked, and the
+// invites they may no longer send are ended, in the transaction of the change. It reads each maker as the transaction has them now, so call it after the write, with
 // the makers' locks held.
 func revokeKeysBeyondMakers(ctx context.Context, tx *sql.Tx, orgID string, makers []string) error {
 	for _, maker := range distinctPeople(makers...) {
+		if err := endInvitesBeyondSender(ctx, tx, orgID, maker); err != nil {
+			return err
+		}
 		if err := revokeKeysBeyondMaker(ctx, tx, orgID, maker); err != nil {
 			return err
 		}

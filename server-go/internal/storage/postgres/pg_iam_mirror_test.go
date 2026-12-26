@@ -28,7 +28,7 @@ func writerCases() []writerCase {
 			return "org-add", "u-add", []string{mirrorOf(adminPolicy)}
 		}},
 		{"AcceptPendingInvite", func(t *testing.T, store *Store, owner string) (string, string, []string) {
-			store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: owner})
+			seedOrgWithOwner(t, store, testOrgInv, owner)
 			addInvitee(t, store, "u-accept")
 			seedAcceptableInvite(t, store, owner, "hash-writers", time.Now().Add(time.Hour))
 			if _, err := store.AcceptPendingInvite(ctx, "hash-writers", "u-accept", time.Now()); err != nil {

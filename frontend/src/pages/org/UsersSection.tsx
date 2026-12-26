@@ -135,7 +135,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
         onClose={() => setRemoving(null)}
         onConfirm={() => { void confirmRemove(); }}
         title="Remove member"
-        message={`Remove ${removing?.username ?? ''} from the organization? They lose access to its projects at once.`}
+        message={`Remove ${removing?.username ?? ''} from the organization? Their sign-in and own access keys stop working here at once. Secret keys and database passwords they may have copied keep working until you revoke the keys and reset the passwords.`}
         confirmLabel="Remove"
         destructive
       />
