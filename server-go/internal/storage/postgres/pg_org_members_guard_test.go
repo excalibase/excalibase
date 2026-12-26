@@ -13,7 +13,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// EXC-555: two owners demoting each other at once leave exactly one owner.
+// EXC-555: two owners demoting each other at once leave exactly one owner. Whichever goes first, the
+// accountable one stays: as the last owner, or because ownership was not transferred.
 func TestConcurrentOwnerDemotionsKeepAnOwner(t *testing.T) {
 	store, alice := setupOrgTest(t)
 	ctx := uncheckedCtx()
@@ -40,14 +41,17 @@ func TestConcurrentOwnerDemotionsKeepAnOwner(t *testing.T) {
 
 	refused := 0
 	for _, err := range errs {
-		if errors.Is(err, storage.ErrLastOwner) {
+		if errors.Is(err, storage.ErrLastOwner) || errors.Is(err, storage.ErrAccountableOwner) {
 			refused++
 		} else if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
-	if refused != 1 {
-		t.Fatalf("refusals = %d, want exactly 1 (errs %v)", refused, errs)
+	if refused != 1 || errs[0] == nil {
+		t.Fatalf("refusals = %d, want exactly 1, of the accountable owner's demotion (errs %v)", refused, errs)
+	}
+	if member, err := store.GetOrgMember(ctx, "org-a", alice); err != nil || member == nil || member.Role != domain.OrgRoleOwner {
+		t.Fatalf("the accountable owner afterwards: %+v %v", member, err)
 	}
 }
 
