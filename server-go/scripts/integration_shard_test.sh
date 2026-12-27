@@ -85,6 +85,20 @@ together=$(awk -F'\t' '$1 == "run" && $3 ~ /TestA[|)]/ && $3 ~ /TestC[|)]/' <<< 
 [[ -z $together ]] || fail "two long tests share a piece: $together"
 SHARD_COSTS_FILE="$work/costs" SHARD_SPLIT_OVER=3 "$check" 3 "$work/long" >/dev/null || fail "a tree with long tests is not covered once"
 
+# A test of the integration build that has the name of a unit test beside it would run in the unit job and in a shard.
+mkdir -p "$work/twice/internal/a" "$work/twice/internal/b" "$work/twice/pkg"
+printf '//go:build integration\n\npackage a\n\nfunc TestSame(t *testing.T) {}\n' > "$work/twice/internal/a/a_integration_test.go"
+printf 'package b\n\nfunc TestOther(t *testing.T) {}\n' > "$work/twice/internal/b/b_test.go"
+printf '//go:build integration\n\npackage b\n\nfunc TestElse(t *testing.T) {}\n' > "$work/twice/internal/b/b_integration_test.go"
+"$check" 1 "$work/twice" >/dev/null || fail "a tree without a name used twice was refused"
+# The same package, and another package that goes into the same go test call.
+for dir in a b; do
+  printf 'package %s_test\n\nfunc TestSame(t *testing.T) {}\n' "$dir" > "$work/twice/internal/$dir/same_test.go"
+  if out=$("$check" 1 "$work/twice" 2>&1); then fail "a unit test of internal/$dir that a shard runs too was accepted"; fi
+  grep -q "internal/$dir TestSame" <<< "$out" || fail "the check does not name the test of internal/$dir: $out"
+  rm "$work/twice/internal/$dir/same_test.go"
+done
+
 # Each long test the costs file names still exists, or its cost silently counts for nothing.
 while read -r key _; do
   [[ $key == *:* ]] || continue
