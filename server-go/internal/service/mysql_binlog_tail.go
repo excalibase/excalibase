@@ -152,9 +152,24 @@ func (a *MySQLBackupAdapter) replayTail(ctx context.Context, namespace, projectI
 	defer a.keepReplayRoom(ctx, restored, cluster)()
 	reader, writer := io.Pipe()
 	go func() { writer.CloseWithError(writeMySQLTailArchive(ctx, objects, store.Bucket, tail.files, writer)) }()
-	cmd := []string{"bash", "-c", mysqlReplayScript(tail)}
-	err = a.streamer.StreamExecInPod(ctx, namespace, k8s.MySQLPrimaryPod(cluster), provisioner.MOCOMySQLContainer, cmd, reader, io.Discard)
-	_ = reader.CloseWithError(err)
+	run, err := newMySQLReplayRun()
+	if err != nil {
+		_ = reader.CloseWithError(err)
+		return err
+	}
+	watch := replayWatch{namespace: namespace, pod: k8s.MySQLPrimaryPod(cluster), run: run}
+	execCtx, giveUp := context.WithCancel(ctx)
+	stream := &replayExec{done: make(chan struct{})}
+	go func() {
+		defer close(stream.done)
+		cmd := mysqlReplayCommand("bash", watch.run, mysqlReplayScript(tail))
+		stream.err = a.streamer.StreamExecInPod(execCtx, watch.namespace, watch.pod, provisioner.MOCOMySQLContainer, cmd, reader, io.Discard)
+		_ = reader.CloseWithError(stream.err)
+	}()
+	err = a.followReplay(ctx, watch, stream)
+	// A stream still open holds nothing once the script's outcome is known.
+	giveUp()
+	<-stream.done
 	if err != nil {
 		return fmt.Errorf("replay the shipped binlogs to %s: %w", tail.stopAt.UTC().Format(time.RFC3339), err)
 	}
@@ -192,7 +207,8 @@ const mysqlExecutedShell = `executed=$("${client[@]}" --batch --skip-column-name
 
 // mysqlReplayScript unpacks the archive on stdin and replays it to the point
 // as MOCO's own restore replays binlogs: mysqlbinlog in UTC into mysql. File
-// names were checked as binlog names when the catalog was read.
+// names were checked as binlog names when the catalog was read. $run names the run (mysqlReplayCommand): the script leaves its
+// process id and, at its end, its outcome beside the directory; "ok" is written only past the replay itself.
 func mysqlReplayScript(tail *mysqlTail) string {
 	files := make([]string, 0, len(tail.files))
 	for _, object := range tail.files {
@@ -201,15 +217,20 @@ func mysqlReplayScript(tail *mysqlTail) string {
 	}
 	return `set -euo pipefail
 dir=` + mysqlReplayDir + `
+ok=
+echo "$run $$" > "$dir.pid"
 rm -rf "$dir"
 mkdir -p "$dir"
-trap 'rm -rf "$dir"' EXIT
+trap 'rm -rf "$dir"; [ -n "$ok" ] || echo "$run failed" > "$dir.end"' EXIT
 tar -x -C "$dir"
 gunzip "$dir"/` + binlogBase + `*.gz
 client=(mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + `)
 ` + mysqlExecutedShell + `
 TZ=Etc/UTC mysqlbinlog --exclude-gtids="$executed" --stop-datetime='` + tail.stopAt.UTC().Format(mysqlbinlogTimeFormat) + `' ` + strings.Join(files, " ") +
 		` | "${client[@]}" --binary-mode
+ok=1
+echo "$run ok" > "$dir.end.new"
+mv "$dir.end.new" "$dir.end"
 `
 }
 

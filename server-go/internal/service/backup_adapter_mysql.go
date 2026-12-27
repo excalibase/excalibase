@@ -39,6 +39,8 @@ type MySQLBackupAdapter struct {
 	storeStallLimit time.Duration
 	// replayPurgeEvery is how often a replay's own binlogs are removed; zero is mysqlReplayPurgeEvery.
 	replayPurgeEvery time.Duration
+	// How a replay is watched; zero is the mysqlReplay defaults.
+	replayLookEvery, replayStallLimit, replayExecLimit time.Duration
 	// absent are the binlogs one list did not have, by when it was read.
 	absent sync.Map
 	// verified are the stored binlogs a restore has checked, so it reads each once.

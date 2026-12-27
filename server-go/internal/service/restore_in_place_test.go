@@ -499,6 +499,20 @@ func TestInPlaceRestore_ARecoveryThatNeverFoundThePointSaysSo(t *testing.T) {
 	}
 }
 
+// A replay that was given up leaves the database put back, and says what works instead.
+func TestInPlaceRestore_AStalledReplaySaysWhatWorks(t *testing.T) {
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.replaceErrs = []error{fmt.Errorf("replay: %w", ErrReplayStalled)}
+
+	var public *InPlaceRestoreError
+	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); !errors.As(err, &public) {
+		t.Fatalf("got %v", err)
+	}
+	if !strings.Contains(public.Public, "back as it was") || !strings.Contains(public.Public, "the time of a backup needs no replay") {
+		t.Fatalf("says %q", public.Public)
+	}
+}
+
 // Without that proof a database that can no longer be closed is kept: it is neither copied nor replaced (EXC-1228).
 func TestInPlaceRestore_ADatabaseNotProvenUnopenedIsKept(t *testing.T) {
 	w, restorer := newInPlaceWorld(t, inPlaceProject())

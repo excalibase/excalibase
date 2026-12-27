@@ -119,6 +119,15 @@ func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container strin
 	if container != "mysqld" {
 		return fmt.Errorf("exec in container %s", container)
 	}
+	if strings.Contains(strings.Join(cmd, " "), "# "+mysqlReplayLookName) {
+		// The script's own word on a replay: it failed where the replay is made to fail.
+		said := "state=ok\n"
+		if p.failOn == "mysqlbinlog" {
+			said = "state=failed\n"
+		}
+		_, err := io.WriteString(stdout, said)
+		return err
+	}
 	script := strings.Join(cmd, " ")
 	var input string
 	if stdin != nil && !strings.Contains(script, "mysqlbinlog") {

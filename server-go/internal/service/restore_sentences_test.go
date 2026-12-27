@@ -44,6 +44,7 @@ func restoreSentences() map[string]struct{ sentence, then string } {
 		"RestorePutBackFormat":       {fmt.Sprintf(RestorePutBackFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
 		"RestorePutBackFormatBefore": {fmt.Sprintf(RestorePutBackFormatBefore, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
 		"RestorePointNotFoundFormat": {fmt.Sprintf(RestorePointNotFoundFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
+		"RestoreReplayStalledFormat": {fmt.Sprintf(RestoreReplayStalledFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
 		"RestoreUnfinishedFormat":    {fmt.Sprintf(RestoreUnfinishedFormat, "b-1"), waitsOnStaff},
 		"RestoreNotStarted":          {RestoreNotStarted, waitsOnCustomer},
 		"RestoreKeptFormat":          {fmt.Sprintf(RestoreKeptFormat, "b-1"), waitsOnStaff},
