@@ -41,6 +41,7 @@ const statementClientGraceSeconds = 5
 const (
 	readClusterFmt     = "read MySQL cluster: %w"
 	mysqlClient        = "mysql"
+	timeoutCommand     = "timeout"
 	mysqlBatchFlag     = "--batch"
 	mysqlSkipNamesFlag = "--skip-column-names"
 )
@@ -105,7 +106,7 @@ func (p *MySQLProvisioner) PrimaryCanCommit(ctx context.Context, namespace, proj
 	askCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
 	defer cancel()
 	out, err := dbscript.MySQL(askCtx, mysqlCommitProbeSQL+"\n", func(ctx context.Context, script string) (string, error) {
-		cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", script}
+		cmd := []string{timeoutCommand, strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", script}
 		return p.client.ExecInPod(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd)
 	})
 	if err != nil {

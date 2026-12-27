@@ -84,7 +84,7 @@ func (p *MySQLProvisioner) adminLogin(ctx context.Context, namespace, pod, state
 	limit := int(p.probeTimeout.Seconds()) + statementClientGraceSeconds
 	askCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
 	defer cancel()
-	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf}
+	cmd := []string{timeoutCommand, strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf}
 	cmd = append(cmd, login...)
 	cmd = append(cmd, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", statement)
 	return p.client.ExecInPod(askCtx, namespace, pod, mysqlContainer, cmd)

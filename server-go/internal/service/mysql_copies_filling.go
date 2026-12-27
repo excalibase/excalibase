@@ -115,7 +115,7 @@ func (s *ProvisioningService) TendCopiesFilling(ctx context.Context, inst *domai
 	if err != nil {
 		return err
 	}
-	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
+	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField)
 	if replicas <= 1 {
 		return errors.Join(s.recordOneCopy(inst), s.waitForCopiesAgain(ctx, inst, mysql, 1))
 	}

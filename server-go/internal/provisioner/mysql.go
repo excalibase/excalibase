@@ -291,7 +291,7 @@ func (p *MySQLProvisioner) execOutput(ctx context.Context, namespace, projectID,
 	}
 	// The client in the pod ends with the wait too, so a give-up leaves no mysql process behind.
 	limit := int(p.statementTimeout.Seconds()) + statementClientGraceSeconds
-	cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag}
+	cmd := []string{timeoutCommand, strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag}
 	runCtx, cancel := context.WithTimeout(ctx, p.statementTimeout)
 	defer cancel()
 	out, err := dbscript.MySQL(runCtx, statements, func(ctx context.Context, script string) (string, error) {
