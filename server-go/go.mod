@@ -253,3 +253,6 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.3.0 // indirect
 )
+
+// gosnowflake comes only from a golang-migrate database driver we do not import; nothing here builds it.
+exclude github.com/snowflakedb/gosnowflake v1.6.19
