@@ -137,10 +137,7 @@ func (a *MySQLBackupAdapter) runRestore(ctx context.Context, pc *provisioner.Pro
 	if err := a.createRestoredCluster(ctx, pc, inst, target); err != nil {
 		return nil, err
 	}
-	if err := a.mysql.AwaitRestored(ctx, a.poller, target.namespace, target.project, target.plan.Config.Instances); err != nil {
-		return nil, err
-	}
-	if err := a.replayTail(ctx, target.namespace, target.project, target.tail); err != nil {
+	if err := a.awaitCopy(ctx, mysqlRestoredRow(inst, req, target), target); err != nil {
 		return nil, err
 	}
 	if target.ownCreds != nil {
@@ -153,6 +150,14 @@ func (a *MySQLBackupAdapter) runRestore(ctx context.Context, pc *provisioner.Pro
 		return nil, err
 	}
 	return restored, nil
+}
+
+// awaitCopy returns once the copy serves with everything it was to be restored to.
+func (a *MySQLBackupAdapter) awaitCopy(ctx context.Context, copied *domain.DatabaseInstance, target mysqlRestoreTarget) error {
+	if target.tail == nil {
+		return a.mysql.AwaitRestored(ctx, a.poller, target.namespace, target.project, target.plan.Config.Instances)
+	}
+	return a.loadReplayAndAdmit(ctx, copied, target.tail)
 }
 
 // createRestoredCluster creates the namespace (whose deletion compensates
@@ -175,6 +180,7 @@ func (a *MySQLBackupAdapter) createRestoredCluster(ctx context.Context, pc *prov
 	opts := k8s.MySQLClusterOpts{
 		ProjectID: target.project, Namespace: target.namespace, Tier: target.plan.Config,
 		StorageClass: inst.StorageClass, Image: target.image,
+		ShutForRestore: target.tail != nil,
 	}
 	source := k8s.MySQLRestoreSource{
 		Namespace: inst.Namespace, ProjectID: inst.ProjectID, Point: target.point,

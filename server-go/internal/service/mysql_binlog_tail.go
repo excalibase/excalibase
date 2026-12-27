@@ -27,6 +27,8 @@ const mysqlReplayDir = "/tmp/excalibase-replay"
 type mysqlTail struct {
 	files  []StoredObject
 	stopAt time.Time
+	// events is the event scheduler as it was before the server took writes; empty has the script read it.
+	events string
 }
 
 // catalog is the project's runs and, for every run whose binlogs MOCO has
@@ -157,7 +159,7 @@ func (a *MySQLBackupAdapter) replayTail(ctx context.Context, namespace, projectI
 		_ = reader.CloseWithError(err)
 		return err
 	}
-	watch := replayWatch{namespace: namespace, pod: k8s.MySQLPrimaryPod(cluster), run: run}
+	watch := replayWatch{namespace: namespace, pod: k8s.MySQLPrimaryPod(cluster), run: run, events: tail.events}
 	execCtx, giveUp := context.WithCancel(ctx)
 	stream := &replayExec{done: make(chan struct{})}
 	go func() {
@@ -210,7 +212,8 @@ const mysqlExecutedShell = `executed=$("${client[@]}" --batch --skip-column-name
 // names were checked as binlog names when the catalog was read. $run names the run (mysqlReplayCommand): the script leaves its
 // process id and, at its end, its outcome beside the directory; "ok" is written only past the replay itself.
 // The script, which outlives the platform, keeps events off while it runs: they would write into the data being
-// replayed, and their writes would read as the replay moving. It leaves the scheduler as it found it.
+// replayed, and their writes would read as the replay moving. It leaves the scheduler as it was before: as the
+// platform found it when it opened the server (writeToShut), else as the script reads it.
 func mysqlReplayScript(tail *mysqlTail) string {
 	files := make([]string, 0, len(tail.files))
 	for _, object := range tail.files {
@@ -220,7 +223,7 @@ func mysqlReplayScript(tail *mysqlTail) string {
 	return `set -euo pipefail
 dir=` + mysqlReplayDir + `
 ok=
-events=
+events='` + tail.events + `'
 echo "$run $$" > "$dir.pid"
 client=(mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + `)
 ` + mysqlReplayEventsShell + `

@@ -190,10 +190,7 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 	if err := a.mysql.ApplyRestore(ctx, k8s.WithRestoreShut(freshMySQLCluster(template)), source, job); err != nil {
 		return err
 	}
-	if err := a.awaitShutAndWritable(ctx, inst); err != nil {
-		return err
-	}
-	if err := a.replayTail(ctx, inst.Namespace, inst.ProjectID, tail); err != nil {
+	if err := a.writeToShut(ctx, inst, tail); err != nil {
 		return err
 	}
 	if err := a.mysql.LinkBackupPolicy(ctx, inst.Namespace, inst.ProjectID); err != nil {
@@ -203,19 +200,6 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 		log.Printf("in-place restore %s: remove the saved cluster definition: %v", inst.ProjectID, err)
 	}
 	return nil
-}
-
-// awaitShutAndWritable waits for the restore to be loaded and takes the primary out of read-only, which MOCO
-// does only for a cluster it clusters: the replay and the account statements write to it.
-func (a *MySQLBackupAdapter) awaitShutAndWritable(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if err := a.mysql.AwaitLoaded(ctx, a.poller, inst); err != nil {
-		return err
-	}
-	run, err := a.primaryBatch(ctx, inst)
-	if err != nil {
-		return err
-	}
-	return resumeMySQLWrites(ctx, run, mysqlResumeWritesSQL)
 }
 
 // inPlaceJobOpts sizes the restore job from the cluster it rebuilds.

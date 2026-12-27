@@ -32,7 +32,7 @@ import (
 const watchedServer = `set -e
 mkdir -p /mysql-credentials
 printf '[client]\nuser=root\nsocket=/tmp/m.sock\n' > ` + provisioner.MOCOAdminDefaultsFile + `
-mysqld --initialize-insecure --user=root --datadir=/data
+[ -d /data/mysql ] || mysqld --initialize-insecure --user=root --datadir=/data
 exec mysqld --user=root --datadir=/data --socket=/tmp/m.sock --log-bin=/data/binlog --gtid-mode=ON --enforce-gtid-consistency --max-allowed-packet=1G`
 
 // containerPod execs into the container as the platform execs into the primary pod.
@@ -56,7 +56,7 @@ func (p containerPod) sql(ctx context.Context, t *testing.T, statements string) 
 	return strings.TrimSpace(out.String())
 }
 
-func startWatchedServer(ctx context.Context, t *testing.T) containerPod {
+func startWatchedServer(ctx context.Context, t *testing.T, flags ...string) containerPod {
 	t.Helper()
 	image, err := config.MySQLImage(config.DefaultMySQLVersion())
 	if err != nil {
@@ -67,7 +67,7 @@ func startWatchedServer(ctx context.Context, t *testing.T) containerPod {
 	}
 	server, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
 		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{Started: true, ContainerRequest: testcontainers.ContainerRequest{
-			Image: image, Entrypoint: []string{"bash", "-c", watchedServer},
+			Image: image, Entrypoint: []string{"bash", "-c", strings.Join(append([]string{watchedServer}, flags...), " ")},
 			ConfigModifier: func(c *container.Config) { c.User = "0" },
 			WaitingFor:     wait.ForLog("port: 3306").WithStartupTimeout(5 * time.Minute),
 		}})
@@ -122,12 +122,31 @@ func recorded(ctx context.Context, t *testing.T, pod containerPod, statements []
 		t.Fatal(err)
 	}
 	pod.sql(ctx, t, "DROP DATABASE app; RESET BINARY LOGS AND GTIDS")
-	var archive bytes.Buffer
-	files := tar.NewWriter(&archive)
-	if err := files.WriteHeader(&tar.Header{Name: "binlog.000001.gz", Mode: 0o600, Size: int64(packed.Len())}); err != nil {
+	return tarOfBinlog(t, packed.Bytes())
+}
+
+// tailArchive is the archive of one shipped binlog holding log.
+func tailArchive(t *testing.T, log []byte) []byte {
+	t.Helper()
+	var packed bytes.Buffer
+	zip := gzip.NewWriter(&packed)
+	if _, err := zip.Write(log); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := files.Write(packed.Bytes()); err != nil {
+	if err := zip.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return tarOfBinlog(t, packed.Bytes())
+}
+
+func tarOfBinlog(t *testing.T, packed []byte) []byte {
+	t.Helper()
+	var archive bytes.Buffer
+	files := tar.NewWriter(&archive)
+	if err := files.WriteHeader(&tar.Header{Name: "binlog.000001.gz", Mode: 0o600, Size: int64(len(packed))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := files.Write(packed); err != nil {
 		t.Fatal(err)
 	}
 	if err := files.Close(); err != nil {
@@ -139,12 +158,18 @@ func recorded(ctx context.Context, t *testing.T, pod containerPod, statements []
 // replayWatched replays archive as replayTail does, over a stream that never reports its end.
 func replayWatched(ctx context.Context, t *testing.T, pod containerPod, archive []byte, stall time.Duration) error {
 	t.Helper()
+	return replayOpened(ctx, t, pod, archive, stall, "")
+}
+
+// replayOpened is replayWatched for a server the platform opened, having found its scheduler as events.
+func replayOpened(ctx context.Context, t *testing.T, pod containerPod, archive []byte, stall time.Duration, events string) error {
+	t.Helper()
 	adapter := &MySQLBackupAdapter{streamer: pod, replayLookEvery: 500 * time.Millisecond, replayStallLimit: stall}
 	run, err := newMySQLReplayRun()
 	if err != nil {
 		t.Fatal(err)
 	}
-	tail := &mysqlTail{stopAt: time.Now().Add(time.Hour), files: []StoredObject{{Key: "k/binlog.000001.gz"}}}
+	tail := &mysqlTail{stopAt: time.Now().Add(time.Hour), files: []StoredObject{{Key: "k/binlog.000001.gz"}}, events: events}
 	execCtx, giveUp := context.WithCancel(ctx)
 	stream := &replayExec{done: make(chan struct{})}
 	finished := make(chan error, 1)
@@ -155,7 +180,7 @@ func replayWatched(ctx context.Context, t *testing.T, pod containerPod, archive 
 		close(stream.done)
 	}()
 	began := time.Now()
-	err = adapter.followReplay(ctx, replayWatch{run: run}, stream)
+	err = adapter.followReplay(ctx, replayWatch{run: run, events: events}, stream)
 	t.Logf("followed for %s: %v", time.Since(began).Round(100*time.Millisecond), err)
 	giveUp()
 	<-stream.done

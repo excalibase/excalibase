@@ -66,7 +66,7 @@ func mysqlReplayCommand(shell, run, script string) []string {
 // mysqlReplayEventsShell turns the event scheduler off and back on as it was, noted in a file so that whoever
 // stops a script that could not do it does. An event already running is ended: it would go on writing.
 const mysqlReplayEventsShell = `events_off() {
-  events=$("${client[@]}" --batch --skip-column-names -e "SELECT @@GLOBAL.event_scheduler")
+  [ -n "$events" ] || events=$("${client[@]}" --batch --skip-column-names -e "SELECT @@GLOBAL.event_scheduler")
   echo "$run $events" > "$dir.events"
   [ "$events" = ON ] || return 0
   "${client[@]}" -e "SET GLOBAL event_scheduler = OFF"
@@ -127,7 +127,7 @@ const mysqlReplayKillScript = "# " + mysqlReplayKillName + "\n" + mysqlReplayWor
   kill -9 $(family) 2>/dev/null
   rm -rf "$dir"
 fi
-[ "$(word "$dir.events")" != ON ] || timeout 30 mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + ` -e "SET GLOBAL event_scheduler = ON"
+[ "${events:-$(word "$dir.events")}" != ON ] || timeout 30 mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + ` -e "SET GLOBAL event_scheduler = ON"
 `
 
 func newMySQLReplayRun() (string, error) {
@@ -147,6 +147,8 @@ type replayExec struct {
 // replayWatch is one replay that is being waited for.
 type replayWatch struct {
 	namespace, pod, run string
+	// events is the scheduler as the platform found it, so that a script that never noted it is still undone.
+	events string
 }
 
 func orDefault(value, fallback time.Duration) time.Duration {
@@ -247,7 +249,8 @@ func (a *MySQLBackupAdapter) lookAtReplay(ctx context.Context, watch replayWatch
 }
 
 func (a *MySQLBackupAdapter) stopReplay(ctx context.Context, watch replayWatch) {
-	if _, err := a.besideReplay(context.WithoutCancel(ctx), watch, mysqlReplayKillScript); err != nil {
+	script := "events='" + watch.events + "'\n" + mysqlReplayKillScript
+	if _, err := a.besideReplay(context.WithoutCancel(ctx), watch, script); err != nil {
 		log.Printf("WARNING: replay in %s: stop the script that was given up: %v", watch.namespace, err)
 	}
 }

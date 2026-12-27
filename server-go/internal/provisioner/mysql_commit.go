@@ -43,7 +43,6 @@ const (
 	// timeoutCommand ends the client in the pod with the wait for it.
 	timeoutCommand     = "timeout"
 	mysqlClient        = "mysql"
-	timeoutCommand     = "timeout"
 	mysqlBatchFlag     = "--batch"
 	mysqlSkipNamesFlag = "--skip-column-names"
 )
