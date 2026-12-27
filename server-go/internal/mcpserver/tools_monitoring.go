@@ -38,7 +38,7 @@ func monitoringTools() []entry {
 		tool("list_alerts", "The project's active alerts. They come from CPU and memory monitoring (and, on a single host, container monitoring). "+
 			"Backups are not covered: no alert here does not mean backups are fine. Read-only.", readTool, listAlerts),
 		tool("get_database_info", "The project database's disk (size, limit, used), plan, CPU, memory and tunable settings; use it when a disk fills up. No secrets. "+
-			"Kubernetes only: a database on a single host is refused. A MySQL database has no tunable settings and its used size is not reported.", readTool, getDatabaseInfo),
+			"Kubernetes only: a database on a single host is refused. The tunable settings and the used size are Postgres only: a MySQL database reports neither.", readTool, getDatabaseInfo),
 		tool("get_db_endpoint", "Where to connect to the project's database from outside: host, port, TLS and CA certificate, and the connection string with <password> in place of the password, the same one Studio shows. A string with sslrootcert or ssl-ca needs caCertificate saved as <projectId>-ca.crt in the folder you connect from. "+
 			"There is no internal address: an app hosted on Excalibase gets DATABASE_URL injected (declare it with database_env in create_app or update_app). "+
 			"Needs Developer. Opening or closing the public port is an Admin's choice in Studio.", readTool, getDBEndpoint),
