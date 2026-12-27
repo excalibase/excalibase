@@ -164,6 +164,31 @@ func (c *call) guard(ctx context.Context, d destruction) (map[string]any, error)
 	}, nil
 }
 
+// confirmTarget asks twice before a change that deletes nothing and cannot be taken back.
+func (c *call) confirmTarget(ctx context.Context, tool string, target confirmTarget, token, wouldDo string) (map[string]any, error) {
+	if token != "" {
+		if err := c.confirms.redeem(ctx, c.caller, token, tool, target); err != nil {
+			return nil, err
+		}
+		c.stage = stageConfirmed
+		return nil, nil
+	}
+	issued, _, err := c.confirms.issue(ctx, c.caller, tool, target)
+	if err != nil {
+		return nil, err
+	}
+	c.stage = stageRequested
+	return map[string]any{
+		"confirmationRequired": true,
+		"nothingChanged":       true,
+		"wouldDo":              wouldDo,
+		"confirmationToken":    issued,
+		"expiresInSeconds":     int(confirmTTL.Seconds()),
+		"next": "Nothing was changed. Tell the user what would change and ask whether to go ahead. Only if they say yes, call " + tool +
+			" again with the same arguments and confirmation_token set to this token. It works once, for this target only. The call that changes it is still judged by what the caller holds.",
+	}, nil
+}
+
 // checkDeleteRights refuses a caller who may not delete here before they are asked to confirm,
 // by asking the same role gates the delete routes use (EXC-824). A caller whose rights cannot be
 // read is refused too: nothing is offered that the delete might then fail.

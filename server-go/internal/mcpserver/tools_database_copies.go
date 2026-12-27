@@ -4,20 +4,22 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 )
 
 type databaseCopiesArgs struct {
 	projectArg
-	Copies               int  `json:"copies" jsonschema:"how many copies of the database run, one per machine: 1, 2 or 3 for Postgres, 1 or 3 for MySQL (MySQL cannot go back down)"`
-	AcceptRemovingCopies bool `json:"accept_removing_copies,omitempty" jsonschema:"set true to allow lowering the number of copies, which removes standby copies and their disks"`
-	AcceptWritePause     bool `json:"accept_write_pause,omitempty" jsonschema:"MySQL only: set true to accept that growing pauses writes for about 10 seconds and cannot be undone"`
+	Copies               int    `json:"copies" jsonschema:"how many copies of the database run, one per machine: 1, 2 or 3 for Postgres, 1 or 3 for MySQL (MySQL cannot go back down)"`
+	AcceptRemovingCopies bool   `json:"accept_removing_copies,omitempty" jsonschema:"set true to allow lowering the number of copies, which removes standby copies and their disks"`
+	ConfirmationToken    string `json:"confirmation_token,omitempty" jsonschema:"growing MySQL only: leave out on the first call, which changes nothing and returns what would happen plus a token; ask the user, then pass that token with the same other arguments. Good for five minutes, once"`
 }
 
 func databaseCopiesTools() []entry {
 	return []entry{
 		tool("set_database_copies", "Change how many copies of the project's database run, one per machine, up to what the plan allows. "+
 			"More copies give automatic failover and cost more CPU and memory against the plan; each needs a machine of its own. "+
-			"Lowering the count removes copies and needs accept_removing_copies. Growing a MySQL database needs accept_write_pause. Admins only.", writeTool, setDatabaseCopies),
+			"Lowering the count removes copies and needs accept_removing_copies. Admins only. Growing a MySQL database cannot be undone and pauses writes, so it asks twice: "+
+			"the first call changes nothing and returns a confirmation_token; ask the user before calling again with it.", writeTool, setDatabaseCopies),
 	}
 }
 
@@ -36,13 +38,35 @@ func setDatabaseCopies(ctx context.Context, c *call, in databaseCopiesArgs) (any
 	if in.Copies >= 1 && int64(in.Copies) < current.Instances && !in.AcceptRemovingCopies {
 		return nil, errors.New("this lowers the copies and removes standby copies and their disks; run it again with accept_removing_copies true to go ahead")
 	}
-	var changed clusterView
 	body := map[string]any{"copies": in.Copies}
-	if in.AcceptWritePause {
-		body["acceptWritePause"] = true
+	if int64(in.Copies) > current.Instances {
+		asked, err := confirmMySQLGrowth(ctx, c, projectID, in, body)
+		if asked != nil || err != nil {
+			return asked, err
+		}
 	}
+	var changed clusterView
 	if err := c.send(ctx, http.MethodPut, provisionAPI+projectID+"/copies", nil, body, &changed); err != nil {
 		return nil, err
 	}
 	return changed, nil
+}
+
+// mysqlGrowthWarning is what the person is told before growing a MySQL database.
+const mysqlGrowthWarning = "Growing a MySQL database pauses writes for up to about 15 seconds when its primary is switched. " +
+	"If the primary restarts while the new copies fill, writes stop until they are full, which takes longer the more data there is. " +
+	"Copies cannot be removed afterwards."
+
+// confirmMySQLGrowth asks twice before a MySQL database grows; the confirmed call accepts the pause.
+func confirmMySQLGrowth(ctx context.Context, c *call, projectID string, in databaseCopiesArgs, body map[string]any) (map[string]any, error) {
+	engine, err := projectEngine(ctx, c, projectID)
+	if err != nil || engine != engineMySQL {
+		return nil, err
+	}
+	target := confirmTarget{project: projectID, id: "copies:" + strconv.Itoa(in.Copies)}
+	asked, err := c.confirmTarget(ctx, "set_database_copies", target, in.ConfirmationToken, mysqlGrowthWarning)
+	if asked == nil && err == nil {
+		body["acceptWritePause"] = true
+	}
+	return asked, err
 }

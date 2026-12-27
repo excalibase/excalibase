@@ -82,28 +82,7 @@ func (change iamChange) boundTo(req iamRequest) (iamChange, error) {
 // confirmChange makes a change ask twice. It returns the answer to hand back instead when the change is only
 // being asked about, and an error when the token is not good.
 func (c *call) confirmChange(ctx context.Context, change iamChange) (map[string]any, error) {
-	target := confirmTarget{project: "org/" + change.org, id: change.target}
-	if change.token != "" {
-		if err := c.confirms.redeem(ctx, c.caller, change.token, change.tool, target); err != nil {
-			return nil, err
-		}
-		c.stage = stageConfirmed
-		return nil, nil
-	}
-	token, _, err := c.confirms.issue(ctx, c.caller, change.tool, target)
-	if err != nil {
-		return nil, err
-	}
-	c.stage = stageRequested
-	return map[string]any{
-		"confirmationRequired": true,
-		"nothingChanged":       true,
-		"wouldDo":              change.wouldDo,
-		"confirmationToken":    token,
-		"expiresInSeconds":     int(confirmTTL.Seconds()),
-		"next": "Nothing was changed. Tell the user what would change and ask whether to go ahead. Only if they say yes, call " + change.tool +
-			" again with the same arguments and confirmation_token set to this token. It works once, for this target only. The call that changes it is still judged by what the caller holds.",
-	}, nil
+	return c.confirmTarget(ctx, change.tool, confirmTarget{project: "org/" + change.org, id: change.target}, change.token, change.wouldDo)
 }
 
 func iamPath(c *call, orgID string, parts ...string) (string, error) {

@@ -74,6 +74,10 @@ back (`remove_cors_origin`, `remove_app_domain`, `remove_site_domain`, `remove_s
 `disconnect_app_repo`, `disconnect_site_repo`, `set_permission` with `remove`, `set_realtime`). Keep a client on
 `read_only=true` to stop the first group.
 
+`set_database_copies` also asks twice, only when it would grow a MySQL database: that cannot be undone and pauses
+writes. The first call changes nothing and returns `confirmationRequired`, `wouldDo` and a `confirmationToken` for
+that project and number of copies.
+
 ## Policies and service accounts (`FEATURE_IAM`)
 
 `FEATURE_IAM` is off in production. While it is off, none of the tools below is offered. With it on, a connection
