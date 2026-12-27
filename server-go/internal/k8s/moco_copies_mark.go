@@ -1,6 +1,10 @@
 package k8s
 
-import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+import (
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
 
 // CopiesMark says where a MySQL database is with the copies it is getting.
 type CopiesMark string
@@ -16,14 +20,24 @@ const (
 	CopiesSettled CopiesMark = ""
 )
 
-const copiesMarkAnnotation = "excalibase.io/copies-state"
+const (
+	copiesMarkAnnotation = "excalibase.io/copies-state"
+	// copiesSinceAnnotation is when the mark was first set.
+	copiesSinceAnnotation = "excalibase.io/copies-since"
+)
 
 // CopiesMarkOf is the cluster's mark.
 func CopiesMarkOf(cluster *unstructured.Unstructured) CopiesMark {
 	return CopiesMark(cluster.GetAnnotations()[copiesMarkAnnotation])
 }
 
-// WithCopiesMark is a copy of the cluster carrying that mark and nothing else changed.
+// CopiesMarkedSince is when the cluster got the mark it carries.
+func CopiesMarkedSince(cluster *unstructured.Unstructured) (time.Time, bool) {
+	since, err := time.Parse(time.RFC3339, cluster.GetAnnotations()[copiesSinceAnnotation])
+	return since, err == nil
+}
+
+// WithCopiesMark is a copy of the cluster carrying that mark, and since when, and nothing else changed.
 func WithCopiesMark(cluster *unstructured.Unstructured, mark CopiesMark) *unstructured.Unstructured {
 	out := cluster.DeepCopy()
 	annotations := out.GetAnnotations()
@@ -32,8 +46,12 @@ func WithCopiesMark(cluster *unstructured.Unstructured, mark CopiesMark) *unstru
 	}
 	if mark == CopiesSettled {
 		delete(annotations, copiesMarkAnnotation)
+		delete(annotations, copiesSinceAnnotation)
 	} else {
 		annotations[copiesMarkAnnotation] = string(mark)
+		if annotations[copiesSinceAnnotation] == "" {
+			annotations[copiesSinceAnnotation] = time.Now().UTC().Format(time.RFC3339)
+		}
 	}
 	out.SetAnnotations(annotations)
 	return out

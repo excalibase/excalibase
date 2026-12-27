@@ -33,6 +33,9 @@ const warnPersistFmt = "WARN: failed to persist instance state: %v"
 type ProvisioningService struct {
 	serverlessParts
 	restoreWriteParts
+	// copiesOverdue hears which databases' copies have filled too long (EXC-1012); overdueSaid logs each once.
+	copiesOverdue func(projects []string)
+	overdueSaid   sync.Map
 	// ownerApply bounds the wait for CloudNativePG to re-apply a changed owner password; zero takes the defaults.
 	ownerApply ownerApplyWait
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).

@@ -58,6 +58,13 @@ const (
 	platformRoleReconcileInterval = 10 * time.Minute
 )
 
+// copiesReconcilerConfig is what the copies reconcile tends.
+func copiesReconcilerConfig(store storage.InstanceStore, k8sClient k8s.KubeClient,
+	provSvc *service.ProvisioningService) service.CopiesReconcilerConfig {
+	return service.CopiesReconcilerConfig{Instances: store, Kube: k8sClient, CopiesOn: provSvc.PerDatabaseCopies,
+		Claimer: provSvc, LateSessions: provSvc, Filling: provSvc}
+}
+
 // startCopiesReconciler raises a three-copy database's replication rule once
 // every copy is ready and keeps the recorded copies true (EXC-952); one replica
 // runs it, and it never lowers a rule.
@@ -68,7 +75,7 @@ func startCopiesReconciler(cfg config.AppConfig, sqlStore storage.PlatformStore,
 			// a single host runs one copy, which has nothing to raise
 		}
 	}
-	reconciler := service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: store, Kube: k8sClient, CopiesOn: provSvc.PerDatabaseCopies, Claimer: provSvc, LateSessions: provSvc, Filling: provSvc})
+	reconciler := service.NewCopiesReconciler(copiesReconcilerConfig(store, k8sClient, provSvc))
 	log.Printf("Copies reconcile started (every %s)", copiesReconcileInterval)
 	stopCopies := reconciler.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, copiesReconcileLockID)), copiesReconcileInterval)
 	// Planned plan changes resize the same clusters, on the same installs (EXC-1086).

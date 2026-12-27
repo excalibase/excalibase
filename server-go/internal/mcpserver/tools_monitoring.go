@@ -65,6 +65,7 @@ type clusterView struct {
 	StorageUsedBytes  *int64            `json:"storageUsedBytes"`
 	Instances         int64             `json:"instances"`
 	MaxCopies         int               `json:"maxCopies"`
+	CopiesFilling     bool              `json:"copiesFilling"`
 	Serverless        bool              `json:"serverless"`
 	ServerlessOffered bool              `json:"serverlessOffered"`
 	CPU               string            `json:"cpu"`

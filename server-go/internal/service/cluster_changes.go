@@ -66,6 +66,8 @@ type ClusterSettings struct {
 	// CopiesWaitingForRoom counts the copies whose pod is Pending because no server has the disk room for
 	// its volume: the copies change was taken but that copy has not joined (EXC-1056). 0 is none.
 	CopiesWaitingForRoom int64 `json:"copiesWaitingForRoom"`
+	// CopiesFilling is true while a MySQL database's new copies are not yet full (EXC-1012).
+	CopiesFilling bool `json:"copiesFilling"`
 	// DiskGrowFailed is true while a bigger disk could not be added to a copy (EXC-1191).
 	DiskGrowFailed bool `json:"diskGrowFailed"`
 	// MaxCopies is the most copies one database may run on the organization's

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -22,6 +24,27 @@ import (
 
 // ErrCopiesNotPrepared refuses a growth whose primary could not be told to go on writing while the copies fill.
 var ErrCopiesNotPrepared = errors.New("the database could not be prepared for more copies and nothing was changed; try again in a few minutes")
+
+// copiesOverdueAfter is how long copies may fill before we are told.
+const copiesOverdueAfter = 2 * time.Hour
+
+// OnCopiesOverdue is told, at every look, which databases have carried a mark too long; none clears it.
+func (s *ProvisioningService) OnCopiesOverdue(report func(projects []string)) {
+	s.copiesOverdue = report
+}
+
+// noteOverdueCopies says loudly, once for each mark, that copies have not filled in time.
+func (s *ProvisioningService) noteOverdueCopies(projectID string, cluster *unstructured.Unstructured) bool {
+	since, ok := k8s.CopiesMarkedSince(cluster)
+	if !ok || time.Since(since) < copiesOverdueAfter {
+		return false
+	}
+	if _, said := s.overdueSaid.LoadOrStore(projectID+" "+since.String(), true); !said {
+		log.Printf("ERROR: the new copies of %s have not filled for over two hours (since %s); its writes do not wait for them",
+			projectID, since.Format(time.RFC3339))
+	}
+	return true
+}
 
 // updateMySQLCluster writes a change of the cluster, reading it again when
 // another writer (MOCO writes its status) got there first.
@@ -82,7 +105,7 @@ func (s *ProvisioningService) ProjectsFillingCopies(ctx context.Context) ([]stri
 	if err != nil {
 		return nil, fmt.Errorf(listProjectsFailed, err)
 	}
-	var marked []string
+	var marked, overdue []string
 	var failed []error
 	for _, inst := range instances {
 		if inst.DBType != domain.MySQL || !runsOwnCluster(inst) {
@@ -95,7 +118,14 @@ func (s *ProvisioningService) ProjectsFillingCopies(ctx context.Context) ([]stri
 		}
 		if k8s.CopiesMarkOf(cluster) != k8s.CopiesSettled {
 			marked = append(marked, inst.ProjectID)
+			if s.noteOverdueCopies(inst.ProjectID, cluster) {
+				overdue = append(overdue, inst.ProjectID)
+			}
 		}
+	}
+	// A database that could not be read may be overdue: then nothing is declared clear.
+	if s.copiesOverdue != nil && (len(failed) == 0 || len(overdue) > 0) {
+		s.copiesOverdue(overdue)
 	}
 	return marked, errors.Join(failed...)
 }
@@ -116,8 +146,16 @@ func (s *ProvisioningService) TendCopiesFilling(ctx context.Context, inst *domai
 		return err
 	}
 	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField)
+	replicas = max(replicas, 1)
+	// The record failing does not keep the database from being tended.
+	return errors.Join(s.agreeWithRunningCopies(ctx, inst, cluster, int(replicas)),
+		s.tendMarked(ctx, inst, mysql, cluster, mark, replicas))
+}
+
+func (s *ProvisioningService) tendMarked(ctx context.Context, inst *domain.DatabaseInstance,
+	mysql *provisioner.MySQLProvisioner, cluster *unstructured.Unstructured, mark k8s.CopiesMark, replicas int64) error {
 	if replicas <= 1 {
-		return errors.Join(s.recordOneCopy(inst), s.waitForCopiesAgain(ctx, inst, mysql, 1))
+		return s.waitForCopiesAgain(ctx, inst, mysql, 1)
 	}
 	if mark == k8s.CopiesRestoring {
 		return s.waitForCopiesAgain(ctx, inst, mysql, replicas)
@@ -167,11 +205,26 @@ func (s *ProvisioningService) waitForCopiesAgain(ctx context.Context, inst *doma
 	return nil
 }
 
-// recordOneCopy corrects the record of a growth that stopped before the cluster grew.
-func (s *ProvisioningService) recordOneCopy(inst *domain.DatabaseInstance) error {
+// agreeWithRunningCopies corrects the record and the plan budget of a growth that
+// stopped half way or whose answer was lost: both follow what the cluster runs.
+func (s *ProvisioningService) agreeWithRunningCopies(ctx context.Context, inst *domain.DatabaseInstance,
+	cluster *unstructured.Unstructured, running int) error {
 	recorder, ok := s.store.(storage.ProjectCopiesStore)
-	if !ok || inst.Copies == nil || *inst.Copies == 1 {
+	if ok && inst.Copies != nil && *inst.Copies != running {
+		if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, running, inst.Status); err != nil {
+			return fmt.Errorf("record %d copies: %w", running, err)
+		}
+	}
+	if s.reserver == nil {
 		return nil
 	}
-	return recorder.UpdateCopiesIfStatus(inst.ProjectID, 1, inst.Status)
+	disk, err := k8s.MySQLPlanDisk(cluster)
+	if err != nil {
+		return err
+	}
+	cpu, memory := k8s.MySQLClusterResources(cluster)
+	if _, err := s.reserveResize(ctx, inst, config.TierConfig{CPU: cpu, Memory: memory, Instances: running}, disk.String()); err != nil {
+		return fmt.Errorf("reserve %d copies: %w", running, err)
+	}
+	return nil
 }

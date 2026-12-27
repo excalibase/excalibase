@@ -99,6 +99,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"MCP settings get the tokens":             "settings.Confirmations = d.mcpConfirms",
 		"S3 keys ask the project's standing":      "serveS3KeysByProject(cfg, keys, sqlStore)",
 		"S3 keys go with a deleted project":       "provSvc.SetS3KeyPurger(keys)",
+		"copies that do not fill raise an alert":  "watchFillingCopies(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))",
 	} {
 		found := false
 		for _, call := range wired {
