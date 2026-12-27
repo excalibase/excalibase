@@ -98,3 +98,23 @@ func TestSetDatabaseCopiesIsDarkWhileTheFeatureIsOff(t *testing.T) {
 		t.Error("a dark tool answered")
 	}
 }
+
+// A token is good for the project and the number of copies it was shown for.
+func TestSetDatabaseCopiesConfirmationIsForOneProjectAndCount(t *testing.T) {
+	routes := mysqlGrowthRoutes("1")
+	other := strings.Replace(provisionA, testProjectA, testProjectB, 1)
+	routes.on(http.MethodGet, other+"/cluster", 200, `{"instances":1}`)
+	routes.on(http.MethodGet, other, 200, `{"databaseType":"MYSQL"}`)
+	routes.on(http.MethodPut, other+"/copies", 200, `{"instances":3}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	for name, reuse := range map[string]map[string]any{
+		"another project": {"project_id": testProjectB, "copies": 3},
+		"another count":   {"project_id": testProjectA, "copies": 5},
+	} {
+		asked := structured(t, callTool(t, cs, "set_database_copies", map[string]any{"project_id": testProjectA, "copies": 3}))
+		reuse["confirmation_token"] = asked["confirmationToken"]
+		if res := callTool(t, cs, "set_database_copies", reuse); !res.IsError || len(copiesBodies(routes)) != 0 {
+			t.Errorf("%s: err %v, bodies %v", name, res.IsError, copiesBodies(routes))
+		}
+	}
+}

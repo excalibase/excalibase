@@ -53,8 +53,8 @@ func setDatabaseCopies(ctx context.Context, c *call, in databaseCopiesArgs) (any
 }
 
 // mysqlGrowthWarning is what the person is told before growing a MySQL database.
-const mysqlGrowthWarning = "Growing a MySQL database pauses writes for up to about 15 seconds when its primary is switched. " +
-	"If the primary restarts while the new copies fill, writes stop until they are full, which takes longer the more data there is. " +
+const mysqlGrowthWarning = "Growing a MySQL database pauses writes for about 15 seconds, sometimes longer, when its primary is switched. " +
+	"Until the new copies are full, new rows may be on one disk only. If the primary restarts while they fill, writes stop until they are full, which takes longer the more data there is. " +
 	"Copies cannot be removed afterwards."
 
 // confirmMySQLGrowth asks twice before a MySQL database grows; the confirmed call accepts the pause.
