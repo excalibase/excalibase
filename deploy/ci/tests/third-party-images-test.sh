@@ -74,8 +74,7 @@ out=$(sh "$DIR/third-party-images.sh" pull go-integration 2>&1); check "pull of 
 grep -qx "pull -q ghcr.io/excalibase/mirror/postgres:16-alpine@$digest" "$CALLS"; check "pull asks by the digest the tests pin" $?
 grep -qx "tag ghcr.io/excalibase/mirror/postgres:16-alpine@$digest ghcr.io/excalibase/mirror/postgres:16-alpine" "$CALLS"; check "pull names the mirrored tag" $?
 grep -qx "tag ghcr.io/excalibase/mirror/postgres:16-alpine@$digest postgres:16-alpine" "$CALLS"; check "pull keeps the original name" $?
-doc=$(pin_of ghcr.io/documentdb/documentdb/documentdb-local:latest)
-grep -qx "pull -q ghcr.io/documentdb/documentdb/documentdb-local:latest@$doc" "$CALLS"; check "pull takes the pinned documentdb-local" $?
+! grep -qE 'documentdb-local|mirror/nginx:1\.27' "$CALLS"; check "an image no test in CI starts is not pulled" $?
 grep -q "^pull -q ghcr.io/excalibase/mirror/caddy:2.11@sha256:" "$CALLS"; check "a docker.io name finds its pin" $?
 listed=$(sh "$DIR/third-party-images.sh" list go-integration | wc -l)
 test "$(grep -c '^pull ' "$CALLS")" -eq "$listed"
@@ -103,6 +102,26 @@ grep -qx "pull -q postgres:16-alpine@$digest" "$CALLS"; check "without a mirror 
 
 # check also sees the images a test names through testimages.
 sh "$DIR/third-party-images.sh" check >/dev/null 2>&1; check "every image the tests name is listed" $?
+
+# An image the tests name and no part pulls needs an exception, and an exception nothing needs is refused.
+# A copy of the tree with one integration file of its own.
+TREE="$WORK/tree"
+mkdir -p "$TREE/deploy/ci" "$TREE/server-go/internal/config" "$TREE/server-go/internal/testutil/testimages"
+cp "$DIR/third-party-images.sh" "$DIR/mirror-images.sh" "$TREE/deploy/ci/"
+cp "$DIR/../../server-go/internal/config/postgres_catalog.yaml" "$TREE/server-go/internal/config/"
+cp "$PINS" "$TREE/server-go/internal/testutil/testimages/"
+names() { # <testimages constant>...
+  { echo '//go:build integration'; for c in "$@"; do echo "var _ = testimages.$c"; done; } > "$TREE/server-go/named_test.go"
+}
+names DocumentDBLocal Nginx127 Postgres17
+sh "$TREE/deploy/ci/third-party-images.sh" check >/dev/null 2>&1; check "an excepted image needs no place in the list" $?
+names DocumentDBLocal Postgres17
+out=$(sh "$TREE/deploy/ci/third-party-images.sh" check 2>&1); rc=$?
+test "$rc" -ne 0 && echo "$out" | grep -q '^nginx:1.27: no integration test names it'; check "an exception no test needs is refused" $?
+names DocumentDBLocal Nginx127 Postgres17
+sed -i 's/^busybox:1.36$/&\nnginx:1.27/' "$TREE/deploy/ci/third-party-images.sh"
+out=$(sh "$TREE/deploy/ci/third-party-images.sh" check 2>&1); rc=$?
+test "$rc" -ne 0 && echo "$out" | grep -q '^nginx:1.27: it is in the list'; check "an excepted image that is in the list is refused" $?
 
 [ "$failed" -eq 0 ] || { echo "$failed check(s) failed"; exit 1; }
 echo "all third-party image checks passed"

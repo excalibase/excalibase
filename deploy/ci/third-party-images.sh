@@ -45,7 +45,6 @@ docker.io/library/caddy:2.11
 busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
 docker.io/pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
 ghcr.io/cloudnative-pg/postgresql:16.4@sha256:99be063781d171d3971089b49c992706bdab9ccbd2b57cdf126c7542773aedfe
-ghcr.io/documentdb/documentdb/documentdb-local:latest
 ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.22@sha256:27729292c45f1dc0a323b69292d15cc13a5ca4b8bf05f81106e7f89a2b1abd08
 grafana/loki:3.7.8@sha256:1107dd5274e0ada47e42472b7a7e71f3b2a2fe878878108f3e2f9e51528f0193
 haproxy:3.2.23-alpine
@@ -53,7 +52,6 @@ localstack/localstack:3.7
 mysql:8.4
 nats:2.10-alpine
 natsio/nats-box:0.14.5@sha256:0784ab710aefaf6ef037ed797ee7dcde613c6ad208c4dbff1945fc7c1b5b5375
-nginx:1.27
 nginxinc/nginx-unprivileged:1.27
 nginxinc/nginx-unprivileged:1.28
 node:22-bookworm
@@ -68,6 +66,15 @@ postgres:17
 postgres:17-alpine
 postgres:18
 rancher/k3s:v1.31.6-k3s1
+REFS
+}
+
+# Images the integration tests name and no part pulls, because no test in CI starts them: the name, then
+# why. `check` fails when one is no longer named, or is in the list above.
+not_pulled() {
+  cat <<'REFS'
+ghcr.io/documentdb/documentdb/documentdb-local:latest only the DocumentDB protocol tests start it, and CI does not set EXCALIBASE_DOCUMENTDB_PROTOCOL_TESTS
+nginx:1.27 a test writes the name into a database row and starts nothing
 REFS
 }
 
@@ -240,12 +247,25 @@ test_image_prefixes() {
 check_go_integration() {
   known=$(refs_of go-integration)
   names=$(echo "$known" | sed 's/@sha256:.*//; s|^docker\.io/library/||; s|^docker\.io/||')
+  excepted=$(not_pulled | sed 's/ .*//')
+  named=$({ test_image_literals; testimage_names; } | sed 's/@sha256:.*//; s|^docker\.io/library/||; s|^docker\.io/||')
+  stale=$(
+    for ref in $excepted; do
+      echo "$named" | grep -qxF "$ref" || echo "$ref: no integration test names it"
+      ! echo "$names" | grep -qxF "$ref" || echo "$ref: it is in the list"
+    done
+  )
+  [ -z "$stale" ] || {
+    echo "deploy/ci/third-party-images.sh (not_pulled) holds exceptions that are no longer needed:" >&2
+    echo "$stale" >&2
+    exit 1
+  }
   missing=$(
     test_image_literals | while read -r ref; do
-      echo "$known" | grep -qxF "$ref" || echo "$ref"
+      echo "$known" | grep -qxF "$ref" || echo "$excepted" | grep -qxF "${ref%%@sha256:*}" || echo "$ref"
     done
     testimage_names | while read -r ref; do
-      echo "$names" | grep -qxF "$ref" || echo "$ref"
+      echo "$names" | grep -qxF "$ref" || echo "$excepted" | grep -qxF "$ref" || echo "$ref"
     done
   )
   for repo in $(test_image_prefixes); do
