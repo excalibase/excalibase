@@ -236,7 +236,7 @@ function ClusterNotices({ project }: { readonly project: DatabaseInstance }) {
     return (
       <div role="status" aria-label="New copies are still filling" className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-text-primary">
         <p className="font-semibold">New copies are still filling</p>
-        <p>Your database is running. Until the new copies are full, they do not yet protect your newest writes.</p>
+        <p>Until the new copies are full, they do not yet protect your newest writes.</p>
       </div>
     );
   }
