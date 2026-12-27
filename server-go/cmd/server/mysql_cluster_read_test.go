@@ -53,7 +53,8 @@ func oneCopyMySQL(t *testing.T, instances *fakestore.Instances, orgs *fakestore.
 }
 
 // oneCopyMySQLOn is oneCopyMySQL over a store that records more than the read needs.
-func oneCopyMySQLOn(t *testing.T, instances *fakestore.Instances, orgs *fakestore.Orgs, store storage.InstanceStore) (*service.ProvisioningService, *k8s.MockClient) {
+func oneCopyMySQLOn(t *testing.T, instances *fakestore.Instances, orgs *fakestore.Orgs, store storage.InstanceStore,
+	between ...func(*k8s.MockClient) k8s.KubeClient) (*service.ProvisioningService, *k8s.MockClient) {
 	t.Helper()
 	mock := k8s.NewMockClient()
 	mock.ExecAnswer = func(cmd []string) (string, error) {
@@ -66,7 +67,11 @@ func oneCopyMySQLOn(t *testing.T, instances *fakestore.Instances, orgs *fakestor
 		mock.Capacity.Nodes = append(mock.Capacity.Nodes, k8s.NodeCapacity{Name: fmt.Sprintf("n%d", i), AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30})
 	}
 	orgs.AddOrg(matrixOrgA, domain.Standard)
-	svc := service.NewProvisioningService(store, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(mock, ""), provisioner.NewMySQLProvisioner(mock)), mock)
+	var kube k8s.KubeClient = mock
+	for _, wrap := range between {
+		kube = wrap(mock)
+	}
+	svc := service.NewProvisioningService(store, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(kube, ""), provisioner.NewMySQLProvisioner(kube)), kube)
 	svc.SetOrgStore(orgs)
 	svc.SetFeatures(features.NewStatic())
 	svc.SetBackgroundRunner(func(func()) {})

@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -242,6 +243,10 @@ func (s *ProvisioningService) growDisk(ctx context.Context, inst *domain.Databas
 		return fmt.Errorf("record the disk: %w", err)
 	}
 	if err := apply(); err != nil {
+		// The cluster may run the bigger disk, and the record must not be smaller than it.
+		if errors.Is(err, provisioner.ErrMySQLWriteUnknown) {
+			return err
+		}
 		if revert := recorder.UpdateStorageSizeIfStatus(inst.ProjectID, inst.StorageSize, inst.Status); revert != nil {
 			return errors.Join(err, fmt.Errorf("put the recorded disk back: %w", revert))
 		}

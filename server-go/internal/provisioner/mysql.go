@@ -436,8 +436,7 @@ func (p *MySQLProvisioner) runningPods(ctx context.Context, namespace, projectID
 
 // updateCluster re-reads the cluster and writes change(cluster), trying
 // again when the operator's own write made our copy stale.
-func (p *MySQLProvisioner) updateCluster(ctx context.Context, namespace, projectID string,
-	change func(*unstructured.Unstructured) (*unstructured.Unstructured, error)) error {
+func (p *MySQLProvisioner) updateCluster(ctx context.Context, namespace, projectID string, change clusterChange) error {
 	var err error
 	for attempt := 0; attempt < hibernationFlipAttempts; attempt++ {
 		var cluster, changed *unstructured.Unstructured
@@ -561,7 +560,8 @@ func (p *MySQLProvisioner) ApplyPlan(ctx context.Context, namespace, projectID s
 	return p.waitServing(ctx, namespace, projectID, plan.Instances)
 }
 
-// SetPlan writes the plan's settings and cluster spec without waiting.
+// SetPlan writes the plan's settings and cluster spec without waiting. When the cluster does not take the
+// spec, the settings are put back: the next restart would take them (EXC-1244).
 func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID string, plan config.TierConfig, disk string) error {
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
@@ -577,10 +577,21 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 	if err != nil {
 		return err
 	}
-	if err := p.client.ApplyCRD(ctx, k8s.ConfigMapGVR, namespace, settings); err != nil {
-		return fmt.Errorf("apply mysqld settings: %w", err)
+	previous, err := p.currentSettings(ctx, namespace, settings.GetName())
+	if err != nil {
+		return err
 	}
-	return p.updateCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	if err := p.client.ApplyCRD(ctx, k8s.ConfigMapGVR, namespace, settings); err != nil {
+		return errors.Join(fmt.Errorf("apply mysqld settings: %w", err), p.restoreSettings(ctx, namespace, previous))
+	}
+	if err := p.writeCluster(ctx, namespace, projectID, planChange(plan, disk), holdsPlan(plan, disk)); err != nil {
+		return errors.Join(err, p.restoreSettings(ctx, namespace, previous))
+	}
+	return nil
+}
+
+func planChange(plan config.TierConfig, disk string) clusterChange {
+	return func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 		next, err := k8s.WithMySQLTier(cluster, plan, disk)
 		if err != nil {
 			return nil, err
@@ -588,14 +599,14 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 		// The settings alone restart every instance, so the change is noted whether or not the spec differs.
 		k8s.MarkClusterChanged(next)
 		return next, nil
-	})
+	}
 }
 
 // SetDisk asks the running cluster for a bigger disk; settings and pods stay as they are.
 func (p *MySQLProvisioner) SetDisk(ctx context.Context, namespace, projectID, disk string) error {
-	return p.updateCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	return p.writeCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 		return k8s.WithMySQLDisk(cluster, disk)
-	})
+	}, holdsDisk(disk))
 }
 
 // Deprovision removes the cluster (waited out, so MOCO's finalizer releases
