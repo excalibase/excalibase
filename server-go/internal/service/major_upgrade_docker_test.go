@@ -223,11 +223,11 @@ func (e *upgradeEngine) answer(_ context.Context, id string, cmd []string, stdin
 		return "", errors.New("not running")
 	}
 	switch {
-	case stdin == switchWALSQL:
+	case strings.HasPrefix(stdin, switchWALSQL):
 		e.note("switch-wal:" + c.image)
-		return "000000010000000000000003\n", nil
+		return "000000010000000000000003\n" + dbscript.Done + "\n", nil
 	case strings.Contains(stdin, "pg_ls_archive_statusdir"):
-		return "0\n", nil
+		return "0\n" + dbscript.Done + "\n", nil
 	case strings.Contains(stdin, "pg_prepared_xacts"):
 		return "ext\x1fapp\x1fplpgsql\next\x1fapp\x1fvector\n" + preflightDoneMarker + "\n", e.step("preflight")
 	case stdin == provisioner.FenceScript():

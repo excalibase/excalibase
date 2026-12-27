@@ -353,42 +353,6 @@ func TestDockerAdapter_List_FiltersByProjectID_NotByRequest(t *testing.T) {
 	}
 }
 
-// fakeDockerClientForAdapter is a tiny mock for the Phase 1 docker
-// restore path. Records the lifecycle calls + the bytes copied in.
-type fakeDockerClientForAdapter struct {
-	// onRemove runs while a container is being removed.
-	onRemove func()
-	fakeVolumes
-	firewallMu   sync.Mutex
-	firewallDown bool
-	createdName  string
-	createdImg   string
-	createdEnv   map[string]string
-	limits       provisioner.ContainerLimits
-	started      bool
-	healthy      bool
-	copyDst      string
-	copyBytes    int64
-	copyCalls    int
-	failOn       string // "create" | "copy" | "start" | "health"
-	// execCode is what ExecInContainer reports; non-zero stands for a
-	// postgres that has not finished recovery.
-	execCode int
-	// walArchive is the container's /walarchive; nil has none.
-	walArchive map[string][]byte
-	// neverArchived is a container with no archive directory at all.
-	neverArchived bool
-	execs         [][]string
-	stdins        []string
-	copyDsts      []string
-	ports         map[string]string
-	removed       []string
-	// walName is the segment the database is writing.
-	walName string
-	// walPending is how many closed segments it has not archived.
-	walPending int
-}
-
 func (f *fakeDockerClientForAdapter) CreateContainer(_ context.Context, name, img string, env map[string]string, ports map[string]string, limits provisioner.ContainerLimits) (string, error) {
 	if f.failOn == "create" {
 		return "", errors.New("create failed")

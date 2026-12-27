@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -123,8 +124,10 @@ func (a *DockerBackupAdapter) closeWAL(ctx context.Context, inst *domain.Databas
 	if err != nil {
 		return err
 	}
-	run := containerSQL(dc, inst.Namespace)
-	out, err := run(ctx, switchWALSQL)
+	ask := func(ctx context.Context, script string) (string, error) {
+		return dbscript.Psql(ctx, script, dbscript.Run(containerSQL(dc, inst.Namespace)))
+	}
+	out, err := ask(ctx, switchWALSQL)
 	segment := strings.TrimSpace(out)
 	if err != nil || !walFileName.MatchString(segment) {
 		return fmt.Errorf("%w: answered %q: %w", errWALNotSwitched, segment, err)
@@ -132,7 +135,7 @@ func (a *DockerBackupAdapter) closeWAL(ctx context.Context, inst *domain.Databas
 	waiting, cancel := context.WithTimeout(ctx, a.walArchived.Timeout)
 	defer cancel()
 	err = a.walArchived.WaitUntilReady(waiting, "WAL segment "+segment+" archived", func(ctx context.Context) (bool, error) {
-		pending, err := run(ctx, fmt.Sprintf(walPendingSQL, segment))
+		pending, err := ask(ctx, fmt.Sprintf(walPendingSQL, segment))
 		return strings.TrimSpace(pending) == "0", err
 	})
 	if err != nil {

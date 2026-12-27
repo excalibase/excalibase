@@ -3,7 +3,6 @@
 package service
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -18,7 +17,6 @@ import (
 // hold has to hold the segment that was just closed.
 
 type shippingPostgres struct {
-	ctx      context.Context
 	id       string
 	password string
 	adapter  *DockerBackupAdapter
@@ -28,8 +26,7 @@ type shippingPostgres struct {
 
 func newShippingPostgres(t *testing.T, archiveCommand string) *shippingPostgres {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	t.Cleanup(cancel)
+	ctx := t.Context()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)
@@ -41,7 +38,7 @@ func newShippingPostgres(t *testing.T, archiveCommand string) *shippingPostgres 
 		Records: &fakeBackupRecordStore{}, Bucket: "it"})
 	adapter.SetDockerClient(docker)
 	adapter.SetStreamer(NewDockerStreamer(docker.RawClient()))
-	s := &shippingPostgres{ctx: ctx, id: id, password: password, adapter: adapter, uploader: uploader,
+	s := &shippingPostgres{id: id, password: password, adapter: adapter, uploader: uploader,
 		inst: &domain.DatabaseInstance{ProjectID: "wal-wait", Namespace: id, DatabaseName: "app", PostgresVersion: "17",
 			DeploymentMode: domain.ModeDocker}}
 	s.sql(t, "CREATE TABLE written (id int)")
@@ -53,7 +50,7 @@ func newShippingPostgres(t *testing.T, archiveCommand string) *shippingPostgres 
 
 func (s *shippingPostgres) sql(t *testing.T, statement string) string {
 	t.Helper()
-	out, err := dockerExecPSQLQuery(s.ctx, s.id, s.password, statement)
+	out, err := dockerExecPSQLQuery(t.Context(), s.id, s.password, statement)
 	if err != nil {
 		t.Fatalf("%s: %v", statement, err)
 	}
@@ -69,7 +66,7 @@ func (s *shippingPostgres) write(t *testing.T) string {
 
 func (s *shippingPostgres) requireShipped(t *testing.T, segment string) {
 	t.Helper()
-	objects, err := s.uploader.List(s.ctx, "it", "")
+	objects, err := s.uploader.List(t.Context(), "it", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +83,7 @@ const slowArchive = "sleep 4; cp %p /walarchive/%f.part && mv /walarchive/%f.par
 func TestRefreshWALArchiveShipsTheSegmentItClosed(t *testing.T) {
 	s := newShippingPostgres(t, slowArchive)
 	segment := s.write(t)
-	if err := s.adapter.RefreshWALArchive(s.ctx, s.inst); err != nil {
+	if err := s.adapter.RefreshWALArchive(t.Context(), s.inst); err != nil {
 		t.Fatalf("RefreshWALArchive: %v", err)
 	}
 	s.requireShipped(t, segment)
@@ -94,7 +91,7 @@ func TestRefreshWALArchiveShipsTheSegmentItClosed(t *testing.T) {
 	// A database that wrote nothing since has nothing to wait for, the archiver's statistics reset or not.
 	s.sql(t, "SELECT pg_stat_reset_shared('archiver')")
 	started := time.Now()
-	if err := s.adapter.RefreshWALArchive(s.ctx, s.inst); err != nil || time.Since(started) > 30*time.Second {
+	if err := s.adapter.RefreshWALArchive(t.Context(), s.inst); err != nil || time.Since(started) > 30*time.Second {
 		t.Errorf("a quiet database: answered %v after %s", err, time.Since(started))
 	}
 }
@@ -104,7 +101,7 @@ func TestRefreshWALArchiveSaysWhenArchivingIsBroken(t *testing.T) {
 	s.adapter.walArchived = provisioner.NewPoller(100*time.Millisecond, 3*time.Second)
 	s.write(t)
 	started := time.Now()
-	err := s.adapter.RefreshWALArchive(s.ctx, s.inst)
+	err := s.adapter.RefreshWALArchive(t.Context(), s.inst)
 	if !errors.Is(err, ErrWALNotArchived) || time.Since(started) > 30*time.Second {
 		t.Errorf("broken archiving: answered %v after %s", err, time.Since(started))
 	}
@@ -114,7 +111,7 @@ func TestRefreshWALArchiveSaysWhenArchivingIsBroken(t *testing.T) {
 func TestManualBackupShipsTheSegmentItEndedIn(t *testing.T) {
 	s := newShippingPostgres(t, slowArchive)
 	segment := s.write(t)
-	if _, err := s.adapter.TriggerManual(s.ctx, s.inst); err != nil {
+	if _, err := s.adapter.TriggerManual(t.Context(), s.inst); err != nil {
 		t.Fatalf("TriggerManual: %v", err)
 	}
 	s.requireShipped(t, segment)
@@ -129,7 +126,7 @@ func TestShippingTheLastWALRefusesWhatIsNotArchived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.adapter.shipLastWAL(s.ctx, docker, s.inst); !errors.Is(err, ErrWALNotArchived) {
+	if err := s.adapter.shipLastWAL(t.Context(), docker, s.inst); !errors.Is(err, ErrWALNotArchived) {
 		t.Errorf("broken archiving: the database may be removed, answered %v", err)
 	}
 }
@@ -142,11 +139,11 @@ func TestRefreshWALArchiveOfAStoppedDatabaseDoesNotWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := docker.StopContainer(s.ctx, s.id); err != nil {
+	if err := docker.StopContainer(t.Context(), s.id); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	err = s.adapter.RefreshWALArchive(s.ctx, s.inst)
+	err = s.adapter.RefreshWALArchive(t.Context(), s.inst)
 	if !errors.Is(err, errWALNotSwitched) || time.Since(started) > 30*time.Second {
 		t.Errorf("a stopped database: answered %v after %s", err, time.Since(started))
 	}
