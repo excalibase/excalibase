@@ -219,7 +219,7 @@ func TestSetCopies_MySQLGrowthNeedsTheWritePauseAccepted(t *testing.T) {
 	if !errors.Is(err, ErrWritePauseNotAccepted) {
 		t.Fatalf("err = %v, want ErrWritePauseNotAccepted", err)
 	}
-	for _, words := range []string{"pauses writes for about 10 seconds", "cannot remove"} {
+	for _, words := range []string{"up to about 15 seconds", "writes stop until they are full", "cannot be removed"} {
 		if !strings.Contains(err.Error(), words) {
 			t.Errorf("the refusal must say %q: %v", words, err)
 		}

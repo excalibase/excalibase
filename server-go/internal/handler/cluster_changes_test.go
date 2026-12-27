@@ -381,7 +381,8 @@ func TestSetCopiesRefusals(t *testing.T) {
 func TestWritePauseRefusalIsAConflictThatNamesTheFlag(t *testing.T) {
 	w := httptest.NewRecorder()
 	writeClusterChangeError(w, "p1", "copies change", fmt.Errorf("wrapped: %w", service.ErrWritePauseNotAccepted))
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "acceptWritePause") {
+	// The whole sentence: it ends with what to do.
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), service.ErrWritePauseNotAccepted.Error()) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }

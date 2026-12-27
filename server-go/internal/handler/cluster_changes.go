@@ -163,6 +163,11 @@ func writeClusterError(w http.ResponseWriter, projectID, what, failed string, er
 		httpError(w, k8s.ErrVolumeExpansionUnsupported.Error()+" on this platform", status)
 		return
 	}
+	if errors.Is(err, service.ErrWritePauseNotAccepted) {
+		// Written for the customer and longer than safeError keeps: they accept it whole.
+		httpError(w, service.ErrWritePauseNotAccepted.Error(), status)
+		return
+	}
 	httpError(w, safeError(err), status)
 }
 

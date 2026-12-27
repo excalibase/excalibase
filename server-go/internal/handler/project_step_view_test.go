@@ -52,7 +52,7 @@ func TestAStepCodeStillReachesTheCustomer(t *testing.T) {
 func TestTheWritePauseRefusalNamesNoOperator(t *testing.T) {
 	w := httptest.NewRecorder()
 	writeClusterChangeError(w, "p1", "copies change", service.ErrWritePauseNotAccepted)
-	if body := w.Body.String(); strings.Contains(body, "MOCO") || !strings.Contains(body, "cannot remove copies") {
+	if body := w.Body.String(); strings.Contains(body, "MOCO") || !strings.Contains(body, "Copies cannot be removed") {
 		t.Errorf("refusal: %s", body)
 	}
 }
