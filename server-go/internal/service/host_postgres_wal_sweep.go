@@ -70,7 +70,7 @@ func (s *HostPostgresWALSweep) Sweep(ctx context.Context) {
 		log.Printf("ERROR: WAL sweep: list projects: %v", err)
 		return
 	}
-	failures, healthy := map[string]error{}, []string{}
+	failures, healthy, held := map[string]error{}, []string{}, []string{}
 	for _, inst := range projects {
 		if !hostPostgresArchived(inst) {
 			continue
@@ -78,6 +78,7 @@ func (s *HostPostgresWALSweep) Sweep(ctx context.Context) {
 		err := s.adapter.ShipWAL(ctx, inst)
 		// Held by a backup or a restore: neither a failure nor a success of this pass.
 		if errors.Is(err, errShippingBusy) {
+			held = append(held, inst.ProjectID)
 			continue
 		}
 		if err == nil {
@@ -91,7 +92,7 @@ func (s *HostPostgresWALSweep) Sweep(ctx context.Context) {
 		healthy = append(healthy, inst.ProjectID)
 	}
 	if s.alerts != nil {
-		s.alerts.track(ctx, s.now(), failures, healthy)
+		s.alerts.track(ctx, s.now(), failures, healthy, held...)
 	}
 }
 

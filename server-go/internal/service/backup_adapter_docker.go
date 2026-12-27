@@ -65,6 +65,8 @@ type DockerBackupAdapter struct {
 	// shipping holds a lock a project: its WAL is shipped by one pass at a time,
 	// and by none while its database is being removed.
 	shipping sync.Map
+	// hbaEdits holds a turn a container: one edit of its pg_hba.conf runs at a time.
+	hbaEdits sync.Map
 	// walArchived paces the wait for a closed segment to be archived.
 	walArchived provisioner.Poller
 	// archiveStuckAfter is how long a segment may wait, with none archived, before staff hear of it.

@@ -28,8 +28,9 @@ func newFailureAlerts(alerts *AlertingService, notifier AlertNotifier, after tim
 	return &failureAlerts{alerts: alerts, notifier: notifier, after: after, prefix: prefix, describe: describe, failingSince: map[string]time.Time{}}
 }
 
-// track takes one pass: the projects that failed with their cause, and those that worked.
-func (f *failureAlerts) track(ctx context.Context, now time.Time, failures map[string]error, healthy []string) {
+// track takes one pass: the projects that failed with their cause, those that worked, and those it could not look
+// at, whose alert and clock stay as they are.
+func (f *failureAlerts) track(ctx context.Context, now time.Time, failures map[string]error, healthy []string, held ...string) {
 	for project, cause := range failures {
 		since, failing := f.failingSince[project]
 		if !failing {
@@ -52,7 +53,7 @@ func (f *failureAlerts) track(ctx context.Context, now time.Time, failures map[s
 		delete(f.failingSince, project)
 		f.notify(ctx, f.alerts.Track("", f.prefix+project, false, nil))
 	}
-	f.resolveGone(ctx, failures, healthy)
+	f.resolveGone(ctx, failures, append(held, healthy...))
 }
 
 func (f *failureAlerts) isOpen(metric string) bool {
@@ -65,13 +66,13 @@ func (f *failureAlerts) isOpen(metric string) bool {
 }
 
 // resolveGone closes the alert of a project the pass no longer visits (deleted,
-// backups off, paused).
-func (f *failureAlerts) resolveGone(ctx context.Context, failures map[string]error, healthy []string) {
+// backups off, paused). present are those it did visit and that did not fail.
+func (f *failureAlerts) resolveGone(ctx context.Context, failures map[string]error, present []string) {
 	seen := map[string]bool{}
 	for project := range failures {
 		seen[project] = true
 	}
-	for _, project := range healthy {
+	for _, project := range present {
 		seen[project] = true
 	}
 	for project := range f.failingSince {

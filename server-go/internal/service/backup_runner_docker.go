@@ -3,8 +3,10 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -52,11 +54,49 @@ func (r *realDockerSDK) ContainerExecInspect(ctx context.Context, execID string)
 	return r.c.ContainerExecInspect(ctx, execID)
 }
 
+// basebackupSilenceLimit is how long pg_basebackup may send nothing before the backup is ended. A database that
+// freezes midway sends nothing more, and a pause or a deletion waits for its backup under a lock all projects share.
+const basebackupSilenceLimit = 5 * time.Minute
+
+var errBackupSilent = errors.New("pg_basebackup sent nothing")
+
+// silenceGuard closes a stream that one read waits on for longer than limit. The time between reads, which is the
+// store taking what did arrive, does not count.
+type silenceGuard struct {
+	src   io.Reader
+	limit time.Duration
+	timer *time.Timer
+	ended atomic.Bool
+}
+
+func guardSilence(src io.Reader, closer io.Closer, limit time.Duration) *silenceGuard {
+	if limit == 0 {
+		limit = basebackupSilenceLimit
+	}
+	g := &silenceGuard{src: src, limit: limit}
+	g.timer = time.AfterFunc(limit, func() {
+		g.ended.Store(true)
+		if closer != nil {
+			_ = closer.Close()
+		}
+	})
+	g.timer.Stop()
+	return g
+}
+
+func (g *silenceGuard) Read(p []byte) (int, error) {
+	g.timer.Reset(g.limit)
+	defer g.timer.Stop()
+	return g.src.Read(p)
+}
+
 // DockerBackupRunner is the production BackupRunner. It uses
 // `docker exec` to run pg_basebackup inside the project's postgres
 // container and streams the resulting tar to dst.
 type DockerBackupRunner struct {
 	sdk dockerSDK
+	// silence is how long pg_basebackup may send nothing; zero is basebackupSilenceLimit.
+	silence time.Duration
 }
 
 // NewDockerBackupRunner wraps a real *client.Client.
@@ -111,13 +151,17 @@ func (r *DockerBackupRunner) BasebackupTo(ctx context.Context, inst *domain.Data
 	// bounded buffer for error reporting.
 	var stderr bytes.Buffer
 	copyErr := make(chan error, 1)
+	guard := guardSilence(att.Reader, att.Closer, r.silence)
 	go func() {
-		_, err := stdcopy.StdCopy(dst, &stderr, att.Reader)
+		_, err := stdcopy.StdCopy(dst, &stderr, guard)
 		copyErr <- err
 	}()
 
 	select {
 	case err := <-copyErr:
+		if guard.ended.Load() {
+			return fmt.Errorf("%w for %s: the database is not answering", errBackupSilent, guard.limit)
+		}
 		if err != nil {
 			return fmt.Errorf("read backup stream: %w (stderr: %s)", err, truncate(stderr.String(), 512))
 		}
