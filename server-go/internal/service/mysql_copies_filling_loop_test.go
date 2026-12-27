@@ -59,8 +59,8 @@ func TestGrowingMySQL_AnUnansweredPatchStillRecordsAndReservesThreeCopies(t *tes
 	if err := f.grow(); err == nil {
 		t.Fatal("an unanswered patch must fail the change")
 	}
-	if f.recorded(t) != 3 || reserver.asked[len(reserver.asked)-1].Copies != 3 {
-		t.Errorf("recorded %d, asked %+v, want 3 copies", f.recorded(t), reserver.asked)
+	if f.recorded(t) != 3 || reserver.held.Copies != 3 {
+		t.Errorf("recorded %d, reserved %+v, want 3 copies", f.recorded(t), reserver.held)
 	}
 }
 
@@ -77,8 +77,9 @@ func TestTendCopies_AChangeThatStoppedBeforeTheCopiesGivesTheBudgetBack(t *testi
 		if err := f.tend(t); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if f.recorded(t) != 1 || len(reserver.asked) != 1 || reserver.asked[0].Copies != 1 {
-			t.Errorf("%s: recorded %d, asked %+v", name, f.recorded(t), reserver.asked)
+		// What runs is written down, not asked for: the budget admits nothing here.
+		if f.recorded(t) != 1 || len(reserver.asked) != 0 || reserver.held.Copies != 1 {
+			t.Errorf("%s: recorded %d, asked %+v, reserved %+v", name, f.recorded(t), reserver.asked, reserver.held)
 		}
 	}
 }

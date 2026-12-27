@@ -183,8 +183,9 @@ func TestSetCopies_MySQLRecordFailureLeavesTheClusterAndTheBudgetAlone(t *testin
 	if got := runningMySQLCopies(t, mock, inst); got != 1 {
 		t.Errorf("replicas = %d: the cluster must not grow when the count cannot be recorded", got)
 	}
-	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 1 {
-		t.Errorf("restored = %+v, want the one copy put back", reserver.restored)
+	// Put back, and written down again by the look that follows.
+	if len(reserver.restored) == 0 || reserver.held.Copies != 1 {
+		t.Errorf("restored = %+v, held %+v, want one copy held", reserver.restored, reserver.held)
 	}
 }
 
@@ -219,7 +220,7 @@ func TestSetCopies_MySQLGrowthNeedsTheWritePauseAccepted(t *testing.T) {
 	if !errors.Is(err, ErrWritePauseNotAccepted) {
 		t.Fatalf("err = %v, want ErrWritePauseNotAccepted", err)
 	}
-	for _, words := range []string{"up to about 15 seconds", "writes stop until they are full", "cannot be removed"} {
+	for _, words := range []string{"about 15 seconds, sometimes longer", "may be on one disk only", "writes stop until they are full", "cannot be removed", "acceptWritePause set to true"} {
 		if !strings.Contains(err.Error(), words) {
 			t.Errorf("the refusal must say %q: %v", words, err)
 		}

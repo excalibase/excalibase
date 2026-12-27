@@ -37,6 +37,17 @@ func CopiesMarkedSince(cluster *unstructured.Unstructured) (time.Time, bool) {
 	return since, err == nil
 }
 
+// restartCopiesClock starts the filling time of a marked cluster again: a paused
+// database fills nothing.
+func restartCopiesClock(cluster *unstructured.Unstructured) {
+	annotations := cluster.GetAnnotations()
+	if annotations[copiesSinceAnnotation] == "" {
+		return
+	}
+	annotations[copiesSinceAnnotation] = time.Now().UTC().Format(time.RFC3339)
+	cluster.SetAnnotations(annotations)
+}
+
 // WithCopiesMark is a copy of the cluster carrying that mark, and since when, and nothing else changed.
 func WithCopiesMark(cluster *unstructured.Unstructured, mark CopiesMark) *unstructured.Unstructured {
 	out := cluster.DeepCopy()

@@ -190,8 +190,8 @@ func TestGrowingMySQL_IsRefusedWhenTheWaitCannotBeStopped(t *testing.T) {
 			t.Errorf("%s: left %d replicas, %d recorded, mark %q, off %v", name,
 				runningMySQLCopies(t, f.mock, f.inst), f.recorded(t), f.mark(), f.mysql.off)
 		}
-		if len(reserver.restored) != 1 {
-			t.Errorf("%s: the budget was given back %d times", name, len(reserver.restored))
+		if len(reserver.restored) == 0 || reserver.held.Copies != 1 {
+			t.Errorf("%s: the budget was not given back: %+v, held %+v", name, reserver.restored, reserver.held)
 		}
 	}
 }

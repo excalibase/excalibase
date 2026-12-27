@@ -27,6 +27,8 @@ var ErrCopiesNotPrepared = errors.New("the database could not be prepared for mo
 
 const errRecordCopiesFmt = "record %d copies: %w"
 
+var errCopiesChangedMeanwhile = errors.New("the copies changed meanwhile")
+
 // copiesOverdueAfter is how long copies may fill before we are told.
 const copiesOverdueAfter = 2 * time.Hour
 
@@ -95,7 +97,13 @@ func (s *ProvisioningService) startFilling(ctx context.Context, inst *domain.Dat
 // settleRefusedGrowth puts a growth that did not happen back at once; what it
 // cannot do now the next tick does.
 func (s *ProvisioningService) settleRefusedGrowth(ctx context.Context, inst *domain.DatabaseInstance) {
-	if err := s.TendCopiesFilling(context.WithoutCancel(ctx), inst); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	// Read again: what the caller holds is from before it recorded anything.
+	current, err := s.store.FindByProjectID(inst.ProjectID)
+	if err == nil {
+		err = s.TendCopiesFilling(ctx, current)
+	}
+	if err != nil {
 		log.Printf("WARN: %s: put the wait for copies back: %v", inst.ProjectID, err)
 	}
 }
@@ -149,26 +157,26 @@ func (s *ProvisioningService) TendCopiesFilling(ctx context.Context, inst *domai
 	}
 	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField)
 	replicas = max(replicas, 1)
-	// The record failing does not keep the database from being tended.
-	return errors.Join(s.agreeWithRunningCopies(ctx, inst, cluster, int(replicas)),
-		s.tendMarked(ctx, inst, mysql, cluster, mark, replicas))
+	// The record failing does not keep the database from being tended, but the mark stays until both agree.
+	agreeErr := s.agreeWithRunningCopies(ctx, inst, cluster, int(replicas))
+	return errors.Join(agreeErr, s.tendMarked(ctx, inst, mysql, cluster, mark, replicas, agreeErr == nil))
 }
 
 func (s *ProvisioningService) tendMarked(ctx context.Context, inst *domain.DatabaseInstance,
-	mysql *provisioner.MySQLProvisioner, cluster *unstructured.Unstructured, mark k8s.CopiesMark, replicas int64) error {
+	mysql *provisioner.MySQLProvisioner, cluster *unstructured.Unstructured, mark k8s.CopiesMark, replicas int64, agreed bool) error {
 	if replicas <= 1 {
-		return s.waitForCopiesAgain(ctx, inst, mysql, 1)
+		return s.waitForCopiesAgain(ctx, inst, mysql, 1, agreed)
 	}
 	if mark == k8s.CopiesRestoring {
-		return s.waitForCopiesAgain(ctx, inst, mysql, replicas)
+		return s.waitForCopiesAgain(ctx, inst, mysql, replicas, agreed)
 	}
-	return s.tendFillingPrimary(ctx, inst, mysql, k8s.MySQLPrimaryPod(cluster), replicas)
+	return s.tendFillingPrimary(ctx, inst, mysql, k8s.MySQLPrimaryPod(cluster), replicas, agreed)
 }
 
 // tendFillingPrimary stops a restarted primary waiting again while no copy is
 // connected, and ends the filling once all copies are and one has caught up.
 func (s *ProvisioningService) tendFillingPrimary(ctx context.Context, inst *domain.DatabaseInstance,
-	mysql *provisioner.MySQLProvisioner, primary string, replicas int64) error {
+	mysql *provisioner.MySQLProvisioner, primary string, replicas int64, agreed bool) error {
 	link, err := mysql.CopyLink(ctx, inst.Namespace, primary)
 	if err != nil {
 		return err
@@ -180,7 +188,7 @@ func (s *ProvisioningService) tendFillingPrimary(ctx context.Context, inst *doma
 			return fmt.Errorf("mark the copies full: %w", err)
 		}
 		log.Printf("INFO: the copies of %s are connected; its writes wait for them again", inst.ProjectID)
-		return s.waitForCopiesAgain(ctx, inst, mysql, replicas)
+		return s.waitForCopiesAgain(ctx, inst, mysql, replicas, agreed)
 	case link.Connected == 0 && link.WaitsForAbsentCopies:
 		log.Printf("INFO: %s: the primary waits again with no copy connected (it restarted); stopping the wait", inst.ProjectID)
 		return mysql.SetWaitForCopies(ctx, inst.Namespace, primary, false)
@@ -189,9 +197,10 @@ func (s *ProvisioningService) tendFillingPrimary(ctx context.Context, inst *doma
 }
 
 // waitForCopiesAgain sets every instance to wait, whichever is or becomes the
-// primary, and removes the mark only when all of them said so.
+// primary. The mark is removed only when all of them said so, the record and the
+// budget agreed, and the cluster still runs the count that was read.
 func (s *ProvisioningService) waitForCopiesAgain(ctx context.Context, inst *domain.DatabaseInstance,
-	mysql *provisioner.MySQLProvisioner, replicas int64) error {
+	mysql *provisioner.MySQLProvisioner, replicas int64, agreed bool) error {
 	var failed []error
 	for n := int64(0); n < replicas; n++ {
 		if err := mysql.SetWaitForCopies(ctx, inst.Namespace, k8s.MySQLPodName(inst.Infra, n), true); err != nil {
@@ -201,7 +210,16 @@ func (s *ProvisioningService) waitForCopiesAgain(ctx context.Context, inst *doma
 	if len(failed) > 0 {
 		return errors.Join(failed...)
 	}
-	if _, err := s.markCopies(ctx, inst, k8s.CopiesSettled); err != nil {
+	if !agreed {
+		return nil
+	}
+	_, err := s.updateMySQLCluster(ctx, inst, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		if now, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mocoReplicasField); max(now, 1) != replicas {
+			return nil, errCopiesChangedMeanwhile
+		}
+		return k8s.WithCopiesMark(cluster, k8s.CopiesSettled), nil
+	})
+	if err != nil {
 		return fmt.Errorf("remove the copies mark: %w", err)
 	}
 	return nil
@@ -220,12 +238,27 @@ func (s *ProvisioningService) agreeWithRunningCopies(ctx context.Context, inst *
 	if s.reserver == nil {
 		return nil
 	}
+	return s.recordRunningSize(ctx, inst, cluster, running)
+}
+
+// recordRunningSize writes down what the copies hold of the plan budget. It is not
+// asked for: they run whether or not the budget would admit them today.
+func (s *ProvisioningService) recordRunningSize(ctx context.Context, inst *domain.DatabaseInstance,
+	cluster *unstructured.Unstructured, running int) error {
 	disk, err := k8s.MySQLPlanDisk(cluster)
 	if err != nil {
 		return err
 	}
 	cpu, memory := k8s.MySQLClusterResources(cluster)
-	if _, err := s.reserveResize(ctx, inst, config.TierConfig{CPU: cpu, Memory: memory, Instances: running}, disk.String()); err != nil {
+	size, err := resizeReservation(config.TierConfig{CPU: cpu, Memory: memory, Instances: running}, disk.String())
+	if err != nil {
+		if s.reserver.BudgetActive(ctx) {
+			return err
+		}
+		log.Printf("WARN: plan budget: the size of %s is left unrecorded while the budget is off: %v", inst.ProjectID, err)
+		return nil
+	}
+	if err := s.reserver.RestoreDatabaseSize(ctx, inst.ProjectID, size); err != nil {
 		return fmt.Errorf("reserve %d copies: %w", running, err)
 	}
 	return nil
