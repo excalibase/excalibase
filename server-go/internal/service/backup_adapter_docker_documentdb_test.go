@@ -111,6 +111,9 @@ func (r *recordingDocker) ExecInContainerStdin(_ context.Context, id string, cmd
 	if answer, ok := k8s.WriteStopAnswer(stdin); ok {
 		return answer, nil
 	}
+	if answer, ok := closedAndArchivedAnswer(stdin); ok {
+		return answer, nil
+	}
 	if r.answer != nil {
 		out, err := r.answer(id, cmd)
 		return ranToTheEnd(stdin, out, err)

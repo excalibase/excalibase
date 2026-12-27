@@ -80,6 +80,9 @@ func (s *HostPostgresWALSweep) Sweep(ctx context.Context) {
 		if errors.Is(err, errShippingBusy) {
 			continue
 		}
+		if err == nil {
+			err = s.adapter.archiving(ctx, inst)
+		}
 		if err != nil {
 			log.Printf("ERROR: WAL sweep %s: %v", inst.ProjectID, err)
 			failures[inst.ProjectID] = err

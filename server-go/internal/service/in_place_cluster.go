@@ -19,6 +19,19 @@ import (
 // that destroys data.
 
 // notReplaced marks a failure that left the old database where it was.
+type expendableLastWALKey struct{}
+
+// withExpendableLastWAL marks a replace of a database whose newest WAL may be given up: one with nothing to
+// keep, or the one a failed restore built, on the way back.
+func withExpendableLastWAL(ctx context.Context) context.Context {
+	return context.WithValue(ctx, expendableLastWALKey{}, true)
+}
+
+func lastWALExpendable(ctx context.Context) bool {
+	expendable, _ := ctx.Value(expendableLastWALKey{}).(bool)
+	return expendable
+}
+
 func notReplaced(err error) error { return fmt.Errorf(wrappedPair, ErrDatabaseNotReplaced, err) }
 
 // ErrDatabaseUnverified is a failed replace after which the database could not

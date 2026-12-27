@@ -54,7 +54,7 @@ func (a *DockerBackupAdapter) SetStreamer(streamer ContainerStreamer) {
 var ErrWALNotArchived = errors.New("the database has not archived its latest WAL")
 
 // errWALNotSwitched is a database that did not close a segment: stopped, still recovering, or not answering.
-var errWALNotSwitched = errors.New("the database did not close its WAL segment")
+var errWALNotSwitched = fmt.Errorf("%w: it did not close its WAL segment", ErrWALNotArchived)
 
 // walArchivedLimit is how long a closed segment is waited for.
 const (
@@ -62,12 +62,37 @@ const (
 	walArchivedLimit = 2 * time.Minute
 )
 
-const switchWALSQL = "SELECT pg_walfile_name(pg_switch_wal());\n"
+// The segment of the byte before where the switch left off: with nothing written since the last one, that position
+// is the boundary itself, and its own name is the next, still empty segment.
+const switchWALSQL = "SELECT pg_walfile_name(pg_switch_wal() - 1);\n"
 
-// walPendingSQL counts what archive_command still has to take up to a segment. The status files outlive what a
-// crash does to pg_stat_archiver.
-const walPendingSQL = "SELECT count(*) FROM pg_ls_archive_statusdir() " +
-	"WHERE name LIKE '%%.ready' AND left(name, 24) COLLATE \"C\" <= '%s';\n"
+// walPendingSQL counts what is not archived up to a segment, or says that nothing ever will be. A segment counts
+// as archived by its .done file, or once Postgres has removed it, which it does only to an archived one: a missing
+// .ready file is also what a status file Postgres could not write looks like. Segments older than the first .done
+// one were written before archiving was turned on. The status files outlive what a crash does to pg_stat_archiver.
+const walPendingSQL = `WITH status AS (SELECT name FROM pg_ls_archive_statusdir()),
+done AS (SELECT left(name, 24) COLLATE "C" AS segment FROM status WHERE name ~ '^[0-9A-F]{24}[.]done$')
+SELECT CASE WHEN current_setting('archive_mode') = 'off' THEN 'off' ELSE (
+  SELECT count(*) FROM (
+    SELECT name FROM status WHERE name LIKE '%%.ready' AND left(name, 24) COLLATE "C" <= '%[1]s'
+    UNION ALL
+    SELECT w.name FROM pg_ls_waldir() w
+    WHERE w.name ~ '^[0-9A-F]{24}$' AND left(w.name, 8) = left('%[1]s', 8) AND w.name COLLATE "C" <= '%[1]s'
+      AND w.name COLLATE "C" NOT IN (SELECT segment FROM done)
+      AND (w.name = '%[1]s' OR w.name COLLATE "C" >
+        (SELECT min(segment) FROM done WHERE left(segment, 8) = left('%[1]s', 8)))
+  ) AS pending)::text END;
+`
+
+// errArchiveModeOff is a database that archives nothing.
+var errArchiveModeOff = errors.New("archive_mode is off")
+
+// archiverFailingSQL says whether the last thing the archiver did was fail, or it never runs.
+const archiverFailingSQL = "SELECT current_setting('archive_mode') = 'off' OR " +
+	"coalesce(last_failed_time > coalesce(last_archived_time, '-infinity'), false) FROM pg_stat_archiver;\n"
+
+// errCannotArchive is a database whose closed segments stay where they are.
+var errCannotArchive = errors.New("the database cannot archive its WAL")
 
 // errShippingBusy is a project whose WAL another pass, or a restore, holds.
 var errShippingBusy = errors.New("the project's WAL is being handled already")
@@ -117,6 +142,12 @@ func (a *DockerBackupAdapter) shipHeld(ctx context.Context, inst *domain.Databas
 	return err
 }
 
+// askDatabase runs a script in the project's database.
+func askDatabase(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance, script string) (string, error) {
+	out, err := dbscript.Psql(ctx, script, dbscript.Run(containerSQL(dc, inst.Namespace)))
+	return strings.TrimSpace(out), err
+}
+
 // closeWAL closes the segment holding the latest commits and waits until it and every earlier one is archived.
 // Postgres archives some time after pg_switch_wal answers.
 func (a *DockerBackupAdapter) closeWAL(ctx context.Context, inst *domain.DatabaseInstance) error {
@@ -124,22 +155,40 @@ func (a *DockerBackupAdapter) closeWAL(ctx context.Context, inst *domain.Databas
 	if err != nil {
 		return err
 	}
-	ask := func(ctx context.Context, script string) (string, error) {
-		return dbscript.Psql(ctx, script, dbscript.Run(containerSQL(dc, inst.Namespace)))
+	segment, err := askDatabase(ctx, dc, inst, switchWALSQL)
+	if err != nil {
+		return fmt.Errorf(wrappedPair, errWALNotSwitched, err)
 	}
-	out, err := ask(ctx, switchWALSQL)
-	segment := strings.TrimSpace(out)
-	if err != nil || !walFileName.MatchString(segment) {
-		return fmt.Errorf("%w: answered %q: %w", errWALNotSwitched, segment, err)
+	if !walFileName.MatchString(segment) {
+		return fmt.Errorf("%w: answered %q", errWALNotSwitched, segment)
 	}
 	waiting, cancel := context.WithTimeout(ctx, a.walArchived.Timeout)
 	defer cancel()
 	err = a.walArchived.WaitUntilReady(waiting, "WAL segment "+segment+" archived", func(ctx context.Context) (bool, error) {
-		pending, err := ask(ctx, fmt.Sprintf(walPendingSQL, segment))
-		return strings.TrimSpace(pending) == "0", err
+		pending, err := askDatabase(ctx, dc, inst, fmt.Sprintf(walPendingSQL, segment))
+		if err == nil && pending == "off" {
+			return false, errArchiveModeOff
+		}
+		return pending == "0", err
 	})
 	if err != nil {
 		return fmt.Errorf(wrappedPair, ErrWALNotArchived, err)
+	}
+	return nil
+}
+
+// archiving reports a database that cannot archive: shipping what it did archive succeeds all the same.
+func (a *DockerBackupAdapter) archiving(ctx context.Context, inst *domain.DatabaseInstance) error {
+	dc, err := a.dockerClient()
+	if err != nil {
+		return err
+	}
+	failing, err := askDatabase(ctx, dc, inst, archiverFailingSQL)
+	if err != nil {
+		return fmt.Errorf("ask the database about its archiving: %w", err)
+	}
+	if failing == "t" {
+		return errCannotArchive
 	}
 	return nil
 }

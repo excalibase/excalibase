@@ -46,13 +46,16 @@ const (
 	// restoreJobs written before EXC-1219 still hold this sentence.
 	RestorePutBackFormatBefore = "the restore did not complete. The database is back to the copy taken at %s (backup %s); anything written after that time may be missing"
 	RestoreNotStarted          = "The restore did not start. Nothing was changed."
-	RestoreHeldFormat          = "this restore has not succeeded; the data from just before it is in backup %s"
-	RestoreUncopied            = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
-	RestoreAlsoCopiedFormat    = restoreAlsoCopiedMark + " is in backup %s"
-	RestoreKeptFormat          = "the restore did not complete and the restored database could not be copied, so it was kept; the data from just before the restore is in backup %s. Our team has been told"
-	RestoreCheckedCopyFormat   = restoreCheckedCopyMark + " are in backup %s"
-	RestoreUnverified          = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
-	RestoreWritesStillStopped  = "the restore did not start and nothing was changed, but the database is not open yet. Opening it is tried again every minute"
+	RestoreLastWALNotStored    = "The restore did not start, and nothing was changed: the latest changes of this database could not be " +
+		"saved to its backups, so replacing it would have lost them. To get data back, restore into a new project " +
+		"instead: that works for a moment that is already in the backups."
+	RestoreHeldFormat         = "this restore has not succeeded; the data from just before it is in backup %s"
+	RestoreUncopied           = "the database could not be copied before replacing it, so nothing was changed; our team has been told"
+	RestoreAlsoCopiedFormat   = restoreAlsoCopiedMark + " is in backup %s"
+	RestoreKeptFormat         = "the restore did not complete and the restored database could not be copied, so it was kept; the data from just before the restore is in backup %s. Our team has been told"
+	RestoreCheckedCopyFormat  = restoreCheckedCopyMark + " are in backup %s"
+	RestoreUnverified         = "the restore did not complete and we could not check the database; it may still be there. Our team has been alerted"
+	RestoreWritesStillStopped = "the restore did not start and nothing was changed, but the database is not open yet. Opening it is tried again every minute"
 )
 
 // restoreCheckedCopyMark starts what a rollback adds about its copy of the database it removed.
@@ -333,7 +336,12 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		return err
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
-	cause := r.replace(ctx, cluster, inst, target, false)
+	// With no safety backup there was nothing to keep.
+	replacing := ctx
+	if rollback == nil {
+		replacing = withExpendableLastWAL(ctx)
+	}
+	cause := r.replace(replacing, cluster, inst, target, false)
 	// Read after the replace, which records where the database stands now; the
 	// row's sentence is from here the one that names this try's copy.
 	row := *inst
@@ -506,7 +514,11 @@ func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.Datab
 	if err := r.closeAs(inst.ProjectID, status, step, reason); err != nil {
 		return err
 	}
-	return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
+	public := RestoreNotStarted
+	if errors.Is(cause, ErrWALNotArchived) {
+		public = RestoreLastWALNotStored
+	}
+	return &InPlaceRestoreError{Public: public, Cause: cause}
 }
 
 // reopen ends a restore that replaced nothing of a running project: the
@@ -635,7 +647,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	case err != nil:
 		return r.stopKept(ctx, inst, safety, errors.Join(cause, err))
 	}
-	err = r.replace(ctx, cluster, inst, safety.target, true)
+	err = r.replace(withExpendableLastWAL(ctx), cluster, inst, safety.target, true)
 	if errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	} else if errors.Is(err, errRunLost) {

@@ -29,6 +29,7 @@ type inPlaceWorld struct {
 	// safetyTargetErr fails resolving the safety backup as a target.
 	safetyTargetErr error
 	replaceErrs     []error // one per ReplaceDatabase call, in order
+	expendable      []bool  // of each call: whether its newest WAL may be given up
 	// firewallWait answers WaitHostFirewall, which a rollback after a refusal asks first.
 	firewallWait error
 	probeErrs    []error
@@ -152,10 +153,11 @@ func (w *inPlaceWorld) TakeSafetyBackup(context.Context, *domain.DatabaseInstanc
 // AdmitCustomers: this cluster shuts nothing; shutUntilAdmitted is the one that does.
 func (w *inPlaceWorld) AdmitCustomers(context.Context, *domain.DatabaseInstance) error { return nil }
 
-func (w *inPlaceWorld) ReplaceDatabase(_ context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
+func (w *inPlaceWorld) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
 	w.record("replace")
 	w.mu.Lock()
 	w.targets = append(w.targets, target)
+	w.expendable = append(w.expendable, lastWALExpendable(ctx))
 	var err error
 	if len(w.replaceErrs) > 0 {
 		err, w.replaceErrs = w.replaceErrs[0], w.replaceErrs[1:]

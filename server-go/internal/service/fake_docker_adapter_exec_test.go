@@ -67,7 +67,7 @@ func (f *fakeDockerClientForAdapter) ExecInContainerStdin(_ context.Context, _ s
 	if strings.HasPrefix(stdin, switchWALSQL) {
 		return cmp.Or(f.walName, segment) + "\n" + dbscript.Done + "\n", nil
 	}
-	if strings.Contains(stdin, "pg_ls_archive_statusdir") {
+	if strings.Contains(stdin, "pg_ls_waldir") {
 		return fmt.Sprintf("%d\n%s\n", f.walPending, dbscript.Done), nil
 	}
 	if strings.Contains(stdin, pgroles.RoleSQLDoneMarker) {

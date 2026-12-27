@@ -202,6 +202,10 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 	if err != nil {
 		return nil, fmt.Errorf("inspect the project's database: %w", err)
 	}
+	// One that died after it was copied holds WAL no store has, and can ship it once it runs again.
+	if state.Found && !state.Running && backupsOn(inst) && !lastWALExpendable(ctx) {
+		return nil, fmt.Errorf("%w: the database stopped after it was copied", ErrWALNotArchived)
+	}
 	if state.Running && backupsOn(inst) {
 		if err := a.shipLastWAL(ctx, dc, inst); err != nil {
 			return nil, fmt.Errorf("ship the database's last WAL before replacing it: %w", err)
@@ -240,9 +244,14 @@ func (a *DockerBackupAdapter) shipLastWAL(ctx context.Context, dc provisioner.Do
 		return err
 	}
 	closeErr := a.closeWAL(ctx, inst)
-	// One that closes no segment, still recovering for one, has no later commits to lose.
+	// One still in recovery has committed nothing of its own. No other silence says that.
 	if errors.Is(closeErr, errWALNotSwitched) {
-		log.Printf("in-place restore %s: %v", inst.ProjectID, closeErr)
+		if recovering, err := askDatabase(ctx, dc, inst, "SELECT pg_is_in_recovery();\n"); err == nil && recovering == "t" {
+			closeErr = nil
+		}
+	}
+	if closeErr != nil && lastWALExpendable(ctx) {
+		log.Printf("in-place restore %s: the last WAL is given up: %v", inst.ProjectID, closeErr)
 		closeErr = nil
 	}
 	return errors.Join(a.shipHeld(ctx, inst), closeErr)
