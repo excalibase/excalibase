@@ -4,18 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// ErrMySQLWriteUnknown is a cluster write that failed and could not be read back: the cluster may run it.
-var ErrMySQLWriteUnknown = errors.New("the MySQL cluster may or may not have taken the change")
+// ErrClusterWriteUnknown is a cluster write that failed and could not be read back: the cluster may run it.
+var ErrClusterWriteUnknown = errors.New("the database cluster may or may not have taken the change")
 
-// cleanupTimeout bounds reading a failed write back and putting settings back.
+// cleanupTimeout bounds reading a failed write back and removing old settings.
 const cleanupTimeout = 30 * time.Second
 
 type clusterChange func(*unstructured.Unstructured) (*unstructured.Unstructured, error)
@@ -39,7 +41,7 @@ func (p *MySQLProvisioner) writeCluster(ctx context.Context, namespace, projectI
 	defer cancel()
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, sent)
 	if err != nil {
-		return errors.Join(writeErr, ErrMySQLWriteUnknown, fmt.Errorf("read MySQL cluster back: %w", err))
+		return errors.Join(writeErr, ErrClusterWriteUnknown, fmt.Errorf("read MySQL cluster back: %w", err))
 	}
 	if holds(cluster) {
 		return nil
@@ -54,15 +56,35 @@ func holdsDisk(disk string) func(*unstructured.Unstructured) bool {
 	}
 }
 
-func holdsPlan(plan config.TierConfig, disk string) func(*unstructured.Unstructured) bool {
+// MySQLClusterHasSize is whether the cluster already has the plan's instances, CPU, memory and that disk.
+func MySQLClusterHasSize(cluster *unstructured.Unstructured, plan config.TierConfig, disk string) bool {
+	want, err := config.MySQLPlan(plan)
+	if err != nil {
+		return false
+	}
+	cpu, memory := k8s.MySQLClusterResources(cluster)
+	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mysqlReplicasField)
+	return instances == int64(want.Instances) && sameAmount(cpu, want.CPU) && sameAmount(memory, want.Memory) && holdsDisk(disk)(cluster)
+}
+
+// holdsPlan is whether the cluster took a plan write: the size, and the settings it names.
+func holdsPlan(plan config.TierConfig, disk, settings string) func(*unstructured.Unstructured) bool {
 	return func(cluster *unstructured.Unstructured) bool {
-		want, err := config.MySQLPlan(plan)
-		if err != nil {
-			return false
-		}
-		cpu, memory := k8s.MySQLClusterResources(cluster)
-		instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", mysqlReplicasField)
-		return instances == int64(want.Instances) && sameAmount(cpu, want.CPU) && sameAmount(memory, want.Memory) && holdsDisk(disk)(cluster)
+		return k8s.MySQLClusterSettingsName(cluster) == settings && MySQLClusterHasSize(cluster, plan, disk)
+	}
+}
+
+// removeOldSettings removes the settings the cluster no longer names. What is left over does no harm and the
+// periodic check removes it, so a failure here does not fail the change.
+func (p *MySQLProvisioner) removeOldSettings(ctx context.Context, namespace, cluster string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	current, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, cluster)
+	if err == nil {
+		err = k8s.RemoveUnusedMySQLSettings(ctx, p.client, current)
+	}
+	if err != nil {
+		log.Printf("WARN: remove old mysqld settings of %s: %v", logsafe.Value(cluster), err)
 	}
 }
 
@@ -71,31 +93,4 @@ func sameAmount(a, b string) bool {
 	first, errFirst := resource.ParseQuantity(a)
 	second, errSecond := resource.ParseQuantity(b)
 	return errFirst == nil && errSecond == nil && first.Cmp(second) == 0
-}
-
-// currentSettings is the mysqld settings as they are, to put back; nil when there are none.
-func (p *MySQLProvisioner) currentSettings(ctx context.Context, namespace, name string) (*unstructured.Unstructured, error) {
-	exists, err := p.client.CRDExists(ctx, k8s.ConfigMapGVR, namespace, name)
-	if err != nil || !exists {
-		return nil, err
-	}
-	settings, err := p.client.GetCRD(ctx, k8s.ConfigMapGVR, namespace, name)
-	if err != nil {
-		return nil, fmt.Errorf("read mysqld settings: %w", err)
-	}
-	previous := settings.DeepCopy()
-	previous.SetResourceVersion("")
-	return previous, nil
-}
-
-func (p *MySQLProvisioner) restoreSettings(ctx context.Context, namespace string, previous *unstructured.Unstructured) error {
-	if previous == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancel()
-	if err := p.client.ApplyCRD(ctx, k8s.ConfigMapGVR, namespace, previous.DeepCopy()); err != nil {
-		return fmt.Errorf("put the mysqld settings back: %w", err)
-	}
-	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -57,11 +58,13 @@ func (f *failingWrites) ApplyCRD(ctx context.Context, gvr schema.GroupVersionRes
 	return f.MockClient.ApplyCRD(ctx, gvr, namespace, obj)
 }
 
+// settingsOf is what the cluster's mysqld runs with.
 func settingsOf(t *testing.T, mock *k8s.MockClient) string {
 	t.Helper()
-	cm, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLConfigName(domain.NewInfraNames(mysqlTestProject))]
+	named := k8s.MySQLClusterSettingsName(mock.CRDs[mysqlClusterKey])
+	cm, ok := mock.CRDs[mysqlTestNS+"/"+named]
 	if !ok {
-		return ""
+		t.Fatalf("the cluster names settings %q that do not exist", named)
 	}
 	data, _, _ := unstructured.NestedMap(cm.Object, "data")
 	return fmt.Sprint(data)
@@ -84,18 +87,17 @@ func TestMySQLSetPlanThatFails(t *testing.T) {
 		faults                    failingWrites
 		ok, unknown, keptSettings bool
 	}{
-		"refused":                     {keptSettings: true},
-		"taken":                       {faults: failingWrites{taken: true}, ok: true},
-		"no answer":                   {faults: failingWrites{unreadable: true}, unknown: true, keptSettings: true},
-		"the settings write fails":    {faults: failingWrites{settingsFail: map[int]bool{1: true}}, keptSettings: true},
-		"putting settings back fails": {faults: failingWrites{settingsFail: map[int]bool{2: true}}},
+		"refused":                  {keptSettings: true},
+		"taken":                    {faults: failingWrites{taken: true}, ok: true},
+		"no answer":                {faults: failingWrites{unreadable: true}, unknown: true, keptSettings: true},
+		"the settings write fails": {faults: failingWrites{settingsFail: map[int]bool{1: true}}, keptSettings: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			prov, cluster := failingCluster(t, tc.faults)
 			before := settingsOf(t, cluster.MockClient)
 			err := prov.SetPlan(context.Background(), mysqlTestNS, mysqlTestProject, mysqlStandard, "50Gi")
-			if (err == nil) != tc.ok || errors.Is(err, ErrMySQLWriteUnknown) != tc.unknown {
+			if (err == nil) != tc.ok || errors.Is(err, ErrClusterWriteUnknown) != tc.unknown {
 				t.Fatalf("err = %v", err)
 			}
 			if kept := settingsOf(t, cluster.MockClient) == before; kept != tc.keptSettings {
@@ -105,11 +107,29 @@ func TestMySQLSetPlanThatFails(t *testing.T) {
 	}
 }
 
+// A database removed from a namespace it shares leaves none of its settings behind.
+func TestMySQLRemoveDatabaseRemovesEverySettingsObject(t *testing.T) {
+	mock, prov := newMySQLTest(t)
+	applyTestCluster(t, mock, mysqlFree)
+	if err := prov.SetPlan(context.Background(), mysqlTestNS, mysqlTestProject, mysqlStandard, "50Gi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := prov.RemoveDatabase(context.Background(), mysqlTestNS, mysqlTestProject); err != nil {
+		t.Fatal(err)
+	}
+	base := mysqlTestNS + "/" + k8s.MySQLConfigName(domain.NewInfraNames(mysqlTestProject))
+	for key := range mock.CRDs {
+		if strings.HasPrefix(key, base) {
+			t.Errorf("%s is left", key)
+		}
+	}
+}
+
 func TestMySQLSetDiskWhoseClusterCannotBeReadSendsNothing(t *testing.T) {
 	prov, cluster := failingCluster(t, failingWrites{})
 	cluster.clusterReads = -1
 	err := prov.SetDisk(context.Background(), mysqlTestNS, mysqlTestProject, "60Gi")
-	if err == nil || errors.Is(err, ErrMySQLWriteUnknown) {
+	if err == nil || errors.Is(err, ErrClusterWriteUnknown) {
 		t.Fatalf("nothing was sent, so nothing is unsure: %v", err)
 	}
 }

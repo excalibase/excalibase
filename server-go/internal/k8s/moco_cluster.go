@@ -86,7 +86,14 @@ type MySQLClusterOpts struct {
 func MySQLClusterName(names domain.InfraNames) string { return names.MySQLCluster() }
 
 // MySQLConfigName is the ConfigMap of mysqld settings the cluster reads.
-func MySQLConfigName(names domain.InfraNames) string { return names.MySQLCluster() + "-mycnf" }
+func MySQLConfigName(names domain.InfraNames) string {
+	return names.MySQLCluster() + mysqlSettingsSuffix
+}
+
+const (
+	mysqlSettingsSuffix = "-mycnf"
+	mocoSettingsField   = "mysqlConfigMapName"
+)
 
 // MySQLPodName is instance n of the project's cluster.
 func MySQLPodName(names domain.InfraNames, n int64) string {
@@ -142,7 +149,7 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 			"labels":    map[string]interface{}{"excalibase.io/project": opts.ProjectID},
 		},
 		"spec": map[string]interface{}{
-			"mysqlConfigMapName": MySQLConfigName(domain.NewInfraNames(opts.ProjectID)),
+			mocoSettingsField: MySQLConfigName(domain.NewInfraNames(opts.ProjectID)),
 			"podTemplate": map[string]interface{}{
 				"spec": map[string]interface{}{
 					"containers": []interface{}{map[string]interface{}{"name": "mysqld", "image": opts.Image}},

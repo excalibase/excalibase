@@ -212,7 +212,10 @@ func (s *ProvisioningService) ResizeStorage(ctx context.Context, projectID, size
 			return err
 		}
 		return s.growDisk(ctx, inst, size, func() error {
-			return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown)
+			if err := s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, grown); err != nil {
+				return s.confirmDiskGrowth(ctx, inst, size, err)
+			}
+			return nil
 		})
 	})
 }
@@ -244,7 +247,7 @@ func (s *ProvisioningService) growDisk(ctx context.Context, inst *domain.Databas
 	}
 	if err := apply(); err != nil {
 		// The cluster may run the bigger disk, and the record must not be smaller than it.
-		if errors.Is(err, provisioner.ErrMySQLWriteUnknown) {
+		if errors.Is(err, provisioner.ErrClusterWriteUnknown) {
 			return err
 		}
 		if revert := recorder.UpdateStorageSizeIfStatus(inst.ProjectID, inst.StorageSize, inst.Status); revert != nil {
@@ -253,6 +256,21 @@ func (s *ProvisioningService) growDisk(ctx context.Context, inst *domain.Databas
 		return err
 	}
 	return nil
+}
+
+// confirmDiskGrowth judges a failed growth write by what the cluster holds: a write can be taken and still
+// answer with an error (EXC-1244).
+func (s *ProvisioningService) confirmDiskGrowth(ctx context.Context, inst *domain.DatabaseInstance, size string, writeErr error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revertTimeout)
+	defer cancel()
+	cluster, err := s.projectCluster(ctx, inst)
+	if err != nil {
+		return errors.Join(writeErr, provisioner.ErrClusterWriteUnknown, err)
+	}
+	if held, err := k8s.ClusterPlanDisk(cluster); err == nil && sameQuantity(held.String(), size) {
+		return nil
+	}
+	return writeErr
 }
 
 // ApplyOrgTier moves the project's cluster onto its organization's plan: the

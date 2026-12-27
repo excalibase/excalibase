@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -37,6 +38,10 @@ func (s *ProvisioningService) checkMySQLMove(ctx context.Context, inst *domain.D
 	disk, err := s.planMySQLDisk(ctx, inst, cluster, plan)
 	if err != nil {
 		return "", err
+	}
+	// A move that could not be recorded left the cluster on the plan: repeating it asks for no room.
+	if provisioner.MySQLClusterHasSize(cluster, plan, disk) {
+		return disk, nil
 	}
 	return disk, s.requireRoomForMySQLPlan(ctx, inst, cluster, plan, disk)
 }

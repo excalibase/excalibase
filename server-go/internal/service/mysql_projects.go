@@ -376,7 +376,7 @@ func (s *ProvisioningService) applyMySQLTier(ctx context.Context, inst *domain.D
 	}
 	if err := s.reserveMySQLPlan(ctx, inst, mysql, orgTier, plan); err != nil {
 		// With no answer from the cluster it may run the plan, so the budget goes on counting it.
-		if !errors.Is(err, provisioner.ErrMySQLWriteUnknown) {
+		if !errors.Is(err, provisioner.ErrClusterWriteUnknown) {
 			putBack()
 		}
 		return started(err)

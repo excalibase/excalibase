@@ -32,6 +32,26 @@ type faultyKube struct {
 	clusterRead func() error
 	// backupRead stands in the way of the step after the cluster write.
 	backupRead func(context.Context) error
+	// settingsList and settingsDelete stand in the way of removing old settings.
+	settingsList, settingsDelete func() error
+}
+
+func (f *faultyKube) ListCRDs(ctx context.Context, gvr schema.GroupVersionResource, namespace string) ([]*unstructured.Unstructured, error) {
+	if gvr == k8s.ConfigMapGVR && f.settingsList != nil {
+		if err := f.settingsList(); err != nil {
+			return nil, err
+		}
+	}
+	return f.MockClient.ListCRDs(ctx, gvr, namespace)
+}
+
+func (f *faultyKube) DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error {
+	if gvr == k8s.ConfigMapGVR && f.settingsDelete != nil {
+		if err := f.settingsDelete(); err != nil {
+			return err
+		}
+	}
+	return f.MockClient.DeleteCRD(ctx, gvr, namespace, name)
 }
 
 func (f *faultyKube) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
@@ -106,7 +126,12 @@ type halfwayLab struct {
 var (
 	errRecordDown = errors.New("the platform database is down")
 	errTimedOut   = fmt.Errorf("write the cluster: %w", context.DeadlineExceeded)
+	errRefused    = errors.New("admission webhook denied the request")
 )
+
+func errConflict() error {
+	return apierrors.NewConflict(k8s.MOCOClusterGVR.GroupResource(), "db", errors.New("the object has been modified"))
+}
 
 const settingsKeyPrefix = "ns-mysql/"
 
@@ -141,10 +166,20 @@ func newHalfwayLab(t *testing.T) *halfwayLab {
 
 func (l *halfwayLab) record() *domain.DatabaseInstance { return l.instances.Items[matrixProjectA] }
 
-// settings is what mysqld takes at its next start.
+// named is the settings object the cluster tells mysqld to take.
+func (l *halfwayLab) named() string {
+	cluster := l.mock.CRDs[settingsKeyPrefix+k8s.MySQLClusterName(domain.NewInfraNames(matrixProjectA))]
+	name, _, _ := unstructured.NestedString(cluster.Object, "spec", "mysqlConfigMapName")
+	return name
+}
+
+// settings is what mysqld runs with.
 func (l *halfwayLab) settings() string {
-	name := k8s.MySQLConfigName(domain.NewInfraNames(matrixProjectA))
-	data, _, _ := unstructured.NestedMap(l.mock.CRDs[settingsKeyPrefix+name].Object, "data")
+	object, ok := l.mock.CRDs[settingsKeyPrefix+l.named()]
+	if !ok {
+		l.t.Fatalf("the cluster names settings %q that do not exist", l.named())
+	}
+	data, _, _ := unstructured.NestedMap(object.Object, "data")
 	return fmt.Sprint(data)
 }
 
@@ -170,6 +205,12 @@ func (l *halfwayLab) requireBudgetCounts(standard bool) {
 	if (l.budget.held.PerCopy.MemoryBytes == 4<<30) != standard {
 		l.t.Errorf("the plan budget holds %+v", l.budget.held)
 	}
+}
+
+// checkCopies is one pass of the periodic check.
+func (l *halfwayLab) checkCopies() service.CopiesReport {
+	return service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: l.records, Kube: l.kube,
+		CopiesOn: func(context.Context) bool { return true }, Claimer: service.NewInProcessOperationClaimer()}).ReconcileOnce(context.Background())
 }
 
 func (l *halfwayLab) standard() (int, map[string]any) {
@@ -206,8 +247,7 @@ func TestMySQLPlanMoveThatStopsAfterTheClusterChangedIsEndedByTheNextTry(t *test
 			if held := lab.budget.held; held.PerCopy.MemoryBytes != 4<<30 {
 				t.Errorf("the plan budget gave back a size the cluster runs: %+v", held)
 			}
-			service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: lab.records, Kube: lab.kube,
-				CopiesOn: func(context.Context) bool { return true }, Claimer: service.NewInProcessOperationClaimer()}).ReconcileOnce(context.Background())
+			lab.checkCopies()
 			if lab.record().Tier != domain.Free {
 				t.Errorf("the periodic check recorded %s", lab.record().Tier)
 			}
@@ -233,7 +273,7 @@ func TestMySQLPlanMoveEndsWhenTheCallerGivesUpAfterTheClusterChanged(t *testing.
 }
 
 func TestMySQLPlanMoveTheClusterDoesNotTakeChangesNothing(t *testing.T) {
-	conflict := apierrors.NewConflict(k8s.MOCOClusterGVR.GroupResource(), "db", errors.New("the object has been modified"))
+	conflict := errConflict()
 	unreadable := func(l *halfwayLab) {
 		l.kube.clusterWrite = func(func() error) error {
 			l.kube.clusterRead = func() error { return errTimedOut }
@@ -271,7 +311,7 @@ func TestMySQLPlanMoveTheClusterDoesNotTakeChangesNothing(t *testing.T) {
 }
 
 func TestMySQLPlanMoveWhoseWriteWasTakenIsAllDone(t *testing.T) {
-	conflict := apierrors.NewConflict(k8s.MOCOClusterGVR.GroupResource(), "db", errors.New("the object has been modified"))
+	conflict := errConflict()
 	cases := map[string]func(*halfwayLab){
 		"a timeout after the cluster took it": func(l *halfwayLab) {
 			l.kube.clusterWrite = func(write func() error) error { return errors.Join(write(), errTimedOut) }
@@ -322,6 +362,32 @@ func TestMySQLDiskGrowWithAnUnsureWrite(t *testing.T) {
 			},
 			code: http.StatusInternalServerError, cluster: "60Gi", disk: "60Gi",
 		},
+		"refused": {
+			arrange: func(l *halfwayLab) { l.kube.clusterWrite = func(func() error) error { return errRefused } },
+			code:    http.StatusInternalServerError, cluster: "5Gi", disk: "5Gi",
+		},
+		"a conflict that stays": {
+			arrange: func(l *halfwayLab) { l.kube.clusterWrite = func(func() error) error { return errConflict() } },
+			code:    http.StatusInternalServerError, cluster: "5Gi", disk: "5Gi",
+		},
+		"not taken and no answer after it": {
+			arrange: func(l *halfwayLab) {
+				l.kube.clusterWrite = func(func() error) error {
+					l.kube.clusterRead = func() error { return errTimedOut }
+					return errTimedOut
+				}
+			},
+			code: http.StatusInternalServerError, cluster: "5Gi", disk: "60Gi",
+		},
+		"refused, and the record cannot be put back": {
+			arrange: func(l *halfwayLab) {
+				l.kube.clusterWrite = func(func() error) error {
+					l.records.disk = func() error { return errRecordDown }
+					return errRefused
+				}
+			},
+			code: http.StatusInternalServerError, cluster: "5Gi", disk: "60Gi",
+		},
 		"the disk cannot be recorded": {
 			arrange: func(l *halfwayLab) { l.records.disk = func() error { return errRecordDown } },
 			code:    http.StatusInternalServerError, cluster: "5Gi", disk: "5Gi",
@@ -339,6 +405,14 @@ func TestMySQLDiskGrowWithAnUnsureWrite(t *testing.T) {
 			}
 			if lab.disk() != tc.cluster || lab.record().StorageSize != tc.disk {
 				t.Errorf("cluster %s record %s, want %s and %s", lab.disk(), lab.record().StorageSize, tc.cluster, tc.disk)
+			}
+			// All done already, or the same request ends it.
+			lab.kube.clusterWrite, lab.records.disk = nil, nil
+			if lab.disk() != "60Gi" {
+				lab.grow(mcpDevPAT, matrixProjectA, "60Gi")
+			}
+			if lab.disk() != "60Gi" || lab.record().StorageSize != "60Gi" {
+				t.Errorf("after the repeat: cluster %s record %s", lab.disk(), lab.record().StorageSize)
 			}
 		})
 	}
