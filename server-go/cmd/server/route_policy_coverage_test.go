@@ -471,7 +471,10 @@ func mountedRoutes(t *testing.T, router http.Handler) []routepolicy.Key {
 	}
 	var keys []routepolicy.Key
 	walk := func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		keys = append(keys, routepolicy.Key{Method: method, Pattern: pattern})
+		// The router refuses QUERY before any route (query_method_test.go).
+		if method != "QUERY" {
+			keys = append(keys, routepolicy.Key{Method: method, Pattern: pattern})
+		}
 		return nil
 	}
 	if err := chi.Walk(mux, walk); err != nil {

@@ -32,13 +32,18 @@ func listenersWithLoginLimit(t *testing.T, burst int) (public, internal *http.Se
 	return newListeners(cfg, buildRouter(cfg, platform, instances, deps))
 }
 
-func loginFrom(server *http.Server, peer, forwardedFor string) int {
+func loginRequest(peer, forwardedFor string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login",
 		strings.NewReader(`{"username":"nobody@example.test","password":"guess"}`))
 	req.RemoteAddr = peer
 	if forwardedFor != "" {
 		req.Header.Set("X-Forwarded-For", forwardedFor)
 	}
+	return req
+}
+
+func loginFrom(server *http.Server, peer, forwardedFor string) int {
+	req := loginRequest(peer, forwardedFor)
 	w := httptest.NewRecorder()
 	server.Handler.ServeHTTP(w, req)
 	return w.Code
@@ -87,5 +92,34 @@ func TestInternalListenerIgnoresForwardedFor(t *testing.T) {
 	}
 	if code := loginFrom(internal, "10.42.0.10:40000", "203.0.113.1"); code == http.StatusTooManyRequests {
 		t.Fatal("another pod was refused: the internal listener must key on the TCP peer")
+	}
+}
+
+// EXC-1053: the client's address is taken from the peer and the edge's hop only. The other headers some
+// routers believe (True-Client-IP, X-Real-IP and the like) are written by the client and must not move it.
+func TestOtherAddressHeadersDoNotMoveTheClient(t *testing.T) {
+	headers := []string{"True-Client-IP", "X-Real-IP", "CF-Connecting-IP", "X-Client-IP", "Forwarded"}
+	for _, header := range headers {
+		public, internal := listenersWithLoginLimit(t, 3)
+		for name, way := range map[string]struct {
+			server       *http.Server
+			forwardedFor string
+		}{"public": {public, "203.0.113.5"}, "internal": {internal, ""}} {
+			last := 0
+			for i := 0; i < 5; i++ {
+				req := loginRequest("10.42.0.9:40000", way.forwardedFor)
+				value := fmt.Sprintf("192.0.2.%d", i)
+				if header == "Forwarded" {
+					value = "for=" + value
+				}
+				req.Header.Set(header, value)
+				w := httptest.NewRecorder()
+				way.server.Handler.ServeHTTP(w, req)
+				last = w.Code
+			}
+			if last != http.StatusTooManyRequests {
+				t.Errorf("%s listener, %s: fifth login answered %d; the header opened new buckets", name, header, last)
+			}
+		}
 	}
 }
