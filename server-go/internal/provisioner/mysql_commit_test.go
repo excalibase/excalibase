@@ -139,3 +139,19 @@ func TestPrimaryCanCommit_AsksThePrimaryOverTheSocket(t *testing.T) {
 		t.Errorf("the probe did not run on the primary pod: %v", mock.Calls[len(mock.Calls)-1])
 	}
 }
+
+// With the status in the answer a primary that stopped waiting can commit, so the probe has to ask for it.
+func TestPrimaryCanCommit_AsksWhetherThePrimaryStillWaits(t *testing.T) {
+	mock, prov := primaryTest(t)
+	mock.ExecAnswer = func(cmd []string) (string, error) {
+		rows := semiSyncRows("ON", 1, 0)
+		if strings.Contains(strings.Join(cmd, " "), "'Rpl_semi_sync_master_status'") {
+			rows += "Rpl_semi_sync_master_status\tOFF\n"
+		}
+		return rows, nil
+	}
+	ok, err := prov.PrimaryCanCommit(context.Background(), mysqlTestNS, mysqlTestProject)
+	if err != nil || !ok {
+		t.Fatalf("PrimaryCanCommit = %v, %v: a primary that does not wait commits", ok, err)
+	}
+}
