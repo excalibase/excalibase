@@ -324,7 +324,7 @@ func heldConn(t *testing.T, db *sql.DB) *sql.Conn {
 // container, on port 5433.
 func (p *rolePostgres) startStandby(t *testing.T) {
 	t.Helper()
-	p.mustRun(t, []string{"su-exec", "postgres", "pg_basebackup", "-h", "/var/run/postgresql", "-U", "postgres", "-D", "/tmp/standby", "-R", "-X", "stream"}, "")
+	p.mustRun(t, []string{"su-exec", "postgres", "pg_basebackup", "-h", "/var/run/postgresql", "-U", "postgres", "-D", "/tmp/standby", "-R", "-X", "stream", "--checkpoint=fast"}, "")
 	p.mustRun(t, []string{"su-exec", "postgres", "pg_ctl", "-D", "/tmp/standby", "-o", "-p 5433", "-l", "/tmp/standby.log", "-w", "start"}, "")
 }
 
