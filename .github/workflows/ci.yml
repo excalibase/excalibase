@@ -826,11 +826,12 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
-      # The compiled code of the last days, kept once a day by the first run on main. Without it every run compiles all
-      # packages again with -race. The tests run with -count=1: this folder also holds test results.
-      - name: Day of the build cache
-        id: day
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      # The compiled code and modules, for this job and the integration shards, which compile the same dependencies with
+      # -race. One cache a week, kept by this job on main only: the repository's cache has a 10 GB limit. The tests run
+      # with -count=1: this folder also holds test results.
+      - name: Week of the build cache
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore the Go build cache
         id: go-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -838,8 +839,8 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-race-unit-${{ steps.day.outputs.day }}
-          restore-keys: go-race-unit-
+          key: go-race-${{ steps.week.outputs.week }}
+          restore-keys: go-race-
       - name: Install the Deno version of the runtime image
         working-directory: .
         run: |
@@ -851,8 +852,7 @@ jobs:
       # Every test without the integration build tag runs here, once, and nowhere else. Its coverage is added to
       # the shards' in the go-integration job, which holds the 70% gate.
       - run: go test ./internal/... ./pkg/... -race -cover -coverprofile=coverage-unit.out -count=1 -timeout 15m
-      # The route, role and feature-flag guards live here.
-      - run: go test ./cmd/... -count=1 -timeout 10m
+      # Saved before the next step, which builds without -race and would make the cache a third larger.
       - name: Keep the Go build cache of main
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -860,7 +860,9 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-race-unit-${{ steps.day.outputs.day }}
+          key: go-race-${{ steps.week.outputs.week }}
+      # The route, role and feature-flag guards live here.
+      - run: go test ./cmd/... -count=1 -timeout 10m
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-coverage-shard-unit
@@ -1169,20 +1171,18 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
-      # The compiled code of the last days, kept once a day by the first run on main. Without it every run compiles all
-      # packages again with -race. The tests run with -count=1: this folder also holds test results.
-      - name: Day of the build cache
-        id: day
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      # The build cache the Go Test job keeps on main, restored only.
+      - name: Week of the build cache
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore the Go build cache
-        id: go-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-race-shard-${{ matrix.shard }}-${{ steps.day.outputs.day }}
-          restore-keys: go-race-shard-${{ matrix.shard }}-
+          key: go-race-${{ steps.week.outputs.week }}
+          restore-keys: go-race-
       # The Deno of the runtime image, read from its Dockerfile like the Deno Unit job does.
       - name: Install the Deno version of the runtime image
         working-directory: .
@@ -1213,14 +1213,6 @@ jobs:
         env:
           EXCALIBASE_POSTGRES_IMAGE_TESTS: '1'
           EXCALIBASE_POSTGRES_IMAGE_MAJOR: '17'
-      - name: Keep the Go build cache of main
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-race-shard-${{ matrix.shard }}-${{ steps.day.outputs.day }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

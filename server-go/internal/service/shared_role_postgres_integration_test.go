@@ -34,7 +34,7 @@ const settingsSQL = `SELECT concat_ws(E'\n',
 const serverFingerprintSQL = `SELECT concat_ws(E'\n',
 	(SELECT string_agg(to_jsonb(a)::text, E'\n' ORDER BY rolname) FROM (SELECT rolname, rolsuper, rolinherit, rolcreaterole,
 		rolcreatedb, rolcanlogin, rolreplication, rolbypassrls, rolconnlimit, rolpassword, rolvaliduntil FROM pg_authid) a),
-	(SELECT string_agg(concat_ws('>', roleid::regrole, member::regrole, admin_option), ',' ORDER BY roleid::regrole::text, member::regrole::text) FROM pg_auth_members),
+	(SELECT string_agg(to_jsonb(m)::text, ',' ORDER BY roleid::regrole::text, member::regrole::text, grantor::regrole::text) FROM pg_auth_members m),
 	(SELECT string_agg(concat_ws(':', setdatabase, setrole::regrole, setconfig), ',' ORDER BY setdatabase, setrole) FROM pg_db_role_setting),
 	(SELECT string_agg(concat_ws(':', datname, datdba::regrole, datacl, datallowconn, datistemplate, datconnlimit, encoding, datcollate), ',' ORDER BY datname) FROM pg_database),
 	(SELECT string_agg(concat_ws(':', spcname, spcowner::regrole, spcacl, spcoptions), ',' ORDER BY spcname) FROM pg_tablespace),
@@ -53,7 +53,8 @@ var databaseFingerprintSQL = func() string {
 		pg_operator pg_opclass pg_opfamily pg_am pg_amop pg_amproc pg_cast pg_collation pg_conversion pg_language pg_transform
 		pg_extension pg_rewrite pg_trigger pg_event_trigger pg_policy pg_default_acl pg_init_privs pg_description
 		pg_publication pg_statistic_ext pg_ts_config pg_ts_config_map pg_ts_dict pg_ts_parser pg_ts_template
-		pg_foreign_data_wrapper pg_foreign_server pg_user_mapping pg_largeobject_metadata`)
+		pg_foreign_data_wrapper pg_foreign_server pg_user_mapping pg_largeobject_metadata
+		information_schema.sql_features information_schema.sql_implementation_info information_schema.sql_parts information_schema.sql_sizing`)
 	parts := make([]string, len(catalogs))
 	for i, catalog := range catalogs {
 		parts[i] = fmt.Sprintf(`(SELECT '%[1]s ' || count(*) || ' ' || coalesce(md5(string_agg(xmin::text, ',' ORDER BY xmin::text)), '') FROM %[1]s)`, catalog)
@@ -237,6 +238,7 @@ var serverChanges = []struct {
 	{"the superuser's attributes", "ALTER ROLE postgres CONNECTION LIMIT 50", false, ""},
 	{"a setting of the server", "ALTER SYSTEM SET work_mem = '8MB'", false, ""},
 	{"membership in a built-in role", "GRANT pg_monitor TO pg_read_all_data", false, ""},
+	{"an option of a built-in role's own membership", "GRANT pg_read_all_settings TO pg_monitor WITH INHERIT FALSE", false, ""},
 	{"rights on the database that stays", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC", false, ""},
 	{name: "a server that waits for a standby that is not there", sql: "ALTER SYSTEM SET synchronous_standby_names = 'nobody';SELECT pg_reload_conf();SELECT pg_sleep(0.5)", database: "postgres"},
 	{name: "a setting still running after it left the file", sql: "ALTER SYSTEM SET work_mem = '9MB';SELECT pg_reload_conf();SELECT pg_sleep(0.5);ALTER SYSTEM RESET work_mem", database: "postgres"},
@@ -245,6 +247,7 @@ var serverChanges = []struct {
 	{name: "a publication in postgres", sql: "CREATE PUBLICATION left_behind", database: "postgres"},
 	{name: "a changed built-in function", sql: "ALTER FUNCTION pg_catalog.lower(text) COST 7", database: "template1"},
 	{name: "rights on a type in template1", sql: "REVOKE USAGE ON TYPE int4range FROM PUBLIC", database: "template1"},
+	{name: "a row gone from information_schema", sql: "DELETE FROM information_schema.sql_parts", database: "template1"},
 }
 
 // change runs the statements one by one in the database, or with psql in app when none is named.

@@ -141,8 +141,10 @@ func TestRunner_ASlowScriptAnswersRunningThenEndsApplied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Status != migrationStatusApplied {
-		t.Fatalf("after the run ended the lock is free: %+v", next)
+	// RUNNING is an answer too: the request's wait can end before a slow database has finished.
+	env.waitStatus(t, next.ID, migrationStatusApplied)
+	if !env.tableExists(t, "other") {
+		t.Error("the next version did not apply")
 	}
 }
 
