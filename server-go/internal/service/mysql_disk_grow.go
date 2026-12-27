@@ -11,7 +11,8 @@ import (
 )
 
 // ErrCopiesStillFilling refuses a bigger disk or a plan move while new copies fill (EXC-1012).
-var ErrCopiesStillFilling = errors.New("new copies are still filling; change the disk or plan once they are full")
+var ErrCopiesStillFilling = errors.New("new copies are still filling, so the disk and plan cannot change until they are full; meanwhile you can " +
+	"free room by dropping or emptying tables you do not need, or contact support")
 
 // diskGrowth is one request for a bigger disk and what the project's plan allows.
 type diskGrowth struct {

@@ -106,6 +106,7 @@ describe('ClusterSettingsCard', () => {
     });
     const card = await screen.findByTestId('cluster-settings-card');
     await waitFor(() => expect(card).toHaveTextContent('The disk can grow once the new copies are full.'));
+    expect(card).toHaveTextContent('Until then you can free room by dropping or emptying tables you do not need, or contact support.');
     expect(screen.queryByTestId('resize-input')).not.toBeInTheDocument();
   });
 

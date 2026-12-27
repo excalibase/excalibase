@@ -111,7 +111,10 @@ function ClusterSettingsBody({ projectId, orgId, settings, mysql }: BodyProps) {
         CPU and {settings.memory} memory each. A disk can grow but never shrink.
       </p>
       {settings.canChange && current < limit && settings.copiesFilling && (
-        <p>The disk can grow once the new copies are full.</p>
+        <p>
+          The disk can grow once the new copies are full. Until then you can free room by dropping or emptying tables you
+          do not need, or contact support.
+        </p>
       )}
       {settings.canChange && current < limit && !settings.copiesFilling && (
         <div className="flex items-center gap-2">
