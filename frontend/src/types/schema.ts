@@ -155,10 +155,18 @@ export interface PgTypeInfo {
 }
 
 // Row data
+export interface RowPolicyNote {
+  login: string;
+  /** Opens every row to that login: offered only for a table with no policy. */
+  sql?: string;
+}
+
 export interface RowsResult {
   columns: ColumnMeta[];
   rows: unknown[][];
   totalCount: number;
+  // Set on an empty table whose row policies can hide its rows from Studio and the APIs.
+  rowPolicy?: RowPolicyNote;
 }
 
 // Project advisors (EXC-655): one shape for Postgres and MySQL.

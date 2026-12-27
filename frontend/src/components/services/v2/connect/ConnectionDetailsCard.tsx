@@ -5,7 +5,14 @@ import { useProjectRead } from '../../../../hooks/useProjectGate';
 
 // Database name, user and port as the control plane reports them. The port exists only
 // once the public port is open, so until then it is not shown at all.
-export function ConnectionDetailsCard({ projectId, documentDb = false }: { readonly projectId: string; readonly documentDb?: boolean }) {
+interface ConnectionDetailsProps {
+  readonly projectId: string;
+  readonly documentDb?: boolean;
+  // Postgres only: a table made in Studio is the platform login's to alter (EXC-1334).
+  readonly studioTablesNote?: boolean;
+}
+
+export function ConnectionDetailsCard({ projectId, documentDb = false, studioTablesNote = false }: ConnectionDetailsProps) {
   const endpoint = useProjectEndpoint(projectId);
   const data = endpoint.data;
   const read = useProjectRead(projectId, 'developer');
@@ -22,6 +29,7 @@ export function ConnectionDetailsCard({ projectId, documentDb = false }: { reado
         Apps in this project use the <code className="text-text-primary">DATABASE_URL</code> reference, so there is no address to copy for them.
         {!(data.publicEnabled && data.available) && ' The port for your laptop or other tools appears once you open the public port below.'}
       </Note>
+      {studioTablesNote && <Note>A migration tool that connects with these details gets &quot;must be owner&quot; when it alters a table made in Studio: change that table in Studio.</Note>}
     </ConnectCard>
   );
 }

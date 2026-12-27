@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
+import { SnapshotLoadHelp } from './SnapshotLoadHelp';
 import { snapshotExportAction, snapshotExportFields } from '../hooks/useSnapshots';
 
 interface MajorUpgradeSnapshotProps {
@@ -27,6 +28,7 @@ export function MajorUpgradeSnapshot({ projectId, currentName, disabled, acknowl
         logins and any other database. Changes made after the download are not in it. Let the download finish before you
         upgrade.
       </p>
+      <div className="mb-3"><SnapshotLoadHelp /></div>
       <form
         method="post"
         action={snapshotExportAction(projectId)}

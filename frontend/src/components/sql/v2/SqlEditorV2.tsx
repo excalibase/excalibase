@@ -175,7 +175,7 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
       {embedded ? (
         <div className="flex flex-wrap items-center gap-2 border-b border-border-primary px-3.5 py-2.5">
           <span className="font-semibold">SQL editor</span>
-          <span title="Access rules do not apply here" className="rounded-full border border-warn-border bg-warn-surface px-2 py-0.5 text-xs text-warn-text">Runs as the database owner</span>
+          <span title="Studio runs SQL with its own login, not the API's access rules" className="rounded-full border border-warn-border bg-warn-surface px-2 py-0.5 text-xs text-warn-text">API access rules do not apply</span>
           <SqlEngineNote mysql={mysql} />
           <span className="ml-auto flex flex-wrap gap-2">
             <select aria-label="Start a query from a table" className="inp" value="" onChange={(event) => event.target.value && replaceText(selectAllFrom(event.target.value, mysql))}>

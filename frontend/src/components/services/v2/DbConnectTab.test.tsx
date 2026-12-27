@@ -36,6 +36,13 @@ describe('Connect tab sections follow the canvas', () => {
     expect(headings).toEqual(['API: GraphQL and REST', 'Connection details', 'From your apps in this project', 'From the internet', 'Password']);
   });
 
+  test('says where the connection details are that a migration tool cannot alter a Studio table (EXC-1334)', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'Connection details' });
+    expect(card).toHaveTextContent('"must be owner"');
+    expect(card).toHaveTextContent('change that table in Studio');
+  });
+
   test('API card lists the GraphQL and REST addresses of this project, each with Copy', async () => {
     await open();
     const card = screen.getByRole('region', { name: 'API: GraphQL and REST' });

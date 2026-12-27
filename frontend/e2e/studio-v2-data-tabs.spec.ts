@@ -147,7 +147,7 @@ test.describe('database panel: Data tab', () => {
     await page.goto('/project/p1?service=database&tab=data&table=orders');
     const panel = panelOf(page);
     await panel.getByRole('link', { name: 'SQL editor' }).click();
-    await expect(panel.getByText('Runs as the database owner')).toBeVisible();
+    await expect(panel.getByText('API access rules do not apply')).toBeVisible();
     await panel.getByTestId('run-query-btn').click();
     await expect(panel.getByText(/1 row/).first()).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('data-sql.png') });

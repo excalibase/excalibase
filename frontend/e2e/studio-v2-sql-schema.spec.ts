@@ -63,7 +63,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await mockWorld(page, world);
       await page.goto('/project/p1/sql');
       await expect(page).toHaveURL(/service=database&tab=data&view=sql$/);
-      await expect(page.getByText('Runs as the database owner')).toBeVisible();
+      await expect(page.getByText('API access rules do not apply')).toBeVisible();
       await page.getByLabel('Start a query from a table').selectOption('users');
       await expect(page.getByTestId('run-query-btn')).toBeEnabled();
       await page.getByTestId('run-query-btn').click();

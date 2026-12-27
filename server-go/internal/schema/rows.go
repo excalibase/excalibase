@@ -61,11 +61,13 @@ func (i *Introspector) GetRows(ctx context.Context, db *sql.DB, schema, table st
 		return nil, err
 	}
 
-	return &RowsResult{
-		Columns:    columns,
-		Rows:       resultRows,
-		TotalCount: totalCount,
-	}, nil
+	result := &RowsResult{Columns: columns, Rows: resultRows, TotalCount: totalCount}
+	if totalCount == 0 && len(opts.Filters) == 0 {
+		if result.RowPolicy, err = hiddenRows(ctx, db, schema, table); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 // applyRowDefaults clamps limit and offset to safe ranges.

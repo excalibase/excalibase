@@ -41,7 +41,7 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
       <RoleHidden projectId={project.projectId} admin="Connection details" developer="The public port and the read-only address" />
       {documentDb && <MongoCard projectId={project.projectId} endpoint={endpoint.data} />}
       <ConnectApiCard projectId={project.projectId} />
-      <ConnectionDetailsCard projectId={project.projectId} documentDb={documentDb} />
+      <ConnectionDetailsCard projectId={project.projectId} documentDb={documentDb} studioTablesNote={!mysql} />
       <ConnectCard title="From your apps in this project">
         <p className="text-text-tertiary">Apps get <code className="text-text-primary">DATABASE_URL</code> automatically. Nothing to copy.</p>
       </ConnectCard>

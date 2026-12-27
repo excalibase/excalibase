@@ -13,6 +13,7 @@ import { ColumnsPanel } from './ColumnsPanel';
 import { csvOf, rowPatch, rowRecord } from './dataModel';
 import { RowEditor } from './RowEditor';
 import { RowGrid } from './RowGrid';
+import { RowsHidden } from './RowsHidden';
 import { TableFooter } from './TableFooter';
 import { TableToolbar, type SortChoice } from './TableToolbar';
 
@@ -126,6 +127,7 @@ export function TableView({ projectId, table, schema, mysql, onDropped }: TableV
   const editingIndex = editing?.kind === 'edit' ? records.findIndex((record) => pk && record[pk] === editing.original[pk]) : null;
   const gridBody = () => {
     if (rows.isPending || !data) return <div className="space-y-2 p-4" data-testid="rows-loading"><Skeleton className="h-6 w-1/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" /></div>;
+    if (data.rows.length === 0 && data.rowPolicy) return <RowsHidden table={table} note={data.rowPolicy} />;
     if (data.rows.length === 0) {
       return (
         <div className="flex-1 p-8 text-center text-sm text-text-secondary" data-testid="rows-empty">

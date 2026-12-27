@@ -120,7 +120,7 @@ func userMessage(err error) string {
 		if pgErr.Code == readOnlyTransaction {
 			return strings.Replace(msg, pgErr.Error(), pgErr.Message+". "+readOnlyDatabaseHint, 1)
 		}
-		return strings.Replace(msg, pgErr.Error(), pgErr.Message, 1)
+		return strings.Replace(msg, pgErr.Error(), ExplainNotOwner(pgErr.Message), 1)
 	}
 	return msg
 }

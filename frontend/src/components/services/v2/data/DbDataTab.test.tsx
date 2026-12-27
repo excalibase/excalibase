@@ -228,7 +228,7 @@ describe('data tab: the other views', () => {
 
   test('SQL editor and Schema open in place of the grid', async () => {
     open('?service=database&tab=data&view=sql');
-    expect(await screen.findByText('Runs as the database owner')).toBeInTheDocument();
+    expect(await screen.findByText('API access rules do not apply')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'SQL editor' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByTestId('row-grid')).not.toBeInTheDocument();
   });
@@ -277,5 +277,40 @@ describe('data tab on a phone: what was picked is brought on screen', () => {
     await userEvent.click(screen.getByRole('link', { name: 'customers' }));
     await settle();
     expect(scrolled).toHaveLength(0);
+  });
+});
+
+describe('data tab: a table whose row policies hide its rows (EXC-1334)', () => {
+  const SQL = 'CREATE POLICY studio_and_api_read ON "public"."orders" FOR SELECT TO "the_login" USING (true);';
+
+  const openHidden = async (rowPolicy: { login: string; sql?: string }) => {
+    plane.routes['/schema/p1/tables/orders/rows'] = { ...ROWS, rows: [], totalCount: 0, rowPolicy };
+    open();
+    return screen.findByTestId('rows-hidden');
+  };
+
+  test('a table with no policy gets the SQL, and is told the app login will read every row', async () => {
+    const note = await openHidden({ login: 'the_login', sql: SQL });
+    expect(note).toHaveTextContent('has no policy');
+    expect(note).toHaveTextContent('over your own connection');
+    expect(note).toHaveTextContent('the app login (the_login), which Studio and the APIs use, will read every row');
+    expect(within(note).getByText(SQL)).toBeInTheDocument();
+    expect(within(note).getByRole('button', { name: 'Copy SQL' })).toBeInTheDocument();
+    expect(screen.queryByText('No rows in orders yet')).not.toBeInTheDocument();
+  });
+
+  test('a table with policies of its own is offered no SQL', async () => {
+    const note = await openHidden({ login: 'the_login' });
+    expect(note).toHaveTextContent('You have row policies on it, or on the table it is a partition of, so no SQL is offered here');
+    expect(note).toHaveTextContent('the_login');
+    expect(note).not.toHaveTextContent('CREATE POLICY');
+    expect(within(note).queryByRole('button', { name: 'Copy SQL' })).not.toBeInTheDocument();
+  });
+
+  test('an empty table without that says it has no rows yet', async () => {
+    plane.routes['/schema/p1/tables/orders/rows'] = { ...ROWS, rows: [], totalCount: 0 };
+    open();
+    expect(await screen.findByText('No rows in orders yet')).toBeInTheDocument();
+    expect(screen.queryByTestId('rows-hidden')).not.toBeInTheDocument();
   });
 });

@@ -251,7 +251,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	// A database removed with its backups kept is dumped into a held backup first (EXC-944).
 	wireHeldBackupWriter(sqlStore, provSvc, k8sClient, dockerClientRef, cfg.Features())
 	startRecovery(provSvc)
-	if name := os.Getenv("REALTIME_PUBLICATION_NAME"); name != "" {
+	if name := os.Getenv(publicationNameEnv); name != "" {
 		provSvc.SetPublicationName(name)
 	}
 	if dockerClientRef != nil {
