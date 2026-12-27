@@ -27,6 +27,8 @@ type CopiesReconcilerConfig struct {
 	LateSessions LateSessionEnder
 	// LateEvery is how often they are looked for; it defaults to DefaultLateSessionsEvery.
 	LateEvery time.Duration
+	// Filling tends the MySQL databases whose new copies are filling, as often as the above; nil does nothing.
+	Filling CopiesTender
 }
 
 // DefaultLateSessionsEvery is how soon after a copy is ready its old sessions end: the work is one cheap
@@ -39,12 +41,21 @@ type LateSessionEnder interface {
 	EndLateSessions(ctx context.Context, inst *domain.DatabaseInstance) error
 }
 
+// CopiesTender is the service side of a MySQL database whose copies are filling.
+type CopiesTender interface {
+	ProjectsFillingCopies(ctx context.Context) ([]string, error)
+	TendCopiesFilling(ctx context.Context, inst *domain.DatabaseInstance) error
+}
+
 // CopiesReconciler keeps what a database records about its copies true to its
 // cluster (EXC-952): it raises a three-copy Postgres database from preferred to
 // required replication once every copy is ready, and it fills or repairs the
 // recorded copies. It never lowers a rule.
 type CopiesReconciler struct {
 	cfg CopiesReconcilerConfig
+	// fillingFailures is what the last tick said of each project, so a failure
+	// that goes on is logged once. Only the reconcile goroutine uses it.
+	fillingFailures map[string]string
 }
 
 // CopiesReport is what one pass did.
@@ -173,6 +184,7 @@ func (r *CopiesReconciler) Start(ctx context.Context, leader LeaderChecker, ever
 				r.reconcileIfLeader(ctx, leader)
 			case <-lateTicker.C:
 				r.endLateIfLeader(ctx, leader)
+				r.tendFillingIfLeader(ctx, leader)
 			}
 		}
 	}()
@@ -240,6 +252,12 @@ func (r *CopiesReconciler) EndLateOnce(ctx context.Context) CopiesReport {
 }
 
 func (r *CopiesReconciler) endLateClaimed(ctx context.Context, projectID string) error {
+	return r.visitClaimed(ctx, projectID, "end sessions on", r.cfg.LateSessions.EndLateSessions)
+}
+
+// visitClaimed runs visit on a running project while holding its lease.
+func (r *CopiesReconciler) visitClaimed(ctx context.Context, projectID, purpose string,
+	visit func(context.Context, *domain.DatabaseInstance) error) error {
 	release, claimed, err := r.cfg.Claimer.Claim(ctx, projectID, OperationCopiesReconcile)
 	if err != nil {
 		return fmt.Errorf("claim the project: %w", err)
@@ -254,10 +272,40 @@ func (r *CopiesReconciler) endLateClaimed(ctx context.Context, projectID string)
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("find the project to end sessions on: %w", err)
+		return fmt.Errorf("find the project to %s: %w", purpose, err)
 	}
 	if inst == nil || !runsOwnCluster(inst) {
 		return nil
 	}
-	return r.cfg.LateSessions.EndLateSessions(ctx, inst)
+	return visit(ctx, inst)
+}
+
+func (r *CopiesReconciler) tendFillingIfLeader(ctx context.Context, leader LeaderChecker) {
+	if r.cfg.Filling == nil {
+		return
+	}
+	ok, err := leader.IsLeader(ctx)
+	if err != nil {
+		log.Printf("ERROR: filling copies: leadership check: %v", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	failures := map[string]string{}
+	projects, err := r.cfg.Filling.ProjectsFillingCopies(ctx)
+	if err != nil {
+		failures[""] = err.Error()
+	}
+	for _, projectID := range projects {
+		if err := r.visitClaimed(ctx, projectID, "tend the copies of", r.cfg.Filling.TendCopiesFilling); err != nil {
+			failures[projectID] = fmt.Errorf(errProjectFmt, projectID, err).Error()
+		}
+	}
+	for key, failure := range failures {
+		if r.fillingFailures[key] != failure {
+			log.Printf("ERROR: filling copies: %s", failure)
+		}
+	}
+	r.fillingFailures = failures
 }

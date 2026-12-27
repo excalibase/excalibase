@@ -287,6 +287,8 @@ func TestChangeTier_MySQL(t *testing.T) {
 	if err := mock.ApplyCRD(context.Background(), k8s.MOCOClusterGVR, "org1-my-db", cluster); err != nil {
 		t.Fatal(err)
 	}
+	// The primary takes the statement that stops its wait for absent copies.
+	mock.ExecAnswer = func([]string) (string, error) { return "0\n", nil }
 	for i := range 3 {
 		mock.Capacity.Nodes = append(mock.Capacity.Nodes, k8s.NodeCapacity{
 			Name: fmt.Sprintf("node-%d", i), AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30})
@@ -384,6 +386,14 @@ func TestWritePauseRefusalIsAConflictThatNamesTheFlag(t *testing.T) {
 	}
 }
 
+func TestAnUnpreparedPrimaryRefusesTheGrowthAndSaysNothingChanged(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeClusterChangeError(w, "p1", "copies change", service.ErrCopiesNotPrepared)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "nothing was changed") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
+
 // Postgres grows without a pause, so the field is accepted and changes nothing there.
 func TestSetCopiesTakesAcceptWritePause(t *testing.T) {
 	f := newClusterChangeFixture(t)
@@ -416,6 +426,8 @@ func TestSetCopies_MySQLGrowsOnlyWhenTheBodyAcceptsTheWritePause(t *testing.T) {
 	if err := mock.ApplyCRD(context.Background(), k8s.MOCOClusterGVR, "org1-my-db", cluster); err != nil {
 		t.Fatal(err)
 	}
+	// The primary takes the statement that stops its wait for absent copies.
+	mock.ExecAnswer = func([]string) (string, error) { return "0\n", nil }
 	for i := range 3 {
 		mock.Capacity.Nodes = append(mock.Capacity.Nodes, k8s.NodeCapacity{
 			Name: fmt.Sprintf("node-%d", i), AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30})

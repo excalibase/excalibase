@@ -103,7 +103,7 @@ func (s *ProvisioningService) patchMySQLCopiesInBudget(ctx context.Context, inst
 			}
 		}
 		patched = true
-		return s.patchMySQLCopies(ctx, inst, next, change.current, change.copies, putBack)
+		return s.patchMySQLCopies(ctx, inst, change.current, change.copies, putBack)
 	})
 	if err != nil && !patched {
 		putBack()
@@ -111,26 +111,44 @@ func (s *ProvisioningService) patchMySQLCopiesInBudget(ctx context.Context, inst
 	return err
 }
 
-// patchMySQLCopies records the count and then patches the cluster: MOCO cannot
-// take a patch back, so a count that cannot be written must stop the change
-// before the cluster grows, and a patch that fails puts the record back.
+// patchMySQLCopies prepares the primary, records the count and then patches the
+// cluster: MOCO cannot take a patch back, so a primary that cannot be prepared
+// or a count that cannot be written must stop the change before the cluster
+// grows, and a patch that fails puts both back.
 func (s *ProvisioningService) patchMySQLCopies(ctx context.Context, inst *domain.DatabaseInstance,
-	next *unstructured.Unstructured, current, copies int, putBack func()) error {
+	current, copies int, putBack func()) error {
 	recorder, ok := s.store.(storage.ProjectCopiesStore)
 	if !ok {
 		putBack()
 		return errors.New("the project store cannot record the copies")
 	}
+	mysql, err := s.mysqlProvisioner()
+	if err != nil {
+		putBack()
+		return err
+	}
+	if err := s.startFilling(ctx, inst, mysql); err != nil {
+		putBack()
+		return err
+	}
 	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, copies, inst.Status); err != nil {
 		putBack()
+		s.settleRefusedGrowth(ctx, inst)
 		return fmt.Errorf("record %d copies: %w", copies, err)
 	}
-	patchErr := s.k8sClient.UpdateCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, next)
+	_, patchErr := s.updateMySQLCluster(ctx, inst, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		next, err := k8s.WithMySQLCopies(cluster, copies)
+		if err != nil {
+			return nil, err
+		}
+		return k8s.WithCopiesMark(next, k8s.CopiesFilling), nil
+	})
 	if patchErr == nil {
 		return nil
 	}
 	putBack()
 	undoErr := recorder.UpdateCopiesIfStatus(inst.ProjectID, current, inst.Status)
+	s.settleRefusedGrowth(ctx, inst)
 	return errors.Join(fmt.Errorf("change the database to %d copies: %w", copies, patchErr), undoErr)
 }
 

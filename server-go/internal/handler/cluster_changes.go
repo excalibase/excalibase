@@ -176,7 +176,7 @@ func clusterChangeStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, service.ErrServerlessPostgresOnly):
 		return http.StatusBadRequest
-	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), errors.Is(err, service.ErrRestartNotAccepted), isCopiesConflict(err), isReaderLoginConflict(err):
+	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), errors.Is(err, service.ErrRestartNotAccepted), errors.Is(err, service.ErrCopiesNotPrepared), isCopiesConflict(err), isReaderLoginConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrStorageAbovePlan), errors.Is(err, service.ErrTierNotOrgPlan),
 		errors.Is(err, service.ErrDiskAbovePlanMax), errors.Is(err, service.ErrTierParametersOutOfBounds),

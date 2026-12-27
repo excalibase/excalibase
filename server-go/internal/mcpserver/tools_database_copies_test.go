@@ -33,6 +33,20 @@ func databaseCopiesRouteCases() []routeCase {
 				}
 			},
 		},
+		{
+			name: "set_database_copies passes the accepted write pause on", tool: "set_database_copies",
+			args: map[string]any{"project_id": testProjectA, "copies": 3, "accept_write_pause": true}, features: on,
+			setup: func(f *fakeRoutes) {
+				f.on(http.MethodGet, provisionA+"/cluster", 200, strings.Replace(settings, "%d", "1", 1))
+				f.on(http.MethodPut, copiesA, 200, strings.Replace(settings, "%d", "3", 1))
+			},
+			expect: []string{"GET " + provisionA + "/cluster", "PUT " + copiesA},
+			check: func(t *testing.T, calls []recordedCall, _ map[string]any) {
+				if body := calls[len(calls)-1].Body; !strings.Contains(body, `"acceptWritePause":true`) {
+					t.Fatalf("body = %s", body)
+				}
+			},
+		},
 	}
 }
 
