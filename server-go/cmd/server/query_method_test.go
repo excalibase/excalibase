@@ -3,8 +3,10 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -32,4 +34,26 @@ func TestQueryMethodIsRefusedOnEveryRoute(t *testing.T) {
 			t.Errorf("QUERY %s answered %d, want 405", pattern, w.Code)
 		}
 	}
+}
+
+// mountedRoutes returns every method + pattern the router registers.
+func mountedRoutes(t *testing.T, router http.Handler) []routepolicy.Key {
+	t.Helper()
+	mux, ok := router.(*chi.Mux)
+	if !ok {
+		t.Fatal("buildRouter must return a *chi.Mux")
+	}
+	var keys []routepolicy.Key
+	walk := func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// The router refuses QUERY before any route (query_method_test.go).
+		if method != "QUERY" {
+			keys = append(keys, routepolicy.Key{Method: method, Pattern: pattern})
+		}
+		return nil
+	}
+	if err := chi.Walk(mux, walk); err != nil {
+		t.Fatalf("walk router: %v", err)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+	return keys
 }

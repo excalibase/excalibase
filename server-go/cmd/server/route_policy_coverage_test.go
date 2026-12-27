@@ -8,11 +8,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/adminaccess"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
-	"github.com/go-chi/chi/v5"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -461,28 +459,6 @@ func (s *policyTokenStore) DeleteToken(_ context.Context, hash string) error {
 
 func (s *policyTokenStore) UpdateTokenExpiry(context.Context, string, *time.Time) error { return nil }
 func (s *policyTokenStore) TouchTokenLastUsed(context.Context, string, time.Time) error { return nil }
-
-// mountedRoutes returns every method + pattern the router registers.
-func mountedRoutes(t *testing.T, router http.Handler) []routepolicy.Key {
-	t.Helper()
-	mux, ok := router.(*chi.Mux)
-	if !ok {
-		t.Fatal("buildRouter must return a *chi.Mux")
-	}
-	var keys []routepolicy.Key
-	walk := func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		// The router refuses QUERY before any route (query_method_test.go).
-		if method != "QUERY" {
-			keys = append(keys, routepolicy.Key{Method: method, Pattern: pattern})
-		}
-		return nil
-	}
-	if err := chi.Walk(mux, walk); err != nil {
-		t.Fatalf("walk router: %v", err)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
-	return keys
-}
 
 // TestEveryMountedRouteHasAPolicyRow is the guard: a route mounted without a
 // row fails here, and a row left behind by a deleted route fails here too.
