@@ -857,6 +857,7 @@ jobs:
       - name: Compile the integration tests into the build cache
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
+        timeout-minutes: 15
         run: go test -tags=integration -race -cover -exec true ./internal/... ./pkg/... ./cmd/...
       # Saved before the next step, which builds without -race and would make the cache a third larger.
       - name: Keep the Go build cache of main
