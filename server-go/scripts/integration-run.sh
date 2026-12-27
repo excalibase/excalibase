@@ -20,16 +20,22 @@ alone=" ${SHARD_ALONE-./internal/dockerapps} "
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 rc=0 unit=0 profiles=()
+# go test starts each test binary through this, so a unit can say how long it compiled before its first one.
+# shellcheck disable=SC2016 # expanded by the script it writes
+printf '#!/bin/sh\n[ -e "$SHARD_FIRST_BINARY" ] || date +%%s > "$SHARD_FIRST_BINARY"\nexec "$@"\n' > "$work/first-binary"
+chmod +x "$work/first-binary"
 
 run_unit() {
-  local unit=$1 pkgs=$2 count=$3 started=$SECONDS status=0
+  local unit=$1 pkgs=$2 count=$3 started=$SECONDS status=0 epoch compiled=
   shift 3
+  epoch=$(date +%s)
   # shellcheck disable=SC2086
-  go test "$@" $pkgs > "$work/$unit.log" 2>&1 || status=1
+  SHARD_FIRST_BINARY="$work/$unit.first" go test -exec "$work/first-binary" "$@" $pkgs > "$work/$unit.log" 2>&1 || status=1
+  [[ ! -s "$work/$unit.first" ]] || compiled=", first test binary after $(($(< "$work/$unit.first") - epoch)) s"
   echo "$status" > "$work/$unit.rc"
   {
     flock 9
-    echo "::group::shard $shard unit $unit: $pkgs ($count tests), $((SECONDS - started)) s"
+    echo "::group::shard $shard unit $unit: $pkgs ($count tests), $((SECONDS - started)) s$compiled"
     cat "$work/$unit.log"
     echo "::endgroup::"
     [[ $status -eq 0 ]] || echo "unit $unit FAILED: $pkgs"

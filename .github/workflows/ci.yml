@@ -852,6 +852,12 @@ jobs:
       # Every test without the integration build tag runs here, once, and nowhere else. Its coverage is added to
       # the shards' in the go-integration job, which holds the 70% gate.
       - run: go test ./internal/... ./pkg/... -race -cover -coverprofile=coverage-unit.out -count=1 -timeout 15m
+      # The shards also compile packages only the integration tests need. Built here and run by `true`, so the
+      # week's cache holds them too (EXC-1343).
+      - name: Compile the integration tests into the build cache
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: go test -tags=integration -race -cover -exec true ./internal/... ./pkg/... ./cmd/...
       # Saved before the next step, which builds without -race and would make the cache a third larger.
       - name: Keep the Go build cache of main
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
@@ -1079,47 +1085,11 @@ jobs:
         # tool advisory, Vitest, not shipped in the app bundle).
         run: cd frontend && npm ci && npm audit --audit-level=critical
 
-  # EXC-880: the shards' testcontainers images are pulled once here, not once per shard at the same moment.
-  go-integration-images:
-    name: Go Integration images
-    runs-on: ubuntu-24.04
-    # Beside the lint, not after it: the shards wait for both.
-    needs: [changes]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: read
-    env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Log in to ghcr.io
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Pull the testcontainers images once
-        run: sh deploy/ci/third-party-images.sh save go-integration third-party-go-integration.tar.gz
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: third-party-go-integration
-          path: third-party-go-integration.tar.gz
-          retention-days: 1
-          compression-level: 0
-
   go-integration-shard:
     name: Go Integration shard ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    needs: [changes, go-lint, go-integration-images]
+    # Not behind Go Lint: the required check below waits for both (EXC-1343).
+    needs: [changes]
     permissions:
       contents: read
       packages: read
@@ -1160,13 +1130,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: third-party-go-integration
-          path: ${{ runner.temp }}/third-party
-      - name: Load the testcontainers images
-        working-directory: .
-        run: sh deploy/ci/third-party-images.sh load go-integration "$RUNNER_TEMP/third-party/third-party-go-integration.tar.gz"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
@@ -1198,7 +1161,16 @@ jobs:
         # cut into pieces by test name, so no -run regex nears the argument limit.
         # -tags integration is the only build that runs the store + handler
         # suites, so coverage is measured here (coverage-N.out, merged per shard).
-        run: scripts/integration-run.sh ${{ matrix.shard }} 4
+        # EXC-1343: the part pulls its images itself while the tests compile; a test that is ahead of the
+        # pull joins the same download. An image that cannot be had is named in an error line, and the test
+        # that needs it fails. A fork PR has no mirror and pulls from Docker Hub anonymously, same retries.
+        run: |
+          timeout 20m sh ../deploy/ci/third-party-images.sh pull go-integration ${{ matrix.shard == 1 && 'project-image' || '' }} &
+          pull=$!
+          rc=0
+          scripts/integration-run.sh ${{ matrix.shard }} 4 || rc=$?
+          wait "$pull" || echo "::warning::not every image was pulled ahead of the tests"
+          exit "$rc"
       # EXC-1083: the superuser's extension installs, on the published project
       # image of the catalogue's major 17. The other image tests stay with the
       # image publish workflow.
@@ -1220,20 +1192,20 @@ jobs:
           path: server-go/coverage-${{ matrix.shard }}.out
 
   go-integration:
-    # The required check: passes only when every shard passed, and gates the
-    # coverage of the shards together.
+    # The required check: passes only when the lint, the unit tests and every
+    # shard passed, and gates the coverage of the shards together.
     name: Go Integration (testcontainers)
     runs-on: ubuntu-24.04
-    needs: [changes, go-test, go-integration-shard]
+    needs: [changes, go-lint, go-test, go-integration-shard]
     # !cancelled(): a failed shard must fail this check, not skip it.
     if: ${{ !cancelled() && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true') }}
     defaults:
       run:
         working-directory: server-go
     steps:
-      - name: Every shard passed
-        if: needs.go-integration-shard.result != 'success' || needs.go-test.result != 'success'
-        run: echo "integration shards ${{ needs.go-integration-shard.result }}, unit tests ${{ needs.go-test.result }}" && exit 1
+      - name: Lint, unit tests and every shard passed
+        if: needs.go-lint.result != 'success' || needs.go-integration-shard.result != 'success' || needs.go-test.result != 'success'
+        run: echo "lint ${{ needs.go-lint.result }}, integration shards ${{ needs.go-integration-shard.result }}, unit tests ${{ needs.go-test.result }}" && exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

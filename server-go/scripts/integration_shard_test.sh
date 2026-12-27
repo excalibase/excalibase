@@ -136,6 +136,9 @@ cp "$here/integration-run.sh" "$merge" "$runner/scripts/"
 printf '#!/usr/bin/env bash\nprintf "run\\t./internal/a\\t^(TestA)$\\t1\\nrun\\t./internal/b\\t^(TestB)$\\t1\\nrun\\t./internal/c\\t^(TestC)$\\t1\\npkgs\\t./internal/d ./internal/e\\t^(TestD|TestE)$\\t2\\n"\n' > "$runner/scripts/integration-shard.sh"
 cat > "$runner/bin/go" <<'GO'
 #!/usr/bin/env bash
+# Like go test -exec: each test binary is started through the given program.
+previous=
+for arg in "$@"; do [[ $previous == -exec ]] && "$arg" true; previous=$arg; done
 touch "$FAKE_NOW/$$"; ls "$FAKE_NOW" | wc -l >> "$FAKE_NOW.most"; sleep 0.3
 echo "$(ls "$FAKE_NOW" | wc -l) $*" >> "$FAKE_NOW.who"
 for arg in "$@"; do [[ $arg == -coverprofile=* ]] && printf 'mode: atomic\n%s:1.1,2.2 1 1\n' "${!#}" > "${arg#*=}"; done
@@ -147,6 +150,7 @@ run_shard() { rm -f "$work/now.most"; PATH="$runner/bin:$PATH" FAKE_NOW="$work/n
 for side in 1 3; do
   out=$(run_shard none "$side" 2>&1) || fail "a green shard failed with $side side by side: $out"
   [[ $(grep -c '^::group::' <<< "$out") -eq 4 ]] || fail "not every unit ran with $side side by side: $out"
+  [[ $(grep -cE '^::group::.*, first test binary after [0-9]+ s' <<< "$out") -eq 4 ]] || fail "a unit does not say how long it compiled: $out"
   [[ $(grep -vc '^mode' "$runner/coverage-2.out") -eq 4 ]] || fail "a unit's coverage is missing with $side side by side"
   [[ $(sort -n "$work/now.most" | tail -1) -le $side ]] || fail "more than $side units ran at once"
 done
