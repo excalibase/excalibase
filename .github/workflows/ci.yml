@@ -84,6 +84,7 @@ jobs:
               - 'server-go/internal/k8s/deno_fence.ts'
             ci:
               - '.github/workflows/**'
+              - 'deploy/ci/**'
               - 'scripts/cve-watch/**'
               - 'tests/cve-watch/**'
               - 'scripts/guard-release-tag.sh'
