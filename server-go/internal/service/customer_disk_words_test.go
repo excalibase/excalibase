@@ -39,7 +39,7 @@ func TestCustomerDisk_APaidMySQLWarningNamesGrowingTheDisk(t *testing.T) {
 	lab := newDiskLab(t, "owner@example.test")
 	lab.inst.DBType, lab.inst.Tier = domain.MySQL, domain.Standard
 	lab.pass(91)
-	const way = "You can also make the disk larger in Project settings, or move to a bigger plan."
+	const way = "You can also make the disk larger in Project settings, up to the largest your plan allows, or move to a bigger plan."
 	for _, alert := range lab.alerts.GetActiveAlertsForProject("p1") {
 		if !strings.Contains(alert.Message, way) {
 			t.Errorf("%s: %q", alert.Metric, alert.Message)
@@ -72,5 +72,50 @@ func TestCustomerDisk_ASingleHostMySQLIsNotToldToGrowItsDisk(t *testing.T) {
 		if strings.Contains(mail.TextBody, "disk larger") {
 			t.Errorf("%s:\n%s", mail.Subject, mail.TextBody)
 		}
+	}
+}
+
+// EXC-1244: each mail advises only what its database can do.
+func TestCustomerDisk_MailsAdviseOnlyWhatTheDatabaseCanDo(t *testing.T) {
+	level := 90.0
+	ownData := domain.Alert{Metric: diskCriticalMetric, Threshold: &level, Message: dataDiskPrefix + " 90% of its plan's disk"}
+	connections := domain.Alert{Metric: connectionsMetric}
+	cases := map[string]struct {
+		inst        domain.DatabaseInstance
+		alert       domain.Alert
+		says, never string
+	}{
+		"paid disk, only up to the plan's largest":     {domain.DatabaseInstance{Tier: domain.Standard}, ownData, "up to the largest your plan allows", "bigger disk"},
+		"single host Postgres own data":                {domain.DatabaseInstance{Tier: domain.Standard, DeploymentMode: domain.ModeDocker}, ownData, "Drop or empty", "disk larger"},
+		"single host DocumentDB":                       {domain.DatabaseInstance{Tier: domain.Enterprise, DeploymentMode: domain.ModeDocker, DocumentDB: true}, ownData, "Drop a collection", "plan"},
+		"MySQL connections are the same on every plan": {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Free}, connections, "connection pool", "plan"},
+		"Postgres connections":                         {domain.DatabaseInstance{Tier: domain.Free}, connections, "a plan that allows more connections", "disk"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := noticeText(tc.alert, &tc.inst).advice
+			if !strings.Contains(got, tc.says) || strings.Contains(got, tc.never) {
+				t.Errorf("want %q and never %q:\n%s", tc.says, tc.never, got)
+			}
+		})
+	}
+}
+
+func TestCustomerDisk_MySQLAlertNamesOnlyTheWaysOutItHas(t *testing.T) {
+	cases := map[string]struct {
+		inst        domain.DatabaseInstance
+		says, never string
+	}{
+		"paid":        {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Standard}, "up to the largest your plan allows", "%"},
+		"Free":        {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Free}, "You can also move to a bigger plan.", "disk larger"},
+		"single host": {domain.DatabaseInstance{DBType: domain.MySQL, Tier: domain.Standard, DeploymentMode: domain.ModeDocker}, "Need help?", "bigger plan"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := diskMessage(&tc.inst, 90)
+			if !strings.Contains(got, tc.says) || strings.Contains(strings.Replace(got, "90% full", "", 1), tc.never) {
+				t.Errorf("want %q and never %q:\n%s", tc.says, tc.never, got)
+			}
+		})
 	}
 }
