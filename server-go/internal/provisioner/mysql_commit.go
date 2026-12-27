@@ -41,6 +41,7 @@ const statementClientGraceSeconds = 5
 const (
 	readClusterFmt     = "read MySQL cluster: %w"
 	mysqlClient        = "mysql"
+	timeoutCommand     = "timeout"
 	mysqlBatchFlag     = "--batch"
 	mysqlSkipNamesFlag = "--skip-column-names"
 )
@@ -59,23 +60,20 @@ const (
 const mysqlCommitProbeSQL = "SELECT variable_name, variable_value FROM performance_schema.global_variables " +
 	"WHERE variable_name IN ('" + semiSyncEnabled + "', '" + semiSyncWaitCount + "') " +
 	"UNION ALL SELECT variable_name, variable_value FROM performance_schema.global_status " +
-	"WHERE variable_name = 'Rpl_semi_sync_master_clients'"
+	"WHERE variable_name IN ('Rpl_semi_sync_master_clients', 'Rpl_semi_sync_master_status')"
 
 // canCommit decides from the probe's answer. The primary commits when it does
-// not wait for copies, or when at least as many copies as it waits for are
-// connected: with 3 copies one may be down. The Healthy condition is not asked:
+// not wait for copies (semi-sync off, or its status OFF, as while new copies
+// fill), or when at least as many copies as it waits for are connected: with 3 copies one may be down. The Healthy condition is not asked:
 // it is stale right after the copies change and false with one copy down
 // although writes work.
 func canCommit(out string) (bool, error) {
-	values := map[string]string{}
-	for _, line := range strings.Split(out, "\n") {
-		name, value, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if ok {
-			values[strings.ToLower(name)] = strings.TrimSpace(value)
-		}
-	}
+	values := mysqlVariables(out)
 	switch strings.ToUpper(values[semiSyncEnabled]) {
 	case "", "OFF", "0":
+		return true, nil
+	}
+	if strings.EqualFold(values[semiSyncStatus], "OFF") {
 		return true, nil
 	}
 	waitFor, err := strconv.Atoi(values[semiSyncWaitCount])
@@ -108,7 +106,7 @@ func (p *MySQLProvisioner) PrimaryCanCommit(ctx context.Context, namespace, proj
 	askCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
 	defer cancel()
 	out, err := dbscript.MySQL(askCtx, mysqlCommitProbeSQL+"\n", func(ctx context.Context, script string) (string, error) {
-		cmd := []string{"timeout", strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", script}
+		cmd := []string{timeoutCommand, strconv.Itoa(limit), mysqlClient, "--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", script}
 		return p.client.ExecInPod(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd)
 	})
 	if err != nil {

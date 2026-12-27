@@ -227,11 +227,19 @@ function Danger({ project }: { readonly project: DatabaseInstance }) {
   );
 }
 
-// The project reads Active while its disk cannot grow, so the overview says it.
-function DiskGrowNotice({ project }: { readonly project: DatabaseInstance }) {
+// The project reads Active while its disk cannot grow or its copies fill, so the overview says it.
+function ClusterNotices({ project }: { readonly project: DatabaseInstance }) {
   // A single host has no cluster to read.
   const readable = project.status === 'ACTIVE' && !project.noDatabase && project.deploymentMode !== 'docker';
   const { data } = useClusterSettings(project.projectId, readable);
+  if (data?.copiesFilling) {
+    return (
+      <div role="status" aria-label="New copies are still filling" className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-text-primary">
+        <p className="font-semibold">New copies are still filling</p>
+        <p>Until the new copies are full, they do not yet protect your newest writes.</p>
+      </div>
+    );
+  }
   if (!data?.diskGrowFailed) return null;
   return (
     <div role="alert" className="space-y-1 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-text-primary">
@@ -249,7 +257,7 @@ export function DbOverviewTab({ project }: { readonly project: DatabaseInstance 
         <Link to={`/project/${project.projectId}/sql`} className="btn">Open SQL editor</Link>
         <Link to={`/project/${project.projectId}/schema`} className="btn">Schema</Link>
       </nav>
-      <DiskGrowNotice project={project} />
+      <ClusterNotices project={project} />
       <LiveState project={project} />
       <RetryFailedCard project={project} />
       <LastBackup projectId={project.projectId} />

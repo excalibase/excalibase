@@ -19,8 +19,8 @@ var (
 	// ErrCopiesAbovePlan refuses more copies than the plan allows one database.
 	ErrCopiesAbovePlan = errors.New("the plan does not allow that many copies of one database")
 	// ErrWritePauseNotAccepted refuses growing a MySQL database until the caller has agreed to the
-	// write pause and to the one-way change (owner question Q7 is still open).
-	ErrWritePauseNotAccepted = errors.New("growing a MySQL database may make writes stall while the new copies fill, and we cannot remove copies afterwards; repeat the request with acceptWritePause set to accept both")
+	// write pause and to the one-way change.
+	ErrWritePauseNotAccepted = errors.New("Growing a MySQL database pauses writes for about 15 seconds, sometimes longer, when its primary is switched. Until the new copies are full, new rows may be on one disk only. If the primary restarts while they fill, writes stop until they are full, which takes longer the more data there is. Copies cannot be removed afterwards. Repeat the request with acceptWritePause set to true to accept this.")
 	// ErrCopiesNotReady refuses a MySQL password change while the primary cannot commit because copies are being added.
 	ErrCopiesNotReady = provisioner.ErrCopiesNotReady
 	// ErrCopiesSingleHost refuses more than one copy on a single Docker or Podman host (ADR 0038).

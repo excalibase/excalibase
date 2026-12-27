@@ -20,7 +20,9 @@ func setupMySQLCopiesTest(t *testing.T) (*ProvisioningService, *storage.FileSyst
 	withHA(svc)
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = roomyNodes(3)
-	return svc, store, mock, provisionMySQL(t, svc, store, "")
+	inst := provisionMySQL(t, svc, store, "")
+	fakeSemiSyncOn(mock)
+	return svc, store, mock, inst
 }
 
 func runningMySQLCopies(t *testing.T, mock *k8s.MockClient, inst *domain.DatabaseInstance) int64 {
@@ -181,17 +183,18 @@ func TestSetCopies_MySQLRecordFailureLeavesTheClusterAndTheBudgetAlone(t *testin
 	if got := runningMySQLCopies(t, mock, inst); got != 1 {
 		t.Errorf("replicas = %d: the cluster must not grow when the count cannot be recorded", got)
 	}
-	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 1 {
-		t.Errorf("restored = %+v, want the one copy put back", reserver.restored)
+	// Put back, and written down again by the look that follows.
+	if len(reserver.restored) == 0 || reserver.held.Copies != 1 {
+		t.Errorf("restored = %+v, held %+v, want one copy held", reserver.restored, reserver.held)
 	}
 }
 
 func TestSetCopies_MySQLFailedPatchUndoesTheRecordAndSaysWhenItCannot(t *testing.T) {
 	svc, store, mock, inst := setupMySQLCopiesTest(t)
-	mock.UpdateCRDError = errors.New("conflict")
+	svc.k8sClient = failingGrowth{MockClient: mock}
 	svc.store = &copiesRecorderFailing{copiesStore: svc.store.(copiesStore), failFrom: 2}
 	err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause)
-	if err == nil || !strings.Contains(err.Error(), "write refused") || !strings.Contains(err.Error(), "conflict") {
+	if err == nil || !strings.Contains(err.Error(), "write refused") || !strings.Contains(err.Error(), "did not answer") {
 		t.Fatalf("a patch that fails and a record that cannot be undone must both be reported: %v", err)
 	}
 	if again, _ := store.FindByProjectID(inst.ProjectID); *again.Copies != 3 {
@@ -217,7 +220,7 @@ func TestSetCopies_MySQLGrowthNeedsTheWritePauseAccepted(t *testing.T) {
 	if !errors.Is(err, ErrWritePauseNotAccepted) {
 		t.Fatalf("err = %v, want ErrWritePauseNotAccepted", err)
 	}
-	for _, words := range []string{"writes stall", "cannot remove"} {
+	for _, words := range []string{"about 15 seconds, sometimes longer", "may be on one disk only", "writes stop until they are full", "cannot be removed", "acceptWritePause set to true"} {
 		if !strings.Contains(err.Error(), words) {
 			t.Errorf("the refusal must say %q: %v", words, err)
 		}

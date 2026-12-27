@@ -163,6 +163,11 @@ func writeClusterError(w http.ResponseWriter, projectID, what, failed string, er
 		httpError(w, k8s.ErrVolumeExpansionUnsupported.Error()+" on this platform", status)
 		return
 	}
+	if errors.Is(err, service.ErrWritePauseNotAccepted) {
+		// Written for the customer and longer than safeError keeps: they accept it whole.
+		httpError(w, service.ErrWritePauseNotAccepted.Error(), status)
+		return
+	}
 	httpError(w, safeError(err), status)
 }
 
@@ -176,7 +181,7 @@ func clusterChangeStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, service.ErrServerlessPostgresOnly):
 		return http.StatusBadRequest
-	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), errors.Is(err, service.ErrRestartNotAccepted), isCopiesConflict(err), isReaderLoginConflict(err):
+	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), errors.Is(err, service.ErrRestartNotAccepted), errors.Is(err, service.ErrCopiesNotPrepared), isCopiesConflict(err), isReaderLoginConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrStorageAbovePlan), errors.Is(err, service.ErrTierNotOrgPlan),
 		errors.Is(err, service.ErrDiskAbovePlanMax), errors.Is(err, service.ErrTierParametersOutOfBounds),

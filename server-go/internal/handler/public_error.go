@@ -30,6 +30,7 @@ var publicSentinels = []error{
 	storage.ErrProjectStatusChanged,
 	service.ErrProjectNotActive,
 	service.ErrCopiesNotReady,
+	service.ErrCopiesNotPrepared,
 	service.ErrReplicaReadOnly,
 	service.ErrReplicaNeedsReaderLogin,
 	service.ErrSourceStreams,

@@ -33,6 +33,9 @@ const warnPersistFmt = "WARN: failed to persist instance state: %v"
 type ProvisioningService struct {
 	serverlessParts
 	restoreWriteParts
+	// copiesOverdue hears which databases' copies have filled too long (EXC-1012); overdueSaid logs each once.
+	copiesOverdue func(projects []string)
+	overdueSaid   sync.Map
 	// ownerApply bounds the wait for CloudNativePG to re-apply a changed owner password; zero takes the defaults.
 	ownerApply ownerApplyWait
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
@@ -235,17 +238,6 @@ func (s *ProvisioningService) SetVault(v vaultclient.VaultClient) {
 // watchers unauthenticated, which the bus accepts because it does not check credentials.
 func (s *ProvisioningService) SetNatsCredentialMinter(m *NatsCredentialMinter) {
 	s.natsCreds = m
-}
-
-func (s *ProvisioningService) SetPublicationName(name string) {
-	s.publicationName = name
-}
-
-func (s *ProvisioningService) PublicationName() string {
-	if s.publicationName == "" {
-		return "cdc_watcher_pub"
-	}
-	return s.publicationName
 }
 
 func (s *ProvisioningService) SetOrgStore(os storage.OrgStore) {

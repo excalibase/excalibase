@@ -19,6 +19,8 @@ export interface ClusterSettings {
   instances: number;
   // True while a bigger disk could not be added to a copy of the database (EXC-1191).
   diskGrowFailed?: boolean;
+  // True while a MySQL database's new copies are not yet full (EXC-1012).
+  copiesFilling?: boolean;
   // The most copies one database may run on the organization's plan; 0 while choosing copies is off (EXC-952).
   maxCopies: number;
   // True for a one-copy database made before the one-per-machine rule was set at its first copy: growing it restarts the primary once (EXC-1025).
@@ -45,7 +47,7 @@ export const DISK_GROW_POLL_MS = 15_000;
 
 export const useClusterSettings = (projectId: string, enabled: boolean) =>
   useQuery({
-    refetchInterval: (query) => (query.state.data?.diskGrowFailed ? DISK_GROW_POLL_MS : false),
+    refetchInterval: (query) => (query.state.data?.diskGrowFailed || query.state.data?.copiesFilling ? DISK_GROW_POLL_MS : false),
     queryKey: settingsKey(projectId),
     queryFn: async () => (await api.get<ClusterSettings>(`/provision/${projectId}/cluster`)).data,
     enabled: enabled && !!projectId,

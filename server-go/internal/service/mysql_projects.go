@@ -458,36 +458,6 @@ func (s *ProvisioningService) planMySQLDisk(ctx context.Context, inst *domain.Da
 	return plan.StorageSize, nil
 }
 
-// mysqlClusterSettings is the plan a MySQL cluster runs: its instances,
-// resources and disk. It has no tunable Postgres settings.
-func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *domain.DatabaseInstance) (*ClusterSettings, error) {
-	tier, err := s.tierConfig(ctx, inst.Tier)
-	if err != nil {
-		return nil, err
-	}
-	orgTier, err := s.orgTier(ctx, inst.OrgID)
-	if err != nil {
-		return nil, err
-	}
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
-	if err != nil {
-		return nil, fmt.Errorf(errGetCRDFmt, err)
-	}
-	disk, err := k8s.MySQLPlanDisk(cluster)
-	if err != nil {
-		return nil, err
-	}
-	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
-	cpu, memory := k8s.MySQLClusterResources(cluster)
-	return &ClusterSettings{
-		ProjectID: inst.ProjectID, Tier: inst.Tier, OrgTier: orgTier,
-		StorageSize: disk.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
-		Instances: instances, CopiesWaitingForRoom: s.copiesWaitingForRoom(ctx, inst, k8s.MySQLPodSelector(inst.Infra)), CPU: cpu, Memory: memory,
-		Parameters: map[string]string{}, TunableParameters: []string{},
-		DiskGrowFailed: s.diskGrowFailed(ctx, inst, "app.kubernetes.io/created-by=moco,app.kubernetes.io/instance="+cluster.GetName()),
-	}, nil
-}
-
 // planDiskOf is the disk a MySQL plan change keeps reserved: the one recorded
 // for the project, or the plan's start when none is.
 func planDiskOf(inst *domain.DatabaseInstance, plan config.TierConfig) string {

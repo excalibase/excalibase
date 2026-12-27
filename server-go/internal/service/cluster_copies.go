@@ -256,7 +256,7 @@ func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.Dat
 	}
 	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, copies, inst.Status); err != nil {
 		putBack()
-		return errors.Join(fmt.Errorf("record %d copies: %w", copies, err), revertCluster())
+		return errors.Join(fmt.Errorf(errRecordCopiesFmt, copies, err), revertCluster())
 	}
 	return nil
 }
