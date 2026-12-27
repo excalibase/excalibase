@@ -62,7 +62,7 @@ func TestNoRouteRefusesMySQLWhileItsServiceHandlesIt(t *testing.T) {
 	}
 }
 
-// methodsIn calls visit for every method declared in the package at dir.
+// methodsIn calls visit for every pointer-receiver method declared in the package at dir.
 func methodsIn(t *testing.T, dir string, visit func(receiver string, fn *ast.FuncDecl)) {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -78,17 +78,27 @@ func methodsIn(t *testing.T, dir string, visit func(receiver string, fn *ast.Fun
 			t.Fatal(err)
 		}
 		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv == nil || fn.Body == nil {
-				continue
-			}
-			if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); ok {
-				if ident, ok := star.X.(*ast.Ident); ok {
-					visit(ident.Name, fn)
-				}
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil && receiverOf(fn) != "" {
+				visit(receiverOf(fn), fn)
 			}
 		}
 	}
+}
+
+// receiverOf is the type a pointer-receiver method belongs to, or "".
+func receiverOf(fn *ast.FuncDecl) string {
+	if fn.Recv == nil {
+		return ""
+	}
+	star, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return ""
+	}
+	ident, ok := star.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return ident.Name
 }
 
 // mysqlCasesOfTheService names the ProvisioningService methods that ask for domain.MySQL.
