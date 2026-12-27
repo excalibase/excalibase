@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lib/pq"
@@ -15,8 +17,9 @@ import (
 
 // Starting a server costs far more than most of these tests, so a test that only needs an empty one borrows it. A
 // server goes to the next test only when it is back in exactly the state a new one has; anything else, and every
-// server of a failed test, is thrown away. The server's log and disk are not cleaned: a test that reads them starts
-// its own with startRolePostgres.
+// server of a failed test, is thrown away. The server's log, disk, processes inside the container, statistics and log
+// positions are not cleaned: a test that reads them, or starts something in the container, starts its own with
+// startRolePostgres.
 
 // serverFingerprintSQL is everything a server holds beside the contents of the test's own database.
 const serverFingerprintSQL = `SELECT concat_ws(E'\n',
@@ -28,30 +31,43 @@ const serverFingerprintSQL = `SELECT concat_ws(E'\n',
 	(SELECT string_agg(concat_ws(':', spcname, spcowner::regrole, spcacl, spcoptions), ',' ORDER BY spcname) FROM pg_tablespace),
 	(SELECT string_agg(concat_ws(':', sourcefile, name, setting), ',' ORDER BY sourcefile, seqno) FROM pg_file_settings),
 	(SELECT string_agg(to_jsonb(h)::text, ',' ORDER BY line_number) FROM pg_hba_file_rules h),
+	(SELECT string_agg(to_jsonb(i)::text, ',' ORDER BY line_number) FROM pg_ident_file_mappings i),
+	(SELECT string_agg(concat_ws(':', name, setting, pending_restart), ',' ORDER BY name) FROM pg_settings),
 	(SELECT string_agg(to_jsonb(p)::text, ',' ORDER BY parname) FROM pg_parameter_acl p),
 	(SELECT string_agg(description, ',' ORDER BY description) FROM pg_shdescription),
 	(SELECT string_agg(label, ',' ORDER BY label) FROM pg_shseclabel),
 	(SELECT count(*) FROM pg_replication_slots), (SELECT count(*) FROM pg_replication_origin),
-	(SELECT count(*) FROM pg_subscription), (SELECT count(*) FROM pg_prepared_xacts))`
+	(SELECT count(*) FROM pg_subscription), (SELECT count(*) FROM pg_prepared_xacts),
+	(SELECT count(*) FROM pg_stat_replication))`
 
 // databaseFingerprintSQL is what a test may have left in the databases that stay: postgres, and template1, which
-// every new database is copied from.
-const databaseFingerprintSQL = `SELECT concat_ws(E'\n',
-	(SELECT string_agg(concat_ws(':', nspname, nspowner::regrole, nspacl), ',' ORDER BY nspname) FROM pg_namespace WHERE nspname !~ '^pg_(toast_)?temp_'),
-	(SELECT string_agg(extname, ',' ORDER BY extname) FROM pg_extension),
-	(SELECT count(*) FROM pg_class WHERE oid >= 16384), (SELECT count(*) FROM pg_proc WHERE oid >= 16384),
-	(SELECT count(*) FROM pg_type WHERE oid >= 16384), (SELECT count(*) FROM pg_event_trigger),
-	(SELECT count(*) FROM pg_default_acl), (SELECT count(*) FROM pg_foreign_server),
-	(SELECT md5(string_agg(oid::text || relacl::text, ',' ORDER BY oid)) FROM pg_class WHERE relacl IS NOT NULL),
-	(SELECT md5(string_agg(oid::text || proacl::text, ',' ORDER BY oid)) FROM pg_proc WHERE proacl IS NOT NULL))`
+// every new database is copied from. A catalog row that is added, removed or altered (rights and comments too) gets a
+// new xmin or leaves one out, also when the object is a built-in one.
+var databaseFingerprintSQL = func() string {
+	catalogs := strings.Fields(`pg_namespace pg_class pg_attribute pg_attrdef pg_constraint pg_proc pg_aggregate pg_type pg_enum pg_range
+		pg_operator pg_opclass pg_opfamily pg_am pg_amop pg_amproc pg_cast pg_collation pg_conversion pg_language pg_transform
+		pg_extension pg_rewrite pg_trigger pg_event_trigger pg_policy pg_default_acl pg_init_privs pg_description
+		pg_publication pg_statistic_ext pg_ts_config pg_ts_config_map pg_ts_dict pg_ts_parser pg_ts_template
+		pg_foreign_data_wrapper pg_foreign_server pg_user_mapping pg_largeobject_metadata`)
+	parts := make([]string, len(catalogs))
+	for i, catalog := range catalogs {
+		parts[i] = fmt.Sprintf(`(SELECT '%[1]s ' || count(*) || ' ' || coalesce(md5(string_agg(xmin::text, ',' ORDER BY xmin::text)), '') FROM %[1]s)`, catalog)
+	}
+	// A session that used a temporary table leaves its empty schema behind, which is no change.
+	parts[0] = strings.TrimSuffix(parts[0], ")") + ` WHERE nspname !~ '^pg_(toast_)?temp_')`
+	return `SELECT concat_ws(E'\n', ` + strings.Join(parts, ", ") + `)`
+}()
 
 type sharedServer struct {
 	*rolePostgres
 	clean string
 }
 
-// idleServers are the servers no test holds. The tests of this package run one after another.
-var idleServers []*sharedServer
+// idleServers are the servers no test holds. A server is in the list or with one test, also for parallel tests.
+var (
+	idleServers []*sharedServer
+	idleMu      sync.Mutex
+)
 
 func init() {
 	atExit = append(atExit, func() {
@@ -78,7 +94,7 @@ func borrowRolePostgres(t *testing.T) *rolePostgres {
 		if !t.Failed() {
 			err := server.reset()
 			if err == nil {
-				idleServers = append(idleServers, server)
+				giveIdleServer(server)
 				return
 			}
 			fmt.Fprintf(os.Stderr, "%s: its server is not used again: %v\n", t.Name(), err)
@@ -88,7 +104,15 @@ func borrowRolePostgres(t *testing.T) *rolePostgres {
 	return server.rolePostgres
 }
 
+func giveIdleServer(server *sharedServer) {
+	idleMu.Lock()
+	defer idleMu.Unlock()
+	idleServers = append(idleServers, server)
+}
+
 func takeIdleServer() *sharedServer {
+	idleMu.Lock()
+	defer idleMu.Unlock()
 	if len(idleServers) == 0 {
 		return nil
 	}
@@ -185,22 +209,42 @@ func TestBorrowedServerIsAsNewOrIsNotUsedAgain(t *testing.T) {
 	cases := []struct {
 		name, sql string
 		again     bool
+		database  string // where the statements run; app when empty
 	}{
-		{"nothing", "SELECT 1", true},
-		{"tables, roles and a database", "CREATE TABLE kept (id int); CREATE ROLE left_member LOGIN; CREATE ROLE left_owner; GRANT left_owner TO left_member; ALTER ROLE left_member SET work_mem = '8MB'; CREATE SCHEMA s AUTHORIZATION left_owner", true},
-		{"a second database", "CREATE DATABASE another", true},
-		{"the superuser's own password", "ALTER ROLE postgres PASSWORD 'other'", false},
-		{"the superuser's attributes", "ALTER ROLE postgres CONNECTION LIMIT 50", false},
-		{"a setting of the server", "ALTER SYSTEM SET work_mem = '8MB'", false},
-		{"membership in a built-in role", "GRANT pg_monitor TO pg_read_all_data", false},
-		{"rights on the database that stays", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC", false},
+		{"nothing", "SELECT 1", true, ""},
+		{"tables, roles and a database", "CREATE TABLE kept (id int); CREATE ROLE left_member LOGIN; CREATE ROLE left_owner; GRANT left_owner TO left_member; ALTER ROLE left_member SET work_mem = '8MB'; CREATE SCHEMA s AUTHORIZATION left_owner", true, ""},
+		{"a second database", "CREATE DATABASE another", true, ""},
+		{"the superuser's own password", "ALTER ROLE postgres PASSWORD 'other'", false, ""},
+		{"the superuser's attributes", "ALTER ROLE postgres CONNECTION LIMIT 50", false, ""},
+		{"a setting of the server", "ALTER SYSTEM SET work_mem = '8MB'", false, ""},
+		{"membership in a built-in role", "GRANT pg_monitor TO pg_read_all_data", false, ""},
+		{"rights on the database that stays", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC", false, ""},
+		{name: "a setting still running after it left the file", sql: "ALTER SYSTEM SET work_mem = '9MB';SELECT pg_reload_conf();SELECT pg_sleep(0.5);ALTER SYSTEM RESET work_mem", database: "postgres"},
+		{name: "a large object in template1", sql: "SELECT lo_create(424242)", database: "template1"},
+		{name: "an operator in template1", sql: "CREATE OPERATOR public.=== (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq)", database: "template1"},
+		{name: "a publication in postgres", sql: "CREATE PUBLICATION left_behind", database: "postgres"},
+		{name: "a changed built-in function", sql: "ALTER FUNCTION pg_catalog.lower(text) COST 7", database: "template1"},
+		{name: "rights on a type in template1", sql: "REVOKE USAGE ON TYPE int4range FROM PUBLIC", database: "template1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var first *rolePostgres
 			t.Run("change", func(t *testing.T) {
 				first = borrowRolePostgres(t)
-				first.psql(t, tc.sql)
+				if tc.database == "" {
+					first.psql(t, tc.sql)
+					return
+				}
+				db, err := (&sharedServer{rolePostgres: first}).open(tc.database)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = db.Close() }()
+				for _, statement := range strings.Split(tc.sql, ";") {
+					if _, err := db.Exec(statement); err != nil {
+						t.Fatalf("%s: %v", statement, err)
+					}
+				}
 			})
 			reused := slices.ContainsFunc(idleServers, func(s *sharedServer) bool { return s.rolePostgres == first })
 			if reused != tc.again {
@@ -216,9 +260,56 @@ func TestBorrowedServerIsAsNewOrIsNotUsedAgain(t *testing.T) {
 	}
 }
 
+// A standby is a second server in the same container, which no reset reaches.
+func TestBorrowedServerWithAStandbyIsNotUsedAgain(t *testing.T) {
+	var first *rolePostgres
+	t.Run("leave a standby", func(t *testing.T) {
+		first = borrowRolePostgres(t)
+		first.startStandby(t)
+	})
+	if slices.ContainsFunc(idleServers, func(s *sharedServer) bool { return s.rolePostgres == first }) {
+		t.Fatal("a server with a standby was given back")
+	}
+}
+
 // Two servers held at once are two servers.
 func TestBorrowedServersAreNotSharedAtTheSameTime(t *testing.T) {
 	if one, two := borrowRolePostgres(t), borrowRolePostgres(t); one == two || one.port == two.port {
 		t.Fatal("two borrowers got one server")
+	}
+}
+
+// Tests that run in parallel never get one server twice. The servers here are stand-ins that are never used.
+func TestIdleServersAreHandedOutOnce(t *testing.T) {
+	var kept []*sharedServer
+	for server := takeIdleServer(); server != nil; server = takeIdleServer() {
+		kept = append(kept, server)
+	}
+	defer func() {
+		for _, server := range kept {
+			giveIdleServer(server)
+		}
+	}()
+	const servers = 100
+	for range servers {
+		giveIdleServer(&sharedServer{})
+	}
+	taken := make(chan *sharedServer, servers)
+	var wg sync.WaitGroup
+	for range servers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			taken <- takeIdleServer()
+		}()
+	}
+	wg.Wait()
+	close(taken)
+	seen := map[*sharedServer]bool{}
+	for server := range taken {
+		if server == nil || seen[server] {
+			t.Fatal("a server was handed out twice, or one got lost")
+		}
+		seen[server] = true
 	}
 }
