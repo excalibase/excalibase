@@ -85,6 +85,8 @@ func (r *DockerBackupRunner) BasebackupTo(ctx context.Context, inst *domain.Data
 		"-z",
 		// Taken on request: do not wait out a spread checkpoint first.
 		"--checkpoint=fast",
+		// A frozen database takes the connection and never answers it: without this a pause waits without end.
+		"-d", "connect_timeout=10",
 	}
 	exec, err := r.sdk.ContainerExecCreate(ctx, inst.Namespace, container.ExecOptions{
 		Cmd:          cmd,

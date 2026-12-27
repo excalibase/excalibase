@@ -23,6 +23,8 @@ import (
 // new container's first start ends as load says: "loaded", "failed", or ""
 // (it never ends).
 type upgradeEngine struct {
+	// walPending is how many closed segments the old server has not archived.
+	walPending int
 	fakeVolumes
 	// firewallDown fails the check and every start; refuseStart only the starts,
 	// as when the firewall goes down after the check.
@@ -227,7 +229,7 @@ func (e *upgradeEngine) answer(_ context.Context, id string, cmd []string, stdin
 		e.note("switch-wal:" + c.image)
 		return "000000010000000000000003\n" + dbscript.Done + "\n", nil
 	case strings.Contains(stdin, "pg_ls_waldir"):
-		return "0\n" + dbscript.Done + "\n", nil
+		return fmt.Sprintf("%d\n%s\n", e.walPending, dbscript.Done), nil
 	case strings.Contains(stdin, "pg_prepared_xacts"):
 		return "ext\x1fapp\x1fplpgsql\next\x1fapp\x1fvector\n" + preflightDoneMarker + "\n", e.step("preflight")
 	case stdin == provisioner.FenceScript():

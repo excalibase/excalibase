@@ -67,6 +67,8 @@ type DockerBackupAdapter struct {
 	shipping sync.Map
 	// walArchived paces the wait for a closed segment to be archived.
 	walArchived provisioner.Poller
+	// archiveStuckAfter is how long a segment may wait, with none archived, before staff hear of it.
+	archiveStuckAfter time.Duration
 
 	mu sync.RWMutex
 	// hostPorts holds each project's host port (EXC-593); nil publishes on
@@ -232,7 +234,8 @@ func NewDockerBackupAdapter(cfg DockerBackupAdapterConfig) *DockerBackupAdapter 
 		keyPrefix: prefix,
 		instances: cfg.Instances,
 
-		walArchived: provisioner.NewPoller(walArchivedPoll, walArchivedLimit),
+		walArchived:       provisioner.NewPoller(walArchivedPoll, walArchivedLimit),
+		archiveStuckAfter: archiveStuckAfter,
 	}
 }
 
@@ -361,16 +364,17 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 		return BackupRef{}, fmt.Errorf("upload: %w", upErr)
 	}
 
+	// The backup is in the store, and is on record as taken before its WAL is waited for: our server may stop in
+	// the wait.
+	record.Status = "COMPLETED"
+	if err := a.records.Save(ctx, record); err != nil {
+		log.Printf("WARN: persist completed status for %s: %v", id, err)
+	}
+
 	// The segment the backup ended in is closed and shipped with it; the
 	// sweep ships the rest as they close.
 	if err := a.RefreshWALArchive(ctx, inst); err != nil {
 		log.Printf("WARN: WAL shipping after backup %s of %s: %v", id, inst.ProjectID, err)
-	}
-
-	record.Status = "COMPLETED"
-	// The backup is in the store: a caller that gave up while its WAL was waited for does not undo that.
-	if err := a.records.Save(context.WithoutCancel(ctx), record); err != nil {
-		log.Printf("WARN: persist completed status for %s: %v", id, err)
 	}
 
 	return BackupRef{

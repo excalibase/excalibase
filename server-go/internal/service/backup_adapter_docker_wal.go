@@ -56,11 +56,16 @@ var ErrWALNotArchived = errors.New("the database has not archived its latest WAL
 // errWALNotSwitched is a database that did not close a segment: stopped, still recovering, or not answering.
 var errWALNotSwitched = fmt.Errorf("%w: it did not close its WAL segment", ErrWALNotArchived)
 
-// walArchivedLimit is how long a closed segment is waited for.
+// walArchivedLimit is how long a closed segment is waited for, and walQuestionLimit one answer about it: a frozen
+// database gives none.
 const (
 	walArchivedPoll  = 200 * time.Millisecond
 	walArchivedLimit = 2 * time.Minute
+	walQuestionLimit = 10 * time.Second
 )
+
+// archiveStuckAfter is how old the oldest waiting segment is when a silent archiver counts as stuck.
+const archiveStuckAfter = 5 * time.Minute
 
 // The segment of the byte before where the switch left off: with nothing written since the last one, that position
 // is the boundary itself, and its own name is the next, still empty segment.
@@ -87,9 +92,15 @@ SELECT CASE WHEN current_setting('archive_mode') = 'off' THEN 'off' ELSE (
 // errArchiveModeOff is a database that archives nothing.
 var errArchiveModeOff = errors.New("archive_mode is off")
 
-// archiverFailingSQL says whether the last thing the archiver did was fail, or it never runs.
-const archiverFailingSQL = "SELECT current_setting('archive_mode') = 'off' OR " +
-	"coalesce(last_failed_time > coalesce(last_archived_time, '-infinity'), false) FROM pg_stat_archiver;\n"
+// archiverFailingSQL says whether the database cannot archive: the archiver never runs, the last thing it did was
+// fail, or, for a command that hangs and so fails nothing, a segment has waited long with none archived since.
+const archiverFailingSQL = `SELECT current_setting('archive_mode') = 'off'
+  OR coalesce(last_failed_time > coalesce(last_archived_time, '-infinity'), false)
+  OR (coalesce(last_archived_time < now() - interval '%[1]d milliseconds', true)
+      AND EXISTS (SELECT 1 FROM pg_ls_archive_statusdir()
+        WHERE name LIKE '%%.ready' AND modification < now() - interval '%[1]d milliseconds'))
+FROM pg_stat_archiver;
+`
 
 // errCannotArchive is a database whose closed segments stay where they are.
 var errCannotArchive = errors.New("the database cannot archive its WAL")
@@ -144,6 +155,8 @@ func (a *DockerBackupAdapter) shipHeld(ctx context.Context, inst *domain.Databas
 
 // askDatabase runs a script in the project's database.
 func askDatabase(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance, script string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, walQuestionLimit)
+	defer cancel()
 	out, err := dbscript.Psql(ctx, script, dbscript.Run(containerSQL(dc, inst.Namespace)))
 	return strings.TrimSpace(out), err
 }
@@ -155,15 +168,16 @@ func (a *DockerBackupAdapter) closeWAL(ctx context.Context, inst *domain.Databas
 	if err != nil {
 		return err
 	}
-	segment, err := askDatabase(ctx, dc, inst, switchWALSQL)
+	// The limit is for the whole of it, the switch included.
+	waiting, cancel := context.WithTimeout(ctx, a.walArchived.Timeout)
+	defer cancel()
+	segment, err := askDatabase(waiting, dc, inst, switchWALSQL)
 	if err != nil {
 		return fmt.Errorf(wrappedPair, errWALNotSwitched, err)
 	}
 	if !walFileName.MatchString(segment) {
 		return fmt.Errorf("%w: answered %q", errWALNotSwitched, segment)
 	}
-	waiting, cancel := context.WithTimeout(ctx, a.walArchived.Timeout)
-	defer cancel()
 	err = a.walArchived.WaitUntilReady(waiting, "WAL segment "+segment+" archived", func(ctx context.Context) (bool, error) {
 		pending, err := askDatabase(ctx, dc, inst, fmt.Sprintf(walPendingSQL, segment))
 		if err == nil && pending == "off" {
@@ -183,7 +197,7 @@ func (a *DockerBackupAdapter) archiving(ctx context.Context, inst *domain.Databa
 	if err != nil {
 		return err
 	}
-	failing, err := askDatabase(ctx, dc, inst, archiverFailingSQL)
+	failing, err := askDatabase(ctx, dc, inst, fmt.Sprintf(archiverFailingSQL, a.archiveStuckAfter.Milliseconds()))
 	if err != nil {
 		return fmt.Errorf("ask the database about its archiving: %w", err)
 	}

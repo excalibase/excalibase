@@ -217,3 +217,31 @@ func TestDockerAdapterRecordsABackupWhoseCallerGaveUpWaiting(t *testing.T) {
 		t.Fatalf("records = %+v, %v", listed, err)
 	}
 }
+
+// Our server may stop during the wait: the backup, which is in the store, is on record as taken before it.
+func TestDockerAdapterRecordsABackupBeforeItWaitsForTheWAL(t *testing.T) {
+	adapter, store, _, _, records := setupDockerAdapter(t)
+	adapter.walArchived = provisioner.NewPoller(time.Millisecond, 20*time.Millisecond)
+	var during []domain.BackupRecord
+	adapter.SetDockerClient(&duringTheWait{fakeDockerClientForAdapter: &fakeDockerClientForAdapter{walArchive: map[string][]byte{}},
+		look: func() { during, _ = records.ListByProject(context.Background(), "dk-1") }})
+	inst, _ := store.FindByProjectID("dk-1")
+	if _, err := adapter.TriggerManual(context.Background(), inst); err != nil {
+		t.Fatalf("TriggerManual: %v", err)
+	}
+	if len(during) != 1 || during[0].Status != backupStatusCompleted {
+		t.Fatalf("records while waiting = %+v", during)
+	}
+}
+
+type duringTheWait struct {
+	*fakeDockerClientForAdapter
+	look func()
+}
+
+func (f *duringTheWait) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+	if strings.HasPrefix(stdin, switchWALSQL) {
+		f.look()
+	}
+	return f.fakeDockerClientForAdapter.ExecInContainerStdin(ctx, id, cmd, stdin)
+}

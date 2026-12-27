@@ -16,10 +16,14 @@ import (
 // Jobs inside the database keep running: only DocumentDB has any, a customer cannot add one and none writes a
 // confirmed row, while switching them off would cancel a running one (restore_write_stop_integration_test.go).
 
+// superuserConnection gives up on a database that takes a connection and never answers it, so that no psql
+// stays behind in a frozen one (EXC-1284).
+const superuserConnection = "dbname=" + defaultPostgresSuperuser + " connect_timeout=10"
+
 // superuserSQL runs a script as the superuser, each statement on its own.
 type superuserSQL func(ctx context.Context, script string) (string, error)
 
-var superuserScriptCommand = []string{"psql", "-U", defaultPostgresSuperuser, "-d", defaultPostgresSuperuser, "-tAqX", "-v", psqlStopOnError, "-f", "-"}
+var superuserScriptCommand = []string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-tAqX", "-v", psqlStopOnError, "-f", "-"}
 
 const writeStopPollEvery = 500 * time.Millisecond
 

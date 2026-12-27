@@ -105,7 +105,8 @@ const execOutputLimit = 64 << 10
 
 // ExecInContainerStdin runs cmd with stdin fed to it and waits for it to end,
 // returning its output. A non-zero exit is an error carrying that output. The
-// input never appears in the exec's command line, which the engine logs.
+// input never appears in the exec's command line, which the engine logs. The
+// wait ends with ctx; the command itself is not stopped by that.
 func (r *RealDockerClient) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
 	create, err := r.c.ContainerExecCreate(ctx, id, container.ExecOptions{
 		Cmd: cmd, AttachStdin: true, AttachStdout: true, AttachStderr: true,
@@ -118,12 +119,19 @@ func (r *RealDockerClient) ExecInContainerStdin(ctx context.Context, id string, 
 		return "", fmt.Errorf("exec attach: %w", err)
 	}
 	defer attached.Close()
+	// The read of an exec's streams knows no context: closing the connection is what ends it.
+	stop := context.AfterFunc(ctx, attached.Close)
+	defer stop()
 	// Fed alongside the read: a command that exits early stops reading, and what
 	// it printed is the real error, not the broken pipe.
 	fed := make(chan error, 1)
 	go func() { fed <- feedExecStdin(attached, stdin) }()
 	var stdout, stderr bytes.Buffer
-	if _, err := stdcopy.StdCopy(&limitedWriter{&stdout}, &limitedWriter{&stderr}, attached.Reader); err != nil {
+	_, err = stdcopy.StdCopy(&limitedWriter{&stdout}, &limitedWriter{&stderr}, attached.Reader)
+	if ended := ctx.Err(); ended != nil {
+		return "", fmt.Errorf("exec output: %w", ended)
+	}
+	if err != nil {
 		return "", fmt.Errorf("exec output: %w", err)
 	}
 	out, err := r.execResult(ctx, create.ID, stdout.String(), stderr.String())
