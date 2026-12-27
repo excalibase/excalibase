@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -308,15 +309,17 @@ func newFullDiskPostgres(t *testing.T) *shippingPostgres {
 		t.Fatal(err)
 	}
 	password := testutil.FixturePassword("pg-wal-full")
-	container, err := testcontainers.GenericContainer(t.Context(), testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: testimages.Postgres17, Tmpfs: map[string]string{"/var/lib/postgresql": "size=260m"},
-			Env:        map[string]string{"POSTGRES_PASSWORD": password, "POSTGRES_DB": "app", "PGDATA": "/var/lib/postgresql/pg"},
-			Cmd:        []string{"postgres", "-c", "archive_mode=on", "-c", "wal_level=logical", "-c", "archive_command=false"},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(t.Context(), func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(t.Context(), testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image: testimages.Postgres17, Tmpfs: map[string]string{"/var/lib/postgresql": "size=260m"},
+				Env:        map[string]string{"POSTGRES_PASSWORD": password, "POSTGRES_DB": "app", "PGDATA": "/var/lib/postgresql/pg"},
+				Cmd:        []string{"postgres", "-c", "archive_mode=on", "-c", "wal_level=logical", "-c", "archive_command=false"},
+				WaitingFor: wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+			},
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
