@@ -8,7 +8,7 @@ type CreateReadLogin = ReturnType<typeof useCreateReadLogin>;
 interface ReadOnlyLoginCardProps {
   readonly projectId: string;
   readonly readerUsername?: string;
-  // MySQL has no cluster settings call to tell whether adding the login is on; Studio adds none for it.
+  // Studio adds no login to a MySQL project, and asks nothing for one.
   readonly engine?: string;
 }
 

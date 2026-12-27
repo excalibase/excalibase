@@ -29,4 +29,12 @@ describe('database overview, copies that are still filling (EXC-1012)', () => {
     await settle();
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
+
+  test('says so for a MySQL project', async () => {
+    const project = database({ databaseType: 'MYSQL' });
+    plane.routes['/provision/p1'] = project;
+    plane.routes['/provision/p1/cluster'] = { copiesFilling: true };
+    renderTab(<DbOverviewTab project={project} />);
+    expect(await screen.findByRole('status', { name: TITLE })).toBeInTheDocument();
+  });
 });

@@ -73,7 +73,8 @@ type ClusterSettings struct {
 	// MaxCopies is the most copies one database may run on the organization's
 	// plan; 0 while per-database copies are off, when Studio offers no choice.
 	MaxCopies int `json:"maxCopies"`
-	// GrowRestartsPrimary is true for a one-copy database made before the
+	// GrowRestartsPrimary is true for a MySQL database that can still grow (its
+	// servers restart when it does), and for a one-copy Postgres made before the
 	// one-per-server rule was set at the first copy: its first growth adds the
 	// rule, and the operator replaces the primary once (writes stop for seconds).
 	// Every other database grows without touching its primary (EXC-1025).

@@ -100,7 +100,8 @@ func (s *ProvisioningService) settleRefusedGrowth(ctx context.Context, inst *dom
 	ctx = context.WithoutCancel(ctx)
 	// Read again: what the caller holds is from before it recorded anything.
 	current, err := s.store.FindByProjectID(inst.ProjectID)
-	if err == nil {
+	// No row means the project was deleted meanwhile: there is nothing to put back.
+	if err == nil && current != nil {
 		err = s.TendCopiesFilling(ctx, current)
 	}
 	if err != nil {

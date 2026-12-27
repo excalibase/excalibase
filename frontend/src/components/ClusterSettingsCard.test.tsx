@@ -65,13 +65,26 @@ describe('ClusterSettingsCard', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p-1/cluster'));
   });
 
-  // EXC-1260: a MySQL database grows its disk here; the plan move and the settings are Postgres controls.
-  test('a MySQL project is offered the disk and nothing about Postgres', async () => {
-    renderCard(project({ databaseType: 'MYSQL' }), { ...settings, parameters: {}, tunableParameters: [] });
+  // EXC-1012: the settings of a MySQL database are read, and the card offers only what the server takes.
+  // The storage, copies and parameters changes below are refused or unfinished for MySQL in Studio.
+  test('a MySQL project is shown its disk and offered no change the server refuses', async () => {
+    renderCard(project({ databaseType: 'MYSQL' }), {
+      ...settings, storageSize: '2Gi', maxCopies: 3, instances: 1, parameters: {}, tunableParameters: [],
+    });
     const card = await screen.findByTestId('cluster-settings-card');
-    expect(await screen.findByTestId('resize-input')).toBeInTheDocument();
-    expect(card).toHaveTextContent('disk 2Gi');
-    expect(card).not.toHaveTextContent('Postgres');
+    await waitFor(() => expect(card).toHaveTextContent('disk 2Gi'));
+    expect(card).toHaveTextContent('1 instance');
+    expect(screen.queryByTestId('resize-input')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('resize-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('copies-card')).not.toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/grow|shrink|Postgres/i);
+  });
+
+  // The control of the test above: the same answer offers a Postgres project both.
+  test('a Postgres project is offered the disk and the copies', async () => {
+    renderCard(project({ databaseType: 'POSTGRESQL' }), { ...settings, maxCopies: 3 });
+    expect(await screen.findByTestId('resize-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('copies-card')).toBeInTheDocument();
   });
 
   test('shows the disk against the plan and the size the cluster runs', async () => {

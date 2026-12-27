@@ -36,7 +36,14 @@ func setDatabaseCopies(ctx context.Context, c *call, in databaseCopiesArgs) (any
 	// (no two-call token); the server still refuses anyone but an Admin.
 	// A count below one is no removal: the server refuses it with the real reason.
 	if in.Copies >= 1 && int64(in.Copies) < current.Instances && !in.AcceptRemovingCopies {
-		return nil, errors.New("this lowers the copies and removes standby copies and their disks; run it again with accept_removing_copies true to go ahead")
+		// MySQL never goes back down: no consent is asked for what the server refuses.
+		engine, err := projectEngine(ctx, c, projectID)
+		if err != nil {
+			return nil, err
+		}
+		if engine != engineMySQL {
+			return nil, errors.New("this lowers the copies and removes standby copies and their disks; run it again with accept_removing_copies true to go ahead")
+		}
 	}
 	body := map[string]any{"copies": in.Copies}
 	if int64(in.Copies) > current.Instances {
