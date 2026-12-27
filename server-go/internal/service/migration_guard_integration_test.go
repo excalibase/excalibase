@@ -25,7 +25,7 @@ type guardEnv struct {
 
 func newGuardEnv(t *testing.T) guardEnv {
 	t.Helper()
-	pg := startRolePostgres(t)
+	pg := borrowRolePostgres(t)
 	pg.psql(t, "CREATE ROLE excalibase_app LOGIN PASSWORD 'app-pass'; GRANT CREATE ON DATABASE app TO excalibase_app; "+
 		"GRANT CREATE, USAGE ON SCHEMA public TO excalibase_app;")
 	dir := t.TempDir()

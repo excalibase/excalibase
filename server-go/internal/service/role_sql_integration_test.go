@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
@@ -52,6 +53,19 @@ func startRolePostgres(t *testing.T) *rolePostgres {
 
 func startRolePostgresImage(t *testing.T, image string) *rolePostgres {
 	t.Helper()
+	pg := bootRolePostgresImage(t, image)
+	t.Cleanup(func() { _ = pg.container.Terminate(context.Background()) })
+	return pg
+}
+
+func bootRolePostgres(t *testing.T) *rolePostgres {
+	t.Helper()
+	return bootRolePostgresImage(t, testimages.Postgres16Alpine)
+}
+
+// bootRolePostgresImage starts a server the caller has to remove.
+func bootRolePostgresImage(t *testing.T, image string) *rolePostgres {
+	t.Helper()
 	ctx := context.Background()
 	if err := imagepull.EnsureLocal(ctx, image); err != nil {
 		t.Fatal(err)
@@ -67,14 +81,11 @@ func startRolePostgresImage(t *testing.T, image string) *rolePostgres {
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}
-	t.Cleanup(func() { _ = pg.Terminate(ctx) })
-	host, err := pg.Host(ctx)
-	if err != nil {
-		t.Fatalf("host: %v", err)
-	}
-	port, err := pg.MappedPort(ctx, "5432/tcp")
-	if err != nil {
-		t.Fatalf("port: %v", err)
+	host, hostErr := pg.Host(ctx)
+	port, portErr := pg.MappedPort(ctx, "5432/tcp")
+	if err := errors.Join(hostErr, portErr); err != nil {
+		_ = pg.Terminate(ctx)
+		t.Fatalf("address of postgres: %v", err)
 	}
 	return &rolePostgres{container: pg, host: host, port: port.Port()}
 }

@@ -1,18 +1,21 @@
 #!/usr/bin/env sh
-# EXC-880: every CI shard used to pull the same third-party images itself, so a run of many shards
-# hit the registries' rate limits. One job pulls each image once (with retries), saves them into an
-# artifact, and the shards load that instead. Since EXC-881 the pull is from the mirror, and a tagged
-# image also keeps its original name, so a pull by code that names the original finds it local.
+# EXC-880/881: CI takes third-party images from the mirror, with retries. EXC-1343: each Go integration
+# part pulls its own images while its tests compile; the single-host boot shards still load one
+# artifact that one job saved. A tagged image also keeps its original name, so a pull by code that
+# names the original finds it local.
 #
 #   sh deploy/ci/third-party-images.sh list <set>          print the references of a set
+#   sh deploy/ci/third-party-images.sh pull <set>...       pull the sets' images side by side, by the
+#                                                          digest the tests pin, and time each
 #   sh deploy/ci/third-party-images.sh save <set> <file>   pull each once, write <file> (tar.gz)
 #   sh deploy/ci/third-party-images.sh load <set> <file>   load <file>; pull what is still missing
 #   sh deploy/ci/third-party-images.sh check               fail when an integration test names an
 #                                                          image the go-integration set lacks
 #
-# Sets: go-integration (testcontainers in the Go Integration shards) and, for the single-host boot
-# shards, single-host-fence, single-host-smoke (every smoke shard), single-host-gvisor and
-# single-host-mysql and single-host-documentdb (the extras only that shard needs). The first two also run apps.
+# Sets: go-integration (testcontainers in the Go Integration shards), project-image (the one shard
+# that also runs the extension tests) and, for the single-host boot shards, single-host-fence,
+# single-host-smoke (every smoke shard), single-host-gvisor and single-host-mysql and
+# single-host-documentdb (the extras only that shard needs). The first two also run apps.
 # References carry the same digests the code pins; the lists are read from those sources.
 set -eu
 
@@ -24,6 +27,7 @@ CATALOG="$ROOT/server-go/internal/config/postgres_catalog.yaml"
 MYSQL_CATALOG="$ROOT/server-go/internal/config/mysql_catalog.yaml"
 COMPOSE="$ROOT/deploy/single-host/compose.yaml"
 TESTS="$ROOT/deploy/single-host/tests"
+TESTIMAGES="$ROOT/server-go/internal/testutil/testimages/testimages.go"
 
 # The CNPG operand a major's tests start (an anonymous ghcr pull before this script existed).
 cnpg_base() {
@@ -38,16 +42,18 @@ list_go_integration() {
   cat <<'REFS'
 busybox:1.36
 docker.io/library/caddy:2.11
+busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
 docker.io/pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
 ghcr.io/cloudnative-pg/postgresql:16.4@sha256:99be063781d171d3971089b49c992706bdab9ccbd2b57cdf126c7542773aedfe
-ghcr.io/documentdb/documentdb/documentdb-local:latest
 ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.22@sha256:27729292c45f1dc0a323b69292d15cc13a5ca4b8bf05f81106e7f89a2b1abd08
 grafana/loki:3.7.8@sha256:1107dd5274e0ada47e42472b7a7e71f3b2a2fe878878108f3e2f9e51528f0193
+haproxy:3.2.23-alpine
 localstack/localstack:3.7
 mysql:8.4
 nats:2.10-alpine
 natsio/nats-box:0.14.5@sha256:0784ab710aefaf6ef037ed797ee7dcde613c6ad208c4dbff1945fc7c1b5b5375
-nginx:1.27
+nginxinc/nginx-unprivileged:1.27
+nginxinc/nginx-unprivileged:1.28
 node:22-bookworm
 pgvector/pgvector:pg16
 postgres:14
@@ -60,8 +66,22 @@ postgres:17
 postgres:17-alpine
 postgres:18
 rancher/k3s:v1.31.6-k3s1
-testcontainers/ryuk:0.13.0
 REFS
+}
+
+# Images the integration tests name and no part pulls, because no test in CI starts them: the name, then
+# why. `check` fails when one is no longer named, or is in the list above.
+not_pulled() {
+  cat <<'REFS'
+ghcr.io/documentdb/documentdb/documentdb-local:latest only the DocumentDB protocol tests start it, and CI does not set EXCALIBASE_DOCUMENTDB_PROTOCOL_TESTS
+nginx:1.27 a test writes the name into a database row and starts nothing
+REFS
+}
+
+# The published project image of the catalogue's major 17, for the extension tests of one shard.
+list_project_image() {
+  awk '$1 == "-" && $2 == "major:" { current = $3; gsub(/"/, "", current) }
+    $1 == "image:" && current == "17" { print $2 }' "$CATALOG"
 }
 
 # Reboot-order and bridge-fence checks: Docker in Docker and a python fake.
@@ -119,6 +139,7 @@ list_single_host_documentdb() {
 refs_of() {
   case "$1" in
     go-integration) list_go_integration ;;
+    project-image) list_project_image ;;
     single-host-fence) list_single_host_fence ;;
     single-host-smoke) list_single_host_smoke ;;
     single-host-gvisor) list_single_host_gvisor ;;
@@ -137,6 +158,53 @@ pull_with_retry() {
     [ "$attempt" -lt 3 ] || return 1
     sleep $((attempt * 15))
     attempt=$((attempt + 1))
+  done
+}
+
+# pinned <ref>: the reference with the digest testimages.go pins for it, as the tests will ask for it.
+pinned() {
+  case $1 in *@sha256:*) echo "$1"; return ;; esac
+  name=$(hub_path "$1")
+  digest=$(sed -n "s|.*\"${name:-$1}@\(sha256:[0-9a-f]*\)\".*|\1|p" "$TESTIMAGES" | head -n 1)
+  echo "$1${digest:+@$digest}"
+}
+
+# One image of `pull`, timed from PULL_STARTED. A tagged entry also gets the mirror's tag and its own.
+pull_one() {
+  from=$(date +%s)
+  source=$(mirror_ref "$(pinned "$1")")
+  pull_with_retry "$source" || { echo "::error::could not pull $source; a test that needs it pulls it itself and fails"; return 1; }
+  case $1 in
+    *@sha256:*) ;;
+    *)
+      for tag in "$(mirror_ref "$1")" "$1"; do
+        [ "$tag" = "$source" ] || docker tag "$source" "$tag"
+      done
+      ;;
+  esac
+  now=$(date +%s)
+  echo "image there after $((now - PULL_STARTED)) s (pull $((now - from)) s): $1"
+}
+
+# A test that asks for an image on its way joins the download: the engine fetches a layer once.
+pull_sets() {
+  PULL_STARTED=$(date +%s)
+  export PULL_STARTED
+  refs=$(for set_name in "$@"; do refs_of "$set_name"; done)
+  [ -n "$refs" ] || { echo "no images in: $*" >&2; exit 1; }
+  if echo "$refs" | xargs -n 1 -P "${PULL_SIDE_BY_SIDE:-4}" sh "$ROOT/deploy/ci/third-party-images.sh" pull-one; then
+    echo "all images there after $(($(date +%s) - PULL_STARTED)) s"
+  else
+    echo "::error::not every image was pulled, after $(($(date +%s) - PULL_STARTED)) s; see the error lines above"
+    return 1
+  fi
+}
+
+# Images the tests name through testimages, as name:tag: the constants integration files use.
+testimage_names() {
+  # shellcheck disable=SC2046,SC2013 # one word per file and per constant
+  for constant in $(grep -ohE 'testimages\.[A-Za-z0-9]+' $(integration_files) | sed 's/.*\.//' | sort -u); do
+    sed -n "s|^[[:space:]]*${constant}[[:space:]]*= \"\([^\"@]*\).*|\1|p" "$TESTIMAGES"
   done
 }
 
@@ -178,9 +246,28 @@ test_image_prefixes() {
 
 check_go_integration() {
   known=$(refs_of go-integration)
-  missing=$(test_image_literals | while read -r ref; do
-    echo "$known" | grep -qxF "$ref" || echo "$ref"
-  done)
+  names=$(echo "$known" | sed 's/@sha256:.*//; s|^docker\.io/library/||; s|^docker\.io/||')
+  excepted=$(not_pulled | sed 's/ .*//')
+  named=$({ test_image_literals; testimage_names; } | sed 's/@sha256:.*//; s|^docker\.io/library/||; s|^docker\.io/||')
+  stale=$(
+    for ref in $excepted; do
+      echo "$named" | grep -qxF "$ref" || echo "$ref: no integration test names it"
+      ! echo "$names" | grep -qxF "$ref" || echo "$ref: it is in the list"
+    done
+  )
+  [ -z "$stale" ] || {
+    echo "deploy/ci/third-party-images.sh (not_pulled) holds exceptions that are no longer needed:" >&2
+    echo "$stale" >&2
+    exit 1
+  }
+  missing=$(
+    test_image_literals | while read -r ref; do
+      echo "$known" | grep -qxF "$ref" || echo "$excepted" | grep -qxF "${ref%%@sha256:*}" || echo "$ref"
+    done
+    testimage_names | while read -r ref; do
+      echo "$names" | grep -qxF "$ref" || echo "$excepted" | grep -qxF "$ref" || echo "$ref"
+    done
+  )
   for repo in $(test_image_prefixes); do
     echo "$known" | grep -qE "^$repo[:@]" || missing="$missing
 $repo:<built in code>"
@@ -201,6 +288,13 @@ case "$cmd" in
     ;;
   check)
     check_go_integration
+    ;;
+  pull)
+    shift
+    pull_sets "$@"
+    ;;
+  pull-one)
+    pull_one "${2:?usage: pull-one <ref>}"
     ;;
   save)
     out=${3:?usage: save <set> <file>}
@@ -249,7 +343,7 @@ case "$cmd" in
     done
     ;;
   *)
-    echo "usage: $0 list|save|load <set> [file] | check" >&2
+    echo "usage: $0 list|save|load <set> [file] | pull <set>... | check" >&2
     exit 2
     ;;
 esac

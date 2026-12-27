@@ -28,7 +28,7 @@ type runnerEnv struct {
 
 func newRunnerEnv(t *testing.T) *runnerEnv {
 	t.Helper()
-	pg := startRolePostgres(t)
+	pg := borrowRolePostgres(t)
 	pg.psql(t, "CREATE ROLE excalibase_app LOGIN PASSWORD 'app-pass'; GRANT CREATE ON DATABASE app TO excalibase_app; "+
 		"GRANT CREATE, USAGE ON SCHEMA public TO excalibase_app;")
 	dir := t.TempDir()
@@ -141,8 +141,10 @@ func TestRunner_ASlowScriptAnswersRunningThenEndsApplied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Status != migrationStatusApplied {
-		t.Fatalf("after the run ended the lock is free: %+v", next)
+	// RUNNING is an answer too: the request's wait can end before a slow database has finished.
+	env.waitStatus(t, next.ID, migrationStatusApplied)
+	if !env.tableExists(t, "other") {
+		t.Error("the next version did not apply")
 	}
 }
 

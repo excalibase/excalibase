@@ -54,7 +54,8 @@ type standbyCase struct {
 // READ_REPLICA row, and the read-only login as the one credential filed.
 func newStandbyCase(t *testing.T) *standbyCase {
 	t.Helper()
-	primary := newPlatformSchemaCase(t)
+	// Its own server: the standby is a second one inside the container, and it keeps running.
+	primary := newPlatformSchemaCaseOn(t, startRolePostgres(t))
 	primary.register(t)
 	primary.pg.startStandby(t)
 

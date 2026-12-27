@@ -18,11 +18,14 @@ import (
 // function that runs a superuser script in it.
 func busyPostgres(ctx context.Context, t *testing.T) func(args []string, script string) (string, error) {
 	t.Helper()
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17); err != nil {
+		t.Fatalf("pull the database image: %v", err)
+	}
 	name := fmt.Sprintf("it-hba-program-%d", time.Now().UnixNano()%1_000_000)
 	run := exec.CommandContext(ctx, "docker", "run", "-d", "--name", name, "--cpus", "2", "--tmpfs", "/var/lib/postgresql/data",
 		"-e", "POSTGRES_HOST_AUTH_METHOD=trust", imagepull.Mirrored(testimages.Postgres17))
 	if out, err := run.CombinedOutput(); err != nil {
-		t.Skipf("no docker daemon available: %v: %s", err, out)
+		t.Fatalf("start postgres: %v: %s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", name).Run() })
 	for exec.CommandContext(ctx, "docker", "exec", name, "pg_isready", "-h", "127.0.0.1").Run() != nil {

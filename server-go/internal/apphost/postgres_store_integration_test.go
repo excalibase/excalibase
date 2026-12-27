@@ -41,7 +41,7 @@ func newPGAppStore(t *testing.T) *apphost.PostgresAppStore {
 	t.Helper()
 	sharedDBOnce.Do(func() { sharedDB, sharedDBErr = startPlatformDB() })
 	if sharedDBErr != nil {
-		t.Skipf("docker unavailable, skipping integration test: %v", sharedDBErr)
+		t.Fatalf("start the platform database: %v", sharedDBErr)
 	}
 	return apphost.NewPostgresAppStore(sharedDB)
 }

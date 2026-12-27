@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/heldcommit"
 )
 
 // waitForSessions waits until a session of the run waits on the event.
@@ -45,6 +46,7 @@ func TestReaperOnARealDatabase_APodThatDiedDuringACommitThatWasKeptSaysApplied(t
 	env := newRunnerEnv(t)
 	env.pg.psql(t, "ALTER SYSTEM SET synchronous_standby_names = 'nobody'")
 	env.pg.psql(t, "SELECT pg_reload_conf()")
+	heldcommit.Await(t, env.pg.connect(t, "postgres", "p"))
 	_, rec := env.crashPod(t, "V1", "CREATE TABLE kept (id int)")
 	env.waitForSessions(t, rec.ID, "SyncRep")
 

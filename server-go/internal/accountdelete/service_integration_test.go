@@ -517,7 +517,7 @@ func (releaseDies) ReleaseScheduling(context.Context, *accountdelete.SchedulingC
 
 // The cancel outran the schedule's stop, the stop then marked the project pending deletion, and the schedule
 // died before its release: no due date was recorded. The sweep's restore still cancels that deletion.
-func TestService_RestoreCancelsTheDeletionOfAScheduleThatNeverReleased(t *testing.T) {
+func TestService_RestoreCancelsTheDeletionOfAScheduleThatNeverReleasedOnPostgres(t *testing.T) {
 	sw := newServiceWorld(t, projOne)
 	sw.svc = accountdelete.NewService(accountdelete.Deps{Store: releaseDies{PostgresStore: sw.store}, Projects: sw.projects, Notifier: sw.mail})
 	sw.svc.SetClock(func() time.Time { return baseTime })

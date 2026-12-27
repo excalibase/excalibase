@@ -33,7 +33,7 @@ type platformSchemaCase struct {
 
 func newPlatformSchemaCase(t *testing.T) *platformSchemaCase {
 	t.Helper()
-	return newPlatformSchemaCaseOn(t, startRolePostgres(t))
+	return newPlatformSchemaCaseOn(t, borrowRolePostgres(t))
 }
 
 func newPlatformSchemaCaseOn(t *testing.T, pg *rolePostgres) *platformSchemaCase {

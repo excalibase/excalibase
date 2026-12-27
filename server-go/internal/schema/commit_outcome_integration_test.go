@@ -8,6 +8,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/heldcommit"
 )
 
 // endBackend ends the one backend that matches where, once there is one.
@@ -63,7 +65,10 @@ func TestIntegration_ExecPostgresAtomic_ABackendEndedDuringCommit(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	err = run("CREATE TABLE kept (id int)", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event = 'SyncRep'")
+	heldcommit.Await(t, superDB)
+	// Only the run's own COMMIT: the probe's given-up commit can still be waiting.
+	err = run("CREATE TABLE kept (id int)",
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event = 'SyncRep' AND query ILIKE 'commit%'")
 	if err != nil {
 		t.Errorf("ended after the commit: err = %v", err)
 	}
