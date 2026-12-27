@@ -118,7 +118,7 @@ for runtime in node python; do
   api -X DELETE "$API/projects/$PID/apps/$RID/" -d '{"confirmDeleteDisk":true}' -o /dev/null
 done
 
-echo "== apps: create_app through MCP answers the https URL the edge serves and allows that origin (EXC-606)"
+echo "== apps: an app made through MCP gets its https URL, its first deploy allows that origin, delete removes it (EXC-606, EXC-1338)"
 PAT=$(api -X POST "$API/auth/tokens/" -d "{\"name\":\"smoke-mcp\",\"projectId\":\"$PID\",\"scopes\":[\"read\",\"write\"]}" | json 'd["token"]')
 [ -n "$PAT" ] || ko "no personal access token for MCP"
 # mcp_call <tool> <arguments JSON>: the tool's own JSON answer.
@@ -131,16 +131,38 @@ M=$(mcp_call create_app "{\"name\":\"site\",\"image\":\"$APP_IMAGE\",\"port\":80
 MURL=$(echo "$M" | json 'd["app"]["url"]')
 MID=$(echo "$M" | json 'd["app"]["id"]')
 case "$MURL" in https://site-*.apps.localhost) ok "create_app answers the app's https URL ($MURL)" ;; *) ko "create_app URL: '$MURL' ${M:0:300}" ;; esac
-[ -n "$MURL" ] && [ "$(echo "$M" | json 'd.get("corsOriginAdded","")')" = "$MURL" ] && ok "the app's https origin was added to CORS" || ko "CORS origin added: ${M:0:300}"
-# What a browser on the app's page sends before a credentialed GraphQL call; a CORS change reaches the
-# data plane within about a minute (create_app says so), so the page is retried as a user would.
+said=$(echo "$M" | json '"%s %s %s" % (d["app"]["status"], "deploy_app" in d["next"], "corsOriginAdded" in d)')
+[ "$said" = "NOT_DEPLOYED True False" ] && ok "create_app says the app is not deployed, names deploy_app and claims no CORS origin" || ko "create_app answer: ${M:0:400}"
+# What a browser on the app's page sends before a credentialed GraphQL call.
 preflight() {
   c -o /dev/null -D - -X OPTIONS "https://api.localhost:$PORT/$PID/graphql" -H "Origin: $MURL" \
     -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,content-type' | tr -d '\r'
 }
-for i in $(seq 40); do pre=$(preflight); grep -qixF "access-control-allow-origin: $MURL" <<< "$pre" && break; sleep 3; done
-grep -qixF "access-control-allow-origin: $MURL" <<< "$pre" && ok "a browser preflight from the app's https origin is allowed" || ko "preflight from $MURL: $(head -c 400 <<< "$pre")"
-[ -n "$MID" ] && api -X DELETE "$API/projects/$PID/apps/$MID/" -d '{}' -o /dev/null
+allowed() { grep -qixF "access-control-allow-origin: $MURL" <<< "$pre"; }
+# Refused is an answer: 403 without the grant, not a request that got no answer.
+refused() { grep -qE '^HTTP/[0-9.]+ 403' <<< "$pre" && ! grep -qi '^access-control-allow-origin:' <<< "$pre"; }
+# until_preflight <allowed|refused>: a CORS change reaches the data plane in about a minute, as the product says,
+# so the page is retried for that long (90 s) as a user would. The last answer is left in $pre.
+until_preflight() {
+  local until=$((SECONDS + 90))
+  while :; do
+    pre=$(preflight); "$1" && return 0
+    [ "$SECONDS" -lt "$until" ] || return 1
+    sleep 3
+  done
+}
+pre=$(preflight)
+refused && ok "before the first deploy the app's origin is not allowed" || ko "preflight before the deploy: $(head -c 400 <<< "$pre")"
+# The image starts no web server by itself: its start command is set as in Studio, before the first deploy.
+VER=$(api "$API/projects/$PID/apps/$MID/" | json 'd["version"]')
+up=$(api -X PATCH -H "If-Match: $VER" "$API/projects/$PID/apps/$MID/" -d '{"args":["sh","-c","echo ok > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]}' -w ' %{http_code}')
+case "$up" in *" 200") ;; *) ko "set the start command: ${up:0:300}" ;; esac
+dm=$(mcp_call deploy_app "{\"app_id\":\"$MID\"}")
+until_preflight allowed && ok "after the deploy a browser preflight from the app's https origin is allowed" || ko "preflight from $MURL: $(head -c 400 <<< "$pre")"
+[ "$(wait_deploy "$PID" "$MID")" = succeeded ] && ok "the app made through MCP deploys" || ko "MCP app deploy: ${dm:0:300} $(deploys "$PID" "$MID" | head -c 300)"
+del=$(api -X DELETE "$API/projects/$PID/apps/$MID/" -d '{}' -w ' %{http_code}')
+case "$del" in *" 20"?) ;; *) ko "delete the MCP app: ${del:0:300}" ;; esac
+until_preflight refused && ok "deleting the app removes its origin" || ko "preflight after delete from $MURL: $(head -c 400 <<< "$pre")"
 
 echo "== apps: an app's server calls the platform by its public name, and MCP's probes reach it (EXC-608)"
 NODE_IMAGE=$(mirror_ref docker.io/library/node@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402)
