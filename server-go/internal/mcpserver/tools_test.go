@@ -450,33 +450,15 @@ func baseRouteCases() []routeCase {
 			args: map[string]any{"project_id": testProjectA, "name": "web", "image": "ghcr.io/a/web:1", "health_check_path": "/healthz"},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","image":"ghcr.io/a/web:1","port":8080,"status":"PROVISIONING","version":1,"url":"https://web-proj-a.apps.example.test"}`)
-				f.on(http.MethodPost, projectsA+"/cors/origins", 200, `{"allowedOrigins":["http://localhost:5173","https://web-proj-a.apps.example.test"],"allowWildcard":false,"added":true}`)
 			},
-			expect: []string{"POST " + projectsA + "/apps/", "POST " + projectsA + "/cors/origins"},
+			expect: []string{"POST " + projectsA + "/apps/"},
 			check: func(t *testing.T, calls []recordedCall, out map[string]any) {
 				if calls[0].Body != `{"healthCheckPath":"/healthz","image":"ghcr.io/a/web:1","name":"web","port":8080,"replicas":1}` {
 					t.Errorf("create body = %s", calls[0].Body)
 				}
-				if calls[1].Body != `{"appId":"app-1","origin":"https://web-proj-a.apps.example.test"}` {
-					t.Errorf("the origin is added as the app's own: %s", calls[1].Body)
-				}
 				app, _ := out["app"].(map[string]any)
-				if app["status"] != "NOT_DEPLOYED" || !strings.Contains(out["next"].(string), "deploy_app") || out["corsOriginAdded"] != "https://web-proj-a.apps.example.test" {
+				if app["status"] != "NOT_DEPLOYED" || !strings.Contains(out["next"].(string), "deploy_app") {
 					t.Errorf("out = %v", out)
-				}
-			},
-		},
-		{
-			name: "create_app whose origin is allowed already", tool: "create_app",
-			args: map[string]any{"project_id": testProjectA, "name": "web", "image": "ghcr.io/a/web:1", "port": 3000},
-			setup: func(f *fakeRoutes) {
-				f.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","port":3000,"status":"PROVISIONING","url":"https://web-proj-a.apps.example.test"}`)
-				f.on(http.MethodPost, projectsA+"/cors/origins", 200, `{"allowedOrigins":["https://web-proj-a.apps.example.test"],"allowWildcard":false,"added":false}`)
-			},
-			expect: []string{"POST " + projectsA + "/apps/", "POST " + projectsA + "/cors/origins"},
-			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
-				if out["corsOriginAdded"] != nil {
-					t.Errorf("nothing was added: %v", out)
 				}
 			},
 		},

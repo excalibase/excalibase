@@ -87,7 +87,7 @@ type AppDeployService struct {
 	// registries reads the pull credential for the image's registry; nil when no vault is configured.
 	registries RegistryCredentialFinder
 	// corsOrigins releases the allowlist origin an app added; nil leaves it.
-	corsOrigins CorsOriginReleaser
+	corsOrigins CorsOrigins
 	// previews removes an app's pull request previews before the app goes; nil where there are none (EXC-660).
 	previews PreviewRemover
 	// images resolves a named image to the digest a deploy pins.
@@ -197,16 +197,6 @@ type RegistryCredentialFinder interface {
 
 func (s *AppDeployService) SetRegistryCredentials(registries RegistryCredentialFinder) {
 	s.registries = registries
-}
-
-// CorsOriginReleaser removes the CORS origin an app added (EXC-544).
-type CorsOriginReleaser interface {
-	ReleaseAppCorsOrigins(ctx context.Context, projectID, appID string) ([]string, error)
-}
-
-// SetCorsOriginReleaser makes deleting an app remove the origin it added.
-func (s *AppDeployService) SetCorsOriginReleaser(origins CorsOriginReleaser) {
-	s.corsOrigins = origins
 }
 
 // PreviewRemover removes every pull request preview of an app: their hidden apps refer to it, so they go first.
@@ -420,6 +410,9 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 	target.Disk = app.Disk
 
 	url, routeErr := s.publicURL(target)
+	if err := s.allowNewAddress(ctx, app, url); err != nil {
+		return nil, err
+	}
 	deploy := &apphost.Deploy{
 		ID:        uuid.NewString(),
 		AppID:     app.ID,

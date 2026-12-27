@@ -205,6 +205,10 @@ type keptDeploys struct {
 	listErr    error
 }
 
+func (k *keptDeploys) HasDeployedURL(string, string, string) (bool, error) {
+	return false, nil
+}
+
 func (k *keptDeploys) GetLastSucceeded(string, string) (*Deploy, error) {
 	if k.listErr != nil {
 		return nil, k.listErr

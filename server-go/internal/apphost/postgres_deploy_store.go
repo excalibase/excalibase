@@ -531,6 +531,23 @@ func (s *PostgresDeployStore) ListByApp(projectID, appID string, limit int) ([]*
 	return out, rows.Err()
 }
 
+func (s *PostgresDeployStore) HasDeployedURL(projectID, appID, url string) (bool, error) {
+	if err := ValidateProjectID(projectID); err != nil {
+		return false, err
+	}
+	if err := ValidateID(appID); err != nil {
+		return false, err
+	}
+	var found bool
+	err := s.db.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM app_deploys WHERE project_id = $1 AND app_id = $2 AND spec->>'url' = $3)`,
+		projectID, appID, url).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("look up the app's deployed addresses: %w", err)
+	}
+	return found, nil
+}
+
 func (s *PostgresDeployStore) GetLatest(projectID, appID string) (*Deploy, error) {
 	deploys, err := s.ListByApp(projectID, appID, 1)
 	if err != nil {

@@ -13,6 +13,8 @@ var ErrDeployNotFound = errors.New("deploy not found")
 type DeployStore interface {
 	// Create supersedes any earlier pending/rolling deploy of the same app.
 	Create(deploy *Deploy) error
+	// HasDeployedURL reports whether any recorded deploy of the app served this address.
+	HasDeployedURL(projectID, appID, url string) (bool, error)
 	// UpdateStatus applies only while the row is still pending/rolling, so a
 	// late write loses instead of flipping a terminal status back over.
 	UpdateStatus(id, status, failureReason string, finishedAt *time.Time) error

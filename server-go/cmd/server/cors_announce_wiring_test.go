@@ -15,7 +15,7 @@ func TestDeploysGetTheAnnouncedCorsListAfterThePublisherIsSet(t *testing.T) {
 	}
 	source := string(body)
 	for what, wiring := range map[string]string{
-		"app deletion":     "appDeploySvc.SetCorsOriginReleaser(origins)\n",
+		"app deletion":     "appDeploySvc.SetCorsOrigins(origins)\n",
 		"its list":         "origins := projectCorsList(sqlStore, provSvc)",
 		"sites":            "siteSharedReader(vc), projectCorsList(sqlStore, provSvc))",
 		"app previews":     "origins: projectCorsList(sqlStore, provSvc),",

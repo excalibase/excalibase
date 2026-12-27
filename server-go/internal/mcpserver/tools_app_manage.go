@@ -232,7 +232,7 @@ func deleteApp(ctx context.Context, c *call, in deleteAppArgs) (any, error) {
 	}
 	return map[string]any{
 		"deleted": in.AppID,
-		"note":    "Only this app was deleted, with the CORS origin it added; list_cors_origins shows what is left (changes reach the data plane within about a minute).",
+		"note":    "Only this app was deleted, with the CORS origins it added; list_cors_origins shows what is left (changes reach the data plane within about a minute).",
 	}, nil
 }
 

@@ -2,11 +2,8 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
-
-	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 const (
@@ -35,8 +32,7 @@ type createAppArgs struct {
 }
 
 // createApp creates a public web app through the same route and plan limits
-// as Studio, then allows its own origin in the project's CORS list so the
-// page can call the project's APIs from the browser.
+// as Studio.
 func createApp(ctx context.Context, c *call, in createAppArgs) (any, error) {
 	projectID, err := c.useProject(in.ProjectID)
 	if err != nil {
@@ -76,56 +72,12 @@ func createApp(ctx context.Context, c *call, in createAppArgs) (any, error) {
 		return nil, err
 	}
 	app.Status = statusNotDeployed
-	out := map[string]any{"app": app, "next": nextDeploy}
-	added, err := allowAppOrigin(ctx, c, projectID, app.ID, app.URL)
-	if err != nil {
-		out["corsError"] = "the app was created, but its origin could not be added to the CORS allowlist: " + err.Error()
-		return out, nil
-	}
-	if added != "" {
-		out["corsOriginAdded"] = added
-	}
-	return out, nil
+	return map[string]any{"app": app, "next": nextDeploy}, nil
 }
 
 type corsList struct {
 	AllowedOrigins []string `json:"allowedOrigins"`
 	AllowWildcard  bool     `json:"allowWildcard"`
-}
-
-// allowAppOrigin adds the origin of appURL to the project's CORS allowlist
-// as the app's own, so deleting the app removes it; it answers the origin it
-// added. The server adds it under the list's lock, so a concurrent edit is kept.
-func allowAppOrigin(ctx context.Context, c *call, projectID, appID, appURL string) (string, error) {
-	origin, err := originOf(appURL)
-	if err != nil || origin == "" {
-		return "", err
-	}
-	var edit corsEdit
-	body := map[string]string{"origin": origin, "appId": appID}
-	if err := c.send(ctx, http.MethodPost, projectsAPI+projectID+"/cors/origins", nil, body, &edit); err != nil {
-		return "", err
-	}
-	if !edit.Added {
-		return "", nil
-	}
-	return origin, nil
-}
-
-func originOf(raw string) (string, error) {
-	if raw == "" {
-		return "", nil
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("the app's address %q is not a URL", raw)
-	}
-	// The allowlist stores origins in this form, so a comparison sees what it holds.
-	canonical, err := domain.ParseCorsOrigins([]string{parsed.Scheme + "://" + parsed.Host}, false)
-	if err != nil || len(canonical) != 1 {
-		return "", fmt.Errorf("the app's address %q is not an origin the allowlist takes", raw)
-	}
-	return canonical[0], nil
 }
 
 // markNotDeployed reports an app that no deploy has run as NOT_DEPLOYED.

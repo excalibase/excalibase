@@ -282,19 +282,14 @@ func (s *AppDeployService) removePreviewsOf(ctx context.Context, projectID, appI
 	return nil
 }
 
-// releaseAppReferences drops what outlives the workload: secret values and the CORS origin.
+// releaseAppReferences drops what outlives the workload: secret values and CORS origins.
 func (s *AppDeployService) releaseAppReferences(ctx context.Context, projectID, appID string) error {
 	if s.secrets != nil {
 		if _, err := s.secrets.DeletePrefix(apphost.AppSecretPrefix(projectID, appID)); err != nil {
 			return fmt.Errorf("delete the app's secret values: %w", err)
 		}
 	}
-	if s.corsOrigins != nil {
-		if _, err := s.corsOrigins.ReleaseAppCorsOrigins(ctx, projectID, appID); err != nil {
-			return fmt.Errorf("remove the app's origin from the CORS allowlist: %w", err)
-		}
-	}
-	return nil
+	return s.releaseAllOrigins(ctx, projectID, appID)
 }
 
 // deleteWorkload treats a project with no namespace, or one confirmed gone, as holding no workload.
