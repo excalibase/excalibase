@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -70,13 +71,12 @@ func (s *ProvisioningService) mysqlPlanResizes(ctx context.Context, inst *domain
 	if err != nil {
 		return false
 	}
-	next, err := k8s.WithMySQLTier(cluster, plan, planDiskOf(inst, plan))
+	next, err := config.MySQLPlan(plan)
 	if err != nil {
 		return false
 	}
 	cpu, memory := k8s.MySQLClusterResources(cluster)
-	nextCPU, nextMemory := k8s.MySQLClusterResources(next)
-	return !sameQuantity(cpu, nextCPU) || !sameQuantity(memory, nextMemory)
+	return !sameQuantity(cpu, next.CPU) || !sameQuantity(memory, next.Memory)
 }
 
 // sameQuantity compares by value: "0.5" and "500m" are one size.
