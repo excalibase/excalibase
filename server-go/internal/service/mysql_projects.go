@@ -366,7 +366,11 @@ func (s *ProvisioningService) applyMySQLTier(ctx context.Context, inst *domain.D
 	if err != nil {
 		return err
 	}
-	putBack, err := s.reserveResize(ctx, inst, tierPlan, planDiskOf(inst, tierPlan))
+	disk, err := s.checkMySQLMove(ctx, inst, plan)
+	if err != nil {
+		return err
+	}
+	putBack, err := s.reserveResize(ctx, inst, tierPlan, disk)
 	if err != nil {
 		return err
 	}
@@ -456,13 +460,4 @@ func (s *ProvisioningService) planMySQLDisk(ctx context.Context, inst *domain.Da
 		return "", err
 	}
 	return plan.StorageSize, nil
-}
-
-// planDiskOf is the disk a MySQL plan change keeps reserved: the one recorded
-// for the project, or the plan's start when none is.
-func planDiskOf(inst *domain.DatabaseInstance, plan config.TierConfig) string {
-	if inst.StorageSize != "" {
-		return inst.StorageSize
-	}
-	return plan.StorageSize
 }

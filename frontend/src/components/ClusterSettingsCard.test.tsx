@@ -65,7 +65,7 @@ describe('ClusterSettingsCard', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p-1/cluster'));
   });
 
-  // EXC-1260: a MySQL database grows its disk here; the plan move and the settings are Postgres controls.
+  // EXC-1260: a MySQL database grows its disk here; the settings are Postgres controls.
   test('a MySQL project is offered the disk and nothing about Postgres', async () => {
     renderCard(project({ databaseType: 'MYSQL' }), {
       ...settings, maxCopies: 3, parameters: {}, tunableParameters: [],
@@ -107,6 +107,56 @@ describe('ClusterSettingsCard', () => {
     const card = await screen.findByTestId('cluster-settings-card');
     await waitFor(() => expect(card).toHaveTextContent('The disk can grow once the new copies are full.'));
     expect(screen.queryByTestId('resize-input')).not.toBeInTheDocument();
+  });
+
+  // EXC-1244: a MySQL database moves onto its organization's plan here, in words that are true of it.
+  const onFree: ClusterSettings = {
+    ...settings, orgTier: 'STANDARD', planChangeRestarts: true, maxCopies: 3, parameters: {}, tunableParameters: [],
+  };
+
+  async function openMySQLMove(current: ClusterSettings) {
+    renderCard(project({ databaseType: 'MYSQL' }), current);
+    await userEvent.click(await screen.findByTestId('tier-apply-btn'));
+    return screen.findByRole('dialog');
+  }
+
+  test('a MySQL server that restarts for the move says so and is offered no later time', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { ...onFree, tier: 'STANDARD' } } as never);
+    const dialog = await openMySQLMove(onFree);
+    expect(dialog).toHaveTextContent('Its one server restarts');
+    expect(dialog).toHaveTextContent('reading and writing stop, usually for about a minute');
+    expect(dialog).toHaveTextContent('counts against your organization\'s plan and credit');
+    expect(dialog).not.toHaveTextContent('Pick a time');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Restart now' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p-1/tier', { tier: 'STANDARD', acceptRestart: true }));
+    await waitFor(() => expect(screen.queryByTestId('tier-apply-btn')).not.toBeInTheDocument());
+    expect(screen.getByTestId('cluster-settings-card')).toHaveTextContent('Plan: STANDARD');
+  });
+
+  test('a MySQL move that changes nothing on the server says it keeps running', async () => {
+    const dialog = await openMySQLMove({ ...onFree, planChangeRestarts: false });
+    expect(dialog).toHaveTextContent('keeps running');
+    expect(dialog).not.toHaveTextContent('restarts');
+  });
+
+  test('a MySQL database with three copies says they restart in turn and writing pauses', async () => {
+    const dialog = await openMySQLMove({ ...onFree, instances: 3, planChangeRestarts: false });
+    expect(dialog).toHaveTextContent('one at a time');
+    expect(dialog).toHaveTextContent('Writing pauses briefly');
+  });
+
+  test('a MySQL project on its organization plan is offered no move', async () => {
+    renderCard(project({ databaseType: 'MYSQL' }), { ...onFree, orgTier: 'FREE' });
+    expect(await screen.findByTestId('cluster-settings-card')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('cluster-settings-card')).toHaveTextContent('Plan: FREE'));
+    expect(screen.queryByTestId('tier-apply-btn')).not.toBeInTheDocument();
+  });
+
+  test('a MySQL project whose copies fill is offered no move yet', async () => {
+    renderCard(project({ databaseType: 'MYSQL' }), { ...onFree, copiesFilling: true });
+    const card = await screen.findByTestId('cluster-settings-card');
+    await waitFor(() => expect(card).toHaveTextContent('The plan can change once the new copies are full.'));
+    expect(screen.queryByTestId('tier-apply-btn')).not.toBeInTheDocument();
   });
 
   // The control of the test above: the same answer offers a Postgres project both.

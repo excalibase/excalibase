@@ -34,7 +34,7 @@ function gibibytes(size: string): number {
 // ClusterSettingsCard lets an admin grow the disk, move the database onto the
 // organization's plan and tune the allowlisted Postgres settings (EXC-492).
 // Every change shows what the control plane answered, or why it refused.
-// A MySQL project has the disk to grow, and no plan move, copies or Postgres settings here.
+// A MySQL project has the disk to grow and the plan move here, and no copies or Postgres settings.
 export function ClusterSettingsCard({ project }: ClusterSettingsCardProps) {
   // A single host changes none of these: the control plane refuses the read, so the card is not offered.
   if (project.deploymentMode === 'docker') return null;
@@ -53,7 +53,7 @@ function ClusterSettingsPanel({ project }: ClusterSettingsCardProps) {
       data-testid="cluster-settings-card"
     >
       <h4 className="flex items-center gap-2 text-sm font-medium text-text-primary mb-2">
-        <HardDrive className="w-4 h-4" /> {isMySQLProject(project) ? 'Disk' : 'Size, plan and Postgres settings'}
+        <HardDrive className="w-4 h-4" /> {isMySQLProject(project) ? 'Disk and plan' : 'Size, plan and Postgres settings'}
       </h4>
       {!active && (
         <p className="text-xs text-text-secondary" data-testid="cluster-settings-inactive">
@@ -139,7 +139,7 @@ function ClusterSettingsBody({ projectId, orgId, settings, mysql }: BodyProps) {
         </div>
       )}
 
-      {!mysql && <ClusterPlan projectId={projectId} settings={settings} busy={busy} />}
+      <ClusterPlan projectId={projectId} settings={settings} busy={busy} mysql={mysql} />
 
       {/* A MySQL database's growth to three copies is asked over the API or MCP only, which take the yes to its write pause. */}
       {!mysql && <ClusterCopies projectId={projectId} settings={settings} busy={busy} />}

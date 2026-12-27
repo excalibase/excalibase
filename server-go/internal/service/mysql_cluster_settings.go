@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -45,7 +44,7 @@ func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *do
 		// Every growth of a MySQL database changes its pod template, so its servers restart.
 		GrowRestartsPrimary: instances < int64(maxCopies),
 		ReadLoginOffered:    s.readLoginOffered(ctx, inst.ProjectID),
-		PlanChangeRestarts:  instances <= 1 && s.mysqlPlanResizes(ctx, inst, orgTier, cluster),
+		PlanChangeRestarts:  instances <= 1 && s.mysqlPlanRestarts(ctx, inst, orgTier, cluster),
 		CopiesFilling:       k8s.CopiesMarkOf(cluster) != k8s.CopiesSettled,
 		DiskGrowFailed:      s.diskGrowFailed(ctx, inst, "app.kubernetes.io/created-by=moco,app.kubernetes.io/instance="+cluster.GetName()),
 	}, nil
@@ -58,25 +57,6 @@ func (s *ProvisioningService) mysqlMaxCopies(ctx context.Context, orgTier domain
 		most--
 	}
 	return most, err
-}
-
-// mysqlPlanResizes is whether moving onto orgTier now would change the servers' CPU or memory. A move that
-// would be refused is reported as none: the refusal is what the caller then gets.
-func (s *ProvisioningService) mysqlPlanResizes(ctx context.Context, inst *domain.DatabaseInstance,
-	orgTier domain.TierType, cluster *unstructured.Unstructured) bool {
-	if inst.Tier == orgTier {
-		return false
-	}
-	_, plan, err := s.tierChangePlan(ctx, inst, orgTier)
-	if err != nil {
-		return false
-	}
-	next, err := config.MySQLPlan(plan)
-	if err != nil {
-		return false
-	}
-	cpu, memory := k8s.MySQLClusterResources(cluster)
-	return !sameQuantity(cpu, next.CPU) || !sameQuantity(memory, next.Memory)
 }
 
 // sameQuantity compares by value: "0.5" and "500m" are one size.

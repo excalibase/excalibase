@@ -10,8 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// ErrCopiesStillFilling refuses a bigger disk while new copies fill (EXC-1012).
-var ErrCopiesStillFilling = errors.New("new copies are still filling; grow the disk once they are full")
+// ErrCopiesStillFilling refuses a bigger disk or a plan move while new copies fill (EXC-1012).
+var ErrCopiesStillFilling = errors.New("new copies are still filling; change the disk or plan once they are full")
 
 // diskGrowth is one request for a bigger disk and what the project's plan allows.
 type diskGrowth struct {

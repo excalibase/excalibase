@@ -39,6 +39,15 @@ func (s diskRecording) UpdateStorageSizeIfStatus(id, size, expected string) erro
 	return nil
 }
 
+// UpdateIfStatus keeps the recorded disk, as the real stores do.
+func (s diskRecording) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
+	kept := inst.Clone()
+	if stored := s.Items[inst.ProjectID]; stored != nil {
+		kept.StorageSize = stored.StorageSize
+	}
+	return s.copiesRecording.UpdateIfStatus(kept, expected)
+}
+
 // busyProject is a project another operation holds.
 type busyProject struct{}
 

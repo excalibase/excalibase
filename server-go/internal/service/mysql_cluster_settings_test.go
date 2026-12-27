@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -79,5 +80,46 @@ func TestMySQLClusterSettings_SayTheReadOnlyLoginCanBeAdded(t *testing.T) {
 	svc.SetVault(newFakeVault())
 	if !mysqlSettings(t, svc, inst.ProjectID).ReadLoginOffered {
 		t.Error("a project with no read-only login filed may be given one")
+	}
+}
+
+// EXC-1244: two plans of one size still restart the server when its settings differ.
+func TestMySQLClusterSettings_ARestartIsSaidWhenOnlyTheSettingsDiffer(t *testing.T) {
+	standard, err := config.GetTierConfig(domain.Standard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longer := standard
+	longer.StatementTimeout = "90s"
+	for name, tc := range map[string]struct {
+		next     config.TierConfig
+		restarts bool
+	}{"another statement timeout": {longer, true}, "the same settings": {standard, false}} {
+		t.Run(name, func(t *testing.T) {
+			svc, _, _, inst := setupMySQLCopiesTest(t)
+			svc.SetTierStore(fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Standard: standard, domain.Enterprise: tc.next}})
+			setOrgTier(svc, "org1", domain.Enterprise)
+			if got := mysqlSettings(t, svc, inst.ProjectID).PlanChangeRestarts; got != tc.restarts {
+				t.Errorf("planChangeRestarts = %v, want %v", got, tc.restarts)
+			}
+		})
+	}
+}
+
+// EXC-1244: the plan budget holds the disk the move gives, not the one the database had.
+func TestMovingMySQL_ReservesTheDiskThePlanStartsAt(t *testing.T) {
+	svc, store, mock := setupMySQLTest(t)
+	withHA(svc)
+	setOrgTier(svc, "org1", domain.Free)
+	mock.Capacity = roomyNodes(3)
+	inst := provisionMySQL(t, svc, store, "")
+	setOrgTier(svc, "org1", domain.Standard)
+	reserver := &recordingReserver{}
+	svc.reserver = reserver
+	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard, AcceptRestart); err != nil {
+		t.Fatal(err)
+	}
+	if len(reserver.asked) != 1 || reserver.asked[0].PerCopy.DiskBytes != 50<<30 {
+		t.Errorf("reserved %+v, want a 50Gi disk", reserver.asked)
 	}
 }
