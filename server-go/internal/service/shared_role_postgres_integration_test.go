@@ -225,48 +225,55 @@ func namesOf(db *sql.DB, query string) ([]string, error) {
 	return names, rows.Err()
 }
 
+var serverChanges = []struct {
+	name, sql string
+	again     bool
+	database  string // where the statements run; app when empty
+}{
+	{"nothing", "SELECT 1", true, ""},
+	{"tables, roles and a database", "CREATE TABLE kept (id int); CREATE ROLE left_member LOGIN; CREATE ROLE left_owner; GRANT left_owner TO left_member; ALTER ROLE left_member SET work_mem = '8MB'; CREATE SCHEMA s AUTHORIZATION left_owner", true, ""},
+	{"a second database", "CREATE DATABASE another", true, ""},
+	{"the superuser's own password", "ALTER ROLE postgres PASSWORD 'other'", false, ""},
+	{"the superuser's attributes", "ALTER ROLE postgres CONNECTION LIMIT 50", false, ""},
+	{"a setting of the server", "ALTER SYSTEM SET work_mem = '8MB'", false, ""},
+	{"membership in a built-in role", "GRANT pg_monitor TO pg_read_all_data", false, ""},
+	{"rights on the database that stays", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC", false, ""},
+	{name: "a server that waits for a standby that is not there", sql: "ALTER SYSTEM SET synchronous_standby_names = 'nobody';SELECT pg_reload_conf();SELECT pg_sleep(0.5)", database: "postgres"},
+	{name: "a setting still running after it left the file", sql: "ALTER SYSTEM SET work_mem = '9MB';SELECT pg_reload_conf();SELECT pg_sleep(0.5);ALTER SYSTEM RESET work_mem", database: "postgres"},
+	{name: "a large object in template1", sql: "SELECT lo_create(424242)", database: "template1"},
+	{name: "an operator in template1", sql: "CREATE OPERATOR public.=== (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq)", database: "template1"},
+	{name: "a publication in postgres", sql: "CREATE PUBLICATION left_behind", database: "postgres"},
+	{name: "a changed built-in function", sql: "ALTER FUNCTION pg_catalog.lower(text) COST 7", database: "template1"},
+	{name: "rights on a type in template1", sql: "REVOKE USAGE ON TYPE int4range FROM PUBLIC", database: "template1"},
+}
+
+// change runs the statements one by one in the database, or with psql in app when none is named.
+func (p *rolePostgres) change(t *testing.T, database, statements string) {
+	t.Helper()
+	if database == "" {
+		p.psql(t, statements)
+		return
+	}
+	db, err := (&sharedServer{rolePostgres: p}).open(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for _, statement := range strings.Split(statements, ";") {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+}
+
 // Whatever a test does to the server, the next one gets it as new, or gets another server.
 func TestBorrowedServerIsAsNewOrIsNotUsedAgain(t *testing.T) {
-	cases := []struct {
-		name, sql string
-		again     bool
-		database  string // where the statements run; app when empty
-	}{
-		{"nothing", "SELECT 1", true, ""},
-		{"tables, roles and a database", "CREATE TABLE kept (id int); CREATE ROLE left_member LOGIN; CREATE ROLE left_owner; GRANT left_owner TO left_member; ALTER ROLE left_member SET work_mem = '8MB'; CREATE SCHEMA s AUTHORIZATION left_owner", true, ""},
-		{"a second database", "CREATE DATABASE another", true, ""},
-		{"the superuser's own password", "ALTER ROLE postgres PASSWORD 'other'", false, ""},
-		{"the superuser's attributes", "ALTER ROLE postgres CONNECTION LIMIT 50", false, ""},
-		{"a setting of the server", "ALTER SYSTEM SET work_mem = '8MB'", false, ""},
-		{"membership in a built-in role", "GRANT pg_monitor TO pg_read_all_data", false, ""},
-		{"rights on the database that stays", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC", false, ""},
-		{name: "a server that waits for a standby that is not there", sql: "ALTER SYSTEM SET synchronous_standby_names = 'nobody';SELECT pg_reload_conf();SELECT pg_sleep(0.5)", database: "postgres"},
-		{name: "a setting still running after it left the file", sql: "ALTER SYSTEM SET work_mem = '9MB';SELECT pg_reload_conf();SELECT pg_sleep(0.5);ALTER SYSTEM RESET work_mem", database: "postgres"},
-		{name: "a large object in template1", sql: "SELECT lo_create(424242)", database: "template1"},
-		{name: "an operator in template1", sql: "CREATE OPERATOR public.=== (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq)", database: "template1"},
-		{name: "a publication in postgres", sql: "CREATE PUBLICATION left_behind", database: "postgres"},
-		{name: "a changed built-in function", sql: "ALTER FUNCTION pg_catalog.lower(text) COST 7", database: "template1"},
-		{name: "rights on a type in template1", sql: "REVOKE USAGE ON TYPE int4range FROM PUBLIC", database: "template1"},
-	}
-	for _, tc := range cases {
+	for _, tc := range serverChanges {
 		t.Run(tc.name, func(t *testing.T) {
 			var first *rolePostgres
 			t.Run("change", func(t *testing.T) {
 				first = borrowRolePostgres(t)
-				if tc.database == "" {
-					first.psql(t, tc.sql)
-					return
-				}
-				db, err := (&sharedServer{rolePostgres: first}).open(tc.database)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = db.Close() }()
-				for _, statement := range strings.Split(tc.sql, ";") {
-					if _, err := db.Exec(statement); err != nil {
-						t.Fatalf("%s: %v", statement, err)
-					}
-				}
+				first.change(t, tc.database, tc.sql)
 			})
 			reused := slices.ContainsFunc(idleServers, func(s *sharedServer) bool { return s.rolePostgres == first })
 			if reused != tc.again {
