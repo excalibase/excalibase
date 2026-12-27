@@ -158,7 +158,7 @@ function planMoveWords({ orgTier, instances, planChangeRestarts }: ClusterSettin
       ? 'This database has one copy, so changing its size restarts it. It is usually unavailable for less than a minute, and open connections drop.'
       : `The database is resized to the ${orgTier} plan. Instances restart one at a time, and connections drop while each restarts.`;
   }
-  const cost = `The new size is what counts against your organization's plan and credit. A disk smaller than the ${orgTier} plan starts at grows with the move; a disk is never made smaller.`;
+  const cost = `The new size is what counts against your organization's plan and credit. If the disk is smaller than the ${orgTier} plan's starting disk, it grows with the move. A disk is never made smaller.`;
   if (instances > 1) {
     return `The database is resized to the ${orgTier} plan. Its servers restart one at a time. Writing pauses briefly while another server takes over, and open connections drop. ${cost}`;
   }

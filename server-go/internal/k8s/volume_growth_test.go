@@ -70,6 +70,8 @@ var volumeGrowers = map[string]string{
 	"service/checkTierChange":    "requireRoomForPlan",
 	"service/reserveMySQLPlan":   "requireMySQLDiskGrowth",
 	"service/resizeMySQLStorage": "requireMySQLDiskGrowth",
+	// The room check of a MySQL plan move (EXC-1244): it renders the grown cluster to learn the volume.
+	"service/requireRoomForMySQLPlan": "requireRoomOnNodes",
 	// The extra gigabyte of a full Free database (EXC-1046): the first ask, and asking again.
 	"service/grow":   "requireDiskGrowth",
 	"service/regrow": "requireDiskGrowth",
