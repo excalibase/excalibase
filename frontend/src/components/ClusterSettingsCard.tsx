@@ -34,7 +34,7 @@ function gibibytes(size: string): number {
 // ClusterSettingsCard lets an admin grow the disk, move the database onto the
 // organization's plan and tune the allowlisted Postgres settings (EXC-492).
 // Every change shows what the control plane answered, or why it refused.
-// A MySQL project is shown its disk and size, with no change to make.
+// A MySQL project has the disk to grow, and no plan move, copies or Postgres settings here.
 export function ClusterSettingsCard({ project }: ClusterSettingsCardProps) {
   // A single host changes none of these: the control plane refuses the read, so the card is not offered.
   if (project.deploymentMode === 'docker') return null;
@@ -103,11 +103,17 @@ function ClusterSettingsBody({ projectId, orgId, settings, mysql }: BodyProps) {
           : `${formatBytes(settings.storageUsedBytes)} used by the databases`}
         {' · '}
         <span className="text-text-primary font-medium">disk {settings.storageSize}</span>
-        {!mysql && ` · ${current < limit ? 'grows up to' : 'fixed at'} ${settings.storageLimit} on this plan`}
+        {' · '}
+        {current < limit
+          ? `grows up to ${settings.storageLimit} on this plan`
+          : `fixed at ${settings.storageLimit} on this plan`}
         . {settings.instances} {settings.instances === 1 ? 'instance' : 'instances'}, {settings.cpu}{' '}
-        CPU and {settings.memory} memory each.{!mysql && ' A disk can grow but never shrink.'}
+        CPU and {settings.memory} memory each. A disk can grow but never shrink.
       </p>
-      {!mysql && settings.canChange && current < limit && (
+      {settings.canChange && current < limit && settings.copiesFilling && (
+        <p>The disk can grow once the new copies are full.</p>
+      )}
+      {settings.canChange && current < limit && !settings.copiesFilling && (
         <div className="flex items-center gap-2">
           <input
             type="number"
@@ -135,7 +141,7 @@ function ClusterSettingsBody({ projectId, orgId, settings, mysql }: BodyProps) {
 
       {!mysql && <ClusterPlan projectId={projectId} settings={settings} busy={busy} />}
 
-      {/* The server takes no disk change for MySQL, and its growth to three copies is asked over the API or MCP only. */}
+      {/* A MySQL database's growth to three copies is asked over the API or MCP only, which take the yes to its write pause. */}
       {!mysql && <ClusterCopies projectId={projectId} settings={settings} busy={busy} />}
 
       <ClusterServerless projectId={projectId} settings={settings} busy={busy} />

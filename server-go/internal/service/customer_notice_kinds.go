@@ -257,7 +257,8 @@ func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	if words.advice == diskWarningAdvice(inst) {
 		return words
 	}
-	if inst.Tier == domain.Standard || inst.Tier == domain.Enterprise {
+	singleHostMySQL := inst.DBType == domain.MySQL && inst.DeploymentMode == domain.ModeDocker
+	if (inst.Tier == domain.Standard || inst.Tier == domain.Enterprise) && !singleHostMySQL {
 		words.advice = strings.ReplaceAll(words.advice, biggerPlanWayOut, largerDiskWayOut)
 	}
 	return words

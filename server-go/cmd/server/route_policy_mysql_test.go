@@ -58,6 +58,8 @@ func TestMySQLLifecycleRoutesServeMySQL(t *testing.T) {
 		{Method: "POST", Pattern: "/api/provision/{projectId}/tier"},
 		// EXC-953: a MySQL database grows from one copy to three on MOCO.
 		{Method: "PUT", Pattern: "/api/provision/{projectId}/copies"},
+		// EXC-1244: the disk warning tells the customer to grow it.
+		{Method: "POST", Pattern: "/api/provision/{projectId}/storage"},
 		// EXC-1012: the MCP copies tool and the Studio notice read the database first.
 		{Method: "GET", Pattern: "/api/provision/{projectId}/cluster"},
 		{Method: "GET", Pattern: "/api/provision/{projectId}/credentials"},

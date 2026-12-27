@@ -49,3 +49,28 @@ func TestCustomerDisk_APaidMySQLWarningNamesGrowingTheDisk(t *testing.T) {
 		t.Fatal("no alert")
 	}
 }
+
+// EXC-1244: a single host has no disk per database to grow, and the server refuses the change there.
+func TestCustomerDisk_ASingleHostMySQLIsNotToldToGrowItsDisk(t *testing.T) {
+	lab := newDiskLab(t, "owner@example.test")
+	lab.inst.DBType, lab.inst.Tier, lab.inst.DeploymentMode = domain.MySQL, domain.Standard, domain.ModeDocker
+	if err := lab.instances.Update(lab.inst); err != nil {
+		t.Fatal(err)
+	}
+	lab.pass(91)
+	lab.readOnly(true, false)
+	alerts := lab.alerts.GetActiveAlertsForProject("p1")
+	if len(alerts) == 0 || len(lab.sender.sent) == 0 {
+		t.Fatalf("alerts %d, mails %d", len(alerts), len(lab.sender.sent))
+	}
+	for _, alert := range alerts {
+		if strings.Contains(alert.Message, "disk larger") {
+			t.Errorf("%s: %q", alert.Metric, alert.Message)
+		}
+	}
+	for _, mail := range lab.sender.sent {
+		if strings.Contains(mail.TextBody, "disk larger") {
+			t.Errorf("%s:\n%s", mail.Subject, mail.TextBody)
+		}
+	}
+}
