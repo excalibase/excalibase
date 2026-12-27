@@ -45,7 +45,7 @@ func newPGPlatformDB(t *testing.T) *sql.DB {
 		)
 	}, containerstart.Terminate)
 	if err != nil {
-		t.Skipf("docker unavailable, skipping integration test: %v", err)
+		t.Fatalf("start the platform database: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(ctx) })
 
