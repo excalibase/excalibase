@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strings"
 	"testing"
 
@@ -96,5 +98,17 @@ func TestValidateRefusesADatabaseNameThatIsNotAPlainIdentifier(t *testing.T) {
 	req.DatabaseName = "shop_db"
 	if err := validateProvisioningRequest(req); err != nil {
 		t.Errorf("plain database name refused: %v", err)
+	}
+}
+
+// EXC-1341: every login of a MySQL database with an underscore in its name is refused by the server.
+func TestValidateRefusesAnUnderscoreInAMySQLDatabaseNameOnly(t *testing.T) {
+	req := domain.ProvisioningRequest{DBType: domain.MySQL, DatabaseName: "my_shop"}
+	if err := validateMySQLDatabaseRequest(req); !errors.Is(err, domain.ErrMySQLDatabaseName) || !strings.Contains(err.Error(), "myshop") {
+		t.Fatalf("got %v, want a refusal that shows a name that works", err)
+	}
+	req.DatabaseName = "myshop"
+	if err := validateMySQLDatabaseRequest(req); err != nil {
+		t.Fatalf("myshop refused: %v", err)
 	}
 }

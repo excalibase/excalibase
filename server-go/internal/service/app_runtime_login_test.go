@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
 
@@ -160,16 +161,31 @@ func TestReconcileProjectRoles_CreatesTheRuntimeUserOfAnOlderMySQLProject(t *tes
 	}
 }
 
+// olderMySQLWithAWildcardName is an active project whose database is called "aut_", a name no new one gets
+// (EXC-1341).
+func olderMySQLWithAWildcardName(t *testing.T, svc *ProvisioningService, store *storage.FileSystemStore) *domain.DatabaseInstance {
+	t.Helper()
+	resp, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "shop", OrgID: "org1", DBType: domain.MySQL, DatabaseName: "aut"})
+	if err != nil || resp.Status != "ACTIVE" {
+		t.Fatalf("Provision: %v %+v", err, resp)
+	}
+	inst, err := store.FindByProjectID(resp.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.DatabaseName = "aut_"
+	if err := store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+	return inst
+}
+
 // EXC-765 review: a project whose database name holds _ or % was granted a
 // pattern; its platform users are set again once, with escaped grants.
 func TestReconcileProjectRoles_ReissuesEscapedGrantsOfAWildcardNamedMySQLProject(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
-	resp, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
-		ProjectName: "shop", OrgID: "org1", DBType: domain.MySQL, DatabaseName: "aut_"})
-	if err != nil || resp.Status != "ACTIVE" {
-		t.Fatalf("Provision: %v %+v", err, resp)
-	}
-	inst, _ := store.FindByProjectID(resp.ProjectID)
+	inst := olderMySQLWithAWildcardName(t, svc, store)
 	owner, _ := svc.vault.Get(vaultCredentialPath(inst.ProjectID, roleAdmin))
 	if owner[mysqlGrantsKey] != mysqlGrantsEscaped {
 		t.Fatal("a project made now is not marked as granted escaped")
@@ -207,12 +223,7 @@ func TestReconcileProjectRoles_ReissuesEscapedGrantsOfAWildcardNamedMySQLProject
 func TestRotatingMySQLCredentialsKeepsTheGrantsMarkAsItWas(t *testing.T) {
 	svc, store, _ := setupMySQLTest(t)
 	svc.SetCredentialVerifier(&fakeRoleVerifier{})
-	resp, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
-		ProjectName: "shop", OrgID: "org1", DBType: domain.MySQL, DatabaseName: "aut_"})
-	if err != nil || resp.Status != "ACTIVE" {
-		t.Fatalf("Provision: %v %+v", err, resp)
-	}
-	inst, _ := store.FindByProjectID(resp.ProjectID)
+	inst := olderMySQLWithAWildcardName(t, svc, store)
 	path := vaultCredentialPath(inst.ProjectID, roleAdmin)
 	owner, _ := svc.vault.Get(path)
 

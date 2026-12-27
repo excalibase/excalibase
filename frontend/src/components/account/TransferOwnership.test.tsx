@@ -114,4 +114,34 @@ describe('TransferOwnership', () => {
     renderTransfer(new Error('down'));
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not read the members/i);
   });
+
+  const CUS = { orgId: SHARED_ORG.id, userId: 'u-4', role: 'custom', email: 'cus@test.com', username: 'cus' };
+
+  test('everyone else with access is named before the deletion, custom access included', async () => {
+    renderTransfer([ME, CY, CUS]);
+    const named = await screen.findByTestId('transfer-others');
+    expect(named).toHaveTextContent('cy@test.com (developer)');
+    expect(named).toHaveTextContent('cus@test.com (custom access)');
+    expect(named).not.toHaveTextContent(ME.email);
+    expect(screen.queryByTestId('transfer-nobody')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'remove everyone else' })).toHaveAttribute('href', `/orgs/${SHARED_ORG.id}?tab=members`);
+  });
+
+  test('when nobody can take ownership it says why and where to go on', async () => {
+    renderTransfer([ME, CUS]);
+    const notice = await screen.findByTestId('transfer-nobody');
+    expect(notice).toHaveTextContent(/custom access cannot take ownership/i);
+    // A deny keeps a person from owning whatever role is added, so the way named takes it off too.
+    expect(notice).toHaveTextContent(/a role for the whole organization and no deny policy/i);
+    expect(notice).toHaveTextContent(/detach any policy marked deny/i);
+    expect(screen.queryByLabelText('New owner')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: TRANSFER })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'remove everyone else' })).toHaveAttribute('href', `/orgs/${SHARED_ORG.id}?tab=members`);
+  });
+
+  test('another Owner is not offered for removal, only the handover', async () => {
+    renderTransfer([ME, BO]);
+    await screen.findByTestId('transfer-others');
+    expect(screen.queryByRole('link', { name: 'remove everyone else' })).not.toBeInTheDocument();
+  });
 });

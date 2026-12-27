@@ -50,6 +50,11 @@ func validateMySQLDatabaseRequest(req domain.ProvisioningRequest) error {
 	if req.Backup != nil && strings.TrimSpace(req.Backup.Schedule) != "" {
 		return ErrMySQLBackupScheduleFixed
 	}
+	if req.DatabaseName != "" {
+		if err := domain.ValidateMySQLDatabaseName(req.DatabaseName); err != nil {
+			return err
+		}
+	}
 	return validateOwnerAndTags(req)
 }
 

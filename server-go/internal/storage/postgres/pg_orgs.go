@@ -573,7 +573,7 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := holdInviter(ctx, tx, tokenHash, now); err != nil {
+	if err := holdForAccept(ctx, tx, tokenHash, userID, now); err != nil {
 		return nil, err
 	}
 	inv, err := scanPendingInvite(tx.QueryRowContext(ctx,
@@ -604,26 +604,68 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 	if added, err := res.RowsAffected(); err != nil || added == 0 {
 		return nil, errors.Join(storage.ErrAlreadyOrgMember, err)
 	}
+	// Asked of a new person only; the rollback takes the member row back and leaves the invite unspent.
+	if err := refuseWhileOwnerDeletes(ctx, tx, inv.OrgID); err != nil {
+		return nil, err
+	}
 	if err := recordInviteAcceptance(ctx, tx, inv, userID, now); err != nil {
 		return nil, err
 	}
 	return inv, tx.Commit()
 }
 
-// holdInviter share-locks the inviter's row before the invite is spent. An undo of the inviter's change of
-// address updates that row and then drops the invite, so the accept waits for the undo instead of holding
-// the invite the undo waits for; once the undo commits the invite is gone.
-func holdInviter(ctx context.Context, tx *sql.Tx, tokenHash string, now time.Time) error {
-	var inviter string
-	err := tx.QueryRowContext(ctx, `SELECT invited_by FROM pending_invites WHERE token_hash = $1 AND expires_at > $2`, tokenHash, now).Scan(&inviter)
+// An accept locks the rows below in the order whoever else wants two of them takes them, before the invite is
+// spent. Every step is a share lock, so accepts never wait on each other.
+const (
+	// The person accepting comes first: the member row's key check locks their account later, and an undo of their
+	// own change of address holds it while it waits for the organizations it gives back. Not its accountable owner:
+	// that account comes after the organization, below, and is refused as a member already.
+	holdAccepterSQL = `SELECT 1 FROM users WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM orgs WHERE id = $2 AND owner_id = $1) FOR SHARE`
+	// The organization before its accountable owner, as a deletion request and the day-20 purge lock them. It
+	// matches, and locks, nothing when the inviter is somebody else: their row comes first then, as in every write
+	// of access and in an undo of their change of address, which gives organizations back after updating it.
+	holdOwnersOrgSQL = `SELECT 1 FROM orgs WHERE id = $1 AND owner_id = $2 FOR KEY SHARE`
+	holdInviterSQL   = `SELECT 1 FROM users WHERE id = $1 FOR SHARE`
+	holdOrgSQL       = `SELECT 1 FROM orgs WHERE id = $1 FOR KEY SHARE`
+)
+
+// holdForAccept takes the invite's organization and the two accounts in that order. The organization is held
+// when the pending deletion is asked about, and a change of the inviter's address drops the invite first.
+func holdForAccept(ctx context.Context, tx *sql.Tx, tokenHash, userID string, now time.Time) error {
+	var orgID, inviter string
+	err := tx.QueryRowContext(ctx, `SELECT org_id, invited_by FROM pending_invites WHERE token_hash = $1 AND expires_at > $2`, tokenHash, now).Scan(&orgID, &inviter)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storage.ErrInviteInvalid
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, inviter); err != nil {
-		return fmt.Errorf("hold the inviter: %w", err)
+	for _, lock := range []struct {
+		what, query string
+		args        []any
+	}{
+		{"the person", holdAccepterSQL, []any{userID, orgID}},
+		{"the owner's organization", holdOwnersOrgSQL, []any{orgID, inviter}},
+		{"the inviter", holdInviterSQL, []any{inviter}},
+		{"the organization", holdOrgSQL, []any{orgID}},
+	} {
+		if _, err := tx.ExecContext(ctx, lock.query, lock.args...); err != nil {
+			return fmt.Errorf("hold %s: %w", lock.what, err)
+		}
+	}
+	return nil
+}
+
+// refuseWhileOwnerDeletes keeps new people out of an organization whose accountable owner has a pending account
+// deletion: the deletion was accepted because nobody else had access. The caller holds the organization's row.
+func refuseWhileOwnerDeletes(ctx context.Context, tx *sql.Tx, orgID string) error {
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM orgs o JOIN account_deletions d ON d.user_id = o.owner_id
+		WHERE o.id = $1 AND d.status = 'pending')`, orgID).Scan(&pending); err != nil {
+		return fmt.Errorf("check the owner's deletion: %w", err)
+	}
+	if pending {
+		return storage.ErrOrgTakesNoNewPeople
 	}
 	return nil
 }

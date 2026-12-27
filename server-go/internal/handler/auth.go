@@ -342,9 +342,9 @@ func (h *AuthHandler) joinInviteIfAny(w http.ResponseWriter, r *http.Request, in
 	if inviteHash == "" {
 		return nil, true
 	}
-	invite, status, msg := h.joinInvitedOrg(r.Context(), inviteHash, user)
-	if status != 0 {
-		httpError(w, msg, status)
+	invite, err := h.joinInvitedOrg(r.Context(), inviteHash, user)
+	if err != nil {
+		httpError(w, inviteErrorMessage(err), inviteErrorStatus(err))
 		return nil, false
 	}
 	return invite, true
@@ -880,15 +880,15 @@ func (h *AuthHandler) checkRegistrationInvite(ctx context.Context, token, addres
 // joinInvitedOrg spends the invite for the account just created. If the token
 // was spent in between, the account is removed again so a refused invite
 // leaves nothing behind.
-func (h *AuthHandler) joinInvitedOrg(ctx context.Context, hash string, user *domain.User) (*domain.PendingInvite, int, string) {
+func (h *AuthHandler) joinInvitedOrg(ctx context.Context, hash string, user *domain.User) (*domain.PendingInvite, error) {
 	invite, err := h.orgStore.AcceptPendingInvite(ctx, hash, user.ID, time.Now())
 	if err == nil {
-		return invite, 0, ""
+		return invite, nil
 	}
 	if derr := h.userStore.DeleteUser(ctx, user.ID); derr != nil {
 		log.Printf("WARN: remove account %s after a refused invite: %v", user.ID, derr)
 	}
-	return nil, inviteErrorStatus(err), inviteErrorMessage(err)
+	return nil, err
 }
 
 const (

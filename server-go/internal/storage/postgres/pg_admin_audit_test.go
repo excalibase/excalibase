@@ -162,6 +162,26 @@ func TestAdminUserDetailPasswordAccountAndUnknownUser(t *testing.T) {
 	}
 }
 
+// Someone who holds a policy in an organization and has no member row is in it, and support sees that.
+func TestAdminUserDetailShowsAnOrgHeldOnlyThroughAPolicy(t *testing.T) {
+	store, console := consoleFixture(t)
+	if _, err := store.seed().ExecContext(context.Background(),
+		`INSERT INTO iam_attachments (org_id, user_id, managed_policy, scope) VALUES ('o-other', 'u-cust', 'DeveloperAccess', 'project/p-1')`); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := console.ReadUserDetail(context.Background(), "u-cust")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]string{}
+	for _, org := range detail.Orgs {
+		roles[org.ID] = org.Role
+	}
+	if len(roles) != 2 || roles["o-other"] != "custom" || len(detail.Projects) != 2 {
+		t.Fatalf("orgs = %+v projects = %+v", detail.Orgs, detail.Projects)
+	}
+}
+
 func mustInt(t *testing.T, id string) int64 {
 	t.Helper()
 	var n int64

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -35,12 +36,55 @@ func TestDatabaseNameBesideOthers(t *testing.T) {
 		for _, name := range tc.taken {
 			taken[name] = true
 		}
-		got := DatabaseNameBesideOthers(tc.display, taken)
+		got := DatabaseNameBesideOthers(PostgreSQL, tc.display, taken)
 		if got != tc.want {
 			t.Errorf("name for %q = %q, want %q", tc.display, got, tc.want)
 		}
 		if err := ValidateDatabaseName(got); err != nil || ReservedDatabaseName(got) {
 			t.Errorf("name for %q = %q is not usable: %v", tc.display, got, err)
+		}
+	}
+}
+
+// EXC-1341: a MySQL name with an underscore refuses every login, so none is made.
+func TestAMySQLDatabaseNameHasNoUnderscore(t *testing.T) {
+	long := strings.Repeat("a", 63)
+	cases := []struct {
+		display string
+		others  []string
+		want    string
+	}{
+		{"my shop", []string{"app"}, "myshop"},
+		{"app", []string{"app"}, "app2"},
+		{"App", []string{"app", "app2"}, "app3"},
+		{"my_shop", []string{"myshop"}, "myshop2"},
+		{"2024 sales", []string{"app"}, "db2024sales"},
+		{"pg_stats", []string{"app"}, "pgstats"},
+		{"mysql", []string{"app"}, "mysql2"},
+		{"excalibase", []string{"app"}, "dbexcalibase"},
+		{"数据库", []string{"db"}, "db2"},
+		{long, []string{long}, strings.Repeat("a", 62) + "2"},
+	}
+	for _, tc := range cases {
+		inst := &DatabaseInstance{DBType: MySQL, ProjectName: tc.display}
+		if err := inst.NameBesideOthers(tc.others); err != nil || inst.DatabaseName != tc.want {
+			t.Errorf("name for %q = %q, %v; want %q", tc.display, inst.DatabaseName, err, tc.want)
+		}
+		if err := ValidateMySQLDatabaseName(inst.DatabaseName); err != nil || ReservedDatabaseName(inst.DatabaseName) {
+			t.Errorf("name for %q = %q is not usable: %v", tc.display, inst.DatabaseName, err)
+		}
+	}
+}
+
+func TestValidateMySQLDatabaseName(t *testing.T) {
+	for _, name := range []string{"my_shop", "app_2", "_app", "app_", "My", "my-shop", "1shop", ""} {
+		if err := ValidateMySQLDatabaseName(name); !errors.Is(err, ErrMySQLDatabaseName) {
+			t.Errorf("%q: got %v, want ErrMySQLDatabaseName", name, err)
+		}
+	}
+	for _, name := range []string{"myshop", "app2", "a"} {
+		if err := ValidateMySQLDatabaseName(name); err != nil {
+			t.Errorf("%q refused: %v", name, err)
 		}
 	}
 }

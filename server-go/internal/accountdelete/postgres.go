@@ -20,8 +20,8 @@ const (
 	pendingSQL     = `SELECT status, COALESCE(confirm_hash, ''), due_at, requested_by = 'self' FROM account_deletions WHERE user_id = $1`
 	lockPendingSQL = `SELECT status, COALESCE(confirm_hash, ''), due_at, requested_by = 'self' FROM account_deletions WHERE user_id = $1 FOR UPDATE`
 	lockConfirmSQL = `SELECT status, COALESCE(confirm_hash, ''), due_at, delete_now FROM account_deletions WHERE user_id = $1 FOR UPDATE`
-	// Members of an org besides the account, counting project-only members.
-	ownedOrgsSQL     = `SELECT o.id, o.name, (SELECT count(*) FROM (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id UNION SELECT p.user_id FROM project_members p WHERE p.org_id = o.id) other WHERE other.user_id <> $1) FROM orgs o WHERE o.owner_id = $1 ORDER BY o.created_at, o.id`
+	// People besides the account who use each org it owns (org_other_people, migration 000217).
+	ownedOrgsSQL     = `SELECT o.id, o.name, (SELECT count(*) FROM org_other_people(o.id, $1)) FROM orgs o WHERE o.owner_id = $1 ORDER BY o.created_at, o.id`
 	lockOwnedOrgsSQL = `SELECT id FROM orgs WHERE owner_id = $1 ORDER BY id FOR UPDATE`
 	ownedProjectsSQL = `SELECT d.project_id, COALESCE(d.project_name, ''), d.org_id, d.status, COALESCE(d.deletion_protection, false), d.pause_reason FROM database_instances d JOIN orgs o ON o.id = d.org_id WHERE o.owner_id = $1 ORDER BY d.org_id, d.project_id`
 	// Containers the database deletes never remove: a native one outlives its databases, and one with no database

@@ -284,10 +284,14 @@ func (h *StudioOAuthHandler) joinExisting(ctx context.Context, user *domain.User
 }
 
 func inviteErrorCode(err error) string {
-	if errors.Is(err, storage.ErrAlreadyOrgMember) {
+	switch {
+	case errors.Is(err, storage.ErrAlreadyOrgMember):
 		return "already_member"
+	case errors.Is(err, storage.ErrOrgTakesNoNewPeople):
+		return "invite_paused"
+	default:
+		return "invite_invalid"
 	}
-	return "invite_invalid"
 }
 
 func finishRefusal(err error) string {
@@ -459,8 +463,9 @@ func (h *StudioOAuthHandler) createFromIdentity(ctx context.Context, identity st
 	if inviteHash == "" {
 		return user, true, nil
 	}
-	if _, status, _ := h.auth.joinInvitedOrg(ctx, inviteHash, user); status != 0 {
-		return nil, false, signInRefusal("invite_invalid")
+	if _, err := h.auth.joinInvitedOrg(ctx, inviteHash, user); err != nil {
+		log.Printf("WARN: studio sign-up: invite not accepted: %v", err)
+		return nil, false, signInRefusal(inviteErrorCode(err))
 	}
 	return user, true, nil
 }

@@ -166,4 +166,11 @@ describe('OrgsPage — after accepting an invite', () => {
     expect(await screen.findByText('Guest desk')).toBeInTheDocument();
     expect(screen.queryByTestId('joined-org')).not.toBeInTheDocument();
   });
+
+  test('an organization that takes nobody new is said as that, not as a bad invite', async () => {
+    arrive({ inviteError: 'invite_paused' });
+    const notice = await screen.findByTestId('invite-refused');
+    expect(notice).toHaveTextContent('You are signed in, but you have not joined: this organization is not taking new people at the moment. Ask the person who invited you.');
+    expect(notice).not.toHaveTextContent(/invalid|expired/i);
+  });
 });
