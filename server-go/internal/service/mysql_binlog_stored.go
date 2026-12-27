@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -105,18 +106,14 @@ func (a *MySQLBackupAdapter) shipFile(ctx context.Context, target mysqlShipTarge
 	}()
 	// Nothing arriving from the pod leaves the upload waiting in a read, which only closing the
 	// pipe ends.
-	limit := a.stallLimit()
-	still := time.AfterFunc(limit, func() {
-		stopReading()
-		_ = reader.CloseWithError(errStoodStill)
-	})
-	_, uploadErr := target.objects.Upload(ctx, target.bucket, key, &movingReader{r: reader, watch: still, limit: limit})
-	still.Stop()
+	watched := a.watchUpload(reader, stopReading)
+	_, uploadErr := target.objects.Upload(ctx, target.bucket, key, watched)
+	watched.watch.Stop()
 	_ = reader.CloseWithError(uploadErr)
 	if uploadErr != nil {
 		stopReading()
 		<-done
-		return fmt.Errorf("upload %s: %w", key, uploadErr)
+		return fmt.Errorf("upload %s: %w", key, watched.why(uploadErr))
 	}
 	if err := <-done; err != nil {
 		return fmt.Errorf("read %s on %s: %w", file.path, target.pod, err)
@@ -130,6 +127,45 @@ func (a *MySQLBackupAdapter) shipFile(ctx context.Context, target mysqlShipTarge
 		return errors.Join(short, target.objects.DeleteKeys(ctx, target.bucket, []string{key}))
 	}
 	return nil
+}
+
+// uploadWatch gives up an upload that stands still, and remembers on which side.
+type uploadWatch struct {
+	movingReader
+	// waiting is set while the store waits for the pod's next bytes.
+	waiting atomic.Bool
+	stood   atomic.Pointer[error]
+}
+
+func (a *MySQLBackupAdapter) watchUpload(reader *io.PipeReader, stopReading context.CancelFunc) *uploadWatch {
+	limit := a.stallLimit()
+	w := &uploadWatch{movingReader: movingReader{r: reader, limit: limit}}
+	w.watch = time.AfterFunc(limit, func() {
+		side := "the store took nothing"
+		if w.waiting.Load() {
+			side = "the pod sent nothing"
+		}
+		stood := fmt.Errorf("%w for %s: %s", errStoodStill, limit, side)
+		w.stood.Store(&stood)
+		stopReading()
+		// A read of a closed pipe answers only that it is closed: the reason is kept here.
+		_ = reader.CloseWithError(stood)
+	})
+	return w
+}
+
+func (w *uploadWatch) Read(p []byte) (int, error) {
+	w.waiting.Store(true)
+	defer w.waiting.Store(false)
+	return w.movingReader.Read(p)
+}
+
+// why is the upload's error, led by the standing still that caused it where one did.
+func (w *uploadWatch) why(uploadErr error) error {
+	if stood := w.stood.Load(); stood != nil {
+		return fmt.Errorf("%w (%w)", *stood, uploadErr)
+	}
+	return uploadErr
 }
 
 // storedSize is the uncompressed size of what the store holds at key. The read

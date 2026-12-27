@@ -60,6 +60,8 @@ func TestMOCOReplayOfATailBiggerThanTheFreeRoomFits(t *testing.T) {
 	stop := watchRestoredDisk(ctx, t, client, project+"r")
 	lab.restoreAndCount(ctx, t, "r", moment, rows*updates)
 	stop()
+	// A change logs the row as it was and as it is: two of its 1000 characters.
+	requireBoundedVolume(ctx, t, client, project+"r", updates*rows*2000)
 }
 
 // watchRestoredDisk logs the restored database's free room and binlogs until stop, which reports the
@@ -92,5 +94,22 @@ func watchRestoredDisk(ctx context.Context, t *testing.T, client *k8s.Client, pr
 		close(done)
 		<-stopped
 		t.Logf("replay: lowest free %d MiB, binary logs at most %d MiB, newest file %s", lowest/1024, peak/1024, last[strings.LastIndex(last, "/")+1:])
+	}
+}
+
+// requireBoundedVolume fails a run that shows nothing: a replay writes more than the bytes the rows were
+// logged in, so a restored volume larger than that was never short of room.
+func requireBoundedVolume(ctx context.Context, t *testing.T, client *k8s.Client, project string, written int64) {
+	t.Helper()
+	out, err := client.ExecInPod(ctx, "org1-"+project, k8s.MySQLPodName(domain.NewInfraNames(project), 0),
+		provisioner.MOCOMySQLContainer, []string{"sh", "-c", "df -P -k /var/lib/mysql | tail -1"})
+	fields := strings.Fields(out)
+	if err != nil || len(fields) < 4 {
+		t.Fatalf("the restored volume: %q %v", out, err)
+	}
+	total, _ := strconv.ParseInt(fields[1], 10, 64)
+	t.Logf("the restored volume holds %d MiB; the replayed changes are at least %d MiB", total/1024, written>>20)
+	if total*1024 >= written {
+		t.Fatalf("the restored volume (%d MiB) is not smaller than what was replayed: bind a smaller one", total/1024)
 	}
 }
