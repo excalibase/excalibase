@@ -366,23 +366,33 @@ func (s *ProvisioningService) applyMySQLTier(ctx context.Context, inst *domain.D
 	if err != nil {
 		return err
 	}
-	putBack, err := s.reserveResize(ctx, inst, tierPlan, planDiskOf(inst, tierPlan))
+	disk, err := s.checkMySQLMove(ctx, inst, plan)
+	if err != nil {
+		return err
+	}
+	putBack, err := s.reserveResize(ctx, inst, tierPlan, disk)
 	if err != nil {
 		return err
 	}
 	if err := s.reserveMySQLPlan(ctx, inst, mysql, orgTier, plan); err != nil {
-		putBack()
+		// With no answer from the cluster it may run the plan, so the budget goes on counting it.
+		if !errors.Is(err, provisioner.ErrClusterWriteUnknown) {
+			putBack()
+		}
 		return started(err)
 	}
+	// The cluster runs the plan from here on, and does not go back: the budget keeps it, and the other steps
+	// are made even when the caller has given up. A step that fails leaves the old plan recorded, so the move
+	// is still offered and the next try ends it (EXC-1244).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revertTimeout)
+	defer cancel()
 	previous, previousSchedule := inst.Tier, inst.BackupSchedule
 	if err := s.moveMySQLBackupPlan(ctx, inst, mysql, orgTier, plan); err != nil {
-		putBack()
 		return started(err)
 	}
 	inst.Tier = orgTier
 	if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
 		inst.Tier, inst.BackupSchedule = previous, previousSchedule
-		putBack()
 		return started(fmt.Errorf("record the %s plan: %w", orgTier, err))
 	}
 	namespace, projectID, instances := inst.Namespace, inst.ProjectID, plan.Instances
@@ -456,13 +466,4 @@ func (s *ProvisioningService) planMySQLDisk(ctx context.Context, inst *domain.Da
 		return "", err
 	}
 	return plan.StorageSize, nil
-}
-
-// planDiskOf is the disk a MySQL plan change keeps reserved: the one recorded
-// for the project, or the plan's start when none is.
-func planDiskOf(inst *domain.DatabaseInstance, plan config.TierConfig) string {
-	if inst.StorageSize != "" {
-		return inst.StorageSize
-	}
-	return plan.StorageSize
 }

@@ -292,7 +292,7 @@ func TestMySQLApplyPlan_ScalesUpAndRefusesDown(t *testing.T) {
 	if replicas, _, _ := unstructured.NestedInt64(mock.CRDs[mysqlClusterKey].Object, "spec", "replicas"); replicas != 3 {
 		t.Errorf("replicas %d", replicas)
 	}
-	data, _, _ := unstructured.NestedStringMap(mock.CRDs[mysqlTestNS+"/"+k8s.MySQLConfigName(domain.NewInfraNames(mysqlTestProject))].Object, "data")
+	data, _, _ := unstructured.NestedStringMap(mock.CRDs[mysqlTestNS+"/"+k8s.MySQLClusterSettingsName(mock.CRDs[mysqlClusterKey])].Object, "data")
 	if _, small := data["innodb_buffer_pool_size"]; small {
 		t.Error("the Standard plan kept the Free buffer pool")
 	}

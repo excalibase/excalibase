@@ -7,6 +7,7 @@ interface ClusterPlanProps {
   readonly projectId: string;
   readonly settings: ClusterSettings;
   readonly busy: boolean;
+  readonly mysql?: boolean;
 }
 
 // The furthest ahead the control plane takes a time.
@@ -60,7 +61,7 @@ function ChangeRefusal({ error }: { readonly error: unknown }) {
 }
 
 // PausedPlan is all a paused project offers of the plan: the move planned before it was paused, and its cancel.
-export function PausedPlan({ projectId, settings }: Omit<ClusterPlanProps, 'busy'>) {
+export function PausedPlan({ projectId, settings }: Pick<ClusterPlanProps, 'projectId' | 'settings'>) {
   const change = useChangeTier(projectId);
   const planned = settings.scheduledPlanChange;
   return (
@@ -81,11 +82,15 @@ export function PausedPlan({ projectId, settings }: Omit<ClusterPlanProps, 'busy
 
 // ClusterPlan moves the database onto the organization's plan. A database with
 // one copy restarts for that, so the owner confirms it or picks a time (EXC-1086).
-export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
+// A MySQL move is made now or not at all: the control plane plans none for later (EXC-1244).
+export function ClusterPlan({ projectId, settings, busy, mysql = false }: ClusterPlanProps) {
   const change = useChangeTier(projectId);
   const [confirming, setConfirming] = useState(false);
   const planned = settings.scheduledPlanChange;
   const disabled = busy || change.isPending;
+  const behind = settings.tier !== settings.orgTier;
+  // A MySQL database is offered the move only while there is one to make and its copies are not filling.
+  const offered = settings.canChange && (!mysql || (behind && !settings.copiesFilling));
 
   return (
     <div className="space-y-2">
@@ -94,11 +99,11 @@ export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
           Plan: <span className="text-text-primary font-medium">{settings.tier}</span>; organization
           plan: <span className="text-text-primary font-medium">{settings.orgTier}</span>.
         </span>
-        {settings.canChange && (
+        {offered && (
           <button
             type="button"
             className="px-3 py-1.5 bg-accent-primary hover:opacity-90 text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={settings.tier === settings.orgTier || disabled}
+            disabled={!behind || disabled}
             onClick={() => setConfirming(true)}
             data-testid="tier-apply-btn"
           >
@@ -106,6 +111,10 @@ export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
           </button>
         )}
       </div>
+
+      {mysql && behind && settings.canChange && settings.copiesFilling && (
+        <p>The plan can change once the new copies are full.</p>
+      )}
 
       {planned && (
         <PlannedMove
@@ -120,6 +129,7 @@ export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
 
       {confirming && (
         <PlanDialog
+          mysql={mysql}
           settings={settings}
           loading={change.isPending}
           onClose={() => setConfirming(false)}
@@ -135,12 +145,30 @@ export function ClusterPlan({ projectId, settings, busy }: ClusterPlanProps) {
 
 interface PlanDialogProps {
   readonly settings: ClusterSettings;
+  readonly mysql: boolean;
   readonly loading: boolean;
   readonly onClose: () => void;
   readonly onChoose: (choice: { acceptRestart?: boolean; at?: string }) => void;
 }
 
-function PlanDialog({ settings, loading, onClose, onChoose }: PlanDialogProps) {
+// planMoveWords is what the move does to the database, said before it is confirmed.
+function planMoveWords({ orgTier, instances, planChangeRestarts }: ClusterSettings, mysql: boolean): string {
+  if (!mysql) {
+    return planChangeRestarts
+      ? 'This database has one copy, so changing its size restarts it. It is usually unavailable for less than a minute, and open connections drop.'
+      : `The database is resized to the ${orgTier} plan. Instances restart one at a time, and connections drop while each restarts.`;
+  }
+  const cost = `The new size is what counts against your organization's plan and credit. If the disk is smaller than the ${orgTier} plan's starting disk, it grows with the move. A disk is never made smaller.`;
+  if (instances > 1) {
+    return `The database is resized to the ${orgTier} plan. Its servers restart one at a time. Writing pauses briefly while another server takes over, and open connections drop. ${cost}`;
+  }
+  if (planChangeRestarts) {
+    return `Its one server restarts to take the ${orgTier} plan: reading and writing stop, usually for about a minute, and open connections drop. ${cost}`;
+  }
+  return `The database moves onto the ${orgTier} plan and keeps running. ${cost}`;
+}
+
+function PlanDialog({ settings, mysql, loading, onClose, onChoose }: PlanDialogProps) {
   const [later, setLater] = useState(false);
   const [time, setTime] = useState('');
   const restarts = settings.planChangeRestarts;
@@ -162,16 +190,12 @@ function PlanDialog({ settings, loading, onClose, onChoose }: PlanDialogProps) {
       onClose={onClose}
       onConfirm={confirm}
       title={`Move onto the ${settings.orgTier} plan`}
-      message={
-        restarts
-          ? 'This database has one copy, so changing its size restarts it. It is usually unavailable for less than a minute, and open connections drop.'
-          : `The database is resized to the ${settings.orgTier} plan. Instances restart one at a time, and connections drop while each restarts.`
-      }
+      message={planMoveWords(settings, mysql)}
       confirmLabel={confirmLabel}
       confirmDisabled={restarts && later && !at}
       loading={loading}
     >
-      {restarts && (
+      {restarts && !mysql && (
         <div className="space-y-2 text-sm text-text-secondary">
           <label className="flex items-center gap-2">
             <input type="radio" name="plan-when" checked={!later} onChange={() => setLater(false)} />

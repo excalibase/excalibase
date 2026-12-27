@@ -436,8 +436,7 @@ func (p *MySQLProvisioner) runningPods(ctx context.Context, namespace, projectID
 
 // updateCluster re-reads the cluster and writes change(cluster), trying
 // again when the operator's own write made our copy stale.
-func (p *MySQLProvisioner) updateCluster(ctx context.Context, namespace, projectID string,
-	change func(*unstructured.Unstructured) (*unstructured.Unstructured, error)) error {
+func (p *MySQLProvisioner) updateCluster(ctx context.Context, namespace, projectID string, change clusterChange) error {
 	var err error
 	for attempt := 0; attempt < hibernationFlipAttempts; attempt++ {
 		var cluster, changed *unstructured.Unstructured
@@ -561,7 +560,8 @@ func (p *MySQLProvisioner) ApplyPlan(ctx context.Context, namespace, projectID s
 	return p.waitServing(ctx, namespace, projectID, plan.Instances)
 }
 
-// SetPlan writes the plan's settings and cluster spec without waiting.
+// SetPlan writes the plan's settings and cluster spec without waiting. The settings are a new object, which
+// the one cluster write names together with the size and the disk (EXC-1244).
 func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID string, plan config.TierConfig, disk string) error {
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
@@ -572,30 +572,46 @@ func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID str
 	}
 	sized := plan
 	sized.StorageSize = disk
-	settings, err := k8s.BuildMySQLConfig(k8s.MySQLClusterOpts{ProjectID: projectID, Namespace: namespace, Tier: sized,
+	built, err := k8s.BuildMySQLConfig(k8s.MySQLClusterOpts{ProjectID: projectID, Namespace: namespace, Tier: sized,
 		KeepServerExpiry: !k8s.HasDiskRoom(cluster)})
+	if err != nil {
+		return err
+	}
+	settings, err := k8s.WithOwnSettingsName(built)
 	if err != nil {
 		return err
 	}
 	if err := p.client.ApplyCRD(ctx, k8s.ConfigMapGVR, namespace, settings); err != nil {
 		return fmt.Errorf("apply mysqld settings: %w", err)
 	}
-	return p.updateCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	name := settings.GetName()
+	if err := p.writeCluster(ctx, namespace, projectID, planChange(plan, disk, name), holdsPlan(plan, disk, name)); err != nil {
+		return err
+	}
+	p.removeOldSettings(ctx, namespace, cluster.GetName())
+	return nil
+}
+
+func planChange(plan config.TierConfig, disk, settings string) clusterChange {
+	return func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 		next, err := k8s.WithMySQLTier(cluster, plan, disk)
 		if err != nil {
 			return nil, err
 		}
+		if err := unstructured.SetNestedField(next.Object, settings, "spec", "mysqlConfigMapName"); err != nil {
+			return nil, fmt.Errorf("name the mysqld settings: %w", err)
+		}
 		// The settings alone restart every instance, so the change is noted whether or not the spec differs.
 		k8s.MarkClusterChanged(next)
 		return next, nil
-	})
+	}
 }
 
 // SetDisk asks the running cluster for a bigger disk; settings and pods stay as they are.
 func (p *MySQLProvisioner) SetDisk(ctx context.Context, namespace, projectID, disk string) error {
-	return p.updateCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	return p.writeCluster(ctx, namespace, projectID, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 		return k8s.WithMySQLDisk(cluster, disk)
-	})
+	}, holdsDisk(disk))
 }
 
 // Deprovision removes the cluster (waited out, so MOCO's finalizer releases
@@ -623,8 +639,8 @@ func (p *MySQLProvisioner) RemoveDatabase(ctx context.Context, namespace, projec
 	if err := p.deleteClusterAndWait(ctx, namespace, projectID); err != nil {
 		return err
 	}
-	if err := p.client.DeleteCRD(ctx, k8s.ConfigMapGVR, namespace, k8s.MySQLConfigName(domain.NewInfraNames(projectID))); err != nil {
-		return fmt.Errorf("delete mysqld settings: %w", err)
+	if err := k8s.RemoveMySQLSettings(ctx, p.client, namespace, k8s.MySQLConfigName(domain.NewInfraNames(projectID)), ""); err != nil {
+		return err
 	}
 	if err := p.removeTLS(ctx, namespace, projectID); err != nil {
 		return err

@@ -70,6 +70,8 @@ var volumeGrowers = map[string]string{
 	"service/checkTierChange":    "requireRoomForPlan",
 	"service/reserveMySQLPlan":   "requireMySQLDiskGrowth",
 	"service/resizeMySQLStorage": "requireMySQLDiskGrowth",
+	// The room check of a MySQL plan move (EXC-1244): it renders the grown cluster to learn the volume.
+	"service/requireRoomForMySQLPlan": "requireRoomOnNodes",
 	// The extra gigabyte of a full Free database (EXC-1046): the first ask, and asking again.
 	"service/grow":   "requireDiskGrowth",
 	"service/regrow": "requireDiskGrowth",
@@ -84,7 +86,9 @@ var growBuilders = []string{"retieredCluster", "SetPlan", "ApplyPlan", "SetDisk"
 	// It renders a plan only to compare it with the running one.
 	"planChangeRestarts",
 	// The room checks themselves: they render the changed cluster to learn the volume to ask about (EXC-1260).
-	"requireRoomForPlan", "requireMySQLDiskGrowth"}
+	"requireRoomForPlan", "requireMySQLDiskGrowth",
+	// The change SetPlan writes, built apart so it can be read back after a failed write (EXC-1244).
+	"planChange"}
 
 func TestEveryVolumeThatGrowsIsCheckedForRoom(t *testing.T) {
 	found := volumeGrowingFunctions(t, ".", "../service", "../provisioner", "../warmpool", "../handler")

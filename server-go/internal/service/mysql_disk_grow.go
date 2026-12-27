@@ -2,12 +2,17 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
+
+// ErrCopiesStillFilling refuses a bigger disk or a plan move while new copies fill (EXC-1012).
+var ErrCopiesStillFilling = errors.New("new copies are still filling, so the disk and plan cannot change until they are full; meanwhile you can " +
+	"free room by dropping or emptying tables you do not need, or contact support")
 
 // diskGrowth is one request for a bigger disk and what the project's plan allows.
 type diskGrowth struct {
@@ -53,6 +58,10 @@ func (s *ProvisioningService) resizeMySQLStorage(ctx context.Context, inst *doma
 	}
 	if err := ask.requireLargerWithinPlan(current, inst.Tier); err != nil {
 		return err
+	}
+	// While copies fill, the primary does not wait for them (EXC-1012): the database is not reshaped then.
+	if k8s.CopiesMarkOf(cluster) != k8s.CopiesSettled {
+		return ErrCopiesStillFilling
 	}
 	if err := s.k8sClient.ClusterVolumesExpandable(ctx, inst.Namespace, cluster.GetName()); err != nil {
 		return err

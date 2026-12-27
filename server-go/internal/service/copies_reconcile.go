@@ -123,6 +123,10 @@ func (r *CopiesReconciler) reconcile(ctx context.Context, inst *domain.DatabaseI
 	running, _, _ := unstructured.NestedInt64(cluster.Object, "spec", field)
 	copiesOn := r.cfg.CopiesOn(ctx)
 	r.recordCopies(inst, int(max(running, 1)), copiesOn, report)
+	if inst.DBType == domain.MySQL {
+		// A plan move left settings behind that nothing names (EXC-1244).
+		return k8s.RemoveUnusedMySQLSettings(ctx, r.cfg.Kube, cluster)
+	}
 	if inst.DBType != domain.PostgreSQL || !copiesOn {
 		return nil
 	}

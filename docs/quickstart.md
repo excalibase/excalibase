@@ -135,6 +135,13 @@ also write again, and then only fills the disk of its own database. Deleting row
 truncate a table, or run `VACUUM FULL` after deleting. A document database makes room by dropping a collection
 before it turns read-only (deleting single documents does not free disk space); once read-only, contact us.
 
+A MySQL database turns read-only when its data reaches its plan's disk, or its volume is nearly full: your
+app can still read, delete, drop and truncate. `DROP TABLE` and `TRUNCATE TABLE` give space back; `DELETE`
+does not. On a paid plan an Admin can also make the disk larger, up to the plan's limit, in the project's
+settings in Studio or with `POST /api/provision/{projectId}/storage` and `{"size": "60Gi"}`. A disk never
+shrinks. Writing comes back by itself, about 10 minutes after it was refused at the earliest. A Free disk is
+fixed, and a single host has no disk per database to grow.
+
 ## When things break
 
 * **Project stuck in Provisioning.** Check

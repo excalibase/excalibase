@@ -62,7 +62,7 @@ function DocumentWayOut() {
     <span className="basis-full pl-7 text-zinc-300">
       Adding and changing data is refused until there is room again; reading, exporting, deleting documents and dropping
       collections still work, findOneAndDelete does not. Drop a collection you no longer need (Documents page or MongoDB
-      client) to get space back, make the disk larger on a paid plan, or move to a plan with a bigger disk. After one opening,
+      client) to get space back, make the disk larger on a paid plan, up to the largest it allows, or move to a plan with a bigger disk. After one opening,
       deletes reopen it only if your data takes less room than last time. Dropping collections or a bigger disk always works,
       or write to support. Writes come back by themselves, up to 10 minutes after a drop.
     </span>

@@ -47,7 +47,7 @@ const (
 		"inside the table. A very large DELETE first needs more disk. To free space, drop tables you do not need, or " +
 		"empty them with TRUNCATE TABLE. Dropping and emptying are both refused for a table that other tables refer to. OPTIMIZE TABLE " +
 		"rebuilds a table smaller after deleting rows from it. It needs room for a second copy of that table. " +
-		"You can also %smove to a bigger plan. Need help? Contact support"
+		"%sNeed help? Contact support"
 	oomReason = "OOMKilled"
 )
 
@@ -248,13 +248,20 @@ const (
 	documentDataDiskAdvice = "What to do\nDrop a collection you no longer need, or " + biggerPlanWayOut +
 		". Deleted documents leave their room inside the collection, which new documents use again.\n"
 	biggerPlanWayOut = "move the database to a plan with a bigger disk"
-	largerDiskWayOut = "make the disk larger"
+	largerDiskWayOut = "make the disk larger, up to the largest your plan allows"
+	// MySQL runs the same connection limit on every plan.
+	connectionsPlanWayOut = ", or move the database to a plan that allows more connections"
 )
 
 func noticeText(alert domain.Alert, inst *domain.DatabaseInstance) noticeWords {
 	words := noticeTextByPlan(alert, inst)
 	// The warning of an older disk, measured as a whole, keeps its own words (EXC-1225).
 	if words.advice == diskWarningAdvice(inst) {
+		return words
+	}
+	// A single host has no plan disk to move to or grow: the control plane refuses both (EXC-1244).
+	if inst.DeploymentMode == domain.ModeDocker {
+		words.advice = strings.ReplaceAll(words.advice, ", or "+biggerPlanWayOut, "")
 		return words
 	}
 	if inst.Tier == domain.Standard || inst.Tier == domain.Enterprise {
@@ -287,10 +294,14 @@ func noticeTextByPlan(alert domain.Alert, inst *domain.DatabaseInstance) noticeW
 	case readOnlyUploadsMetric:
 		return noticeWords{advice: readOnlyUploadsAdvice, footer: onceForThisHold}
 	case connectionsMetric:
+		morePlan := connectionsPlanWayOut
+		if inst.DBType == domain.MySQL {
+			morePlan = ""
+		}
 		return noticeWords{
 			now: "The database has " + value("%.0f%%") + " of its connections in use now.",
-			advice: "What to do\nClose connections you no longer use, share a few through a connection pool in your application, " +
-				"or move the database to a plan that allows more connections. At 100% new connections are refused.\n",
+			advice: "What to do\nClose connections you no longer use, or share a few through a connection pool in your application" +
+				morePlan + ". At 100% new connections are refused.\n",
 			footer: onceAtTheLevel,
 		}
 	case cpuMetric:
