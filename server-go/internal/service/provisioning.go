@@ -240,17 +240,6 @@ func (s *ProvisioningService) SetNatsCredentialMinter(m *NatsCredentialMinter) {
 	s.natsCreds = m
 }
 
-func (s *ProvisioningService) SetPublicationName(name string) {
-	s.publicationName = name
-}
-
-func (s *ProvisioningService) PublicationName() string {
-	if s.publicationName == "" {
-		return "cdc_watcher_pub"
-	}
-	return s.publicationName
-}
-
 func (s *ProvisioningService) SetOrgStore(os storage.OrgStore) {
 	s.orgStore = os
 }

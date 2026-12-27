@@ -134,7 +134,7 @@ func (s *ProvisioningService) patchMySQLCopies(ctx context.Context, inst *domain
 	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, copies, inst.Status); err != nil {
 		putBack()
 		s.settleRefusedGrowth(ctx, inst)
-		return fmt.Errorf("record %d copies: %w", copies, err)
+		return fmt.Errorf(errRecordCopiesFmt, copies, err)
 	}
 	_, patchErr := s.updateMySQLCluster(ctx, inst, func(cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 		next, err := k8s.WithMySQLCopies(cluster, copies)

@@ -25,6 +25,8 @@ import (
 // ErrCopiesNotPrepared refuses a growth whose primary could not be told to go on writing while the copies fill.
 var ErrCopiesNotPrepared = errors.New("the database could not be prepared for more copies and nothing was changed; try again in a few minutes")
 
+const errRecordCopiesFmt = "record %d copies: %w"
+
 // copiesOverdueAfter is how long copies may fill before we are told.
 const copiesOverdueAfter = 2 * time.Hour
 
@@ -212,7 +214,7 @@ func (s *ProvisioningService) agreeWithRunningCopies(ctx context.Context, inst *
 	recorder, ok := s.store.(storage.ProjectCopiesStore)
 	if ok && inst.Copies != nil && *inst.Copies != running {
 		if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, running, inst.Status); err != nil {
-			return fmt.Errorf("record %d copies: %w", running, err)
+			return fmt.Errorf(errRecordCopiesFmt, running, err)
 		}
 	}
 	if s.reserver == nil {

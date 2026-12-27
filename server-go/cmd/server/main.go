@@ -35,7 +35,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
-	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -691,14 +690,6 @@ func newSchemaHandler(cfg config.AppConfig, vc vaultclient.VaultClient, instance
 	h.SetInstanceStore(instances)
 	h.SetLockPolicy(sqlLockPolicy(cfg))
 	return h
-}
-
-// sqlLockPolicy is how long SQL run from Studio, the REST API or MCP waits
-// for a lock, and how often it is retried.
-func sqlLockPolicy(cfg config.AppConfig) schema.LockPolicy {
-	policy := schema.DefaultLockPolicy()
-	policy.Timeout, policy.Retries = cfg.SQLLockTimeout, cfg.SQLLockRetries
-	return policy
 }
 
 func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore storage.PlatformStore,
