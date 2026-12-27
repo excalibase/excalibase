@@ -40,7 +40,7 @@ func (a *DockerBackupAdapter) noteStartSegment(ctx context.Context, inst *domain
 	asking, cancel := context.WithTimeout(ctx, walQuestionLimit)
 	defer cancel()
 	out, err := dc.ExecInContainerStdin(asking, inst.Namespace,
-		[]string{"psql", "-U", "postgres", "-d", superuserConnection, "-tAc", "SELECT pg_walfile_name(pg_current_wal_lsn())"}, "")
+		[]string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-tAc", "SELECT pg_walfile_name(pg_current_wal_lsn())"}, "")
 	segment := strings.TrimSpace(out)
 	if err != nil || !walSegment.MatchString(segment) {
 		log.Printf("WARN: backup %s of %s: start segment unknown (%v); its WAL is kept", backupID, inst.ProjectID, err)

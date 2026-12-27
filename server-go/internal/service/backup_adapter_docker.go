@@ -366,7 +366,7 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 
 	// The backup is in the store, and is on record as taken before its WAL is waited for: our server may stop in
 	// the wait.
-	record.Status = "COMPLETED"
+	record.Status = backupStatusCompleted
 	if err := a.records.Save(ctx, record); err != nil {
 		log.Printf("WARN: persist completed status for %s: %v", id, err)
 	}
