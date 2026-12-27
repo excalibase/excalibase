@@ -5,12 +5,14 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -21,6 +23,13 @@ import (
 // positions are not cleaned: a test that reads them, or starts something in the container, starts its own with
 // startRolePostgres.
 
+// settingsSQL is what the server's files say and what it runs with.
+const settingsSQL = `SELECT concat_ws(E'\n',
+	(SELECT string_agg(concat_ws(':', sourcefile, name, setting), ',' ORDER BY sourcefile, seqno) FROM pg_file_settings),
+	(SELECT string_agg(to_jsonb(h)::text, ',' ORDER BY line_number) FROM pg_hba_file_rules h),
+	(SELECT string_agg(to_jsonb(i)::text, ',' ORDER BY line_number) FROM pg_ident_file_mappings i),
+	(SELECT string_agg(concat_ws(':', name, setting, pending_restart), ',' ORDER BY name) FROM pg_settings))`
+
 // serverFingerprintSQL is everything a server holds beside the contents of the test's own database.
 const serverFingerprintSQL = `SELECT concat_ws(E'\n',
 	(SELECT string_agg(to_jsonb(a)::text, E'\n' ORDER BY rolname) FROM (SELECT rolname, rolsuper, rolinherit, rolcreaterole,
@@ -29,10 +38,6 @@ const serverFingerprintSQL = `SELECT concat_ws(E'\n',
 	(SELECT string_agg(concat_ws(':', setdatabase, setrole::regrole, setconfig), ',' ORDER BY setdatabase, setrole) FROM pg_db_role_setting),
 	(SELECT string_agg(concat_ws(':', datname, datdba::regrole, datacl, datallowconn, datistemplate, datconnlimit, encoding, datcollate), ',' ORDER BY datname) FROM pg_database),
 	(SELECT string_agg(concat_ws(':', spcname, spcowner::regrole, spcacl, spcoptions), ',' ORDER BY spcname) FROM pg_tablespace),
-	(SELECT string_agg(concat_ws(':', sourcefile, name, setting), ',' ORDER BY sourcefile, seqno) FROM pg_file_settings),
-	(SELECT string_agg(to_jsonb(h)::text, ',' ORDER BY line_number) FROM pg_hba_file_rules h),
-	(SELECT string_agg(to_jsonb(i)::text, ',' ORDER BY line_number) FROM pg_ident_file_mappings i),
-	(SELECT string_agg(concat_ws(':', name, setting, pending_restart), ',' ORDER BY name) FROM pg_settings),
 	(SELECT string_agg(to_jsonb(p)::text, ',' ORDER BY parname) FROM pg_parameter_acl p),
 	(SELECT string_agg(description, ',' ORDER BY description) FROM pg_shdescription),
 	(SELECT string_agg(label, ',' ORDER BY label) FROM pg_shseclabel),
@@ -140,7 +145,12 @@ func (s *sharedServer) read(database, query string) (string, error) {
 }
 
 func (s *sharedServer) fingerprint() (string, error) {
-	state, err := s.read("postgres", serverFingerprintSQL)
+	state, err := s.read("postgres", settingsSQL)
+	if err == nil {
+		var server string
+		server, err = s.read("postgres", serverFingerprintSQL)
+		state += "\n" + server
+	}
 	for _, database := range []string{"postgres", "template1"} {
 		if err != nil {
 			return "", err
@@ -154,12 +164,23 @@ func (s *sharedServer) fingerprint() (string, error) {
 
 // reset gives the server a new, empty database and takes away the test's sessions, databases and roles.
 func (s *sharedServer) reset() error {
+	// Settings first: with a standby name that nothing answers to, the next write never returns.
+	settings, err := s.read("postgres", settingsSQL)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(s.clean, settings+"\n") {
+		return errors.New("the server's settings differ from a new one's")
+	}
+	// Anything else that holds a write up must not hold the tests up with it.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	db, err := s.open("postgres")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.Exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`); err != nil {
+	if _, err := db.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`); err != nil {
 		return err
 	}
 	drops := [][2]string{
@@ -172,12 +193,12 @@ func (s *sharedServer) reset() error {
 			return err
 		}
 		for _, name := range names {
-			if _, err := db.Exec(fmt.Sprintf(drop[1], pq.QuoteIdentifier(name))); err != nil {
+			if _, err := db.ExecContext(ctx, fmt.Sprintf(drop[1], pq.QuoteIdentifier(name))); err != nil {
 				return err
 			}
 		}
 	}
-	if _, err := db.Exec("CREATE DATABASE app"); err != nil {
+	if _, err := db.ExecContext(ctx, "CREATE DATABASE app"); err != nil {
 		return err
 	}
 	state, err := s.fingerprint()
@@ -219,6 +240,7 @@ func TestBorrowedServerIsAsNewOrIsNotUsedAgain(t *testing.T) {
 		{"a setting of the server", "ALTER SYSTEM SET work_mem = '8MB'", false, ""},
 		{"membership in a built-in role", "GRANT pg_monitor TO pg_read_all_data", false, ""},
 		{"rights on the database that stays", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC", false, ""},
+		{name: "a server that waits for a standby that is not there", sql: "ALTER SYSTEM SET synchronous_standby_names = 'nobody';SELECT pg_reload_conf();SELECT pg_sleep(0.5)", database: "postgres"},
 		{name: "a setting still running after it left the file", sql: "ALTER SYSTEM SET work_mem = '9MB';SELECT pg_reload_conf();SELECT pg_sleep(0.5);ALTER SYSTEM RESET work_mem", database: "postgres"},
 		{name: "a large object in template1", sql: "SELECT lo_create(424242)", database: "template1"},
 		{name: "an operator in template1", sql: "CREATE OPERATOR public.=== (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq)", database: "template1"},
