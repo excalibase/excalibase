@@ -216,17 +216,27 @@ func mysqlHAWrites(t *testing.T, name string, start int64) ([]string, time.Durat
 	return confirmed, time.Duration(longest) * time.Second
 }
 
+// mysqlHAApplyLag is how long a copy has to apply a row it confirmed: semi-sync confirms on receipt.
+const mysqlHAApplyLag = 30 * time.Second
+
 // mysqlHACheckCopy wants every confirmed row on the copy, and the copy told to wait for copies.
 func mysqlHACheckCopy(t *testing.T, client *k8s.Client, pod, table string, confirmed []string) {
 	t.Helper()
 	statement := "SELECT COUNT(*), @@GLOBAL.rpl_semi_sync_master_wait_no_slave FROM t." + table + " WHERE n IN (" + strings.Join(confirmed, ",") + ")"
-	out, err := client.ExecInPod(context.Background(), mysqlHANamespace, pod, "mysqld", []string{"mysql",
-		"--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names", "-e", statement})
-	if err != nil {
-		t.Fatalf("%s: %v", pod, err)
-	}
-	if want := fmt.Sprintf("%d\t1", len(confirmed)); strings.TrimSpace(out) != want {
-		t.Errorf("%s: rows and wait = %q, want %q", pod, strings.TrimSpace(out), want)
+	want := fmt.Sprintf("%d\t1", len(confirmed))
+	for deadline := time.Now().Add(mysqlHAApplyLag); ; time.Sleep(time.Second) {
+		out, err := client.ExecInPod(context.Background(), mysqlHANamespace, pod, "mysqld", []string{"mysql",
+			"--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names", "-e", statement})
+		if err != nil {
+			t.Fatalf("%s: %v", pod, err)
+		}
+		if strings.TrimSpace(out) == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("%s: rows and wait = %q, want %q", pod, strings.TrimSpace(out), want)
+			return
+		}
 	}
 }
 
