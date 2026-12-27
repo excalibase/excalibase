@@ -65,6 +65,8 @@ type DockerBackupAdapter struct {
 	// shipping holds a lock a project: its WAL is shipped by one pass at a time,
 	// and by none while its database is being removed.
 	shipping sync.Map
+	// walArchived paces the wait for a closed segment to be archived.
+	walArchived provisioner.Poller
 
 	mu sync.RWMutex
 	// hostPorts holds each project's host port (EXC-593); nil publishes on
@@ -229,6 +231,8 @@ func NewDockerBackupAdapter(cfg DockerBackupAdapterConfig) *DockerBackupAdapter 
 		bucket:    cfg.Bucket,
 		keyPrefix: prefix,
 		instances: cfg.Instances,
+
+		walArchived: provisioner.NewPoller(walArchivedPoll, walArchivedLimit),
 	}
 }
 
@@ -364,7 +368,8 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 	}
 
 	record.Status = "COMPLETED"
-	if err := a.records.Save(ctx, record); err != nil {
+	// The backup is in the store: a caller that gave up while its WAL was waited for does not undo that.
+	if err := a.records.Save(context.WithoutCancel(ctx), record); err != nil {
 		log.Printf("WARN: persist completed status for %s: %v", id, err)
 	}
 

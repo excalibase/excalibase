@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -48,6 +48,26 @@ func (a *DockerBackupAdapter) SetStreamer(streamer ContainerStreamer) {
 	a.streamer = streamer
 }
 
+// ErrWALNotArchived is a closed segment the database did not put in its archive in time: what it holds is in the
+// container only, and in no backup store.
+var ErrWALNotArchived = errors.New("the database has not archived its latest WAL")
+
+// errWALNotSwitched is a database that did not close a segment: stopped, still recovering, or not answering.
+var errWALNotSwitched = errors.New("the database did not close its WAL segment")
+
+// walArchivedLimit is how long a closed segment is waited for.
+const (
+	walArchivedPoll  = 200 * time.Millisecond
+	walArchivedLimit = 2 * time.Minute
+)
+
+const switchWALSQL = "SELECT pg_walfile_name(pg_switch_wal());\n"
+
+// walPendingSQL counts what archive_command still has to take up to a segment. The status files outlive what a
+// crash does to pg_stat_archiver.
+const walPendingSQL = "SELECT count(*) FROM pg_ls_archive_statusdir() " +
+	"WHERE name LIKE '%%.ready' AND left(name, 24) COLLATE \"C\" <= '%s';\n"
+
 // errShippingBusy is a project whose WAL another pass, or a restore, holds.
 var errShippingBusy = errors.New("the project's WAL is being handled already")
 
@@ -65,30 +85,27 @@ func (a *DockerBackupAdapter) ShipWAL(ctx context.Context, inst *domain.Database
 		return errShippingBusy
 	}
 	defer lock.Unlock()
-	return a.shipHeld(ctx, inst, false)
+	return a.shipHeld(ctx, inst)
 }
 
-// RefreshWALArchive closes the current segment and ships it with the rest.
+// RefreshWALArchive closes the current segment and ships it with the rest, once the database has archived it.
+// What is archived is shipped even when the latest segment is not.
 func (a *DockerBackupAdapter) RefreshWALArchive(ctx context.Context, inst *domain.DatabaseInstance) error {
 	lock := a.shippingLock(inst.ProjectID)
 	lock.Lock()
 	defer lock.Unlock()
-	return a.shipHeld(ctx, inst, true)
+	closeErr := a.closeWAL(ctx, inst)
+	return errors.Join(a.shipHeld(ctx, inst), closeErr)
 }
 
-// shipHeld ships with the project's shipping lock already held.
-func (a *DockerBackupAdapter) shipHeld(ctx context.Context, inst *domain.DatabaseInstance, closeCurrent bool) error {
-	a.mu.RLock()
-	dc := a.docker
-	a.mu.RUnlock()
-	if dc == nil {
-		return fmt.Errorf("docker client not configured")
+// shipHeld ships what is archived, with the project's shipping lock already held.
+func (a *DockerBackupAdapter) shipHeld(ctx context.Context, inst *domain.DatabaseInstance) error {
+	dc, err := a.dockerClient()
+	if err != nil {
+		return err
 	}
 	if inst.Namespace == "" {
 		return fmt.Errorf("no container id on instance")
-	}
-	if closeCurrent {
-		switchWAL(ctx, dc, inst)
 	}
 	shipped, err := a.uploadArchived(ctx, dc, inst)
 	if len(shipped) > 0 {
@@ -99,16 +116,29 @@ func (a *DockerBackupAdapter) shipHeld(ctx context.Context, inst *domain.Databas
 	return err
 }
 
-// switchWAL closes the segment holding the latest commits so it is archived.
-func switchWAL(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) {
-	dbName := inst.DatabaseName
-	if dbName == "" {
-		dbName = "postgres"
+// closeWAL closes the segment holding the latest commits and waits until it and every earlier one is archived.
+// Postgres archives some time after pg_switch_wal answers.
+func (a *DockerBackupAdapter) closeWAL(ctx context.Context, inst *domain.DatabaseInstance) error {
+	dc, err := a.dockerClient()
+	if err != nil {
+		return err
 	}
-	if _, err := dc.ExecInContainer(ctx, inst.Namespace,
-		[]string{"psql", "-U", "postgres", "-d", dbName, "-c", "SELECT pg_switch_wal();"}); err != nil {
-		log.Printf("WARN: switch WAL of %s: %v", inst.ProjectID, err)
+	run := containerSQL(dc, inst.Namespace)
+	out, err := run(ctx, switchWALSQL)
+	segment := strings.TrimSpace(out)
+	if err != nil || !walFileName.MatchString(segment) {
+		return fmt.Errorf("%w: answered %q: %w", errWALNotSwitched, segment, err)
 	}
+	waiting, cancel := context.WithTimeout(ctx, a.walArchived.Timeout)
+	defer cancel()
+	err = a.walArchived.WaitUntilReady(waiting, "WAL segment "+segment+" archived", func(ctx context.Context) (bool, error) {
+		pending, err := run(ctx, fmt.Sprintf(walPendingSQL, segment))
+		return strings.TrimSpace(pending) == "0", err
+	})
+	if err != nil {
+		return fmt.Errorf(wrappedPair, ErrWALNotArchived, err)
+	}
+	return nil
 }
 
 // uploadArchived uploads each archived file and names those that are in the

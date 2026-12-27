@@ -385,6 +385,8 @@ type fakeDockerClientForAdapter struct {
 	removed       []string
 	// walName is the segment the database is writing.
 	walName string
+	// walPending is how many closed segments it has not archived.
+	walPending int
 }
 
 func (f *fakeDockerClientForAdapter) CreateContainer(_ context.Context, name, img string, env map[string]string, ports map[string]string, limits provisioner.ContainerLimits) (string, error) {

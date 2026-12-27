@@ -223,6 +223,11 @@ func (e *upgradeEngine) answer(_ context.Context, id string, cmd []string, stdin
 		return "", errors.New("not running")
 	}
 	switch {
+	case stdin == switchWALSQL:
+		e.note("switch-wal:" + c.image)
+		return "000000010000000000000003\n", nil
+	case strings.Contains(stdin, "pg_ls_archive_statusdir"):
+		return "0\n", nil
 	case strings.Contains(stdin, "pg_prepared_xacts"):
 		return "ext\x1fapp\x1fplpgsql\next\x1fapp\x1fvector\n" + preflightDoneMarker + "\n", e.step("preflight")
 	case stdin == provisioner.FenceScript():
@@ -367,7 +372,7 @@ func TestDockerConvertLoadsTheDumpIntoANewContainer(t *testing.T) {
 	if w.progress.stopped == nil || w.progress.converted == nil {
 		t.Fatalf("progress = %+v", w.progress)
 	}
-	if !w.called("exec:postgres:16:psql -U postgres -d app -c SELECT pg_switch_wal();") {
+	if !w.called("switch-wal:postgres:16") {
 		t.Fatalf("the old server's last WAL was not shipped: %v", w.engine.calls)
 	}
 }

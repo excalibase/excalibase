@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -25,6 +26,15 @@ func (f *fakeDockerClientForAdapter) ExecInContainerStdin(_ context.Context, _ s
 	f.stdins = append(f.stdins, stdin)
 	if strings.Contains(stdin, pgroles.RoleSQLDoneMarker) {
 		return pgroles.RoleSQLDoneMarker, nil
+	}
+	if stdin == switchWALSQL && f.walName == "" {
+		return segment + "\n", nil
+	}
+	if stdin == switchWALSQL {
+		return f.walName + "\n", nil
+	}
+	if strings.Contains(stdin, "pg_ls_archive_statusdir") {
+		return fmt.Sprintf("%d\n", f.walPending), nil
 	}
 	if strings.Contains(strings.Join(cmd, " "), "pg_walfile_name") {
 		return f.walName + "\n", nil

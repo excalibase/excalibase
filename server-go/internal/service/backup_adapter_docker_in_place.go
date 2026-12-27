@@ -239,7 +239,13 @@ func (a *DockerBackupAdapter) shipLastWAL(ctx context.Context, dc provisioner.Do
 	if err := archive.Close(); err != nil {
 		return err
 	}
-	return a.shipHeld(ctx, inst, true)
+	closeErr := a.closeWAL(ctx, inst)
+	// One that closes no segment, still recovering for one, has no later commits to lose.
+	if errors.Is(closeErr, errWALNotSwitched) {
+		log.Printf("in-place restore %s: %v", inst.ProjectID, closeErr)
+		closeErr = nil
+	}
+	return errors.Join(a.shipHeld(ctx, inst), closeErr)
 }
 
 // ReviveDatabase starts a stopped database container before anything else, so
