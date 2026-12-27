@@ -24,7 +24,7 @@ import (
 )
 
 // EXC-953, EXC-1012: a MySQL database grows from one copy to three through the
-// product while a writer keeps inserting. Needs three nodes with cert-manager
+// product while a slow and a fast writer keep inserting. Needs three nodes with cert-manager
 // and MOCO installed. MYSQL_HA_IMAGE overrides the image.
 //
 //	go test ./internal/service/ -tags=live3node -run TestLive3NodeMySQLCopies -v -count=1 -timeout 40m
@@ -37,17 +37,27 @@ const (
 	mysqlHALongestPause = 40 * time.Second
 )
 
-// The writer prints only what the server confirmed.
+// A writer prints only what the server confirmed.
 const mysqlHAWriter = `
 i=0
 export MYSQL_PWD="$WRITABLE_PASSWORD"
-until mysql -h "$HOST" -umoco-writable -e "create database if not exists t; create table if not exists t.w(n int primary key)"; do sleep 1; done
+until mysql -h "$HOST" -umoco-writable -e "create database if not exists t; create table if not exists t.$TABLE(n int primary key)"; do sleep 1; done
 while true; do
   i=$((i+1))
-  if timeout 3 mysql -h "$HOST" -umoco-writable -e "insert into t.w(n) values ($i)" >/dev/null 2>&1; then echo "ok $i $(date +%s)"; fi
-  sleep 0.2
+  if timeout 10 mysql -h "$HOST" -umoco-writable -e "insert into t.$TABLE(n) values ($i)" >/dev/null 2>&1; then echo "ok $i $(date +%s)"; fi
+  sleep "$PAUSE"
 done
 `
+
+// A slow writer gets stuck as a fast one does, so both are tried.
+var mysqlHAWriters = []struct{ name, pause string }{{"slow", "2"}, {"fast", "0.2"}}
+
+func mysqlHAImageInUse() string {
+	if override := os.Getenv("MYSQL_HA_IMAGE"); override != "" {
+		return override
+	}
+	return mysqlHAImage
+}
 
 func TestLive3NodeMySQLCopies(t *testing.T) {
 	client, err := k8s.NewClientWith(k8s.ClientOptions{KubeconfigPath: os.Getenv("KUBECONFIG")})
@@ -55,31 +65,35 @@ func TestLive3NodeMySQLCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc, inst := mysqlHACreateOneCopy(t, client)
-	mysqlHAStartWriter(t)
+	for _, writer := range mysqlHAWriters {
+		mysqlHAStartWriter(t, writer.name, writer.pause)
+	}
 	start := time.Now().Unix()
 	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
 		t.Fatalf("grow: %v", err)
 	}
 	mysqlHATendUntilDone(t, svc, client, inst)
 	time.Sleep(20 * time.Second)
-	confirmed, pause := mysqlHAWrites(t, start)
-	t.Logf("MySQL 1->3: %d confirmed writes, longest pause %s", len(confirmed), pause)
-	if pause > mysqlHALongestPause {
-		t.Errorf("writes paused %s while the database grew", pause)
+	for _, writer := range mysqlHAWriters {
+		confirmed, pause := mysqlHAWrites(t, writer.name, start)
+		t.Logf("MySQL 1->3, %s writer: %d confirmed writes, longest pause %s", writer.name, len(confirmed), pause)
+		if pause > mysqlHALongestPause {
+			t.Errorf("%s writes paused %s while the database grew", writer.name, pause)
+		}
+		for n := range int64(3) {
+			mysqlHACheckCopy(t, client, k8s.MySQLPodName(inst.Infra, n), writer.name, confirmed)
+		}
 	}
-	for n := range int64(3) {
-		mysqlHACheckCopy(t, client, k8s.MySQLPodName(inst.Infra, n), confirmed)
+	got, err := client.GetCRD(context.Background(), k8s.MOCOClusterGVR, mysqlHANamespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil || k8s.CopiesMarkOf(got) != k8s.CopiesSettled {
+		t.Errorf("the mark must be gone: %v", err)
 	}
 }
 
 func mysqlHACreateOneCopy(t *testing.T, client *k8s.Client) (*ProvisioningService, *domain.DatabaseInstance) {
 	t.Helper()
 	ctx := context.Background()
-	image := mysqlHAImage
-	if override := os.Getenv("MYSQL_HA_IMAGE"); override != "" {
-		image = override
-	}
-	opts := k8s.MySQLClusterOpts{ProjectID: mysqlHAProject, Namespace: mysqlHANamespace, Image: image, StorageClass: "local-path",
+	opts := k8s.MySQLClusterOpts{ProjectID: mysqlHAProject, Namespace: mysqlHANamespace, Image: mysqlHAImageInUse(), StorageClass: "local-path",
 		Tier: config.TierConfig{Instances: 1, StorageSize: "1Gi", MaxStorageSize: "2Gi", Memory: "512Mi", CPU: "250m"}}
 	_ = exec.Command("kubectl", "create", "namespace", mysqlHANamespace).Run()
 	settings, err := k8s.BuildMySQLConfig(opts)
@@ -123,12 +137,12 @@ func mysqlHAService(t *testing.T, client *k8s.Client, inst *domain.DatabaseInsta
 	return svc
 }
 
-func mysqlHAStartWriter(t *testing.T) {
+func mysqlHAStartWriter(t *testing.T, name, pause string) {
 	t.Helper()
 	names := domain.NewInfraNames(mysqlHAProject)
 	manifest := fmt.Sprintf(`apiVersion: v1
 kind: Pod
-metadata: {name: writer, namespace: %s}
+metadata: {name: %s, namespace: %s}
 spec:
   containers:
   - name: w
@@ -136,16 +150,18 @@ spec:
     command: ["bash","-c"]
     args: [%q]
     env:
+    - {name: TABLE, value: "%s"}
+    - {name: PAUSE, value: "%s"}
     - {name: HOST, value: %s}
     - {name: WRITABLE_PASSWORD, valueFrom: {secretKeyRef: {name: moco-%s, key: WRITABLE_PASSWORD}}}
-`, mysqlHANamespace, mysqlHAImage, mysqlHAWriter, k8s.MySQLPrimaryHost(names, mysqlHANamespace), k8s.MySQLClusterName(names))
+`, name, mysqlHANamespace, mysqlHAImageInUse(), mysqlHAWriter, name, pause, k8s.MySQLPrimaryHost(names, mysqlHANamespace), k8s.MySQLClusterName(names))
 	apply := exec.Command("kubectl", "apply", "-f", "-")
 	apply.Stdin = strings.NewReader(manifest)
 	if out, err := apply.CombinedOutput(); err != nil {
 		t.Fatalf("writer: %v: %s", err, out)
 	}
 	mysqlHAEventually(t, "the writer's first confirmed write", func() bool {
-		out, _ := exec.Command("kubectl", "-n", mysqlHANamespace, "logs", "writer").Output()
+		out, _ := exec.Command("kubectl", "-n", mysqlHANamespace, "logs", name).Output()
 		return strings.Contains(string(out), "ok ")
 	})
 }
@@ -173,9 +189,9 @@ func mysqlHATendUntilDone(t *testing.T, svc *ProvisioningService, client *k8s.Cl
 }
 
 // mysqlHAWrites is the rows confirmed, and the longest time between two of them since start.
-func mysqlHAWrites(t *testing.T, start int64) ([]string, time.Duration) {
+func mysqlHAWrites(t *testing.T, name string, start int64) ([]string, time.Duration) {
 	t.Helper()
-	log, err := exec.Command("kubectl", "-n", mysqlHANamespace, "logs", "writer").Output()
+	log, err := exec.Command("kubectl", "-n", mysqlHANamespace, "logs", name).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,9 +217,9 @@ func mysqlHAWrites(t *testing.T, start int64) ([]string, time.Duration) {
 }
 
 // mysqlHACheckCopy wants every confirmed row on the copy, and the copy told to wait for copies.
-func mysqlHACheckCopy(t *testing.T, client *k8s.Client, pod string, confirmed []string) {
+func mysqlHACheckCopy(t *testing.T, client *k8s.Client, pod, table string, confirmed []string) {
 	t.Helper()
-	statement := "SELECT COUNT(*), @@GLOBAL.rpl_semi_sync_master_wait_no_slave FROM t.w WHERE n IN (" + strings.Join(confirmed, ",") + ")"
+	statement := "SELECT COUNT(*), @@GLOBAL.rpl_semi_sync_master_wait_no_slave FROM t." + table + " WHERE n IN (" + strings.Join(confirmed, ",") + ")"
 	out, err := client.ExecInPod(context.Background(), mysqlHANamespace, pod, "mysqld", []string{"mysql",
 		"--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names", "-e", statement})
 	if err != nil {
