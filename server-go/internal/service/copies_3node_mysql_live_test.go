@@ -80,9 +80,7 @@ func TestLive3NodeMySQLCopies(t *testing.T) {
 		if pause > mysqlHALongestPause {
 			t.Errorf("%s writes paused %s while the database grew", writer.name, pause)
 		}
-		for n := range int64(3) {
-			mysqlHACheckCopy(t, client, k8s.MySQLPodName(inst.Infra, n), writer.name, confirmed)
-		}
+		mysqlHACheckCopies(t, client, inst, writer.name, confirmed)
 	}
 	got, err := client.GetCRD(context.Background(), k8s.MOCOClusterGVR, mysqlHANamespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil || k8s.CopiesMarkOf(got) != k8s.CopiesSettled {
@@ -219,24 +217,52 @@ func mysqlHAWrites(t *testing.T, name string, start int64) ([]string, time.Durat
 // mysqlHAApplyLag is how long a copy has to apply a row it confirmed: semi-sync confirms on receipt.
 const mysqlHAApplyLag = 30 * time.Second
 
-// mysqlHACheckCopy wants every confirmed row on the copy, and the copy told to wait for copies.
-func mysqlHACheckCopy(t *testing.T, client *k8s.Client, pod, table string, confirmed []string) {
+// mysqlHARows counts the confirmed rows one copy holds, and says whether it was told to wait for copies.
+func mysqlHARows(t *testing.T, client *k8s.Client, pod, table string, confirmed []string) (rows int, wait string) {
 	t.Helper()
 	statement := "SELECT COUNT(*), @@GLOBAL.rpl_semi_sync_master_wait_no_slave FROM t." + table + " WHERE n IN (" + strings.Join(confirmed, ",") + ")"
-	want := fmt.Sprintf("%d\t1", len(confirmed))
-	for deadline := time.Now().Add(mysqlHAApplyLag); ; time.Sleep(time.Second) {
-		out, err := client.ExecInPod(context.Background(), mysqlHANamespace, pod, "mysqld", []string{"mysql",
-			"--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names", "-e", statement})
-		if err != nil {
-			t.Fatalf("%s: %v", pod, err)
+	out, err := client.ExecInPod(context.Background(), mysqlHANamespace, pod, "mysqld", []string{"mysql",
+		"--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names", "-e", statement})
+	if err != nil {
+		t.Fatalf("%s: %v", pod, err)
+	}
+	count, wait, _ := strings.Cut(strings.TrimSpace(out), "\t")
+	if rows, err = strconv.Atoi(count); err != nil {
+		t.Fatalf("%s answered %q", pod, out)
+	}
+	return rows, wait
+}
+
+// mysqlHACheckCopies wants every confirmed row on every copy, and every copy told to wait for copies.
+// It looks at all copies first and logs what each lacked then, so a row that was only late reads
+// differently from a row that is lost.
+func mysqlHACheckCopies(t *testing.T, client *k8s.Client, inst *domain.DatabaseInstance, table string, confirmed []string) {
+	t.Helper()
+	start := time.Now()
+	var short []string
+	for n := range int64(3) {
+		pod := k8s.MySQLPodName(inst.Infra, n)
+		rows, wait := mysqlHARows(t, client, pod, table, confirmed)
+		t.Logf("%s writer, %s: %d of %d confirmed rows missing at the first look, %s in",
+			table, pod, len(confirmed)-rows, len(confirmed), time.Since(start).Round(time.Millisecond))
+		if wait != "1" {
+			t.Errorf("%s was not told to wait for copies again: %q", pod, wait)
 		}
-		if strings.TrimSpace(out) == want {
-			return
+		if rows != len(confirmed) {
+			short = append(short, pod)
 		}
-		if time.Now().After(deadline) {
-			t.Errorf("%s: rows and wait = %q, want %q", pod, strings.TrimSpace(out), want)
-			return
+	}
+	for _, pod := range short {
+		rows, _ := mysqlHARows(t, client, pod, table, confirmed)
+		for rows != len(confirmed) && time.Since(start) < mysqlHAApplyLag {
+			time.Sleep(200 * time.Millisecond)
+			rows, _ = mysqlHARows(t, client, pod, table, confirmed)
 		}
+		if rows != len(confirmed) {
+			t.Errorf("%s writer, %s: LOST: %d confirmed rows still missing after %s", table, pod, len(confirmed)-rows, mysqlHAApplyLag)
+			continue
+		}
+		t.Logf("%s writer, %s: late, not lost: all there %s after the first look began", table, pod, time.Since(start).Round(time.Millisecond))
 	}
 }
 
