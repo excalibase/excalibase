@@ -154,6 +154,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Use(custommw.RedactQueryParams(accessLogRedactedParams...))
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(custommw.RefuseQueryMethod)
 	// The console's hostname and Cloudflare Access fence come before anything
 	// that would act on the request (EXC-757).
 	r.Use(adminaccess.Gate(adminGate(cfg, d)))
