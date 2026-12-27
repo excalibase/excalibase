@@ -39,7 +39,9 @@ const defaultMySQLProbeTimeout = 10 * time.Second
 const statementClientGraceSeconds = 5
 
 const (
-	readClusterFmt     = "read MySQL cluster: %w"
+	readClusterFmt = "read MySQL cluster: %w"
+	// timeoutCommand ends the client in the pod with the wait for it.
+	timeoutCommand     = "timeout"
 	mysqlClient        = "mysql"
 	timeoutCommand     = "timeout"
 	mysqlBatchFlag     = "--batch"

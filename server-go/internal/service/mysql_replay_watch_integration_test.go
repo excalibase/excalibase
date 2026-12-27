@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/client"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -37,7 +38,8 @@ exec mysqld --user=root --datadir=/data --socket=/tmp/m.sock --log-bin=/data/bin
 // containerPod execs into the container as the platform execs into the primary pod.
 type containerPod struct {
 	*DockerStreamer
-	id string
+	id     string
+	daemon *client.Client
 }
 
 func (p containerPod) StreamExecInPod(ctx context.Context, _, _, _ string, cmd []string, stdin io.Reader, stdout io.Writer) error {
@@ -78,7 +80,7 @@ func startWatchedServer(ctx context.Context, t *testing.T) containerPod {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return containerPod{DockerStreamer: NewDockerStreamer(docker.RawClient()), id: server.GetContainerID()}
+	return containerPod{DockerStreamer: NewDockerStreamer(docker.RawClient()), id: server.GetContainerID(), daemon: docker.RawClient()}
 }
 
 // recordedChange writes rows of 1 KiB, keeps the binlog of it and leaves the server as before it.
@@ -104,7 +106,11 @@ func slowChange(ctx context.Context, t *testing.T, pod containerPod, transaction
 
 func recorded(ctx context.Context, t *testing.T, pod containerPod, statements []string) []byte {
 	t.Helper()
-	pod.sql(ctx, t, "DROP DATABASE IF EXISTS app; RESET BINARY LOGS AND GTIDS; CREATE DATABASE app")
+	pod.sql(ctx, t, "DROP DATABASE IF EXISTS app; RESET BINARY LOGS AND GTIDS")
+	// The change gets transaction ids far from those this same server gives what is written beside its replay,
+	// as a source's ids differ from a restored server's own.
+	pod.sql(ctx, t, "SET @@GLOBAL.gtid_purged = CONCAT(@@server_uuid, ':1-1000000')")
+	pod.sql(ctx, t, "CREATE DATABASE app")
 	pod.sql(ctx, t, strings.Join(statements, "; "))
 	pod.sql(ctx, t, "FLUSH BINARY LOGS")
 	var packed bytes.Buffer
@@ -209,8 +215,9 @@ func lookingIsNotMovement(ctx context.Context, t *testing.T, pod containerPod) {
 	}
 	perLook := (moved() - before) / 40
 	t.Logf("an idle server moved %d bytes per look", perLook)
-	// 120 looks fit in the stall limit; together they must stay within one step.
-	if perLook*int(mysqlReplayStallLimit/mysqlReplayLookEvery) > 16<<20 {
+	// Within one stall limit come the looks and, at most three execs each, the purges beside the replay: together
+	// they must stay well within one 64 MiB step of the server's process.
+	if perLook*int(mysqlReplayStallLimit/mysqlReplayLookEvery+3*mysqlReplayStallLimit/mysqlReplayPurgeEvery) > 48<<20 {
 		t.Fatalf("looking moves %d bytes a time", perLook)
 	}
 }

@@ -209,6 +209,8 @@ const mysqlExecutedShell = `executed=$("${client[@]}" --batch --skip-column-name
 // as MOCO's own restore replays binlogs: mysqlbinlog in UTC into mysql. File
 // names were checked as binlog names when the catalog was read. $run names the run (mysqlReplayCommand): the script leaves its
 // process id and, at its end, its outcome beside the directory; "ok" is written only past the replay itself.
+// The script, which outlives the platform, keeps events off while it runs: they would write into the data being
+// replayed, and their writes would read as the replay moving. It leaves the scheduler as it found it.
 func mysqlReplayScript(tail *mysqlTail) string {
 	files := make([]string, 0, len(tail.files))
 	for _, object := range tail.files {
@@ -218,16 +220,20 @@ func mysqlReplayScript(tail *mysqlTail) string {
 	return `set -euo pipefail
 dir=` + mysqlReplayDir + `
 ok=
+events=
 echo "$run $$" > "$dir.pid"
+client=(mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + `)
+` + mysqlReplayEventsShell + `
 rm -rf "$dir"
 mkdir -p "$dir"
-trap 'rm -rf "$dir"; [ -n "$ok" ] || echo "$run failed" > "$dir.end"' EXIT
+trap 'rm -rf "$dir"; [ -n "$ok" ] || { events_back || :; echo "$run failed" > "$dir.end"; }' EXIT
+events_off
 tar -x -C "$dir"
 gunzip "$dir"/` + binlogBase + `*.gz
-client=(mysql --defaults-extra-file=` + provisioner.MOCOAdminDefaultsFile + `)
 ` + mysqlExecutedShell + `
 TZ=Etc/UTC mysqlbinlog --exclude-gtids="$executed" --stop-datetime='` + tail.stopAt.UTC().Format(mysqlbinlogTimeFormat) + `' ` + strings.Join(files, " ") +
 		` | "${client[@]}" --binary-mode
+events_back
 ok=1
 echo "$run ok" > "$dir.end.new"
 mv "$dir.end.new" "$dir.end"

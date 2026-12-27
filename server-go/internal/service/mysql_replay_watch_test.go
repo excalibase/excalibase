@@ -128,8 +128,9 @@ func TestMySQLReplayFailsWhereTheScriptDidNotSayItSucceeded(t *testing.T) {
 			if err == nil {
 				t.Fatal("reported as replayed")
 			}
-			if replays, _ := pod.counts(); replays != 1 {
-				t.Fatalf("replayed %d times", replays)
+			// The script is stopped after every failure: it may have turned events off and not back on.
+			if replays, kills := pod.counts(); replays != 1 || kills != 1 {
+				t.Fatalf("replayed %d times, stopped %d times", replays, kills)
 			}
 		})
 	}
@@ -168,6 +169,44 @@ func TestMySQLReplayThatMovesIsNeverCut(t *testing.T) {
 	}}
 	if err := watchedReplay(t, pod); err != nil {
 		t.Fatalf("a replay that moved on for six stall limits: %v", err)
+	}
+}
+
+// A query that fails now and then is no movement, and what the processes do counts without it.
+func TestMySQLReplayLooksWithoutTheServersAnswer(t *testing.T) {
+	idle := &watchedPod{says: func(n int) (string, error) {
+		if n%2 == 0 {
+			return "state=running\nread 1\n", nil
+		}
+		return "state=running\nread 1\n" + mysqlReplayServerPart + "rows 1\n", nil
+	}}
+	if err := watchedReplay(t, idle); !errors.Is(err, ErrReplayStalled) {
+		t.Fatalf("answers that come and go: %v, want the stalled replay", err)
+	}
+	var began time.Time
+	busy := &watchedPod{says: func(n int) (string, error) {
+		if n == 1 {
+			began = time.Now()
+		}
+		if time.Since(began) > 3*testStallLimit {
+			return "state=ok\n", nil
+		}
+		return fmt.Sprintf("state=running\nread %d\n", n), nil
+	}}
+	if err := watchedReplay(t, busy); err != nil {
+		t.Fatalf("processes that move while the server does not answer: %v", err)
+	}
+}
+
+// Where the restore itself is ended, the script is left to finish and to put back what it changed.
+func TestMySQLReplayLeavesTheScriptToItselfWhenTheCallerEnds(t *testing.T) {
+	pod := &watchedPod{says: always("state=running\n1\n")}
+	adapter := &MySQLBackupAdapter{streamer: pod, replayLookEvery: time.Hour}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := adapter.followReplay(ctx, replayWatch{}, &replayExec{done: make(chan struct{})})
+	if _, kills := pod.counts(); !errors.Is(err, context.Canceled) || kills != 0 {
+		t.Fatalf("stopped %d times: %v", kills, err)
 	}
 }
 

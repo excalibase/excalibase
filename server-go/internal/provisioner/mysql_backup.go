@@ -259,7 +259,7 @@ func (p *MySQLProvisioner) AwaitLoaded(ctx context.Context, poller Poller, inst 
 		if err != nil || !k8s.MySQLClusterRestored(cluster) {
 			return false, nil
 		}
-		out, err := p.query(ctx, namespace, projectID, answersStatement)
+		out, err := p.query(ctx, namespace, projectID, answersStatement, p.probeTimeout)
 		return err == nil && strings.TrimSpace(out) == "1", nil
 	})
 }
