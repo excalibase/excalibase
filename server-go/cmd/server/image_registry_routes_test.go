@@ -41,3 +41,21 @@ func TestAnHTTPSInternalRegistryIsReachedOverHTTPS(t *testing.T) {
 		t.Fatalf("routes %+v, want https on 443", got)
 	}
 }
+
+// EXC-1386: our token goes to our own registry alone, never to an operator's local one.
+func TestOnlyOurOwnRegistryIsReadWithATokenWeSign(t *testing.T) {
+	internal, _ := ownRegistry(t)
+	cfg := config.AppConfig{
+		AppRegistry:        config.AppRegistryConfig{Host: ownHost, URL: "http://zot.ns.svc:5000"},
+		AppLocalRegistries: []string{"localhost:5000", "registry.lan"},
+	}
+	routes := imageRegistryRoutes(cfg, internal)
+	if len(routes) != 3 {
+		t.Fatalf("routes %+v", routes)
+	}
+	for _, route := range routes {
+		if ours := route.Name == ownHost; ours != (route.Tokens != nil) {
+			t.Errorf("%s: signs a token %v, want %v", route.Name, route.Tokens != nil, ours)
+		}
+	}
+}

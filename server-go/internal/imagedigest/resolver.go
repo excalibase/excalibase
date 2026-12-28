@@ -28,6 +28,7 @@ var (
 	ErrRateLimited = errors.New("the registry is rate limiting requests; try again later")
 	ErrUnavailable = errors.New("the registry did not answer")
 	ErrNotPublic   = errors.New("the image's registry is not a public address")
+	ErrUnusable    = errors.New("the image cannot be used")
 )
 
 // Docker Hub serves its API from another host than the one images are named by.

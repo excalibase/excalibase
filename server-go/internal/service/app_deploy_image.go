@@ -41,7 +41,7 @@ func (s *AppDeployService) imageVolumes(ctx context.Context, projectID, image st
 	}
 	volumes, digest, err := s.volumes.Volumes(ctx, image, cred)
 	if err != nil {
-		return nil, "", &imageUnreadError{fmt.Errorf("read the volumes %s declares: %w", image, err)}
+		return nil, "", &imageUnreadError{err: fmt.Errorf("read the volumes %s declares: %w", image, err), own: s.internal.Names(image)}
 	}
 	return volumes, digest, nil
 }

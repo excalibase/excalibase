@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -39,6 +40,16 @@ func deployFailureReason(deployID string, err error, namespaces ...string) strin
 		return sentence
 	}
 	return "Your app did not start. Check its logs, or contact support (ref " + deployRef(deployID) + ")."
+}
+
+// failureReason is deployFailureReason for one of this service's deploys. The customer chose no name for an
+// image the platform built and cannot make it public, so a refused pull of one asks for neither (EXC-1386).
+func (s *AppDeployService) failureReason(deploy *apphost.Deploy, err error, namespace string) string {
+	reason := deployFailureReason(deploy.ID, err, namespace)
+	if reason == deployFailureSentences[domain.FailureImage] && s.internal.Names(deploy.Config.Image) {
+		return ownImageNotPulled
+	}
+	return reason
 }
 
 // deployRef is the short reference a customer quotes to support; the log line "deploy <id> failed" has the id.

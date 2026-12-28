@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,14 +29,14 @@ import (
 
 const (
 	ownHost  = "registry.excalibase.internal"
-	ownRealm = "http://10.43.0.51/internal/registry/token" // the chart's realm: a private address that is not the registry's
+	ownRealm = "http://10.0.0.10/internal/registry/token" // an example: a private address that is not the registry's
 )
 
 type onePullGeneration struct{}
 
 func (onePullGeneration) PullGeneration(string) (int, error) { return 0, nil }
 
-// tokenRegistry is our registry as the chart sets it up: every request needs a token signed for
+// tokenRegistry is our registry with tokens on: every request needs a token signed for
 // the repository, and a request without one is told to fetch it at the realm.
 type tokenRegistry struct {
 	public ed25519.PublicKey
@@ -129,9 +130,9 @@ func projectCred(project string) *apphost.RegistryCredential {
 	return &apphost.RegistryCredential{Username: project, Password: "derived"}
 }
 
-// EXC-1386: the chart's realm is a private address other than the registry's own, which the registry
+// EXC-1386: the token address is a private one other than the registry's own, which the registry
 // library refuses; we sign the token ourselves, so the realm is never asked.
-func TestVolumesAreReadFromOurRegistryWithTheChartsSettings(t *testing.T) {
+func TestVolumesAreReadFromOurRegistryWhoseTokenAddressIsPrivate(t *testing.T) {
 	var zot *tokenRegistry
 	resolver := ownResolver(t, func(k ed25519.PublicKey) http.Handler { zot = newTokenRegistry(k); return zot })
 
@@ -169,6 +170,19 @@ func TestOurRegistryThatFailsSaysSo(t *testing.T) {
 	hang := func(ed25519.PublicKey) http.Handler {
 		return http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	}
+	// The manifest arrives, and the connection is cut inside the config.
+	cut := func(public ed25519.PublicKey) http.Handler {
+		zot := newTokenRegistry(public)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.Contains(r.URL.Path, "/blobs/") {
+				zot.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte("{"))
+			panic(http.ErrAbortHandler)
+		})
+	}
 	cases := map[string]struct {
 		handler func(ed25519.PublicKey) http.Handler
 		want    error
@@ -178,9 +192,14 @@ func TestOurRegistryThatFailsSaysSo(t *testing.T) {
 		"error":             {answer(http.StatusInternalServerError), imagedigest.ErrUnavailable},
 		"redirects":         {answer(http.StatusTemporaryRedirect), imagedigest.ErrUnavailable},
 		"hangs":             {hang, imagedigest.ErrUnavailable},
+		"dies halfway":      {cut, imagedigest.ErrUnavailable},
 	}
 	image := ownHost + "/proj-a/web@sha256:" + strings.Repeat("a", 64)
 	for name, tc := range cases {
+		image := image
+		if name == "dies halfway" {
+			image = ownHost + "/proj-a/web@" + newTokenRegistry(nil).top
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, _, err := ownResolver(t, tc.handler).Volumes(ctx, image, projectCred("proj-a"))
 		cancel()
@@ -188,4 +207,20 @@ func TestOurRegistryThatFailsSaysSo(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
+}
+
+func TestTwoProjectsReadTheirOwnImagesAtTheSameMoment(t *testing.T) {
+	var zot *tokenRegistry
+	resolver := ownResolver(t, func(k ed25519.PublicKey) http.Handler { zot = newTokenRegistry(k); return zot })
+
+	var wg sync.WaitGroup
+	for i := range 40 {
+		project := []string{"proj-a", "proj-b"}[i%2]
+		wg.Go(func() {
+			if _, _, err := resolver.Volumes(context.Background(), ownHost+"/"+project+"/web@"+zot.top, projectCred(project)); err != nil {
+				t.Errorf("%s: %v", project, err)
+			}
+		})
+	}
+	wg.Wait()
 }

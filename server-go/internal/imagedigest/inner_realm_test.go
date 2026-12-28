@@ -58,7 +58,7 @@ func TestACustomerRegistryCannotSendUsToAnInnerTokenAddress(t *testing.T) {
 	t.Cleanup(inner.Close)
 	_, port, _ := net.SplitHostPort(inner.Listener.Addr().String())
 	for name, realm := range map[string]string{
-		"the chart's token address":          "http://10.43.0.51/internal/registry/token",
+		"a private token address":            "http://10.0.0.10/internal/registry/token",
 		"the metadata address":               "http://169.254.169.254/latest/meta-data/",
 		"a name resolving to an inner place": "http://localhost:" + port + "/token",
 	} {
