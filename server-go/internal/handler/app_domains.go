@@ -143,11 +143,13 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, storage.ErrProjectBusy):
+		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, apphost.ErrInvalidDomain):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, apphost.ErrDomainNotFound), errors.Is(err, apphost.ErrAppNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
-	case errors.Is(err, apphost.ErrDomainLimit), errors.Is(err, apphost.ErrDomainExists), errors.Is(err, storage.ErrProjectBusy),
+	case errors.Is(err, apphost.ErrDomainLimit), errors.Is(err, apphost.ErrDomainExists),
 		errors.Is(err, apphost.ErrDomainClaimed), errors.Is(err, service.ErrDomainNotPointed),
 		errors.Is(err, service.ErrDomainOnInternalService):
 		httpError(w, err.Error(), http.StatusConflict)

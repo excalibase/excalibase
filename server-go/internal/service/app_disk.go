@@ -142,13 +142,13 @@ func (s *AppDeployService) fitDiskToPlan(ctx context.Context, namespace string, 
 		if !created {
 			return nil, apphost.CheckDiskWithinPlan(app.Disk, limit)
 		}
-		return nil, fmt.Errorf("%w: the plan offers no app disks and the disk holds %s", ErrAppDiskUsageAbovePlan, apphost.FormatDiskSize(used))
+		return nil, domain.Refuse(ErrAppDiskUsageAbovePlan, "the plan offers no app disks and the disk holds %s", apphost.FormatDiskSize(used))
 	}
 	if !created {
 		return s.recordDisk(app, target)
 	}
 	if !fitsOn(used, limit) {
-		return nil, fmt.Errorf("%w: it holds %s and the plan allows %s", ErrAppDiskUsageAbovePlan, apphost.FormatDiskSize(used), target.Size)
+		return nil, domain.Refuse(ErrAppDiskUsageAbovePlan, "it holds %s and the plan allows %s", apphost.FormatDiskSize(used), target.Size)
 	}
 	target.Generation++
 	return s.moveDisk(ctx, namespace, app, target)
@@ -234,7 +234,7 @@ func (s *AppDeployService) stopOverPlan(ctx context.Context, deploy *apphost.Dep
 		s.fail(ctx, deploy, errors.Join(cause, err), namespace, name)
 		return
 	}
-	reason := cause.Error() + "; the app was stopped. Free space on the disk or move the organization to a larger plan, then deploy again"
+	reason := s.failureReason(deploy, cause, namespace) + "; the app was stopped. Free space on the disk or move the organization to a larger plan, then deploy again"
 	s.finish(deploy, apphost.DeployStatusFailed, reason, apphost.StatusStopped)
 }
 
@@ -311,7 +311,7 @@ func (s *AppDeployService) lowerDisk(ctx context.Context, app *apphost.App, targ
 	}
 	want, _ := target.Bytes()
 	if !fitsOn(used, want) {
-		return nil, fmt.Errorf("%w: it holds %s, and a new volume also needs room for its filesystem", ErrAppDiskBelowUsage, apphost.FormatDiskSize(used))
+		return nil, domain.Refuse(ErrAppDiskBelowUsage, "it holds %s, and a new volume also needs room for its filesystem", apphost.FormatDiskSize(used))
 	}
 	target.Generation++
 	return s.moveDisk(ctx, namespace, app, target)

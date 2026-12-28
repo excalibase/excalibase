@@ -10,6 +10,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 const (
@@ -45,8 +46,8 @@ func (r *Runtime) scratchMounts(spec containerSpec, imageVolumes []string) (map[
 	system, each := apphost.ScratchSizes(budget, len(paths))
 	// size=0 means unlimited to tmpfs, so no memory limit, or a share that rounds to nothing, is refused.
 	if each < 1 {
-		return nil, fmt.Errorf("%w: %d%% of the %d byte memory limit leaves no room for /tmp, the system paths and %d image volumes",
-			ErrUnsupportedWorkload, r.opts.TmpPercent, spec.MemoryBytes, len(paths))
+		return nil, domain.Refuse(ErrUnsupportedWorkload, "%d%% of the %d byte memory limit leaves no room for /tmp, the system paths and %d image volumes",
+			r.opts.TmpPercent, spec.MemoryBytes, len(paths))
 	}
 	size := ",size=" + strconv.FormatInt(each, 10)
 	mounts := map[string]string{tmpPath: scratchOptions + ",mode=1777" + size}

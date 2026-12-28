@@ -352,7 +352,7 @@ func (h *AppDeployHandler) writeDiskError(w http.ResponseWriter, err error) {
 		errors.Is(err, k8s.ErrAppDiskNotExpandable), errors.Is(err, service.ErrAppDiskBelowUsage),
 		errors.Is(err, service.ErrAppDiskLowerNeedsStop), errors.Is(err, service.ErrAppDiskUsageAbovePlan),
 		errors.Is(err, storagebudget.ErrExceeded), errors.Is(err, k8s.ErrAppDiskUsageUnavailable), errors.Is(err, k8s.ErrAppDiskBusy):
-		httpError(w, err.Error(), http.StatusConflict)
+		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, k8s.ErrAppDiskJob):
 		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, storage.ErrProjectBusy),

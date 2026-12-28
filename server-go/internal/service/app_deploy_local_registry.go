@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // SetLocalRegistries names the registries a self-hosted operator runs beside
@@ -42,7 +43,7 @@ func (s *AppDeployService) ownInternalImage(app *apphost.App, image string) erro
 	_, digest, _ := strings.Cut(image, "@")
 	want, err := s.internal.Image(app.ProjectID, app.Name, digest)
 	if err != nil || image != want {
-		return fmt.Errorf("%w: only %s's own repository runs, by digest", appregistry.ErrInternalImage, app.Name)
+		return domain.Refuse(appregistry.ErrInternalImage, "only %s's own repository runs, by digest", app.Name)
 	}
 	return nil
 }

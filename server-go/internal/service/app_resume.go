@@ -33,6 +33,9 @@ func (deployStartingError) Error() string {
 
 func (deployStartingError) Unwrap() error { return k8s.ErrAppNotPaused }
 
+// CustomerSentence is what the customer reads of this refusal.
+func (e deployStartingError) CustomerSentence() string { return e.Error() }
+
 // refuseResumeDuringDeploy refuses before anything is changed: moving the app to RESUMING would
 // supersede the deploy that is running.
 func (s *AppDeployService) refuseResumeDuringDeploy(ctx context.Context, namespace string, app *apphost.App) error {
@@ -67,7 +70,8 @@ func (s *AppDeployService) admitResume(ctx context.Context, namespace string, ap
 	tierType, tier, err := s.appTier(ctx, app, replicas)
 	var over *overPlanError
 	if errors.As(err, &over) {
-		return resumeSize{}, fmt.Errorf("%w and the app was paused with %d; scale it down to %d or redeploy it", err, replicas, over.allowed)
+		return resumeSize{}, domain.Refuse(ErrAppOverPlan, "the %s plan allows at most %d and the app was paused with %d; scale it down to %d or redeploy it",
+			over.tier, over.allowed, replicas, over.allowed)
 	}
 	if err != nil {
 		return resumeSize{}, err

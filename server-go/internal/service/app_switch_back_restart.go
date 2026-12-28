@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // ErrSwitchBackRestartRefused: allowRestart runs again only the version the serving entry's standby held, and never the
@@ -63,7 +64,7 @@ func (s *AppDeployService) redeployWith(ctx context.Context, projectID, appID, d
 	expectedVersion *int, check func(*apphost.App, *apphost.Deploy) error) (*apphost.Deploy, error) {
 	return s.underLease(ctx, projectID, appID, func(app *apphost.App) (*apphost.Deploy, func(), error) {
 		if expectedVersion != nil && app.Version != *expectedVersion {
-			return nil, nil, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, *expectedVersion)
+			return nil, nil, domain.Refuse(apphost.ErrAppVersionConflict, msgAppVersionAt, app.Version, *expectedVersion)
 		}
 		source, err := s.deploys.Get(projectID, appID, deployID)
 		if err != nil {

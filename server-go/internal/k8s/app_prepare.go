@@ -43,6 +43,12 @@ const (
 // ErrPrepareSwitch means the new image could not be pulled on the node: the deploy fails before anything stops.
 var ErrPrepareSwitch = errors.New("prepare the switch")
 
+// ErrAppImagePull is an app's image a single host could not pull.
+var ErrAppImagePull = errors.New("the app's image could not be pulled")
+
+// ErrUnsupportedWorkload is a workload a single host refuses to run; its words are written for the customer.
+var ErrUnsupportedWorkload = errors.New("the app's workload cannot run on a single host")
+
 var preparePollInterval = 500 * time.Millisecond
 
 // PrepareAppSwitch pulls the new deploy's image onto the node the app's serving pod runs on, while that

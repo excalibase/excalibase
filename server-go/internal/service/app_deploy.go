@@ -282,17 +282,6 @@ func (s *AppDeployService) confirmPullAuth(ctx context.Context, projectID, names
 	return errPullAuthChanged
 }
 
-// followRotation is a pull password rotated while the deploy ran: the
-// platform's credential is never removed, only renewed, so every pull secret
-// takes the new one rather than being deleted from under running apps.
-func (s *AppDeployService) followRotation(ctx context.Context, projectID, namespace, registry string, cred *apphost.RegistryCredential) error {
-	auth := k8s.RegistryAuth{Registry: registry, Username: cred.Username, Password: cred.Password}
-	if stale, err := s.runtime.RefreshRegistryPullSecrets(ctx, namespace, projectID, auth); err != nil {
-		return fmt.Errorf("the pull credential rotated while the app deployed; these apps still hold the old one: %v: %w", stale, err)
-	}
-	return nil
-}
-
 // publicURL is where a public app is served; an internal service (EXC-525) has none.
 func (s *AppDeployService) publicURL(app *apphost.App) (string, error) {
 	if app.Internal {
@@ -573,19 +562,6 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	return nil
 }
 
-// releaseDiskFromEarlierNames stops what a renamed app still runs under an
-// earlier name before the new workload is applied: that pod holds the disk,
-// and the new one could never mount it while it runs.
-func (s *AppDeployService) releaseDiskFromEarlierNames(ctx context.Context, namespace string, app *apphost.App) error {
-	if app.Disk == nil {
-		return nil
-	}
-	if err := s.runtime.PruneAppWorkload(ctx, namespace, app.ID, app.Name, s.stopTimeout); err != nil {
-		return fmt.Errorf("stop what the app ran under an earlier name, which holds its disk: %w", err)
-	}
-	return nil
-}
-
 // watch waits out the rollout on its own copy of the deploy, so the one handed
 // back to the caller is never written while it is being encoded.
 func (s *AppDeployService) watch(ctx context.Context, deploy apphost.Deploy, namespace, appName string) {
@@ -675,7 +651,7 @@ func (s *AppDeployService) finishRollout(ctx context.Context, deploy *apphost.De
 	}
 	name := k8s.AppObjectName(appName)
 	if err := s.runtime.PruneAppWorkload(ctx, namespace, deploy.AppID, appName, s.stopTimeout); err != nil {
-		s.fail(ctx, deploy, fmt.Errorf("remove what the app ran under an earlier name: %w", err), namespace, name)
+		s.fail(ctx, deploy, fmt.Errorf("remove what the app ran under an earlier name: %w", earlierNameStop(err)), namespace, name)
 		return
 	}
 	s.clearStage(deploy)

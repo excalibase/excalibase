@@ -3,6 +3,8 @@
 package dockerapps
 
 import (
+	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,7 +28,11 @@ func takeTheHost(t *testing.T) {
 		if hostTurnFile, errHostTurn = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600); errHostTurn != nil {
 			return
 		}
-		errHostTurn = syscall.Flock(int(hostTurnFile.Fd()), syscall.LOCK_EX)
+		errHostTurn = syscall.Flock(int(hostTurnFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if errors.Is(errHostTurn, syscall.EWOULDBLOCK) {
+			log.Printf("waiting for another test process to give up the Docker host (lock %s)", path)
+			errHostTurn = syscall.Flock(int(hostTurnFile.Fd()), syscall.LOCK_EX)
+		}
 	})
 	if errHostTurn != nil {
 		t.Fatalf("wait for the Docker host: %v", errHostTurn)

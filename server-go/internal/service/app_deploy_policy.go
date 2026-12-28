@@ -6,7 +6,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -66,11 +65,11 @@ func (s *AppDeployService) preDeployThenSwitch(ctx context.Context, deploy *apph
 		return false
 	}
 	secrets := secretValues(oneOff)
-	reason := s.describePreDeploy(&run, result, err, secrets)
+	reason := s.describePreDeploy(deploy, &run, result, err, secrets)
 	if reason != "" {
 		s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StagePreDeploy, PreDeploy: &run,
 			Rollback: &apphost.RollbackReport{Outcome: apphost.RollbackNotNeeded, Detail: "The pre-deploy command did not pass, so nothing was switched."}})
-		s.fail(ctx, deploy, errors.New(reason), namespace, name)
+		s.fail(ctx, deploy, said(reason), namespace, name)
 		return false
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StagePreDeploy, PreDeploy: &run})
@@ -88,7 +87,7 @@ func (s *AppDeployService) preDeployThenSwitch(ctx context.Context, deploy *apph
 }
 
 // describePreDeploy fills in the run from what happened and returns why the deploy must stop, or "" to go on.
-func (s *AppDeployService) describePreDeploy(run *apphost.PreDeployRun, result k8s.PreDeployResult, err error, secrets []string) string {
+func (s *AppDeployService) describePreDeploy(deploy *apphost.Deploy, run *apphost.PreDeployRun, result k8s.PreDeployResult, err error, secrets []string) string {
 	now := time.Now().UTC()
 	run.FinishedAt = &now
 	run.Output = apphost.ScrubSecrets(apphost.TailLines(result.Output, apphost.MaxPreDeployOutputLines, apphost.MaxPreDeployOutputBytes), secrets)
@@ -99,7 +98,9 @@ func (s *AppDeployService) describePreDeploy(run *apphost.PreDeployRun, result k
 		return "the pre-deploy command could not run: the platform could not start it"
 	case result.Failure != "":
 		run.Status = apphost.PreDeployFailed
-		return "the pre-deploy command could not run: " + apphost.ScrubSecrets(result.Failure, secrets)
+		log.Printf("deploy %s %s: the pre-deploy command could not run: %s", deploy.ID, refOf(deploy.ID), apphost.ScrubSecrets(result.Failure, secrets))
+		why := customerReason(deploy.ID, fmt.Errorf(namedFormat, k8s.ErrAppRollout, result.Failure), s.internal.Names(deploy.Config.Image))
+		return "the pre-deploy command could not run: " + strings.TrimPrefix(why, didNotStart)
 	case result.TimedOut:
 		run.Status = apphost.PreDeployTimedOut
 		return fmt.Sprintf("the pre-deploy command timed out after %s", time.Duration(run.TimeoutSeconds)*time.Second)
@@ -241,7 +242,7 @@ func (s *AppDeployService) resumePrepare(ctx context.Context, deploy *apphost.De
 			report.PreDeploy = d.Spec.Report.PreDeploy
 		}
 		s.saveReport(d, &report)
-		s.fail(ctx, d, errors.New("the deploy was interrupted when the platform restarted before it switched; deploy again"), namespace, name)
+		s.fail(ctx, d, said("the deploy was interrupted when the platform restarted before it switched; deploy again"), namespace, name)
 		return false
 	})
 	return true
@@ -264,7 +265,7 @@ func (s *AppDeployService) settleUnfinishedRun(ctx context.Context, deploy *apph
 	settled.Status = apphost.PreDeployFailed
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StagePreDeploy, PreDeploy: &settled,
 		Rollback: &apphost.RollbackReport{Outcome: apphost.RollbackNotNeeded, Detail: "The pre-deploy command did not finish, so nothing was switched."}})
-	s.fail(ctx, deploy, errors.New("the pre-deploy command was interrupted when the platform restarted; deploy again"), namespace, name)
+	s.fail(ctx, deploy, said("the pre-deploy command was interrupted when the platform restarted; deploy again"), namespace, name)
 }
 
 // settleInterrupted rolls back a deploy that passed its command and was never recorded as
@@ -274,7 +275,7 @@ func (s *AppDeployService) settleInterrupted(ctx context.Context, deploy *apphos
 		report := current.Spec.Report
 		return current.Status == apphost.DeployStatusPending && report != nil && report.Stage == apphost.StagePreDeploy
 	}
-	s.rollBackFailedRollout(ctx, deploy, errors.New("the deploy was interrupted when the platform restarted; deploy again"), namespace, name, stillUnswitched)
+	s.rollBackFailedRollout(ctx, deploy, said("the deploy was interrupted when the platform restarted; deploy again"), namespace, name, stillUnswitched)
 }
 
 // saveReport keeps the report on the deploy and in the store; a store that cannot take it is logged, not fatal.
@@ -341,7 +342,7 @@ func (s *AppDeployService) switchBack(ctx context.Context, deploy *apphost.Deplo
 	report *apphost.DeployReport, onlyIf func(*apphost.Deploy) bool) (restoreStep, bool) {
 	release, err := s.holdAppForDeploy(ctx, deploy.ProjectID, deploy.AppID)
 	if err != nil {
-		return restoreStep{outcome: notRestored(fmt.Errorf("the app was busy: %w", err))}, true
+		return restoreStep{outcome: s.notRestored(deploy, fmt.Errorf("the app was busy: %w", err), namespace)}, true
 	}
 	defer release()
 	current, err := s.deploys.Get(deploy.ProjectID, deploy.AppID, deploy.ID)
@@ -350,7 +351,7 @@ func (s *AppDeployService) switchBack(ctx context.Context, deploy *apphost.Deplo
 	}
 	report.LogTail = s.failureLog(ctx, deploy, namespace, name)
 	if err := s.checkStart(ctx, deploy.ProjectID); err != nil {
-		return restoreStep{outcome: notRestored(err)}, true
+		return restoreStep{outcome: s.notRestored(deploy, err, namespace)}, true
 	}
 	return s.rollBack(ctx, deploy, namespace), true
 }
@@ -367,14 +368,16 @@ func (s *AppDeployService) awaitRestore(ctx context.Context, deploy *apphost.Dep
 		return &apphost.RollbackReport{Outcome: apphost.RollbackFailed,
 			Detail: fmt.Sprintf("Putting revision %d back was cut short, because the app was paused, deleted or deployed again.", previous.Revision)}
 	}
-	log.Printf("deploy %s: revision %d did not become healthy again: %v", deploy.ID, previous.Revision, err)
+	log.Printf("deploy %s %s: revision %d did not become healthy again: %v", deploy.ID, refOf(deploy.ID), previous.Revision, err)
 	return &apphost.RollbackReport{Outcome: apphost.RollbackFailed,
-		Detail: fmt.Sprintf("Revision %d was put back but did not become healthy: %v", previous.Revision, err)}
+		Detail: fmt.Sprintf("Revision %d was put back but did not become healthy: %s", previous.Revision, s.restoreWhy(deploy, previous, err, namespace))}
 }
 
-func notRestored(cause error) *apphost.RollbackReport {
+func (s *AppDeployService) notRestored(deploy *apphost.Deploy, cause error, namespace string) *apphost.RollbackReport {
+	log.Printf("deploy %s %s: the previous deploy was not put back: %v", deploy.ID, refOf(deploy.ID), cause)
 	return &apphost.RollbackReport{Outcome: apphost.RollbackFailed,
-		Detail: "The previous deploy was not put back, and the new copies were left as they are: " + cause.Error()}
+		Detail: "The previous deploy was not put back, and the new copies were left as they are: " +
+			customerReason(deploy.ID, cause, false, namespace)}
 }
 
 // failureLog is the end of the log of the copies this deploy started, with the app's
@@ -413,18 +416,15 @@ func (s *AppDeployService) rollBack(ctx context.Context, deploy *apphost.Deploy,
 		return restoreStep{outcome: s.stopFailedCopies(ctx, deploy, namespace, previous)}
 	}
 	failed := func(err error) restoreStep {
-		log.Printf("deploy %s: restore revision %d: %v", deploy.ID, previous.Revision, err)
-		why := err.Error()
-		var unread *imageUnreadError
-		if errors.As(err, &unread) {
-			why = unread.why() // the customer reads no registry name (EXC-1386)
-		}
+		log.Printf("deploy %s %s: restore revision %d: %v", deploy.ID, refOf(deploy.ID), previous.Revision, err)
+		why := s.restoreWhy(deploy, previous, err, namespace)
 		return restoreStep{outcome: &apphost.RollbackReport{Outcome: apphost.RollbackFailed,
 			Detail: fmt.Sprintf("Revision %d could not be put back: %s", previous.Revision, why)}}
 	}
 	app, err := s.apps.Get(deploy.ProjectID, deploy.AppID)
 	if err != nil || app == nil {
-		return failed(fmt.Errorf("the app could not be read: %v", err))
+		log.Printf("deploy %s %s: read the app: %v", deploy.ID, refOf(deploy.ID), err)
+		return failed(said("the app could not be read"))
 	}
 	restore, err := s.renderRestore(ctx, app, deploy, previous, replicas, namespace)
 	if err != nil {
@@ -447,8 +447,8 @@ func (s *AppDeployService) rollBack(ctx context.Context, deploy *apphost.Deploy,
 // stopped, so they do not crash-loop on the customer's quota; the log is in the report.
 func (s *AppDeployService) stopFailedCopies(ctx context.Context, deploy *apphost.Deploy, namespace string, previous *apphost.Deploy) *apphost.RollbackReport {
 	if err := s.runtime.RollBackAppWorkload(ctx, namespace, deploy.ID, nil); err != nil {
-		log.Printf("deploy %s: stop its copies: %v", deploy.ID, err)
-		return &apphost.RollbackReport{Outcome: apphost.RollbackFailed, Detail: "The new copies could not be stopped: " + err.Error()}
+		log.Printf("deploy %s %s: stop its copies: %v", deploy.ID, refOf(deploy.ID), err)
+		return &apphost.RollbackReport{Outcome: apphost.RollbackFailed, Detail: "The new copies could not be stopped. Contact support " + refOf(deploy.ID) + "."}
 	}
 	if previous != nil {
 		return &apphost.RollbackReport{Outcome: apphost.RollbackNone,

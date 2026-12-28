@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 const (
@@ -223,8 +224,9 @@ func mountAppScratch(deployment *appsv1.Deployment, resources corev1.ResourceReq
 	// size 0 would mean no limit: a missing memory limit, or a share that rounds to nothing, is refused.
 	system, each := apphost.ScratchSizes(budget, len(paths))
 	if each < 1 {
-		return fmt.Errorf("%w: %d%% of the %d byte memory limit leaves no room for /tmp, the system paths and %d image volumes",
-			ErrRenderApp, percent, resources.Limits.Memory().Value(), len(paths))
+		return fmt.Errorf(wrappedPair, ErrRenderApp, domain.Say(fmt.Sprintf(
+			"%d%% of the %d byte memory limit leaves no room for /tmp, the system paths and %d image volumes",
+			percent, resources.Limits.Memory().Value(), len(paths))))
 	}
 	pod := &deployment.Spec.Template.Spec
 	mount := func(name, path string, size int64) {

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -55,7 +54,7 @@ func TestAnUnknownRolloutFailureIsAPlainSentenceWithAReference(t *testing.T) {
 
 // The control: what the app's own deploy said, or our own refusal, keeps its words, with the cluster's names scrubbed.
 func TestWhatTheAppsOwnDeployStepSaidKeepsItsWords(t *testing.T) {
-	got := deployFailureReason("dep-1", errors.New("the pre-deploy command exited 3: migrate failed in org1-p1"), "org1-p1")
+	got := deployFailureReason("dep-1", said("the pre-deploy command exited 3: migrate failed in org1-p1"), "org1-p1")
 	if got != "the pre-deploy command exited 3: migrate failed in the project" {
 		t.Fatalf("got %q", got)
 	}

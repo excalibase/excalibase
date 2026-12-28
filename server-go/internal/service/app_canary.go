@@ -35,7 +35,7 @@ var errNoCanaryRuntime = errors.New("this runtime runs no canary")
 // Messages used in more than one place.
 const (
 	msgReadSlotState = "read which copy of the app serves: %w"
-	msgAppVersionAt  = "%w: it is at version %d, not %d"
+	msgAppVersionAt  = "it is at version %d, not %d"
 	msgSweepApp      = "canary sweep: app %s: %v"
 )
 

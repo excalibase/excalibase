@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -48,7 +49,7 @@ func (s *AppDeployService) acceptPromote(ctx context.Context, projectID, appID, 
 		return nil, err
 	}
 	if app.Version != expectedVersion {
-		return nil, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, expectedVersion)
+		return nil, domain.Refuse(apphost.ErrAppVersionConflict, msgAppVersionAt, app.Version, expectedVersion)
 	}
 	run, err := s.liveCanaryRun(ctx, app, deploy)
 	if err != nil {

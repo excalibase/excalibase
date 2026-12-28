@@ -55,7 +55,7 @@ type databaseLogin struct {
 
 func (r *AppEnvResolver) ResolveReference(projectID string, ref apphost.ResolvedReference) (string, error) {
 	if ref.Scope != apphost.ScopeInternal {
-		return "", errors.New("only the in-cluster database address can be given to a container")
+		return "", domain.Say("only the in-cluster database address can be given to a container")
 	}
 	if ref.Target.SourceKind != apphost.SourceDatabase {
 		return "", fmt.Errorf("unknown source kind %q", ref.Target.SourceKind)
@@ -81,7 +81,7 @@ func (r *AppEnvResolver) ResolveReference(projectID string, ref apphost.Resolved
 	case "PGPASSWORD":
 		return login.password, nil
 	default:
-		return "", fmt.Errorf("a database exposes no variable %q", ref.Target.Variable)
+		return "", domain.Say(fmt.Sprintf("a database exposes no variable %q", ref.Target.Variable))
 	}
 }
 
@@ -89,10 +89,10 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 	inst, err := r.instances.FindByProjectID(projectID)
 	if err != nil {
 		log.Printf("app env: look up project %s: %v", projectID, err)
-		return databaseLogin{}, errors.New("could not look up the project's database")
+		return databaseLogin{}, domain.Say("could not look up the project's database")
 	}
 	if inst == nil || inst.NoDatabase || inst.DatabaseName == "" {
-		return databaseLogin{}, errors.New("the project has no database")
+		return databaseLogin{}, domain.Say("the project has no database")
 	}
 	// With the container's databases wired, every name goes through them, so a name the first database
 	// shares with another is refused at deploy too.
@@ -102,10 +102,10 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 		}
 	}
 	if domain.IsNotServable(inst.Status) || domain.IsBuildingStatus(inst.Status) {
-		return databaseLogin{}, fmt.Errorf("the project's database is not available (%s)", inst.Status)
+		return databaseLogin{}, domain.Say(fmt.Sprintf("the project's database is not available (%s)", inst.Status))
 	}
 	if inst.SSLMode == "" {
-		return databaseLogin{}, errors.New("the project's database has no TLS setting recorded")
+		return databaseLogin{}, domain.Say("the project's database has no TLS setting recorded")
 	}
 	if r.vault == nil {
 		return databaseLogin{}, errNoVault
@@ -114,11 +114,11 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 	record, err := r.vault.Get(vaultCredentialPath(inst.ProjectID, role))
 	if errors.Is(err, vault.ErrNotFound) && role == roleRuntime {
 		log.Printf("app env: database %s has no runtime login filed yet", inst.ProjectID)
-		return databaseLogin{}, errors.New("the project's database login for apps is still being created; deploy again in a few minutes")
+		return databaseLogin{}, domain.Say("the project's database login for apps is still being created; deploy again in a few minutes")
 	}
 	if err != nil {
 		log.Printf("app env: read %s login for %s: %v", role, inst.ProjectID, err)
-		return databaseLogin{}, errors.New("could not read the project's database login")
+		return databaseLogin{}, domain.Say("could not read the project's database login")
 	}
 	login := databaseLogin{
 		host: record["host"], port: record["port"], database: record["database"],
@@ -139,18 +139,18 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 // containerDatabase is another database of the app's project container, by its database name or its id.
 func (r *AppEnvResolver) containerDatabase(projectID, databaseName string) (*domain.DatabaseInstance, error) {
 	if r.databases == nil {
-		return nil, fmt.Errorf("the project has no database named %q", databaseName)
+		return nil, domain.Say(fmt.Sprintf("the project has no database named %q", databaseName))
 	}
 	inst, err := r.databases.Find(context.Background(), projectID, databaseName)
 	if errors.Is(err, ErrDatabaseNameAmbiguous) {
-		return nil, fmt.Errorf("more than one database of the project is named %q; choose the database again in the app's variables", databaseName)
+		return nil, domain.Say(fmt.Sprintf("more than one database of the project is named %q; choose the database again in the app's variables", databaseName))
 	}
 	if err != nil {
 		log.Printf("app env: look up database %q of project %s: %v", databaseName, projectID, err)
-		return nil, errors.New("could not look up the project's database")
+		return nil, domain.Say("could not look up the project's database")
 	}
 	if inst == nil {
-		return nil, fmt.Errorf("the project has no database named %q", databaseName)
+		return nil, domain.Say(fmt.Sprintf("the project has no database named %q", databaseName))
 	}
 	return inst, nil
 }
@@ -172,11 +172,11 @@ func (l databaseLogin) mysqlVariable(variable string) (string, error) {
 		return l.password, nil
 	case "MYSQL_SSL_CA":
 		if l.serverCA == "" {
-			return "", errors.New("the stored database login carries no server CA")
+			return "", domain.Say("the stored database login carries no server CA")
 		}
 		return l.serverCA, nil
 	default:
-		return "", fmt.Errorf("a MySQL database exposes no variable %q", variable)
+		return "", domain.Say(fmt.Sprintf("a MySQL database exposes no variable %q", variable))
 	}
 }
 
@@ -203,10 +203,10 @@ func (r *AppEnvResolver) ResolveSecret(projectID string, ref apphost.SecretRef) 
 	record, err := r.vault.Get(ref.Path)
 	if err != nil {
 		log.Printf("app env: read secret %s: %v", ref.Path, err)
-		return "", errors.New("no value is stored")
+		return "", domain.Say("no value is stored")
 	}
 	if record[ref.Key] == "" {
-		return "", errors.New("no value is stored")
+		return "", domain.Say("no value is stored")
 	}
 	return record[ref.Key], nil
 }
@@ -225,7 +225,7 @@ func (r *AppEnvResolver) ResolveShared(projectID, name string) (string, error) {
 		return "", apphost.ErrSharedVariableUnknown
 	case err != nil:
 		log.Printf("app env: read shared variable %q of project %s: %v", name, projectID, err)
-		return "", errors.New("could not read the project's shared variables")
+		return "", domain.Say("could not read the project's shared variables")
 	}
 	return value, nil
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -162,7 +163,7 @@ func (s *AppDeployService) settlePromote(ctx context.Context, app *apphost.App, 
 func (s *AppDeployService) mayPromote(ctx context.Context, app *apphost.App, deploy *apphost.Deploy) error {
 
 	if want := strategyOf(deploy).PromoteVersion; app.Version != want {
-		return fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, want)
+		return domain.Refuse(apphost.ErrAppVersionConflict, msgAppVersionAt, app.Version, want)
 	}
 	return s.checkStart(ctx, app.ProjectID)
 }

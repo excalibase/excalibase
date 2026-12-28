@@ -88,3 +88,16 @@ func TestAppLifecycleHandler_RejectsAnInvalidAppID(t *testing.T) {
 		t.Fatalf("status %d, calls %v", rec.Code, deployer.lifecycleCalls)
 	}
 }
+
+// The synchronous answer to copies that never stop names no pod and no container.
+func TestAppLifecycleHandler_NamesNoCopyThatNeverStops(t *testing.T) {
+	for _, request := range []struct{ method, op string }{{http.MethodPost, "pause"}, {http.MethodDelete, ""}} {
+		deployer := newFakeAppDeployer()
+		deployer.lifecycleErr = fmt.Errorf("%w after 3m0s: web-7d9f4c-x2k, exc-web-1", k8s.ErrAppPodsRemain)
+		rec := doDeployRequest(t, setupAppDeployRouter(t, deployer), request.method, appLifecyclePath(request.op))
+		body := rec.Body.String()
+		if strings.Contains(body, "7d9f4c") || strings.Contains(body, "exc-web-1") || !strings.Contains(body, "retry to finish") {
+			t.Errorf("%s: %d %s", request.method, rec.Code, body)
+		}
+	}
+}

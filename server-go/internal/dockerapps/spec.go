@@ -8,7 +8,6 @@ package dockerapps
 import (
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -17,11 +16,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // ErrUnsupportedWorkload refuses a rendered workload this runtime cannot run as rendered.
-var ErrUnsupportedWorkload = errors.New("the app's workload cannot run on a single host")
+var ErrUnsupportedWorkload = k8s.ErrUnsupportedWorkload
 
 // probeSpec is the readiness check: an HTTP GET on a path, else a TCP connect.
 type probeSpec struct {
@@ -78,12 +78,12 @@ type containerSpec struct {
 // anything it cannot carry over is refused rather than dropped.
 func specFromWorkload(workload *k8s.AppWorkload) (containerSpec, error) {
 	if workload == nil || workload.Deployment == nil {
-		return containerSpec{}, fmt.Errorf("%w: no deployment was rendered", ErrUnsupportedWorkload)
+		return containerSpec{}, domain.Refuse(ErrUnsupportedWorkload, "no deployment was rendered")
 	}
 	dep := workload.Deployment
 	pod := dep.Spec.Template.Spec
 	if len(pod.Containers) != 1 || len(pod.InitContainers) != 0 {
-		return containerSpec{}, fmt.Errorf("%w: exactly one container is run", ErrUnsupportedWorkload)
+		return containerSpec{}, domain.Refuse(ErrUnsupportedWorkload, "exactly one container is run")
 	}
 	container := pod.Containers[0]
 	spec := containerSpec{
@@ -99,11 +99,11 @@ func specFromWorkload(workload *k8s.AppWorkload) (containerSpec, error) {
 	}
 	for what, value := range map[string]string{"project": spec.Project, "app": spec.AppID, "app name": spec.AppName, "deploy": spec.DeployID} {
 		if value == "" {
-			return containerSpec{}, fmt.Errorf("%w: the workload names no %s", ErrUnsupportedWorkload, what)
+			return containerSpec{}, domain.Refuse(ErrUnsupportedWorkload, "the workload names no %s", what)
 		}
 	}
 	if dep.Spec.Replicas == nil {
-		return containerSpec{}, fmt.Errorf("%w: the workload states no replica count", ErrUnsupportedWorkload)
+		return containerSpec{}, domain.Refuse(ErrUnsupportedWorkload, "the workload states no replica count")
 	}
 	spec.Replicas = int(*dep.Spec.Replicas)
 	steps := []func(*containerSpec) error{
@@ -130,7 +130,7 @@ func specFromWorkload(workload *k8s.AppWorkload) (containerSpec, error) {
 func qualifiedImage(image string) (string, error) {
 	named, err := reference.ParseNormalizedNamed(image)
 	if err != nil {
-		return "", fmt.Errorf("%w: image %q: %v", ErrUnsupportedWorkload, image, err)
+		return "", domain.Refuse(ErrUnsupportedWorkload, "image %q cannot be read", image)
 	}
 	return named.String(), nil
 }
@@ -144,11 +144,11 @@ func containerEnv(vars []corev1.EnvVar, secret *corev1.Secret) ([]string, error)
 		}
 		ref := variable.ValueFrom.SecretKeyRef
 		if ref == nil || secret == nil || ref.Name != secret.Name {
-			return nil, fmt.Errorf("%w: variable %q is not read from the app's own secret", ErrUnsupportedWorkload, variable.Name)
+			return nil, domain.Refuse(ErrUnsupportedWorkload, "variable %q is not read from the app's own secret", variable.Name)
 		}
 		value, ok := secret.Data[ref.Key]
 		if !ok {
-			return nil, fmt.Errorf("%w: variable %q has no value in the app's secret", ErrUnsupportedWorkload, variable.Name)
+			return nil, domain.Refuse(ErrUnsupportedWorkload, "variable %q has no value in the app's secret", variable.Name)
 		}
 		env = append(env, variable.Name+"="+string(value))
 	}
@@ -208,7 +208,7 @@ func (s *containerSpec) readPorts(container corev1.Container, internal bool) err
 		}
 	}
 	if !internal && s.Port == 0 {
-		return fmt.Errorf("%w: a public app names no HTTP port", ErrUnsupportedWorkload)
+		return domain.Refuse(ErrUnsupportedWorkload, "a public app names no HTTP port")
 	}
 	if internal {
 		s.Port = 0
@@ -220,10 +220,10 @@ func (s *containerSpec) readPorts(container corev1.Container, internal bool) err
 	case probe != nil && probe.TCPSocket != nil:
 		s.Probe = probeSpec{Port: probe.TCPSocket.Port.IntValue()}
 	default:
-		return fmt.Errorf("%w: the workload has no readiness check", ErrUnsupportedWorkload)
+		return domain.Refuse(ErrUnsupportedWorkload, "the workload has no readiness check")
 	}
 	if s.Probe.Port < 1 || s.Probe.Port > 65535 || (s.Probe.HTTP && !strings.HasPrefix(s.Probe.Path, "/")) {
-		return fmt.Errorf("%w: the readiness check %+v cannot be run", ErrUnsupportedWorkload, s.Probe)
+		return domain.Refuse(ErrUnsupportedWorkload, "the readiness check %+v cannot be run", s.Probe)
 	}
 	return nil
 }
@@ -231,7 +231,7 @@ func (s *containerSpec) readPorts(container corev1.Container, internal bool) err
 func (s *containerSpec) readResources(resources corev1.ResourceRequirements) error {
 	cpu, memory := resources.Limits.Cpu(), resources.Limits.Memory()
 	if cpu.IsZero() || memory.IsZero() {
-		return fmt.Errorf("%w: the workload has no CPU or memory limit", ErrUnsupportedWorkload)
+		return domain.Refuse(ErrUnsupportedWorkload, "the workload has no CPU or memory limit")
 	}
 	s.NanoCPUs = cpu.MilliValue() * 1_000_000
 	s.MemoryBytes = memory.Value()
@@ -255,12 +255,12 @@ func diskMounts(mounts []corev1.VolumeMount) []corev1.VolumeMount {
 func (s *containerSpec) readDisk(claim *corev1.PersistentVolumeClaim, mounts []corev1.VolumeMount) error {
 	if claim == nil {
 		if len(mounts) != 0 {
-			return fmt.Errorf("%w: a volume is mounted without a disk", ErrUnsupportedWorkload)
+			return domain.Refuse(ErrUnsupportedWorkload, "a volume is mounted without a disk")
 		}
 		return nil
 	}
 	if len(mounts) != 1 || mounts[0].MountPath == "" {
-		return fmt.Errorf("%w: the disk is not mounted once", ErrUnsupportedWorkload)
+		return domain.Refuse(ErrUnsupportedWorkload, "the disk is not mounted once")
 	}
 	s.DiskClaim, s.DiskMountPath = claim.Name, mounts[0].MountPath
 	return nil
@@ -275,7 +275,7 @@ func pullAuth(secret *corev1.Secret) (*registryAuth, error) {
 		Auths map[string]struct{ Username, Password string } `json:"auths"`
 	}
 	if err := json.Unmarshal(secret.Data[corev1.DockerConfigJsonKey], &config); err != nil {
-		return nil, fmt.Errorf("%w: the pull secret cannot be read", ErrUnsupportedWorkload)
+		return nil, domain.Refuse(ErrUnsupportedWorkload, "the pull secret cannot be read")
 	}
 	for registry, login := range config.Auths {
 		if strings.Contains(registry, "://") {
@@ -283,7 +283,7 @@ func pullAuth(secret *corev1.Secret) (*registryAuth, error) {
 		}
 		return &registryAuth{Registry: registry, Username: login.Username, Password: login.Password}, nil
 	}
-	return nil, fmt.Errorf("%w: the pull secret names no registry", ErrUnsupportedWorkload)
+	return nil, domain.Refuse(ErrUnsupportedWorkload, "the pull secret names no registry")
 }
 
 // header is the X-Registry-Auth value the engine pulls with.

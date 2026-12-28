@@ -546,7 +546,7 @@ func TestAppDeployHandler_Resume_NamesTheCallerAndSaysWhatThePlanAllows(t *testi
 		t.Fatalf("code %d resumed by %q", rec.Code, deployer.resumedBy)
 	}
 
-	deployer.lifecycleErr = fmt.Errorf("%w: the FREE plan allows at most 1 copies and the app was paused with 3; scale it down to 1 or redeploy it", service.ErrAppOverPlan)
+	deployer.lifecycleErr = domain.Refuse(service.ErrAppOverPlan, "the FREE plan allows at most 1 copies and the app was paused with 3; scale it down to 1 or redeploy it")
 	rec = doDeployRequest(t, setupAppDeployRouter(t, deployer), http.MethodPost, "/api/projects/"+deployHandlerProject+"/apps/app-1/resume")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "allows at most 1") {
 		t.Fatalf("code %d body %s", rec.Code, rec.Body.String())

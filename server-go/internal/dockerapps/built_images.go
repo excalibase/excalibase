@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/docker/docker/client"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // A git-built image (EXC-677) is never pulled on a single host: the engine cannot reach the platform's registry,
@@ -18,7 +20,7 @@ import (
 
 // ErrBuiltImagesNeedDocker refuses a built image on Podman: its load answers and image ids are not the ones the
 // engine proxy checks, so it is refused by name rather than loaded unchecked.
-var ErrBuiltImagesNeedDocker = errors.New("running an image the platform built from git needs Docker on this host; " +
+var ErrBuiltImagesNeedDocker = domain.Say("running an image the platform built from git needs Docker on this host; " +
 	"on Podman the build still runs and its image is kept, but it cannot be loaded into the engine yet")
 
 // imageID is the only form a built image runs by: the id its load reported.
