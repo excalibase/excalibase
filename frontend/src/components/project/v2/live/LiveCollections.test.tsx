@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
 import { database, plane, renderTab, resetPlane, settle, calledWith } from '../../../services/v2/dbTabTestKit';
@@ -250,6 +250,99 @@ describe('switching off the last live collection', () => {
     return screen.findByRole('dialog');
   };
 
+  test.each([
+    ['own tables only', { sqlTables: ['public.customers'] }, ['public.customers']],
+    ['tracked functions only', { sqlFunctions: ['public.total'] }, ['public.total']],
+    ['an edge function table only', { edgeTables: ['nosql.todos'] }, ['nosql.todos']],
+    ['own and edge function tables', { sqlTables: ['public.customers'], edgeTables: ['nosql.todos'] }, ['public.customers', 'nosql.todos']],
+  ])('with %s they are named and nobody is told to drop or move anything', async (_, found, names) => {
+    live();
+    plane.routes[CHECK] = check(found);
+    const warning = within(await askOff()).getByTestId('last-off-warning');
+    for (const name of names) expect(warning).toHaveTextContent(name);
+    expect(warning).not.toHaveTextContent(/drop|move|untrack/i);
+  });
+
+  // Holds back the answers for one list until go() is called.
+  const delayed = (url: string) => {
+    const answer = vi.mocked(api.get).getMockImplementation()!;
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => { go = resolve; });
+    vi.mocked(api.get).mockImplementation((async (...args: Parameters<typeof api.get>) => {
+      if (args[0] === url) await gate;
+      return answer(...args);
+    }) as typeof api.get);
+    return async () => { await act(async () => go()); vi.mocked(api.get).mockImplementation(answer); };
+  };
+
+  test.each([['live check', CHECK], ['declared list', DECLARED]])('"Switch off" is held back while the %s is read again', async (_, url) => {
+    live();
+    await open();
+    const go = delayed(url);
+    plane.routes[CHECK] = check({ sqlTables: ['public.late'] });
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch off' });
+    expect(confirm).toBeDisabled();
+    await userEvent.click(confirm);
+    expect(api.delete).not.toHaveBeenCalled();
+    await go();
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(screen.getByTestId('last-off-warning')).toHaveTextContent('public.late');
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  test('closed and opened again, the lists are read again and the button waits again', async () => {
+    live();
+    const first = await askOff();
+    await waitFor(() => expect(within(first).getByRole('button', { name: 'Switch off' })).toBeEnabled());
+    await userEvent.click(within(first).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const go = delayed(CHECK);
+    plane.routes[CHECK] = check({ sqlTables: ['public.late'] });
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch off' });
+    expect(confirm).toBeDisabled();
+    await go();
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(screen.getByTestId('last-off-warning')).toHaveTextContent('public.late');
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  const confirmOf = async () => within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch off' });
+
+  test('a list that never answers: the button stays held and Cancel still closes', async () => {
+    live();
+    await open();
+    const go = delayed(CHECK);
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    expect(await confirmOf()).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.delete).not.toHaveBeenCalled();
+    await go();
+  });
+
+  test('a switch off the server refuses is said', async () => {
+    live();
+    vi.mocked(api.delete).mockRejectedValue(refusal(409, 'another operation is running on this project'));
+    await askOff();
+    const confirm = await confirmOf();
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+    expect(await screen.findByText('another operation is running on this project')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  test('clicked twice while the server works, it is sent once', async () => {
+    live();
+    vi.mocked(api.delete).mockReturnValue(new Promise(() => {}) as never);
+    await askOff();
+    const confirm = await confirmOf();
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.dblClick(confirm);
+    expect(api.delete).toHaveBeenCalledTimes(1);
+  });
+
   test('what would block switching on again is named before the click, with what to do', async () => {
     live();
     plane.routes[CHECK] = check({ sqlTables: ['public.customers'], edgeTables: ['nosql.todos'], sqlFunctions: ['public.total'] });
@@ -292,10 +385,10 @@ describe('switching off the last live collection', () => {
     expect(await screen.findByTestId('last-off-warning')).toHaveTextContent('public.customers');
   });
 
-  test('a list that cannot be read when asked switches nothing off', async () => {
+  test.each([['live check', CHECK], ['declared list', DECLARED]])('a %s that cannot be read when asked switches nothing off', async (_, url) => {
     live();
     await open();
-    plane.failing.add(CHECK);
+    plane.failing.add(url);
     await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Switch off/ })).not.toBeInTheDocument();

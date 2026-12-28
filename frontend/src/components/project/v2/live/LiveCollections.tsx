@@ -44,7 +44,6 @@ function LastOffWarning({ check }: { readonly check: LiveCheck }) {
       <p className="font-semibold">It cannot be switched on again while this project has:</p>
       <SqlInUse check={check} />
       <p>To change its fields, switch a second collection on first and keep that one on; then this one can go off and on again.</p>
-      {check.sqlTables.length + check.sqlFunctions.length > 0 && <p>Or first drop or move your own tables and untrack your functions.</p>}
     </div>
   );
 }
