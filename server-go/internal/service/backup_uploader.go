@@ -67,7 +67,7 @@ func NewAWSS3Uploader(ctx context.Context, c AWSS3UploaderConfig) (*AWSS3Uploade
 		silence = storeSilenceLimit
 	}
 	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
-		o.HTTPClient = endingSilentConnections(silence)
+		o.HTTPClient = endingSilentConnections(cfg.HTTPClient, silence)
 		if c.Endpoint != "" {
 			o.BaseEndpoint = aws.String(c.Endpoint)
 		}
@@ -77,7 +77,7 @@ func NewAWSS3Uploader(ctx context.Context, c AWSS3UploaderConfig) (*AWSS3Uploade
 }
 
 func (u *AWSS3Uploader) Upload(ctx context.Context, bucket, key string, body io.Reader) (int64, error) {
-	uploader := manager.NewUploader(u.client, func(opts *manager.Uploader) {
+	uploader := manager.NewUploader(checkedStarts{u.client}, func(opts *manager.Uploader) {
 		// 5MiB part — R2's minimum-but-not-maximum. Smaller parts give
 		// finer cancellation granularity at the cost of extra requests.
 		opts.PartSize = 5 * 1024 * 1024
@@ -105,6 +105,18 @@ func (u *AWSS3Uploader) Upload(ctx context.Context, bucket, key string, body io.
 		return 0, nil
 	}
 	return *head.ContentLength, nil
+}
+
+// checkedStarts fails a start the store answered with no upload id: the manager reads it unchecked and panics.
+type checkedStarts struct{ *s3.Client }
+
+func (c checkedStarts) CreateMultipartUpload(ctx context.Context, in *s3.CreateMultipartUploadInput,
+	opts ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error) {
+	out, err := c.Client.CreateMultipartUpload(ctx, in, opts...)
+	if err == nil && out.UploadId == nil {
+		return nil, errors.New("the store answered the start of an upload with no upload id")
+	}
+	return out, err
 }
 
 func (u *AWSS3Uploader) Download(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
