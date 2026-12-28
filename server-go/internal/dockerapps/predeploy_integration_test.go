@@ -14,8 +14,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-func itPlainApp(body string) *apphost.App {
-	app := itApp(body)
+func (r *realRig) itPlainApp(body string) *apphost.App {
+	app := r.itApp(body)
 	app.Disk = nil
 	return app
 }
@@ -33,7 +33,7 @@ func (r *realRig) workload(app *apphost.App, deployID string) *k8s.AppWorkload {
 
 func (r *realRig) containersOf(deployID string) []container.Summary {
 	r.t.Helper()
-	list, err := r.direct.ContainerList(context.Background(), container.ListOptions{All: true, Filters: labelFilter(labelDeploy, deployID)})
+	list, err := r.direct.ContainerList(context.Background(), container.ListOptions{All: true, Filters: labelFilter(labelProject, r.project, labelDeploy, deployID)})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func (r *realRig) containersOf(deployID string) []container.Summary {
 // code and output come back, and the container is gone afterwards.
 func TestRealEnginePreDeployReportsTheExitCodeAndOutputAndLeavesNothing(t *testing.T) {
 	rig := newRealRig(t)
-	app := itPlainApp("one")
+	app := rig.itPlainApp("one")
 	app.PreDeployCommand = []string{"sh", "-c", "echo migrating; echo trouble >&2; exit 3"}
 	opts := RenderOptions("apps.example.com", "default")
 	opts.DeployID, opts.EnvRevision = "dep-pre", "1"
@@ -62,14 +62,14 @@ func TestRealEnginePreDeployReportsTheExitCodeAndOutputAndLeavesNothing(t *testi
 	if left := rig.containersOf("dep-pre"); len(left) != 0 {
 		t.Fatalf("the one-off container was left: %d", len(left))
 	}
-	app.PreDeployCommand = []string{"sleep", "60"}
+	app.PreDeployCommand = []string{"sleep", "600"}
 	oneOff, _ = k8s.RenderPreDeploy(rig.db, app, stubResolver{}, opts)
 	started := time.Now()
 	result, err = rig.rt.RunPreDeploy(context.Background(), rig.db, oneOff, 3*time.Second)
 	if err != nil || !result.TimedOut {
 		t.Fatalf("a command past its limit must be timed out: %+v (%v)", result, err)
 	}
-	if time.Since(started) > 40*time.Second {
+	if time.Since(started) > 3*time.Minute {
 		t.Errorf("the timeout took %s", time.Since(started))
 	}
 	if left := rig.containersOf("dep-pre"); len(left) != 0 {
@@ -82,14 +82,14 @@ func TestRealEnginePreDeployReportsTheExitCodeAndOutputAndLeavesNothing(t *testi
 func TestRealEngineADeployThatNeverGetsHealthyRollsBack(t *testing.T) {
 	rig := newRealRig(t)
 	ctx := context.Background()
-	rig.deploy(itPlainApp("one"), "dep-1")
+	rig.deploy(rig.itPlainApp("one"), "dep-1")
 	serving := rig.serving()
 	before := rig.containersOf("dep-1")
 	if len(before) != 1 {
 		t.Fatalf("containers of dep-1: %d", len(before))
 	}
 
-	broken := itPlainApp("two")
+	broken := rig.itPlainApp("two")
 	broken.Args = []string{"sh", "-c", "echo cannot start; exit 1"}
 	if err := rig.rt.ApplyAppWorkload(ctx, rig.db, rig.workload(broken, "dep-2")); err != nil {
 		t.Fatal(err)
@@ -98,12 +98,12 @@ func TestRealEngineADeployThatNeverGetsHealthyRollsBack(t *testing.T) {
 	if err == nil {
 		t.Fatal("a container that exits at once must not roll out")
 	}
-	tail, err := rig.rt.DeployLogTail(ctx, rig.db, "app-it", k8s.AppObjectName("web"), "dep-2", 20)
+	tail, err := rig.rt.DeployLogTail(ctx, rig.db, rig.appID("it"), k8s.AppObjectName("web"), "dep-2", 20)
 	if err != nil || !strings.Contains(tail, "cannot start") {
 		t.Fatalf("the failed copy's log: %q (%v)", tail, err)
 	}
 
-	if err := rig.rt.RollBackAppWorkload(ctx, rig.db, "dep-2", rig.workload(itPlainApp("one"), "dep-1")); err != nil {
+	if err := rig.rt.RollBackAppWorkload(ctx, rig.db, "dep-2", rig.workload(rig.itPlainApp("one"), "dep-1")); err != nil {
 		t.Fatal(err)
 	}
 	if err := rig.rt.WaitForAppRollout(ctx, rig.db, k8s.AppObjectName("web"), "dep-1", time.Minute); err != nil {

@@ -170,7 +170,7 @@ func (lab *startFenceLab) deployProbe(t *testing.T) []fenceprobe.Sample {
 	t.Helper()
 	seconds, targets := fenceSeconds, fenceprobe.TargetsValue(lab.targets)
 	app := &apphost.App{
-		ID: "app-it", ProjectID: "proj-it", Name: "web", Image: itBusybox, Port: fenceprobe.Port, Replicas: 1, Tier: domain.Free,
+		ID: lab.rig.appID("it"), ProjectID: lab.rig.project, Name: "web", Image: itBusybox, Port: fenceprobe.Port, Replicas: 1, Tier: domain.Free,
 		Args: []string{"sh", "-c", fenceprobe.Script}, Status: apphost.StatusCreated,
 		Env: []apphost.EnvVar{
 			{Name: fenceprobe.SecondsEnv, Kind: apphost.KindLiteral, Value: &seconds},

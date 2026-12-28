@@ -71,7 +71,7 @@ func measureSingleHostGaps(t *testing.T, prepared, cold bool) []int64 {
 	images := gapImages(t, cold)
 	rig := newRealRig(t)
 	versioned := func(run int) *apphost.App {
-		app := itApp(fmt.Sprintf("v%d", run))
+		app := rig.itApp(fmt.Sprintf("v%d", run))
 		app.Image = images[run%2]
 		return app
 	}

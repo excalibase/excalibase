@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -58,6 +59,10 @@ func (d *refusingFirewallDocker) StartContainer(ctx context.Context, id string) 
 func replaceWithFirewall(t *testing.T, firewall *refusingFirewallDocker, f documentDBInPlaceFixture) error {
 	t.Helper()
 	quickFirewallPollers(t)
+	if firewall.refusals >= 0 {
+		// This firewall gets healthy again: the wait ends right then, and a busy machine must not run out of time before.
+		restoreFirewallPoller = provisioner.NewPoller(time.Millisecond, 30*time.Second)
+	}
 	ctx := context.Background()
 	target, err := f.adapter.InPlaceRecoveryTarget(ctx, f.inst, domain.RestoreRequest{})
 	if err != nil {

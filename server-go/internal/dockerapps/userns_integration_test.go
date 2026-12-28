@@ -69,9 +69,9 @@ func perAppRig(t *testing.T) *realRig {
 }
 
 // secretApp writes a file into its own disk with the default umask, as an ordinary app does, then serves.
-func secretApp(id, secret string) *apphost.App {
-	app := itApp(secret)
-	app.ID, app.Name = id, id
+func (r *realRig) secretApp(name, secret string) *apphost.App {
+	app := r.itApp(secret)
+	app.ID, app.Name = r.appID(name), "app-"+name
 	app.Args = []string{"sh", "-c", "echo " + secret + " > /data/secret && mkdir -p /tmp/www && echo ok > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"}
 	return app
 }
@@ -101,7 +101,7 @@ func (r *realRig) mountpoint(app *apphost.App) string {
 
 func (r *realRig) assigned(appID string) usernsRange {
 	r.t.Helper()
-	got, err := r.rt.recordedUserns("proj-it", appID)
+	got, err := r.rt.recordedUserns(r.project, appID)
 	if err != nil || got == nil {
 		r.t.Fatalf("app %s has no range: %v", appID, err)
 	}
@@ -153,7 +153,7 @@ func (e *readError) Error() string { return "cat exited " + strconv.FormatInt(e.
 func TestRealPodmanPerAppUserRanges(t *testing.T) {
 	rig := perAppRig(t)
 	ctx := context.Background()
-	a, b := secretApp("app-ra", "alpha"), secretApp("app-rb", "bravo")
+	a, b := rig.secretApp("ra", "alpha"), rig.secretApp("rb", "bravo")
 	rig.deploy(a, "dep-1")
 	rig.deploy(b, "dep-1")
 
@@ -169,7 +169,7 @@ func TestRealPodmanPerAppUserRanges(t *testing.T) {
 	if err := rig.rt.DeleteAppWorkload(ctx, rig.db, a.ID, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	c := secretApp("app-rc", "charlie")
+	c := rig.secretApp("rc", "charlie")
 	rig.deploy(c, "dep-1")
 	if got := rig.assigned(c.ID); got != rangeA {
 		t.Fatalf("A's freed range %+v was not the next app's: %+v", rangeA, got)
