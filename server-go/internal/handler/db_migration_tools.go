@@ -58,11 +58,20 @@ export default defineConfig({
 });
 `
 
+// passwordInAddress is what Studio says under its other connection strings.
+const passwordInAddress = "Put your password in place of <password>. A generated one goes in as it is. In one you " +
+	"chose, write every character that is not a letter or a digit as its percent code: % is %25, / is %2F, " +
+	"# is %23, ? is %3F, @ is %40, : is %3A, a space is %20."
+
 var migrationWarnings = []string{
+	passwordInAddress,
 	"Prisma empties the database in SHADOW_DATABASE_URL whenever it runs. Keep nothing there.",
 	"A table made in Studio is not in your migration files. prisma migrate dev then asks to reset your database " +
 		`("All data will be lost") and prisma migrate deploy stops with P3005. Answer no, and take the table into ` +
 		"your migrations first with the commands below.",
+	"Commit prisma/schema.prisma before those commands: prisma db pull removes the models you have not migrated " +
+		"yet. Put them back from that commit afterwards. The commands are for bash or zsh.",
+	"Your login can connect to the database in SHADOW_DATABASE_URL, and so can the app login (excalibase_runtime).",
 }
 
 const baselineText = `npx prisma db pull

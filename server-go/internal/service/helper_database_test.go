@@ -71,7 +71,7 @@ func TestHelperPassTriesAgainAfterAFailure(t *testing.T) {
 		t.Fatalf("failed %v", failed)
 	}
 	delete(h.kube.ExecError, mongoPrimary)
-	if failed := h.svc.ReconcileHelperDatabases(context.Background()); len(failed) != 0 || helperScripts(h.kube.ExecStdin, createHelper) < 2 {
+	if failed := h.svc.ReconcileHelperDatabases(context.Background()); len(failed) != 0 || helperScripts(h.kube.ExecStdin, createHelper) != 1 {
 		t.Fatalf("second pass: %v %q", failed, h.kube.ExecStdin)
 	}
 }
@@ -96,7 +96,7 @@ func TestHelperCreatedByAnotherAtTheSameTimeIsNoFailure(t *testing.T) {
 func TestHelperGetsThePlatformExtensionsOfTheProjectDatabase(t *testing.T) {
 	var installed []string
 	run := func(_ context.Context, database, input string) (string, error) {
-		if strings.Contains(input, "FROM pg_catalog.pg_extension") {
+		if database == "shop" {
 			return "plpgsql\npg_stat_statements\nvector\npostgis\n", nil
 		}
 		if strings.Contains(input, "CREATE EXTENSION") {
@@ -116,11 +116,15 @@ func TestHelperGetsThePlatformExtensionsOfTheProjectDatabase(t *testing.T) {
 // A name somebody else holds: nothing is installed into it.
 func TestHelperNameHeldByAnotherOwnerIsLeftAlone(t *testing.T) {
 	sent := 0
-	run := func(context.Context, string, string) (string, error) {
+	run := func(_ context.Context, _, input string) (string, error) {
 		sent++
+		if !strings.Contains(input, createHelper) {
+			return "", nil
+		}
 		return "", errors.New("ERROR:  the helper database name is taken")
 	}
-	if err := ensureHelperDatabase(context.Background(), run, "app", "app"); err == nil || sent != 1 {
+	// One read, one refused write, and nothing after it.
+	if err := ensureHelperDatabase(context.Background(), run, "app", "app"); err == nil || sent != 2 {
 		t.Fatalf("err %v after %d runs", err, sent)
 	}
 }

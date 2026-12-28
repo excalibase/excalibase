@@ -23,7 +23,6 @@ export function MigrationToolsCard({ endpoint }: { readonly endpoint?: ProjectEn
   return (
     <ConnectCard title="Prisma and Drizzle">
       <CodeBlock name=".env lines" text={tools.env} />
-      <Note>Put your password in place of &lt;password&gt;.</Note>
       {tools.needsCa && (
         <div className="space-y-2">
           <Note>Save the certificate authority as {caFileName(endpoint.projectId)} beside your project files.</Note>

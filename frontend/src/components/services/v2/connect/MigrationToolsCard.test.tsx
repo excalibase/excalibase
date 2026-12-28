@@ -18,6 +18,11 @@ describe('Prisma and Drizzle card', () => {
     }
   });
 
+  test('does not say a second time what the control plane already says', () => {
+    render(<MigrationToolsCard endpoint={endpoint(tools)} />);
+    expect(screen.queryByText(/Put your password/)).not.toBeInTheDocument();
+  });
+
   test('Copy puts the .env lines on the clipboard unchanged', async () => {
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, 'writeText');

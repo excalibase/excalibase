@@ -51,6 +51,18 @@ func TestMigrationToolsVerifyTheServerWhereTLSIsRequired(t *testing.T) {
 	}
 }
 
+// What a customer is told before pasting: how to write the password, what db
+// pull removes, which shell the lines are for and who may connect.
+func TestMigrationToolsSayHowToStayOutOfTrouble(t *testing.T) {
+	warnings := strings.Join(migrationToolsFor(openView(false)).Warnings, " ")
+	for _, want := range []string{"%25", "%2F", "%23", "%3F", "%40", "%3A", "%20", "Commit prisma/schema.prisma", "bash or zsh",
+		"excalibase_runtime"} {
+		if !strings.Contains(warnings, want) {
+			t.Errorf("warnings %q lack %q", warnings, want)
+		}
+	}
+}
+
 // Measured on CloudNativePG: drizzle's driver reads a bare require as
 // verify-full and refuses the certificate, and Prisma checks it only when told.
 func TestMigrationAddressesSuitBothDrivers(t *testing.T) {

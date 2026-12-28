@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/dbscript"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
@@ -15,7 +16,11 @@ import (
 
 func helperRunnerOn(pg *rolePostgres) superuserRunner {
 	return func(ctx context.Context, database, input string) (string, error) {
-		return pg.execer()(ctx, superuserPsql(database), input)
+		exec := pg.execer()
+		command := superuserPsqlCommand(database, probeServerVersionNum(ctx, exec, "app"))
+		return dbscript.Psql(ctx, input, func(ctx context.Context, script string) (string, error) {
+			return exec(ctx, command, script)
+		})
 	}
 }
 

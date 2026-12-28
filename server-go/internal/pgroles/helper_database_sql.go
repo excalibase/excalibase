@@ -19,13 +19,45 @@ func HelperDatabaseName(database string) string {
 	return name
 }
 
+// HelperDatabaseStateSQL answers ready when HelperDatabaseSQL would change
+// nothing. It only reads, so it waits for nobody's lock.
+func HelperDatabaseStateSQL(helper, owner string) string {
+	return helperNames(helperDatabaseStateTemplate, helper, owner)
+}
+
+const helperDatabaseStateTemplate = `
+SELECT 'ready' FROM pg_catalog.pg_database d
+WHERE d.datname = {{HELPER}} AND pg_catalog.pg_get_userbyid(d.datdba) = {{OWNER}}
+  AND d.datallowconn AND d.datconnlimit <> -2
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE(d.datacl, pg_catalog.acldefault('d', d.datdba))) a
+    WHERE a.grantee = 0 AND a.privilege_type IN ('CONNECT', 'TEMPORARY'));`
+
+// HelperPublicSchemaTaken is what HelperContentsSQL prints when the helper's
+// public schema is not yet the owner's to drop.
+const HelperPublicSchemaTaken = "public_to_hand_over"
+
+// HelperContentsSQL runs in the helper and only reads: whether public still has
+// to be handed over, then the installed extensions.
+func HelperContentsSQL(owner string) string {
+	return helperNames(helperContentsTemplate, "", owner)
+}
+
+const helperContentsTemplate = `
+SELECT '` + HelperPublicSchemaTaken + `' FROM pg_catalog.pg_namespace n
+WHERE n.nspname = 'public' AND pg_catalog.pg_get_userbyid(n.nspowner) NOT IN ('pg_database_owner', {{OWNER}});
+SELECT extname FROM pg_catalog.pg_extension ORDER BY extname;`
+
+func helperNames(template, helper, owner string) string {
+	return strings.NewReplacer("{{HELPER}}", textLiteral(helper), ownerPlaceholder, textLiteral(owner)).Replace(template)
+}
+
 // HelperDatabaseSQL makes the helper if it is missing, owned by owner and
-// closed to everybody else, and remakes one a crash left unusable. A database
+// closed to everybody else, opens one the owner closed to connections, and
+// remakes one a crash left unusable. A database
 // of that name with another owner is refused and left as it is. Each
 // statement stands alone: a database cannot be created in a transaction.
 func HelperDatabaseSQL(helper, owner string) string {
-	return strings.NewReplacer("{{HELPER}}", textLiteral(helper), ownerPlaceholder, textLiteral(owner)).
-		Replace(helperDatabaseTemplate)
+	return helperNames(helperDatabaseTemplate, helper, owner)
 }
 
 const helperDatabaseTemplate = `
@@ -38,6 +70,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_database d
     WHERE d.datname = {{HELPER}} AND pg_catalog.pg_get_userbyid(d.datdba) = {{OWNER}}) THEN
     RAISE EXCEPTION 'the helper database name is taken';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname = {{HELPER}} AND NOT d.datallowconn) THEN
+    EXECUTE pg_catalog.format('ALTER DATABASE %I ALLOW_CONNECTIONS true', {{HELPER}});
   END IF;
   EXECUTE pg_catalog.format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', {{HELPER}});
 END

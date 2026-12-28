@@ -66,6 +66,7 @@ var unmarked = map[string]string{
 	"service/backup_adapter_mysql_write_stop.go:primaryBatch:mysqlBatch":                runner,
 	"service/role_sql_run.go:roleSQLExecer:ExecInContainerStdin":                        runner,
 	"service/role_sql_run.go:roleSQLExecer:ExecInPodStdin":                              runner,
+	"service/helper_database.go:helperExecer:roleSQLExecer":                             runner,
 	"service/platform_schema_reconcile.go:reconcileProject:roleSQLExecer":               roleSQL,
 	"service/platform_schema_reconcile.go:rolesPending:roleSQLExecer":                   roleSQL,
 	"service/preview_database.go:runPreviewRoleSQL:roleSQLExecer":                       roleSQL,
