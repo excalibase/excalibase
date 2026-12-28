@@ -149,7 +149,12 @@ func (w *Worker) Tick(ctx context.Context) error {
 	var wg sync.WaitGroup
 	launched := 0
 	for _, r := range rows {
-		if reason := w.reject(r); reason != "" {
+		reason, err := w.reject(r)
+		if err != nil {
+			w.putBack(ctx, r, err)
+			continue
+		}
+		if reason != "" {
 			w.markRefused(ctx, r, reason)
 			continue
 		}
@@ -252,27 +257,30 @@ func (w *Worker) release() {
 //
 // A non-empty return value is the platform's own reason text; the row is
 // closed with it and never dispatched.
-func (w *Worker) reject(r pendingRow) string {
+func (w *Worker) reject(r pendingRow) (string, error) {
 	if r.Invalid {
-		return rejectMalformedRow
+		return rejectMalformedRow, nil
 	}
 	if w.projectID == "" || r.ProjectID != w.projectID {
-		return rejectForeignProject
+		return rejectForeignProject, nil
 	}
 	if !validModuleName(r.ModuleName) || !validExportName(r.ExportName) {
-		return rejectBadIdentifier
+		return rejectBadIdentifier, nil
 	}
 	if len(r.Args) > w.maxArgsBytes || !json.Valid(r.Args) {
-		return rejectBadArgs
+		return rejectBadArgs, nil
 	}
 	if w.functions == nil {
-		return rejectUnknownFunction
+		return rejectUnknownFunction, nil
 	}
 	known, err := w.functions.HasFunction(w.projectID, r.ModuleName)
-	if err != nil || !known {
-		return rejectUnknownFunction
+	if err != nil {
+		return "", err
 	}
-	return ""
+	if !known {
+		return rejectUnknownFunction, nil
+	}
+	return "", nil
 }
 
 // markRefused closes a row the platform will not run. The recorded reason
@@ -453,6 +461,10 @@ func (w *Worker) dispatch(ctx context.Context, r pendingRow) {
 		`, r.ID); dbErr != nil {
 			w.logger.Printf("scheduler: mark completed %s: %v", r.ID, dbErr)
 		}
+		return
+	}
+	if errors.Is(err, ErrNotJudged) {
+		w.putBack(ctx, r, err)
 		return
 	}
 	if errors.Is(err, ErrNotServable) {

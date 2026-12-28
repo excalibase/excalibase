@@ -135,6 +135,7 @@ func writeOrgGuardError(w http.ResponseWriter, err error) {
 		return
 	}
 	log.Printf("ERROR: suspended-owner check: %v", err)
+	w.Header().Set(headerRetryAfter, lookupRetryAfter)
 	httpError(w, orgguard.ErrCheckUnavailable.Error(), http.StatusServiceUnavailable)
 }
 

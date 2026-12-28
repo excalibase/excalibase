@@ -181,7 +181,12 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		if err := rows.Scan(&name, &projectID, &moduleName, &exportName, &args, &scheduleRaw, &lastEnqueued); err != nil {
 			return sweep, fmt.Errorf("scan cron row: %w", err)
 		}
-		if !cr.admissible(name, projectID, moduleName, exportName) {
+		admitted, err := cr.admissible(name, projectID, moduleName, exportName)
+		if err != nil {
+			cr.logger.Printf("scheduler: cron %s waits: %v", name, err)
+			sweep.Failures++
+		}
+		if !admitted {
 			continue
 		}
 		// A run is already queued for the future: the next one is computed
@@ -222,14 +227,14 @@ func earlierOf(a, b time.Time) time.Time {
 // identifiers, and only name a module the platform deployed for it (anything
 // else fills the queue with rows the worker must refuse, at the tenant's
 // chosen cadence).
-func (cr *CronRunner) admissible(name, projectID, moduleName, exportName string) bool {
+func (cr *CronRunner) admissible(name, projectID, moduleName, exportName string) (bool, error) {
 	if projectID != cr.projectID {
 		cr.logger.Printf("scheduler: cron %s refused: names another project", name)
-		return false
+		return false, nil
 	}
 	if !validModuleName(moduleName) || !validExportName(exportName) {
 		cr.logger.Printf("scheduler: cron %s refused: module or export is not an identifier", name)
-		return false
+		return false, nil
 	}
 	return cr.deployed(name, moduleName)
 }
@@ -293,18 +298,20 @@ func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, fr
 }
 
 // deployed asks the platform registry whether this project has the module.
-// A registry that is absent or cannot answer means no, never a guess.
-func (cr *CronRunner) deployed(name, moduleName string) bool {
+// A registry that is absent means no; one that cannot answer is the error.
+func (cr *CronRunner) deployed(name, moduleName string) (bool, error) {
 	if cr.functions == nil {
 		cr.logger.Printf("scheduler: cron %s refused: no function registry wired", name)
-		return false
+		return false, nil
 	}
 	known, err := cr.functions.HasFunction(cr.projectID, moduleName)
-	if err != nil || !known {
-		cr.logger.Printf("scheduler: cron %s refused: no such function is deployed", name)
-		return false
+	if err != nil {
+		return false, err
 	}
-	return true
+	if !known {
+		cr.logger.Printf("scheduler: cron %s refused: no such function is deployed", name)
+	}
+	return known, nil
 }
 
 // cronJob is one registry row being enqueued, with the last_enqueued_at it was read at.

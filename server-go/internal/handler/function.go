@@ -855,15 +855,8 @@ func (h *FunctionHandler) Logs(w http.ResponseWriter, r *http.Request) {
 // but strips Authorization/Cookie headers (admin testing should not leak the
 // admin's session token to user code).
 func (h *FunctionHandler) Invoke(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	fnID := chi.URLParam(r, "fnId")
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.calledFunction(w, chi.URLParam(r, "projectId"), chi.URLParam(r, "fnId"))
+	if !ok {
 		return
 	}
 	h.forwardToRuntime(w, r, fn, authStripped)
@@ -1041,8 +1034,13 @@ func (h *FunctionHandler) PublicInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil || fn == nil {
+	fn, err := h.findFunction(projectID, fnID)
+	if err != nil {
+		// Before any token is looked at, so every name reads alike.
+		writeLookupFailed(w, projectID, err)
+		return
+	}
+	if fn == nil {
 		// Don't distinguish project-missing from function-missing — both look
 		// the same to a caller who cannot pass the JWT gate.
 		h.notFoundBehindGate(w, r, projectID)
@@ -1083,6 +1081,7 @@ func (h *FunctionHandler) enforceJWT(w http.ResponseWriter, r *http.Request, pro
 	if err != nil {
 		if isVaultUnavailableError(err) {
 			log.Printf("ERROR: jwt verify unavailable for %s: %v", projectID, err)
+			w.Header().Set(headerRetryAfter, lookupRetryAfter)
 			httpError(w, "auth temporarily unavailable", http.StatusServiceUnavailable)
 			return false
 		}
@@ -1106,7 +1105,8 @@ func (h *FunctionHandler) enforceJWT(w http.ResponseWriter, r *http.Request, pro
 // cannot be fetched (temporarily, not a bad-token situation).
 func isVaultUnavailableError(err error) bool {
 	msg := err.Error()
-	return strings.Contains(msg, "vault not configured") ||
+	return errors.Is(err, errKeysUnavailable) ||
+		strings.Contains(msg, "vault not configured") ||
 		strings.Contains(msg, "missing 'key' field") ||
 		strings.Contains(msg, "fetch public key from vault")
 }
@@ -1190,6 +1190,10 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp, err := h.invokeLogged(r.Context(), client, fn, invokeReq)
+	if errors.Is(err, errLookupFailed) {
+		writeLookupFailed(w, fn.ProjectID, err)
+		return
+	}
 	if err != nil {
 		var refused *edgefn.CodeRejectedError
 		if errors.As(err, &refused) {
@@ -1505,13 +1509,8 @@ func (h *FunctionHandler) InternalInvoke(w http.ResponseWriter, r *http.Request)
 	if !h.authorizeRuntimeToken(w, r, projectID) {
 		return
 	}
-	fn, err := h.store.Get(projectID, fnID)
-	if err != nil {
-		httpError(w, safeError(err), http.StatusBadRequest)
-		return
-	}
-	if fn == nil {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+	fn, ok := h.calledFunction(w, projectID, fnID)
+	if !ok {
 		return
 	}
 	// Internal invoke reaches both public and internal-only functions —
@@ -1551,7 +1550,7 @@ func (h *FunctionHandler) PublicHttpInvoke(w http.ResponseWriter, r *http.Reques
 
 	fns, err := h.store.List(projectID)
 	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
+		writeLookupFailed(w, projectID, err)
 		return
 	}
 

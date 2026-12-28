@@ -193,9 +193,9 @@ func (g *Guard) orgIsSuspended(ctx context.Context, orgID string, fresh bool) (b
 		return false, nil
 	}
 	return cachedRead(ctx, g, g.orgStanding, orgID, fresh, maxListAge, func(ctx context.Context) (bool, error) {
-		lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
-		defer cancel()
-		suspended, err := g.orgSuspended(lookupCtx, orgID)
+		suspended, err := storage.Within(ctx, g.timeout, func(ctx context.Context) (bool, error) {
+			return g.orgSuspended(ctx, orgID)
+		})
 		if err != nil {
 			return false, unavailable(err)
 		}
@@ -204,9 +204,7 @@ func (g *Guard) orgIsSuspended(ctx context.Context, orgID string, fresh bool) (b
 }
 
 func (g *Guard) readList(ctx context.Context) (map[string]bool, error) {
-	lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
-	defer cancel()
-	orgs, err := g.orgs(lookupCtx)
+	orgs, err := storage.Within(ctx, g.timeout, g.orgs)
 	if err != nil {
 		return nil, unavailable(err)
 	}
@@ -241,9 +239,9 @@ func (g *Guard) findInstance(ctx context.Context, projectID string) (*domain.Dat
 	if !ok {
 		return g.instances.FindByProjectID(projectID)
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
-	defer cancel()
-	return finder.FindByProjectIDContext(lookupCtx, projectID)
+	return storage.Within(ctx, g.timeout, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+		return finder.FindByProjectIDContext(ctx, projectID)
+	})
 }
 
 func (g *Guard) containerOwner(ctx context.Context, containerID string) (projectOwner, error) {

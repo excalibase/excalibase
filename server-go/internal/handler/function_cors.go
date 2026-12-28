@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"strings"
@@ -38,7 +39,12 @@ func (h *FunctionHandler) answerCORS(w http.ResponseWriter, r *http.Request, pro
 	if origin != "" {
 		w.Header().Add("Vary", "Origin")
 	}
-	allowed := h.corsGrant(r, projectID)
+	allowed, err := readCorsGrant(r, projectID, h.corsStore)
+	if err != nil && origin != "" && r.Method == http.MethodOptions {
+		// Not a refusal of the origin: the list could not be read.
+		writeLookupFailed(w, projectID, err)
+		return true
+	}
 	if allowed != "" {
 		w.Header().Set("Access-Control-Allow-Origin", allowed)
 		if r.Method == http.MethodOptions {
@@ -63,31 +69,41 @@ func (h *FunctionHandler) corsGrant(r *http.Request, projectID string) string {
 	return projectCorsGrant(r, projectID, h.corsStore)
 }
 
-// projectCorsGrant is the Access-Control-Allow-Origin value the project's
-// allowlist gives the request's origin, or "".
+// projectCorsGrant is readCorsGrant for a caller that serves without a grant when the list cannot be read.
 func projectCorsGrant(r *http.Request, projectID string, store storage.ProjectCorsStore) string {
-	origin := r.Header.Get("Origin")
-	if origin == "" || store == nil || !isValidID(projectID) {
-		return ""
-	}
-	listed, err := store.GetCorsOrigins(r.Context(), projectID)
+	allowed, err := readCorsGrant(r, projectID, store)
 	if err != nil {
 		log.Printf("WARN: CORS allowlist for %s unreadable: %v", projectID, err)
-		return ""
+	}
+	return allowed
+}
+
+// readCorsGrant is the Access-Control-Allow-Origin value the project's
+// allowlist gives the request's origin, or "".
+func readCorsGrant(r *http.Request, projectID string, store storage.ProjectCorsStore) (string, error) {
+	origin := r.Header.Get("Origin")
+	if origin == "" || store == nil || !isValidID(projectID) {
+		return "", nil
+	}
+	listed, err := storage.Within(r.Context(), callLookupTimeout, func(ctx context.Context) ([]string, error) {
+		return store.GetCorsOrigins(ctx, projectID)
+	})
+	if err != nil {
+		return "", err
 	}
 	if domain.IsCorsWildcard(listed) {
-		return "*"
+		return "*", nil
 	}
 	canonical, err := domain.ParseCorsOrigins([]string{origin}, false)
 	if err != nil || len(canonical) != 1 {
-		return ""
+		return "", nil
 	}
 	for _, entry := range listed {
 		if entry == canonical[0] {
-			return origin
+			return origin, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // PublicRequireFunctions is middleware.RequireFunctions for the public /functions/v1 routes: those skip

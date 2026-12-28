@@ -107,7 +107,9 @@ func authenticateRaw(ctx context.Context, lookup TokenLookup, raw string) (out c
 func authenticate(ctx context.Context, lookup TokenLookup, hash string) (context.Context, error) {
 	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	token, err := lookup.FindByTokenHash(lookupCtx, hash)
+	token, err := storage.Within(lookupCtx, lookupTimeout, func(ctx context.Context) (*domain.AccessToken, error) {
+		return lookup.FindByTokenHash(ctx, hash)
+	})
 	if storage.IsUnavailable(err) {
 		return ctx, err
 	}
@@ -124,7 +126,9 @@ func authorizeToken(ctx, lookupCtx context.Context, lookup TokenLookup, token *d
 	if TokenExpiredAt(token, now) {
 		return context.WithValue(ctx, authFailureKey, ErrCodeTokenExpired), nil
 	}
-	user, err := lookup.FindUserByID(lookupCtx, token.UserID)
+	user, err := storage.Within(lookupCtx, lookupTimeout, func(ctx context.Context) (*domain.User, error) {
+		return lookup.FindUserByID(ctx, token.UserID)
+	})
 	if storage.IsUnavailable(err) {
 		return ctx, err
 	}

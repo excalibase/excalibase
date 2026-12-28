@@ -104,6 +104,9 @@ func (i *RuntimeInvoker) Invoke(
 
 // notServable marks an error that says the project may not be served, which closes the task instead of retrying it.
 func notServable(err error) error {
+	if errors.Is(err, errLookupFailed) || errors.Is(err, orgguard.ErrCheckUnavailable) {
+		return errors.Join(scheduler.ErrNotJudged, err)
+	}
 	if errors.Is(err, ErrProjectDeleting) || errors.Is(err, ErrProjectRestoring) || errors.Is(err, orgguard.ErrOrgSuspended) {
 		return fmt.Errorf("%w: %v", scheduler.ErrNotServable, err)
 	}
@@ -122,9 +125,9 @@ func (i *RuntimeInvoker) invokeStored(ctx context.Context, client *edgefn.Runtim
 	if i.handler.store == nil {
 		return nil, notDeployed
 	}
-	fn, err := i.handler.store.Get(lost.projectID, lost.moduleName)
+	fn, err := i.handler.findFunction(lost.projectID, lost.moduleName)
 	if err != nil {
-		return nil, fmt.Errorf("read function: %w", err)
+		return nil, err
 	}
 	if fn == nil {
 		return nil, notDeployed
@@ -154,6 +157,9 @@ type storeRegistry struct{ store edgefn.Store }
 func (r storeRegistry) HasFunction(projectID, moduleName string) (bool, error) {
 	if r.store == nil {
 		return false, errors.New("no function store configured")
+	}
+	if edgefn.ValidateID(moduleName) != nil {
+		return false, nil
 	}
 	fn, err := r.store.Get(projectID, moduleName)
 	if err != nil {

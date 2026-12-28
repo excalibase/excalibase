@@ -270,6 +270,7 @@ func writeRuntimeUnavailable(w http.ResponseWriter, action string, err error) {
 		return
 	}
 	log.Printf("ERROR: %s: %v", action, err)
+	w.Header().Set(headerRetryAfter, lookupRetryAfter)
 	httpError(w, msgRuntimeUnavailable, http.StatusServiceUnavailable)
 }
 
@@ -375,7 +376,7 @@ func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.R
 	if h.loads.current(listed.ProjectID+"/"+listed.ID) != seen {
 		return nil
 	}
-	fn, err := h.store.Get(listed.ProjectID, listed.ID)
+	fn, err := h.findFunction(listed.ProjectID, listed.ID)
 	if err != nil {
 		return err
 	}

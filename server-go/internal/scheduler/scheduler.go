@@ -67,6 +67,11 @@ type Invoker interface {
 // project is not coming back on this task's retry budget.
 var ErrNotServable = errors.New("project is not servable")
 
+// ErrNotJudged is what an Invoker returns (wrapped) when a platform record could
+// not be read, so nothing was sent. The task waits and no attempt is counted: an
+// outage of ours must not use up a customer's retries (EXC-1368).
+var ErrNotJudged = errors.New("the platform could not be read")
+
 // EnsureTables creates the scheduler bookkeeping tables in the reserved
 // `excalibase` schema and moves any legacy copies out of `public`. Called
 // once per project database the first time a deploy with scheduling

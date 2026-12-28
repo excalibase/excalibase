@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
@@ -27,6 +29,9 @@ type keyReader interface {
 	Get(path string) (map[string]string, error)
 }
 
+// errKeysUnavailable is a token that could not be judged, not a bad one.
+var errKeysUnavailable = errors.New("the signing keys could not be read")
+
 // verifierKeys holds the platform's published token-verification keys for the
 // function gateway: every key in the ring, picked by the token's kid.
 type verifierKeys struct {
@@ -39,6 +44,8 @@ type verifierKeys struct {
 	keys      []vault.PublicKey
 	loaded    time.Time
 	attempted time.Time
+	// unread is set while the last refresh failed.
+	unread bool
 }
 
 func newVerifierKeys(reader keyReader, ttl, retryGap time.Duration, now func() time.Time) *verifierKeys {
@@ -69,6 +76,9 @@ func (c *verifierKeys) keyfunc(token *jwt.Token) (any, error) {
 			return key.Key, nil
 		}
 	}
+	if c.lastRefreshFailed() {
+		return nil, fmt.Errorf("%w: a key id not among those held", errKeysUnavailable)
+	}
 	return nil, errors.New("no published signing key has that kid")
 }
 
@@ -86,10 +96,10 @@ func (c *verifierKeys) keysFor(kid string) ([]vault.PublicKey, error) {
 		c.refresh()
 	}
 	if len(c.keys) == 0 {
-		return nil, errors.New("no signing keys are loaded")
+		return nil, fmt.Errorf("%w: none are loaded", errKeysUnavailable)
 	}
 	if c.now().Sub(c.loaded) >= verifierKeysMaxStale {
-		return nil, errors.New("the signing keys are too old to trust and could not be refreshed")
+		return nil, fmt.Errorf("%w: those held are too old to trust", errKeysUnavailable)
 	}
 	return c.keys, nil
 }
@@ -107,10 +117,19 @@ func (c *verifierKeys) holds(kid string) bool {
 // take verification down, and nothing is trusted that was not published.
 func (c *verifierKeys) refresh() {
 	c.attempted = c.now()
-	keys, err := vault.LoadPublicKeys(c.vault)
+	keys, err := storage.Within(context.Background(), callLookupTimeout, func(context.Context) ([]vault.PublicKey, error) {
+		return vault.LoadPublicKeys(c.vault)
+	})
+	c.unread = err != nil
 	if err != nil {
 		log.Printf("WARN: signing keys not refreshed, keeping the %d held: %v", len(c.keys), err)
 		return
 	}
 	c.keys, c.loaded = keys, c.attempted
+}
+
+func (c *verifierKeys) lastRefreshFailed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unread
 }

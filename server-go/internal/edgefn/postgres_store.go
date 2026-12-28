@@ -1,12 +1,19 @@
 package edgefn
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
+
+// readTimeout bounds the reads a function call waits on, so a database that
+// hangs is an error the caller hears about (EXC-1368).
+const readTimeout = 5 * time.Second
 
 // PostgresFunctionStore persists functions in the platform store (edge_functions).
 // Replaces the filesystem layout for cloud mode, where STORAGE_PATH is an
@@ -78,6 +85,12 @@ RETURNING version, created_at`
 
 // Get returns nil, nil when the function does not exist (filesystem parity).
 func (s *PostgresFunctionStore) Get(projectID, id string) (*Function, error) {
+	return storage.Within(context.Background(), readTimeout, func(ctx context.Context) (*Function, error) {
+		return s.get(ctx, projectID, id)
+	})
+}
+
+func (s *PostgresFunctionStore) get(ctx context.Context, projectID, id string) (*Function, error) {
 	if err := validateProjectID(projectID); err != nil {
 		return nil, err
 	}
@@ -85,7 +98,7 @@ func (s *PostgresFunctionStore) Get(projectID, id string) (*Function, error) {
 		return nil, err
 	}
 	var blob []byte
-	err := s.db.QueryRow(
+	err := s.db.QueryRowContext(ctx,
 		`SELECT doc FROM edge_functions WHERE project_id = $1 AND id = $2`,
 		projectID, id).Scan(&blob)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -98,10 +111,16 @@ func (s *PostgresFunctionStore) Get(projectID, id string) (*Function, error) {
 }
 
 func (s *PostgresFunctionStore) List(projectID string) ([]*Function, error) {
+	return storage.Within(context.Background(), readTimeout, func(ctx context.Context) ([]*Function, error) {
+		return s.list(ctx, projectID)
+	})
+}
+
+func (s *PostgresFunctionStore) list(ctx context.Context, projectID string) ([]*Function, error) {
 	if err := validateProjectID(projectID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(
+	rows, err := s.db.QueryContext(ctx,
 		`SELECT doc FROM edge_functions WHERE project_id = $1 ORDER BY id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list functions: %w", err)

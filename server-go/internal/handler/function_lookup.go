@@ -1,0 +1,63 @@
+package handler
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
+)
+
+// EXC-1368: a lookup that failed is not a lookup that found nothing. A caller told
+// 401 or 404 signs its user out or gives up; told 503 it tries again.
+
+// errLookupFailed marks a platform record that could not be read.
+var errLookupFailed = errors.New("a platform record could not be read")
+
+const (
+	msgNotJudged     = "service temporarily unavailable; try again"
+	lookupRetryAfter = "5"
+	// callLookupTimeout bounds the reads of a call that have no deadline of their own.
+	callLookupTimeout = 5 * time.Second
+)
+
+// findFunction is the function a call names, nil when there is none. A name no
+// function can have is none, without a read.
+func (h *FunctionHandler) findFunction(projectID, fnID string) (*edgefn.Function, error) {
+	if edgefn.ValidateProjectID(projectID) != nil || edgefn.ValidateID(fnID) != nil {
+		return nil, nil
+	}
+	fn, err := h.store.Get(projectID, fnID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: function %s: %w", errLookupFailed, fnID, err)
+	}
+	return fn, nil
+}
+
+// calledFunction is findFunction for the trusted ways in, which say outright that
+// a name is wrong or not there. It reports false once it has answered.
+func (h *FunctionHandler) calledFunction(w http.ResponseWriter, projectID, fnID string) (*edgefn.Function, bool) {
+	if err := errors.Join(edgefn.ValidateProjectID(projectID), edgefn.ValidateID(fnID)); err != nil {
+		httpError(w, safeError(err), http.StatusBadRequest)
+		return nil, false
+	}
+	fn, err := h.findFunction(projectID, fnID)
+	if err != nil {
+		writeLookupFailed(w, projectID, err)
+		return nil, false
+	}
+	if fn == nil {
+		httpError(w, errFunctionNotFound, http.StatusNotFound)
+		return nil, false
+	}
+	return fn, true
+}
+
+// writeLookupFailed tells the caller to try again; only the log says what failed.
+func writeLookupFailed(w http.ResponseWriter, projectID string, err error) {
+	log.Printf("ERROR: function call for %s not judged: %s", safeLog(projectID), safeLog(err.Error()))
+	w.Header().Set(headerRetryAfter, lookupRetryAfter)
+	httpError(w, msgNotJudged, http.StatusServiceUnavailable)
+}
