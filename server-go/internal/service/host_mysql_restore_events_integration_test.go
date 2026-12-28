@@ -23,7 +23,7 @@ import (
 func TestHostMySQLRestoreBesideAnEvent(t *testing.T) {
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
-		t.Skipf("no docker daemon available: %v", err)
+		t.Fatalf("this test needs docker, and must not pass without it: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
