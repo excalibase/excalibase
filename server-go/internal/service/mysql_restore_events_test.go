@@ -541,12 +541,18 @@ func TestASchedulerSettingOfSomebodyElseStays(t *testing.T) {
 
 // The single host: events are off before the dump is loaded and on again however the script ends.
 func TestTheHostScriptSwitchesEventsBackOnWhenTheLoadFails(t *testing.T) {
-	for was, want := range map[string]string{"ON": "OFF,ON,", "OFF": "", "DISABLED": ""} {
-		t.Run(was, func(t *testing.T) {
+	for _, tc := range []struct{ name, was, cleanup, want string }{
+		{"ON", "ON", "true", "OFF,ON,"}, {"OFF", "OFF", "true", ""}, {"DISABLED", "DISABLED", "true", ""},
+		// Events whose time is past could not be removed, so none is let run (EXC-1394).
+		{"ON, past events stay", "ON", "false", "OFF,"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			was, want := tc.was, tc.want
 			// A mysql that keeps what it is told to set, then a load that fails.
 			script := `set -euo pipefail
 fake() { case "${@: -1}" in SELECT*) echo ` + was + `;; *) printf '%s,' "${@: -1}" | sed 's/SET GLOBAL event_scheduler = //' ;; esac; }
 client=(fake)
+past_events_gone() { ` + tc.cleanup + `; }
 ` + hostMySQLEventsOffShell + `
 false`
 			said, err := exec.Command("bash", "-c", script).Output()

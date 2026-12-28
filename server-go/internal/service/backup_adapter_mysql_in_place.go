@@ -208,7 +208,7 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 		return err
 	}
 	if err := a.writeToShut(ctx, inst, next.tail); err != nil {
-		return err
+		return a.nameLostEvent(ctx, inst, next.point, err)
 	}
 	if err := a.mysql.LinkBackupPolicy(ctx, inst.Namespace, inst.ProjectID); err != nil {
 		return err

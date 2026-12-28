@@ -48,7 +48,11 @@ const RestoreReplayStalledFormat = RestorePutBackFormat + ". Replaying the chang
 
 // putBackAnswer is what a rollback after cause says.
 func putBackAnswer(cause error) string {
+	var lost *onceEventLost
 	switch {
+	case errors.As(cause, &lost):
+		// The time and the backup of the put-back stay to be filled in.
+		return fmt.Sprintf(RestoreOnceEventFormat, "%s", "%s", lost.event, lost.backupAt)
 	case errors.Is(cause, ErrRestoreTargetNotReached):
 		return RestorePointNotFoundFormat
 	case errors.Is(cause, ErrReplayStalled):

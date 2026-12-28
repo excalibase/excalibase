@@ -62,6 +62,7 @@ var customerSafeFailurePatterns = []*regexp.Regexp{
 	exactSentence(service.RestorePutBackFormat),
 	exactSentence(service.RestorePointNotFoundFormat),
 	exactSentence(service.RestoreReplayStalledFormat),
+	exactSentence(service.RestoreOnceEventFormat),
 	exactSentence(service.RestoreUnfinishedFormat),
 	exactSentence(service.RestoreOpenedUncheckedFormat),
 	exactSentence(service.RestorePutBackUncheckedFormat),

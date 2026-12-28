@@ -36,6 +36,9 @@ func (a *MySQLBackupAdapter) writeToShut(ctx context.Context, inst *domain.Datab
 	if err != nil {
 		return err
 	}
+	if err := a.remakeOnceEvents(ctx, run, tail); err != nil {
+		return err
+	}
 	replay := *tail
 	replay.events = events
 	return a.replayTail(ctx, inst.Namespace, inst.ProjectID, &replay)
