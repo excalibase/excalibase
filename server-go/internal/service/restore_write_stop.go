@@ -212,6 +212,7 @@ type restoreWriteParts struct {
 	restoreAlerts atomic.Pointer[RestoreAlerter]
 	// restartCapture replaces RestartReplication in tests.
 	restartCapture func(context.Context, *domain.DatabaseInstance) error
+	finishRestored atomic.Pointer[restoreFinisher]
 }
 
 // AddDeletionObserver registers an observer of teardown claims.

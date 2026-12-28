@@ -133,9 +133,45 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 		return err
 	}
 	if err := a.rewriteMySQLCluster(ctx, inst, k8s.WithoutRestoreShut); err != nil {
-		return err
+		return a.unfinishedIfOpened(ctx, inst, err)
 	}
-	return a.mysql.AwaitRestored(ctx, a.poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster))
+	// From here customers write to it, so a failure is finished later and never undone (EXC-1370).
+	if err := a.mysql.AwaitRestored(ctx, a.poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster)); err != nil {
+		return fmt.Errorf(wrappedPair, errOpenedUnfinished, err)
+	}
+	return nil
+}
+
+// unfinishedIfOpened reads whether the write that opens landed although it answered with an error, even for a
+// run told to stop. A cluster that cannot be read counts as opened.
+func (a *MySQLBackupAdapter) unfinishedIfOpened(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
+	shut := false
+	err := a.poller.WaitUntilReady(context.WithoutCancel(ctx), "whether the restored database was opened", func(ctx context.Context) (bool, error) {
+		cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+		shut = err == nil && cluster != nil && k8s.ShutForRestore(cluster)
+		return err == nil, nil
+	})
+	if err == nil && shut {
+		return cause
+	}
+	return fmt.Errorf(wrappedPair, errOpenedUnfinished, cause)
+}
+
+// finishOpeningLimit bounds one look of the recovery pass, which has other projects to get to.
+const finishOpeningLimit = 30 * time.Second
+
+// FinishOpening says whether a database a restore opened serves. See openingFinisher.
+func (a *MySQLBackupAdapter) FinishOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
+	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
+	if err != nil || cluster == nil {
+		return fmt.Errorf(readMySQLClusterFailed, errOrNoCluster(err))
+	}
+	if k8s.ShutForRestore(cluster) {
+		return errNotOpened
+	}
+	poller := a.poller
+	poller.Timeout = min(poller.Timeout, finishOpeningLimit)
+	return a.mysql.AwaitRestored(ctx, poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster))
 }
 
 // NeverOpened says the cluster there is one a restore rebuilt and admitted nobody to. See ShutDatabase.

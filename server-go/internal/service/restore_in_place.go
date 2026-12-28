@@ -348,6 +348,9 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	log.Printf(restoreLogLine, inst.ProjectID, cause)
 	// What follows a failure does not stop with whoever asked.
 	ctx = context.WithoutCancel(ctx)
+	if errors.Is(cause, errOpenedUnfinished) {
+		return r.stopOpened(ctx, &row, rollback, cause)
+	}
 	if errors.Is(cause, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, &row, cause)
 	}
@@ -451,7 +454,11 @@ func (r *InPlaceRestore) tryCloseRun(ctx context.Context, inst *domain.DatabaseI
 	from := row.CurrentStep
 	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusActive), "", ""
 	*tried = true
-	err = r.instances.UpdateRestoreRun(row, from, row.RollbackLog)
+	before := row.RollbackLog
+	if row.RollbackLog, err = withOpening(before, false); err != nil {
+		return err
+	}
+	err = r.instances.UpdateRestoreRun(row, from, before)
 	if errors.Is(err, storage.ErrProjectStatusChanged) {
 		return errors.Join(errRunLost, err)
 	}
@@ -570,6 +577,10 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := r.stillOurs(inst); err != nil {
 		return err
 	}
+	// What an earlier run opened is about to go.
+	if err := r.recordOpening(inst, false); err != nil {
+		return notReplaced(err)
+	}
 	if err := cluster.ReplaceDatabase(ctx, inst, target); err != nil {
 		return fmt.Errorf("replace database: %w", err)
 	}
@@ -589,11 +600,8 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 		}
 	}
 	// Only now that its logins match may customers sign in; the probe signs in as one (EXC-1293).
-	if err := cluster.AdmitCustomers(ctx, inst); err != nil {
-		return fmt.Errorf("open the replaced database: %w", err)
-	}
-	if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {
-		return fmt.Errorf("probe replaced database: %w", err)
+	if err := r.openReplaced(ctx, cluster, inst); err != nil {
+		return err
 	}
 	captureErr := r.projects.RestartReplication(ctx, inst)
 	r.projects.AnnounceDatabaseReplaced(ctx, inst.ProjectID)
@@ -638,6 +646,8 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	err = r.replace(ctx, cluster, inst, safety.target, true)
 	if errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
+	} else if errors.Is(err, errOpenedUnfinished) {
+		return r.stopOpened(ctx, inst, safety, errors.Join(cause, err))
 	} else if errors.Is(err, errRunLost) {
 		return unfinished(safety, errors.Join(cause, err))
 	} else if err != nil && !errors.Is(err, errCaptureNotRestarted) {
@@ -651,39 +661,6 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 		Public: withCheckedCopy(fmt.Sprintf(answer, safety.takenAt.Format(time.RFC3339), safety.id), kept),
 		Cause:  cause,
 	}
-}
-
-// stopAsItWas leaves stopped a project that had no database to back up.
-func (r *InPlaceRestore) stopAsItWas(inst *domain.DatabaseInstance, cause error) error {
-	reason := RestoreStoppedReason
-	// The backup an earlier failure named is still the way back.
-	if inst.CurrentStep == domain.RestoreStepRestoreStopped && inst.FailureReason != "" {
-		reason = inst.FailureReason
-	}
-	return r.stop(inst, reason, cause)
-}
-
-// stopNotPutBack leaves the project stopped, naming the backup that holds its
-// data from before the restore.
-func (r *InPlaceRestore) stopNotPutBack(inst *domain.DatabaseInstance, safety *safetyBackup, kept string, cause error) error {
-	return r.stop(inst, withCheckedCopy(fmt.Sprintf(RestoreNotPutBackFormat, safety.id), kept), cause)
-}
-
-// stopClosed leaves stopped a project whose database could not be opened
-// again, and tells staff at once.
-func (r *InPlaceRestore) stopClosed(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
-	if r.alerter != nil {
-		r.alerter.DatabaseUnopened(context.WithoutCancel(ctx), inst.ProjectID)
-	}
-	return r.stop(inst, RestoreWritesStillStopped, cause)
-}
-
-// stop leaves the project stopped with reason, which is also what is said.
-func (r *InPlaceRestore) stop(inst *domain.DatabaseInstance, reason string, cause error) error {
-	if err := r.closeAs(inst.ProjectID, domain.StatusRestoring, domain.RestoreStepRestoreStopped, reason); err != nil {
-		log.Printf("in-place restore %s: record failure: %v", inst.ProjectID, err)
-	}
-	return &InPlaceRestoreError{Public: reason, Cause: cause}
 }
 
 // awaitFirewall waits, after a start the host firewall refused, for one that
@@ -774,6 +751,11 @@ func (r *InPlaceRestore) tryClose(projectID string, status domain.ProvisioningSt
 		return fmt.Errorf(recordStatusFailed, projectID, status, storage.ErrProjectStatusChanged)
 	}
 	row.Status, row.CurrentStep, row.FailureReason = string(status), step, reason
+	if status == domain.StatusActive {
+		if row.RollbackLog, err = withOpening(row.RollbackLog, false); err != nil {
+			return err
+		}
+	}
 	return r.recorded(projectID, status, r.instances.UpdateIfStatus(row, string(domain.StatusRestoring)))
 }
 
