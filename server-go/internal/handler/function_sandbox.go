@@ -118,6 +118,20 @@ func (h *FunctionHandler) refuseNewRuntime(ctx context.Context, projectID, names
 	return refusal
 }
 
+// OldCopiesGone is longer than an update keeps a copy of the previous release beside this one.
+const OldCopiesGone = 15 * time.Minute
+
+// ReconcileRuntimesAtStart reconciles now and once more after again: during an update a copy of the previous
+// release may still write a runtime's old fence over the new one, and nothing else would put it back (EXC-1318).
+func (h *FunctionHandler) ReconcileRuntimesAtStart(ctx context.Context, again time.Duration) {
+	h.ReconcileRuntimes(ctx)
+	select {
+	case <-ctx.Done():
+	case <-time.After(again):
+		h.ReconcileRuntimes(ctx)
+	}
+}
+
 // ReconcileRuntimes brings every existing function runtime to its wanted spec
 // at startup, so a runtime made before the sandbox class was required does not
 // stay outside it until its next cold invoke. Projects without a runtime get

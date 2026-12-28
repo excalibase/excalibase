@@ -19,7 +19,9 @@ import (
 // NetworkPolicy one: both select the pod and their allows add up, so the
 // NetworkPolicy's open public range would undo the per-name allowlist.
 func (c *Client) applyDenoCiliumFence(ctx context.Context, namespace string, spec DenoRuntimeSpec) error {
-	policy, err := buildDenoCiliumEgressPolicy(namespace, spec.AllowedHosts, spec.Edge, spec.ExtraDenyCIDRs)
+	// The API's name may resolve outside the cluster, where no edge rule matches it (EXC-1318).
+	byName := edgefn.MergeEgressHosts(spec.AllowedHosts, onHTTPSPort(spec.PlatformHosts))
+	policy, err := buildDenoCiliumEgressPolicy(namespace, byName, spec.Edge, spec.ExtraDenyCIDRs)
 	if err != nil {
 		return err
 	}
@@ -31,6 +33,17 @@ func (c *Client) applyDenoCiliumFence(ctx context.Context, namespace string, spe
 		return fmt.Errorf("remove the deno NetworkPolicy fence: %w", err)
 	}
 	return nil
+}
+
+// onHTTPSPort keeps the hosts served on 443, the only port the platform's own name is opened on.
+func onHTTPSPort(hosts []string) []string {
+	var kept []string
+	for _, host := range hosts {
+		if edgefn.EgressHostPorts([]string{host})[0] == 443 {
+			kept = append(kept, host)
+		}
+	}
+	return kept
 }
 
 // buildDenoCiliumEgressPolicy fences the runtime pod by host name (EXC-558).
