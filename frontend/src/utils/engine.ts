@@ -1,12 +1,26 @@
 import type { DatabaseInstance } from '../types';
 
-type EngineFields = Partial<Pick<DatabaseInstance, 'documentDb' | 'noDatabase'>> & { databaseType: string };
+type BuildFields = { readonly status?: string; readonly databaseType?: string; readonly kind?: string };
+type EngineFields = Partial<Pick<DatabaseInstance, 'documentDb' | 'noDatabase' | 'status'>> & { databaseType: string };
+
+// A database is being built: the first one of a project, or one beside another. A project that is itself still
+// being created without a database is PROVISIONING too, but names no engine. A read replica being built is not
+// counted: it never gave a password, and the server refuses to reset one.
+export function isDatabaseBuilding(project: BuildFields | undefined): boolean {
+  return project?.status === 'PROVISIONING' && !!project.databaseType && project.kind !== 'READ_REPLICA';
+}
+
+// The project has no database yet because one is on its way (EXC-1317).
+export function isAddingDatabase(project: (BuildFields & { readonly noDatabase?: boolean }) | undefined): boolean {
+  return project?.noDatabase === true && isDatabaseBuilding(project);
+}
 
 export const DOCUMENTDB_LABEL = 'DocumentDB (MongoDB-compatible)';
 
 // A DocumentDB project is a Postgres project created with documentDb set, so
 // the flag, not databaseType, is what tells the two apart.
 export function engineLabel(project: EngineFields): string {
+  if (isAddingDatabase(project)) return 'Database being added';
   if (project.noDatabase === true) return 'No database';
   if (project.documentDb === true) return DOCUMENTDB_LABEL;
   if (project.databaseType === 'POSTGRESQL') return 'PostgreSQL';

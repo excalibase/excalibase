@@ -80,6 +80,18 @@ describe('Projects page', () => {
     expect(rowsOf()).toHaveLength(1);
   });
 
+  test('a project whose first database is being added is under Database, not Nothing yet (EXC-1317)', async () => {
+    mountWith({ projects: [project('adding', { noDatabase: true, status: 'PROVISIONING' }), project('bare', { noDatabase: true })] }, <ProjectsPage />);
+    await screen.findByText('Database being added');
+    await screen.findByText('Empty project');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Contains' }), 'database');
+    expect(rowsOf()).toHaveLength(1);
+    expect(within(rowsOf()[0]).getByText('adding')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Contains' }), 'none');
+    expect(rowsOf()).toHaveLength(1);
+    expect(within(rowsOf()[0]).getByText('bare')).toBeInTheDocument();
+  });
+
   test('sorts by a column and pages ten at a time', async () => {
     const many = Array.from({ length: 12 }, (_, i) => project(`proj-${String(i).padStart(2, '0')}`, { lastSeenAt: `2026-11-${String(i + 1).padStart(2, '0')}T00:00:00Z` }));
     mountWith({ projects: many }, <ProjectsPage />);

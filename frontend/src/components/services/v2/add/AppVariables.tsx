@@ -79,7 +79,7 @@ export function AppVariables({ rows, errors, databaseName, mysql, onRows, onDraf
         <label className="flex items-center gap-1.5 text-xs text-text-secondary">
           <input type="checkbox" aria-label="New variable is a secret" checked={secret || looksSecret(name)} disabled={looksSecret(name)} onChange={(event) => edit({ secret: event.target.checked })} /> Secret
         </label>
-        <select className="inp" aria-label="Reference" value="" disabled={!databaseName} title={databaseName ? undefined : 'This project has no database to reference yet'} onChange={(event) => reference(event.target.value)}>
+        <select className="inp" aria-label="Reference" value="" disabled={!databaseName} title={databaseName ? undefined : 'No database is ready to reference yet'} onChange={(event) => reference(event.target.value)}>
           <option value="">Reference ▾</option>
           {references.map((variable) => <option key={variable} value={variable}>Database › {variable}</option>)}
         </select>

@@ -515,6 +515,74 @@ describe('the add dialog while the project gets its first service (EXC-1035 U19)
   });
 });
 
+// EXC-1317: a fresh read of a project (reload, second tab, second member) while its database is being added.
+describe('ProjectServicesPage while a database is being added', () => {
+  const adding = (extra: Record<string, unknown> = {}) => project({ status: 'PROVISIONING', currentStage: 'VALIDATING', noDatabase: true, ...extra });
+
+  test.each([['an empty project', []], ['a project with an app', [app]]])('says so for %s and names Reset password', async (_name, apps) => {
+    stub({ project: adding(), apps });
+    renderAt('/project/p1');
+    expect(await screen.findByTestId('database-being-added')).toHaveTextContent('Reset password');
+    expect(screen.queryByTestId('services-empty')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/has no database/i);
+  });
+
+  test('an old add-database link says one is being added, not that there is none', async () => {
+    stub({ project: adding() });
+    renderAt('/project/p1?add=database');
+    expect(await screen.findByTestId('add-database-being-added')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/has no database/i);
+  });
+
+  test('a second database still being set up names Reset password beside its card', async () => {
+    stub({ project: adding({ noDatabase: false }) });
+    renderAt('/project/p1');
+    expect(await screen.findByTestId('database-password-note')).toHaveTextContent('Reset password');
+  });
+
+  test('a running database says nothing of it', async () => {
+    stub({});
+    renderAt('/project/p1');
+    await screen.findByTestId('project-services');
+    expect(screen.queryByTestId('database-password-note')).not.toBeInTheDocument();
+  });
+});
+
+// EXC-1317: what else the tab may say while a database is being added.
+describe('ProjectServicesPage links and empty state during an add', () => {
+  const adding = (extra: Record<string, unknown> = {}) => project({ status: 'PROVISIONING', currentStage: 'VALIDATING', noDatabase: true, ...extra });
+
+  test.each(['', '&tab=connect'])('a ?service=database%s link does not say the database is not there', async (tabParam) => {
+    stub({ project: adding() });
+    renderAt(`/project/p1?service=database${tabParam}`);
+    expect(await screen.findByTestId('database-being-added')).toBeInTheDocument();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(document.body).not.toHaveTextContent('not in this project');
+  });
+
+  test('a link to an app that is not there still says so during an add', async () => {
+    stub({ project: adding() });
+    renderAt('/project/p1?service=app:gone');
+    expect(await screen.findByText(/That service is not in this project/)).toBeInTheDocument();
+  });
+
+  test('offers no first service once everything has loaded', async () => {
+    stub({ project: adding() });
+    renderAt('/project/p1');
+    await screen.findByTestId('database-being-added');
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByTestId('services-empty')).not.toBeInTheDocument();
+  });
+
+  test('a read replica being built is not told to use Reset password', async () => {
+    stub({ project: adding({ noDatabase: false, kind: 'READ_REPLICA' }) });
+    renderAt('/project/p1');
+    await screen.findByTestId('project-services');
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByTestId('database-password-note')).not.toBeInTheDocument();
+  });
+});
+
 describe('the add dialog while the first database is being made (EXC-1186)', () => {
   const owner = { noDatabase: true, canAddDatabase: true };
 

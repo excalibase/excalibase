@@ -2,6 +2,8 @@ import { Link, Outlet, useParams } from 'react-router-dom';
 import { Database, Loader2 } from 'lucide-react';
 import { useInstance } from '../hooks/useProvisioning';
 import { secondaryButton } from './containers/ContainerBits';
+import { isDatabaseBuilding } from '../utils/engine';
+import { DatabasePasswordNote } from './DatabaseBeingAdded';
 import { backupsPath, isRestoreInterrupted, restoreInterruptedSentence } from '../utils/restoreState';
 import type { DatabaseInstance } from '../types';
 
@@ -65,6 +67,7 @@ export function DatabaseRunning({ children }: { readonly children?: React.ReactN
       )}
       <h2 className="text-lg font-semibold text-text-primary">{state.title}</h2>
       <p className="text-sm text-text-secondary">{state.body}</p>
+      {isDatabaseBuilding(project) && <DatabasePasswordNote />}
       <div className="flex flex-wrap justify-center gap-2">
         {state.backups && (
           <Link to={backupsPath(projectId)} className={secondaryButton}>

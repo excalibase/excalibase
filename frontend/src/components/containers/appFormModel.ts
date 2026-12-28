@@ -200,7 +200,7 @@ function envRowError(row: EnvRow, seen: Set<string>, databaseName?: string): str
   if (seen.has(row.name)) return `${row.name} is used twice.`;
   seen.add(row.name);
   if (row.kind === 'reference' && !databaseName && !row.source)
-    return 'This project has no database to connect to yet.';
+    return 'No database is ready to connect to yet.';
   if (row.kind === 'secret') return secretError(row);
   if (row.kind === 'literal' && looksSecret(row.name))
     return `${row.name} looks like a credential: make it a Secret, not a plain value.`;

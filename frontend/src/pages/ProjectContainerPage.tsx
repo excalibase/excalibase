@@ -12,6 +12,7 @@ import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
 import { BetaMark } from '../components/ui/v2/BetaMark';
+import { DatabasePasswordNote } from '../components/DatabaseBeingAdded';
 import { MYSQL_BETA_NOTE } from '../utils/engine';
 import { APPS_STAGE, FUNCTIONS_STAGE, type Stage } from '../utils/stage';
 import { apiErrorMessage } from '../api/apps';
@@ -23,6 +24,7 @@ import { useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import {
   useAddContainerDatabase,
   useProjectContainer,
+  PROVISIONING,
   type ContainerService,
   type ProjectContainer,
 } from '../api/projectContainers';
@@ -352,6 +354,8 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
           }}
         />
       )}
+      {/* usage leaves read replicas out */}
+      {usage.databases.some((database) => database.status === PROVISIONING) && <DatabasePasswordNote />}
       {withoutDatabase && <p className="text-sm text-text-secondary">This project has no database.</p>}
       {services.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border-secondary px-4 py-6 text-center text-sm text-text-secondary">This project has no services yet.</p>

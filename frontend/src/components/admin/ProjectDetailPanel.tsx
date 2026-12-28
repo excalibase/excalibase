@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isAddingDatabase } from '../../utils/engine';
 import { AdminReadFailed } from './AdminReadFailed';
 import { LoadingRows } from '../project/v2/ProjectPage';
 import { useQuery } from '@tanstack/react-query';
@@ -61,7 +62,7 @@ export function ProjectDetailPanel({ projectId, onClose }: { readonly projectId:
               </Fact>
               <Fact label="Database">
                 {data.noDatabase ? (
-                  <span className="text-text-tertiary">none</span>
+                  <span className="text-text-tertiary">{isAddingDatabase({ noDatabase: true, status: data.databaseStatus, databaseType: data.databaseType }) ? 'being added' : 'none'}</span>
                 ) : (
                   <>
                     <div>{data.databaseType} {data.databaseVersion}</div>
