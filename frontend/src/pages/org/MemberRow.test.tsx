@@ -8,7 +8,7 @@ function setup(busy: boolean) {
   render(
     <table><tbody>
       <MemberRow orgId="o1" member={MEMBER} viewer={{ userId: 'u-me', isOwner: true, accountableId: 'u-me' }} canRole canRemove showAccess={false}
-        busy={busy} expanded={false} onRole={vi.fn()} onRemove={vi.fn()} onPolicies={vi.fn()} onPoliciesChanged={vi.fn()} />
+        busy={busy} expanded={false} onRole={vi.fn()} onRemove={vi.fn()} onPolicies={vi.fn()} onHoldPolicy={vi.fn()} onPoliciesChanged={vi.fn()} />
     </tbody></table>,
   );
 }

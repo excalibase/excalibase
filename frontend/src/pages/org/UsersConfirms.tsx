@@ -1,5 +1,6 @@
 import type { OrgMember, PendingInvite } from '../../api/orgs';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
+import { ownerQuestion, type Loss } from './ownerLoss';
 
 interface Props {
   readonly removing: OrgMember | null;
@@ -48,43 +49,28 @@ export function UsersConfirms({ removing, cancelling, onRemove, onCancelInvite, 
   );
 }
 
-export interface Lowering {
-  readonly member: OrgMember;
-  readonly role: string;
-}
-
-interface LowerProps {
-  readonly lowering: Lowering | null;
-  // The policies of a person can be edited on this page, which is a second way to make them an Owner.
+interface OwnerProps {
+  readonly question: { readonly member: OrgMember; readonly loss: Loss } | null;
   readonly showAccess: boolean;
   readonly onConfirm: () => void;
   readonly onClose: () => void;
 }
 
-// Asked before an Owner is lowered: the role box cannot undo it, and the server ends what reaches too far.
-export function LowerOwnerConfirm({ lowering, showAccess, onConfirm, onClose }: LowerProps) {
-  const name = lowering?.member.username ?? '';
-  const role = lowering ? lowering.role.charAt(0).toUpperCase() + lowering.role.slice(1) : '';
-  const back = showAccess ? 'handing the organization over to them or Edit policies makes' : 'handing the organization over to them makes';
+// Asked before an Owner stops being one: the role box cannot undo it, and the server ends what reaches too far.
+export function LowerOwnerConfirm({ question, showAccess, onConfirm, onClose }: OwnerProps) {
+  const asked = question ? ownerQuestion(question.member, question.loss, showAccess) : null;
   return (
     <ConfirmModal
-      open={lowering !== null}
+      open={asked !== null}
       onClose={onClose}
       onConfirm={onConfirm}
       title="Lower an owner"
-      message={`Lower ${name} from Owner to ${role}?`}
-      confirmLabel={`Lower to ${role}`}
+      message={asked?.message ?? ''}
+      confirmLabel={asked?.confirmLabel}
       destructive
       focusCancel
     >
-      <Points items={[
-        'Invites they sent and may no longer send will end.',
-        'Service account keys they made that reach further than their new rights will be revoked.',
-        'Raising them again brings neither back.',
-        'Copied secret keys and database passwords keep working.',
-        'Policies attached to them besides the role stay.',
-        `This box cannot give Owner back. Only ${back} them an Owner again.`,
-      ]} />
+      <Points items={asked?.points ?? []} />
     </ConfirmModal>
   );
 }

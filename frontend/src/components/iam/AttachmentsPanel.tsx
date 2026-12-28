@@ -8,8 +8,22 @@ const FIELD = 'inp text-xs';
 const ALL_SCOPE = '*';
 const PROJECT_PREFIX = 'project/';
 
-interface Props {
+export type PolicyVerb = 'attach' | 'detach';
+
+// One Attach or Detach as picked, with what the person holds and the policy it names.
+export interface PolicyPick {
+  readonly verb: PolicyVerb;
+  readonly change: AttachmentChange;
+  readonly held: readonly Attachment[];
+  readonly policy: Policy | undefined;
+}
+
+export interface PanelProps {
   readonly orgId: string;
+  // A change to this person is on its way from elsewhere on the page.
+  readonly busy?: boolean;
+  // Asked before a change is sent; true means the caller has taken it over.
+  readonly hold?: (pick: PolicyPick) => boolean;
   // Called after an attach or detach, for what else it changes on the page.
   readonly onChanged?: () => void;
   readonly queryKey: readonly unknown[];
@@ -46,7 +60,7 @@ function ProjectPicker({ orgId, value, onChange, className }: PickerProps) {
 
 // What one member or service account holds, with the controls to attach and detach. The server judges every
 // change; a refusal is shown as it words it.
-export function AttachmentsPanel({ orgId, onChanged, queryKey, policies, load, attach, detach }: Props) {
+export function AttachmentsPanel({ orgId, busy, hold, onChanged, queryKey, policies, load, attach, detach }: PanelProps) {
   const client = useQueryClient();
   const held = useQuery({ queryKey, queryFn: load });
   const [policy, setPolicy] = useState('');
@@ -66,6 +80,11 @@ export function AttachmentsPanel({ orgId, onChanged, queryKey, policies, load, a
     setRefusal(null);
     change.mutate(action);
   };
+  const pick = (verb: PolicyVerb, picked: AttachmentChange) => {
+    setRefusal(null);
+    if (hold?.({ verb, change: picked, held: held.data ?? [], policy: policies.find((p) => p.id === picked.policy) })) return;
+    run(() => (verb === 'attach' ? attach : detach)(picked));
+  };
 
   const nameOf = (id: string) => policies.find((p) => p.id === id)?.name ?? id;
   const chosen = policy || policies[0]?.id || '';
@@ -83,7 +102,7 @@ export function AttachmentsPanel({ orgId, onChanged, queryKey, policies, load, a
             <span className="text-text-tertiary">{scopeText(one.scope)}</span>
             {one.denyBearing && <span className="px-1.5 rounded bg-bad-surface text-bad-text">deny</span>}
             <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-label={`Detach ${nameOf(one.policy)}`}
-              onClick={() => run(() => detach({ policy: one.policy, scope: one.scope }))}>Detach</button>
+              disabled={busy} onClick={() => pick('detach', { policy: one.policy, scope: one.scope })}>Detach</button>
           </li>
         ))}
       </ul>
@@ -103,7 +122,7 @@ export function AttachmentsPanel({ orgId, onChanged, queryKey, policies, load, a
         {!wholeOrg && (
           <ProjectPicker orgId={orgId} value={projectId} onChange={setProjectId} className={`${FIELD} block`} />
         )}
-        <button type="button" className="pri" disabled={!chosen || !scope || change.isPending} onClick={() => run(() => attach({ policy: chosen, scope }))}>Attach</button>
+        <button type="button" className="pri" disabled={!chosen || !scope || change.isPending || busy} onClick={() => pick('attach', { policy: chosen, scope })}>Attach</button>
       </div>
     </div>
   );

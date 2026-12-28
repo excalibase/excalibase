@@ -8,6 +8,9 @@ const NEXT = { id: 'u-next', username: 'next', email: 'next@test.com', role: 'us
 const ORG = 'org-team';
 const PASSWORD = ['Acct', '9', 'pass'].join('');
 
+const POLICIES = ['ViewerAccess', 'DeveloperAccess', 'AdminAccess', 'OwnerAccess']
+  .map((id) => ({ id, name: id, managed: true, version: 1, denyBearing: false }));
+
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const member = (user: typeof FORMER, role: string) => ({ orgId: ORG, userId: user.id, role, email: user.email, username: user.username });
 
@@ -21,7 +24,17 @@ async function mockOrganization(page: Page) {
   await page.route('**/api/auth/sessions/', (route) => route.fulfill(json({ sessions: [] })));
   await page.route(/\/api\/orgs(\?.*)?$/, (route) => route.fulfill(json([org()])));
   await page.route(`**/api/orgs/${ORG}`, (route) => route.fulfill(json(org())));
-  await page.route(`**/api/orgs/${ORG}/my-access`, (route) => route.fulfill(json({ actions: { 'iam:InviteMember': true, 'iam:UpdateMember': true, 'iam:RemoveMember': true } })));
+  await page.route(`**/api/orgs/${ORG}/my-access`, (route) => route.fulfill(json({ actions: { 'iam:InviteMember': true, 'iam:UpdateMember': true, 'iam:RemoveMember': true, 'iam:WritePolicy': true } })));
+  await page.route(`**/api/orgs/${ORG}/iam/**`, (route) => {
+    const url = route.request().url();
+    if (route.request().method() !== 'GET') {
+      state.calls.push(`${route.request().method()} ${url.split('/iam/')[1]}`);
+      return route.fulfill(json({}));
+    }
+    if (url.endsWith('/iam/policies/')) return route.fulfill(json({ policies: POLICIES }));
+    const holds = url.includes(`/members/${FORMER.id}/`) ? [{ policy: 'OwnerAccess', managed: true, scope: '*', denyBearing: false }] : [];
+    return route.fulfill(json({ attachments: holds }));
+  });
   await page.route(`**/api/orgs/${ORG}/invites`, (route) => route.fulfill(json([])));
   await page.route(`**/api/orgs/${ORG}/members`, (route) => {
     if (route.request().method() !== 'POST') return route.fulfill(json(state.members));
@@ -143,3 +156,19 @@ test('another Owner lowers the person while the question is open: the old change
   await expect(page.getByLabel('Role for former')).toHaveValue('viewer');
   expect(state.calls).toEqual([]);
 });
+
+test('under Edit policies, Detach and Attach on an Owner ask first', async ({ page }) => {
+  const state = await openWithTwoOwners(page);
+  await page.getByRole('button', { name: 'Edit policies for former' }).click();
+  const question = page.getByRole('dialog', { name: 'Lower an owner' });
+
+  await page.getByRole('button', { name: 'Attach', exact: true }).click();
+  await expect(question).toContainText('Lower former from Owner to Viewer?');
+  await question.getByTestId('modal-cancel').click();
+  await page.getByRole('button', { name: 'Detach OwnerAccess' }).click();
+  await expect(question).toContainText('Detach OwnerAccess from former? They stop being an Owner.');
+  expect(state.calls).toEqual([]);
+  await question.getByRole('button', { name: 'Detach' }).click();
+  await expect.poll(() => state.calls).toEqual([`DELETE members/${FORMER.id}/policies/OwnerAccess?scope=*`]);
+});
+

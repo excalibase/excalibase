@@ -2,6 +2,7 @@ import { Fragment } from 'react';
 import type { OrgMember } from '../../api/orgs';
 import { MemberPolicies } from '../../components/iam/MemberPolicies';
 import { MemberPolicyChips } from './MemberPolicyChips';
+import type { PolicyPick } from '../../components/iam/AttachmentsPanel';
 
 const OWNER = 'owner';
 // "custom" holds policies and no org-wide role, so there is no role to pick.
@@ -39,6 +40,8 @@ interface Props {
   readonly busy: boolean;
   readonly expanded: boolean;
   readonly onRole: (role: string) => void;
+  // True when the pick under Edit policies is held back for a question.
+  readonly onHoldPolicy: (pick: PolicyPick) => boolean;
   readonly onRemove: () => void;
   readonly onPolicies: () => void;
   readonly onPoliciesChanged: () => void;
@@ -74,7 +77,7 @@ function ActionsCell({ member, viewer, canRemove, showAccess, busy, expanded, on
 }
 
 export function MemberRow(props: Props) {
-  const { orgId, member, viewer, showAccess, expanded, onPoliciesChanged } = props;
+  const { orgId, member, viewer, showAccess, expanded, busy, onHoldPolicy, onPoliciesChanged } = props;
   return (
     <Fragment>
       <tr className="border-t border-border-primary align-top">
@@ -84,7 +87,7 @@ export function MemberRow(props: Props) {
         <td className="whitespace-nowrap px-3 py-2.5 text-right"><ActionsCell {...props} /></td>
       </tr>
       {showAccess && expanded && (
-        <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={4}><MemberPolicies orgId={orgId} userId={member.userId} onChanged={onPoliciesChanged} /></td></tr>
+        <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={4}><MemberPolicies orgId={orgId} userId={member.userId} busy={busy} hold={onHoldPolicy} onChanged={onPoliciesChanged} /></td></tr>
       )}
     </Fragment>
   );

@@ -351,3 +351,44 @@ describe('a change with no clear end', () => {
     expect(await screen.findByTestId('org-action-error')).toHaveTextContent(UNSURE);
   });
 });
+
+describe('who became an Owner first changes nothing', () => {
+  const second = person('second', 'owner');
+  const third = person('third', 'owner');
+  const sends = () => vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
+
+  test('a third Owner lowers the second', async () => {
+    setup([ACCOUNTABLE, second, third], 'third');
+    sends();
+    await lower('second', 'viewer');
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/second', { role: 'viewer' }));
+  });
+
+  test('an Owner added later is lowered and removed by the one before', async () => {
+    setup([ACCOUNTABLE, second, third], 'second');
+    const row = within(await rowOf('third'));
+    expect(row.getByRole('button', { name: 'Remove third' })).toBeEnabled();
+    sends();
+    await lower('third', 'admin');
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/third', { role: 'admin' }));
+  });
+
+  test('lowered, made Owner again and lowered again: the question is asked both times', async () => {
+    const list = [ACCOUNTABLE, second];
+    const reread = setup(list, 'boss');
+    vi.mocked(api.patch).mockImplementation(async () => {
+      list[1] = person('second', 'developer');
+      return { data: {} } as never;
+    });
+    await lower('second', 'developer');
+    await waitFor(async () => expect(await boxOf('second')).toHaveValue('developer'));
+    // Made Owner again elsewhere (a handover), and the page reads the members again.
+    list[1] = second;
+    await (reread.mock.contexts[0] as QueryClient).invalidateQueries({ queryKey: ['org-members', 'o1'] });
+    await waitFor(async () => expect(await boxOf('second')).toHaveValue('owner'));
+    vi.mocked(api.patch).mockClear();
+    await userEvent.selectOptions(await boxOf('second'), 'admin');
+    expect(screen.getByRole('dialog', { name: 'Lower an owner' })).toHaveTextContent('Lower second from Owner to Admin?');
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+});

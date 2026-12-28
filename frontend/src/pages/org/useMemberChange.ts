@@ -19,7 +19,7 @@ function mayBeDone(err: unknown): boolean {
 export function useMemberChange(orgId: string) {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
-  const reread = () => Promise.all([membersKey(orgId), ['org', orgId], ['org-access', orgId]].map((queryKey) => client.invalidateQueries({ queryKey })));
+  const reread = () => Promise.all([membersKey(orgId), ['org', orgId], ['org-access', orgId], ['iam-member-policies', orgId]].map((queryKey) => client.invalidateQueries({ queryKey })));
   const change = useMutation({
     mutationFn: (action: () => Promise<void>) => action(),
     // Waited for, so that a box is not handed back still showing the old role.
