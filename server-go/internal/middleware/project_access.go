@@ -474,8 +474,8 @@ func RequireProjectRoleForWrites(minRole string, instStore storage.InstanceStore
 const errBodyUnavailable = `{"error":"service temporarily unavailable","code":"unavailable"}`
 
 func writeUnavailable(w http.ResponseWriter) {
-	w.Header().Set("Retry-After", "5")
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(headerRetryAfter, "5")
+	w.Header().Set(headerContentType, jsonContentType)
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_, _ = w.Write([]byte(errBodyUnavailable))
 }
