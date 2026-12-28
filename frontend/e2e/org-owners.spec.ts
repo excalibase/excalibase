@@ -1,0 +1,91 @@
+import { test, expect, type Page } from '@playwright/test';
+import { loginAs, mockCloudMode } from './helpers';
+
+// Handing an organization over leaves the person who did it an Owner; the new accountable owner lowers and removes them.
+
+const FORMER = { id: 'u-former', username: 'former', email: 'former@test.com', role: 'user' };
+const NEXT = { id: 'u-next', username: 'next', email: 'next@test.com', role: 'user' };
+const ORG = 'org-team';
+const PASSWORD = ['Acct', '9', 'pass'].join('');
+
+const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const member = (user: typeof FORMER, role: string) => ({ orgId: ORG, userId: user.id, role, email: user.email, username: user.username });
+
+// A stand-in that keeps the organization between calls and refuses what the server refuses of an accountable owner.
+async function mockOrganization(page: Page) {
+  const state = { ownerId: FORMER.id, members: [member(FORMER, 'owner')], calls: [] as string[] };
+  const org = () => ({ id: ORG, name: 'Acme team', slug: 'acme', tier: 'FREE', ownerId: state.ownerId, role: 'owner' });
+  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { accountdelete: true } })));
+  await page.route('**/api/provision', (route) => route.fulfill(json([])));
+  await page.route('**/api/auth/mfa/', (route) => route.fulfill(json({ enabled: false })));
+  await page.route('**/api/auth/sessions/', (route) => route.fulfill(json({ sessions: [] })));
+  await page.route(/\/api\/orgs(\?.*)?$/, (route) => route.fulfill(json([org()])));
+  await page.route(`**/api/orgs/${ORG}`, (route) => route.fulfill(json(org())));
+  await page.route(`**/api/orgs/${ORG}/my-access`, (route) => route.fulfill(json({ actions: { 'iam:InviteMember': true, 'iam:UpdateMember': true, 'iam:RemoveMember': true } })));
+  await page.route(`**/api/orgs/${ORG}/invites`, (route) => route.fulfill(json([])));
+  await page.route(`**/api/orgs/${ORG}/members`, (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill(json(state.members));
+    // The invited person accepts at once.
+    state.members.push(member(NEXT, 'admin'));
+    return route.fulfill(json({ status: 'pending', inviteLink: '/invite/abc', emailed: true }, 201));
+  });
+  await page.route(`**/api/orgs/${ORG}/members/*`, (route) => {
+    const id = route.request().url().split('/').pop() ?? '';
+    const method = route.request().method();
+    state.calls.push(`${method} ${id}`);
+    if (id === state.ownerId) return route.fulfill(json({ error: 'the accountable owner stays an owner of the organization; transfer ownership first' }, 409));
+    if (method === 'DELETE') state.members = state.members.filter((m) => m.userId !== id);
+    else state.members = state.members.map((m) => (m.userId === id ? { ...m, role: route.request().postDataJSON().role } : m));
+    return route.fulfill(json({ status: 'done' }));
+  });
+  await page.route('**/api/auth/account/deletion-preview', (route) => route.fulfill(json({
+    soloOrgs: [], sharedOrgs: state.ownerId === FORMER.id ? [{ id: ORG, name: 'Acme team', otherMembers: 1 }] : [],
+    projects: [], protectedProjects: [], unscheduledProjects: [], teamKeys: [], keys: [],
+    suspended: false, lastAdmin: false, canDelete: state.ownerId !== FORMER.id, graceDays: 7,
+  })));
+  await page.route(`**/api/orgs/${ORG}/transfer-ownership`, (route) => {
+    state.ownerId = route.request().postDataJSON().userId;
+    state.members = state.members.map((m) => (m.userId === state.ownerId ? { ...m, role: 'owner' } : m));
+    return route.fulfill(json({ status: 'transferred', orgId: ORG, ownerId: state.ownerId }));
+  });
+  return state;
+}
+
+async function signIn(page: Page, user: typeof FORMER) {
+  await loginAs(page, user);
+  await page.route('**/api/auth/me', (route) => route.fulfill(json(user)));
+}
+
+test('invite, hand over, then the new owner lowers and removes the former owner', async ({ page }) => {
+  const state = await mockOrganization(page);
+  await signIn(page, FORMER);
+  const usersPage = `/orgs/${ORG}?tab=members`;
+
+  await page.goto(usersPage);
+  await page.getByLabel('Email').fill(NEXT.email);
+  await page.getByRole('button', { name: 'Send invite' }).click();
+  await expect(page.getByRole('row', { name: /next@test\.com/ })).toBeVisible();
+
+  await page.goto('/account/security');
+  const transfer = page.getByTestId(`transfer-${ORG}`);
+  await expect(transfer.getByTestId('transfer-stays-owner')).toContainText('You stay an Owner');
+  await transfer.getByLabel('New owner').selectOption(NEXT.id);
+  await transfer.getByLabel('Your password').fill(PASSWORD);
+  await transfer.getByRole('button', { name: 'Transfer ownership' }).click();
+  await expect(page.getByTestId('transfer-done')).toContainText('You stay an Owner');
+
+  // The new owner signs in; the stand-in keeps what happened.
+  await signIn(page, NEXT);
+  await page.goto(usersPage);
+  const own = page.getByRole('row', { name: /next@test\.com/ });
+  await expect(own).toContainText('hand the organization over first');
+  await expect(own.getByRole('combobox')).toHaveCount(0);
+
+  await page.getByLabel('Role for former').selectOption('developer');
+  await expect(page.getByLabel('Role for former')).toHaveValue('developer');
+  await page.getByRole('button', { name: 'Remove former' }).click();
+  await page.getByTestId('modal-confirm').click();
+  await expect(page.getByRole('row', { name: /former@test\.com/ })).toHaveCount(0);
+  await expect(page.getByTestId('org-action-error')).toHaveCount(0);
+  expect(state.calls).toEqual([`PATCH ${FORMER.id}`, `DELETE ${FORMER.id}`]);
+});

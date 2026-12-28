@@ -1,0 +1,12 @@
+{
+  "comment": "Who may change the role of, or remove, another person of an organization. An actor or target 'accountable' is the organization's accountable owner; 'owner' is any other Owner. The server test and the Studio test both read this.",
+  "actors": ["accountable", "owner", "admin", "developer", "viewer"],
+  "targets": ["owner", "admin", "developer", "viewer", "accountable"],
+  "mayChange": {
+    "accountable": ["owner", "admin", "developer", "viewer"],
+    "owner": ["owner", "admin", "developer", "viewer"],
+    "admin": ["admin", "developer", "viewer"],
+    "developer": [],
+    "viewer": []
+  }
+}

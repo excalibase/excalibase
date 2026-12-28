@@ -74,13 +74,13 @@ describe('Users of the Access (IAM) page', () => {
 
   // EXC-1301: a missing Remove says why.
   const SECOND_OWNER = { orgId: 'o1', userId: 'u-two', role: 'owner', email: 'two@x.test', username: 'two' };
-  const ACCOUNTABLE = 'Accountable owner: cannot be removed until ownership is transferred.';
+  const ACCOUNTABLE = 'Accountable owner: hand the organization over first.';
 
   test('a row without Remove says which reason holds for it', async () => {
     setup({ members: [...MEMBERS, SECOND_OWNER], accountableId: 'u-dev' });
     expect(within(await rowOf('dev')).getByText(ACCOUNTABLE)).toBeInTheDocument();
     expect(within(await rowOf('me')).getByText('You cannot remove yourself here.')).toBeInTheDocument();
-    expect(within(await rowOf('two')).getByText('Owners cannot be removed here.')).toBeInTheDocument();
+    expect(within(await rowOf('two')).getByRole('button', { name: 'Remove two' })).toBeInTheDocument();
     expect(screen.queryByText('You do not have permission to remove members.')).not.toBeInTheDocument();
   });
 

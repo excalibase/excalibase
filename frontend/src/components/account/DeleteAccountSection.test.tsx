@@ -250,4 +250,19 @@ describe('DeleteAccountSection', () => {
     renderSection();
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not read/i);
   });
+
+  test('after a handover it says you stay an Owner, and links to where that is changed', async () => {
+    const u = userEvent.setup();
+    mockGets([BLOCKED_PREVIEW, OPEN_PREVIEW]);
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'transferred' } } as never);
+    renderSection();
+    const transfer = await screen.findByTestId(`transfer-${SHARED_ORG.id}`);
+    expect(screen.queryByTestId('transfer-done')).not.toBeInTheDocument();
+    await u.selectOptions(await within(transfer).findByLabelText('New owner'), 'u-2');
+    await u.type(within(transfer).getByLabelText('Your password'), PASSWORD);
+    await u.click(within(transfer).getByRole('button', { name: 'Transfer ownership' }));
+    const done = await screen.findByTestId('transfer-done');
+    expect(done).toHaveTextContent(`${SHARED_ORG.name} was handed over. You stay an Owner until another Owner changes that on the organization's Access (IAM) page, under Users.`);
+    expect(within(done).getByRole('link', { name: 'Access (IAM)' })).toHaveAttribute('href', `/orgs/${SHARED_ORG.id}?tab=members`);
+  });
 });

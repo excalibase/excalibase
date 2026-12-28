@@ -139,9 +139,29 @@ describe('TransferOwnership', () => {
     expect(screen.getByRole('link', { name: 'remove everyone else' })).toHaveAttribute('href', `/orgs/${SHARED_ORG.id}?tab=members`);
   });
 
-  test('another Owner is not offered for removal, only the handover', async () => {
+  test('another Owner can be removed too, as the members page allows', async () => {
     renderTransfer([ME, BO]);
     await screen.findByTestId('transfer-others');
-    expect(screen.queryByRole('link', { name: 'remove everyone else' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'remove everyone else' })).toBeInTheDocument();
+  });
+
+  test('before the handover it says you stay an Owner, and where that is changed', async () => {
+    renderTransfer([ME, CY]);
+    await screen.findByLabelText('New owner');
+    expect(screen.getByTestId('transfer-stays-owner')).toHaveTextContent(
+      "You stay an Owner until another Owner changes that on the organization's Access (IAM) page, under Users.");
+  });
+
+  test('a transfer drops what the organization page remembers of who is accountable', async () => {
+    const u = userEvent.setup();
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'transferred' } } as never);
+    renderTransfer([ME, CY]);
+    await u.selectOptions(await screen.findByLabelText('New owner'), 'u-3');
+    await u.type(screen.getByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: TRANSFER }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['org', SHARED_ORG.id] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['org-members', SHARED_ORG.id] });
+    invalidate.mockRestore();
   });
 });
