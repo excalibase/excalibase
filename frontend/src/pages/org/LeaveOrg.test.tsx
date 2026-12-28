@@ -34,6 +34,7 @@ function serve(mine: Org[]) {
     }
     if (url === '/orgs/o1/members') return { data: [{ orgId: 'o1', userId: 'u-me', role: 'developer', email: 'me@x.test', username: 'me' }] } as never;
     if (url === '/orgs/o1/invites') return { data: [] } as never;
+    if (url === '/orgs/o2/members') return { data: [{ orgId: 'o2', userId: 'u-me', role: 'owner' }, { orgId: 'o2', userId: 'u-two', role: 'admin' }] } as never;
     return { data: { deploymentMode: 'cloud' } } as never;
   });
 }

@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { listMyOrgs, removeOrgMember } from '../../api/orgs';
+import { listMyOrgs, removeOrgMember, type OrgMember } from '../../api/orgs';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
+import { useOrgLifecycle } from '../../hooks/useDeploymentMode';
 import { timedOut } from '../../utils/requestTimeout';
 import { serverErrorMessage } from '../../utils/serverError';
 import { mayBeDone } from './useMemberChange';
@@ -14,9 +15,24 @@ const UNKNOWN = 'No clear answer came back. You may have left: reload the page b
 // The page cannot know whether either holds for this person, so it is said to everybody.
 const REFUSED_IF = 'A deny policy that limits you means an Owner has to remove you. A suspended organization cannot be left: contact support.';
 
-// Shown to the accountable owner in place of Leave. The handover is on their account page.
-export function HandOverFirst() {
-  return <>Accountable owner: <Link to="/account#delete-account" className="text-purple-400 hover:underline">hand the organization over</Link> first.</>;
+const LINK = 'text-purple-400 hover:underline';
+
+// Shown to the accountable owner in place of Leave: what they can do depends on whether anyone else is a member.
+// A pending invite is not a member. A list that is not read, or has nobody in it, says neither.
+export function AccountableOwner({ orgId, userId, members }: { readonly orgId: string; readonly userId: string; readonly members: readonly OrgMember[] | undefined }) {
+  // Only a cloud install lets an organization be deleted.
+  const { offered: mayDelete } = useOrgLifecycle();
+  const page = `/orgs/${orgId}?tab=`;
+  if (!members?.length) return <>Accountable owner: you cannot leave. <Link to={`${page}members`} className={LINK}>See its members</Link>.</>;
+  if (members.some((m) => m.userId !== userId)) {
+    return <>Accountable owner: <Link to="/account#delete-account" className={LINK}>hand the organization over</Link> first.</>;
+  }
+  return (
+    <>
+      Accountable owner, and the only member. <Link to={`${page}members`} className={LINK}>Invite somebody</Link> and hand the organization over once they join
+      {mayDelete && <>, or <Link to={`${page}settings`} className={LINK}>delete it in its settings</Link></>}.
+    </>
+  );
 }
 
 // Leaving is removing oneself. A failure is checked against the list of one's organizations: after a lost answer,

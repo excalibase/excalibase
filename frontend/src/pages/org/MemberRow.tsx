@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import type { OrgMember } from '../../api/orgs';
 import { MemberPolicies } from '../../components/iam/MemberPolicies';
-import { HandOverFirst, LeaveOrg } from './LeaveOrg';
+import { AccountableOwner, LeaveOrg } from './LeaveOrg';
 import { MemberPolicyChips } from './MemberPolicyChips';
 import type { PolicyPick } from '../../components/iam/AttachmentsPanel';
 
@@ -15,6 +15,7 @@ export interface Viewer {
   readonly isOwner: boolean;
   // The org's accountable owner, who hands the organization over before anyone changes or removes them.
   readonly accountableId: string | undefined;
+  readonly members: readonly OrgMember[];
 }
 
 // Why a row has no Remove button for someone who may remove members. The server refuses the same cases.
@@ -73,7 +74,7 @@ function ActionsCell({ member, viewer, canRemove, showAccess, busy, expanded, on
       )}
       {/* One's own row: every member may leave, whatever they may do to others. */}
       {own && !kept && <span className="ml-2"><LeaveOrg orgId={member.orgId} userId={member.userId} /></span>}
-      {(canRemove || own) && kept && <span className="ml-2 inline-block max-w-[14rem] whitespace-normal text-left text-xs text-text-secondary">{own && member.userId === viewer.accountableId ? <HandOverFirst /> : kept}</span>}
+      {(canRemove || own) && kept && <span className="ml-2 inline-block max-w-[14rem] whitespace-normal text-left text-xs text-text-secondary">{own && member.userId === viewer.accountableId ? <AccountableOwner orgId={member.orgId} userId={member.userId} members={viewer.members} /> : kept}</span>}
     </>
   );
 }

@@ -79,8 +79,9 @@ export async function getMyAccess(orgId: string): Promise<Partial<Record<OrgActi
   return data.actions;
 }
 
-export async function listOrgMembers(orgId: string): Promise<OrgMember[]> {
-  const { data } = await api.get<OrgMember[]>(`/orgs/${orgId}/members`);
+export async function listOrgMembers(orgId: string, signal?: AbortSignal): Promise<OrgMember[]> {
+  const url = `/orgs/${orgId}/members`;
+  const { data } = await (signal ? api.get<OrgMember[]>(url, { signal }) : api.get<OrgMember[]>(url));
   return data;
 }
 

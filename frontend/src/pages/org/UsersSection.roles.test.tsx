@@ -326,7 +326,8 @@ describe('a change with no clear end', () => {
       return { data: {} } as never;
     });
     await userEvent.selectOptions(box, 'viewer');
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3));
+    // The members were read once when the page opened; the second read is the one after the change.
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/orgs/o1/members')).toHaveLength(2));
     expect(box).toBeDisabled();
   });
 
