@@ -78,23 +78,43 @@ func (s *ProvisioningService) DeclareDocumentCollections(ctx context.Context, pr
 }
 
 func (s *ProvisioningService) fileDeclaration(ctx context.Context, projectID, collections string) error {
-	if s.vault == nil || s.vault.Sealed() {
-		return ErrMongoUsersUnavailable
-	}
-	inst, release, err := s.holdProject(ctx, projectID, OperationMongoUsers, requireActive)
+	inst, release, err := s.holdDocumentProject(ctx, projectID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if !inst.DocumentDB {
-		return ErrNotDocumentDBProject
+	if err := s.refuseWhileSQLIsServed(ctx, inst, collections); err != nil {
+		return err
 	}
+	return s.fileHeld(ctx, inst, collections, false)
+}
+
+// fileHeld judges and files a declaration; the caller holds the project lease.
+// switchedOff closes subscriptions even when the list no longer changes, so a
+// second try finishes a switch off.
+func (s *ProvisioningService) fileHeld(ctx context.Context, inst *domain.DatabaseInstance, collections string, switchedOff bool) error {
+	projectID := inst.ProjectID
 	if err := s.refuseOrphans(ctx, inst, collections); err != nil {
 		return err
 	}
+	narrows, err := s.narrowsWhatIsServed(projectID, collections)
+	if err != nil {
+		return err
+	}
+	return s.takingAway(ctx, projectID, narrows || switchedOff, func() error {
+		return s.writeDeclaration(ctx, projectID, collections)
+	})
+}
+
+func (s *ProvisioningService) writeDeclaration(ctx context.Context, projectID, collections string) error {
 	if err := s.vault.Put(documentCollectionsVaultPath(projectID), map[string]string{collectionsKey: collections}); err != nil {
 		return fmt.Errorf("file the declared collections of %s: %w", projectID, err)
 	}
+	return s.serveRecord(ctx, projectID, collections)
+}
+
+// serveRecord puts collections into the engine record and tells the engine.
+func (s *ProvisioningService) serveRecord(ctx context.Context, projectID, collections string) error {
 	changed, err := s.putCollectionsInRecord(projectID, collections)
 	if err != nil {
 		return err

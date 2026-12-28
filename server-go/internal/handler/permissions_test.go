@@ -97,6 +97,31 @@ func (f *fakePermissionStore) DeletePermission(_ context.Context, _, table, role
 	return nil
 }
 
+func (f *fakePermissionStore) BumpPermissionVersion(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.version++
+	return f.failWith
+}
+
+func (f *fakePermissionStore) ReplaceReadRules(_ context.Context, _, table string, rules []domain.TablePermission) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failWith != nil {
+		return f.failWith
+	}
+	for key, perm := range f.perms {
+		if perm.Table == table && perm.Operation == domain.PermissionSelect {
+			delete(f.perms, key)
+		}
+	}
+	for _, rule := range rules {
+		f.perms[rule.Table+"|"+rule.Role+"|"+rule.Operation] = rule
+	}
+	f.version++
+	return nil
+}
+
 func (f *fakePermissionStore) TrackFunction(_ context.Context, fn domain.TrackedFunction) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

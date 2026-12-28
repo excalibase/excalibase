@@ -27,7 +27,6 @@ type twoInstances struct {
 
 func newTwoInstances(t *testing.T) *twoInstances {
 	t.Helper()
-	silenceRecovererStacks(t)
 	first, url := pgstore.NewWithURL(t)
 	second, err := postgres.New(url) // a second pod booting against a migrated database
 	if err != nil {

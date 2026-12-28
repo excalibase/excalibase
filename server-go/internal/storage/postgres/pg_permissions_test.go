@@ -287,3 +287,36 @@ func TestPermissions_LegacyDropDownRecreatesEmptyStores(t *testing.T) {
 		}
 	}
 }
+
+// EXC-1372: who reads a collection is replaced in one transaction.
+func TestPermissions_ReplaceReadRulesIsAllOrNothing(t *testing.T) {
+	_, perms := permissionsStore(t)
+	ctx := context.Background()
+	for _, p := range []domain.TablePermission{
+		tablePermission("editor", "select", `{"filter":{},"columns":"*"}`), tablePermission("anon", "insert", `{"check":{}}`)} {
+		if _, err := perms.PutPermission(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []domain.TablePermission{tablePermission("anon", "select", `{"filter":{},"columns":"*"}`),
+		tablePermission("user", "select", `{"filter":{},"columns":"*"}`)}
+	if err := perms.ReplaceReadRules(ctx, permProject, ordersTable, all); err != nil {
+		t.Fatal(err)
+	}
+	before := document(t, perms, permProject)
+	if raw, _ := json.Marshal(before.Tables); before.Version != 3 || len(before.Tables) != 2 || len(before.Tables[0].Insert) == 0 {
+		t.Fatalf("version %d tables %s", before.Version, raw)
+	}
+	// The second rule breaks the transaction: nothing of it may stay.
+	broken := []domain.TablePermission{all[0], tablePermission("user", "select", `not json`)}
+	if err := perms.ReplaceReadRules(ctx, permProject, ordersTable, broken); err == nil {
+		t.Fatal("a rule that is not JSON was stored")
+	}
+	after := document(t, perms, permProject)
+	if after.Version != before.Version || len(after.Tables) != 2 || len(after.Tables[1].Select) == 0 {
+		t.Fatalf("after a failed replace: %+v", after)
+	}
+	if err := perms.BumpPermissionVersion(ctx, permProject); err != nil || document(t, perms, permProject).Version != before.Version+1 {
+		t.Fatalf("bump: %v", err)
+	}
+}

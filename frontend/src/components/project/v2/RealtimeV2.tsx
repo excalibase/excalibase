@@ -6,9 +6,11 @@ import { Alert } from '../../ui/v2/PageParts';
 import {
   useDisableAllRealtime, useDisableRealtimeTable, useEnableAllRealtime, useEnableRealtimeTable, useRealtimeTables,
 } from '../../../hooks/useRealtime';
+import { useLiveProject } from '../../../hooks/useLiveCollections';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { EmptyNote, LoadingRows, ProjectPage, ROW_CARD } from './ProjectPage';
 import { RoleGate, RoleReason } from '../../shared/RoleGate';
+import { LiveCollections } from './live/LiveCollections';
 
 type Confirm = 'enable-all' | 'disable-all' | null;
 const ENABLE_ALL = 'enable-all';
@@ -25,6 +27,7 @@ export function RealtimeV2() {
   const [search, setSearch] = useState('');
   const [onlyEnabled, setOnlyEnabled] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const live = useLiveProject(projectId);
 
   const failed = [enableTable, disableTable, enableAll, disableAll].find((mutation) => mutation.isError);
   const all = tables.data ?? [];
@@ -37,7 +40,7 @@ export function RealtimeV2() {
   return (
     <ProjectPage testId="realtime-page" title="Realtime"
       description="Stream row-level changes for the tables you opt in. Subscribers receive INSERT, UPDATE and DELETE events over WebSocket."
-      actions={(
+      actions={live.sqlReplaced ? undefined : (
         <RoleGate projectId={projectId} need="developer" what="changing realtime" quiet>
           <div className="flex gap-2">
             <button type="button" className="btn" data-testid="realtime-disable-all" disabled={enabledCount === 0 || disableAll.isPending} onClick={() => setConfirm(DISABLE_ALL)}>Disable all</button>
@@ -45,6 +48,8 @@ export function RealtimeV2() {
           </div>
         </RoleGate>
       )}>
+      {live.documents && <LiveCollections projectId={projectId} />}
+      {!live.sqlReplaced && <>
       <RoleReason projectId={projectId} need="developer" what="changing realtime" />
       <div className={`${ROW_CARD} flex flex-wrap items-center justify-between`}>
         <span className="text-sm" data-testid="realtime-counter"><b>{enabledCount}</b> of <b>{all.length}</b> tables enabled</span>
@@ -79,6 +84,7 @@ export function RealtimeV2() {
           );
         })}
       </ul>
+      </>}
       <ConfirmModal open={confirm === ENABLE_ALL} onClose={() => setConfirm(null)} confirmLabel="Enable all" loading={enableAll.isPending}
         onConfirm={() => enableAll.mutate(undefined, { onSettled: () => setConfirm(null) })}
         title="Enable realtime for all tables?"

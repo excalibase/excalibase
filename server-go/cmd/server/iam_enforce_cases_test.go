@@ -42,7 +42,6 @@ func countAdmitted(t *testing.T, harness *policyHarness, principals []principal,
 // not when the attachments cannot be read, and not when the org that owns the resource cannot.
 func TestIAMEnforcement_AStoreOutageIsA503NeverAnAllow(t *testing.T) {
 	t.Parallel()
-	silenceRecovererStacks(t)
 	for name, break_ := range map[string]func(*enforceSource){
 		"attachments": func(s *enforceSource) { s.failGrants.Store(true) },
 		"directory":   func(s *enforceSource) { s.failDirectory.Store(true) },
@@ -103,7 +102,6 @@ func enforceDenyDocument(t *testing.T, action authz.Action, resource string) []b
 // A deny on one action of one project wins over the org-wide allow of the caller's role: the developer is
 // refused that one read there and still answered as today everywhere else.
 func TestIAMEnforcement_ADenyWinsOverAnOrgWideAllow(t *testing.T) {
-	silenceRecovererStacks(t)
 	plain, plainPrincipals := policyRouter(t)
 	read, action := answeredProjectRead(t, plain, plainPrincipals)
 	source := newEnforceSource()
@@ -142,7 +140,6 @@ type pickedRow struct {
 // an allow-everything policy rightly widens an admin's credential, so those cells are left out.
 func TestIAMEnforcement_AnAllowEverythingPolicyWidensNothing(t *testing.T) {
 	t.Parallel()
-	silenceRecovererStacks(t)
 	plain, plainPrincipals := policyRouter(t)
 	encoded, err := iam.Document{Version: iam.DocumentVersion, Statements: []iam.Statement{
 		{Effect: iam.Allow, Actions: []string{"*"}, Resources: []string{"*"}},
@@ -207,7 +204,6 @@ func ownerOnly(t *testing.T, plain *policyHarness, principals []principal, c mat
 // A path with no row is refused as one that does not exist, whatever it is written like: a path the router and
 // the table would read differently matches no row either. The sink shows the gate refused it, so no handler ran.
 func TestIAMEnforcement_NoRowPathsAreNotFound(t *testing.T) {
-	silenceRecovererStacks(t)
 	harness, principals, sink := enforcedMatrix(t, newEnforceSource())
 	dev := principalNamed(t, principals, "orgDeveloper").token
 	for name, path := range map[string]string{
@@ -230,7 +226,6 @@ func TestIAMEnforcement_NoRowPathsAreNotFound(t *testing.T) {
 
 // The refusal is a plain JSON body that names nothing of the request.
 func TestIAMEnforcement_RefusalBodiesNameNothing(t *testing.T) {
-	silenceRecovererStacks(t)
 	harness, principals, _ := enforcedMatrix(t, newEnforceSource())
 	code, body := harness.request(http.MethodGet, "/api/no-such-route", principalNamed(t, principals, "orgDeveloper").token)
 	var parsed map[string]string
@@ -242,7 +237,6 @@ func TestIAMEnforcement_RefusalBodiesNameNothing(t *testing.T) {
 // A custom deny of project:UpdateSharedVariables refuses a Developer's write to the shared variables of that
 // project, whatever the role allows, and leaves an admin through to the same route.
 func TestIAMEnforcement_ADenyOfUpdateSharedVariablesRefusesADeveloper(t *testing.T) {
-	silenceRecovererStacks(t)
 	source := newEnforceSource()
 	source.extra = func(orgID, userID string) []iam.Attachment {
 		if orgID != matrixOrgA || userID != matrixDevID {

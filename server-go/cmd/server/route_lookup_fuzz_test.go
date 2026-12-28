@@ -22,7 +22,6 @@ var (
 // (chi's Find answers a partial pattern for a path that reaches a subtree and no route in it).
 func routerMux(t *testing.T) (*chi.Mux, map[string]bool) {
 	fuzzMuxOnce.Do(func() {
-		silenceRecovererStacks(t)
 		harness, _ := policyRouter(t)
 		fuzzMux = harness.router.(*chi.Mux)
 		fuzzMounted = map[string]bool{}

@@ -60,6 +60,7 @@ DELETE /api/projects/{projectId}/storage/tus
 DELETE /api/projects/{projectId}/storage/tus/*
 DELETE /api/provision/{projectId}/
 DELETE /api/provision/{projectId}/backup/schedule
+DELETE /api/provision/{projectId}/documentdb/collections/{collection}
 DELETE /api/provision/{projectId}/documentdb/users/{username}
 DELETE /api/provision/{projectId}/function-permissions/{function}/roles/{role}
 DELETE /api/provision/{projectId}/permissions/tables/{table}/roles/{role}/{operation}
@@ -249,6 +250,7 @@ GET /api/provision/{projectId}/backup/wal-lag
 GET /api/provision/{projectId}/cluster
 GET /api/provision/{projectId}/credentials
 GET /api/provision/{projectId}/documentdb/collections/
+GET /api/provision/{projectId}/documentdb/live-check
 GET /api/provision/{projectId}/documentdb/users/
 GET /api/provision/{projectId}/logs
 GET /api/provision/{projectId}/maintenance-window
@@ -606,6 +608,8 @@ PUT /api/projects/{projectId}/storage/tus
 PUT /api/projects/{projectId}/storage/tus/*
 PUT /api/provision/{projectId}/copies
 PUT /api/provision/{projectId}/documentdb/collections/
+PUT /api/provision/{projectId}/documentdb/collections/{collection}
+PUT /api/provision/{projectId}/documentdb/collections/{collection}/readers/
 PUT /api/provision/{projectId}/function-permissions/{function}/roles/{role}
 PUT /api/provision/{projectId}/maintenance-window
 PUT /api/provision/{projectId}/parameters

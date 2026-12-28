@@ -60,6 +60,15 @@ func ValidateQualifiedName(name string) error {
 	return nil
 }
 
+// A declared collection keeps its capitals (EXC-1372): database.Collection.
+var collectionPart = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}$`)
+
+// IsCollectionName reports database.collection as a declaration accepts it.
+func IsCollectionName(name string) bool {
+	database, collection, ok := strings.Cut(name, ".")
+	return ok && qualifiedPart.MatchString(database) && collectionPart.MatchString(collection)
+}
+
 // ValidateRole accepts a role a permission can name: never service, which
 // bypasses permissions altogether.
 func ValidateRole(role string) error {

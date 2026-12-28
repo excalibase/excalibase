@@ -7,9 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -65,11 +67,21 @@ func TestDocumentPermissionsAreWiredBothWays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := instances.Create(&domain.DatabaseInstance{ProjectID: "doc-proj", OrgID: "org1", Status: "ACTIVE",
-		Namespace: "org1-doc-proj", PostgresVersion: "17", DocumentDB: true, DatabaseName: "appdb"}); err != nil {
+	inst := &domain.DatabaseInstance{ProjectID: "doc-proj", OrgID: "org1", Status: "ACTIVE",
+		Namespace: "org1-doc-proj", PostgresVersion: "17", DocumentDB: true, DatabaseName: "appdb", DeploymentMode: domain.ModeK8s}
+	domain.BackfillInfra(inst)
+	if err := instances.Create(inst); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.NewProvisioningService(instances, provisioner.NewFactory(), nil)
+	// The first declaration asks the database for SQL tables (EXC-1372); this one has none.
+	kube := k8s.NewMockClient()
+	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{Infra: inst.Infra, ProjectID: inst.ProjectID, Namespace: inst.Namespace,
+		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"}})
+	cluster.Object["status"] = map[string]interface{}{"currentPrimary": inst.Infra.PostgresPrimaryPod()}
+	if err := kube.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, inst.Namespace, cluster); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewProvisioningService(instances, provisioner.NewFactory(), kube)
 	svc.SetVault(documentVault{data: map[string]map[string]string{}})
 	svc.SetFeatures(features.NewStatic())
 	store := &savedPermissions{}
