@@ -51,7 +51,24 @@ func assertNoVerifier(t *testing.T, where, text string) {
 	}
 }
 
+// serverLog is the log up to now. Its lines reach the reader late, so it writes
+// a mark first and waits for it: what was logged before the mark is then there.
 func (p *rolePostgres) serverLog(t *testing.T) string {
+	t.Helper()
+	mark := "excalibase_log_read_" + generatePassword(16)
+	p.psql(t, "DO $$ BEGIN RAISE LOG '"+mark+"'; END $$")
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if log := p.logSoFar(t); strings.Contains(log, mark) {
+			return log
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("the server log never showed its mark, so this test proves nothing")
+	return ""
+}
+
+func (p *rolePostgres) logSoFar(t *testing.T) string {
 	t.Helper()
 	reader, err := p.container.Logs(context.Background())
 	if err != nil {
@@ -63,6 +80,11 @@ func (p *rolePostgres) serverLog(t *testing.T) string {
 		t.Fatalf("read the server log: %v", err)
 	}
 	return string(body)
+}
+
+func lastLines(text string, n int) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
 // waitForStatementLogging returns once the server logs a plain statement, so a
@@ -222,14 +244,18 @@ func TestRoleSQLLockTimeoutRetryLeavesNoPasswordInTheServerLog(t *testing.T) {
 				passwords[customerOwner] = spec.adminPassword
 
 				var argv []string
+				started := time.Now()
 				err = runSuperuserRoleSQL(context.Background(), recordingExecer(pg.execer(), &argv), "app",
 					reservedSchemaFirstSQL(), mustProjectRoleSQL(t, spec, creds, "cdc_watcher_pub"))
+				took := time.Since(started)
 				if err != nil {
 					t.Fatalf("the retry did not land: %v", err)
 				}
 				log := pg.serverLog(t)
 				if !strings.Contains(log, "canceling statement due to lock timeout") {
-					t.Fatal("no lock timeout in the server log, so this test proves nothing")
+					assertNoPassword(t, "server log", log, passwords)
+					t.Fatalf("no lock timeout in the server log, so this test proves nothing; the role SQL took %s, the log ends:\n%s",
+						took, lastLines(log, 40))
 				}
 				assertNoPassword(t, "server log", log, passwords)
 				assertNoVerifier(t, "server log", log)

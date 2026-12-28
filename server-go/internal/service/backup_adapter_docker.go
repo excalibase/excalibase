@@ -330,45 +330,9 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 
 	a.noteStartSegment(ctx, inst, id)
 	key := a.objectKey(inst.ProjectID, "manual", id)
-	pr, pw := io.Pipe()
-
-	// Producer goroutine: stream basebackup into the pipe.
-	var runErr error
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer func() {
-			// Close the writer last so the uploader sees EOF.
-			if cerr := pw.Close(); cerr != nil && runErr == nil {
-				runErr = cerr
-			}
-		}()
-		runErr = a.runner.BasebackupTo(ctx, inst, pw)
-		if runErr != nil {
-			// Make the uploader's Read error out fast.
-			pw.CloseWithError(runErr)
-		}
-	}()
-
-	size, upErr := a.uploader.Upload(ctx, a.bucket, key, pr)
-	if upErr != nil {
-		// A store that refuses reads no further, and the backup would wait for ever to hand it the rest.
-		_ = pr.CloseWithError(upErr)
-	}
-	wg.Wait()
-
+	size, runErr, upErr := a.streamBackup(ctx, inst, key)
 	if upErr != nil || runErr != nil {
-		// Best-effort cleanup: drop the partial S3 object so we don't
-		// pay for orphaned bytes. Soft-fail — the record marks FAILED
-		// either way and operators can wal-g delete by hand.
-		_ = a.uploader.Delete(ctx, a.bucket, key)
-		record.Status = "FAILED"
-		_ = a.records.Save(ctx, record)
-		if runErr != nil && (upErr == nil || !errors.Is(runErr, upErr)) {
-			return BackupRef{}, fmt.Errorf("backup runner: %w", runErr)
-		}
-		return BackupRef{}, fmt.Errorf("upload: %w", upErr)
+		return BackupRef{}, a.failBackup(ctx, record, key, runErr, upErr)
 	}
 
 	// The backup is in the store, and is on record as taken before its WAL is waited for: our server may stop in
@@ -393,6 +357,42 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 		FinishedAt: time.Now().UTC().Format(time.RFC3339),
 		SizeBytes:  size,
 	}, nil
+}
+
+// streamBackup streams a base backup into key, and says what the database and the store each made of it.
+func (a *DockerBackupAdapter) streamBackup(ctx context.Context, inst *domain.DatabaseInstance, key string) (size int64, runErr, upErr error) {
+	pr, pw := io.Pipe()
+	ran := make(chan error, 1)
+	go func() {
+		err := a.runner.BasebackupTo(ctx, inst, pw)
+		// The uploader reads this error, or EOF when there is none.
+		pw.CloseWithError(err)
+		ran <- err
+	}()
+	size, upErr = a.uploader.Upload(ctx, a.bucket, key, pr)
+	if upErr != nil {
+		// A store that refuses reads no further, and the backup would wait for ever to hand it the rest.
+		_ = pr.CloseWithError(upErr)
+	}
+	return size, <-ran, upErr
+}
+
+// failBackup records a failed backup and returns why it failed.
+func (a *DockerBackupAdapter) failBackup(ctx context.Context, record *domain.BackupRecord, key string, runErr, upErr error) error {
+	// Best-effort cleanup: drop the partial S3 object so we don't
+	// pay for orphaned bytes. Soft-fail — the record marks FAILED
+	// either way and operators can wal-g delete by hand.
+	_ = a.uploader.Delete(ctx, a.bucket, key)
+	record.Status = "FAILED"
+	_ = a.records.Save(ctx, record)
+	if runErr == nil || (upErr != nil && errors.Is(runErr, upErr)) {
+		return fmt.Errorf("upload: %w", upErr)
+	}
+	// Each failed for its own reason: the database's is returned, so the store's is written here.
+	if upErr != nil && !errors.Is(upErr, runErr) {
+		log.Printf("ERROR: backup %s of %s: the store failed too: %v", record.ID, record.ProjectID, upErr)
+	}
+	return fmt.Errorf("backup runner: %w", runErr)
 }
 
 // List sources the project filter from inst.ProjectID — never from
