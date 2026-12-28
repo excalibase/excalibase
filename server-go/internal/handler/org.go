@@ -520,26 +520,6 @@ func (h *OrgHandler) UpdateOrgMemberRole(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, map[string]string{"status": "updated"})
 }
 
-func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
-	user := auth.GetUser(r.Context())
-	orgID := chi.URLParam(r, "orgId")
-
-	if !h.hasOrgPermission(r, orgID, user.ID, authz.IAMRemoveMember) {
-		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
-		return
-	}
-	if !h.orgAllowsChange(w, r, orgID) {
-		return
-	}
-
-	member := memberChange(r, orgID, user.ID)
-	if err := h.removeMember(r.Context(), member); err != nil {
-		writeOrgMemberChangeError(w, err, "failed to remove member")
-		return
-	}
-	writeJSON(w, map[string]string{"status": "removed"})
-}
-
 // --- Project Members ---
 
 // errNotOrgMember is the answer for a project member who is not in the org;
@@ -750,8 +730,9 @@ func (h *OrgHandler) denyOrgAction(w http.ResponseWriter, r *http.Request, orgID
 
 // refuseSuspendedMemberWrites answers 403 to a member's write on an org whose
 // owner is abuse-suspended, so no org route can widen or rename it (EXC-845).
-// DELETE stays open so a member can leave or clean up. Someone outside the org
-// gets the handler's own 404, which keeps the suspension from being probed.
+// DELETE passes this check for cleaning up; removing a member, oneself included,
+// is still refused in the handler. Someone outside the org gets the handler's own
+// 404, which keeps the suspension from being probed.
 func (h *OrgHandler) refuseSuspendedMemberWrites(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := auth.GetUser(r.Context())

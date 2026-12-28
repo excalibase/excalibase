@@ -6,6 +6,8 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
@@ -24,6 +26,17 @@ const (
 // memberChange names the member in the path and the caller changing them.
 func memberChange(r *http.Request, orgID, actorID string) storage.MemberChange {
 	return storage.MemberChange{OrgID: orgID, ActorID: actorID, UserID: chi.URLParam(r, paramMemberID)}
+}
+
+// isLeaving is a person removing themself, which every member may do. A key with a policy of its own is held to
+// that policy.
+func isLeaving(r *http.Request, member storage.MemberChange) bool {
+	return member.UserID == member.ActorID && !auth.GetToken(r.Context()).HasKeyPolicy()
+}
+
+func (h *OrgHandler) isMemberOf(r *http.Request, orgID, userID string) bool {
+	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
+	return err == nil && member != nil
 }
 
 // everyMember is the member rows and, as custom, the people who hold attachments without one.
@@ -61,6 +74,31 @@ func (h *OrgHandler) removeMember(ctx context.Context, member storage.MemberChan
 		return storage.ErrOrgMemberNotFound
 	}
 	return err
+}
+
+func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	orgID := chi.URLParam(r, keyOrgID)
+
+	member := memberChange(r, orgID, user.ID)
+	leaving := isLeaving(r, member)
+	if !(leaving && h.isMemberOf(r, orgID, user.ID)) && !h.hasOrgPermission(r, orgID, user.ID, authz.IAMRemoveMember) {
+		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
+		return
+	}
+	if !h.orgAllowsChange(w, r, orgID) {
+		return
+	}
+
+	if err := h.removeMember(r.Context(), member); err != nil {
+		// The only owner is the accountable one, who is told what to do about it.
+		if leaving && errors.Is(err, storage.ErrLastOwner) {
+			err = storage.ErrAccountableOwner
+		}
+		writeOrgMemberChangeError(w, err, "failed to remove member")
+		return
+	}
+	writeJSON(w, map[string]string{statusKey: "removed"})
 }
 
 // writeOrgMemberChangeError answers a refused membership change with its

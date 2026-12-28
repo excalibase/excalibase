@@ -124,7 +124,8 @@ func changePrincipalInTx(ctx context.Context, tx *sql.Tx, change principalChange
 	if err != nil {
 		return err
 	}
-	if !locked.actor.may(change.needs) {
+	// Giving up what one holds oneself needs no right over members.
+	if leaving := change.removing && change.who.ActorID == change.who.UserID; !leaving && !locked.actor.may(change.needs) {
 		return storage.ErrActorNotAllowed
 	}
 	if err := applyPrincipalChange(ctx, tx, change, locked); err != nil {

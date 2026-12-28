@@ -4,6 +4,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import { UsersSection } from './UsersSection';
 import { api } from '../../api/client';
@@ -34,7 +35,9 @@ function setup(members: OrgMember[], me: string, can: OrgAction[] = ['iam:Update
   const invalidate = vi.spyOn(client, 'invalidateQueries');
   render(
     <QueryClientProvider client={client}>
+    <MemoryRouter>
       <UsersSection orgId="o1" currentUserId={me} accountableId="boss" can={(a) => can.includes(a)} showAccess={showAccess} accessRead />
+    </MemoryRouter>
     </QueryClientProvider>,
   );
   return invalidate;
@@ -93,12 +96,12 @@ describe('a custom person who holds owner access on one project', () => {
 });
 
 describe('yourself and the only owner', () => {
-  test.each(['owner', 'admin'])('an %s has no role box or Remove on their own row', async (role) => {
+  test.each(['owner', 'admin', 'developer', 'viewer', 'custom'])('an %s has no role box or Remove on their own row, and can leave', async (role) => {
     setup([ACCOUNTABLE, person('me', role)], 'me');
     const me = within(await rowOf('me'));
     expect(me.queryByRole('combobox')).not.toBeInTheDocument();
     expect(me.queryByRole('button', { name: 'Remove me' })).not.toBeInTheDocument();
-    expect(me.getByText('You cannot remove yourself here.')).toBeInTheDocument();
+    expect(me.getByRole('button', { name: 'Leave organization' })).toBeInTheDocument();
   });
 
   test('the only owner can be neither lowered nor removed, by themselves', async () => {
@@ -106,7 +109,8 @@ describe('yourself and the only owner', () => {
     const boss = within(await rowOf('boss'));
     expect(boss.queryByRole('combobox')).not.toBeInTheDocument();
     expect(boss.queryByRole('button', { name: 'Remove boss' })).not.toBeInTheDocument();
-    expect(boss.getByText(HAND_OVER)).toBeInTheDocument();
+    expect(boss.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === HAND_OVER)).toBeInTheDocument();
+    expect(boss.queryByRole('button', { name: 'Leave organization' })).not.toBeInTheDocument();
   });
 });
 

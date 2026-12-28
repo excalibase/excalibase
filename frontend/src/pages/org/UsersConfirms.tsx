@@ -11,7 +11,7 @@ interface Props {
   readonly onCloseCancel: () => void;
 }
 
-function Points({ items }: { readonly items: readonly string[] }) {
+export function Points({ items }: { readonly items: readonly string[] }) {
   return (
     <ul className="list-disc space-y-1 pl-5 text-sm text-text-secondary">
       {items.map((item) => <li key={item}>{item}</li>)}

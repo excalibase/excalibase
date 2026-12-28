@@ -8,7 +8,7 @@ import { membersKey } from './useOrgMembers';
 const MAY_BE_DONE = 'No clear answer came back. The change may have been made: look at the list before you try again.';
 
 // No answer at all, or a gateway's in place of the server's. A timeout has its own words.
-function mayBeDone(err: unknown): boolean {
+export function mayBeDone(err: unknown): boolean {
   const status = serverErrorStatus(err);
   if (status !== undefined) return status === 502 || status === 504;
   return isAxiosError(err) && !timedOut(err);

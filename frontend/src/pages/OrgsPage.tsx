@@ -44,6 +44,11 @@ function JoinedNotice({ orgId }: { readonly orgId: string }) {
   );
 }
 
+// Said once on arrival from leaving an organization.
+function LeftNotice({ name }: { readonly name: string }) {
+  return <output data-testid="left-org" className="block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-primary">You left {name}.</output>;
+}
+
 const inviteRefusals: Record<string, string> = {
   already_member: 'You are already a member of the organization that invite was for.',
   invite_paused: 'You are signed in, but you have not joined: this organization is not taking new people at the moment. Ask the person who invited you.',
@@ -64,7 +69,7 @@ export function OrgsPage() {
   useDocumentTitle('Organizations');
   // ?new=1 (linked from the create-project form) opens the create form.
   const [searchParams] = useSearchParams();
-  const arrival = useLocation().state as { joinedOrgId?: string; inviteError?: string } | null;
+  const arrival = useLocation().state as { joinedOrgId?: string; inviteError?: string; leftOrg?: string } | null;
   const joinedOrgId = arrival?.joinedOrgId;
   const wantsCreate = searchParams.get('new') === '1';
   const [showCreate, setShowCreate] = useState(wantsCreate);
@@ -85,6 +90,7 @@ export function OrgsPage() {
         actions={canCreate ? <button type="button" className="pri" onClick={() => setShowCreate(true)}>New Organization</button> : undefined}
       />
       {joinedOrgId !== undefined && <JoinedNotice orgId={joinedOrgId} />}
+      {arrival?.leftOrg !== undefined && <LeftNotice name={arrival.leftOrg} />}
       {arrival?.inviteError !== undefined && <InviteRefusedNotice reason={arrival.inviteError} />}
       {!canCreate && (
         <p data-testid="orgs-single-org" className="text-sm text-text-secondary">

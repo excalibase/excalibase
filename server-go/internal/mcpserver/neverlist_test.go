@@ -177,6 +177,7 @@ func TestNoToolMayReachAnOrganizationsMembersOrAttachments(t *testing.T) {
 	for _, call := range []string{
 		"GET /api/orgs/o/iam/members/u/policies/", "POST /api/orgs/o/iam/members/u/policies/",
 		"DELETE /api/orgs/o/iam/members/u/policies/ViewerAccess?scope=*", "POST /api/orgs/o/members/", "PATCH /api/orgs/o/",
+		"DELETE /api/orgs/o/members/u",
 		"GET /api/orgs/o/iam/policies/p/holders",
 	} {
 		if matchesAny(allowedRoutes, call) {
