@@ -71,24 +71,13 @@ func startRuntime(t *testing.T) (baseURL string, cleanup func()) {
 		t.Skipf("deno-server/server.ts not found relative to wd=%s", mustWD(t))
 	}
 
-	// Pick a free port by binding :0 and immediately releasing.
+	// Pick a free port by binding :0 and immediately releasing: other packages' tests run a runtime at the same time.
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-
-	// Runtime reads PORT internally at 8000 by default. Our server.ts has
-	// Deno.serve({ port: 8000 }) hardcoded — so we shim via a wrapper that
-	// sets DENO_ENV and then we rewrite... actually simpler: pass PORT via env
-	// and modify server.ts to honor it. But we don't want to touch server.ts
-	// just for tests. Alternative: use the default 8000 and accept that only
-	// one integration test can run at a time.
-	//
-	// Use port 8000 as-is. Serial execution is OK for this file.
-	_ = port
-	port = 8000
 
 	secret := "integration-test-secret"
 	cmd := exec.Command(deno, "run",
@@ -97,6 +86,7 @@ func startRuntime(t *testing.T) (baseURL string, cleanup func()) {
 		serverTS,
 	)
 	cmd.Env = append(os.Environ(),
+		fmt.Sprintf("PORT=%d", port),
 		"RUNTIME_SECRET="+secret,
 		"RUNTIME_SECRET_FROM_ENV=1",
 		// The runtime refuses to start without its container's memory limit

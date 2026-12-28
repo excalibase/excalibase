@@ -13,6 +13,8 @@ interface ConfirmModalProps {
   readonly loading?: boolean;
   // Held back from confirming for a reason the caller shows in children.
   readonly confirmDisabled?: boolean;
+  // Opens with the focus on Cancel and gives it back on close, for a question a key press can raise.
+  readonly focusCancel?: boolean;
   readonly children?: ReactNode;
 }
 
@@ -27,6 +29,7 @@ export function ConfirmModal({
   destructive = false,
   loading = false,
   confirmDisabled = false,
+  focusCancel = false,
   children,
 }: ConfirmModalProps) {
   const [typed, setTyped] = useState('');
@@ -49,6 +52,14 @@ export function ConfirmModal({
   useEffect(() => {
     if (!open) release();
   }, [open]);
+
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open || !focusCancel) return undefined;
+    const before = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus();
+    return () => before?.focus();
+  }, [open, focusCancel]);
 
   const titleId = useId();
   const onCloseRef = useRef(onClose);
@@ -143,6 +154,7 @@ export function ConfirmModal({
           {/* Footer */}
           <div className="flex justify-end gap-3 px-6 pb-5">
             <button
+              ref={cancelRef}
               onClick={handleClose}
               className="px-4 py-2 text-sm font-medium rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
               data-testid="modal-cancel"

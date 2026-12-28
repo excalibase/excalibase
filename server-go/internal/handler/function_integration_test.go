@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -60,13 +61,21 @@ func startDenoRuntime(t *testing.T) (string, func()) {
 	if _, err := os.Stat(serverTS); err != nil {
 		t.Skipf("deno-server/server.ts not found at %s", serverTS)
 	}
+	// A free port: other packages' tests run a runtime at the same time.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := l.Addr().String()
+	l.Close()
+	_, port, _ := net.SplitHostPort(address)
 	secret := testE2ESecret
 	cmd := exec.Command(deno, "run",
 		"--allow-env", "--allow-net", "--allow-read",
 		"--unstable-worker-options",
 		serverTS,
 	)
-	cmd.Env = append(os.Environ(), denoRuntimeEnv("RUNTIME_SECRET="+secret, "RUNTIME_SECRET_FROM_ENV=1")...)
+	cmd.Env = append(os.Environ(), denoRuntimeEnv("PORT="+port, "RUNTIME_SECRET="+secret, "RUNTIME_SECRET_FROM_ENV=1")...)
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
@@ -75,7 +84,7 @@ func startDenoRuntime(t *testing.T) (string, func()) {
 	go io.Copy(os.Stderr, stderr)
 	go io.Copy(os.Stdout, stdout)
 
-	base := "http://127.0.0.1:8000"
+	base := "http://" + address
 	kill := func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()

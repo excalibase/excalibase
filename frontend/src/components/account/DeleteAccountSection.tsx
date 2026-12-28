@@ -4,12 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, Trash2 } from 'lucide-react';
 import { Button } from '../Button';
 import { useAuthStore } from '../../stores/auth-store';
-import { getDeletionPreview, refusedOrgs, requestAccountDeletion, type DeletionPreview, type DeletionProject } from '../../api/accountDelete';
+import { getDeletionPreview, refusedOrgs, requestAccountDeletion, type DeletionOrg, type DeletionPreview, type DeletionProject } from '../../api/accountDelete';
 import { serverErrorMessage } from '../../utils/serverError';
 import { formatInstant } from '../../utils/instant';
 import { EMPTY_REAUTH, FIELD_CLASS, ReauthFields, toProof } from './ReauthFields';
 import { AccountTimingChoice, DeleteNowWordsField, isDeleteNowWords } from './AccountTimingChoice';
-import { TransferOwnership } from './TransferOwnership';
+import { StaysOwner, TransferOwnership } from './TransferOwnership';
 
 export const DELETION_PREVIEW_KEY = ['account-deletion-preview'];
 export const SCHEDULED_PATH = '/account/delete/scheduled';
@@ -48,7 +48,13 @@ function ProjectLinks({ projects }: { readonly projects: readonly DeletionProjec
   );
 }
 
-function Blockers({ preview, twoStepOn, onChanged }: { readonly preview: DeletionPreview; readonly twoStepOn: boolean; readonly onChanged: () => void }) {
+interface BlockersProps {
+  readonly preview: DeletionPreview;
+  readonly twoStepOn: boolean;
+  readonly onHandedOver: (org: DeletionOrg) => void;
+}
+
+function Blockers({ preview, twoStepOn, onHandedOver }: BlockersProps) {
   return (
     <div data-testid="delete-blocked" className="space-y-3">
       <p className="font-medium text-text-primary">Your account cannot be deleted yet:</p>
@@ -56,7 +62,7 @@ function Blockers({ preview, twoStepOn, onChanged }: { readonly preview: Deletio
       {preview.sharedOrgs.length > 0 && (
         <div className="space-y-2">
           <p>You own organizations other people use. Hand each one to another active member first. That member becomes an Owner:</p>
-          {preview.sharedOrgs.map((org) => <TransferOwnership key={org.id} org={org} twoStepOn={twoStepOn} onTransferred={onChanged} />)}
+          {preview.sharedOrgs.map((org) => <TransferOwnership key={org.id} org={org} twoStepOn={twoStepOn} onTransferred={() => onHandedOver(org)} />)}
         </div>
       )}
       {preview.protectedProjects.length > 0 && (
@@ -138,7 +144,7 @@ function DeleteForm({ twoStepOn, onRefused }: { readonly twoStepOn: boolean; rea
   );
 }
 
-function DeletionBody({ preview, twoStepOn, refresh }: { readonly preview: DeletionPreview; readonly twoStepOn: boolean; readonly refresh: () => void }) {
+function DeletionBody({ preview, twoStepOn, refresh, onHandedOver }: BlockersProps & { readonly refresh: () => void }) {
   if (preview.pendingDueAt) {
     return (
       <p data-testid="delete-pending" className="text-text-secondary">
@@ -154,7 +160,7 @@ function DeletionBody({ preview, twoStepOn, refresh }: { readonly preview: Delet
       <WhatHappens preview={preview} />
       {preview.canDelete
         ? <DeleteForm twoStepOn={twoStepOn} onRefused={refresh} />
-        : <Blockers preview={preview} twoStepOn={twoStepOn} onChanged={refresh} />}
+        : <Blockers preview={preview} twoStepOn={twoStepOn} onHandedOver={onHandedOver} />}
     </>
   );
 }
@@ -162,12 +168,21 @@ function DeletionBody({ preview, twoStepOn, refresh }: { readonly preview: Delet
 // The danger zone of the account security page (EXC-989). 
 export function DeleteAccountSection({ twoStepOn }: { readonly twoStepOn: boolean }) {
   const preview = useQuery({ queryKey: DELETION_PREVIEW_KEY, queryFn: getDeletionPreview });
+  // Kept here: the organization leaves the list of blockers as soon as it is handed over.
+  const [handedOver, setHandedOver] = useState<readonly DeletionOrg[]>([]);
+  const onHandedOver = (org: DeletionOrg) => {
+    setHandedOver((before) => [...before, org]);
+    void preview.refetch();
+  };
   return (
     <section aria-label="Delete account" data-testid="delete-account" className="space-y-3 rounded-[10px] border border-[#6b2a2a] bg-surface-card p-4 text-sm">
       <h2 className="text-[15px] font-semibold text-bad-text">Delete account</h2>
       {preview.isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading" />}
       {preview.isError && <p role="alert" className="text-bad-text">Could not read what deleting your account would remove.</p>}
-      {preview.data && <DeletionBody preview={preview.data} twoStepOn={twoStepOn} refresh={() => void preview.refetch()} />}
+      {handedOver.map((org) => (
+        <p key={org.id} role="status" data-testid="transfer-done" className="text-text-primary">{org.name} was handed over. <StaysOwner orgId={org.id} /></p>
+      ))}
+      {preview.data && <DeletionBody preview={preview.data} twoStepOn={twoStepOn} refresh={() => void preview.refetch()} onHandedOver={onHandedOver} />}
     </section>
   );
 }

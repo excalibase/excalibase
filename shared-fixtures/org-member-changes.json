@@ -1,0 +1,17 @@
+{
+  "comment": "Who may change the role of, or remove, another person of an organization. An actor or target 'accountable' is the organization's accountable owner; 'owner' is any other Owner. The server test and the Studio test both read this.",
+  "actors": ["accountable", "owner", "admin", "developer", "viewer"],
+  "targets": ["owner", "admin", "developer", "viewer", "accountable"],
+  "mayChange": {
+    "accountable": ["owner", "admin", "developer", "viewer"],
+    "owner": ["owner", "admin", "developer", "viewer"],
+    "admin": ["admin", "developer", "viewer"],
+    "developer": [],
+    "viewer": []
+  },
+  "customComment": "A 'custom' person has no org-wide role. This one holds owner access on one project, which the list of people does not show: the page offers Remove to more people than the server lets remove them.",
+  "custom": {
+    "pageOffersRemove": ["accountable", "owner", "admin"],
+    "serverRemoves": ["accountable", "owner"]
+  }
+}
