@@ -27,7 +27,7 @@ const (
 // choose for the scheduler, a held copy among them, are left and nothing is written. With more copies nothing is
 // written, and a cluster that still reads a held copy reads the database's own settings instead.
 func HoldMySQLEvents(ctx context.Context, kube KubeClient, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
-	if copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas"); copies > 1 {
+	if copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", replicasSpecField); copies > 1 {
 		return withOwnSettings(ctx, kube, cluster)
 	}
 	own, err := NamedMySQLSettings(ctx, kube, cluster)

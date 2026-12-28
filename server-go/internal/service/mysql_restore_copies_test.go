@@ -111,23 +111,7 @@ func TestANewProjectHoldsEventsByItsOwnCopies(t *testing.T) {
 		"3 to 1 with a replay": {3, 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			lab, hour := newMySQLAdapterLab(t, sourceKeys()...), 7
-			if tc.replay {
-				shipped := newMySQLShipLab(t)
-				shipped.ship(t)
-				lab, hour = shipped.mysqlAdapterLab, 12
-			} else {
-				lab.liveSourceCluster(t)
-			}
-			giveCopies(t, lab, sourceClusterKey, tc.source)
-			lab.restoreReady(t)
-			planCopies(lab, tc.planned)
-			writes := watchWrites(lab)
-			lab.shut.statements = nil
-			req := restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(hour, 45))})
-			if _, err := lab.adapter.Restore(context.Background(), lab.source, req); err != nil {
-				t.Fatalf("Restore: %v", err)
-			}
+			lab, writes := restoreAsNew(t, tc.source, tc.planned, tc.replay)
 			own := k8s.MySQLConfigName(domain.NewInfraNames(restoredProject))
 			if tc.planned == 1 {
 				requireOwnSettings(t, lab, restoredClusterKey, own)
@@ -142,6 +126,29 @@ func TestANewProjectHoldsEventsByItsOwnCopies(t *testing.T) {
 			}
 		})
 	}
+}
+
+// restoreAsNew restores a source of that many copies into a new project whose plan runs planned copies.
+func restoreAsNew(t *testing.T, source int64, planned int, replay bool) (*mysqlAdapterLab, *clusterWrites) {
+	t.Helper()
+	lab, hour := newMySQLAdapterLab(t, sourceKeys()...), 7
+	if replay {
+		shipped := newMySQLShipLab(t)
+		shipped.ship(t)
+		lab, hour = shipped.mysqlAdapterLab, 12
+	} else {
+		lab.liveSourceCluster(t)
+	}
+	giveCopies(t, lab, sourceClusterKey, source)
+	lab.restoreReady(t)
+	planCopies(lab, planned)
+	writes := watchWrites(lab)
+	lab.shut.statements = nil
+	req := restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(hour, 45))})
+	if _, err := lab.adapter.Restore(context.Background(), lab.source, req); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	return lab, writes
 }
 
 // heldThenGrown is a database whose cluster still reads the settings with events off and now runs three copies.
