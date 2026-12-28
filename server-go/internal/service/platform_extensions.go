@@ -30,7 +30,11 @@ func (s *ProvisioningService) InstallPlatformExtension(ctx context.Context, proj
 	if !ok {
 		return ErrExtensionNotPlatform
 	}
-	return extensionError(s.runExtensionStatement(ctx, projectID, database, statement))
+	if err := s.runExtensionStatement(ctx, projectID, database, statement); err != nil {
+		return extensionError(err)
+	}
+	s.installInHelper(ctx, projectID, database, statement)
+	return nil
 }
 
 // RemovePlatformExtension drops one of them; the superuser owns it, so the

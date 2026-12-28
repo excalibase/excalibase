@@ -16,7 +16,8 @@ func TestInstallPlatformExtensionRunsTheFixedStatementOnThePrimary(t *testing.T)
 	if err := h.svc.InstallPlatformExtension(context.Background(), mongoProject, "appdb", "vector"); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.kube.ExecStdin) != 1 {
+	// The project's database, then its helper (EXC-1371).
+	if len(h.kube.ExecStdin) != 2 {
 		t.Fatalf("%d statements sent", len(h.kube.ExecStdin))
 	}
 	// One transaction: the path is set before the fixed statement, never public.
@@ -30,7 +31,7 @@ func TestInstallPlatformExtensionRunsTheFixedStatementOnThePrimary(t *testing.T)
 	if !containsCall(h.kube.Calls, "ExecInPod:"+mongoPrimary) {
 		t.Errorf("not on the primary: %v", h.kube.Calls)
 	}
-	command := h.kube.ExecCommands[len(h.kube.ExecCommands)-1]
+	command := strings.Join(h.kube.ExecCommands, "\n")
 	if !strings.Contains(command, "psql -U postgres --dbname=dbname='appdb'") {
 		t.Errorf("command %q", command)
 	}

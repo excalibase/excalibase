@@ -8,6 +8,7 @@ import type { DatabaseInstance } from '../../../types';
 import { ConnectApiCard } from './connect/ConnectApiCard';
 import { ConnectCard } from './connect/ConnectCard';
 import { ConnectionDetailsCard } from './connect/ConnectionDetailsCard';
+import { MigrationToolsCard } from './connect/MigrationToolsCard';
 import { MongoCard } from './connect/MongoCard';
 import { MysqlLine } from './connect/MysqlLine';
 import { PasswordCard } from './connect/PasswordCard';
@@ -50,6 +51,7 @@ export function DbConnectTab({ project }: { readonly project: DatabaseInstance }
         status={project.status}
         footer={mysql ? <MysqlLine projectId={project.projectId} endpoint={endpoint.data} /> : <PostgresWay named={documentDb && !endpoint.data?.singleHost}>{psql}</PostgresWay>}
       />
+      <MigrationToolsCard endpoint={endpoint.data} />
       <PasswordCard projectId={project.projectId} />
       <SshTunnelCard projectId={project.projectId} />
       <div className="empty:hidden">

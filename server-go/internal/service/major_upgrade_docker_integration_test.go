@@ -169,6 +169,12 @@ func TestSingleHostMajorUpgradeMovesTheDatabaseTo17(t *testing.T) {
 	live := newLiveUpgrade(ctx, t)
 	upgrader := live.upgrader()
 	inst, run := live.start(ctx, t)
+	// The helper database is one more database the upgrade carries (EXC-1371).
+	svc := NewProvisioningService(live.store, provisioner.NewFactory(), nil)
+	svc.SetDockerClient(live.docker)
+	if err := ensureHelperDatabase(ctx, svc.helperRunner(inst), inst.DatabaseName, inst.Username); err != nil {
+		t.Fatalf("helper database: %v", err)
+	}
 
 	if blockers, err := upgrader.Preflight(ctx, inst, "17"); err != nil || len(blockers) != 0 {
 		t.Fatalf("preflight: %v %v", blockers, err)
@@ -212,6 +218,9 @@ func TestSingleHostMajorUpgradeMovesTheDatabaseTo17(t *testing.T) {
 		t.Fatal("the tenant's login became a superuser")
 	}
 	mustExec(t, app, "INSERT INTO public.orders (item) VALUES ('after')")
+	if !scanBool(t, app, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = current_database() || '_shadow' AND datdba = current_user::regrole)") {
+		t.Fatal("the helper database did not come through the upgrade")
+	}
 
 	superuser := *live.result
 	superuser.Namespace, superuser.Username, superuser.Password = row.Namespace, "postgres", "any-password"
