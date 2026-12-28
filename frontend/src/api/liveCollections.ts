@@ -1,0 +1,39 @@
+import { api } from './client';
+import type { FieldType, IdType } from '../utils/collectionFields';
+
+// A DocumentDB project's live collections (EXC-1372).
+
+export interface DeclaredCollection {
+  name: string;
+  id?: IdType;
+  fields?: Record<string, FieldType>;
+}
+
+export interface LiveCheck {
+  database: string;
+  sqlTables: string[];
+  sqlRules: string[];
+  realtimeSetUp: boolean;
+}
+
+const base = (projectId: string) => `/provision/${encodeURIComponent(projectId)}/documentdb`;
+
+export async function getDeclaredCollections(projectId: string): Promise<DeclaredCollection[]> {
+  return (await api.get<{ collections: DeclaredCollection[] }>(`${base(projectId)}/collections/`)).data.collections;
+}
+
+export async function getLiveCheck(projectId: string): Promise<LiveCheck> {
+  return (await api.get<LiveCheck>(`${base(projectId)}/live-check`)).data;
+}
+
+export async function switchCollectionOn(projectId: string, { name, ...body }: DeclaredCollection): Promise<void> {
+  await api.put(`${base(projectId)}/collections/${encodeURIComponent(name)}`, body);
+}
+
+export async function switchCollectionOff(projectId: string, name: string): Promise<void> {
+  await api.delete(`${base(projectId)}/collections/${encodeURIComponent(name)}`);
+}
+
+export async function setUpDocumentRealtime(projectId: string, confirmRestart: boolean): Promise<void> {
+  await api.post(`${base(projectId)}/realtime`, { confirmRestart });
+}
