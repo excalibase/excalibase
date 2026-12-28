@@ -150,14 +150,14 @@ func newDocumentWire(t *testing.T) *documentWire {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"doc-proj"} {
-		if err := store.Create(&domain.DatabaseInstance{ProjectID: id, OrgID: "org1", Status: "ACTIVE", Namespace: "org1-" + id,
-			PostgresVersion: "17", DocumentDB: true, DatabaseName: "appdb"}); err != nil {
-			t.Fatal(err)
-		}
+	inst := &domain.DatabaseInstance{ProjectID: "doc-proj", OrgID: "org1", Status: "ACTIVE", Namespace: "org1-doc-proj",
+		PostgresVersion: "17", DocumentDB: true, DatabaseName: "appdb", DeploymentMode: domain.ModeK8s}
+	domain.BackfillInfra(inst)
+	if err := store.Create(inst); err != nil {
+		t.Fatal(err)
 	}
 	perms := newFakePermissionStore()
-	svc := service.NewProvisioningService(store, provisioner.NewFactory(), nil)
+	svc := service.NewProvisioningService(store, provisioner.NewFactory(), sqlDatabaseFor(t, inst))
 	svc.SetVault(newFakeVault())
 	svc.SetFeatures(features.NewStatic())
 	svc.SetDocumentPermissions(perms)

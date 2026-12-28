@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -16,6 +18,9 @@ import (
 )
 
 // EXC-930: a DocumentDB project declares its collections through the API.
+
+// sqlAnswer is what the project's database answers when asked for its SQL tables.
+var sqlAnswer string
 
 const collectionsPath = "/api/provision/doc-proj/documentdb/collections"
 
@@ -31,11 +36,14 @@ func collectionsRouterWith(t *testing.T, documentDB bool, vault vaultclient.Vaul
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Create(&domain.DatabaseInstance{ProjectID: "doc-proj", OrgID: "org1", Status: "ACTIVE",
-		Namespace: "org1-doc-proj", PostgresVersion: "17", DocumentDB: documentDB}); err != nil {
+	inst := &domain.DatabaseInstance{ProjectID: "doc-proj", OrgID: "org1", Status: "ACTIVE", DatabaseName: "app",
+		Namespace: "org1-doc-proj", PostgresVersion: "17", DocumentDB: documentDB, DeploymentMode: domain.ModeK8s}
+	domain.BackfillInfra(inst)
+	if err := store.Create(inst); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.NewProvisioningService(store, provisioner.NewFactory(), nil)
+	kube := sqlDatabaseFor(t, inst)
+	svc := service.NewProvisioningService(store, provisioner.NewFactory(), kube)
 	svc.SetVault(vault)
 	svc.SetDocumentPermissions(noPermissionDocs{})
 	r := chi.NewRouter()
@@ -98,9 +106,59 @@ func TestCollectionsNeedTheVault(t *testing.T) {
 	}
 }
 
+// sqlDatabaseFor is the project's cluster, answering the SQL table listing with sqlAnswer.
+func sqlDatabaseFor(t *testing.T, inst *domain.DatabaseInstance) *k8s.MockClient {
+	t.Helper()
+	kube := k8s.NewMockClient()
+	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{Infra: inst.Infra, ProjectID: inst.ProjectID, Namespace: inst.Namespace,
+		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"}})
+	cluster.Object["status"] = map[string]interface{}{"currentPrimary": inst.Infra.PostgresPrimaryPod()}
+	if err := kube.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, inst.Namespace, cluster); err != nil {
+		t.Fatal(err)
+	}
+	kube.ExecAnswer = func(cmd []string) (string, error) {
+		if strings.Contains(strings.Join(cmd, " "), "pg_class") {
+			return sqlAnswer, nil
+		}
+		return "", nil
+	}
+	return kube
+}
+
 // noPermissionDocs is a project with no saved permission, so a declaration leaves none orphaned.
 type noPermissionDocs struct{}
 
+func (noPermissionDocs) DeletePermission(context.Context, string, string, string, string) error {
+	return nil
+}
+
 func (noPermissionDocs) Document(context.Context, string) (*domain.PermissionDocument, error) {
 	return &domain.PermissionDocument{}, nil
+}
+
+// EXC-1372: one collection is switched on and off through its own route.
+func TestOneCollectionIsSwitchedOnAndOff(t *testing.T) {
+	r := collectionsRouter(t, true)
+	w := serveMongo(r, http.MethodPut, collectionsPath+"/orders", `{"fields":{"owner":"string"}}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"name":"orders"`) {
+		t.Fatalf("PUT %d %s", w.Code, w.Body.String())
+	}
+	if w = serveMongo(r, http.MethodDelete, collectionsPath+"/orders", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"collections":[]`) {
+		t.Fatalf("DELETE %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestOneCollectionRefusals(t *testing.T) {
+	r := collectionsRouter(t, true)
+	if w := serveMongo(r, http.MethodPut, collectionsPath+"/my-orders", `{}`); w.Code != http.StatusBadRequest {
+		t.Errorf("bad name %d %s", w.Code, w.Body.String())
+	}
+	if w := serveMongo(r, http.MethodPut, collectionsPath+"/orders", strings.Repeat(" ", 300<<10)); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("huge body %d", w.Code)
+	}
+	sqlAnswer = "table:public.customers\n"
+	t.Cleanup(func() { sqlAnswer = "" })
+	if w := serveMongo(r, http.MethodPut, collectionsPath+"/orders", `{}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "public.customers") {
+		t.Errorf("SQL in use %d %s", w.Code, w.Body.String())
+	}
 }

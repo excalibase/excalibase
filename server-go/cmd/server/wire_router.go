@@ -317,6 +317,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
 			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
 			r.With(admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
+			r.With(admin, db).Get("/documentdb/live-check", d.provHandler.GetDocumentLiveCheck)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)

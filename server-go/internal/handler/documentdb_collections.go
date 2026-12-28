@@ -19,6 +19,42 @@ const maxCollectionsBody = 256 << 10
 func (h *ProvisioningHandler) DocumentCollectionRoutes(r chi.Router) {
 	r.Get("/", h.GetDocumentCollections)
 	r.Put("/", h.PutDocumentCollections)
+	r.Put("/{collection}", h.PutDocumentCollection)
+	r.Delete("/{collection}", h.DeleteDocumentCollection)
+}
+
+// PutDocumentCollection switches one collection on (EXC-1372).
+func (h *ProvisioningHandler) PutDocumentCollection(w http.ResponseWriter, r *http.Request) {
+	body, ok := readCollectionsBody(w, r)
+	if !ok {
+		return
+	}
+	err := h.svc.SetDocumentCollection(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, "collection"), body)
+	if err != nil {
+		writeCollectionsError(w, err)
+		return
+	}
+	h.GetDocumentCollections(w, r)
+}
+
+// DeleteDocumentCollection switches one collection off and removes its rules.
+func (h *ProvisioningHandler) DeleteDocumentCollection(w http.ResponseWriter, r *http.Request) {
+	err := h.svc.RemoveDocumentCollection(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, "collection"))
+	if err != nil {
+		writeCollectionsError(w, err)
+		return
+	}
+	h.GetDocumentCollections(w, r)
+}
+
+// GetDocumentLiveCheck says what stands in the way of live collections.
+func (h *ProvisioningHandler) GetDocumentLiveCheck(w http.ResponseWriter, r *http.Request) {
+	check, err := h.svc.DocumentLiveCheck(r.Context(), chi.URLParam(r, snapshotProjectParam))
+	if err != nil {
+		writeCollectionsError(w, err)
+		return
+	}
+	writeJSON(w, check)
 }
 
 func (h *ProvisioningHandler) GetDocumentCollections(w http.ResponseWriter, r *http.Request) {
@@ -34,14 +70,8 @@ func (h *ProvisioningHandler) GetDocumentCollections(w http.ResponseWriter, r *h
 }
 
 func (h *ProvisioningHandler) PutDocumentCollections(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCollectionsBody))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			httpError(w, "the declaration is too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
+	body, ok := readCollectionsBody(w, r)
+	if !ok {
 		return
 	}
 	if err := h.svc.DeclareDocumentCollections(r.Context(), chi.URLParam(r, snapshotProjectParam), string(body)); err != nil {
@@ -49,6 +79,20 @@ func (h *ProvisioningHandler) PutDocumentCollections(w http.ResponseWriter, r *h
 		return
 	}
 	h.GetDocumentCollections(w, r)
+}
+
+func readCollectionsBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCollectionsBody))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpError(w, "the declaration is too large", http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
+		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
+		return nil, false
+	}
+	return body, true
 }
 
 func writeCollectionsError(w http.ResponseWriter, err error) {
@@ -60,7 +104,7 @@ func writeCollectionsError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrDocumentPermissionsUnavailable):
 		log.Printf("DocumentDB collections: %s", safeLog(err.Error()))
 		httpError(w, service.ErrDocumentPermissionsUnavailable.Error(), http.StatusServiceUnavailable)
-	case errors.Is(err, service.ErrNotDocumentDBProject):
+	case errors.Is(err, service.ErrNotDocumentDBProject), errors.Is(err, service.ErrSQLStillServed):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrMongoUsersUnavailable):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)

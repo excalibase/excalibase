@@ -387,6 +387,9 @@ PATCH	/api/provision/{projectId}/deletion-protection	project:SetDeletionProtecti
 POST	/api/provision/{projectId}/deletion/cancel	project:CancelDeletion	owner
 GET	/api/provision/{projectId}/documentdb/collections/	documentdb:ListDeclaredCollections	admin
 PUT	/api/provision/{projectId}/documentdb/collections/	documentdb:DeclareCollections	admin
+DELETE	/api/provision/{projectId}/documentdb/collections/{collection}	documentdb:DeclareCollections	admin
+PUT	/api/provision/{projectId}/documentdb/collections/{collection}	documentdb:DeclareCollections	admin
+GET	/api/provision/{projectId}/documentdb/live-check	documentdb:ListDeclaredCollections	admin
 POST	/api/provision/{projectId}/documentdb/realtime	documentdb:SetRealtime	admin
 GET	/api/provision/{projectId}/documentdb/users/	documentdb:ListUsers	admin
 POST	/api/provision/{projectId}/documentdb/users/	documentdb:ManageUsers	admin
