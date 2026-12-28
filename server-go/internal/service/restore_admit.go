@@ -17,6 +17,10 @@ const hbaAdmittedSQL = "SELECT count(*) = 0 FROM pg_hba_file_rules WHERE type = 
 // AdmitCustomers takes the shut lines out of the rebuilt cluster and reads that back from the instance. See
 // InPlaceCluster.
 func (a *K8sBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error {
+	// The rebuild took a while: a run that lost its project meanwhile opens nothing (EXC-1395).
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	write := func(open clusterRewrite) error { return a.rewriteCluster(ctx, inst, open) }
 	if err := sendOpening(write, k8s.WithoutUnmatchedHold); err != nil {
 		return err

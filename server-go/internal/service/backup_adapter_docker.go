@@ -65,6 +65,8 @@ type DockerBackupAdapter struct {
 	// shipping holds a lock a project: its WAL is shipped by one pass at a time,
 	// and by none while its database is being removed.
 	shipping sync.Map
+	// openings holds a turn a project: its database is not opened while it is being removed (openingTurn).
+	openings sync.Map
 
 	mu sync.RWMutex
 	// hostPorts holds each project's host port (EXC-593); nil publishes on

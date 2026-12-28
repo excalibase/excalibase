@@ -47,6 +47,19 @@ func containerSQL(dc provisioner.DockerClient, container string) superuserSQL {
 	}
 }
 
+// openingTurn holds a project's turn to open or remove its database, until done is called. One platform
+// process runs a single host, so the turn is in memory.
+func (a *DockerBackupAdapter) openingTurn(ctx context.Context, projectID string) (done func(), err error) {
+	held, _ := a.openings.LoadOrStore(projectID, make(chan struct{}, 1))
+	turn := held.(chan struct{})
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the database of %s: %w", projectID, ctx.Err())
+	}
+}
+
 // StopWrites closes the database to the network and ends the sessions that
 // were open. See DatabaseWriteStopper.
 func (a *DockerBackupAdapter) StopWrites(ctx context.Context, inst *domain.DatabaseInstance) error {
@@ -70,6 +83,11 @@ func (a *DockerBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.Dat
 	if err != nil {
 		return err
 	}
+	done, err := a.openingTurn(ctx, inst.ProjectID)
+	if err != nil {
+		return fmt.Errorf("open the database again: %w", err)
+	}
+	defer done()
 	// By name: a rebuilt database has a new container id.
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
 	if err != nil || !state.Found {

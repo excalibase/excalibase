@@ -40,12 +40,23 @@ func (a *DockerBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.D
 	if err != nil {
 		return err
 	}
+	// The same turn as the removal: a later restore's close is taken out here too, so it is not done beside one.
+	waiting, cancel := context.WithTimeout(ctx, openingWriteLimit)
+	defer cancel()
+	done, err := a.openingTurn(waiting, inst.ProjectID)
+	if err != nil {
+		return fmt.Errorf("open the rebuilt database: %w", err)
+	}
+	defer done()
 	state, err := dc.ContainerState(ctx, provisioner.DatabaseContainerName(inst.ProjectID))
 	if err != nil {
 		return err
 	}
 	if !state.Found {
 		return errNoRunningCluster
+	}
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
 	}
 	run := containerSQL(dc, state.ID)
 	if _, err := run(ctx, admitHBASQL); err != nil {

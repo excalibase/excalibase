@@ -9,6 +9,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -72,39 +73,54 @@ func mayGoOnRemoved(ctx context.Context) error {
 	return nil
 }
 
+// shutCluster is how a removal knows that a kind of cluster takes no customer's write.
+type shutCluster struct {
+	gvr  schema.GroupVersionResource
+	shut func(*unstructured.Unstructured) bool
+	// takesWrites asks the database itself, where it can be opened before its cluster says so; nil where not.
+	takesWrites func(context.Context) bool
+}
+
+var (
+	// Shut since it was made, or stopped by a restore with no copy of the platform having begun to open it since.
+	shutMySQL = shutCluster{gvr: k8s.MOCOClusterGVR, shut: func(live *unstructured.Unstructured) bool {
+		return k8s.ShutForRestore(live) || k8s.RestoreStoppedWrites(live) && !k8s.WritesReopening(live)
+	}}
+	// Postgres and DocumentDB: closed by this restore, or rebuilt by one and admitted to nobody.
+	shutCNPG = shutCluster{gvr: k8s.CNPGClusterGVR, shut: func(live *unstructured.Unstructured) bool {
+		_, closed := k8s.WithoutRestoreClosed(live)
+		_, held := k8s.WithoutUnmatchedHold(live)
+		return closed || held
+	}}
+)
+
 // deleteShut removes the cluster only as it was read: shut, and with the run still holding the project. A
-// write since then, an opening among them, refuses the delete and everything is looked at again. takesWrites
-// asks the database itself, unless the cluster was shut since it was made: that one opens only through the cluster.
-func deleteShut(ctx context.Context, kube k8s.KubeClient, namespace, name string, takesWrites func(context.Context) bool) error {
+// write since then, an opening among them, refuses the delete and everything is looked at again. A cluster that
+// was shut since it was made opens only through the cluster, so its database is not asked.
+func deleteShut(ctx context.Context, kube k8s.KubeClient, kind shutCluster, namespace, name string) error {
 	var err error
 	for range clusterWriteAttempts {
 		var live *unstructured.Unstructured
-		live, err = readCluster(ctx, kube, k8s.MOCOClusterGVR, namespace, name)
+		live, err = readCluster(ctx, kube, kind.gvr, namespace, name)
 		if err != nil || live == nil {
 			return err
 		}
 		standing := inRun(ctx) && live.GetDeletionTimestamp() == nil
-		if standing && !k8s.ShutForRestore(live) && takesWrites(ctx) {
+		if standing && kind.takesWrites != nil && !k8s.ShutForRestore(live) && kind.takesWrites(ctx) {
 			return errDatabaseNotShut
 		}
 		if err = mayGoOn(ctx); err != nil {
 			return err
 		}
-		if standing && mayTakeWrites(live) {
+		if standing && !kind.shut(live) {
 			return errDatabaseNotShut
 		}
-		if err = kube.DeleteCRDUnchanged(ctx, k8s.MOCOClusterGVR, namespace, live); !apierrors.IsConflict(err) {
+		if err = kube.DeleteCRDUnchanged(ctx, kind.gvr, namespace, live); !apierrors.IsConflict(err) {
 			return err
 		}
 		log.Printf("in-place restore: cluster %s was written while it was being removed; reading it again", name)
 	}
 	return err
-}
-
-// mayTakeWrites says the cluster is not held closed: neither shut since it was made, nor stopped by a restore
-// with no copy of the platform having begun to open it since.
-func mayTakeWrites(cluster *unstructured.Unstructured) bool {
-	return !k8s.ShutForRestore(cluster) && (!k8s.RestoreStoppedWrites(cluster) || k8s.WritesReopening(cluster))
 }
 
 // openingWriteLimit bounds the tries of the one write that opens a rebuilt database, openingTryLimit each try.

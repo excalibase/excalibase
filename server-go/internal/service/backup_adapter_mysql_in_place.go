@@ -330,9 +330,9 @@ func (a *MySQLBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain.
 // restore Job are gone: the replacement takes the same names.
 func (a *MySQLBackupAdapter) removeCluster(ctx context.Context, inst *domain.DatabaseInstance) error {
 	name := k8s.MySQLClusterName(inst.Infra)
-	remove := func(ctx context.Context) error {
-		return deleteShut(ctx, a.kube, inst.Namespace, name, func(ctx context.Context) bool { return a.takesWrites(ctx, inst) })
-	}
+	kind := shutMySQL
+	kind.takesWrites = func(ctx context.Context) bool { return a.takesWrites(ctx, inst) }
+	remove := func(ctx context.Context) error { return deleteShut(ctx, a.kube, kind, inst.Namespace, name) }
 	if err := deleteClusterBy(ctx, a.kube, a.poller, k8s.MOCOClusterGVR, inst.Namespace, name, remove); err != nil {
 		return err
 	}
