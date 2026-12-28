@@ -49,6 +49,8 @@ func (a *MySQLBackupAdapter) keepReplayRoom(ctx context.Context, inst *domain.Da
 // purgeApplied removes from every instance what all of them have applied. A failure only leaves the
 // files where they are: the replay goes on.
 func (a *MySQLBackupAdapter) purgeApplied(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) {
+	ctx, cancel := context.WithTimeout(ctx, orDefault(a.replayExecLimit, mysqlReplayExecLimit))
+	defer cancel()
 	pods, executed, err := a.executedByEveryCopy(ctx, inst, cluster)
 	for i := 0; err == nil && i < len(pods); i++ {
 		err = a.purgePod(ctx, inst.Namespace, pods[i], executed)

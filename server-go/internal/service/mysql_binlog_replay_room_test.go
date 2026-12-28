@@ -19,6 +19,11 @@ type replayingPods struct {
 }
 
 func (r *replayingPods) StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	if cmd[0] == "sh" {
+		// The script's word, asked for once the exec has ended: these replays succeed.
+		_, err := io.WriteString(stdout, "state=ok\n")
+		return err
+	}
 	if cmd[0] == "bash" {
 		if _, err := io.Copy(io.Discard, stdin); err != nil {
 			return err

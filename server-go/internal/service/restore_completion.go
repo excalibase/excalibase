@@ -124,6 +124,10 @@ func failRestore(ctx context.Context, pc *provisioner.ProvisionContext, store st
 	if errors.Is(err, ErrRestoreTargetNotReached) {
 		return ErrRestoreTargetNotReached
 	}
+	// And a replay that stopped: a backup's own time works without one.
+	if errors.Is(err, ErrReplayStalled) {
+		return ErrReplayStalled
+	}
 	// So is the plan having no room left for the copy (EXC-639).
 	var limit *OrgProjectLimitError
 	if errors.As(err, &limit) {

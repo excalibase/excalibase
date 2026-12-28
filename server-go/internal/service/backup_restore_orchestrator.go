@@ -714,7 +714,7 @@ var publicRestoreFailures = []error{
 	// A copy's own words come first: its cause may wrap another public error.
 	ErrCopyBackupFailed,
 	ErrRestoreNotObserved, ErrRestoreTargetDeleting, ErrRestoreTargetInFuture,
-	ErrRestoreTargetNotArchived, ErrRestoreTargetNotReached, ErrRestoreBackupUnusable,
+	ErrRestoreTargetNotArchived, ErrRestoreTargetNotReached, ErrRestoreBackupUnusable, ErrReplayStalled,
 	ErrRestoreTargetNoBackup, ErrRestoreBackupOffHistory,
 	ErrRestoreDiskAbovePlan, ErrBackupStorageNotConfigured, ErrNotEnoughCapacity, storagebudget.ErrCountFailed,
 	ErrInPlaceRestoreUnsupported, ErrInPlaceNoBackups, ErrProjectOperationRunning,

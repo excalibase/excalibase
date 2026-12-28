@@ -80,6 +80,8 @@ type MySQLClusterOpts struct {
 	// KeepServerExpiry is a cluster made before disk room: nothing purges it, so
 	// MySQL goes on expiring its own binary logs.
 	KeepServerExpiry bool
+	// ShutForRestore creates the cluster closed to customers until a restore admits them (WithRestoreShut).
+	ShutForRestore bool
 }
 
 // MySQLClusterName is the project's MySQLCluster.
@@ -168,6 +170,9 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 	sized, err := applyMySQLPlan(cluster, opts.Tier, opts.Tier.StorageSize, opts.StorageClass)
 	if err != nil {
 		return nil, err
+	}
+	if opts.ShutForRestore {
+		return WithRestoreShut(sized), nil
 	}
 	return sized, nil
 }

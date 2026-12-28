@@ -646,10 +646,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	if err := r.finishedRepairingCapture(ctx, inst, safety, err); err != nil {
 		return err
 	}
-	answer := RestorePutBackFormat
-	if errors.Is(cause, ErrRestoreTargetNotReached) {
-		answer = RestorePointNotFoundFormat
-	}
+	answer := putBackAnswer(cause)
 	return &InPlaceRestoreError{
 		Public: withCheckedCopy(fmt.Sprintf(answer, safety.takenAt.Format(time.RFC3339), safety.id), kept),
 		Cause:  cause,

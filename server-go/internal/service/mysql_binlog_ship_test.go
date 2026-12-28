@@ -92,6 +92,10 @@ type fakeMOCOPods struct {
 	flushes  int
 	replays  []string
 	replayed []string
+	// steps is what was asked of the pods, in order; scheduler is what it answers for event_scheduler, ON when unset.
+	steps     []string
+	scheduler string
+	onReplay  func()
 	// cutAfter is how much of a file one read returns before the stream ends, reporting success,
 	// as client-go does for a slow reader; 0 is the whole file. stallAt ends every read there.
 	cutAfter int
@@ -119,6 +123,15 @@ func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container strin
 	if container != "mysqld" {
 		return fmt.Errorf("exec in container %s", container)
 	}
+	if strings.Contains(strings.Join(cmd, " "), "# "+mysqlReplayLookName) {
+		// The script's own word on a replay: it failed where the replay is made to fail.
+		said := "state=ok\n"
+		if p.failOn == "mysqlbinlog" {
+			said = "state=failed\n"
+		}
+		_, err := io.WriteString(stdout, said)
+		return err
+	}
 	script := strings.Join(cmd, " ")
 	var input string
 	if stdin != nil && !strings.Contains(script, "mysqlbinlog") {
@@ -128,9 +141,18 @@ func (p *fakeMOCOPods) answer(_ context.Context, namespace, pod, container strin
 	if p.failOn != "" && strings.Contains(script, p.failOn) {
 		return errors.New("command terminated with exit code 1")
 	}
+	if input != "" {
+		p.steps = append(p.steps, input)
+	} else if strings.Contains(script, "mysqlbinlog") {
+		p.steps = append(p.steps, script)
+	}
 	switch {
 	case input == mysqlSchedulerSQL:
-		_, err := io.WriteString(stdout, "ON\n")
+		said := p.scheduler
+		if said == "" {
+			said = "ON"
+		}
+		_, err := io.WriteString(stdout, said+"\n")
 		return err
 	case strings.Contains(input, "offline_mode = ON"):
 		_, err := io.WriteString(stdout, "1\tOFF\t0\t2\n")
@@ -208,6 +230,9 @@ func (p *fakeMOCOPods) tail(cmd []string, stdout io.Writer) error {
 
 func (p *fakeMOCOPods) replay(pod, script string, stdin io.Reader) error {
 	p.replays = append(p.replays, pod+": "+script)
+	if p.onReplay != nil {
+		p.onReplay()
+	}
 	entries := tar.NewReader(stdin)
 	for {
 		header, err := entries.Next()

@@ -185,7 +185,7 @@ func (p *MySQLProvisioner) ProvisionWithRollback(ctx context.Context, req domain
 func (p *MySQLProvisioner) createDatabase(ctx context.Context, namespace, projectID, database string, pc *ProvisionContext) (*ProvisioningResult, error) {
 	pc.SetStage(domain.StageCredentialGeneration)
 	pc.SetStep("create database " + database)
-	if _, err := p.query(ctx, namespace, projectID, "CREATE DATABASE IF NOT EXISTS `"+database+"`"); err != nil {
+	if _, err := p.query(ctx, namespace, projectID, "CREATE DATABASE IF NOT EXISTS `"+database+"`", p.statementTimeout); err != nil {
 		return nil, pc.Fail(fmt.Errorf("create database %s: %w", database, err))
 	}
 	pc.SetStage(domain.StageCompleted)
@@ -229,13 +229,18 @@ func (p *MySQLProvisioner) applyCluster(ctx context.Context, opts k8s.MySQLClust
 	return nil
 }
 
-// query runs one statement on the primary as MOCO's admin over the socket.
-func (p *MySQLProvisioner) query(ctx context.Context, namespace, projectID, statement string) (string, error) {
+// query runs one statement on the primary as MOCO's admin over the socket, waited for no longer than limit: the
+// waits that poll it look at their own budget only between calls (EXC-1260).
+func (p *MySQLProvisioner) query(ctx context.Context, namespace, projectID, statement string, limit time.Duration) (string, error) {
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return "", fmt.Errorf("read MySQL cluster: %w", err)
 	}
-	cmd := []string{"mysql", "--defaults-extra-file=" + mysqlAdminCnf, "--batch", "--skip-column-names", "-e", statement}
+	// The client in the pod ends with the wait too, so a give-up leaves no mysql process behind.
+	cmd := []string{timeoutCommand, strconv.Itoa(int(limit.Seconds()) + statementClientGraceSeconds), mysqlClient,
+		"--defaults-extra-file=" + mysqlAdminCnf, mysqlBatchFlag, mysqlSkipNamesFlag, "-e", statement}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	return p.client.ExecInPod(ctx, namespace, k8s.MySQLPrimaryPod(cluster), mysqlContainer, cmd)
 }
 
@@ -339,7 +344,7 @@ func (p *MySQLProvisioner) serving(ctx context.Context, namespace, projectID str
 		(instances > 1 && !k8s.MySQLClusterHealthy(cluster)) {
 		return false, nil
 	}
-	out, err := p.query(ctx, namespace, projectID, "SELECT 1")
+	out, err := p.query(ctx, namespace, projectID, answersStatement, p.probeTimeout)
 	if err != nil {
 		return false, nil
 	}

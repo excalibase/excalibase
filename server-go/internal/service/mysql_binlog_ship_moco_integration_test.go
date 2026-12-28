@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/objectcreds"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -152,6 +153,8 @@ type mocoLab struct {
 	count string
 	// restoreMemory is the restored database's memory, 1Gi when empty.
 	restoreMemory string
+	// restoreCopies is the restored database's copies, one when zero.
+	restoreCopies int
 	// mocoAlone allows a restore that MOCO's own replay reaches, with no shipped tail.
 	mocoAlone bool
 }
@@ -280,9 +283,9 @@ func (lab *mocoLab) requireHealthy(ctx context.Context, t *testing.T) {
 	}
 }
 
-// restoreAndCount restores into a new namespace at point as Restore does,
-// with the bucket's own keys, and counts the rows.
-func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag string, point time.Time, want int) {
+// restoreAndCount restores into a new project at point by the product's own path (createRestoredCluster,
+// then awaitCopy), with the bucket's own keys, and counts the rows. It returns the new project.
+func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag string, point time.Time, want int) string {
 	t.Helper()
 	backups, marks, err := lab.adapter.catalog(ctx, lab.inst)
 	if err != nil {
@@ -298,26 +301,21 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 	project := lab.project + tag
 	namespace := "org1-" + project
 	t.Cleanup(func() { lab.cleanup(t, namespace) })
-	if err := lab.client.CreateProjectNamespace(ctx, namespace, "org1"); err != nil {
-		t.Fatal(err)
-	}
-	lab.writeStaticAccess(t, namespace, k8s.MySQLRestoreSourceAccessName)
 	image, _ := config.MySQLImage(config.DefaultMySQLVersion())
 	memory := "1Gi"
 	if lab.restoreMemory != "" {
 		memory = lab.restoreMemory
 	}
-	opts := k8s.MySQLClusterOpts{ProjectID: project, Namespace: namespace, Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", CPU: "0.5", Memory: memory}, Image: image}
-	source := k8s.MySQLRestoreSource{Namespace: lab.namespace, ProjectID: lab.project, Point: mocoPoint, CredentialsSecret: k8s.MySQLRestoreSourceAccessName}
-	job := k8s.MySQLBackupOpts{ProjectID: project, Namespace: namespace, Plan: opts.Tier, Disk: "2Gi", Store: lab.mysql.BackupStore(lab.store)}
-	if err := lab.mysql.ApplyRestoredCluster(ctx, opts, source, job); err != nil {
-		t.Fatalf("ApplyRestoredCluster: %v", err)
+	target := mysqlRestoreTarget{project: project, namespace: namespace, point: mocoPoint, tail: tail, image: image,
+		plan:  RestorePlan{Tier: lab.inst.Tier, Config: config.TierConfig{Instances: max(lab.restoreCopies, 1), StorageSize: "2Gi", CPU: "0.5", Memory: memory}},
+		store: lab.store}
+	lab.issueSourceCredentials(ctx, t, &target)
+	if err := lab.adapter.createRestoredCluster(ctx, provisioner.NewProvisionContext(nil, nil), lab.inst, target); err != nil {
+		t.Fatalf("createRestoredCluster: %v", err)
 	}
-	if err := lab.mysql.AwaitRestored(ctx, lab.adapter.poller, namespace, project, 1); err != nil {
-		t.Fatalf("AwaitRestored: %v", err)
-	}
-	if err := lab.adapter.replayTail(ctx, namespace, project, tail); err != nil {
-		t.Fatalf("replayTail: %v", err)
+	row := mysqlRestoredRow(lab.inst, domain.RestoreRequest{TargetProjectID: project, NewProjectName: project}, target)
+	if err := lab.adapter.awaitCopy(ctx, row, target); err != nil {
+		t.Fatalf("awaitCopy: %v", err)
 	}
 	count := lab.count
 	if count == "" {
@@ -327,6 +325,28 @@ func (lab *mocoLab) restoreAndCount(ctx context.Context, t *testing.T, tag strin
 		t.Fatalf("restored to %s: %s rows, want %d", point, got, want)
 	}
 	t.Logf("restored to %s: %d rows", point.Format(time.RFC3339), want)
+	return project
+}
+
+// issueSourceCredentials gives the restore temporary read-only keys as the product does; the store's
+// token service is asked from here, the job reaches the store by its address in the cluster.
+func (lab *mocoLab) issueSourceCredentials(ctx context.Context, t *testing.T, target *mysqlRestoreTarget) {
+	t.Helper()
+	issuer, err := NewBackupCredentialIssuer(BackupCredentialIssuerConfig{Minter: objectcreds.STSMinter{},
+		OpenStore: AWSObjectDeleterFactory(true), TTL: 6 * time.Hour, SourceTTL: 6 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab.adapter.creds = issuer
+	host := *lab.store
+	host.Endpoint = os.Getenv("MOCO_IT_S3_HOST")
+	asked := *target
+	asked.store = &host
+	if err := lab.adapter.issueRestoreCredentials(ctx, lab.inst, &asked); err != nil {
+		t.Fatalf("issue the restore's keys: %v", err)
+	}
+	asked.sourceCreds.Endpoint = lab.store.Endpoint
+	target.sourceCreds = asked.sourceCreds
 }
 
 // cleanup removes a namespace, or keeps it to read after a failure.
