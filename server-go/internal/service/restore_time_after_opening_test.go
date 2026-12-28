@@ -218,44 +218,47 @@ func restoreAsJob(o pgOpened, id string, from, to time.Time) domain.RestoreJob {
 func TestTheWholeWayThroughThreeRestores(t *testing.T) {
 	forEachPgType(t, func(t *testing.T, documentDB bool) {
 		for name, putBack := range map[string]bool{"second completes": false, "second is put back and finished": true} {
-			t.Run(name, func(t *testing.T) {
-				o := newPgOpened(t, documentDB)
-				o.probeErrs = []error{errInjectedStop}
-				jobs := []domain.RestoreJob{restoreAsJob(o, "job-1", decDay(12, 0), decDay(12, 12))}
-				o.pass(context.Background())
-				requirePgRunning(t, o)
-				born := []time.Time{decDay(12, 2), decDay(15, 3)}
-				if putBack {
-					o.replaceErrs, o.probeErrs = []error{errors.New("never became ready")}, []error{errInjectedStop}
-					born = append(born, decDay(15, 10))
-				}
-				jobs = append(jobs, restoreAsJob(o, "job-2", decDay(15, 0), decDay(15, 12)))
-				o.pass(context.Background())
-				requirePgRunning(t, o)
-				o.replaceErrs, o.probeErrs = []error{notReplaced(errInjectedStop), errInjectedStop}, nil
-				jobs = append(jobs, endedJob("job-3", notPutBackReason, decDay(18, 0), decDay(18, 12)))
-				born = append(born, decDay(18, 3))
-				row := stopRowOf(t, o.inPlaceWorld)
-				// The pass wrote its own clock; the jobs here are on the test's day.
-				finished := map[string]time.Time{}
-				for id := range finishedRestores(row.RollbackLog) {
-					finished[id] = decDay(15, 13)
-				}
-				want := []string{"job-1", "job-2"}
-				if got := slices.Sorted(maps.Keys(finished)); !slices.Equal(got, want) {
-					t.Fatalf("finished %v, records %s", got, row.RollbackLog)
-				}
-				log := finishedLog(t, finished)
-				refused := []time.Time{decDay(18, 5)}
-				if putBack {
-					refused = append(refused, decDay(15, 5))
-				}
-				requireTimes(t, func(at time.Time) error {
-					return askTime(t, domain.StatusRestoring, log, jobs, at, born...)
-				}, []time.Time{decDay(12, 30), decDay(14, 59), decDay(17, 0)}, refused)
-			})
+			t.Run(name, func(t *testing.T) { threeRestores(t, documentDB, putBack) })
 		}
 	})
+}
+
+func threeRestores(t *testing.T, documentDB, putBack bool) {
+	t.Helper()
+	o := newPgOpened(t, documentDB)
+	o.probeErrs = []error{errInjectedStop}
+	jobs := []domain.RestoreJob{restoreAsJob(o, "job-1", decDay(12, 0), decDay(12, 12))}
+	o.pass(context.Background())
+	requirePgRunning(t, o)
+	born := []time.Time{decDay(12, 2), decDay(15, 3)}
+	if putBack {
+		o.replaceErrs, o.probeErrs = []error{errors.New("never became ready")}, []error{errInjectedStop}
+		born = append(born, decDay(15, 10))
+	}
+	jobs = append(jobs, restoreAsJob(o, "job-2", decDay(15, 0), decDay(15, 12)))
+	o.pass(context.Background())
+	requirePgRunning(t, o)
+	o.replaceErrs, o.probeErrs = []error{notReplaced(errInjectedStop), errInjectedStop}, nil
+	jobs = append(jobs, endedJob("job-3", notPutBackReason, decDay(18, 0), decDay(18, 12)))
+	born = append(born, decDay(18, 3))
+	row := stopRowOf(t, o.inPlaceWorld)
+	// The pass wrote its own clock; the jobs here are on the test's day.
+	finished := map[string]time.Time{}
+	for id := range finishedRestores(row.RollbackLog) {
+		finished[id] = decDay(15, 13)
+	}
+	want := []string{"job-1", "job-2"}
+	if got := slices.Sorted(maps.Keys(finished)); !slices.Equal(got, want) {
+		t.Fatalf("finished %v, records %s", got, row.RollbackLog)
+	}
+	log := finishedLog(t, finished)
+	refused := []time.Time{decDay(18, 5)}
+	if putBack {
+		refused = append(refused, decDay(15, 5))
+	}
+	requireTimes(t, func(at time.Time) error {
+		return askTime(t, domain.StatusRestoring, log, jobs, at, born...)
+	}, []time.Time{decDay(12, 30), decDay(14, 59), decDay(17, 0)}, refused)
 }
 
 // A run that closes its project says so in the same write: a server that stops before the job is ended, and is
