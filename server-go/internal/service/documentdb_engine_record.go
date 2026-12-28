@@ -385,10 +385,16 @@ func (s *ProvisioningService) syncRecord(ctx context.Context, projectID string, 
 	if maps.Equal(updated, filed) {
 		return DocumentRecordUnchanged, nil
 	}
-	if err := s.vault.Put(documentRecordVaultPath(projectID), updated); err != nil {
-		return "", fmt.Errorf("update the engine record of %s: %w", projectID, err)
+	err := s.takingAway(ctx, projectID, takesAway(filed[domain.CredentialCollectionsKey], collections), func() error {
+		if err := s.vault.Put(documentRecordVaultPath(projectID), updated); err != nil {
+			return fmt.Errorf("update the engine record of %s: %w", projectID, err)
+		}
+		s.announceCredentialRotation(ctx, projectID, domain.DocumentRecordCredential)
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
-	s.announceCredentialRotation(ctx, projectID, domain.DocumentRecordCredential)
 	return DocumentRecordUpdated, nil
 }
 

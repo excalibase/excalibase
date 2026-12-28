@@ -385,11 +385,12 @@ POST	/api/provision/{projectId}/credentials/rotate	database:RotateCredentials	ad
 POST	/api/provision/{projectId}/database	database:AddToProject	admin
 PATCH	/api/provision/{projectId}/deletion-protection	project:SetDeletionProtection	owner
 POST	/api/provision/{projectId}/deletion/cancel	project:CancelDeletion	owner
-GET	/api/provision/{projectId}/documentdb/collections/	documentdb:ListDeclaredCollections	admin
+GET	/api/provision/{projectId}/documentdb/collections/	documentdb:ListDeclaredCollections	developer
 PUT	/api/provision/{projectId}/documentdb/collections/	documentdb:DeclareCollections	admin
 DELETE	/api/provision/{projectId}/documentdb/collections/{collection}	documentdb:DeclareCollections	admin
 PUT	/api/provision/{projectId}/documentdb/collections/{collection}	documentdb:DeclareCollections	admin
-GET	/api/provision/{projectId}/documentdb/live-check	documentdb:ListDeclaredCollections	admin
+PUT	/api/provision/{projectId}/documentdb/collections/{collection}/readers/	database:SetPermission	developer
+GET	/api/provision/{projectId}/documentdb/live-check	documentdb:ListDeclaredCollections	developer
 POST	/api/provision/{projectId}/documentdb/realtime	documentdb:SetRealtime	admin
 GET	/api/provision/{projectId}/documentdb/users/	documentdb:ListUsers	admin
 POST	/api/provision/{projectId}/documentdb/users/	documentdb:ManageUsers	admin

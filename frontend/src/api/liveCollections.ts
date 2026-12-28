@@ -12,7 +12,9 @@ export interface DeclaredCollection {
 export interface LiveCheck {
   database: string;
   sqlTables: string[];
-  sqlRules: string[];
+  /** tables an edge function made. */
+  edgeTables: string[];
+  sqlFunctions: string[];
   realtimeSetUp: boolean;
 }
 
@@ -32,6 +34,13 @@ export async function switchCollectionOn(projectId: string, { name, ...body }: D
 
 export async function switchCollectionOff(projectId: string, name: string): Promise<void> {
   await api.delete(`${base(projectId)}/collections/${encodeURIComponent(name)}`);
+}
+
+export type ReadersChoice = 'nobody' | 'users' | 'public';
+
+// The server works out the rules from what is stored now.
+export async function setCollectionReaders(projectId: string, name: string, readers: ReadersChoice): Promise<void> {
+  await api.put(`${base(projectId)}/collections/${encodeURIComponent(name)}/readers/`, { readers });
 }
 
 export async function setUpDocumentRealtime(projectId: string, confirmRestart: boolean): Promise<void> {

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getDeclaredCollections, getLiveCheck, setUpDocumentRealtime, switchCollectionOff, switchCollectionOn,
-  type DeclaredCollection,
+  setCollectionReaders, type DeclaredCollection, type ReadersChoice,
 } from '../api/liveCollections';
 import { useProjectIsDocumentDB } from './useDocuments';
 import { useProjectGate } from './useProjectGate';
@@ -48,10 +48,19 @@ export function useSwitchOff(projectId: string) {
   });
 }
 
+export function useSetReaders(projectId: string, name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (readers: ReadersChoice) => setCollectionReaders(projectId, name, readers),
+    // What the page shows is what the server holds, whether or not it agreed.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['permissions', projectId] }),
+  });
+}
+
 /** documents: the project has a collections panel. sqlReplaced: a collection is live, so SQL tables are not served. */
 export function useLiveProject(projectId: string) {
   const documents = useProjectIsDocumentDB(projectId).data === true;
-  const { allowed } = useProjectGate(projectId, 'admin', 'switching live collections');
+  const { allowed } = useProjectGate(projectId, 'developer', 'reading live collections');
   const declared = useDeclaredCollections(projectId, documents && allowed);
   return { documents, sqlReplaced: documents && (declared.data?.length ?? 0) > 0 };
 }

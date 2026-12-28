@@ -29,8 +29,11 @@ function Blocked({ check }: { readonly check: LiveCheck }) {
     <div role="alert" className="rounded-lg border border-warn-border bg-warn-surface p-3 text-[13px]" data-testid="live-blocked">
       <p className="font-semibold">Live collections cannot be switched on yet: this project&apos;s API still serves SQL.</p>
       {check.sqlTables.length > 0 && <p>Tables: {check.sqlTables.join(', ')}</p>}
-      {check.sqlRules.length > 0 && <p>Rules: {check.sqlRules.join(', ')}</p>}
-      <p>The first collection would take them out of the API. Drop or move them and remove their rules, or keep your documents in a separate project.</p>
+      {check.sqlFunctions.length > 0 && <p>Tracked functions: {check.sqlFunctions.join(', ')}</p>}
+      {check.edgeTables.length > 0 && <p>Tables an edge function made: {check.edgeTables.join(', ')}. They hold that function&apos;s data.</p>}
+      <p>The first collection would take all of these out of the API.</p>
+      {check.sqlTables.length + check.sqlFunctions.length > 0 && <p>Drop or move your own tables and untrack your functions, or keep your documents in a separate project.</p>}
+      {check.edgeTables.length > 0 && <p>With an edge function&apos;s tables, keep your documents in a separate project.</p>}
     </div>
   );
 }
@@ -70,7 +73,7 @@ function Collections({ projectId, check, declared }: { readonly projectId: strin
   if (existing.isError) return <ErrorState title="The collections could not be read" onRetry={() => void existing.refetch()}>{serverErrorMessage(existing.error, 'Nothing was changed.')}</ErrorState>;
   if (!existing.data) return <LoadingRows label="Loading collections" />;
   const rows = rowsOf(existing.data.filter((c) => c.type !== 'view').map((c) => c.name), declared);
-  const blocked = declared.length === 0 && check.sqlTables.length + check.sqlRules.length > 0;
+  const blocked = declared.length === 0 && check.sqlTables.length + check.edgeTables.length + check.sqlFunctions.length > 0;
   return (
     <>
       {blocked && <Blocked check={check} />}
@@ -87,7 +90,7 @@ function Collections({ projectId, check, declared }: { readonly projectId: strin
       <ConfirmModal open={turningOff !== null} onClose={() => setTurningOff(null)} destructive confirmLabel="Switch off" loading={switchOff.isPending}
         onConfirm={() => switchOff.mutate(turningOff ?? '', { onSettled: () => setTurningOff(null) })}
         title={`Switch off ${turningOff ?? ''}?`}
-        message={`Subscribers stop receiving its changes, it leaves the API and its read rules are removed. The documents stay.${declared.length === 1 ? ' It is the last live collection, so the API serves SQL tables again.' : ''}`} />
+        message={`Subscribers stop receiving its changes, it leaves the API and its rules, for reading and writing, are removed. The documents stay.${declared.length === 1 ? ' It is the last live collection, so the API serves SQL tables again.' : ''}`} />
     </>
   );
 }

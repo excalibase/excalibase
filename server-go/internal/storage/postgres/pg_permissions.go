@@ -130,6 +130,30 @@ func (p *PermissionStore) deleteOne(ctx context.Context, projectID string, notFo
 	})
 }
 
+// BumpPermissionVersion raises the version without a rule change: the engine
+// then closes the subscriptions opened before it.
+func (p *PermissionStore) BumpPermissionVersion(ctx context.Context, projectID string) error {
+	return p.withTx(ctx, nil, func(tx *sql.Tx) error { return bumpVersion(ctx, tx, projectID) })
+}
+
+// ReplaceReadRules puts rules in place of every read rule of table, in one
+// transaction.
+func (p *PermissionStore) ReplaceReadRules(ctx context.Context, projectID, table string, rules []domain.TablePermission) error {
+	return p.withTx(ctx, nil, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM api_permissions WHERE project_id = $1 AND table_key = $2 AND operation = $3`,
+			projectID, table, domain.PermissionSelect); err != nil {
+			return err
+		}
+		for _, rule := range rules {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO api_permissions (project_id, table_key, role_name, operation, definition)
+				VALUES ($1, $2, $3, $4, $5)`, projectID, table, rule.Role, domain.PermissionSelect, []byte(rule.Definition)); err != nil {
+				return err
+			}
+		}
+		return bumpVersion(ctx, tx, projectID)
+	})
+}
+
 func isPQCode(err error, code string) bool {
 	var pqErr *pq.Error
 	return errors.As(err, &pqErr) && string(pqErr.Code) == code

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	"net/http"
 	"strings"
@@ -132,6 +133,12 @@ func (noPermissionDocs) DeletePermission(context.Context, string, string, string
 	return nil
 }
 
+func (noPermissionDocs) BumpPermissionVersion(context.Context, string) error { return nil }
+
+func (noPermissionDocs) ReplaceReadRules(context.Context, string, string, []domain.TablePermission) error {
+	return nil
+}
+
 func (noPermissionDocs) Document(context.Context, string) (*domain.PermissionDocument, error) {
 	return &domain.PermissionDocument{}, nil
 }
@@ -160,5 +167,36 @@ func TestOneCollectionRefusals(t *testing.T) {
 	t.Cleanup(func() { sqlAnswer = "" })
 	if w := serveMongo(r, http.MethodPut, collectionsPath+"/orders", `{}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "public.customers") {
 		t.Errorf("SQL in use %d %s", w.Code, w.Body.String())
+	}
+}
+
+// EXC-1372: who reads is one call, and switching on twice is a conflict.
+func TestWhoReadsACollectionIsSetByOneCall(t *testing.T) {
+	wire := newDocumentWire(t)
+	collections := docPermBase + "/documentdb/collections"
+	if code, body := wire.put(collections+"/orders", `{}`); code != http.StatusOK {
+		t.Fatalf("on: %d %s", code, body)
+	}
+	if code, body := wire.put(collections+"/orders", `{}`); code != http.StatusConflict || !strings.Contains(body, "switched on already") {
+		t.Fatalf("on twice: %d %s", code, body)
+	}
+	readers := collections + "/orders/readers/"
+	if code, body := wire.put(readers, `{"readers":"public"}`); code != http.StatusNoContent || len(wire.perms.perms) != 2 {
+		t.Fatalf("public: %d %s %v", code, body, wire.perms.perms)
+	}
+	for path, c := range map[string]struct {
+		body string
+		want int
+	}{readers: {`not json`, http.StatusBadRequest}, collections + "/ghost/readers/": {`{"readers":"nobody"}`, http.StatusNotFound}} {
+		if code, body := wire.put(path, c.body); code != c.want {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	if code, body := wire.put(readers, strings.Repeat(" ", 300<<10)); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("huge: %d %s", code, body)
+	}
+	wire.perms.failWith = errors.New("pq: could not extend file: No space left on device")
+	if code, body := wire.put(readers, `{"readers":"nobody"}`); code != http.StatusInternalServerError || strings.Contains(body, "pq:") || len(wire.perms.perms) != 2 {
+		t.Fatalf("full disk: %d %s %v", code, body, wire.perms.perms)
 	}
 }

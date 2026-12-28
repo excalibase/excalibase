@@ -21,8 +21,11 @@ const (
 	sqlTableMark   = "table:"
 	maxSQLShown    = 20
 	sqlListBudget  = 30 * time.Second
-	sqlInUseAdvice = "The first collection takes them out of the API. Drop or move them and remove their rules, " +
-		"or keep the documents in a separate project"
+	sqlInUseAdvice = "The first collection takes them out of the API. Drop or move your own tables and untrack " +
+		"your functions, or keep the documents in a separate project"
+	// edgeTablePrefix is the schema an edge function's declared tables are made in.
+	edgeTablePrefix = "nosql."
+	edgeAdvice      = "Tables an edge function made hold its data: keep the documents in a separate project"
 )
 
 // sqlTablesSQL lists what the engine would serve as SQL: tables and views of
@@ -39,15 +42,17 @@ ORDER BY 1 LIMIT 21`
 // DocumentLiveCheck is what Studio asks before it offers the switch.
 type DocumentLiveCheck struct {
 	// Database is the name a collection's rule is filed under.
-	Database      string   `json:"database"`
-	SQLTables     []string `json:"sqlTables"`
-	SQLRules      []string `json:"sqlRules"`
+	Database  string   `json:"database"`
+	SQLTables []string `json:"sqlTables"`
+	// EdgeTables are the tables an edge function made.
+	EdgeTables    []string `json:"edgeTables"`
+	SQLFunctions  []string `json:"sqlFunctions"`
 	RealtimeSetUp bool     `json:"realtimeSetUp"`
 }
 
 // DocumentLiveCheck reads what stands in the way of live collections.
 func (s *ProvisioningService) DocumentLiveCheck(ctx context.Context, projectID string) (DocumentLiveCheck, error) {
-	check := DocumentLiveCheck{SQLTables: []string{}, SQLRules: []string{}}
+	check := DocumentLiveCheck{SQLTables: []string{}, EdgeTables: []string{}, SQLFunctions: []string{}}
 	inst, err := s.getInstanceBounded(ctx, projectID)
 	if err != nil {
 		return check, err
@@ -59,10 +64,12 @@ func (s *ProvisioningService) DocumentLiveCheck(ctx context.Context, projectID s
 		return check, err
 	}
 	check.Database = inst.DatabaseName
-	if check.SQLTables, err = s.sqlTables(ctx, inst); err != nil {
+	tables, err := s.sqlTables(ctx, inst)
+	if err != nil {
 		return check, err
 	}
-	if check.SQLRules, err = s.sqlRules(ctx, inst); err != nil {
+	check.SQLTables, check.EdgeTables = splitEdgeTables(tables)
+	if check.SQLFunctions, err = s.trackedFunctions(ctx, inst.ProjectID); err != nil {
 		return check, err
 	}
 	primary, err := s.currentPrimary(ctx, inst)
@@ -95,36 +102,38 @@ func (s *ProvisioningService) sqlTables(ctx context.Context, inst *domain.Databa
 	return tables, nil
 }
 
-// sqlRules names the SQL tables with a rule and the tracked functions.
-func (s *ProvisioningService) sqlRules(ctx context.Context, inst *domain.DatabaseInstance) ([]string, error) {
+// trackedFunctions names the project's tracked functions. A table's rule blocks
+// nothing by itself: the table does, and the rule of a table that is gone is
+// removed by the first switch.
+func (s *ProvisioningService) trackedFunctions(ctx context.Context, projectID string) ([]string, error) {
 	if s.documentPermissions == nil {
 		return nil, ErrDocumentPermissionsUnavailable
 	}
-	document, err := s.documentPermissions.Document(ctx, inst.ProjectID)
+	document, err := s.documentPermissions.Document(ctx, projectID)
 	if err != nil {
 		return nil, fmt.Errorf(wrapWithCause, ErrDocumentPermissionsUnavailable, err)
 	}
-	named, seen := []string{}, map[string]bool{}
-	add := func(name string) {
-		if !seen[name] {
-			seen[name] = true
-			named = append(named, name)
-		}
-	}
-	for _, rule := range document.Tables {
-		if !strings.HasPrefix(rule.Table, inst.DatabaseName+".") {
-			add(rule.Table)
-		}
-	}
+	named := []string{}
 	for _, function := range document.Functions {
-		add(function.Function)
+		named = append(named, function.Function)
 	}
 	return named, nil
 }
 
+func splitEdgeTables(tables []string) (own, edge []string) {
+	own, edge = []string{}, []string{}
+	for _, table := range tables {
+		if strings.HasPrefix(table, edgeTablePrefix) {
+			edge = append(edge, table)
+		} else {
+			own = append(own, table)
+		}
+	}
+	return own, edge
+}
+
 // refuseWhileSQLIsServed stops the first declaration of a project that still
-// serves SQL. Table rules are judged by refuseOrphans; tracked functions are
-// refused here. A list that cannot be read refuses: nothing is filed.
+// serves SQL: a table, a view or a tracked function. A list that cannot be read refuses: nothing is filed.
 func (s *ProvisioningService) refuseWhileSQLIsServed(ctx context.Context, inst *domain.DatabaseInstance, next string) error {
 	if !domain.HasDeclaredCollections(next) {
 		return nil
@@ -137,31 +146,35 @@ func (s *ProvisioningService) refuseWhileSQLIsServed(ctx context.Context, inst *
 	if err != nil {
 		return err
 	}
-	var functions []string
+	functions := []string{}
 	if s.documentPermissions != nil {
-		document, err := s.documentPermissions.Document(ctx, inst.ProjectID)
-		if err != nil {
-			return fmt.Errorf(wrapWithCause, ErrDocumentPermissionsUnavailable, err)
-		}
-		for _, function := range document.Functions {
-			functions = append(functions, function.Function)
+		if functions, err = s.trackedFunctions(ctx, inst.ProjectID); err != nil {
+			return err
 		}
 	}
 	return sqlStillServed(tables, functions)
 }
 
 func sqlStillServed(tables, functions []string) error {
-	var found []string
-	if len(tables) > 0 {
-		found = append(found, "tables "+shown(tables))
+	own, edge := splitEdgeTables(tables)
+	var found, advice []string
+	if len(own) > 0 {
+		found = append(found, "tables "+shown(own))
 	}
 	if len(functions) > 0 {
 		found = append(found, "functions "+shown(functions))
 	}
+	if len(found) > 0 {
+		advice = append(advice, sqlInUseAdvice)
+	}
+	if len(edge) > 0 {
+		found = append(found, "tables an edge function made "+shown(edge))
+		advice = append(advice, edgeAdvice)
+	}
 	if len(found) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s. %s", ErrSQLStillServed, strings.Join(found, "; "), sqlInUseAdvice)
+	return fmt.Errorf("%w: %s. %s", ErrSQLStillServed, strings.Join(found, "; "), strings.Join(advice, ". "))
 }
 
 func shown(names []string) string {

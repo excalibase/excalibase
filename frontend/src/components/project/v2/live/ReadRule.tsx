@@ -1,57 +1,59 @@
 import { useState } from 'react';
-import { useDeleteTablePermission, usePermissionDocument, useSaveTablePermission } from '../../../../hooks/usePermissions';
-import { fullAccess } from '../../../../utils/permissionModel';
+import type { ReadersChoice } from '../../../../api/liveCollections';
+import { useSetReaders } from '../../../../hooks/useLiveCollections';
+import { usePermissionDocument } from '../../../../hooks/usePermissions';
 import { serverErrorMessage } from '../../../../utils/serverError';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
-import { READERS_TEXT, ROLES_OF, readersOf, type Readers } from './readers';
+import { READERS_TEXT, readersOf, writeRulesOf, type Readers } from './readers';
 
-type Choice = Exclude<Readers, 'custom'>;
+const NOTE: Partial<Record<Readers, string>> = {
+  nobody: 'No rule: browsers and signed-in users get nothing. Only a secret key reads it.',
+  users: 'Every signed-in user reads every document in it, not only their own.',
+};
 
-// The read rule of one live collection. Rules that go are removed before any is
-// added, so a change that stops half way leaves fewer readers, never more.
+// Choices that are asked about first: one opens the collection, one removes
+// rules written by hand.
+type Asked = 'public' | 'nobody';
+
+function question(asked: Asked, name: string) {
+  return asked === 'public'
+    ? { confirmLabel: 'Make public', title: `Let anyone read ${name}?`, message: `Anyone who has the public key, signed in or not, will read the declared fields of every document in ${name} and receive its changes.` }
+    : { confirmLabel: 'Remove read rules', title: `Remove the custom read rules of ${name}?`, message: 'The rules written through the API are deleted. Afterwards only a secret key reads it.' };
+}
+
+// Who reads one live collection. The page sends the choice and shows what the
+// server holds; it never works out which rules to change.
 export function ReadRule({ projectId, table, name }: { readonly projectId: string; readonly table: string; readonly name: string }) {
   const doc = usePermissionDocument(projectId, true);
-  const save = useSaveTablePermission(projectId);
-  const remove = useDeleteTablePermission(projectId);
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState('');
+  const set = useSetReaders(projectId, name);
+  const [asking, setAsking] = useState<Asked | null>(null);
 
   if (doc.isError) return <span role="alert" className="text-xs text-bad-text">{serverErrorMessage(doc.error, 'The read rule could not be read')}</span>;
   if (!doc.data) return <span className="text-xs text-text-tertiary">Reading the rule…</span>;
   const current = readersOf(doc.data, table);
-  const held = doc.data.tables.filter((entry) => entry.table === table && entry.select).map((entry) => entry.role);
-
-  const apply = async (choice: Choice) => {
-    setBusy(true);
-    setFailure('');
-    try {
-      for (const role of held.filter((r) => !ROLES_OF[choice].includes(r))) await remove.mutateAsync({ table, role, operation: 'select' });
-      for (const role of ROLES_OF[choice].filter((r) => !held.includes(r))) await save.mutateAsync({ table, role, operation: 'select', permission: fullAccess('select') });
-    } catch (error) {
-      setFailure(serverErrorMessage(error, 'The read rule was not saved'));
-      void doc.refetch();
-    } finally {
-      setBusy(false);
-      setAsking(false);
-    }
+  const offered: readonly Readers[] = current === 'custom' ? ['nobody', 'custom'] : ['nobody', 'users', 'public'];
+  const writes = writeRulesOf(doc.data, table);
+  const send = (choice: ReadersChoice) => set.mutate(choice, { onSettled: () => setAsking(null) });
+  const choose = (choice: ReadersChoice) => {
+    if (choice === 'public' || current === 'custom') setAsking(choice as Asked);
+    else send(choice);
   };
+  const words = question(asking ?? 'public', name);
 
   return (
     <div className="space-y-1">
       <label className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
         Who can read
-        <select className="inp" aria-label={`Who can read ${name}`} value={current} disabled={busy || current === 'custom'}
-          onChange={(event) => (event.target.value === 'public' ? setAsking(true) : void apply(event.target.value as Choice))}>
-          {(['nobody', 'users', 'public'] as const).map((value) => <option key={value} value={value}>{READERS_TEXT[value]}</option>)}
-          {current === 'custom' && <option value="custom">{READERS_TEXT.custom}</option>}
+        <select className="inp" aria-label={`Who can read ${name}`} value={current} disabled={set.isPending}
+          onChange={(event) => choose(event.target.value as ReadersChoice)}>
+          {offered.map((value) => <option key={value} value={value}>{READERS_TEXT[value]}</option>)}
         </select>
       </label>
-      {current === 'nobody' && <p className="text-xs text-warn-text">No rule: browsers and signed-in users get nothing. Only a secret key reads it.</p>}
-      {failure && <p role="alert" className="text-xs text-bad-text">{failure}</p>}
-      <ConfirmModal open={asking} onClose={() => setAsking(false)} onConfirm={() => apply('public')} loading={busy} confirmLabel="Make public"
-        title={`Let anyone read ${name}?`}
-        message={`Anyone who has the public key, signed in or not, will read the declared fields of every document in ${name} and receive its changes.`} />
+      {NOTE[current] && <p className="text-xs text-warn-text">{NOTE[current]}</p>}
+      {writes.length > 0 && <p className="text-xs text-text-tertiary">Write rules also exist: {writes.join(', ')}. This choice does not change them.</p>}
+      {set.isError && <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(set.error, 'The read rule was not saved')}</p>}
+      <ConfirmModal open={asking !== null} onClose={() => setAsking(null)} onConfirm={() => send(asking ?? 'nobody')} loading={set.isPending}
+        confirmLabel={words.confirmLabel} title={words.title} message={words.message} />
     </div>
   );
 }

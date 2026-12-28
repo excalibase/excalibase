@@ -20,10 +20,44 @@ const maxCollectionsBody = 256 << 10
 // DocumentCollectionRoutes mounts a DocumentDB project's declared collections
 // under /documentdb/collections (EXC-930).
 func (h *ProvisioningHandler) DocumentCollectionRoutes(r chi.Router) {
-	r.Get("/", h.GetDocumentCollections)
-	r.Put("/", h.PutDocumentCollections)
-	r.Put("/{collection}", h.PutDocumentCollection)
-	r.Delete("/{collection}", h.DeleteDocumentCollection)
+	h.SplitDocumentCollectionRoutes(r, r)
+}
+
+// SplitDocumentCollectionRoutes mounts reading and changing apart: a Developer
+// reads which collections are live, so SQL switches that do nothing are not
+// offered to them (EXC-1372).
+func (h *ProvisioningHandler) SplitDocumentCollectionRoutes(read, change chi.Router) {
+	read.Get("/", h.GetDocumentCollections)
+	change.Put("/", h.PutDocumentCollections)
+	change.Put("/{collection}", h.PutDocumentCollection)
+	change.Delete("/{collection}", h.DeleteDocumentCollection)
+}
+
+// DocumentReaderRoutes mounts who reads one collection. It is a rule change, so
+// it takes the role the rule routes take, not the switch's.
+func (h *ProvisioningHandler) DocumentReaderRoutes(r chi.Router) {
+	r.Put("/", h.PutDocumentReaders)
+}
+
+// PutDocumentReaders sets who reads one live collection (EXC-1372).
+func (h *ProvisioningHandler) PutDocumentReaders(w http.ResponseWriter, r *http.Request) {
+	body, ok := readCollectionsBody(w, r)
+	if !ok {
+		return
+	}
+	var choice struct {
+		Readers string `json:"readers"`
+	}
+	if json.Unmarshal(body, &choice) != nil {
+		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
+		return
+	}
+	err := h.svc.SetDocumentReaders(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, collectionParam), choice.Readers)
+	if err != nil {
+		writeCollectionsError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // PutDocumentCollection switches one collection on (EXC-1372).
@@ -107,8 +141,11 @@ func writeCollectionsError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrDocumentPermissionsUnavailable):
 		log.Printf("DocumentDB collections: %s", safeLog(err.Error()))
 		httpError(w, service.ErrDocumentPermissionsUnavailable.Error(), http.StatusServiceUnavailable)
-	case errors.Is(err, service.ErrNotDocumentDBProject), errors.Is(err, service.ErrSQLStillServed):
+	case errors.Is(err, service.ErrNotDocumentDBProject), errors.Is(err, service.ErrSQLStillServed),
+		errors.Is(err, service.ErrCollectionAlreadyLive):
 		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrCollectionNotLive):
+		httpError(w, service.ErrCollectionNotLive.Error(), http.StatusNotFound)
 	case errors.Is(err, service.ErrMongoUsersUnavailable):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	default:

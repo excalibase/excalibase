@@ -316,8 +316,12 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// Sets an existing DocumentDB project up for realtime; may restart a single host's database once (EXC-929).
 			r.With(admin, db).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
 			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
-			r.With(admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
-			r.With(admin, db).Get("/documentdb/live-check", d.provHandler.GetDocumentLiveCheck)
+			r.With(db).Route("/documentdb/collections", func(c chi.Router) {
+				d.provHandler.SplitDocumentCollectionRoutes(c.With(dev), c.With(admin))
+			})
+			// Who reads a live collection is a rule change, so it takes the rules' role (EXC-1372).
+			r.With(dev, db).Route("/documentdb/collections/{collection}/readers", d.provHandler.DocumentReaderRoutes)
+			r.With(dev, db).Get("/documentdb/live-check", d.provHandler.GetDocumentLiveCheck)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)

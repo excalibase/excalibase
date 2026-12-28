@@ -240,8 +240,8 @@ everything the lower ones do.
 | Lowest policy | Actions |
 |---|---|
 | ViewerAccess | `Read` |
-| DeveloperAccess | `Write` |
-| AdminAccess | `DeclareCollections`, `ListDeclaredCollections`, `ListUsers`, `ManageUsers`, `SetRealtime` |
+| DeveloperAccess | `ListDeclaredCollections`, `Write` |
+| AdminAccess | `DeclareCollections`, `ListUsers`, `ManageUsers`, `SetRealtime` |
 
 ### schema
 

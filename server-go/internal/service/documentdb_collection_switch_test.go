@@ -87,19 +87,6 @@ func TestSwitchingOneCollectionKeepsTheOthers(t *testing.T) {
 	}
 }
 
-func TestSwitchingACollectionOnAgainReplacesItAndKeepsItsRelations(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(`[{"name":"orders","fields":{"item":"objectId"},"relations":{"thing":{"to":"items","field":"item"}}},{"name":"items"}]`); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.switchOn("orders", `{"fields":{"item":"objectId","total":"int"}}`); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.declaredNow(t); !strings.Contains(got, `"total"`) || !strings.Contains(got, `"thing"`) || strings.Count(got, `"name":"orders"`) != 1 {
-		t.Fatalf("declared %s", got)
-	}
-}
-
 func TestSwitchingRefusesABadNameOrBodyAndFilesNothing(t *testing.T) {
 	h := newMongoUsersHarness(t)
 	for name, body := range map[string]string{
@@ -206,8 +193,8 @@ func TestANewlySwitchedOnCollectionStartsWithNobodyAndOffTakesItsRules(t *testin
 		t.Fatalf("rules after switching on: %+v", docs[mongoProject])
 	}
 	docs[mongoProject] = []domain.TablePermissions{selectRule(ordersTable, selectAll)}
-	if err := h.switchOn("orders", ownerFields); err != nil || len(docs[mongoProject]) != 1 {
-		t.Fatalf("switching on again must keep the rule: %v %+v", err, docs[mongoProject])
+	if err := h.switchOn("orders", ownerFields); !errors.Is(err, ErrCollectionAlreadyLive) || len(docs[mongoProject]) != 1 {
+		t.Fatalf("switching on again must be refused and keep the rule: %v %+v", err, docs[mongoProject])
 	}
 	events.kinds = nil
 	if err := h.switchOff("orders"); err != nil {
@@ -268,7 +255,7 @@ func TestTheLiveCheckNamesWhatStandsInTheWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(check.SQLTables, ",") != "public.customers" || strings.Join(check.SQLRules, ",") != "public.customers" || check.Database != "appdb" {
+	if strings.Join(check.SQLTables, ",") != "public.customers" || len(check.SQLFunctions) != 0 || check.Database != "appdb" {
 		t.Fatalf("check %+v", check)
 	}
 }

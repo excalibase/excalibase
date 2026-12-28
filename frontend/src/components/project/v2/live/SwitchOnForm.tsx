@@ -45,6 +45,8 @@ function Confirm({ projectId, name, first, isSetUp, proposal, onDone }: Omit<Pro
   const [fields, setFields] = useState(proposal.fields);
   const switchOn = useSwitchOn(projectId);
   const shown = fields.filter((f) => f.shown);
+  // Someone else switched it on since this panel opened.
+  const alreadyOn = switchOn.isError && /switched on already/.test(serverErrorMessage(switchOn.error, ''));
   const needsRestart = switchOn.isError && /restarted once/.test(serverErrorMessage(switchOn.error, ''));
   const submit = (confirmRestart: boolean) => switchOn.mutate(
     { collection: { name, id: proposal.idType, fields: Object.fromEntries(shown.map((f) => [f.name, f.type])) }, setUp: !isSetUp, confirmRestart },
@@ -71,7 +73,7 @@ function Confirm({ projectId, name, first, isSetUp, proposal, onDone }: Omit<Pro
       {switchOn.isError && <p role="alert" className="text-bad-text">{serverErrorMessage(switchOn.error, `${name} was not switched on`)}</p>}
       {needsRestart
         ? <button type="button" className="pri" disabled={switchOn.isPending} onClick={() => submit(true)}>Restart the database and switch on</button>
-        : <button type="button" className="pri" disabled={switchOn.isPending || shown.length > MAX_FIELDS} onClick={() => submit(false)}>{switchOn.isPending ? 'Switching on…' : 'Switch on'}</button>}
+        : <button type="button" className="pri" disabled={switchOn.isPending || alreadyOn || shown.length > MAX_FIELDS} onClick={() => submit(false)}>{switchOn.isPending ? 'Switching on…' : 'Switch on'}</button>}
     </div>
   );
 }

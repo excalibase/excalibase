@@ -15,8 +15,8 @@ const CHECK = `${BASE}/live-check`;
 const EXISTING = '/projects/p1/documentdb/databases/app/collections';
 const SAMPLE = `${EXISTING}/orders/sample`;
 const RULES = '/provision/p1/permissions/';
-const RULE = (role: string) => `/provision/p1/permissions/tables/app.orders/roles/${role}/select`;
-const check = (extra = {}) => ({ database: 'app', sqlTables: [], sqlRules: [], realtimeSetUp: true, ...extra });
+const READERS = `${BASE}/collections/orders/readers/`;
+const check = (extra = {}) => ({ database: 'app', sqlTables: [], edgeTables: [], sqlFunctions: [], realtimeSetUp: true, ...extra });
 const full = (role: string) => ({ table: 'app.orders', role, select: { filter: {}, columns: '*' } });
 const refusal = (status: number, error: string) => Object.assign(new Error('x'), { response: { status, data: { error } } });
 
@@ -97,6 +97,32 @@ describe('switching a collection on', () => {
     expect(await screen.findByText('another operation is running on this project')).toBeInTheDocument();
   });
 
+  test('a collection someone else switched on in the meantime is not switched on again', async () => {
+    vi.mocked(api.put).mockRejectedValue(refusal(409, 'this collection is switched on already: its fields and read rules were not changed'));
+    await openForm();
+    live();
+    await userEvent.click(screen.getByRole('button', { name: 'Switch on' }));
+    expect(await screen.findByText(/switched on already/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Switch off orders' })).toBeInTheDocument();
+  });
+
+  test('an edge function table is named as such and nobody is told to drop it', async () => {
+    plane.routes[CHECK] = check({ edgeTables: ['nosql.todos'] });
+    await open();
+    const blocked = screen.getByTestId('live-blocked');
+    expect(blocked).toHaveTextContent('edge function');
+    expect(blocked).toHaveTextContent('nosql.todos');
+    expect(blocked).not.toHaveTextContent(/drop/i);
+    expect(screen.getByRole('button', { name: 'Switch on orders' })).toBeDisabled();
+  });
+
+  test('a tracked function stops the switch', async () => {
+    plane.routes[CHECK] = check({ sqlFunctions: ['public.total'] });
+    await open();
+    expect(screen.getByTestId('live-blocked')).toHaveTextContent('public.total');
+  });
+
   test('a sample that cannot be read sends nothing', async () => {
     plane.failing.add(SAMPLE);
     await open();
@@ -141,34 +167,60 @@ describe('a live collection', () => {
     expect(await screen.findByText(/No rule: browsers and signed-in users get nothing/)).toBeInTheDocument();
   });
 
-  test('signed-in users is one rule; public asks first and is two', async () => {
+  test('one call carries the choice, and public asks first', async () => {
     live();
     await open();
     const who = await screen.findByRole('combobox', { name: 'Who can read orders' });
     await userEvent.selectOptions(who, 'users');
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith(RULE('user'), { filter: {}, columns: '*' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(READERS, { readers: 'users' }));
     vi.mocked(api.put).mockClear();
     await userEvent.selectOptions(who, 'public');
     expect(api.put).not.toHaveBeenCalled();
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Make public' }));
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith(RULE('anon'), { filter: {}, columns: '*' }));
+    await waitFor(() => expect(vi.mocked(api.put).mock.calls).toEqual([[READERS, { readers: 'public' }]]));
+    expect(api.delete).not.toHaveBeenCalled();
   });
 
-  test('taking the public away removes its rule, and a lost answer is said', async () => {
+  test('"Nobody" sends only the choice from a page whose list is old', async () => {
     live();
-    plane.routes[RULES] = { tables: [full('anon'), full('user')] };
-    vi.mocked(api.delete).mockRejectedValue(refusal(502, 'bad gateway'));
+    plane.routes[RULES] = { tables: [full('user')] };
     await open();
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Who can read orders' }), 'users');
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(RULE('anon')));
-    expect(await screen.findByText('bad gateway')).toBeInTheDocument();
+    const who = await screen.findByRole('combobox', { name: 'Who can read orders' });
+    plane.routes[RULES] = { tables: [full('anon'), full('user')] };
+    await userEvent.selectOptions(who, 'nobody');
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(READERS, { readers: 'nobody' }));
+    expect(api.delete).not.toHaveBeenCalled();
   });
 
-  test('a rule written through the API is left alone', async () => {
+  test('a choice the server refuses is said, and what the server holds is shown', async () => {
+    live();
+    plane.routes[RULES] = { tables: [full('user')] };
+    vi.mocked(api.put).mockRejectedValue(refusal(409, 'another operation is running on this project'));
+    await open();
+    const who = await screen.findByRole('combobox', { name: 'Who can read orders' });
+    expect(screen.getByText(/Every signed-in user reads every document/)).toBeInTheDocument();
+    await userEvent.selectOptions(who, 'nobody');
+    expect(await screen.findByText('another operation is running on this project')).toBeInTheDocument();
+    await waitFor(() => expect(who).toHaveValue('users'));
+  });
+
+  test('custom rules can always be closed, after a question, and nothing else is offered', async () => {
     live();
     plane.routes[RULES] = { tables: [{ table: 'app.orders', role: 'user', select: { filter: { title: { _eq: 'a' } }, columns: '*' } }] };
     await open();
-    expect(await screen.findByRole('combobox', { name: 'Who can read orders' })).toBeDisabled();
+    const who = await screen.findByRole('combobox', { name: 'Who can read orders' });
+    expect(within(who).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['nobody', 'custom']);
+    await userEvent.selectOptions(who, 'nobody');
+    expect(api.put).not.toHaveBeenCalled();
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove read rules' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(READERS, { readers: 'nobody' }));
+  });
+
+  test('write rules are named beside who reads', async () => {
+    live();
+    plane.routes[RULES] = { tables: [{ table: 'app.orders', role: 'anon', insert: { check: {}, columns: '*' } }] };
+    await open();
+    expect(await screen.findByText(/Write rules also exist: anon insert/)).toBeInTheDocument();
   });
 
   test('switching off asks, says the last one gives SQL back, and removes that one only', async () => {
@@ -177,6 +229,7 @@ describe('a live collection', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('SQL tables again');
+    expect(dialog).toHaveTextContent('for reading and writing');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Switch off' }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`${BASE}/collections/orders`));
   });
@@ -202,6 +255,17 @@ describe('the two pages', () => {
     await screen.findAllByTestId('live-row-orders');
     await settle();
     expect(screen.queryByTestId('realtime-row-public-t1')).not.toBeInTheDocument();
+    expect(screen.queryByText('sql rules')).not.toBeInTheDocument();
+  });
+
+  test('a developer is offered no SQL switch while a collection is live', async () => {
+    plane.role = 'developer';
+    live();
+    renderTab(<><RealtimeV2 /><DocumentApiAccess projectId="p1"><p>sql rules</p></DocumentApiAccess></>, '/project/p1');
+    await settle();
+    await settle();
+    expect(screen.queryByTestId('realtime-row-public-t1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('realtime-counter')).not.toBeInTheDocument();
     expect(screen.queryByText('sql rules')).not.toBeInTheDocument();
   });
 });

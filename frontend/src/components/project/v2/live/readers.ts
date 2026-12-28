@@ -1,10 +1,11 @@
+import type { ReadersChoice } from '../../../../api/liveCollections';
 import type { PermissionDocument, TablePermissions } from '../../../../api/permissions';
 
 // Who may read a collection, as the ready-made rules say it (EXC-1372). A secret
 // key needs no rule. Anything else was written through the API and is left alone.
-export type Readers = 'nobody' | 'users' | 'public' | 'custom';
+export type Readers = ReadersChoice | 'custom';
 
-export const ROLES_OF: Record<Exclude<Readers, 'custom'>, readonly string[]> = {
+const ROLES_OF: Record<ReadersChoice, readonly string[]> = {
   nobody: [], users: ['user'], public: ['anon', 'user'],
 };
 
@@ -25,4 +26,10 @@ export function readersOf(doc: PermissionDocument | undefined, table: string): R
   const roles = rules.map((entry) => entry.role).sort().join(',');
   const match = (['users', 'public'] as const).find((readers) => ROLES_OF[readers].join(',') === roles);
   return match ?? 'custom';
+}
+
+/** The rules for writing a collection, as "role operation". */
+export function writeRulesOf(doc: PermissionDocument, table: string): string[] {
+  return doc.tables.filter((entry) => entry.table === table)
+    .flatMap((entry) => (['insert', 'update', 'delete'] as const).filter((op) => entry[op] !== undefined).map((op) => `${entry.role} ${op}`));
 }

@@ -24,11 +24,22 @@ describe('fields proposed from a sample', () => {
 
   test('nested values, arrays, nulls, odd names and mixed types cannot be declared and say why', () => {
     const got = proposeFields([
-      { _id: oid, address: { city: 'x' }, tags: ['a'], gone: null, 'first-name': 'n', mixed: 'a', id: 'x' },
+      { _id: oid, address: { city: 'x' }, tags: ['a'], gone: null, when: { $timestamp: { t: 1, i: 1 } }, 'first-name': 'n', mixed: 'a', id: 'x' },
       { _id: oid, mixed: { $numberInt: '1' } },
     ]);
     expect(got.fields).toEqual([]);
-    expect(got.skipped.map((s) => s.name).sort()).toEqual(['address', 'first-name', 'gone', 'id', 'mixed', 'tags']);
+    expect(got.skipped.map((s) => s.name).sort()).toEqual(['address', 'first-name', 'gone', 'id', 'mixed', 'tags', 'when']);
+  });
+
+  test('a decimal is a number, and a field empty in some documents is still proposed', () => {
+    const got = proposeFields([{ _id: oid, price: { $numberDecimal: '1.5' }, note: null }, { _id: oid, note: 'hello' }]);
+    expect(got.fields.map((f) => `${f.name}:${f.type}`)).toEqual(['price:double', 'note:string']);
+  });
+
+  test('secret names are matched as words', () => {
+    const names = ['pwd', 'iban', 'userPin', 'card_number', 'creditCard', 'otpCode', 'passwordhash', 'API_KEY', 'compass', 'cardinality', 'adoptOption', 'hashtags', 'opinion', 'passenger'];
+    const got = proposeFields([Object.fromEntries(names.map((n) => [n, 'x']))]);
+    expect(got.fields.filter((f) => f.shown).map((f) => f.name)).toEqual(['compass', 'cardinality', 'adoptOption', 'hashtags', 'opinion', 'passenger']);
   });
 
   test('an empty collection proposes nothing', () => {

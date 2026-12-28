@@ -166,6 +166,7 @@ func newDocumentWire(t *testing.T) *documentWire {
 	r := chi.NewRouter()
 	r.Route("/api/provision/{projectId}/permissions", permissionHandler.PermissionRoutes)
 	r.Route("/api/provision/{projectId}/documentdb/collections", NewProvisioningHandler(svc, &adminOrgStore{}).DocumentCollectionRoutes)
+	r.Route("/api/provision/{projectId}/documentdb/collections/{collection}/readers", NewProvisioningHandler(svc, &adminOrgStore{}).DocumentReaderRoutes)
 	return &documentWire{router: r, perms: perms}
 }
 
