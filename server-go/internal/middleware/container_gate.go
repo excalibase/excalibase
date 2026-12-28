@@ -1,12 +1,18 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"regexp"
+	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 	"github.com/go-chi/chi/v5"
 )
+
+// containerCheckTimeout bounds the read a container write waits on.
+const containerCheckTimeout = 5 * time.Second
 
 // An app route is a container route unless it is listed here: a route added
 // under /apps/ is closed to a limited account until someone decides it
@@ -48,7 +54,10 @@ func RequireVerifiedForContainers(gate *trust.Gate) func(http.Handler) http.Hand
 				next.ServeHTTP(w, r)
 				return
 			}
-			if err := gate.CheckProject(r.Context(), projectID); err != nil {
+			err := storage.Bounded(r.Context(), containerCheckTimeout, func(ctx context.Context) error {
+				return gate.CheckProject(ctx, projectID)
+			})
+			if err != nil {
 				trust.WriteRefusal(w, err)
 				return
 			}

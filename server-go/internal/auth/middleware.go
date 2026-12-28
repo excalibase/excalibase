@@ -107,7 +107,9 @@ func authenticateRaw(ctx context.Context, lookup TokenLookup, raw string) (out c
 func authenticate(ctx context.Context, lookup TokenLookup, hash string) (context.Context, error) {
 	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	token, err := lookup.FindByTokenHash(lookupCtx, hash)
+	token, err := storage.Within(lookupCtx, lookupTimeout, func(ctx context.Context) (*domain.AccessToken, error) {
+		return lookup.FindByTokenHash(ctx, hash)
+	})
 	if storage.IsUnavailable(err) {
 		return ctx, err
 	}
@@ -124,7 +126,9 @@ func authorizeToken(ctx, lookupCtx context.Context, lookup TokenLookup, token *d
 	if TokenExpiredAt(token, now) {
 		return context.WithValue(ctx, authFailureKey, ErrCodeTokenExpired), nil
 	}
-	user, err := lookup.FindUserByID(lookupCtx, token.UserID)
+	user, err := storage.Within(lookupCtx, lookupTimeout, func(ctx context.Context) (*domain.User, error) {
+		return lookup.FindUserByID(ctx, token.UserID)
+	})
 	if storage.IsUnavailable(err) {
 		return ctx, err
 	}
@@ -156,12 +160,14 @@ func recordLastUsed(ctx context.Context, lookup TokenLookup, token *domain.Acces
 		return
 	}
 	// A bookkeeping write must not hold a request on a full pool.
-	touchCtx, cancel := context.WithTimeout(ctx, lastUsedTimeout)
-	defer cancel()
-	_ = recorder.TouchTokenLastUsed(touchCtx, token.TokenHash, now)
+	// Given up on, the stamp is lost and a later request tries again.
+	hash := token.TokenHash
+	_ = storage.Bounded(ctx, lastUsedTimeout, func(ctx context.Context) error {
+		return recorder.TouchTokenLastUsed(ctx, hash, now)
+	})
 }
 
-const lastUsedTimeout = time.Second
+const lastUsedTimeout = 500 * time.Millisecond
 
 // authFailure returns the machine-readable reason ExtractAuth refused the
 // presented token, or "" when no token was presented or it was unknown.

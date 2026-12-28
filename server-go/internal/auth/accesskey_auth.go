@@ -62,7 +62,9 @@ func resolveAccessKey(ctx context.Context, lookup TokenLookup, raw string) (toke
 	if !ok || !canFind {
 		return nil, false, nil
 	}
-	token, err = finder.FindByAccessKeyID(ctx, keyID)
+	token, err = storage.Within(ctx, lookupTimeout, func(ctx context.Context) (*domain.AccessToken, error) {
+		return finder.FindByAccessKeyID(ctx, keyID)
+	})
 	if storage.IsUnavailable(err) {
 		return nil, false, err
 	}

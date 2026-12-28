@@ -39,9 +39,9 @@ func servableInstance(instances storage.InstanceStore, projectID string) (*domai
 	if instances == nil {
 		return nil, fmt.Errorf("no instance store configured")
 	}
-	inst, err := instances.FindByProjectID(projectID)
+	inst, err := readProject(instances, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("read project: %w", err)
+		return nil, fmt.Errorf("%w: read project: %w", errLookupFailed, err)
 	}
 	if inst == nil {
 		return nil, fmt.Errorf("unknown project %s", projectID)
@@ -50,4 +50,17 @@ func servableInstance(instances storage.InstanceStore, projectID string) (*domai
 		return nil, fmt.Errorf("%w: %s", notServableErr(inst.Status), projectID)
 	}
 	return inst, nil
+}
+
+// readProject reads the row within callLookupTimeout.
+func readProject(instances storage.InstanceStore, projectID string) (*domain.DatabaseInstance, error) {
+	return storage.Within(context.Background(), callLookupTimeout, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+		bounded, ok := instances.(interface {
+			FindByProjectIDContext(ctx context.Context, projectID string) (*domain.DatabaseInstance, error)
+		})
+		if !ok {
+			return instances.FindByProjectID(projectID)
+		}
+		return bounded.FindByProjectIDContext(ctx, projectID)
+	})
 }

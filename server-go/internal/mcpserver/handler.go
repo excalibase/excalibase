@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 
@@ -152,7 +153,18 @@ func (e *env) record(ctx context.Context, caller Caller, tool, projectID, confir
 		Details: string(details), IPAddress: caller.ClientAddr,
 		ProjectID: projectID, TokenHash: caller.Token.TokenHash, Via: domain.AuditViaMCP,
 	}
-	if err := e.audit.LogAudit(context.WithoutCancel(ctx), entry); err != nil {
+	if err := e.writeAudit(context.WithoutCancel(ctx), entry); err != nil {
 		log.Printf("mcp: audit %s for user %s: %v", tool, caller.User.ID, err)
 	}
+}
+
+// auditWait is how long a tool's answer waits for its audit row.
+const auditWait = 2 * time.Second
+
+// writeAudit stops waiting after auditWait; the write itself goes on and lands
+// when the database answers again (EXC-1368).
+func (e *env) writeAudit(ctx context.Context, entry *domain.AuditEntry) error {
+	return storage.Bounded(ctx, auditWait, func(context.Context) error {
+		return e.audit.LogAudit(ctx, entry)
+	})
 }

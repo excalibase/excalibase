@@ -7,6 +7,8 @@ import (
 	"log"
 	"net/http"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // Platform staff must have two-step sign-in on before they act (EXC-990). On cloud it is always
@@ -109,7 +111,9 @@ func (g staffGate) enrolled(ctx context.Context, userID string) (bool, error) {
 	if g.enrolment == nil {
 		return false, errNoEnrolmentReader
 	}
-	return g.enrolment.SecondStepEnrolled(ctx, userID)
+	return storage.Within(ctx, lookupTimeout, func(ctx context.Context) (bool, error) {
+		return g.enrolment.SecondStepEnrolled(ctx, userID)
+	})
 }
 
 // isEnrolmentCall reports whether a held account may still make this call.

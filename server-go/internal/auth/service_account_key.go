@@ -131,9 +131,9 @@ func resolveServiceAccountKey(ctx context.Context, lookup ServiceAccountKeyLooku
 	if !ok || lookup == nil {
 		return nil, false, nil
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	key, err = lookup.FindServiceAccountKeyByID(lookupCtx, keyID)
+	key, err = storage.Within(ctx, lookupTimeout, func(ctx context.Context) (*domain.ServiceAccountKey, error) {
+		return lookup.FindServiceAccountKeyByID(ctx, keyID)
+	})
 	if storage.IsUnavailable(err) {
 		return nil, false, err
 	}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // Lookup answers from the database_aliases table.
@@ -79,12 +81,14 @@ func (r *Resolver) Resolve(ctx context.Context, alias string) (string, bool, err
 	if ok && now.Before(cached.expires) {
 		return cached.key, cached.found, nil
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
-	key, found, err := r.lookup.DatabaseKey(lookupCtx, alias)
+	read, err := storage.Within(ctx, r.timeout, func(ctx context.Context) (entry, error) {
+		key, found, err := r.lookup.DatabaseKey(ctx, alias)
+		return entry{key: key, found: found}, err
+	})
 	if err != nil {
 		return "", false, err
 	}
+	key, found := read.key, read.found
 	ttl := r.miss
 	if found {
 		ttl = r.hit

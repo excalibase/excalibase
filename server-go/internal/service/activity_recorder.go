@@ -91,9 +91,11 @@ func (r *ActivityRecorder) Record(ctx context.Context, projectID string, source 
 		return
 	}
 	sourceName := source.String()
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), activityWriteTimeout)
-	defer cancel()
-	if err := r.store.TouchProjectActivity(writeCtx, projectID, sourceName, now); err != nil {
+	// The answer waits behind this write, so the wait has its own end (EXC-1368).
+	err := storage.Bounded(context.WithoutCancel(ctx), activityWriteTimeout, func(ctx context.Context) error {
+		return r.store.TouchProjectActivity(ctx, projectID, sourceName, now)
+	})
+	if err != nil {
 		log.Printf("WARN: project activity write failed (source=%s): %v", sourceName, err)
 		r.releaseWindow(projectID)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 var errNoGrantSource = errors.New("no store to read the policies from")
@@ -112,29 +113,40 @@ type standing struct {
 	err       error
 }
 
+// standingRead is what a standing is made of.
+type standingRead struct {
+	resource          decision.Resource
+	grants, keyGrants []iam.Grant
+}
+
 // standingOf reads, on first use and under the gate's timeout, the resource the person's standing is about and their
 // grants in its org. A resource that did not resolve has no grants; one that could not be read is an error.
 func (g *Gate) standingOf(ctx context.Context, userID string, resolve func(context.Context) decision.Resource, load grantReader, key keyPolicy, loadKey keyReader) *standing {
 	return &standing{key: key, fetch: func() (decision.Resource, []iam.Grant, []iam.Grant, error) {
-		readCtx, cancel := context.WithTimeout(ctx, g.timeout)
-		defer cancel()
-		resource := resolve(readCtx)
-		switch {
-		case resource.Unavailable || readCtx.Err() != nil:
-			return resource, nil, nil, policyctx.ErrUnreadable
-		case resource.Kind == decision.KindUnresolved:
-			return resource, nil, nil, nil
-		}
-		grants, err := load(readCtx, resource.OrgID, userID)
+		got, err := storage.Within(ctx, g.timeout, func(ctx context.Context) (standingRead, error) {
+			return readStanding(ctx, userID, resolve, load, loadKey)
+		})
 		if err != nil {
-			return resource, nil, nil, policyctx.ErrUnreadable
+			return got.resource, nil, nil, policyctx.ErrUnreadable
 		}
-		keyGrants, err := loadKey(readCtx, resource.OrgID)
-		if err != nil {
-			return resource, nil, nil, policyctx.ErrUnreadable
-		}
-		return resource, grants, keyGrants, nil
+		return got.resource, got.grants, got.keyGrants, nil
 	}}
+}
+
+func readStanding(ctx context.Context, userID string, resolve func(context.Context) decision.Resource, load grantReader, loadKey keyReader) (standingRead, error) {
+	got := standingRead{resource: resolve(ctx)}
+	switch {
+	case got.resource.Unavailable || ctx.Err() != nil:
+		return got, policyctx.ErrUnreadable
+	case got.resource.Kind == decision.KindUnresolved:
+		return got, nil
+	}
+	var err error
+	if got.grants, err = load(ctx, got.resource.OrgID, userID); err != nil {
+		return got, err
+	}
+	got.keyGrants, err = loadKey(ctx, got.resource.OrgID)
+	return got, err
 }
 
 func (s *standing) read() {

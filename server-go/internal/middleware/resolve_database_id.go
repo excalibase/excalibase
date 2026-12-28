@@ -37,6 +37,7 @@ func ResolveDatabaseID(keys KeyResolver) func(http.Handler) http.Handler {
 			key, found, err := keys.Resolve(r.Context(), segment)
 			if err != nil {
 				log.Printf("ERROR: resolve database id %s: %v", segment, err)
+				w.Header().Set(headerRetryAfter, "5")
 				writeGateError(w, http.StatusServiceUnavailable, errDatabaseIDUnavailable)
 				return
 			}
