@@ -39,6 +39,10 @@ type BackupService struct {
 	inPlace *InPlaceRestore
 	// archives says which major a restore point was written on (EXC-668).
 	archives *MajorUpgradeArchives
+	// runsSince, scheduleOf and standingNow serve Standing (EXC-1335).
+	runsSince   ClusterRunsSince
+	scheduleOf  ScheduleOf
+	standingNow func() time.Time
 }
 
 // ErrRestorePointBeforeMajorUpgrade refuses an in-place restore to a point on
@@ -333,7 +337,11 @@ func (s *BackupService) TriggerScheduledBackup(ctx context.Context, projectID st
 
 func (s *BackupService) ListBackups(projectID string) ([]map[string]interface{}, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		// A project that cannot be read has not been found to have no backups.
+		return nil, fmt.Errorf(readProjectFailed, projectID, err)
+	}
+	if inst == nil {
 		return []map[string]interface{}{}, nil
 	}
 	adapter, err := s.adapterFor(inst)

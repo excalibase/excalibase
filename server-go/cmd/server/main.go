@@ -294,7 +294,7 @@ func runServer(cfg config.AppConfig) {
 	defer deps.stopMetricsHistory()
 	scheduler, schedulerStop := startBackupScheduler(cfg, sqlStore, deps.backupHandler)
 	defer schedulerStop()
-	wireBackupScheduler(deps.backupHandler, provSvc, scheduler)
+	defer wireBackupWatch(cfg, sqlStore, k8sClient, store, deps, provSvc, scheduler)()
 
 	retryEscalator := wireRetryEscalator(cfg, sqlStore, deps, provSvc, fnHandler)
 

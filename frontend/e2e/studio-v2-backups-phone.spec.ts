@@ -31,3 +31,22 @@ test('Backups stacks its cards, keeps Back up now reachable and scrolls the list
   const restore = await page.getByRole('button', { name: 'Restore backup-001' }).boundingBox();
   expect(restore!.x + restore!.width).toBeLessThanOrEqual(PHONE);
 });
+
+// EXC-1335: the warning that no backup has finished fits a phone and leaves Back up now in reach.
+test('Backups says on a phone that none has finished for more than a day', async ({ page }) => {
+  await page.setViewportSize({ width: PHONE, height: 844 });
+  await loginAs(page);
+  await mockProject(page, PROJECT);
+  await page.route('**/api/orgs', (route) => route.fulfill({ json: [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }] }));
+  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: {} } }));
+  await page.route(`**/api/provision/${PROJECT}/backup/list*`, (route) =>
+    route.fulfill({ json: { backups: [{ id: 'backup-002', projectId: PROJECT, timestamp: '2026-05-04T02:00:00Z', type: 'SCHEDULED', status: 'FAILED' }], backupEnabled: true, schedule: '0 2 * * *', retentionDays: 7, backupStanding: 'overdue' } }));
+  await page.goto(`/project/${PROJECT}/operations/backups`);
+
+  const warning = page.getByTestId('backup-overdue');
+  await expect(warning).toContainText('No backup has finished for more than a day.');
+  const box = await warning.boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE);
+  await expect(page.getByRole('button', { name: 'Back up now' })).toBeVisible();
+  expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
