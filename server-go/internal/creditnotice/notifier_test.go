@@ -33,6 +33,10 @@ type world struct {
 	deliveries []*delivery
 	// gone lists recipients who are no longer a verified, active owner or admin of the org.
 	gone map[string]bool
+	// usedUpErr fails the read of the balance.
+	usedUpErr error
+	// fail makes the named read or write fail.
+	fail map[string]error
 }
 
 type delivery struct {
@@ -72,13 +76,15 @@ func (w *world) Orgs(context.Context) ([]creditzero.OrgState, error) {
 	return []creditzero.OrgState{w.org}, nil
 }
 func (w *world) Holdings(context.Context, string) (creditzero.Holdings, error) {
-	return w.holdings, nil
+	return w.holdings, w.fail["holdings"]
 }
 func (w *world) Paused(context.Context, string) ([]creditzero.Paused, error) {
-	return slices.Clone(w.paused), nil
+	return slices.Clone(w.paused), w.fail["paused"]
 }
 
-func (w *world) Audience(context.Context, string) (Audience, error) { return w.audience, nil }
+func (w *world) Audience(context.Context, string) (Audience, error) {
+	return w.audience, w.fail["audience"]
+}
 
 func (w *world) Notices(_ context.Context, orgID string, graceStart time.Time) (map[Event]Notice, error) {
 	out := map[Event]Notice{}
@@ -115,6 +121,25 @@ func (w *world) Create(_ context.Context, n Notice, recipients []string) (bool, 
 	}
 	return true, nil
 }
+
+func (w *world) Replace(_ context.Context, n Notice, recipients []string) (bool, error) {
+	if err := w.fail["replace"]; err != nil {
+		return false, err
+	}
+	k := key(n.OrgID, n.Event, n.GraceStart)
+	if old, exists := w.events[k]; !exists || !old.Details.NothingToPause {
+		return false, nil
+	}
+	n.CreatedAt = w.now
+	w.events[k] = n
+	w.deliveries = slices.DeleteFunc(w.deliveries, func(d *delivery) bool { return d.OrgID == n.OrgID && d.Event == n.Event })
+	for _, r := range recipients {
+		w.deliveries = append(w.deliveries, &delivery{Delivery: Delivery{Notice: n, Recipient: r}, status: "pending", next: w.now})
+	}
+	return true, nil
+}
+
+func (w *world) UsedUp(context.Context, string) (bool, error) { return w.org.AtZero, w.usedUpErr }
 
 func (w *world) GraceOn(_ context.Context, _ string, graceStart time.Time) (bool, error) {
 	return w.org.Since != nil && w.org.Since.Equal(graceStart), nil
@@ -284,15 +309,6 @@ func TestTheGraceStartMailGoesToEachRecipientOnceAndNamesWhatWillPause(t *testin
 	}
 	if msg.From != "noreply@excalibase.test" || msg.ReplyTo != "help@excalibase.test" {
 		t.Errorf("from %q reply-to %q", msg.From, msg.ReplyTo)
-	}
-}
-
-func TestNothingIsSentWhenNothingWouldPause(t *testing.T) {
-	w, box := newWorld(), &outbox{}
-	w.holdings = creditzero.Holdings{CPUMilli: 500, MemoryBytes: 512 * mib, Pausable: w.holdings.Pausable}
-	pass(t, newNotifier(w, box))
-	if len(box.sent) != 0 || len(w.events) != 0 {
-		t.Fatalf("an org inside its free allowance loses nothing, so is not warned: %d sent", len(box.sent))
 	}
 }
 

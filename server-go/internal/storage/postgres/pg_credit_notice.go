@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/excalibase/provisioning-poc/internal/creditnotice"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 // CreditNoticeStore is the sent-log behind the mails about credit running out (EXC-866 C.6).
@@ -160,6 +161,45 @@ func (n *CreditNoticeStore) Create(ctx context.Context, notice creditnotice.Noti
 		}
 	}
 	return true, tx.Commit()
+}
+
+// Replace turns the grace-start notice that names no pause into a warning dated now. The update takes
+// the row's lock and matches only such a notice, so of two replicas one replaces it.
+func (n *CreditNoticeStore) Replace(ctx context.Context, notice creditnotice.Notice, recipients []string) (bool, error) {
+	details, err := json.Marshal(notice.Details)
+	if err != nil {
+		return false, err
+	}
+	tx, err := n.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `
+		UPDATE credit_notice_events SET details = $4, created_at = now()
+		WHERE org_id = $1 AND event = $2 AND grace_start = $3 AND details ? 'nothingToPause'`,
+		notice.OrgID, string(notice.Event), notice.GraceStart, details)
+	if err != nil {
+		return false, err
+	}
+	if replaced, err := result.RowsAffected(); err != nil || replaced == 0 {
+		return false, err
+	}
+	for _, recipient := range recipients {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO credit_notice_deliveries (org_id, event, grace_start, recipient, status) VALUES ($1, $2, $3, $4, 'pending')
+			ON CONFLICT (org_id, event, grace_start, recipient) DO UPDATE
+			SET status = 'pending', attempts = 0, requeued = false, next_attempt_at = now(), last_error = '', updated_at = now()`,
+			notice.OrgID, string(notice.Event), notice.GraceStart, recipient); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+// UsedUp reads the balance as the plan budget gate does.
+func (n *CreditNoticeStore) UsedUp(ctx context.Context, orgID string) (bool, error) {
+	return planbudget.CreditUsedUp(ctx, n.db, orgID)
 }
 
 func (n *CreditNoticeStore) GraceOn(ctx context.Context, orgID string, graceStart time.Time) (bool, error) {

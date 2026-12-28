@@ -168,7 +168,7 @@ func startCreditZero(cfg config.AppConfig, sqlStore storage.PlatformStore, deps 
 			// nothing is metered here: no credit to run out
 		}
 	}
-	zero := pgstore.NewCreditZeroStore(pg).WithTransitionAge(creditTransitionAge(cfg))
+	zero := pgstore.NewCreditZeroStore(pg).WithTransitionAge(creditTransitionAge(cfg)).WithAllowance(creditZeroAllowance(cfg))
 	deps.credits.SetZero(zeroSourceWhenMetered(cfg, zero), creditGrace(cfg))
 	if deps.suspensions != nil {
 		deps.suspensions.SetCreditHold(creditHoldWhenMetered(cfg, zero))

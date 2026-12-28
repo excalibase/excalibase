@@ -4,6 +4,7 @@ import { formatInstant, parseInstant } from '../../utils/instant';
 import { serverErrorMessage } from '../../utils/serverError';
 import { useSupportEmail } from '../../hooks/useDeploymentMode';
 import { addCreditText } from '../../utils/support';
+import { BLOCKED_AT_ZERO, pauseSentence } from '../../components/layout/v2/creditNotice';
 import { Line, Section } from './UsageParts';
 import { dollars, daysLeft, recentMonths } from './creditsFormat';
 
@@ -140,13 +141,13 @@ function Burn({ overview }: { readonly overview: CreditOverview }) {
 
 const KIND_NAME: Record<PausedForCredit['kind'], string> = { database: 'Database', app: 'App', functions: 'Functions' };
 
-// While the credit is used up and the grace period runs: what is blocked now and the day compute pauses.
+// While the credit is used up and the grace period runs: what is refused now and what will pause, as the banner says it.
 function GraceNote({ zero }: { readonly zero: CreditZero }) {
   const ends = zero.graceEndsAt ? parseInstant(zero.graceEndsAt) : Number.NaN;
   if (!zero.atZero || Number.isNaN(ends) || ends <= Date.now()) return null;
   return (
     <p className="text-warn-text">
-      Your credit is used up. New services and growth are blocked. Compute above your free allowance pauses on {new Date(ends).toLocaleDateString()}; your data is never deleted.
+      {['Your credit is used up.', BLOCKED_AT_ZERO, pauseSentence(zero, new Date()), 'Your data is never deleted.'].filter(Boolean).join(' ')}
     </p>
   );
 }

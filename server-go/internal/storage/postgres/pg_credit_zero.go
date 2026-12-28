@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"time"
 
@@ -23,6 +24,8 @@ type CreditZeroStore struct {
 	db *sql.DB
 	// transitionAge is how long a service may sit in a changing state before it stops holding up its org.
 	transitionAge time.Duration
+	// allowance, when set, lets OrgZero say whether anything would pause.
+	allowance creditzero.Allowance
 }
 
 // DefaultTransitionAge bounds how long a state that is meant to pass blocks credit pauses.
@@ -31,6 +34,12 @@ const DefaultTransitionAge = 30 * time.Minute
 // WithTransitionAge sets how old a changing state may be and still hold its org's pass.
 func (z *CreditZeroStore) WithTransitionAge(age time.Duration) *CreditZeroStore {
 	z.transitionAge = age
+	return z
+}
+
+// WithAllowance sets the free allowance OrgZero compares what an org runs with.
+func (z *CreditZeroStore) WithAllowance(allowance creditzero.Allowance) *CreditZeroStore {
+	z.allowance = allowance
 	return z
 }
 
@@ -372,10 +381,11 @@ func holdOf(kind string, databaseStatus sql.NullString, databaseReason string, a
 }
 
 // Warned is when the grace-start warning of the grace period that began at graceStart was recorded.
+// A notice that names no pause is not one.
 func (z *CreditZeroStore) Warned(ctx context.Context, orgID string, graceStart time.Time) (*time.Time, error) {
 	var at time.Time
 	err := z.db.QueryRowContext(ctx,
-		`SELECT created_at FROM credit_notice_events WHERE org_id = $1 AND event = 'grace_started' AND grace_start = $2`, orgID, graceStart).Scan(&at)
+		`SELECT created_at FROM credit_notice_events WHERE org_id = $1 AND event = 'grace_started' AND grace_start = $2 AND NOT details ? 'nothingToPause'`, orgID, graceStart).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -445,5 +455,46 @@ func (z *CreditZeroStore) OrgZero(ctx context.Context, orgID string) (credits.Ze
 			info.Paused = append(info.Paused, credits.PausedService{Kind: row.Kind, ProjectID: row.ProjectID, ServiceID: row.ServiceID, Name: row.Name, PausedAt: row.PausedAt})
 		}
 	}
+	if info.AtZero {
+		if info.Since != nil {
+			if info.WarnedAt, err = z.Warned(ctx, orgID, *info.Since); err != nil {
+				return info, err
+			}
+		}
+		info.WillPause = z.willPause(ctx, orgID)
+	}
 	return info, nil
+}
+
+// willPause says whether the org runs something a pass would pause. Nil when that cannot be told:
+// the rest of the credit page is still true, and Studio then speaks of no pause.
+func (z *CreditZeroStore) willPause(ctx context.Context, orgID string) *bool {
+	if z.allowance == nil {
+		return nil
+	}
+	will, known, err := z.wouldPauseAny(ctx, orgID)
+	if err != nil {
+		log.Printf("credit zero: whether anything of org %s would pause: %v", orgID, err)
+		return nil
+	}
+	if !known {
+		return nil
+	}
+	return &will
+}
+
+func (z *CreditZeroStore) wouldPauseAny(ctx context.Context, orgID string) (will, known bool, err error) {
+	var tier string
+	if err := z.db.QueryRowContext(ctx, `SELECT tier FROM orgs WHERE id = $1`, orgID).Scan(&tier); err != nil {
+		return false, false, err
+	}
+	cpu, memory, ok := z.allowance(tier)
+	if !ok {
+		return false, true, nil
+	}
+	held, err := z.Holdings(ctx, orgID)
+	if err != nil {
+		return false, false, err
+	}
+	return len(creditzero.WouldPause(held, cpu, memory)) > 0, !creditzero.Unsettled(held, cpu, memory), nil
 }

@@ -245,6 +245,14 @@ func WouldPause(held Holdings, cpuAllowed, memoryAllowed int64) []Service {
 	return picked
 }
 
+// Unsettled is true while what runs is above the allowance and nothing of it can be paused now: a
+// database that resumes, restores or upgrades is counted before it can be picked. Nobody is told
+// then that nothing pauses.
+func Unsettled(held Holdings, cpuAllowed, memoryAllowed int64) bool {
+	cpu, memory := held.Running()
+	return (cpu > cpuAllowed || memory > memoryAllowed) && len(held.Pausable) == 0
+}
+
 var (
 	// errWaiting: the service failed to pause and is waiting out its backoff. The org's
 	// pass stops: pausing older services in its place would turn our failure into an outage.

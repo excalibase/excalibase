@@ -336,7 +336,7 @@ describe('StudioShell', () => {
   });
 
   describe('credit banner', () => {
-    const zero = (extra: object) => ({ atZero: false, lowCredit: false, graceEndsAt: null, graceDays: 7, paused: [], ...extra });
+    const zero = (extra: object) => ({ atZero: false, lowCredit: false, graceEndsAt: null, graceDays: 7, paused: [], willPause: true, ...extra });
     const credit = (balanceMicros: number, extra: object = {}) => ({ balanceMicros, metering: true, nextExpiry: '2027-03-01T00:00:00Z', ...extra });
     const nav = () => screen.findByRole('navigation', { name: 'Main' });
 
@@ -349,7 +349,7 @@ describe('StudioShell', () => {
     });
 
     test('past the grace period with nothing paused it does not claim anything is paused', async () => {
-      renderShell('user', { features: { credits: true }, credits: credit(0, { zero: zero({ atZero: true, graceEndsAt: '2020-01-10T00:00:00Z' }) }) });
+      renderShell('user', { features: { credits: true }, credits: credit(0, { zero: zero({ atZero: true, willPause: false, graceEndsAt: '2020-01-10T00:00:00Z' }) }) });
       expect(await screen.findByTestId('credit-banner')).toHaveTextContent(/nothing is paused/i);
     });
 
