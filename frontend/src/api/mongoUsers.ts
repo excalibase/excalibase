@@ -27,14 +27,23 @@ export const ROLE_LABELS: Record<MongoUserRole, string> = {
 // server still decides, including the reserved names.
 export const MONGO_USERNAME_PATTERN = /^[a-z][a-z0-9_]{2,62}$/;
 
+// The one MongoDB address Studio shows; userinfo is already encoded. The gateway's certificate is signed by
+// the project's own authority, so caFile names the downloaded file, which mongosh and the drivers read from
+// the folder they are run in (EXC-1387).
+export function mongoAddress(userinfo: string, host: string, port: number | string, tls: boolean, caFile?: string): string {
+  const certificate = caFile ? `&tlsCAFile=${caFile}` : '';
+  return `mongodb://${userinfo}@${host}:${port}/?tls=${tls}&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false${certificate}`;
+}
+
 export function mongoUserUri(
   username: string,
   password: string,
   host: string,
   port: number,
   tls: boolean,
+  caFile?: string,
 ): string {
-  return `mongodb://${username}:${encodeURIComponent(password)}@${host}:${port}/?tls=${tls}&authMechanism=SCRAM-SHA-256&directConnection=true&retryWrites=false`;
+  return mongoAddress(`${username}:${encodeURIComponent(password)}`, host, port, tls, caFile);
 }
 
 const usersPath = (projectId: string) => `/provision/${projectId}/documentdb/users`;

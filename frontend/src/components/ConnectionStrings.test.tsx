@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConnectionStrings } from './ConnectionStrings';
+import { PASSWORD_IN_ADDRESS } from './ConnectionParts';
 import { api } from '../api/client';
 import type { ProjectEndpoint } from '../api/projectEndpoint';
 
@@ -437,5 +438,81 @@ describe('ConnectionStrings read-only login', () => {
     renderWithReader({});
     await screen.findByTestId('conn-username');
     expect(screen.queryByTestId('conn-reader-username')).toBeNull();
+  });
+});
+
+// EXC-1387: the MongoDB address was refused with a certificate error: the file was offered and not named.
+describe('ConnectionStrings — the MongoDB lines name the certificate', () => {
+  const lines = () => ['mongosh', 'Node.js', 'Python'].map((name) => screen.queryByTestId(`conn-mongo-line-${name}`));
+
+  test.each([
+    ['a published project', WITH_MONGO, 'p-1.db.excalibase.io:27018'],
+    ['a single host', SINGLE_HOST, '127.0.0.1:32802'],
+  ])('%s: the address and three lines name the file, and it is offered', async (_name, endpoint, where) => {
+    const written = recordClipboard();
+    renderStrings({ documentDb: true, endpoint });
+    const address = await screen.findByTestId('conn-mongo-public');
+    expect(address).toHaveTextContent(`@${where}/?tls=true`);
+    expect(address).toHaveTextContent('&tlsCAFile=p-1-ca.crt');
+    for (const line of lines()) expect(line).toHaveTextContent('tlsCAFile=p-1-ca.crt');
+    const section = screen.getByTestId('conn-mongo-section');
+    expect(section.querySelector('[data-testid="conn-ca-download"]')).toHaveAttribute('download', 'p-1-ca.crt');
+    expect(section).toHaveTextContent('Save the certificate authority as p-1-ca.crt in the folder you connect from.');
+    // a path with a backslash, an ampersand or a plus breaks the copied lines, so the page does not suggest one
+    expect(section).not.toHaveTextContent('full path');
+    expect(section).toHaveTextContent('.mjs');
+    for (const name of ['mongosh', 'Node.js', 'Python']) await userEvent.click(screen.getByRole('button', { name: `Copy ${name} line` }));
+    expect(written).toHaveLength(3);
+    written.forEach((copied) => expect(copied).toContain(`@${where}/?tls=true`));
+    expect(written[0]).toBe(`mongosh "${address.textContent}"`);
+  });
+
+  test('says once how a password with special characters is written, the sentence Postgres has', async () => {
+    renderStrings({ documentDb: true, endpoint: WITH_MONGO });
+    const section = await screen.findByTestId('conn-mongo-section');
+    expect(section.textContent?.split(PASSWORD_IN_ADDRESS)).toHaveLength(2);
+  });
+
+  test('no certificate offered: no file is named and none to download, the lines stay', async () => {
+    renderStrings({ documentDb: true, endpoint: { ...WITH_MONGO, caCertificate: '' } });
+    const section = await screen.findByTestId('conn-mongo-section');
+    expect(section).not.toHaveTextContent('tlsCAFile');
+    expect(section).not.toHaveTextContent('certificate');
+    expect(section).toHaveTextContent('Save this in a file ending in .mjs.');
+    for (const line of lines()) expect(line).toBeInTheDocument();
+  });
+
+  test.each([
+    ['a paused project', { ...WITH_MONGO, available: false, mongo: { available: false, port: 27018 } }],
+    ['a closed public port', { ...WITH_MONGO, publicEnabled: false }],
+  ])('%s: nothing to copy', async (_name, endpoint) => {
+    hostedApps = [];
+    renderStrings({ documentDb: true, endpoint });
+    const section = await screen.findByTestId('conn-mongo-section');
+    for (const line of lines()) expect(line).not.toBeInTheDocument();
+    expect(section.querySelector('button')).toBeNull();
+  });
+
+  test.each([
+    ['fails', () => Promise.reject(new Error('down')), 'Connection details could not be loaded.'],
+    ['never answers', () => new Promise(() => {}), ''],
+  ])('a credentials read that %s: no line to copy', async (_name, answer, said) => {
+    vi.mocked(api.get).mockImplementation(answer as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <ConnectionStrings projectId="p-1" documentDb endpoint={WITH_MONGO} />
+      </QueryClientProvider>,
+    );
+    if (said) expect(await screen.findByText(said)).toBeInTheDocument();
+    else expect(container.querySelector('.animate-spin')).not.toBeNull();
+    for (const line of lines()) expect(line).not.toBeInTheDocument();
+  });
+
+  test('a project without DocumentDB has none of them', async () => {
+    renderStrings({ documentDb: false, endpoint: PUBLIC_ENDPOINT });
+    await screen.findByTestId('conn-postgres-public');
+    for (const line of lines()) expect(line).not.toBeInTheDocument();
+    expect(screen.getByTestId('connection-strings')).not.toHaveTextContent('tlsCAFile');
   });
 });

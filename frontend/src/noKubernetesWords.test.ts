@@ -19,6 +19,7 @@ const ALLOWED_LITERALS: ReadonlyArray<{ file: string; literal: string; reason: s
   { file: 'api/clusterSettings.ts', literal: '/cluster', reason: 'an API URL path, never rendered' },
   { file: 'components/MySQLConnection.tsx', literal: 'conn-mysql-node', reason: 'a test id' },
   { file: 'components/MySQLConnection.tsx', literal: 'Node (mysql2)', reason: 'the Node.js runtime in a snippet label' },
+  { file: 'utils/mongoClientLines.ts', literal: 'Node.js', reason: 'the Node.js runtime in a snippet label' },
   { file: 'components/sites/SiteBuildSettingsForm.tsx', literal: 'Node version', reason: 'the Node.js runtime a site builds with' },
   { file: 'components/sites/SiteBuildSettingsForm.tsx', literal: 'The Node major the build runs on.', reason: 'the Node.js runtime a site builds with' },
   { file: 'components/sites/SiteBuildSettingsForm.tsx', literal: 'Node', reason: 'the Node.js runtime option' },

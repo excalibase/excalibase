@@ -120,3 +120,19 @@ func TestAVerifyingReadAddressNamesTheCertificate(t *testing.T) {
 		t.Errorf("%q", got.ConnectionString)
 	}
 }
+
+// EXC-1387: the gateway's certificate is private, so a Mongo string that names no file is refused.
+func TestTheMongoStringNamesTheCertificate(t *testing.T) {
+	yes := true
+	for name, tc := range map[string]struct{ ca, want string }{
+		"offered": {"PEM", "mongodb://app:<password>@db.example.test:27017/?tls=true&tlsCAFile=p-1-ca.crt"},
+		"none":    {"", "mongodb://app:<password>@db.example.test:27017/?tls=true"},
+	} {
+		view := endpointView{ProjectID: "p-1", PublicEnabled: true, Available: true, Port: 5432, MongoAvailable: &yes, MongoPort: 27017,
+			CACertificate:     tc.ca,
+			ConnectionStrings: &endpointStringsView{MongoRequireTLS: "mongodb://app@db.example.test:27017/?tls=true"}}
+		if got := view.oneString().MongoString; got != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}

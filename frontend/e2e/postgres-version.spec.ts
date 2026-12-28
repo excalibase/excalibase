@@ -85,6 +85,22 @@ test.describe('Project connection strings and minor upgrade', () => {
     await expect(page.getByTestId('connection-strings')).not.toContainText('svc.cluster.local');
   });
 
+  // EXC-1387: what is copied names the certificate file the page offers, on a phone too.
+  test('copies the MongoDB lines with the certificate file named', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockSettingsProject(page, true);
+    await page.goto(`/project/${PROJECT_ID}/settings`);
+    await expect(page.getByTestId('conn-mongo-line-Python')).toBeVisible({ timeout: FIRST_RENDER });
+    for (const name of ['mongosh', 'Node.js', 'Python']) {
+      await page.getByRole('button', { name: `Copy ${name} line` }).click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(`&tlsCAFile=${PROJECT_ID}-ca.crt`);
+    }
+    const download = page.getByTestId('conn-mongo-section').getByTestId('conn-ca-download');
+    await expect(download).toHaveAttribute('download', `${PROJECT_ID}-ca.crt`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+
   test('shows no note and no internal address on a project that hosts no apps', async ({ page }) => {
     await mockSettingsProject(page, true);
     await page.goto(`/project/${PROJECT_ID}/settings`);
