@@ -125,6 +125,7 @@ describe('lowering and removing another owner', () => {
     expect(points).toEqual(expect.arrayContaining([
       'Invites they sent and may no longer send will end.',
       'Service account keys they made that reach further than their new rights will be revoked.',
+      'Raising them again brings neither back.',
       'Copied secret keys and database passwords keep working.',
       'Policies attached to them besides the role stay.',
     ]));
