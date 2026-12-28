@@ -99,7 +99,7 @@ func (u *DockerMajorUpgrader) Preflight(ctx context.Context, inst *domain.Databa
 	if err != nil {
 		return nil, err
 	}
-	return preflightBlockers(findings, target, nil), nil
+	return preflightBlockers(findings, inst.DatabaseName, target, nil), nil
 }
 
 func (u *DockerMajorUpgrader) findings(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) (preflightFindings, error) {
@@ -213,7 +213,7 @@ func (u *DockerMajorUpgrader) checkExtensions(ctx context.Context, dc provisione
 	if err != nil {
 		return nothingChanged(run, err), false
 	}
-	if blockers := preflightBlockers(findings, run.ToVersion, available); len(blockers) > 0 {
+	if blockers := preflightBlockers(findings, inst.DatabaseName, run.ToVersion, available); len(blockers) > 0 {
 		outcome := nothingChanged(run, errors.New(strings.Join(blockers, "; ")))
 		outcome.Public = strings.Join(blockers, "; ") + "; nothing was changed"
 		return outcome, false

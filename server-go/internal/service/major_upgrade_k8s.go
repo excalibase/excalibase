@@ -177,7 +177,7 @@ func (u *K8sMajorUpgrader) Preflight(ctx context.Context, inst *domain.DatabaseI
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMajorUpgradeCheckUnavailable, err)
 	}
-	return preflightBlockers(findings, target, nil), nil
+	return preflightBlockers(findings, inst.DatabaseName, target, nil), nil
 }
 
 // TakeBackup takes a CNPG backup and waits for it. See MajorUpgrader.

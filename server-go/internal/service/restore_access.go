@@ -49,12 +49,14 @@ func (s *ProvisioningService) SetKeyRevocations(source KeyRevocations) {
 }
 
 // ReapplyAccess puts what the platform holds about access back on a restored database: the filed passwords, the
-// revoked API keys and the Mongo users. See InPlaceProjects.
+// revoked API keys and the Mongo users. It also makes the helper database the backup may lack (EXC-1371). See
+// InPlaceProjects.
 func (s *ProvisioningService) ReapplyAccess(ctx context.Context, inst *domain.DatabaseInstance) error {
 	passwords := s.ReapplyCredentials(ctx, inst)
 	if passwords != nil && !errors.Is(passwords, ErrPreviewLoginPurge) {
 		return passwords
 	}
+	s.restoreHelperDatabase(ctx, inst)
 	if err := s.reapplyKeyRevokes(ctx, inst); err != nil {
 		return fmt.Errorf("apply the revoked API keys: %w", err)
 	}

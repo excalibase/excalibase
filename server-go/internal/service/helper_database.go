@@ -216,3 +216,19 @@ func (s *ProvisioningService) installInHelper(ctx context.Context, projectID, da
 		log.Printf("WARN: project %s: extension not yet in the helper database: %v", projectID, err)
 	}
 }
+
+// restoreHelperDatabase makes it before a restore in place ends: the backup may
+// be older than it. A failure is left to the next pass, the restore stands.
+func (s *ProvisioningService) restoreHelperDatabase(ctx context.Context, inst *domain.DatabaseInstance) {
+	// The restored project runs again, whatever its row says meanwhile.
+	running := *inst
+	running.Status = string(domain.StatusActive)
+	if !hasHelperDatabase(&running) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	if err := ensureHelperDatabase(ctx, s.helperRunner(&running), running.DatabaseName, running.Username); err != nil {
+		log.Printf("WARN: project %s: no helper database yet after the restore: %v", running.ProjectID, err)
+	}
+}

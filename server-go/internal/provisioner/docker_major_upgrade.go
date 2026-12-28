@@ -113,6 +113,10 @@ rm -rf ` + UpgradeDir + `
 mkdir -p ` + UpgradeDir + `
 export PGOPTIONS='-c statement_timeout=0 -c search_path=pg_catalog,pg_temp'
 tab=$(printf '\t')
+# One closed since the check would be left out of the dump without a word.
+closed=$(psql -X -A -t -q -v ON_ERROR_STOP=1 -U ` + defaultPostgresSuperuser + ` -d postgres \
+  -c "SELECT pg_catalog.count(*) FROM pg_catalog.pg_database WHERE NOT datallowconn AND datname OPERATOR(pg_catalog.<>) 'template0'")
+[ "$closed" = 0 ] || { echo "a database is closed to connections; the upgrade would leave it out" >&2; exit 1; }
 pg_dumpall -U ` + defaultPostgresSuperuser + ` --quote-all-identifiers --globals-only -f ` + UpgradeGlobalsFile + `
 psql -X -A -t -q -v ON_ERROR_STOP=1 -U ` + defaultPostgresSuperuser + ` -d postgres -F "$tab" \
   -c "SELECT oid, CASE WHEN datname OPERATOR(pg_catalog.=) ANY (ARRAY['postgres', 'template1']::pg_catalog.name[]) THEN 0 ELSE 1 END, datname FROM pg_catalog.pg_database WHERE datallowconn AND datname OPERATOR(pg_catalog.<>) 'template0' ORDER BY oid" > ` + UpgradeDatabasesFile + `
