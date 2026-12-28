@@ -487,6 +487,10 @@ func TestAHungExecDoesNotHoldADeclareBeyondTheBudget(t *testing.T) {
 	h := newMongoUsersHarness(t).withEngine()
 	h.svc.k8sClient = blockingExec{h.kube}
 	h.svc.documentRecordBudget = 50 * time.Millisecond
+	// Not the first declaration, so no SQL listing is asked of the hung database (EXC-1372).
+	if err := h.vault.Put(documentCollectionsVaultPath(mongoProject), map[string]string{collectionsKey: ordersCollection}); err != nil {
+		t.Fatal(err)
+	}
 	err := returnsWithin(t, 5*time.Second, func() error { return h.declare(ordersCollection) })
 	if err != nil {
 		t.Errorf("the declaration must stand when the record cannot be made: %v", err)

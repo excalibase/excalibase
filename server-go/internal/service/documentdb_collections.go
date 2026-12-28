@@ -78,17 +78,20 @@ func (s *ProvisioningService) DeclareDocumentCollections(ctx context.Context, pr
 }
 
 func (s *ProvisioningService) fileDeclaration(ctx context.Context, projectID, collections string) error {
-	if s.vault == nil || s.vault.Sealed() {
-		return ErrMongoUsersUnavailable
-	}
-	inst, release, err := s.holdProject(ctx, projectID, OperationMongoUsers, requireActive)
+	inst, release, err := s.holdDocumentProject(ctx, projectID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if !inst.DocumentDB {
-		return ErrNotDocumentDBProject
+	if err := s.refuseWhileSQLIsServed(ctx, inst, collections); err != nil {
+		return err
 	}
+	return s.fileHeld(ctx, inst, collections)
+}
+
+// fileHeld judges and files a declaration; the caller holds the project lease.
+func (s *ProvisioningService) fileHeld(ctx context.Context, inst *domain.DatabaseInstance, collections string) error {
+	projectID := inst.ProjectID
 	if err := s.refuseOrphans(ctx, inst, collections); err != nil {
 		return err
 	}

@@ -122,7 +122,7 @@ func TestAnotherProjectsCollectionsNeverCount(t *testing.T) {
 	if err := h.store.Create(other); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.DeclareDocumentCollections(context.Background(), "proj-other", `[{"name":"ghost"}]`); err != nil {
+	if err := h.vault.Put(documentCollectionsVaultPath("proj-other"), map[string]string{collectionsKey: `[{"name":"ghost"}]`}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.check("appdb.ghost", "select", selectAll); err == nil {
