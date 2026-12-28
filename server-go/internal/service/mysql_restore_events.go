@@ -12,8 +12,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
-// EXC-1370: a restoring cluster reads settings with events off while MOCO, and then this platform, load and
-// replay (k8s.HoldMySQLEvents). The write that hands the database over names its own settings again, which
+// EXC-1370: a restoring cluster of one copy reads settings with events off while MOCO, and then this platform,
+// load and replay (k8s.HoldMySQLEvents). The write that hands the database over names its own settings again, which
 // makes MOCO restart its servers with events on.
 
 // openWith opens a shut cluster and, in the same write, names own as its settings (empty: they stay).
