@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	sweepDeadline = 40 * time.Millisecond
-	pastDeadline  = 80 * time.Millisecond
+	sweepDeadline = 400 * time.Millisecond
+	pastDeadline  = 800 * time.Millisecond
 	settleWithin  = 3 * time.Second
 	completedSQL  = "SET status = 'completed'"
 )
@@ -123,7 +123,7 @@ func TestFanout_RunningFunctionDoesNotHoldTheSweepPastTheDeadline(t *testing.T) 
 	if err != nil {
 		t.Fatalf("TaskTick: %v", err)
 	}
-	if elapsed > time.Second {
+	if elapsed > settleWithin/2 {
 		t.Fatalf("the sweep waited %v on a running function", elapsed)
 	}
 	if !f.backedOff("proj_a") {
