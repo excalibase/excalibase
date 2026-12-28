@@ -50,7 +50,7 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 	}
 	shape := config.TierConfig{CPU: cpu, Memory: memory, Instances: copies}
 	if err := s.admitMoreMySQLCopies(ctx, inst, orgTier, shape, cpu, memory, volume.String()); err != nil {
-		return err
+		return s.answerRefusedRoom(copiesAsk(orgTier, inst, shape, disk.String()), err)
 	}
 	if copies > current && !choices.acceptWritePause {
 		return ErrWritePauseNotAccepted
@@ -60,8 +60,9 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 		return err
 	}
 	if err := s.patchMySQLCopiesInBudget(ctx, inst, cluster, next, mysqlCopiesChange{orgTier: orgTier, shape: shape, disk: disk.String(), current: current, copies: copies}, putBack); err != nil {
-		return err
+		return s.answerRefusedRoom(copiesAsk(orgTier, inst, shape, disk.String()), err)
 	}
+	s.reportRoom(copiesAsk(orgTier, inst, shape, disk.String()), false)
 	namespace, projectID := inst.Namespace, inst.ProjectID
 	s.startInBackground(func() {
 		if err := mysql.AwaitServing(context.WithoutCancel(ctx), namespace, projectID, copies); err != nil {

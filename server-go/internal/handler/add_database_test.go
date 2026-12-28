@@ -139,7 +139,11 @@ func fullCluster() k8s.ClusterCapacity {
 	}
 }
 
-const capacityAnswer = `{"error":"We can't create this right now. Please try again in a few minutes or contact support.","status":400}`
+// capacityAnswer is the refusal of a path that names no size; addCapacityAnswer is that of a new FREE database.
+var (
+	capacityAnswer    = fmt.Sprintf(`{"error":%q,"status":400}`, domain.MsgNoRoom)
+	addCapacityAnswer = fmt.Sprintf(`{"error":%q,"status":400}`, domain.NoRoom("a new database on the free plan"))
+)
 
 // One full cluster gives one answer: adding a database says what creating a
 // project says (400, the short reason), sync or async, and a refused add
@@ -157,8 +161,8 @@ func TestAddDatabaseOnAFullClusterAnswersTheReasonLikeCreate(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			f.router.ServeHTTP(w, req)
-			if w.Code != http.StatusBadRequest || strings.TrimSpace(w.Body.String()) != capacityAnswer {
-				t.Fatalf("add answered %d %s, want 400 %s", w.Code, w.Body.String(), capacityAnswer)
+			if w.Code != http.StatusBadRequest || strings.TrimSpace(w.Body.String()) != addCapacityAnswer {
+				t.Fatalf("add answered %d %s, want 400 %s", w.Code, w.Body.String(), addCapacityAnswer)
 			}
 			assertRefusedAddLeftNothing(t, f)
 		})

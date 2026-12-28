@@ -165,7 +165,7 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 	}
 	if copies > current {
 		if err := s.admitMoreCopies(ctx, inst, cluster, shape, disk, orgTier); err != nil {
-			return err
+			return s.answerRefusedRoom(copiesAsk(orgTier, inst, shape, disk), err)
 		}
 	}
 	putBack, err := s.reserveResize(ctx, inst, shape, disk)
@@ -184,13 +184,16 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 	what := fmt.Sprintf("changing the database to %d copies", copies)
 	if err := s.reserveClusterChange(ctx, cluster, k8s.WithCopies(cluster, copies), what, write); err != nil {
 		putBack()
-		return fmt.Errorf("change the database to %d copies: %w", copies, err)
+		return fmt.Errorf("change the database to %d copies: %w", copies, s.answerRefusedRoom(copiesAsk(orgTier, inst, shape, disk), err))
 	}
 	revertCluster := func() error {
 		return s.writeCopies(ctx, inst, nil, current)
 	}
 	if err := s.recordCopies(ctx, inst, copies, putBack, revertCluster); err != nil {
 		return err
+	}
+	if copies > current {
+		s.reportRoom(copiesAsk(orgTier, inst, shape, disk), false)
 	}
 	return s.followCopies(ctx, inst, copies)
 }

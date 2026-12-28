@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 )
@@ -70,10 +71,28 @@ func confirmMySQLGrowth(ctx context.Context, c *call, projectID string, in datab
 	if err != nil || engine != engineMySQL {
 		return nil, err
 	}
+	if err := c.requireRightToGrow(ctx, projectID); err != nil {
+		return nil, err
+	}
 	target := confirmTarget{project: projectID, id: "copies:" + strconv.Itoa(in.Copies)}
 	asked, err := c.confirmTarget(ctx, "set_database_copies", target, in.ConfirmationToken, mysqlGrowthWarning)
 	if asked == nil && err == nil {
 		body["acceptWritePause"] = true
 	}
 	return asked, err
+}
+
+// requireRightToGrow refuses a caller who may not change the copies before they are asked to confirm, by
+// the answer for the action the copies route asks. A caller whose rights cannot be read is refused too.
+func (c *call) requireRightToGrow(ctx context.Context, projectID string) error {
+	var rights struct {
+		CanSetCopies bool `json:"canSetCopies"`
+	}
+	if err := c.get(ctx, projectsAPI+projectID+"/access/", nil, &rights); err != nil {
+		return fmt.Errorf("could not check your rights on this project, so nothing was changed: %w", err)
+	}
+	if !rights.CanSetCopies {
+		return errors.New("insufficient project role: adding copies needs the right to change them (the admin role unless a policy says otherwise) and a token that may write. Nothing was changed")
+	}
+	return nil
 }

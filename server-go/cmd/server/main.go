@@ -785,9 +785,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	watchStorageCounts(a.budget, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	watchFillingCopies(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
+	watchNoRoom(provSvc, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
-	setupSvc := service.NewOperatorSetupService(k8sClient)
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 
 	storageSvc := buildStorageService(cfg, sqlStore)
@@ -973,7 +973,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
 		migrationSvc:          migrationSvc,
 		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
-		setupHandler:          handler.NewSetupHandler(setupSvc),
+		setupHandler:          handler.NewSetupHandler(service.NewOperatorSetupService(k8sClient)),
 		pgHandler:             handler.NewParameterGroupHandler(pgStore),
 		emailTokensHandler:    emailTokensHandler,
 		storageHandler:        storageHandler,

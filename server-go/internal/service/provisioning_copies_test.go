@@ -107,7 +107,11 @@ func TestProvisionCopies_NeedsOneNodePerCopy(t *testing.T) {
 	mock.Capacity = roomyNodes(2)
 
 	_, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, copiesOf(3)))
-	assertTooFewNodes(t, err, 3, 2)
+	var spread *NotEnoughNodesError
+	if !errors.As(err, &spread) || spread.Instances != 3 || spread.Nodes != 2 ||
+		err.Error() != domain.NoRoom("a new database with 3 copies on the standard plan") {
+		t.Errorf("err = %v, want three copies on two machines refused in the words of what was asked", err)
+	}
 	if len(mock.CRDs) != 0 {
 		t.Errorf("nothing may be created: %d objects", len(mock.CRDs))
 	}
