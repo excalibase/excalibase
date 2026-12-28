@@ -170,3 +170,16 @@ func TestGates_AReadNobodyAnswersIs503(t *testing.T) {
 		})
 	}
 }
+
+// EXC-1375: a platform admin's request, the engine's too, reads the project once more.
+func TestAPlatformAdminsProjectReadNobodyAnswersEnds(t *testing.T) {
+	h := hung{release: make(chan struct{})}
+	t.Cleanup(func() { close(h.release) })
+	endsInTime(t, accessLookupTimeout+2*time.Second, func() string {
+		access := &ProjectAccess{PlatformAdmin: true, projectID: "p"}
+		if inst, err := access.instanceOrLookup(h); inst != nil || err == nil {
+			return fmt.Sprintf("got %v, want no project", inst)
+		}
+		return ""
+	})
+}

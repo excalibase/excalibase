@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"maps"
 	"net/http"
@@ -187,9 +188,11 @@ func (h *VaultHandler) refuseSecretOfUnservableProject(ctx context.Context, w ht
 	if projectID == "" {
 		return false
 	}
-	inst, err := h.instances.FindByProjectID(projectID)
+	inst, err := awaited(ctx, func(context.Context) (*domain.DatabaseInstance, error) {
+		return h.instances.FindByProjectID(projectID)
+	})
 	if err != nil {
-		httpError(w, errSecretNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errSecretNotFound)
 		return true
 	}
 	if inst == nil || domain.IsNotServable(inst.Status) {
@@ -204,8 +207,7 @@ func (h *VaultHandler) refuseSecretOfUnservableProject(ctx context.Context, w ht
 		if errors.Is(err, orgguard.ErrOrgSuspended) {
 			httpError(w, errSecretNotFound, http.StatusNotFound)
 		} else {
-			log.Printf("ERROR: suspension check for secret of %s: %v", projectID, err)
-			httpError(w, "project standing unavailable", http.StatusServiceUnavailable)
+			writeNotJudged(w, fmt.Errorf("suspension check for secret of %s: %w", projectID, err))
 		}
 		return true
 	}
@@ -581,7 +583,7 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 	if h.refuseSecretOfUnservableProject(r.Context(), w, path) {
 		return
 	}
-	data, err := h.v.Get(path)
+	data, err := awaited(r.Context(), func(context.Context) (map[string]string, error) { return h.v.Get(path) })
 	if err != nil {
 		if errors.Is(err, vault.ErrSealed) {
 			httpError(w, errVaultSealed, http.StatusServiceUnavailable)
@@ -591,12 +593,20 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 			httpError(w, errSecretNotFound, http.StatusNotFound)
 			return
 		}
+		if storage.IsUnavailable(err) {
+			writeNotJudged(w, err)
+			return
+		}
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
 	document, substituted, err := h.documentRecordInstead(r.Context(), path)
 	if err != nil {
 		log.Printf("WARN: document record of %s not servable: %v", projectIDForSecret(path), err)
+		if storage.IsUnavailable(err) {
+			writeNotJudged(w, err)
+			return
+		}
 		httpError(w, "the engine record of this project cannot be served", http.StatusServiceUnavailable)
 		return
 	}
@@ -619,14 +629,16 @@ func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (
 		!auth.IsCapabilityToken(auth.GetToken(ctx)) {
 		return nil, false, nil
 	}
-	inst, err := h.instances.FindByProjectID(projectID)
+	inst, err := awaited(ctx, func(context.Context) (*domain.DatabaseInstance, error) { return h.instances.FindByProjectID(projectID) })
 	if err != nil {
 		return nil, false, err
 	}
 	if inst == nil || !inst.DocumentDB {
 		return nil, false, nil
 	}
-	record, err := h.v.Get(vaultProjectPrefix + projectID + credentialsPath + domain.DocumentRecordCredential)
+	record, err := awaited(ctx, func(context.Context) (map[string]string, error) {
+		return h.v.Get(vaultProjectPrefix + projectID + credentialsPath + domain.DocumentRecordCredential)
+	})
 	if errors.Is(err, vault.ErrNotFound) {
 		return nil, false, nil
 	}

@@ -3,7 +3,6 @@ package handler
 import (
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
@@ -57,7 +56,5 @@ func (h *FunctionHandler) calledFunction(w http.ResponseWriter, projectID, fnID 
 
 // writeLookupFailed tells the caller to try again; only the log says what failed.
 func writeLookupFailed(w http.ResponseWriter, projectID string, err error) {
-	log.Printf("ERROR: function call for %s not judged: %s", safeLog(projectID), safeLog(err.Error()))
-	w.Header().Set(headerRetryAfter, lookupRetryAfter)
-	httpError(w, msgNotJudged, http.StatusServiceUnavailable)
+	writeNotJudged(w, fmt.Errorf("function call for %s: %w", projectID, err))
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -262,7 +263,7 @@ func (h *ProvisioningHandler) authProvidersProject(w http.ResponseWriter, r *htt
 	}
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 		return "", "", false
 	}
 	org, ok := h.resolveInfoOrg(w, r, inst.OrgID)

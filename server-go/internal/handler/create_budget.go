@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
+	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
 const (
@@ -114,7 +115,7 @@ func (h *ProvisioningHandler) allowCreateFor(w http.ResponseWriter, r *http.Requ
 	}
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
-		httpError(w, errProjectNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 		return false
 	}
 	return h.creates.Allow(w, r, inst.OrgID)

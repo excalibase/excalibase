@@ -132,7 +132,7 @@ func (h *EndUsersHandler) resolve(w http.ResponseWriter, r *http.Request) (endUs
 	projectID := chi.URLParam(r, "projectId")
 	inst, err := h.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return endUserTarget{}, false
 	}
 	org, err := h.orgs.FindOrgByID(r.Context(), inst.OrgID)

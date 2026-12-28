@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -72,8 +73,8 @@ func TestWakerTokens_RefuseAnyOtherToken(t *testing.T) {
 	} {
 		clientset, _ := reviewing(func(authenticationv1.TokenReviewSpec) authenticationv1.TokenReviewStatus { return status })
 		tokens := NewWakerTokens(clientset, "excalibase", "excalibase-waker", "excalibase-waker", time.Minute)
-		if node, err := tokens.WakerNode(context.Background(), "t"); err == nil {
-			t.Fatalf("%s: accepted, node %q", name, node)
+		if node, err := tokens.WakerNode(context.Background(), "t"); !errors.Is(err, ErrWakerTokenRefused) {
+			t.Fatalf("%s: node %q, %v, want refused", name, node, err)
 		}
 	}
 }

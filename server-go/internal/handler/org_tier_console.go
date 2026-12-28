@@ -52,7 +52,7 @@ func (h *OrgHandler) SetOrgTier(w http.ResponseWriter, r *http.Request) {
 	orgID := chi.URLParam(r, "orgId")
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil || org == nil {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return
 	}
 	if !h.planFitsThePlatform(w, r, org.ID, req.Tier) {

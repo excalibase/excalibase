@@ -604,7 +604,7 @@ func TestResolveTokenSubjectLeavesAPlainPatAlone(t *testing.T) {
 // rotate a human's PAT through the service-rotation allowance.
 func TestOwnedByServiceWithoutAUserStore(t *testing.T) {
 	h := NewAuthHandler(nil, newMockTokenStore())
-	if h.ownedByService(t.Context(), &domain.AccessToken{UserID: humanUserID}) {
+	if owned, _ := h.ownedByService(t.Context(), &domain.AccessToken{UserID: humanUserID}); owned {
 		t.Fatal("ownedByService must be false when there is no user store")
 	}
 }

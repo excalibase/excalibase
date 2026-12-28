@@ -47,6 +47,10 @@ func NewWakerTokens(clientset kubernetes.Interface, namespace, serviceAccount, a
 	}
 }
 
+// ErrWakerTokenRefused is a review that answered: the token is not a waker's. A
+// review that could not be made is any other error.
+var ErrWakerTokenRefused = errors.New("not the waker's token")
+
 // WakerNode returns the server of the waker holding token.
 func (w *WakerTokens) WakerNode(ctx context.Context, token string) (string, error) {
 	key := sha256.Sum256([]byte(token))
@@ -70,15 +74,15 @@ func (w *WakerTokens) WakerNode(ctx context.Context, token string) (string, erro
 func (w *WakerTokens) nodeOf(status authenticationv1.TokenReviewStatus) (string, error) {
 	switch {
 	case !status.Authenticated || status.Error != "":
-		return "", errors.New("the token is not authenticated")
+		return "", fmt.Errorf("%w: the token is not authenticated", ErrWakerTokenRefused)
 	case !slices.Contains(status.Audiences, w.audience):
-		return "", errors.New("the token is not for the waker")
+		return "", fmt.Errorf("%w: the token is not for the waker", ErrWakerTokenRefused)
 	case status.User.Username != w.username:
-		return "", errors.New("the token is not the waker's")
+		return "", fmt.Errorf("%w: the token is not the waker's", ErrWakerTokenRefused)
 	}
 	nodes := status.User.Extra[podNodeNameExtra]
 	if len(nodes) != 1 || nodes[0] == "" {
-		return "", errors.New("the token names no server")
+		return "", fmt.Errorf("%w: the token names no server", ErrWakerTokenRefused)
 	}
 	return nodes[0], nil
 }

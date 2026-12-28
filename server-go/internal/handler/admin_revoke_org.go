@@ -61,7 +61,7 @@ func (h *AdminHandler) RevokeOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil || org == nil {
-		httpError(w, "org not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, "org not found", goneOrg...)
 		return
 	}
 	// One run per org in this process: a second delete of an org being torn down must not walk its

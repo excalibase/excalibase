@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 
@@ -194,8 +195,32 @@ func (h *ProvisioningHandler) refuseSuspendedProject(w http.ResponseWriter, r *h
 	case errors.Is(err, orgguard.ErrOrgSuspended):
 		httpError(w, "project not found", http.StatusNotFound)
 	default:
-		log.Printf("ERROR: suspension check for /info of %s: %v", projectID, err)
-		httpError(w, "project standing unavailable", http.StatusServiceUnavailable)
+		writeNotJudged(w, fmt.Errorf("suspension check for /info of %s: %w", projectID, err))
 	}
 	return true
+}
+
+// resolveInfoOrg looks up the org metadata GetProjectInfo embeds in its
+// response, writing the error response itself when it can't. Refuses to
+// forge a slug from the raw org id — the auth service mints JWTs from this
+// payload and a UUID-as-slug feeds downstream verification with the wrong
+// `iss` claim, so any lookup failure is a 503 telling the caller to retry
+// rather than caching a poisoned value.
+func (h *ProvisioningHandler) resolveInfoOrg(w http.ResponseWriter, r *http.Request, orgID string) (*domain.Org, bool) {
+	if h.orgStore == nil {
+		httpError(w, "org store not configured", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	if orgID == "" {
+		httpError(w, "project has no org assignment", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	org, err := awaited(r.Context(), func(ctx context.Context) (*domain.Org, error) {
+		return h.orgStore.FindOrgByID(ctx, orgID)
+	})
+	if err != nil || org == nil {
+		writeNotJudged(w, fmt.Errorf("org %s of a project: %w", orgID, err))
+		return nil, false
+	}
+	return org, true
 }

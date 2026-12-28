@@ -215,14 +215,13 @@ func (h *OrgHandler) GetOrg(w http.ResponseWriter, r *http.Request) {
 	orgID := chi.URLParam(r, "orgId")
 
 	// Must be a member or platform admin
-	if !h.isMemberOrPlatformAdmin(r, orgID, user.ID) {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+	if !h.requireMember(w, r, orgID, user.ID) {
 		return
 	}
 
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return
 	}
 	writeJSON(w, org)
@@ -239,7 +238,7 @@ func (h *OrgHandler) UpdateOrg(w http.ResponseWriter, r *http.Request) {
 
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return
 	}
 
@@ -364,8 +363,7 @@ func (h *OrgHandler) DeleteOrg(w http.ResponseWriter, r *http.Request) {
 func (h *OrgHandler) ListOrgMembers(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
-	if !h.isMemberOrPlatformAdmin(r, orgID, user.ID) {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+	if !h.requireMember(w, r, orgID, user.ID) {
 		return
 	}
 
@@ -571,8 +569,7 @@ func (h *OrgHandler) requireOrgMember(w http.ResponseWriter, r *http.Request, or
 func (h *OrgHandler) ListProjectMembers(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
-	if !h.isMemberOrPlatformAdmin(r, orgID, user.ID) {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+	if !h.requireMember(w, r, orgID, user.ID) {
 		return
 	}
 	projectID := chi.URLParam(r, "projectId")
@@ -698,8 +695,7 @@ func (h *OrgHandler) RemoveProjectMember(w http.ResponseWriter, r *http.Request)
 func (h *OrgHandler) ListPendingInvites(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
-	if !h.isMemberOrPlatformAdmin(r, orgID, user.ID) {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+	if !h.requireMember(w, r, orgID, user.ID) {
 		return
 	}
 
@@ -716,17 +712,20 @@ func (h *OrgHandler) ListPendingInvites(w http.ResponseWriter, r *http.Request) 
 
 // --- Helpers ---
 
-// isMemberOrPlatformAdmin is whether the caller belongs to the org. Only a
-// platform service principal skips the lookup; a human platform admin reads and
-// acts on another customer's org through the console, with a reason (EXC-757).
-func (h *OrgHandler) isMemberOrPlatformAdmin(r *http.Request, orgID, userID string) bool {
+// requireMember lets in a member of the org and the platform, and answers anyone
+// else. Only a member is told more than that the org is not there.
+func (h *OrgHandler) requireMember(w http.ResponseWriter, r *http.Request, orgID, userID string) bool {
 	if auth.IsPlatformServicePrincipal(auth.GetUser(r.Context()), auth.GetToken(r.Context())) {
 		return true
 	}
 	// A store that reports "no such member" as (nil, nil) rather than an error
-	// must not read as membership, and must not be dereferenced below.
+	// must not read as membership, and must not be dereferenced afterwards.
 	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
-	return err == nil && member != nil
+	if err != nil || member == nil {
+		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
+		return false
+	}
+	return true
 }
 
 func (h *OrgHandler) hasOrgPermission(r *http.Request, orgID, userID string, action authz.Action) bool {
@@ -743,7 +742,7 @@ func (h *OrgHandler) hasOrgPermission(r *http.Request, orgID, userID string, act
 func (h *OrgHandler) denyOrgAction(w http.ResponseWriter, r *http.Request, orgID, userID, message string) {
 	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
 	if err != nil || member == nil {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return
 	}
 	httpError(w, message, http.StatusForbidden)

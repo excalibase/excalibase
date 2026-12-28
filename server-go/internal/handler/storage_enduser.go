@@ -186,6 +186,7 @@ func (h *EndUserStorageHandler) verifyCaller(w http.ResponseWriter, r *http.Requ
 			return storagesvc.EndUser{}, false
 		}
 		if isVaultUnavailableError(err) {
+			w.Header().Set(headerRetryAfter, lookupRetryAfter)
 			httpError(w, "auth temporarily unavailable", http.StatusServiceUnavailable)
 			return storagesvc.EndUser{}, false
 		}
