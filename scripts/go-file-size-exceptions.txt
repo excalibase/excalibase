@@ -22,7 +22,6 @@
 864 server-go/internal/dockerapps/fake_engine_test.go
 887 server-go/internal/apppreviews/service_test.go
 874 server-go/internal/handler/all_handlers_test.go
-802 server-go/internal/handler/org.go
 871 server-go/internal/dockerbuilds/runner_test.go
 804 server-go/internal/service/backup_adapter_docker_test.go
 804 server-go/internal/k8s/client.go

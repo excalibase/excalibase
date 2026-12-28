@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
+import { MemoryRouter } from 'react-router-dom';
 import { UsersSection } from './UsersSection';
 import { api } from '../../api/client';
 import type { Attachment, Policy } from '../../api/iam';
@@ -35,7 +36,9 @@ function setup(holds: Attachment[] = [held('OwnerAccess')], members: OrgMember[]
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <UsersSection orgId="o1" currentUserId="boss" accountableId="boss" can={() => true} showAccess accessRead />
+      <MemoryRouter>
+        <UsersSection orgId="o1" currentUserId="boss" accountableId="boss" can={() => true} showAccess accessRead />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

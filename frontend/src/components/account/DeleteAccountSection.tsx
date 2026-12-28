@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Trash2 } from 'lucide-react';
 import { Button } from '../Button';
@@ -170,12 +170,19 @@ export function DeleteAccountSection({ twoStepOn }: { readonly twoStepOn: boolea
   const preview = useQuery({ queryKey: DELETION_PREVIEW_KEY, queryFn: getDeletionPreview });
   // Kept here: the organization leaves the list of blockers as soon as it is handed over.
   const [handedOver, setHandedOver] = useState<readonly DeletionOrg[]>([]);
+  // The handover is in here, far down the page: a link to it is brought into view once there is something to see.
+  const section = useRef<HTMLElement>(null);
+  const linked = useLocation().hash === '#delete-account';
+  const loaded = preview.data !== undefined;
+  useEffect(() => {
+    if (linked && loaded) section.current?.scrollIntoView?.();
+  }, [linked, loaded]);
   const onHandedOver = (org: DeletionOrg) => {
     setHandedOver((before) => [...before, org]);
     void preview.refetch();
   };
   return (
-    <section aria-label="Delete account" data-testid="delete-account" className="space-y-3 rounded-[10px] border border-[#6b2a2a] bg-surface-card p-4 text-sm">
+    <section ref={section} id="delete-account" aria-label="Delete account" data-testid="delete-account" className="space-y-3 rounded-[10px] border border-[#6b2a2a] bg-surface-card p-4 text-sm">
       <h2 className="text-[15px] font-semibold text-bad-text">Delete account</h2>
       {preview.isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading" />}
       {preview.isError && <p role="alert" className="text-bad-text">Could not read what deleting your account would remove.</p>}

@@ -160,7 +160,7 @@ func (g *Gate) judge(r *http.Request, reads *requestReads) (outcome Outcome) {
 // attachments in its org, decide. A failed read is a refusal.
 func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Match, reads *requestReads) decision.Decision {
 	caller := CredentialOf(ctx).CallerFor(match.Row)
-	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller}
+	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller, OnOneself: match.NamesOneself(caller.UserID)}
 	// Nothing about the resource changes the answer for these, so no read.
 	if match.Row.Auth == routepolicy.AuthPublic || len(caller.Capabilities) > 0 || caller.Anonymous {
 		return decision.Decide(input)

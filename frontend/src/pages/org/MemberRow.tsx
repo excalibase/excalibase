@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import type { OrgMember } from '../../api/orgs';
 import { MemberPolicies } from '../../components/iam/MemberPolicies';
+import { HandOverFirst, LeaveOrg } from './LeaveOrg';
 import { MemberPolicyChips } from './MemberPolicyChips';
 import type { PolicyPick } from '../../components/iam/AttachmentsPanel';
 
@@ -16,11 +17,9 @@ export interface Viewer {
   readonly accountableId: string | undefined;
 }
 
-// Why a row has no Remove button for someone who may remove members. The server refuses the same cases, apart from
-// one's own row, which it allows and this page does not offer.
+// Why a row has no Remove button for someone who may remove members. The server refuses the same cases.
 function keptBecause(member: OrgMember, viewer: Viewer): string | null {
   if (member.userId === viewer.accountableId) return 'Accountable owner: hand the organization over first.';
-  if (member.userId === viewer.userId) return 'You cannot remove yourself here.';
   return member.role === OWNER && !viewer.isOwner ? 'Only an owner can change or remove an owner.' : null;
 }
 
@@ -63,15 +62,18 @@ function RoleCell({ member, viewer, canRole, busy, onRole }: Props) {
 
 function ActionsCell({ member, viewer, canRemove, showAccess, busy, expanded, onRemove, onPolicies }: Props) {
   const kept = keptBecause(member, viewer);
+  const own = member.userId === viewer.userId;
   return (
     <>
       {showAccess && (
         <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-expanded={expanded} aria-label={`Edit policies for ${member.username}`} onClick={onPolicies}>Edit policies</button>
       )}
-      {canRemove && !kept && (
+      {canRemove && !kept && !own && (
         <button type="button" className="btn ml-2 !min-h-8 !border-bad-border !px-2.5 !py-1 !text-bad-text" aria-label={`Remove ${member.username}`} disabled={busy} onClick={onRemove}>Remove</button>
       )}
-      {canRemove && kept && <span className="ml-2 inline-block max-w-[14rem] whitespace-normal text-left text-xs text-text-secondary">{kept}</span>}
+      {/* One's own row: every member may leave, whatever they may do to others. */}
+      {own && !kept && <span className="ml-2"><LeaveOrg orgId={member.orgId} userId={member.userId} /></span>}
+      {(canRemove || own) && kept && <span className="ml-2 inline-block max-w-[14rem] whitespace-normal text-left text-xs text-text-secondary">{own && member.userId === viewer.accountableId ? <HandOverFirst /> : kept}</span>}
     </>
   );
 }

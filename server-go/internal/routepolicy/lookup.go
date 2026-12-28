@@ -27,6 +27,11 @@ type Match struct {
 	Params map[string]string
 }
 
+// NamesOneself reports whether the request is one its row lets a member make on themself, and names the caller.
+func (m Match) NamesOneself(userID string) bool {
+	return userID != "" && m.Row.OwnParam != "" && m.Params[m.Row.OwnParam] == userID
+}
+
 func buildLookup() {
 	index, err := Index()
 	if err != nil {

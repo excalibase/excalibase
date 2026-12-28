@@ -31,6 +31,10 @@ func decideTenant(in Input) Decision {
 	if row.Action == "" {
 		return deny(in, policyRefusalStatus(in), ReasonNoAction)
 	}
+	// Leaving is each member's own to do; a key with a policy of its own does not leave for its maker.
+	if in.OnOneself && !in.Caller.hasKeyPolicy() {
+		return allow(in, ReasonOneself)
+	}
 	return decideByPolicy(in)
 }
 

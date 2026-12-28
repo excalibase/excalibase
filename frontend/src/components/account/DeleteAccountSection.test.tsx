@@ -42,11 +42,11 @@ function mockGets(previews: Array<DeletionPreview | Error>, features: Record<str
   });
 }
 
-function renderSection(twoStepOn = false) {
+function renderSection(twoStepOn = false, at = '/account/security') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/account/security']}>
+      <MemoryRouter initialEntries={[at]}>
         <Routes>
           <Route path="/account/security" element={<DeleteAccountSection twoStepOn={twoStepOn} />} />
           <Route path="/account/delete/scheduled" element={<Scheduled />} />
@@ -65,6 +65,19 @@ describe('DeleteAccountSection', () => {
     useAuthStore.setState({ user: { id: 'me', username: 'dev', email: EMAIL, role: 'user' }, isAuthenticated: true });
   });
 
+
+  test.each([
+    ['/account/security#delete-account', 1],
+    ['/account/security', 0],
+  ])('at %s the section is brought into view %i times, once it says what it holds', async (at, times) => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    mockGets([BLOCKED_PREVIEW]);
+    renderSection(false, at);
+    await screen.findByTestId('delete-blocked');
+    expect(screen.getByTestId('delete-account')).toHaveAttribute('id', 'delete-account');
+    expect(scrolled).toHaveBeenCalledTimes(times);
+  });
 
   test('explains the grace, what goes and what is kept, and asks for the address before the button works', async () => {
     const u = userEvent.setup();

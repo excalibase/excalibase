@@ -33,7 +33,7 @@ type Request struct {
 // route table already settles (no credential, a service token), and a failed
 // read is a deny.
 func (d *Decider) Decide(ctx context.Context, req Request) Decision {
-	in := Input{Row: req.Match.Row, Method: req.Method, Caller: req.Caller}
+	in := Input{Row: req.Match.Row, Method: req.Method, Caller: req.Caller, OnOneself: req.Match.NamesOneself(req.Caller.UserID)}
 	if !needsResource(in) {
 		return Decide(in)
 	}

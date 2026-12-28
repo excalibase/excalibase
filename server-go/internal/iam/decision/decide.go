@@ -43,6 +43,7 @@ const (
 	ReasonInvalidPolicyInput Reason = "invalid-policy-input"
 	ReasonPlatformOutsider   Reason = "platform-admin-is-not-a-member"
 	ReasonOutsideKeyOrg      Reason = "outside-key-policy-org"
+	ReasonOneself            Reason = "on-oneself"
 )
 
 // Input is everything one decision needs. The row is the matched route; the
@@ -60,6 +61,8 @@ type Input struct {
 	// KeyGrants is the policy of an access key that carries one (Caller.KeyPolicyOrgID). An action is allowed only
 	// when the grants and the key's policy both allow it; a key whose policy was not read is allowed nothing.
 	KeyGrants []iam.Grant
+	// OnOneself is that the request names the caller where the row lets a member act on themself (Row.OwnParam).
+	OnOneself bool
 }
 
 // Decision is the answer. Status is the response a refusal would carry and is
