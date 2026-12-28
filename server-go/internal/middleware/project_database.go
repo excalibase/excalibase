@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -46,7 +47,9 @@ func databaseServes(instances storage.InstanceStore, w http.ResponseWriter, r *h
 		writeConflict(w, []byte(errBodyNeedsDatabase))
 		return false
 	}
-	inst, err := instances.FindByProjectID(projectID)
+	inst, err := storage.Within(r.Context(), accessLookupTimeout, func(context.Context) (*domain.DatabaseInstance, error) {
+		return instances.FindByProjectID(projectID)
+	})
 	if err != nil {
 		// An unanswered read is not "has a database".
 		http.Error(w, `{"error":"service unavailable"}`, http.StatusServiceUnavailable)

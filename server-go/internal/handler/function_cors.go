@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -40,7 +41,9 @@ func (h *FunctionHandler) answerCORS(w http.ResponseWriter, r *http.Request, pro
 		w.Header().Add("Vary", "Origin")
 	}
 	allowed, err := readCorsGrant(r, projectID, h.corsStore)
-	if err != nil && origin != "" && r.Method == http.MethodOptions {
+	// A read nobody answered ends the call too: the browser could not read the
+	// function's answer without a grant, and the next read would wait again.
+	if err != nil && origin != "" && (r.Method == http.MethodOptions || errors.Is(err, context.DeadlineExceeded)) {
 		// Not a refusal of the origin: the list could not be read.
 		writeLookupFailed(w, projectID, err)
 		return true

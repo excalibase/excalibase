@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // Result is the outcome of one Take. Hits counts this one when it was allowed; a refused
@@ -50,7 +52,7 @@ func NewLimiter(counter Counter, scope string, limit int, window time.Duration) 
 // Allow spends one hit of the key's budget. It refuses, with the error, when the counter
 // cannot say.
 func (l *Limiter) Allow(ctx context.Context, key string) (bool, error) {
-	res, err := l.counter.Take(ctx, l.scope+"|"+key, l.limit, l.window)
+	res, err := l.Take(ctx, key)
 	if err != nil {
 		return false, err
 	}
@@ -59,8 +61,13 @@ func (l *Limiter) Allow(ctx context.Context, key string) (bool, error) {
 
 // Take is Allow that also returns the Result, for callers that may Refund the hit.
 func (l *Limiter) Take(ctx context.Context, key string) (Result, error) {
-	return l.counter.Take(ctx, l.scope+"|"+key, l.limit, l.window)
+	return storage.Within(ctx, takeTimeout, func(ctx context.Context) (Result, error) {
+		return l.counter.Take(ctx, l.scope+"|"+key, l.limit, l.window)
+	})
 }
+
+// takeTimeout bounds the count a request waits on.
+const takeTimeout = 5 * time.Second
 
 // RetryAfter is how long a refused caller waits for its window to end: whole seconds, at least one
 // and at most the window. A refusal that names no window (WindowStart zero, a hit that raced the

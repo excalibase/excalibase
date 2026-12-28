@@ -185,6 +185,7 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		if err != nil {
 			cr.logger.Printf("scheduler: cron %s waits: %v", name, err)
 			sweep.Failures++
+			break // the jobs left are read on the sweep this one asks for
 		}
 		if !admitted {
 			continue
@@ -200,18 +201,23 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		if !ok {
 			continue
 		}
-		enqueued, err := cr.enqueue(ctx, cronJob{name: name, moduleName: moduleName, exportName: exportName, args: args, lastRead: lastEnqueued}, nextDue)
-		if err != nil {
-			cr.logger.Printf("scheduler: cron %s/%s enqueue: %v", projectID, name, err)
-			sweep.Failures++
-			continue
-		}
-		if enqueued {
-			sweep.Enqueued = earlierOf(sweep.Enqueued, nextDue)
-			sweep.Next = earlierOf(sweep.Next, nextDue)
-		}
+		cr.enqueueDue(ctx, &sweep, cronJob{name: name, moduleName: moduleName, exportName: exportName, args: args, lastRead: lastEnqueued}, nextDue)
 	}
 	return sweep, rows.Err()
+}
+
+// enqueueDue queues one job's next run and records it in the sweep.
+func (cr *CronRunner) enqueueDue(ctx context.Context, sweep *CronSweep, job cronJob, nextDue time.Time) {
+	enqueued, err := cr.enqueue(ctx, job, nextDue)
+	if err != nil {
+		cr.logger.Printf("scheduler: cron %s/%s enqueue: %v", cr.projectID, job.name, err)
+		sweep.Failures++
+		return
+	}
+	if enqueued {
+		sweep.Enqueued = earlierOf(sweep.Enqueued, nextDue)
+		sweep.Next = earlierOf(sweep.Next, nextDue)
+	}
 }
 
 // earlierOf is the sooner of two times, where a zero time means none.

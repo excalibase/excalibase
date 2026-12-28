@@ -308,7 +308,12 @@ func TestFunctionPreflight_AnUnreadableAllowlistIs503Not403(t *testing.T) {
 		origin := map[string]string{"Origin": corsStoreOrigin}
 		for _, way := range []lookupWay{{name: name + " invoke", path: "/functions/v1/P/open"}, {name: name + " http", path: "/functions/v1/P/http/act"}} {
 			assertNotJudged(t, way.name, rig.call(t, http.MethodOptions, way, origin))
-			if w := rig.call(t, http.MethodPost, way, origin); w.Code != http.StatusOK {
+			w := rig.call(t, http.MethodPost, way, origin)
+			// A list that answers with an error still lets the call run; one nobody answers ends it,
+			// or the next read would wait as long again.
+			if hang {
+				assertNotJudged(t, way.name, w)
+			} else if w.Code != http.StatusOK {
 				t.Errorf("%s: the call itself is still served without a grant, got %d", way.name, w.Code)
 			}
 		}

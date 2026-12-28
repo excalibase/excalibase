@@ -282,9 +282,14 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	if orgID == "" || orgStore == nil {
 		return nil, nil
 	}
-	memberCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
-	defer cancel()
-	member, err := membership.Of(memberCtx, orgStore, orgID, user.ID)
+	return withMembership(ctx, access, orgStore, orgID, user.ID)
+}
+
+// withMembership is access bound to the caller's membership of the org, nil when there is none.
+func withMembership(ctx context.Context, access *ProjectAccess, orgStore storage.OrgStore, orgID, userID string) (*ProjectAccess, error) {
+	member, err := storage.Within(ctx, accessLookupTimeout, func(ctx context.Context) (*membership.Member, error) {
+		return membership.Of(ctx, orgStore, orgID, userID)
+	})
 	if membership.IsAbsent(err) || err == nil && member == nil {
 		return nil, nil
 	}
@@ -359,9 +364,9 @@ func findContainer(ctx context.Context, containers storage.ContainerFinder, cont
 	if containers == nil {
 		return nil, nil
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
-	defer cancel()
-	container, err := containers.FindProject(lookupCtx, containerID)
+	container, err := storage.Within(ctx, accessLookupTimeout, func(ctx context.Context) (*domain.Project, error) {
+		return containers.FindProject(ctx, containerID)
+	})
 	if err != nil && !errors.Is(err, storage.ErrContainerNotFound) {
 		return nil, err
 	}
@@ -382,13 +387,12 @@ type contextProjectFinder interface {
 }
 
 func findProject(ctx context.Context, instStore storage.InstanceStore, projectID string) (*domain.DatabaseInstance, error) {
-	finder, ok := instStore.(contextProjectFinder)
-	if !ok {
+	return storage.Within(ctx, accessLookupTimeout, func(ctx context.Context) (*domain.DatabaseInstance, error) {
+		if finder, ok := instStore.(contextProjectFinder); ok {
+			return finder.FindByProjectIDContext(ctx, projectID)
+		}
 		return instStore.FindByProjectID(projectID)
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
-	defer cancel()
-	return finder.FindByProjectIDContext(lookupCtx, projectID)
+	})
 }
 
 // RequireProjectAccess binds the {projectId} in the path to the caller before

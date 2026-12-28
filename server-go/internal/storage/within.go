@@ -6,6 +6,14 @@ import (
 	"time"
 )
 
+// Bounded is Within for a call that answers only with an error.
+func Bounded(ctx context.Context, limit time.Duration, call func(context.Context) error) error {
+	_, err := Within(ctx, limit, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, call(ctx)
+	})
+	return err
+}
+
 // Within runs a read that must be answered within limit. lib/pq does not give up
 // on a server that has stopped talking, whatever the context says, so the
 // deadline is kept here too (EXC-1368). A read left behind ends when its

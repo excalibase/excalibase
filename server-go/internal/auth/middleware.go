@@ -160,12 +160,14 @@ func recordLastUsed(ctx context.Context, lookup TokenLookup, token *domain.Acces
 		return
 	}
 	// A bookkeeping write must not hold a request on a full pool.
-	touchCtx, cancel := context.WithTimeout(ctx, lastUsedTimeout)
-	defer cancel()
-	_ = recorder.TouchTokenLastUsed(touchCtx, token.TokenHash, now)
+	// Given up on, the stamp is lost and the next request writes it.
+	hash := token.TokenHash
+	_ = storage.Bounded(ctx, lastUsedTimeout, func(ctx context.Context) error {
+		return recorder.TouchTokenLastUsed(ctx, hash, now)
+	})
 }
 
-const lastUsedTimeout = time.Second
+const lastUsedTimeout = 500 * time.Millisecond
 
 // authFailure returns the machine-readable reason ExtractAuth refused the
 // presented token, or "" when no token was presented or it was unknown.

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 const (
@@ -15,6 +17,9 @@ const (
 	errServiceAccountDenied  = "insufficient permissions"
 	errServiceAccountUnknown = "project not found"
 )
+
+// accountDecideTimeout bounds the reads behind a service account's decision.
+const accountDecideTimeout = 5 * time.Second
 
 // AccountDecider answers whether a service account may make a request.
 type AccountDecider interface {
@@ -69,7 +74,14 @@ func serveDecided(w http.ResponseWriter, r *http.Request, next http.Handler, dec
 		writeAccountUnavailable(w)
 		return
 	}
-	answer := decider.Decide(r.Context(), decision.AccountRequest{Match: match, Method: r.Method, AccountID: account.ID, OrgID: account.OrgID})
+	request := decision.AccountRequest{Match: match, Method: r.Method, AccountID: account.ID, OrgID: account.OrgID}
+	answer, err := storage.Within(r.Context(), accountDecideTimeout, func(ctx context.Context) (decision.Decision, error) {
+		return decider.Decide(ctx, request), nil
+	})
+	if err != nil {
+		writeAccountUnavailable(w)
+		return
+	}
 	if !answer.Allowed {
 		writeAccountDenial(w, answer)
 		return

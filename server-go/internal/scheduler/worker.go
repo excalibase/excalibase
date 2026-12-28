@@ -148,11 +148,12 @@ func (w *Worker) Tick(ctx context.Context) error {
 	}
 	var wg sync.WaitGroup
 	launched := 0
-	for _, r := range rows {
+	for i, r := range rows {
 		reason, err := w.reject(r)
 		if err != nil {
-			w.putBack(ctx, r, err)
-			continue
+			// Each further read would wait as long, in the sweep every project shares.
+			w.putBackAll(ctx, rows[i:], err)
+			break
 		}
 		if reason != "" {
 			w.markRefused(ctx, r, reason)

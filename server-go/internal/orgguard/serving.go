@@ -250,7 +250,9 @@ func (g *Guard) containerOwner(ctx context.Context, containerID string) (project
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
-	container, err := g.containers.FindProject(lookupCtx, containerID)
+	container, err := storage.Within(lookupCtx, g.timeout, func(ctx context.Context) (*domain.Project, error) {
+		return g.containers.FindProject(ctx, containerID)
+	})
 	if errors.Is(err, storage.ErrContainerNotFound) {
 		return projectOwner{}, nil
 	}
