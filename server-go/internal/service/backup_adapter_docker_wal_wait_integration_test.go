@@ -37,7 +37,7 @@ func newShippingPostgres(t *testing.T, archiveCommand string) *shippingPostgres 
 	ctx := t.Context()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
-		t.Skipf("no docker daemon available: %v", err)
+		t.Fatalf("no docker daemon available: %v", err)
 	}
 	password := testutil.FixturePassword("pg-wal-wait")
 	_, id := startArchivingPostgres(ctx, t, password)
