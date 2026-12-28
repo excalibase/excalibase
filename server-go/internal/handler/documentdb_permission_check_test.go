@@ -209,3 +209,26 @@ func TestAPermissionAndTheCollectionsItNamesAreJudgedTogether(t *testing.T) {
 		t.Fatalf("after removing the rule: %d %s", code, body)
 	}
 }
+
+// EXC-1372: a collection with capitals can be declared, so it can be ruled too.
+// An SQL table still needs lower case, whatever the project's database says.
+func TestARuleOnACollectionWithCapitals(t *testing.T) {
+	served := guardedFixture(&scriptedGuard{applies: true})
+	path := docPermBase + "/permissions/tables/appdb.orderItems/roles/user/select"
+	if w := served.do(http.MethodPut, path, docSelectAll); w.Code != http.StatusOK {
+		t.Fatalf("a declared collection: %d %s", w.Code, w.Body.String())
+	}
+	if w := served.do(http.MethodDelete, path, ""); w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	for name, guard := range map[string]*scriptedGuard{"sql project": {}, "unserved documentdb": {leased: true}} {
+		f := guardedFixture(guard)
+		w := f.do(http.MethodPut, path, docSelectAll)
+		if w.Code != http.StatusBadRequest || len(f.store.perms) != 0 {
+			t.Errorf("%s: %d %s saved %d", name, w.Code, w.Body.String(), len(f.store.perms))
+		}
+	}
+	if w := served.do(http.MethodPut, docPermBase+"/permissions/tables/appdb.bad-name/roles/user/select", docSelectAll); w.Code != http.StatusBadRequest {
+		t.Errorf("a name no collection can have: %d", w.Code)
+	}
+}
