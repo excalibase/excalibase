@@ -110,6 +110,11 @@ func (s *ProvisioningService) writeDeclaration(ctx context.Context, projectID, c
 	if err := s.vault.Put(documentCollectionsVaultPath(projectID), map[string]string{collectionsKey: collections}); err != nil {
 		return fmt.Errorf("file the declared collections of %s: %w", projectID, err)
 	}
+	return s.serveRecord(ctx, projectID, collections)
+}
+
+// serveRecord puts collections into the engine record and tells the engine.
+func (s *ProvisioningService) serveRecord(ctx context.Context, projectID, collections string) error {
 	changed, err := s.putCollectionsInRecord(projectID, collections)
 	if err != nil {
 		return err

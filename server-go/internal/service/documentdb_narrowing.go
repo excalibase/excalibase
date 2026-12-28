@@ -7,16 +7,24 @@ import (
 	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
 // The engine keeps the field list of an open subscription and closes it only
 // when the permission version changes (EXC-1372). So a change that takes
 // something away raises the version.
 
+// documentCloseOwedVaultPath holds a note while a narrowing is not yet told to
+// the engine to its end.
+func documentCloseOwedVaultPath(projectID string) string {
+	return vaultProjectPrefix(projectID) + "documentdb/close-owed"
+}
+
 // takingAway runs write. When it takes something away, the version is raised
 // before (if that fails nothing is written) and again after, with the engine
 // told, so a subscription opened in between is closed too. A write that fails
-// part way is treated as done.
+// part way is treated as done. The second raise does not end with the caller,
+// and until it has happened a note says it is owed.
 func (s *ProvisioningService) takingAway(ctx context.Context, projectID string, narrows bool, write func() error) error {
 	if !narrows {
 		return write()
@@ -28,17 +36,39 @@ func (s *ProvisioningService) takingAway(ctx context.Context, projectID string, 
 	if err := store.BumpPermissionVersion(ctx, projectID); err != nil {
 		return fmt.Errorf(wrapWithCause, ErrDocumentPermissionsUnavailable, err)
 	}
-	written := write()
-	err := store.BumpPermissionVersion(ctx, projectID)
-	s.publishPermissionChange(ctx, projectID, collectionsKey)
-	if err != nil {
-		err = fmt.Errorf(wrapWithCause, ErrDocumentPermissionsUnavailable, err)
+	note := documentCloseOwedVaultPath(projectID)
+	if err := s.vault.Put(note, map[string]string{"owed": "true"}); err != nil {
+		return fmt.Errorf("note the close owed by %s: %w", projectID, err)
 	}
-	return errors.Join(written, err)
+	written := write()
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoDeadline)
+	defer cancel()
+	err := store.BumpPermissionVersion(after, projectID)
+	s.publishPermissionChange(after, projectID, collectionsKey)
+	if err != nil {
+		return errors.Join(written, fmt.Errorf(wrapWithCause, ErrDocumentPermissionsUnavailable, err))
+	}
+	// A note that stays costs one more close at the next change.
+	if err := s.vault.Delete(note); err != nil {
+		s.syncReport("WARN: the note of a close owed by %s is not removed: %v", projectID, err)
+	}
+	return written
+}
+
+// closeOwed says whether an earlier narrowing never got its second raise.
+func (s *ProvisioningService) closeOwed(projectID string) (bool, error) {
+	_, err := s.vault.Get(documentCloseOwedVaultPath(projectID))
+	if errors.Is(err, vault.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the close owed by %s: %w", projectID, err)
+	}
+	return true, nil
 }
 
 // narrowsWhatIsServed compares next with what is filed and with what the engine
-// record holds, which an earlier try may have left wider.
+// record holds, which an earlier try may have left wider. An owed close counts.
 func (s *ProvisioningService) narrowsWhatIsServed(projectID, next string) (bool, error) {
 	filed, err := s.declaredCollections(projectID)
 	if err != nil {
@@ -48,7 +78,11 @@ func (s *ProvisioningService) narrowsWhatIsServed(projectID, next string) (bool,
 	if err != nil {
 		return false, err
 	}
-	return takesAway(filed, next) || takesAway(record[domain.CredentialCollectionsKey], next), nil
+	owed, err := s.closeOwed(projectID)
+	if err != nil {
+		return false, err
+	}
+	return owed || takesAway(filed, next) || takesAway(record[domain.CredentialCollectionsKey], next), nil
 }
 
 // takesAway says whether next serves less than before: a collection, a field or

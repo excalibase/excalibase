@@ -24,13 +24,36 @@ function rowsOf(existing: readonly string[], declared: readonly string[]): Row[]
     .map((name) => ({ name, live: declared.includes(name), exists: existing.includes(name) }));
 }
 
+// What keeps the first collection from being switched on.
+const standsInTheWay = (check: LiveCheck) => check.sqlTables.length + check.sqlFunctions.length + check.edgeTables.length > 0;
+
+function SqlInUse({ check }: { readonly check: LiveCheck }) {
+  return (
+    <>
+      {check.sqlTables.length > 0 && <p>Tables: {check.sqlTables.join(', ')}</p>}
+      {check.sqlFunctions.length > 0 && <p>Tracked functions: {check.sqlFunctions.join(', ')}</p>}
+      {check.edgeTables.length > 0 && <p>Tables an edge function made: {check.edgeTables.join(', ')}. They hold that function&apos;s data.</p>}
+    </>
+  );
+}
+
+// Said before the last live collection goes off: it could not be switched on again.
+function LastOffWarning({ check }: { readonly check: LiveCheck }) {
+  return (
+    <div role="alert" className="space-y-1 break-words rounded-lg border border-warn-border bg-warn-surface p-3 text-[13px] max-h-60 overflow-auto" data-testid="last-off-warning">
+      <p className="font-semibold">It cannot be switched on again while this project has:</p>
+      <SqlInUse check={check} />
+      <p>To change its fields, switch a second collection on first and keep that one on; then this one can go off and on again.</p>
+      {check.sqlTables.length + check.sqlFunctions.length > 0 && <p>Or first drop or move your own tables and untrack your functions.</p>}
+    </div>
+  );
+}
+
 function Blocked({ check }: { readonly check: LiveCheck }) {
   return (
     <div role="alert" className="rounded-lg border border-warn-border bg-warn-surface p-3 text-[13px]" data-testid="live-blocked">
       <p className="font-semibold">Live collections cannot be switched on yet: this project&apos;s API still serves SQL.</p>
-      {check.sqlTables.length > 0 && <p>Tables: {check.sqlTables.join(', ')}</p>}
-      {check.sqlFunctions.length > 0 && <p>Tracked functions: {check.sqlFunctions.join(', ')}</p>}
-      {check.edgeTables.length > 0 && <p>Tables an edge function made: {check.edgeTables.join(', ')}. They hold that function&apos;s data.</p>}
+      <SqlInUse check={check} />
       <p>The first collection would take all of these out of the API.</p>
       {check.sqlTables.length + check.sqlFunctions.length > 0 && <p>Drop or move your own tables and untrack your functions, or keep your documents in a separate project.</p>}
       {check.edgeTables.length > 0 && <p>With an edge function&apos;s tables, keep your documents in a separate project.</p>}
@@ -65,7 +88,16 @@ function CollectionRow({ projectId, database, row, blocked, onSwitch }: RowProps
   );
 }
 
-function Collections({ projectId, check, declared }: { readonly projectId: string; readonly check: LiveCheck; readonly declared: readonly string[] }) {
+interface CollectionsProps {
+  readonly projectId: string;
+  readonly check: LiveCheck;
+  readonly declared: readonly string[];
+  /** the lists are being read again; recheck reads them. */
+  readonly checking: boolean;
+  readonly recheck: () => void;
+}
+
+function Collections({ projectId, check, declared, checking, recheck }: CollectionsProps) {
   const existing = useDocumentCollections(projectId, check.database);
   const switchOff = useSwitchOff(projectId);
   const [turningOn, setTurningOn] = useState<string | null>(null);
@@ -73,7 +105,10 @@ function Collections({ projectId, check, declared }: { readonly projectId: strin
   if (existing.isError) return <ErrorState title="The collections could not be read" onRetry={() => void existing.refetch()}>{serverErrorMessage(existing.error, 'Nothing was changed.')}</ErrorState>;
   if (!existing.data) return <LoadingRows label="Loading collections" />;
   const rows = rowsOf(existing.data.filter((c) => c.type !== 'view').map((c) => c.name), declared);
-  const blocked = declared.length === 0 && check.sqlTables.length + check.edgeTables.length + check.sqlFunctions.length > 0;
+  const blocked = declared.length === 0 && standsInTheWay(check);
+  const last = declared.length === 1;
+  // A table may have been made, or another collection switched off, since the page read the lists.
+  const askOff = (name: string) => { recheck(); setTurningOff(name); };
   return (
     <>
       {blocked && <Blocked check={check} />}
@@ -81,16 +116,20 @@ function Collections({ projectId, check, declared }: { readonly projectId: strin
       {rows.length === 0 && <EmptyNote>No collections yet. Create one under Database, then switch it on here.</EmptyNote>}
       <ul className="space-y-2">
         {rows.map((row) => <CollectionRow key={row.name} projectId={projectId} database={check.database} row={row} blocked={blocked}
-          onSwitch={(r) => (r.live ? setTurningOff : setTurningOn)(r.name)} />)}
+          onSwitch={(r) => (r.live ? askOff : setTurningOn)(r.name)} />)}
       </ul>
       <SidePanel open={turningOn !== null} onClose={() => setTurningOn(null)} title={`Switch on ${turningOn ?? ''}`} width="w-[32rem]">
         {turningOn && <SwitchOnForm key={turningOn} projectId={projectId} database={check.database} name={turningOn} first={declared.length === 0}
-          isSetUp={check.realtimeSetUp} onDone={() => setTurningOn(null)} />}
+          isSetUp={check.realtimeSetUp}
+          sqlBeside={standsInTheWay(check)} onDone={() => setTurningOn(null)} />}
       </SidePanel>
       <ConfirmModal open={turningOff !== null} onClose={() => setTurningOff(null)} destructive confirmLabel="Switch off" loading={switchOff.isPending}
+        confirmDisabled={checking}
         onConfirm={() => switchOff.mutate(turningOff ?? '', { onSettled: () => setTurningOff(null) })}
         title={`Switch off ${turningOff ?? ''}?`}
-        message={`Subscribers stop receiving its changes, it leaves the API and its rules, for reading and writing, are removed. The documents stay.${declared.length === 1 ? ' It is the last live collection, so the API serves SQL tables again.' : ''}`} />
+        message={`Subscribers stop receiving its changes, it leaves the API and its rules, for reading and writing, are removed. The documents stay.${last ? ' It is the last live collection, so the API serves SQL tables again.' : ''}`}>
+        {last && standsInTheWay(check) && <LastOffWarning check={check} />}
+      </ConfirmModal>
     </>
   );
 }
@@ -108,7 +147,9 @@ export function LiveCollections({ projectId }: { readonly projectId: string }) {
       {reason && <p data-testid="role-reason" className="text-xs text-text-tertiary">{reason}</p>}
       {failed && <ErrorState title="Live collections could not be read" onRetry={() => { void check.refetch(); void declared.refetch(); }}>{serverErrorMessage(failed, 'Nothing was changed; try again in a moment.')}</ErrorState>}
       {allowed && !failed && (!check.data || !declared.data) && <LoadingRows label="Loading collections" />}
-      {allowed && !failed && check.data && declared.data && <Collections projectId={projectId} check={check.data} declared={declared.data.map((c) => c.name)} />}
+      {allowed && !failed && check.data && declared.data && <Collections projectId={projectId} check={check.data} declared={declared.data.map((c) => c.name)}
+        checking={check.isFetching || declared.isFetching}
+        recheck={() => { void check.refetch(); void declared.refetch(); }} />}
     </section>
   );
 }

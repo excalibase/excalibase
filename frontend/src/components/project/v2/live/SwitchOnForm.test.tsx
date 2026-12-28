@@ -13,7 +13,7 @@ beforeEach(() => {
 
 describe('switch on form', () => {
   test('a field cannot be added twice, as id, or with characters that cannot be declared', async () => {
-    renderTab(<SwitchOnForm projectId="p1" database="app" name="orders" first={false} isSetUp onDone={() => {}} />);
+    renderTab(<SwitchOnForm projectId="p1" database="app" name="orders" first={false} isSetUp sqlBeside={false} onDone={() => {}} />);
     const input = await screen.findByLabelText('New field');
     const add = screen.getByRole('button', { name: 'Add field' });
     for (const name of ['title', 'id', 'first-name', '2x']) {

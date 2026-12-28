@@ -242,6 +242,95 @@ describe('a live collection', () => {
   });
 });
 
+// Switching the last one off gives SQL back, and what is there then blocks switching on again.
+describe('switching off the last live collection', () => {
+  const askOff = async () => {
+    await open();
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    return screen.findByRole('dialog');
+  };
+
+  test('what would block switching on again is named before the click, with what to do', async () => {
+    live();
+    plane.routes[CHECK] = check({ sqlTables: ['public.customers'], edgeTables: ['nosql.todos'], sqlFunctions: ['public.total'] });
+    const dialog = await askOff();
+    const warning = within(dialog).getByTestId('last-off-warning');
+    expect(warning).toHaveTextContent('cannot be switched on again');
+    expect(warning).toHaveTextContent('public.customers');
+    expect(warning).toHaveTextContent('nosql.todos');
+    expect(warning).toHaveTextContent('public.total');
+    expect(warning).toHaveTextContent('switch a second collection on first');
+    expect(api.delete).not.toHaveBeenCalled();
+    const confirm = within(dialog).getByRole('button', { name: 'Switch off' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+    await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1));
+  });
+
+  test('with only an edge function table nobody is told to drop anything', async () => {
+    live();
+    plane.routes[CHECK] = check({ edgeTables: ['nosql.todos'] });
+    const warning = within(await askOff()).getByTestId('last-off-warning');
+    expect(warning).toHaveTextContent('nosql.todos');
+    expect(warning).not.toHaveTextContent(/drop|untrack/i);
+  });
+
+  test('a table made after the page was opened is named too', async () => {
+    live();
+    await open();
+    plane.routes[CHECK] = check({ sqlTables: ['public.late'] });
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    expect(await screen.findByText(/public\.late/)).toBeInTheDocument();
+  });
+
+  test('the other one switched off by another admin makes this one the last, and it is said', async () => {
+    plane.routes[DECLARED] = { collections: [{ name: 'orders' }, { name: 'notes' }] };
+    plane.routes[CHECK] = check({ sqlTables: ['public.customers'] });
+    await open();
+    plane.routes[DECLARED] = { collections: [{ name: 'orders' }] };
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    expect(await screen.findByTestId('last-off-warning')).toHaveTextContent('public.customers');
+  });
+
+  test('a list that cannot be read when asked switches nothing off', async () => {
+    live();
+    await open();
+    plane.failing.add(CHECK);
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Switch off/ })).not.toBeInTheDocument();
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  test('without a table there is no warning', async () => {
+    live();
+    const dialog = await askOff();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Switch off' })).toBeEnabled());
+    expect(within(dialog).queryByTestId('last-off-warning')).not.toBeInTheDocument();
+  });
+
+  test('one of two can be switched on again, so there is no warning', async () => {
+    plane.routes[DECLARED] = { collections: [{ name: 'orders' }, { name: 'notes' }] };
+    plane.routes[CHECK] = check({ sqlTables: ['public.customers'] });
+    expect(within(await askOff()).queryByTestId('last-off-warning')).not.toBeInTheDocument();
+  });
+
+  test('beside a table the form does not advise switching off and on again', async () => {
+    plane.routes[DECLARED] = { collections: [{ name: 'notes' }] };
+    plane.routes[CHECK] = check({ sqlTables: ['public.customers'] });
+    await openForm();
+    const words = screen.getByTestId('live-consequences');
+    expect(words).not.toHaveTextContent('switch off, then on again');
+    expect(words).toHaveTextContent('New fields stay hidden');
+    expect(words).toHaveTextContent('could not be switched on again');
+  });
+
+  test('without a table the form still says how to add a field', async () => {
+    await openForm();
+    expect(screen.getByTestId('live-consequences')).toHaveTextContent('switch off, then on again');
+  });
+});
+
 describe('the two pages', () => {
   test('Realtime lists collections and keeps the SQL tables only while nothing is live', async () => {
     renderTab(<RealtimeV2 />, '/project/p1');

@@ -11,6 +11,8 @@ interface Props {
   readonly first: boolean;
   /** realtime is already set up for the project. */
   readonly isSetUp: boolean;
+  /** the project has SQL tables or functions, so the last live collection cannot be switched on again. */
+  readonly sqlBeside: boolean;
   readonly onDone: () => void;
 }
 
@@ -41,7 +43,7 @@ function AddField({ taken, onAdd }: { readonly taken: readonly string[]; readonl
   );
 }
 
-function Confirm({ projectId, name, first, isSetUp, proposal, onDone }: Omit<Props, 'database'> & { readonly proposal: Proposal }) {
+function Confirm({ projectId, name, first, isSetUp, sqlBeside, proposal, onDone }: Omit<Props, 'database'> & { readonly proposal: Proposal }) {
   const [fields, setFields] = useState(proposal.fields);
   const switchOn = useSwitchOn(projectId);
   const shown = fields.filter((f) => f.shown);
@@ -66,7 +68,9 @@ function Confirm({ projectId, name, first, isSetUp, proposal, onDone }: Omit<Pro
         <p><b>{shown.length}</b> {shown.length === 1 ? 'field' : 'fields'} and the document id become part of this project&apos;s API.</p>
         <p>A secret key sees every declared field of every document at once.</p>
         <p>Browsers and signed-in users see nothing until you choose who can read.</p>
-        <p>New fields stay hidden until you add them (switch off, then on again).</p>
+        {sqlBeside
+          ? <p>New fields stay hidden until you add them. This project has SQL tables or functions: do not switch off its only live collection to add one, it could not be switched on again.</p>
+          : <p>New fields stay hidden until you add them (switch off, then on again).</p>}
         {first && <p>This is the first live collection: from now on the API serves documents, not SQL tables.</p>}
       </div>
       {shown.length > MAX_FIELDS && <p role="alert" className="text-bad-text">At most {MAX_FIELDS} fields: untick {shown.length - MAX_FIELDS}.</p>}

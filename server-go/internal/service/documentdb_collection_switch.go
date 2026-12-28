@@ -92,18 +92,21 @@ func (s *ProvisioningService) changeHeld(ctx context.Context, projectID, name st
 }
 
 // alreadyLive refuses, after putting the declaration into the engine record: the
-// first try may have stopped between the two.
+// first try may have stopped between the two. What that takes away from the
+// record closes open subscriptions, as any narrowing does.
 func (s *ProvisioningService) alreadyLive(ctx context.Context, projectID string) error {
 	declared, err := s.declaredCollections(projectID)
 	if err != nil {
 		return err
 	}
-	changed, err := s.putCollectionsInRecord(projectID, declared)
+	narrows, err := s.narrowsWhatIsServed(projectID, declared)
 	if err != nil {
 		return err
 	}
-	if changed {
-		s.announceCredentialRotation(ctx, projectID, domain.DocumentRecordCredential)
+	if err := s.takingAway(ctx, projectID, narrows, func() error {
+		return s.serveRecord(ctx, projectID, declared)
+	}); err != nil {
+		return err
 	}
 	return ErrCollectionAlreadyLive
 }
