@@ -11,6 +11,9 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+// collectionParam is the route's {collection} segment.
+const collectionParam = "collection"
+
 // maxCollectionsBody bounds a declaration: 200 collections of a few fields fit well inside it.
 const maxCollectionsBody = 256 << 10
 
@@ -29,7 +32,7 @@ func (h *ProvisioningHandler) PutDocumentCollection(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	err := h.svc.SetDocumentCollection(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, "collection"), body)
+	err := h.svc.SetDocumentCollection(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, collectionParam), body)
 	if err != nil {
 		writeCollectionsError(w, err)
 		return
@@ -39,7 +42,7 @@ func (h *ProvisioningHandler) PutDocumentCollection(w http.ResponseWriter, r *ht
 
 // DeleteDocumentCollection switches one collection off and removes its rules.
 func (h *ProvisioningHandler) DeleteDocumentCollection(w http.ResponseWriter, r *http.Request) {
-	err := h.svc.RemoveDocumentCollection(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, "collection"))
+	err := h.svc.RemoveDocumentCollection(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, collectionParam))
 	if err != nil {
 		writeCollectionsError(w, err)
 		return
