@@ -2,12 +2,14 @@ package provisioner
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -392,4 +394,26 @@ func TestMySQLEnsureBackupSchedule(t *testing.T) {
 	if _, err := prov.EnsureBackupSchedule(context.Background(), mysqlTestNS, "proj-none", config.DefaultBackupSchedule); err == nil {
 		t.Error("a project without a policy answered no error")
 	}
+}
+
+// EXC-1370: where events cannot be held off, MOCO is not asked to load anything.
+func TestMySQLApplyRestoredClusterNeedsItsEventsHeld(t *testing.T) {
+	mock, _ := newMySQLTest(t)
+	refusing := NewMySQLProvisioner(heldRefused{mock})
+	opts := k8s.MySQLClusterOpts{ProjectID: mysqlTestProject, Namespace: mysqlTestNS, Tier: mysqlFree, Image: mysqlTestImage(t)}
+	source := k8s.MySQLRestoreSource{Namespace: "org1-proj-src", ProjectID: "proj-src", Point: time.Now(), CredentialsSecret: k8s.MySQLRestoreSourceAccessName}
+	err := refusing.ApplyRestoredCluster(context.Background(), opts, source, restoreJobOpts())
+	if _, there := mock.CRDs[mysqlClusterKey]; err == nil || there {
+		t.Fatalf("err %v, cluster created %v", err, there)
+	}
+}
+
+// heldRefused refuses the one settings write that holds events off.
+type heldRefused struct{ *k8s.MockClient }
+
+func (h heldRefused) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, ns string, o *unstructured.Unstructured) error {
+	if o.GetAnnotations()["excalibase.io/settings-before-restore"] != "" {
+		return errors.New("forbidden")
+	}
+	return h.MockClient.ApplyCRD(ctx, gvr, ns, o)
 }

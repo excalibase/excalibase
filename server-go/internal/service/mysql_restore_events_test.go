@@ -677,3 +677,10 @@ func TestTheCopiesCheckDeletesNothingWhereItCannotReadTheNamedSettings(t *testin
 		t.Error("the database's own settings were deleted")
 	}
 }
+
+func TestEventsAreNotGivenBackToAClusterThatCannotBeRead(t *testing.T) {
+	lab := newMySQLAdapterLab(t, sourceKeys()...)
+	if err := lab.adapter.eventsBack(context.Background(), lab.source, 1); err == nil {
+		t.Fatal("answered that events run")
+	}
+}
