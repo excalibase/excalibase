@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { updateOrgMemberRole, type OrgMember } from '../../api/orgs';
+import { listOrgMembers, updateOrgMemberRole, type OrgMember } from '../../api/orgs';
 import { MemberRow, type Viewer } from './MemberRow';
 import { LowerOwnerConfirm, type Lowering } from './UsersConfirms';
 import type { useMemberChange } from './useMemberChange';
@@ -17,6 +17,19 @@ interface Props {
 
 const TH = 'px-3 py-2.5 font-medium';
 
+// Read again before an Owner is lowered: somebody else may have changed them while the question was open.
+async function lowerIfStillOwner(orgId: string, member: OrgMember, role: string) {
+  let now: OrgMember | undefined;
+  try {
+    now = (await listOrgMembers(orgId)).find((m) => m.userId === member.userId);
+  } catch {
+    throw new Error(`Could not check that ${member.username} is still an Owner. Nothing was sent. Try again.`);
+  }
+  if (!now) throw new Error(`${member.username} is no longer in the organization. Nothing was sent.`);
+  if (now.role !== 'owner') throw new Error(`${member.username} is no longer an Owner. Nothing was sent.`);
+  await updateOrgMemberRole(orgId, member.userId, role);
+}
+
 export function MemberTable({ orgId, members, viewer, canRole, canRemove, showAccess, change, onRemove }: Props) {
   const [policiesOf, setPoliciesOf] = useState<string | null>(null);
   const [lowering, setLowering] = useState<Lowering | null>(null);
@@ -26,7 +39,8 @@ export function MemberTable({ orgId, members, viewer, canRole, canRemove, showAc
   const confirmLower = () => {
     if (!lowering) return;
     setLowering(null);
-    send(lowering);
+    const { member, role } = lowering;
+    void change.attempt(() => lowerIfStillOwner(orgId, member, role), 'The role was not changed.');
   };
   const isOwner = members.some((m) => m.userId === viewer.userId && m.role === 'owner');
   return (

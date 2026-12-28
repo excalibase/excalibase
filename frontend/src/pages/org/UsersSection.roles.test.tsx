@@ -121,14 +121,20 @@ describe('lowering and removing another owner', () => {
     await userEvent.selectOptions(box, 'developer');
     const question = screen.getByRole('dialog', { name: 'Lower an owner' });
     expect(question).toHaveTextContent('Lower former from Owner to Developer?');
-    expect(question).toHaveTextContent('Invites they sent and may no longer send will end');
-    expect(question).toHaveTextContent('service account keys they made that reach further than their new rights will be revoked');
+    const points = within(question).getAllByRole('listitem').map((item) => item.textContent);
+    expect(points).toEqual(expect.arrayContaining([
+      'Invites they sent and may no longer send will end.',
+      'Service account keys they made that reach further than their new rights will be revoked.',
+      'Copied secret keys and database passwords keep working.',
+      'Policies attached to them besides the role stay.',
+    ]));
     expect(question).toHaveTextContent('Only handing the organization over to them makes them an Owner again');
     expect(question).not.toHaveTextContent('Edit policies');
     expect(box).toHaveValue('owner');
     expect(api.patch).not.toHaveBeenCalled();
     vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
     await userEvent.click(within(question).getByRole('button', { name: 'Lower to Developer' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
     expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/former', { role: 'developer' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -165,8 +171,11 @@ describe('lowering and removing another owner', () => {
     setup(members, 'boss');
     vi.mocked(api.patch).mockImplementation(() => new Promise(() => {}));
     await userEvent.selectOptions(await boxOf('former'), 'viewer');
+    vi.mocked(api.get).mockClear();
     await userEvent.dblClick(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
     expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.get).toHaveBeenCalledTimes(1);
   });
 
   test('removed by somebody else while the question is open: the reason is shown and the row goes', async () => {
@@ -180,6 +189,69 @@ describe('lowering and removing another owner', () => {
     await userEvent.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByText('member not found')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('former', { selector: 'b' })).not.toBeInTheDocument());
+  });
+
+  test.each([
+    ['is now a Viewer', person('former', 'viewer'), 'former is no longer an Owner. Nothing was sent.'],
+    ['is gone', undefined, 'former is no longer in the organization. Nothing was sent.'],
+  ])('somebody else acts while the question is open and the person %s: nothing is sent, the new list is shown', async (_name, now, words) => {
+    const list = [...members];
+    setup(list, 'boss');
+    await userEvent.selectOptions(await boxOf('former'), 'admin');
+    if (now) list[1] = now;
+    else list.pop();
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByTestId('org-action-error')).toHaveTextContent(words);
+    expect(api.patch).not.toHaveBeenCalled();
+    if (now) await waitFor(async () => expect(await boxOf('former')).toHaveValue('viewer'));
+    else await waitFor(() => expect(screen.queryByText('former', { selector: 'b' })).not.toBeInTheDocument());
+  });
+
+  const UNCHECKED = 'Could not check that former is still an Owner. Nothing was sent. Try again.';
+
+  test.each([
+    ['is refused', { response: { status: 403, data: { error: 'forbidden' } } }],
+    ['ends in a server error', { response: { status: 500, data: {} } }],
+    ['gets no answer', new AxiosError('Network Error', 'ERR_NETWORK')],
+  ])('the read before the change %s: it says that nothing was sent', async (_name, failure) => {
+    setup(members, 'boss');
+    await userEvent.selectOptions(await boxOf('former'), 'viewer');
+    vi.mocked(api.get).mockRejectedValueOnce(failure);
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByTestId('org-action-error')).toHaveTextContent(UNCHECKED);
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(await boxOf('former')).toBeEnabled();
+  });
+
+  test('the read before the change hangs: the controls wait, then come back and nothing was sent', async () => {
+    setup(members, 'boss');
+    await userEvent.selectOptions(await boxOf('former'), 'viewer');
+    let giveUp: (err: unknown) => void = () => {};
+    vi.mocked(api.get).mockImplementationOnce(() => new Promise((_, reject) => { giveUp = reject; }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await boxOf('former')).toBeDisabled();
+    giveUp(new AxiosError('timeout of 135000ms exceeded', 'ECONNABORTED'));
+    expect(await screen.findByTestId('org-action-error')).toHaveTextContent(UNCHECKED);
+    expect(await boxOf('former')).toBeEnabled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  const ENDS = [
+    'Invites they sent will end.',
+    'Service account keys they made will be revoked if the account has any access here.',
+  ];
+
+  test('the question for removing an Owner says that their invites and service account keys end', async () => {
+    setup(members, 'boss');
+    await userEvent.click(within(await rowOf('former')).getByRole('button', { name: 'Remove former' }));
+    const points = within(screen.getByRole('dialog')).getAllByRole('listitem').map((item) => item.textContent);
+    expect(points).toEqual(ENDS);
+  });
+
+  test('the question for removing somebody else does not', async () => {
+    setup([ACCOUNTABLE, person('dev', 'developer')], 'boss');
+    await userEvent.click(within(await rowOf('dev')).getByRole('button', { name: 'Remove dev' }));
+    expect(within(screen.getByRole('dialog')).queryByRole('listitem')).not.toBeInTheDocument();
   });
 
   test('a role other than Owner is changed on the pick, with no question', async () => {

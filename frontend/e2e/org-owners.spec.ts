@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, mockCloudMode } from './helpers';
+import { loginAs } from './helpers';
 
 // Handing an organization over leaves the person who did it an Owner; the new accountable owner lowers and removes them.
 
@@ -130,4 +130,16 @@ test('a session that ends while the question is open leads to sign in', async ({
   await page.getByTestId('modal-confirm').click();
   await sent;
   await expect(page).toHaveURL(/\/login/);
+});
+
+test('another Owner lowers the person while the question is open: the old change is not sent', async ({ page }) => {
+  const state = await openWithTwoOwners(page);
+  await page.getByLabel('Role for former').selectOption('admin');
+  const question = page.getByRole('dialog', { name: 'Lower an owner' });
+  await expect(question).toContainText('Copied secret keys and database passwords keep working.');
+  state.members = state.members.map((m) => (m.userId === FORMER.id ? { ...m, role: 'viewer' } : m));
+  await question.getByRole('button', { name: 'Lower to Admin' }).click();
+  await expect(page.getByTestId('org-action-error')).toHaveText('former is no longer an Owner. Nothing was sent.');
+  await expect(page.getByLabel('Role for former')).toHaveValue('viewer');
+  expect(state.calls).toEqual([]);
 });
