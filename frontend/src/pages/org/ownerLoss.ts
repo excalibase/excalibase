@@ -13,11 +13,11 @@ const OWNER_POLICY = 'OwnerAccess';
 const LOWER_POLICIES: Readonly<Record<string, string>> = { AdminAccess: 'admin', DeveloperAccess: 'developer', ViewerAccess: 'viewer' };
 const WHOLE_ORG = '*';
 
-// The list of members may be older than what the panel has read, so the policy they hold counts too. "custom" is
-// somebody whose role is already gone.
+// The list of members may be older than what the panel has read, so what they hold counts too: the owner policy on
+// the whole organization with no deny beside it.
 function isOwner(member: OrgMember, held: readonly Attachment[]): boolean {
-  if (member.role === 'custom') return false;
-  return member.role === 'owner' || held.some((one) => one.policy === OWNER_POLICY && one.scope === WHOLE_ORG);
+  if (member.role === 'owner') return true;
+  return held.some((one) => one.policy === OWNER_POLICY && one.scope === WHOLE_ORG) && !held.some((one) => one.denyBearing);
 }
 
 // What an attach or a detach under Edit policies takes from an Owner, or null when it leaves them Owner.

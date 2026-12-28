@@ -26,9 +26,10 @@ function setup(holds: Attachment[] = [held('OwnerAccess')], members: OrgMember[]
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/orgs/o1/members') return { data: [...members] } as never;
     if (url === '/orgs/o1/iam/policies/') return { data: { policies: POLICIES } } as never;
-    if (url === `/orgs/o1/iam/members/${target}/policies/`) return { data: { attachments: holds } } as never;
+    if (url === `/orgs/o1/iam/members/${target}/policies/`) return { data: { attachments: [...holds] } } as never;
     if (url.startsWith('/orgs/o1/iam/members/')) return { data: { attachments: [] } } as never;
     if (url === '/orgs/o1/invites') return { data: [] } as never;
+    if (url === '/projects') return { data: [{ id: 'prj-a', orgId: 'o1', name: 'shop', services: [] }] } as never;
     throw new Error(`unexpected GET ${url}`);
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -107,6 +108,37 @@ describe('Edit policies takes the owner right only after the question', () => {
     expect(sent()).toEqual([]);
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Attach' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: 'pol-deny', scope: '*' }));
+  });
+
+  test('Attach of a deny for one project to an Owner asks, because it takes the whole Owner role', async () => {
+    setup();
+    const panel = await openPolicies();
+    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Scope' }), 'project');
+    await panel.findByRole('option', { name: 'shop' });
+    await userEvent.selectOptions(panel.getByRole('combobox', { name: 'Project' }), 'prj-a');
+    await attach(panel, 'pol-deny');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Attach no-deploys to former? They stop being an Owner.');
+    expect(sent()).toEqual([]);
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: 'pol-deny', scope: 'project/prj-a' }));
+  });
+
+  test('a deny just detached, the member list not read again yet: Detach of the owner policy asks', async () => {
+    const holds = [held('OwnerAccess'), { ...held('pol-deny'), denyBearing: true }];
+    setup(holds, [person('boss', 'owner'), person('former', 'custom')]);
+    const panel = await openPolicies();
+    await panel.findByRole('button', { name: 'Detach no-deploys' });
+    const read = vi.mocked(api.get).getMockImplementation() as (url: string) => Promise<never>;
+    vi.mocked(api.get).mockImplementation((url: string) => (url === '/orgs/o1/members' ? new Promise(() => {}) : read(url)));
+    vi.mocked(api.delete).mockImplementationOnce(async () => {
+      holds.pop();
+      return { data: {} } as never;
+    });
+    await detach(panel, 'no-deploys');
+    await waitFor(() => expect(panel.queryByRole('button', { name: 'Detach no-deploys' })).not.toBeInTheDocument());
+    await detach(panel, 'OwnerAccess');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Detach OwnerAccess from former? They stop being an Owner.');
+    expect(sent()).toHaveLength(1);
   });
 
   test('an old member list that does not yet say Owner still asks, from the policy they hold', async () => {
