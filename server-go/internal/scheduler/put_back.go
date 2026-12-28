@@ -1,9 +1,15 @@
 package scheduler
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // waitingForPlatform is what the tenant reads on a task that is waiting.
 const waitingForPlatform = "waiting: the platform could not be read; the task has not run"
+
+// ErrRecordUnreadable is one record that cannot be read while the platform answers.
+var ErrRecordUnreadable = errors.New("function record unreadable")
 
 // notJudgedDelaySeconds is how long a task waits when the platform could not be read.
 const notJudgedDelaySeconds = 10
@@ -19,7 +25,7 @@ func (w *Worker) putBackAll(ctx context.Context, rows []pendingRow, cause error)
 // as they were (EXC-1368). The row is the tenant's to read, so it gets fixed
 // text and the cause goes to the log.
 func (w *Worker) putBack(ctx context.Context, r pendingRow, cause error) {
-	w.logger.Printf("scheduler: task %s of %s waits: %v", r.ID, w.projectID, cause)
+	w.logger.Printf("scheduler: task %s of %s, function %q, waits: %v", r.ID, w.projectID, r.ModuleName, cause)
 	ctx, cancel := outcomeContext(ctx)
 	defer cancel()
 	if _, err := w.db.ExecContext(ctx, `

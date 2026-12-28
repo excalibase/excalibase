@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -183,8 +184,11 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		}
 		admitted, err := cr.admissible(name, projectID, moduleName, exportName)
 		if err != nil {
-			cr.logger.Printf("scheduler: cron %s waits: %v", name, err)
+			cr.logger.Printf("scheduler: cron %s of %s, function %s, waits: %v", name, cr.projectID, moduleName, err)
 			sweep.Failures++
+			if errors.Is(err, ErrRecordUnreadable) {
+				continue
+			}
 			break // the jobs left are read on the sweep this one asks for
 		}
 		if !admitted {

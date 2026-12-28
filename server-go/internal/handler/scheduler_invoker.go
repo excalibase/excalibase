@@ -10,6 +10,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/lib/pq"
 )
 
 // schedulerInvokeTimeout bounds one scheduled dispatch; the scheduler owns
@@ -163,9 +165,22 @@ func (r storeRegistry) HasFunction(projectID, moduleName string) (bool, error) {
 	}
 	fn, err := r.store.Get(projectID, moduleName)
 	if err != nil {
-		return false, err
+		return false, registryError(err)
 	}
 	return fn != nil, nil
+}
+
+// registryError marks a failed read the platform did answer as one record's own.
+// A decoding error can quote the record, so only the database's words go with it.
+func registryError(err error) error {
+	if storage.IsUnavailable(err) {
+		return err
+	}
+	var refused *pq.Error
+	if errors.As(err, &refused) {
+		return fmt.Errorf("%w, the database says: %w", scheduler.ErrRecordUnreadable, refused)
+	}
+	return scheduler.ErrRecordUnreadable
 }
 
 // SchedulerFunctions returns the registry the sweep checks a claimed row's

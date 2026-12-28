@@ -160,7 +160,7 @@ func recordLastUsed(ctx context.Context, lookup TokenLookup, token *domain.Acces
 		return
 	}
 	// A bookkeeping write must not hold a request on a full pool.
-	// Given up on, the stamp is lost and the next request writes it.
+	// Given up on, the stamp is lost and a later request tries again.
 	hash := token.TokenHash
 	_ = storage.Bounded(ctx, lastUsedTimeout, func(ctx context.Context) error {
 		return recorder.TouchTokenLastUsed(ctx, hash, now)

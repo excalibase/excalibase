@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -86,6 +87,34 @@ func TestAContainerThatCannotBeReadIsRefusedNotLetThrough(t *testing.T) {
 	w := callGuard(h, http.MethodPost, "prj-a")
 	if w.Code != http.StatusInternalServerError || w.Body.Len() == 0 || strings.Contains(w.Body.String(), "10.0.0.1") {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+type silentHolder struct{ release chan struct{} }
+
+func (s silentHolder) ContainerHoldsReplica(context.Context, string) (bool, error) {
+	<-s.release
+	return false, nil
+}
+
+// EXC-1368: a check nobody answers ends, and nothing is placed.
+func TestAReplicaCheckNobodyAnswersIsRefused(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	access := &custommw.ProjectAccess{Container: &domain.Project{ID: "prj-a"}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := targetIsReplica(r, access, silentHolder{release: release})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("got %v, want the wait given up", err)
+		}
+	case <-time.After(callLookupTimeout + 2*time.Second):
+		t.Error("still waiting for the replica check")
 	}
 }
 

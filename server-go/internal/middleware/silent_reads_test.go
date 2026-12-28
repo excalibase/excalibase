@@ -57,6 +57,40 @@ func (h hung) ResolveDeployToken(context.Context, string) (*sites.DeployToken, e
 
 func (h hung) RecordDeployTokenUse(context.Context, *sites.DeployToken) {}
 
+// namesTheCreator answers the token and never the account behind it.
+type namesTheCreator struct{ hung }
+
+func (namesTheCreator) ResolveDeployToken(context.Context, string) (*sites.DeployToken, error) {
+	return &sites.DeployToken{ID: "t", ProjectID: "p", SiteID: "s", CreatedBy: "u"}, nil
+}
+
+type silentUsers struct {
+	auth.TokenLookup
+	release chan struct{}
+}
+
+func (s silentUsers) FindUserByID(context.Context, string) (*domain.User, error) {
+	<-s.release
+	return nil, nil
+}
+
+// EXC-1368: the second read of a deploy token; the request goes on as nobody.
+func TestDeployToken_ACreatorNobodyAnswersForIsNobody(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	signedIn := make(chan bool, 1)
+	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { signedIn <- auth.GetUser(r.Context()) != nil })
+	endsInTime(t, deployTokenReadTimeout+2*time.Second, func() string {
+		r := httptest.NewRequest(http.MethodPost, "/api/projects/p/sites/s/deploy", nil)
+		r.Header.Set("Authorization", "Bearer "+sites.DeployTokenPrefix+"unread")
+		SiteDeployTokenGate(namesTheCreator{}, silentUsers{release: release})(next).ServeHTTP(httptest.NewRecorder(), r)
+		if len(signedIn) != 1 || <-signedIn {
+			return "want the request passed on with nobody signed in"
+		}
+		return ""
+	})
+}
+
 func inProject(projectID, method, path string) *http.Request {
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add(projectIDParam, projectID)

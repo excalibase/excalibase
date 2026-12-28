@@ -150,6 +150,10 @@ func (w *Worker) Tick(ctx context.Context) error {
 	launched := 0
 	for i, r := range rows {
 		reason, err := w.reject(r)
+		if errors.Is(err, ErrRecordUnreadable) {
+			w.putBack(ctx, r, err)
+			continue
+		}
 		if err != nil {
 			// Each further read would wait as long, in the sweep every project shares.
 			w.putBackAll(ctx, rows[i:], err)
