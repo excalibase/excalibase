@@ -452,7 +452,7 @@ func (s *ProvisioningService) writePendingDeletion(ctx context.Context, inst *do
 	log.Printf("action=schedule_deletion project=%s due=%s delete_backups=%t",
 		inst.ProjectID, inst.DeletionDueAt.Format(time.RFC3339), inst.DeletionDeleteBackups)
 	s.stopWhatOpenedBeforeTheGrace(ctx, inst.ProjectID)
-	s.forgetStoppedApps(ctx, inst.ProjectID)
+	s.leaveStoppedApps(ctx, inst.ProjectID)
 	return inst, nil
 }
 
@@ -519,7 +519,7 @@ func (s *ProvisioningService) updatePendingChoice(ctx context.Context, inst *dom
 
 // CancelDeletion ends a project's grace period. The project stays PAUSED (or goes
 // back to an upgrade left open), with its disk, and deletion protection is turned back on. Its function runtime
-// starts again; its apps stay paused, each resumed (or redeployed) on its own.
+// starts again; its apps stay paused until somebody starts them: the ones that ran are named (EXC-1373).
 // A deleted project gave its plan slot up, so restoring it needs a free one.
 func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID string) error {
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {

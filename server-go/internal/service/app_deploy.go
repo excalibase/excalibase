@@ -431,7 +431,7 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 		CreatedBy:  meta.origin.Actor,
 		CreatedAt:  time.Now().UTC(),
 	}
-	if err := s.deploys.Create(deploy); err != nil {
+	if err := s.createDeploy(app, deploy); err != nil {
 		return nil, err
 	}
 	return &plannedDeploy{deploy: deploy, cfg: cfg, tierType: tierType, tier: tier, target: target, routeErr: routeErr}, nil

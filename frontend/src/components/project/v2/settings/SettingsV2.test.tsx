@@ -202,6 +202,7 @@ describe('Danger zone', () => {
     await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z', deletionHeldBy: 'api' });
     expect(screen.getByTestId('deletion-scheduled')).toBeInTheDocument();
     expect(screen.getByTestId('deletion-held-by')).toHaveTextContent('api');
+    expect(screen.getByTestId('deletion-scheduled')).toHaveTextContent('resume the project, then start the apps that were running with one button');
     await userEvent.click(screen.getByTestId('cancel-deletion-btn'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/deletion/cancel'));
   });
@@ -218,6 +219,11 @@ describe('Danger zone', () => {
       headers: { Prefer: 'respond-async' },
       data: { confirmDeleteBackups: true, deleteNow: true, confirm: 'p1' },
     }));
+  });
+
+  test('a project without a database says a cancel leaves only the button', async () => {
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z', noDatabase: true });
+    expect(screen.getByTestId('deletion-scheduled')).toHaveTextContent('An org owner can cancel. Then start the apps that were running with one button.');
   });
 
   test('delete now is not offered to someone whose role cannot delete', async () => {

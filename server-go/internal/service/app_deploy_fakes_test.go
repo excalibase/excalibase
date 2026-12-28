@@ -21,6 +21,8 @@ type fakeAppStoreForDeploy struct {
 	transitionErr error
 	deleteErr     error
 	transitions   []string
+	// recordErr and leaveErr fail the two writes of a deletion's record.
+	recordErr, leaveErr, listErr error
 }
 
 func newFakeAppStoreForDeploy(app *apphost.App) *fakeAppStoreForDeploy {
@@ -60,6 +62,9 @@ func (f *fakeAppStoreForDeploy) ListOwn(projectID string) ([]*apphost.App, error
 func (f *fakeAppStoreForDeploy) List(projectID string) ([]*apphost.App, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	out := []*apphost.App{}
 	for _, app := range f.apps {
 		if app.ProjectID == projectID {
@@ -156,7 +161,38 @@ func (f *fakeAppStoreForDeploy) RecordStoppedByDeletion(projectID, id string, st
 	if !ok {
 		return apphost.ErrAppNotFound
 	}
-	app.StoppedByDeletion = stopped
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	app.StoppedByDeletion, app.LeftForOwner = stopped, false
+	return nil
+}
+
+func (f *fakeAppStoreForDeploy) LeaveStoppedForOwner(projectID, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	app, ok := f.apps[projectID+"/"+id]
+	if !ok {
+		return apphost.ErrAppNotFound
+	}
+	if f.leaveErr != nil {
+		return f.leaveErr
+	}
+	app.LeftForOwner = app.StoppedByDeletion
+	return nil
+}
+
+func (f *fakeAppStoreForDeploy) KeepStopped(projectID, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	app, ok := f.apps[projectID+"/"+id]
+	if !ok || app.Status != apphost.StatusStopped || !app.StoppedByDeletion {
+		return nil
+	}
+	app.StoppedByDeletion, app.LeftForOwner = false, false
 	return nil
 }
 

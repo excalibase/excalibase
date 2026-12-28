@@ -81,7 +81,12 @@ describe('SettingsPage — deletion protection', () => {
 
   test('a project scheduled for deletion says its containers are stopped until resumed', async () => {
     renderSettings(false, { status: 'PENDING_DELETION', deletionDueAt: '2026-10-05T10:00:00Z' });
-    expect(await screen.findByTestId('deletion-scheduled')).toHaveTextContent(/containers are stopped.*resume/i);
+    expect(await screen.findByTestId('deletion-scheduled')).toHaveTextContent(/containers are stopped.*resume the project, then start the apps that were running with one button/i);
+  });
+
+  test('a project without a database scheduled for deletion says a cancel leaves only the button', async () => {
+    renderSettings(false, { status: 'PENDING_DELETION', deletionDueAt: '2026-10-05T10:00:00Z', noDatabase: true });
+    expect(await screen.findByTestId('deletion-scheduled')).toHaveTextContent('An org owner can cancel. Then start the apps that were running with one button.');
   });
 
   test('a project scheduled for deletion shows when and can be cancelled', async () => {

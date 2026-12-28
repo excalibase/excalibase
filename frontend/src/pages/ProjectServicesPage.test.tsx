@@ -561,3 +561,23 @@ describe('the add dialog while the first database is being made (EXC-1186)', () 
     expect(screen.getByRole('dialog', { name: 'Add a service' })).toBeInTheDocument();
   });
 });
+
+// EXC-1373: after an undone deletion the apps that ran are named once the project is active.
+describe('apps a deletion left paused', () => {
+  const paused = { ...app, status: 'PAUSED', stoppedByDeletion: true };
+
+  test('are named on an active project', async () => {
+    stub({ apps: [paused] });
+    renderAt('/project/p1');
+    expect(await screen.findByTestId('paused-by-deletion')).toHaveTextContent('api');
+  });
+
+  test('are not named while the project is paused', async () => {
+    stub({ project: project({ status: 'PAUSED' }), apps: [paused] });
+    renderAt('/project/p1');
+    await screen.findByTestId('project-services');
+    // The container's card is there, so its list has been read and a notice would be too.
+    await waitFor(() => expect(screen.getAllByText('api').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('paused-by-deletion')).not.toBeInTheDocument();
+  });
+});

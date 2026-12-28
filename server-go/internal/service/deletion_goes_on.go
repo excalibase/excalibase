@@ -25,7 +25,7 @@ const DeletionContinuesNotice = "The deletion has started and goes on by itself.
 type deletionAppRestorer interface {
 	MarkAppsForDeletion(ctx context.Context, projectID string) error
 	ResumeAppsStoppedForDeletion(ctx context.Context, projectID string) error
-	ForgetAppsStoppedForDeletion(ctx context.Context, projectID string) error
+	LeaveAppsToTheirOwner(ctx context.Context, projectID string) error
 }
 
 // DeletionDroppedReason is what a project says when its deletion was given up because the backup before it failed.
@@ -170,11 +170,11 @@ func (s *ProvisioningService) stopForDeletion(ctx context.Context, projectID str
 	return s.stopWorkloads(ctx, projectID)
 }
 
-// forgetStoppedApps keeps a scheduled deletion's apps paused for good: a cancel does not start them.
-func (s *ProvisioningService) forgetStoppedApps(ctx context.Context, projectID string) {
+// leaveStoppedApps keeps the record of a scheduled deletion's apps: a cancel names them and starts none.
+func (s *ProvisioningService) leaveStoppedApps(ctx context.Context, projectID string) {
 	if apps, ok := s.workloads.(deletionAppRestorer); ok {
-		if err := apps.ForgetAppsStoppedForDeletion(ctx, projectID); err != nil {
-			log.Printf("ERROR: drop the record of the apps of %s a deletion paused: %v", projectID, err)
+		if err := apps.LeaveAppsToTheirOwner(ctx, projectID); err != nil {
+			log.Printf("ERROR: keep the record of the apps of %s a deletion paused: %v", projectID, err)
 		}
 	}
 }

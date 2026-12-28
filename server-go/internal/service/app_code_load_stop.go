@@ -77,6 +77,7 @@ func (s *AppDeployService) StopAppLoadingCode(ctx context.Context, projectID, ap
 			return errNoCodeLoad
 		}
 		variables = found
+		s.endLeftRecord(app)
 		return nil
 	})
 	if errors.Is(err, errNoCodeLoad) {

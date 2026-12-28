@@ -339,14 +339,17 @@ func TestTheOwnersOwnPauseOrResumeDropsTheRecord(t *testing.T) {
 	}
 }
 
-// A deletion that went through drops the record: a later one that is given up must not start these apps.
-func TestAScheduledDeletionForgetsWhichAppsRan(t *testing.T) {
+// A scheduled deletion leaves its apps to their owner: a later one that is given up must not start them.
+func TestAScheduledDeletionLeavesItsAppsToTheirOwner(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusRunning)
 	if err := stopForDeletion(f); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	if err := f.svc.ForgetAppsStoppedForDeletion(context.Background(), f.app.ProjectID); err != nil {
-		t.Fatalf("forget: %v", err)
+	if err := f.svc.LeaveAppsToTheirOwner(context.Background(), f.app.ProjectID); err != nil {
+		t.Fatalf("leave: %v", err)
 	}
 	wantLeftStopped(t, f)
+	if !f.apps.apps[f.app.ProjectID+"/"+f.app.ID].StoppedByDeletion {
+		t.Error("the record of which app ran is gone")
+	}
 }

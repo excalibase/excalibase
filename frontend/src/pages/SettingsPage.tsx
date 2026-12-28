@@ -307,8 +307,8 @@ function DeletionScheduled({ project, cancelDeletion }: Readonly<{ project: Data
         This project is scheduled for deletion on{' '}
         {project.deletionDueAt ? formatInstant(project.deletionDueAt) : 'its due date'}.{' '}
         {project.noDatabase === true
-          ? 'Its containers are stopped and its files kept until then. An org owner can cancel; resume each container afterwards.'
-          : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; the project is then left paused, and each container is resumed on its own.'}
+          ? 'Its containers are stopped and its files kept until then. An org owner can cancel. Then start the apps that were running with one button.'
+          : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; resume the project, then start the apps that were running with one button.'}
       </p>
       {project.deletionHeldBy ? (
         <output className="block text-xs text-amber-400 mb-3 break-words" data-testid="deletion-held-by">

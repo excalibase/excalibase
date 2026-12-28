@@ -32,11 +32,51 @@ func TestPGAppStore_StoppedByDeletion(t *testing.T) {
 	if edited, _ := store.Get(app.ProjectID, app.ID); !edited.StoppedByDeletion {
 		t.Fatal("an edit dropped the mark")
 	}
+	// EXC-1373: a scheduled deletion leaves the mark to the owner; an edit keeps that too.
+	if err := store.LeaveStoppedForOwner(app.ProjectID, app.ID); err != nil {
+		t.Fatalf("LeaveStoppedForOwner: %v", err)
+	}
+	left, _ := store.Get(app.ProjectID, app.ID)
+	if !left.StoppedByDeletion || !left.LeftForOwner {
+		t.Fatalf("stopped = %v left = %v", left.StoppedByDeletion, left.LeftForOwner)
+	}
+	left.LeftForOwner = false
+	if err := store.Update(left, left.Version); err != nil {
+		t.Fatal(err)
+	}
+	if edited, _ := store.Get(app.ProjectID, app.ID); !edited.LeftForOwner {
+		t.Fatal("an edit dropped what the deletion left to the owner")
+	}
 	if err := store.RecordStoppedByDeletion(app.ProjectID, app.ID, false); err != nil {
 		t.Fatal(err)
 	}
+	if ended, _ := store.Get(app.ProjectID, app.ID); ended.LeftForOwner {
+		t.Fatal("what the deletion left to the owner stays")
+	}
+	if err := store.LeaveStoppedForOwner(app.ProjectID, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if unmarked, _ := store.Get(app.ProjectID, app.ID); unmarked.StoppedByDeletion || unmarked.LeftForOwner {
+		t.Fatal("an app without the mark was given one")
+	}
 	if cleared, _ := store.Get(app.ProjectID, app.ID); cleared.StoppedByDeletion {
 		t.Fatal("the mark stays")
+	}
+	// Kept paused: only an app that is paused loses the mark.
+	for status, want := range map[string]bool{apphost.StatusRunning: true, apphost.StatusResuming: true, apphost.StatusStopped: false} {
+		if err := store.RecordStoppedByDeletion(app.ProjectID, app.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		anyStatus := []string{apphost.StatusCreated, apphost.StatusRunning, apphost.StatusResuming, apphost.StatusStopped}
+		if _, err := store.Transition(app.ProjectID, app.ID, anyStatus, status); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.KeepStopped(app.ProjectID, app.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := store.Get(app.ProjectID, app.ID); got.StoppedByDeletion != want || got.Status != status {
+			t.Errorf("%s: marked = %v, status = %s", status, got.StoppedByDeletion, got.Status)
+		}
 	}
 	if err := store.RecordStoppedByDeletion(app.ProjectID, "app_missing", true); !errors.Is(err, apphost.ErrAppNotFound) {
 		t.Fatalf("missing app: %v", err)
