@@ -29,6 +29,9 @@ func init() {
 // The router's panic stacks go nowhere: the walks cause thousands. Redirected once, before any test runs: tests in
 // parallel read os.Stderr, so none may change it. Take this out to see the stack behind a 500.
 func init() {
+	if os.Getenv(cliChild) != "" {
+		return // its parent reads what it writes there
+	}
 	if devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
 		os.Stderr = devNull
 	}
