@@ -301,7 +301,7 @@ func TestThePassLeavesAProjectBrokenInAnotherWayStopped(t *testing.T) {
 			o.resumeErrs = []error{errInjectedStop, errInjectedStop}
 		},
 		"no record of an opening": func(_ openedLab, row *domain.DatabaseInstance) {
-			row.RollbackLog, _ = withOpening(row.RollbackLog, false)
+			row.RollbackLog, _ = withRunning(row.RollbackLog, time.Now())
 		},
 		"being deleted":          func(_ openedLab, row *domain.DatabaseInstance) { row.Status = string(domain.StatusDeleting) },
 		"the cluster is gone":    func(o openedLab, _ *domain.DatabaseInstance) { delete(o.lab.mock.CRDs, sourceClusterKey) },

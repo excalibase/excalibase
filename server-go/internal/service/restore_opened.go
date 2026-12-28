@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -70,21 +71,71 @@ func openingRecorded(inst *domain.DatabaseInstance) bool {
 	return slices.ContainsFunc(parseRollbackLog(inst.RollbackLog), isOpeningRecord)
 }
 
-func withOpening(rollbackLog string, opening bool) (string, error) {
+// openingJob is the restore job in the opening record, and whether there is one.
+func openingJob(rollbackLog string) (string, bool) {
 	records := parseRollbackLog(rollbackLog)
-	if !opening && !slices.ContainsFunc(records, isOpeningRecord) {
+	at := slices.IndexFunc(records, isOpeningRecord)
+	if at < 0 {
+		return "", false
+	}
+	return records[at].ForFailure, true
+}
+
+// withOpeningBy is rollbackLog saying job goes on to open its database.
+func withOpeningBy(rollbackLog, job string) (string, error) {
+	records := slices.DeleteFunc(parseRollbackLog(rollbackLog), isOpeningRecord)
+	return encodeRecords(append(records, provisioner.CleanupResult{Name: openingRecord, OK: true, ForFailure: job}))
+}
+
+// restoreFinished names the record of a restore job whose database the project has run on, and since when. A
+// restore to a time reads it (EXC-1388): it stays through later restores, the newest restoreCopiesKept of them.
+const restoreFinished = "restore-finished"
+
+func isFinishedRecord(r provisioner.CleanupResult) bool { return r.Name == restoreFinished }
+
+// withRunning is rollbackLog of a project that runs again: what was opening is now recorded as finished at at.
+func withRunning(rollbackLog string, at time.Time) (string, error) {
+	job, opening := openingJob(rollbackLog)
+	if !opening {
 		return rollbackLog, nil
 	}
-	records = slices.DeleteFunc(records, isOpeningRecord)
-	if opening {
-		records = append(records, provisioner.CleanupResult{Name: openingRecord, OK: true})
+	records := slices.DeleteFunc(parseRollbackLog(rollbackLog), isOpeningRecord)
+	if job != "" {
+		records = append(records, provisioner.CleanupResult{Name: restoreFinished, OK: true,
+			ForFailure: job + " " + at.UTC().Format(time.RFC3339)})
+	}
+	for spare := len(finishedRestores(rollbackLog)) + 1 - restoreCopiesKept; job != "" && spare > 0; spare-- {
+		oldest := slices.IndexFunc(records, isFinishedRecord)
+		records = slices.Delete(records, oldest, oldest+1)
 	}
 	return encodeRecords(records)
 }
 
-func (r *InPlaceRestore) recordOpening(inst *domain.DatabaseInstance, opening bool) error {
-	change := func(rollbackLog string) (string, error) { return withOpening(rollbackLog, opening) }
+// finishedRestores is when the project first ran on the database of each job recorded.
+func finishedRestores(rollbackLog string) map[string]time.Time {
+	finished := map[string]time.Time{}
+	for _, record := range parseRollbackLog(rollbackLog) {
+		job, stamp, _ := strings.Cut(record.ForFailure, " ")
+		if at, err := time.Parse(time.RFC3339, stamp); isFinishedRecord(record) && err == nil {
+			finished[job] = at
+		}
+	}
+	return finished
+}
+
+// recordOpening records the run's job as opening. A MySQL restore to a time asks nothing about earlier
+// restores, so its record names no job.
+func (r *InPlaceRestore) recordOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
+	job := openingJobOf(ctx, inst)
+	change := func(rollbackLog string) (string, error) { return withOpeningBy(rollbackLog, job) }
 	return r.retried(inst.ProjectID, func() error { return r.recordOnProject(inst, change) })
+}
+
+func openingJobOf(ctx context.Context, inst *domain.DatabaseInstance) string {
+	if inst.DBType == domain.MySQL {
+		return ""
+	}
+	return restoreJobOf(ctx)
 }
 
 // openReplaced lets customers in and proves the database. Where the cluster can finish that later, the record
@@ -93,7 +144,7 @@ func (r *InPlaceRestore) openReplaced(ctx context.Context, cluster InPlaceCluste
 	putBack bool) error {
 	_, finishes := cluster.(openingFinisher)
 	if finishes {
-		if err := r.recordBeforeOpening(inst, putBack); err != nil {
+		if err := r.recordBeforeOpening(ctx, inst, putBack); err != nil {
 			return err
 		}
 	}
@@ -112,8 +163,8 @@ func (r *InPlaceRestore) openReplaced(ctx context.Context, cluster InPlaceCluste
 
 // recordBeforeOpening writes the record. A restored database is not opened without it. The copy put back is,
 // as long as the project is still this run's: nothing is ever put over it, so there is nothing to protect.
-func (r *InPlaceRestore) recordBeforeOpening(inst *domain.DatabaseInstance, putBack bool) error {
-	err := r.recordOpening(inst, true)
+func (r *InPlaceRestore) recordBeforeOpening(ctx context.Context, inst *domain.DatabaseInstance, putBack bool) error {
+	err := r.recordOpening(ctx, inst)
 	if err == nil {
 		return nil
 	}
@@ -133,7 +184,7 @@ func (r *InPlaceRestore) stopOpened(ctx context.Context, inst *domain.DatabaseIn
 	}
 	// A copy put back may have been opened while the record could not be written.
 	if !openingRecorded(inst) {
-		if err := r.recordOpening(inst, true); err != nil {
+		if err := r.recordOpening(ctx, inst); err != nil {
 			log.Printf(restoreLogLine, inst.ProjectID, err)
 		}
 	}
@@ -204,7 +255,7 @@ func (s *ProvisioningService) finishOpening(ctx context.Context, projectID strin
 
 func (s *ProvisioningService) startFinished(ctx context.Context, inst *domain.DatabaseInstance, finisher *restoreFinisher) {
 	before := inst.RollbackLog
-	records, err := withOpening(before, false)
+	records, err := withRunning(before, time.Now())
 	if err == nil {
 		// The run stopped the change capture to replace the database; the next pass starts it.
 		records, err = withCaptureDown(records, true)

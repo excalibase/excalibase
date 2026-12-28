@@ -308,7 +308,7 @@ func (a *K8sBackupAdapter) onLiveHistory(ctx context.Context, src *domain.Databa
 		return target, source.requireBackupBefore(ctx, req.TargetTime.Time)
 	}
 	if req.TargetTime != nil {
-		if err := a.refuseAbandonedTime(ctx, src.ProjectID, files, req.TargetTime.Time); err != nil {
+		if err := a.refuseAbandonedTime(ctx, src, files, req.TargetTime.Time); err != nil {
 			return nil, err
 		}
 	}
