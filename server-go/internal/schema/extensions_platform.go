@@ -36,6 +36,12 @@ func PlatformCreateSQL(name string) (string, bool) {
 	return extensionTransaction(prepareExtensionSchemaSQL, statements.create, addToSearchPathSQL), true
 }
 
+// SearchPathRepairSQL is the transaction that saves a database's search_path
+// again, for one that saved the value a platform session pins.
+func SearchPathRepairSQL() string {
+	return "BEGIN;\nSET LOCAL lock_timeout = '3s';\n" + addToSearchPathSQL + "COMMIT;"
+}
+
 // PlatformDropSQL is the transaction that removes name, if the platform does.
 func PlatformDropSQL(name string, cascade bool) (string, bool) {
 	statements, ok := platformExtensions[name]
@@ -102,7 +108,8 @@ const schemaTakenInSQL = "the schema extensions is not the platform''s"
 // addToSearchPathSQL appends the schema to the database's own search_path, so
 // its types need no qualification in sessions opened from then on. The
 // database owner chooses that value, so it is never put into a statement:
-// Postgres copies it from the session.
+// Postgres copies it from the session. A session that pins search_path as it
+// connects has that as its reset_val: nobody chose it, so it is not saved.
 const addToSearchPathSQL = `SET LOCAL search_path = pg_catalog, pg_temp;
 DO $excalibase_extension_path$
 DECLARE
@@ -113,8 +120,9 @@ BEGIN
   FROM pg_db_role_setting s, unnest(s.setconfig) AS setting
   WHERE s.setrole = 0 AND s.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())
     AND starts_with(setting, 'search_path=');
-  IF chosen IS NULL THEN
-    SELECT reset_val INTO chosen FROM pg_settings WHERE name = 'search_path';
+  IF chosen IS NULL OR chosen = '` + pgroles.PinnedPathWithExtensions + `' THEN
+    SELECT CASE WHEN reset_val = 'pg_catalog,pg_temp' THEN boot_val ELSE reset_val END
+    INTO chosen FROM pg_settings WHERE name = 'search_path';
   END IF;
   IF chosen !~* '(^|,)\s*"?extensions"?\s*(,|$)' THEN
     PERFORM set_config('search_path',

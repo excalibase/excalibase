@@ -36,8 +36,17 @@ WHERE d.datname = {{HELPER}} AND pg_catalog.pg_get_userbyid(d.datdba) = {{OWNER}
 // public schema is not yet the owner's to drop.
 const HelperPublicSchemaTaken = "public_to_hand_over"
 
+// PinnedPathWithExtensions is what an extension install saved as a database's
+// search_path when it took the value the platform's own session pins.
+const PinnedPathWithExtensions = "pg_catalog,pg_temp, " + PlatformExtensionSchema
+
+// HelperSearchPathBroken is what HelperContentsSQL prints for a helper that
+// saved it: its owner cannot create a table there.
+const HelperSearchPathBroken = "search_path_to_repair"
+
 // HelperContentsSQL runs in the helper and only reads: whether public still has
-// to be handed over, then the installed extensions.
+// to be handed over, whether its search_path lost public, then the installed
+// extensions.
 func HelperContentsSQL(owner string) string {
 	return helperNames(helperContentsTemplate, "", owner)
 }
@@ -45,6 +54,10 @@ func HelperContentsSQL(owner string) string {
 const helperContentsTemplate = `
 SELECT '` + HelperPublicSchemaTaken + `' FROM pg_catalog.pg_namespace n
 WHERE n.nspname = 'public' AND pg_catalog.pg_get_userbyid(n.nspowner) NOT IN ('pg_database_owner', {{OWNER}});
+SELECT '` + HelperSearchPathBroken + `' FROM pg_catalog.pg_db_role_setting s
+JOIN pg_catalog.pg_database d ON d.oid = s.setdatabase
+WHERE d.datname = pg_catalog.current_database() AND s.setrole = 0
+  AND 'search_path=` + PinnedPathWithExtensions + `' = ANY (s.setconfig);
 SELECT extname FROM pg_catalog.pg_extension ORDER BY extname;`
 
 func helperNames(template, helper, owner string) string {

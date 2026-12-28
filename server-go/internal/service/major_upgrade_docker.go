@@ -279,7 +279,8 @@ func (u *DockerMajorUpgrader) newContainerSpec(ctx context.Context, inst *domain
 // new one to load the dump.
 func (u *DockerMajorUpgrader) moveData(ctx context.Context, dc provisioner.DockerClient, renamer provisioner.ContainerRenamer,
 	spec provisioner.ContainerSpec, state *swap, progress UpgradeProgress) error {
-	if _, err := runScript(ctx, dc, state.oldID, provisioner.FenceScript()); err != nil {
+	// Not cut off: a fence landing late would undo the lift by a new actor.
+	if _, err := runScript(detachFence(ctx), dc, state.oldID, provisioner.FenceScript()); err != nil {
 		return fmt.Errorf("fence: %w", err)
 	}
 	if err := progress.WritesStopped(ctx, u.now()); err != nil {

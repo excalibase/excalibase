@@ -63,6 +63,11 @@ func makeHelperDatabase(ctx context.Context, run superuserRunner, database, owne
 			return fmt.Errorf("hand the helper's public schema to the owner: %w", err)
 		}
 	}
+	if slices.Contains(held, pgroles.HelperSearchPathBroken) {
+		if _, err := run(ctx, helper, helperInput(schema.SearchPathRepairSQL())); err != nil {
+			return fmt.Errorf("repair the helper's search_path: %w", err)
+		}
+	}
 	return installMissingExtensions(ctx, run, database, helper, held)
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/pgroles"
 )
 
 // EXC-1371: every running Postgres project gets its helper database from the
@@ -197,5 +198,22 @@ func TestProjectCreationStandsWhenTheHelperCannotBeMade(t *testing.T) {
 
 	if len(h.kube.ExecStdin) != 1 {
 		t.Fatalf("sent %q", h.kube.ExecStdin)
+	}
+}
+
+// A lock or a full disk at the repair: said, and the next pass repairs it.
+func TestARepairOfTheHelpersSearchPathThatFailsIsSaid(t *testing.T) {
+	run := func(_ context.Context, database, input string) (string, error) {
+		switch {
+		case strings.Contains(input, "$excalibase_extension_path$"):
+			return "", errors.New("ERROR:  canceling statement due to lock timeout")
+		case database == "shop_shadow":
+			return pgroles.HelperSearchPathBroken + "\n", nil
+		}
+		return "ready\n", nil
+	}
+	err := ensureHelperDatabase(context.Background(), run, "shop", "app")
+	if err == nil || !strings.Contains(err.Error(), "repair the helper's search_path") {
+		t.Fatalf("err %v", err)
 	}
 }

@@ -21,6 +21,10 @@ const (
 	addRejectEdit  = "1i host all all all reject # excalibase-restore"
 )
 
+// Giving up on an exec here does not stop its statement, so the edits that close
+// and open a database are waited for: one landing later undoes what came next
+// (EXC-1371). Stopping the container is what ends one that hangs.
+
 var errDockerRestoreNotConfigured = errors.New("docker restore: docker client not configured")
 
 var (
@@ -54,7 +58,7 @@ func (a *DockerBackupAdapter) StopWrites(ctx context.Context, inst *domain.Datab
 	if _, err := run(ctx, answersSQL); err != nil {
 		return errors.Join(ErrNothingClosed, err)
 	}
-	if _, err := run(ctx, closeHBASQL); err != nil {
+	if _, err := run(context.WithoutCancel(ctx), closeHBASQL); err != nil {
 		return fmt.Errorf("close pg_hba: %w", err)
 	}
 	return endNetworkSessions(ctx, run)
@@ -73,7 +77,7 @@ func (a *DockerBackupAdapter) ResumeWrites(ctx context.Context, inst *domain.Dat
 	}
 	// One that is not running fails here, and is tried again once it runs.
 	run := containerSQL(dc, state.ID)
-	if _, err := run(ctx, reopenHBASQL); err != nil {
+	if _, err := run(context.WithoutCancel(ctx), reopenHBASQL); err != nil {
 		// A full or broken disk refuses the edit of a file that was never closed.
 		if open, rerr := isOpen(ctx, run); rerr == nil && open {
 			return nil
