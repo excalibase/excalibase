@@ -47,6 +47,8 @@ type MySQLBackupAdapter struct {
 	verified sync.Map
 	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
 	nameLock func(key int64) storage.LeaderLock
+	// claims gives a project's lifecycle lease: a plan change, pause or restore under way writes the whole row back.
+	claims ProjectOperationClaimer
 }
 
 // MySQLBackupAdapterConfig wires the adapter; every field is required.
@@ -113,6 +115,9 @@ func (a *MySQLBackupAdapter) BackupsConfigured() bool {
 	_, ok := a.storage.BackupStorage()
 	return ok
 }
+
+// SetOperationClaimer gives the lease a project's stored events are written under.
+func (a *MySQLBackupAdapter) SetOperationClaimer(c ProjectOperationClaimer) { a.claims = c }
 
 // SetNameLock shares the manual backups' naming across replicas: lock is the
 // platform database's inner lock pool.

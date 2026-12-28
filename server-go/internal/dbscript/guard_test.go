@@ -94,6 +94,7 @@ var unmarked = map[string]string{
 	"service/mysql_binlog_sweep.go:binlogBytes:mysqlBatch":                              marked,
 	"service/mysql_binlog_recheck.go:serverOf:mysqlBatch":                               marked,
 	"service/mysql_restore_events.go:awaitEventsBack:mysqlBatch":                        marked,
+	"service/mysql_event_states.go:readOffEvents:mysqlBatch":                            marked,
 	"service/session_end.go:endClusterRoleSessions:ExecInPodStdin":                      "the primary's write position is read after the ending, and required",
 	"service/preview_database.go:fenceReaderGroup:roleSQLExecer":                        "the runner is used inside dbscript.Shell",
 	"service/credential_rotation.go:alterRolePassword:ExecInContainerStdin":             "the new password is proved by signing in with it",

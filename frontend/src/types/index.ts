@@ -107,6 +107,8 @@ export interface DatabaseInstance {
   canResume?: boolean;
   // The backups restores took of a stopped project's database before replacing it.
   savedCopies?: { backupId: string; writtenUntil: string }[];
+  // MySQL scheduled events that are off since the last restore.
+  eventsToCheck?: { name: string; definer: string; switchOn?: string; runsAtOnce?: boolean }[];
   // A teardown that stopped: the step it stopped at and why.
   deletionStep?: string;
   deletionError?: string;

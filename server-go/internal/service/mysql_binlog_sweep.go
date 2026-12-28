@@ -38,6 +38,9 @@ func (s *MySQLBinlogSweep) SetHolder(holder DiskHolder) { s.holder = holder }
 // and removed. A turn has no time limit of its own: a long upload runs aside (turnOf).
 func (s *MySQLBinlogSweep) care(ctx context.Context, inst *domain.DatabaseInstance) {
 	s.holdFirst(ctx, inst)
+	if err := s.adapter.lookAtRestoredEvents(ctx, inst); err != nil {
+		log.Printf("ERROR: mysql binlog sweep %s: scheduled events off since a restore: %v", inst.ProjectID, err)
+	}
 	var failed error
 	if runningKubeMySQLWithBackups(inst) {
 		s.firstBackup(ctx, inst)

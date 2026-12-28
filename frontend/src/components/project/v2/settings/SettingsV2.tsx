@@ -5,6 +5,7 @@ import { api } from '../../../../api/client';
 import { useDeprovisionDatabase } from '../../../../hooks/useProvisioning';
 import { useFeatures } from '../../../../hooks/useDeploymentMode';
 import { useProjectEndpoint } from '../../../../api/projectEndpoint';
+import { EventsToCheckNotice } from '../../../EventsToCheckNotice';
 import { DeleteDatabaseModal } from '../../../containers/DeleteDatabaseModal';
 import { ConnectionStrings } from '../../../ConnectionStrings';
 import { ConnectSnippets } from '../../../ConnectSnippets';
@@ -74,6 +75,7 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
     <ProjectPage testId="settings-page" title="Settings" description="Connection, backups, upgrades and deleting this project.">
       <HeadingShiftProvider by={2}>
         {project.status === 'FAILED' && <FailedBanner project={project} />}
+        <EventsToCheckNotice project={project} />
         {noDatabase && (
           <p className="rounded-lg border border-border-primary bg-bg-secondary px-4 py-3 text-sm text-text-secondary" data-testid="settings-no-database">
             This project has no database, so it has no connection details, public port, backups or database settings.{' '}

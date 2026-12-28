@@ -259,6 +259,22 @@ func TestACustomerReadsTheBackupsARestoreSaved(t *testing.T) {
 	}
 }
 
+// The events off since a restore are read by every role, viewers too; the record they come from is not.
+func TestACustomerReadsTheEventsToCheckAfterARestore(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "p1", Status: "ACTIVE",
+		RollbackLog: `[{"name":"restore-events-to-check","ok":true,"forFailure":"[{\"db\":\"app\",\"name\":\"nightly\",\"definer\":\"admin@%\",\"runAt\":1}]"}]`}
+
+	for _, role := range []string{"user", "viewer"} {
+		customer := visibleTo(userContext(role), inst)
+
+		want := []domain.EventToCheck{{Name: "app.nightly", Definer: "admin@%", RunsAtOnce: true,
+			SwitchOn: "ALTER DEFINER=`admin`@`%` EVENT `app`.`nightly` ENABLE;"}}
+		if !slices.Equal(customer.EventsToCheck, want) || customer.RollbackLog != "" {
+			t.Errorf("%s: events %+v, log %q", role, customer.EventsToCheck, customer.RollbackLog)
+		}
+	}
+}
+
 const rawDeletionCause = "backup purge failed: s3: AccessDenied bucket excalibase-backups-prod key org1/p1/base"
 
 func TestAStoppedDeletionsCauseIsNotShownToACustomer(t *testing.T) {

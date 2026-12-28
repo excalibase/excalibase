@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -164,6 +165,7 @@ func shownFailureReason(inst *domain.DatabaseInstance) string {
 func visibleTo(ctx context.Context, inst *domain.DatabaseInstance) *domain.DatabaseInstance {
 	shown := *inst
 	shown.SavedCopies = service.SavedCopies(inst.RollbackLog)
+	shown.EventsToCheck = service.EventsToCheck(inst.RollbackLog, time.Now())
 	shown.CanResume = service.ResumeOffered(inst)
 	failure := failureForCaller(ctx, shownFailureReason(inst), inst.RollbackLog)
 	shown.FailureKind, shown.FailureMessage, shown.FailureReason, shown.RollbackLog = failure.Kind, failure.Message, failure.Reason, failure.RollbackLog
