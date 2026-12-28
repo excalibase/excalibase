@@ -131,7 +131,7 @@ describe('Users of the Access (IAM) page', () => {
     vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
     const dev = await rowOf('dev');
     await userEvent.selectOptions(within(dev).getByLabelText('Role for dev'), 'viewer');
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u-dev', { role: 'viewer' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u-dev', { role: 'viewer', seenRole: 'developer' }));
   });
 
   test('remove asks first; a refusal is shown and the list stays', async () => {
@@ -142,7 +142,7 @@ describe('Users of the Access (IAM) page', () => {
     vi.mocked(api.delete).mockRejectedValueOnce({ response: { status: 409, data: { error: 'last owner stays' } } });
     await userEvent.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByText('last owner stays')).toBeInTheDocument();
-    expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-dev');
+    expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-dev', { params: { seenRole: 'developer' } });
     expect(screen.getByText('dev')).toBeInTheDocument();
   });
 
@@ -231,7 +231,7 @@ describe('a person listed as custom', () => {
     vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
     await userEvent.click(within(await rowOf('cus')).getByRole('button', { name: 'Remove cus' }));
     await userEvent.click(screen.getByTestId('modal-confirm'));
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-cus'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-cus', { params: { seenRole: 'custom' } }));
   });
 
   test('a removal only an owner may make says what to do', async () => {

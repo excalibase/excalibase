@@ -24,13 +24,14 @@ export interface PanelProps {
   readonly busy?: boolean;
   // Asked before a change is sent; true means the caller has taken it over.
   readonly hold?: (pick: PolicyPick) => boolean;
-  // Called after an attach or detach, for what else it changes on the page.
+  // Called after an attach or detach, made or refused, for what else it changes on the page.
   readonly onChanged?: () => void;
   readonly queryKey: readonly unknown[];
   readonly policies: readonly Policy[];
   readonly load: () => Promise<Attachment[]>;
-  readonly attach: (change: AttachmentChange) => Promise<void>;
-  readonly detach: (change: AttachmentChange) => Promise<void>;
+  // held is what the panel showed when the change was picked.
+  readonly attach: (change: AttachmentChange, held: readonly Attachment[]) => Promise<void>;
+  readonly detach: (change: AttachmentChange, held: readonly Attachment[]) => Promise<void>;
 }
 
 function scopeText(scope: string): string {
@@ -74,7 +75,12 @@ export function AttachmentsPanel({ orgId, busy, hold, onChanged, queryKey, polic
       onChanged?.();
       return client.invalidateQueries({ queryKey });
     },
-    onError: (err) => setRefusal(serverErrorMessage(err, 'The change was not made')),
+    // A refusal may mean what is shown is old, so it is all read again. Not waited for: the reason shows at once.
+    onError: (err) => {
+      setRefusal(serverErrorMessage(err, 'The change was not made'));
+      onChanged?.();
+      void client.invalidateQueries({ queryKey });
+    },
   });
   const run = (action: () => Promise<void>) => {
     setRefusal(null);
@@ -82,8 +88,9 @@ export function AttachmentsPanel({ orgId, busy, hold, onChanged, queryKey, polic
   };
   const pick = (verb: PolicyVerb, picked: AttachmentChange) => {
     setRefusal(null);
-    if (hold?.({ verb, change: picked, held: held.data ?? [], policy: policies.find((p) => p.id === picked.policy) })) return;
-    run(() => (verb === 'attach' ? attach : detach)(picked));
+    const shown = held.data ?? [];
+    if (hold?.({ verb, change: picked, held: shown, policy: policies.find((p) => p.id === picked.policy) })) return;
+    run(() => (verb === 'attach' ? attach : detach)(picked, shown));
   };
 
   const nameOf = (id: string) => policies.find((p) => p.id === id)?.name ?? id;

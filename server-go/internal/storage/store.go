@@ -579,6 +579,8 @@ type MemberChange struct {
 	OrgID   string
 	ActorID string
 	UserID  string
+	// SeenRole is the role the caller saw in the member list, "" when the caller does not say.
+	SeenRole string
 }
 
 // ErrLastOwner refuses a change that would leave an organization without an owner.

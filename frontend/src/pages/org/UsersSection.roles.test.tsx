@@ -140,7 +140,7 @@ describe('lowering and removing another owner', () => {
     vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
     await userEvent.click(within(question).getByRole('button', { name: 'Lower to Developer' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalled());
-    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/former', { role: 'developer' });
+    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/former', { role: 'developer', seenRole: 'owner' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
@@ -264,7 +264,7 @@ describe('lowering and removing another owner', () => {
     vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
     await userEvent.selectOptions(await boxOf('dev'), 'viewer');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/dev', { role: 'viewer' });
+    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/dev', { role: 'viewer', seenRole: 'developer' });
   });
 
   test('a refusal is shown and the page reads the members, the organization and the rights again', async () => {
@@ -366,7 +366,7 @@ describe('who became an Owner first changes nothing', () => {
     setup([ACCOUNTABLE, second, third], 'third');
     sends();
     await lower('second', 'viewer');
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/second', { role: 'viewer' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/second', { role: 'viewer', seenRole: 'owner' }));
   });
 
   test('an Owner added later is lowered and removed by the one before', async () => {
@@ -375,7 +375,7 @@ describe('who became an Owner first changes nothing', () => {
     expect(row.getByRole('button', { name: 'Remove third' })).toBeEnabled();
     sends();
     await lower('third', 'admin');
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/third', { role: 'admin' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/third', { role: 'admin', seenRole: 'owner' }));
   });
 
   test('lowered, made Owner again and lowered again: the question is asked both times', async () => {

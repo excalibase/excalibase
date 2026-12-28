@@ -100,12 +100,15 @@ export async function inviteOrgMember(orgId: string, email: string, role: string
   return data;
 }
 
-export async function updateOrgMemberRole(orgId: string, userId: string, role: string): Promise<void> {
-  await api.patch(`/orgs/${orgId}/members/${userId}`, { role });
+// seenRole is the role the page showed: the server refuses the change when the person holds another one by now.
+export async function updateOrgMemberRole(orgId: string, userId: string, role: string, seenRole: string): Promise<void> {
+  await api.patch(`/orgs/${orgId}/members/${userId}`, { role, seenRole });
 }
 
-export async function removeOrgMember(orgId: string, userId: string): Promise<void> {
-  await api.delete(`/orgs/${orgId}/members/${userId}`);
+// Leaving names no seen role: whoever leaves wants to, whatever their role is by now.
+export async function removeOrgMember(orgId: string, userId: string, seenRole?: string): Promise<void> {
+  const url = `/orgs/${orgId}/members/${userId}`;
+  await (seenRole ? api.delete(url, { params: { seenRole } }) : api.delete(url));
 }
 
 export async function cancelOrgInvite(orgId: string, inviteId: number): Promise<void> {

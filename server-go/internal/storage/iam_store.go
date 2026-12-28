@@ -22,6 +22,7 @@ var (
 	ErrScopeInvalid          = errors.New("a scope is * or project/{project id}")
 	ErrAccountableOwner      = errors.New("the accountable owner stays an owner of the organization; transfer ownership first")
 	ErrMembershipRaced       = errors.New("membership changed meanwhile; retry")
+	ErrRoleMoved             = errors.New("this person's role is no longer the one you saw, so nothing was changed; look at the member list and try again")
 	ErrActorNotAllowed       = errors.New("the acting person may not make this change")
 	ErrBeyondActor           = errors.New("the change gives more than the acting person holds")
 	ErrDenyOwnRemoval        = errors.New("a person cannot remove a deny that applies to themselves")

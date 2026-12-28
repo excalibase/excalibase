@@ -56,7 +56,7 @@ describe('AttachmentsPanel', () => {
     await screen.findByTestId('held-row');
     await u.selectOptions(screen.getByLabelText('Policy'), 'pol-1');
     await u.click(screen.getByRole('button', { name: 'Attach' }));
-    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'pol-1', scope: '*' }));
+    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'pol-1', scope: '*' }, expect.anything()));
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
@@ -69,7 +69,7 @@ describe('AttachmentsPanel', () => {
     expect(screen.queryByRole('option', { name: 'elsewhere' })).not.toBeInTheDocument();
     await u.selectOptions(screen.getByLabelText('Project'), 'shop');
     await u.click(screen.getByRole('button', { name: 'Attach' }));
-    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'Viewer', scope: 'project/prj-abc' }));
+    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'Viewer', scope: 'project/prj-abc' }, expect.anything()));
     expect(serverTakesScope(attach.mock.calls[0][0].scope)).toBe(true);
   });
 
@@ -97,7 +97,7 @@ describe('AttachmentsPanel', () => {
     const { detach } = setup();
     const row = await screen.findByTestId('held-row');
     await u.click(within(row).getByRole('button', { name: /detach/i }));
-    await waitFor(() => expect(detach).toHaveBeenCalledWith({ policy: 'Viewer', scope: '*' }));
+    await waitFor(() => expect(detach).toHaveBeenCalledWith({ policy: 'Viewer', scope: '*' }, expect.anything()));
   });
 
   test('shows the server refusal text as it is', async () => {

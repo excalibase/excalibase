@@ -73,7 +73,10 @@ type held struct {
 }
 
 func managedIDOf(role string) string {
-	policy, _ := iam.ManagedForRole(role)
+	policy, known := iam.ManagedForRole(role)
+	if !known {
+		return ""
+	}
 	return policy.ID()
 }
 

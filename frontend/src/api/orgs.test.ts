@@ -38,12 +38,12 @@ describe('orgs api', () => {
     await createOrg('Org', 'org');
     await addProjectMember('o1', 'p1', 'u1', 'developer');
     expect(await updateOrg('o1', { name: 'n' })).toEqual({ id: 'o1' });
-    await updateOrgMemberRole('o1', 'u1', 'admin');
+    await updateOrgMemberRole('o1', 'u1', 'admin', 'viewer');
     await removeOrgMember('o1', 'u1');
     await deleteOrg('o1');
     expect(api.post).toHaveBeenCalledWith('/orgs', { name: 'Org', slug: 'org' });
     expect(api.post).toHaveBeenCalledWith('/orgs/o1/projects/p1/members', { userId: 'u1', role: 'developer' });
-    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u1', { role: 'admin' });
+    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u1', { role: 'admin', seenRole: 'viewer' });
     expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u1');
     expect(api.delete).toHaveBeenCalledWith('/orgs/o1');
   });

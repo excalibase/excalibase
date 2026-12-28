@@ -8,6 +8,7 @@ import type { useMemberChange } from './useMemberChange';
 export interface OwnerQuestion {
   readonly member: OrgMember;
   readonly loss: Loss;
+  // Sent once the person is read again and is still an Owner.
   readonly send: () => Promise<void>;
   // Said when the change fails and the server gives no reason.
   readonly fallback: string;
@@ -29,10 +30,10 @@ async function checkStillOwner(orgId: string, member: OrgMember) {
 export function useOwnerQuestion(orgId: string, change: ReturnType<typeof useMemberChange>) {
   const [question, setQuestion] = useState<OwnerQuestion | null>(null);
   const pickRole = (member: OrgMember, role: string) => {
-    const send = () => updateOrgMemberRole(orgId, member.userId, role);
+    const send = (seenRole: string) => updateOrgMemberRole(orgId, member.userId, role, seenRole);
     const fallback = 'The role was not changed.';
-    if (member.role !== 'owner') void change.attempt(send, fallback);
-    else setQuestion({ member, loss: { kind: 'lower', role }, send, fallback });
+    if (member.role !== 'owner') void change.attempt(() => send(member.role), fallback);
+    else setQuestion({ member, loss: { kind: 'lower', role }, send: () => send('owner'), fallback });
   };
   // True when the pick is held back for the question, so the panel must not send it itself.
   const holdPolicy = (member: OrgMember, pick: PolicyPick): boolean => {
@@ -40,7 +41,7 @@ export function useOwnerQuestion(orgId: string, change: ReturnType<typeof useMem
     if (!loss) return false;
     const call = pick.verb === 'attach' ? attachMemberPolicy : detachMemberPolicy;
     const fallback = `The policy was not ${pick.verb}ed.`;
-    setQuestion({ member, loss, send: () => call(orgId, member.userId, pick.change), fallback });
+    setQuestion({ member, loss, send: () => call(orgId, member.userId, pick.change, 'owner'), fallback });
     return true;
   };
   const confirm = () => {

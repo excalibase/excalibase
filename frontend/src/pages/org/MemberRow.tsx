@@ -90,7 +90,7 @@ export function MemberRow(props: Props) {
         <td className="whitespace-nowrap px-3 py-2.5 text-right"><ActionsCell {...props} /></td>
       </tr>
       {showAccess && expanded && (
-        <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={4}><MemberPolicies orgId={orgId} userId={member.userId} busy={busy} hold={onHoldPolicy} onChanged={onPoliciesChanged} /></td></tr>
+        <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={4}><MemberPolicies orgId={orgId} userId={member.userId} seenRole={member.role} busy={busy} hold={onHoldPolicy} onChanged={onPoliciesChanged} /></td></tr>
       )}
     </Fragment>
   );
