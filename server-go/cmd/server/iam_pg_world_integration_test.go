@@ -48,7 +48,6 @@ func newPGWorld(t *testing.T) *pgWorld {
 // newPGWorldOn is the server on a platform database the caller already holds.
 func newPGWorldOn(t *testing.T, store *postgres.Store) *pgWorld {
 	t.Helper()
-	silenceRecovererStacks(t)
 	world := &pgWorld{t: t, store: store, persons: map[string]*pgPerson{}}
 	deps := world.deps()
 	world.router = buildRouter(config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}, store, store, deps)

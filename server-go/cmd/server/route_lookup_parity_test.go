@@ -45,7 +45,6 @@ func isBareTusPath(path string) bool {
 func TestLookupMatchPicksTheRowTheRealRouterServes(t *testing.T) {
 	t.Parallel()
 	harness, principals := policyRouter(t)
-	silenceRecovererStacks(t)
 	owner := principalNamed(t, principals, "orgOwner").token
 	index, err := routepolicy.Index()
 	if err != nil {

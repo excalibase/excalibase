@@ -101,7 +101,6 @@ func principalToken(t *testing.T, principals []principal, name string) string {
 // each gets exactly the answer a person who really holds that role gets without the flag.
 func TestIAMEnforcement_PoliciesAloneAnswerEveryRoute(t *testing.T) {
 	t.Parallel()
-	silenceRecovererStacks(t)
 	plain, plainPrincipals := policyRouter(t)
 	cells := orgRoleCells(t, plainPrincipals)
 	if len(cells) < 300 {
@@ -137,7 +136,6 @@ func TestIAMEnforcement_PoliciesAloneAnswerEveryRoute(t *testing.T) {
 // A store that cannot be read is a 503 for a person who holds a policy and no member row, never a 404 that says
 // the project is not there and never an allow.
 func TestIAMEnforcement_AnUnreadableStoreIs503ForAPolicyOnlyMember(t *testing.T) {
-	silenceRecovererStacks(t)
 	source := newPolicyOnlySource(map[string]string{policyOtherOrgID: "OwnerAccess"})
 	enforced, principals := policyOnlyMatrix(t, source)
 	source.fail.Store(true)
