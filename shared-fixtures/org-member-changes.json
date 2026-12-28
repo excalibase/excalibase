@@ -8,5 +8,10 @@
     "admin": ["admin", "developer", "viewer"],
     "developer": [],
     "viewer": []
+  },
+  "customComment": "A 'custom' person has no org-wide role. This one holds owner access on one project, which the list of people does not show: the page offers Remove to more people than the server lets remove them.",
+  "custom": {
+    "pageOffersRemove": ["accountable", "owner", "admin"],
+    "serverRemoves": ["accountable", "owner"]
   }
 }

@@ -11,7 +11,7 @@ import type { OrgAction, OrgMember } from '../../api/orgs';
 
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
-interface Table { actors: string[]; targets: string[]; mayChange: Record<string, string[]> }
+interface Table { actors: string[]; targets: string[]; mayChange: Record<string, string[]>; custom: { pageOffersRemove: string[]; serverRemoves: string[] } }
 // The same table the server's test reads (server-go/internal/handler/org_member_table_integration_test.go).
 const TABLE: Table = JSON.parse(readFileSync(resolve(__dirname, '../../../../shared-fixtures/org-member-changes.json'), 'utf8'));
 
@@ -20,9 +20,13 @@ const ACCOUNTABLE = person('boss', 'owner');
 const HAND_OVER = 'Accountable owner: hand the organization over first.';
 const OWNERS_ONLY = 'Only an owner can change or remove an owner.';
 
-function setup(members: OrgMember[], me: string, can: OrgAction[] = ['iam:UpdateMember', 'iam:RemoveMember']) {
+// What the next reads of the members do; a test sets it to make them hang.
+let readsHang = false;
+
+function setup(members: OrgMember[], me: string, can: OrgAction[] = ['iam:UpdateMember', 'iam:RemoveMember'], showAccess = false) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/orgs/o1/members') return { data: members } as never;
+    if (url === '/orgs/o1/members') return (readsHang ? new Promise(() => {}) : { data: [...members] }) as never;
+    if (url.startsWith('/orgs/o1/iam/')) return { data: [] } as never;
     if (url === '/orgs/o1/invites') return { data: [] } as never;
     throw new Error(`unexpected GET ${url}`);
   });
@@ -30,15 +34,23 @@ function setup(members: OrgMember[], me: string, can: OrgAction[] = ['iam:Update
   const invalidate = vi.spyOn(client, 'invalidateQueries');
   render(
     <QueryClientProvider client={client}>
-      <UsersSection orgId="o1" currentUserId={me} accountableId="boss" can={(a) => can.includes(a)} showAccess={false} accessRead />
+      <UsersSection orgId="o1" currentUserId={me} accountableId="boss" can={(a) => can.includes(a)} showAccess={showAccess} accessRead />
     </QueryClientProvider>,
   );
   return invalidate;
 }
 
 const rowOf = async (name: string) => (await screen.findByText(name, { selector: 'b' })).closest('tr') as HTMLElement;
+const boxOf = async (name: string) => within(await rowOf(name)).getByRole('combobox', { name: `Role for ${name}` });
+// An Owner's role is lowered only after the question is answered.
+async function lower(name: string, role: string) {
+  await userEvent.selectOptions(await boxOf(name), role);
+  await userEvent.click(screen.getByTestId('modal-confirm'));
+}
 
 beforeEach(() => {
+  readsHang = false;
+  vi.mocked(api.get).mockClear();
   vi.mocked(api.patch).mockReset();
   vi.mocked(api.delete).mockReset();
 });
@@ -59,6 +71,23 @@ describe('role box and Remove follow the server, for every pair of roles', () =>
     expect(row.queryByRole('button', { name: `Remove ${other.username}` }) !== null).toBe(allowed);
     if (!allowed && may.length > 0) {
       expect(row.getByText(target === 'accountable' ? HAND_OVER : OWNERS_ONLY)).toBeInTheDocument();
+    }
+  });
+});
+
+describe('a custom person who holds owner access on one project', () => {
+  test.each(TABLE.actors)('%s: Remove as the table says, never a role box, and a refusal shows the reason', async (actor) => {
+    const me = actor === 'accountable' ? ACCOUNTABLE : person('me', actor);
+    const offered = TABLE.custom.pageOffersRemove.includes(actor);
+    setup([...new Set([ACCOUNTABLE, me, person('cust', 'custom')])], me.userId, offered ? ['iam:UpdateMember', 'iam:RemoveMember'] : []);
+    const row = within(await rowOf('cust'));
+    expect(row.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(row.queryByRole('button', { name: 'Remove cust' }) !== null).toBe(offered);
+    if (offered && !TABLE.custom.serverRemoves.includes(actor)) {
+      vi.mocked(api.delete).mockRejectedValue({ response: { status: 403, data: { error: 'only an owner can change or remove an owner' } } });
+      await userEvent.click(row.getByRole('button', { name: 'Remove cust' }));
+      await userEvent.click(screen.getByTestId('modal-confirm'));
+      expect(await screen.findByText('only an owner can change or remove an owner')).toBeInTheDocument();
     }
   });
 });
@@ -84,20 +113,87 @@ describe('yourself and the only owner', () => {
 describe('lowering and removing another owner', () => {
   const members = [ACCOUNTABLE, person('former', 'owner')];
 
-  test('one pick lowers them, and Owner cannot be picked back from the box', async () => {
+  test('a pick asks first: the person, the new role and what ends; nothing is sent before the click', async () => {
     setup(members, 'boss');
-    vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
-    const box = within(await rowOf('former')).getByRole('combobox', { name: 'Role for former' });
+    const box = await boxOf('former');
     expect(box).toHaveValue('owner');
     expect(within(box).getByRole('option', { name: 'Owner' })).toBeDisabled();
     await userEvent.selectOptions(box, 'developer');
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/former', { role: 'developer' }));
+    const question = screen.getByRole('dialog', { name: 'Lower an owner' });
+    expect(question).toHaveTextContent('Lower former from Owner to Developer?');
+    expect(question).toHaveTextContent('Invites they sent and may no longer send will end');
+    expect(question).toHaveTextContent('service account keys they made that reach further than their new rights will be revoked');
+    expect(question).toHaveTextContent('Only handing the organization over to them makes them an Owner again');
+    expect(question).not.toHaveTextContent('Edit policies');
+    expect(box).toHaveValue('owner');
+    expect(api.patch).not.toHaveBeenCalled();
+    vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
+    await userEvent.click(within(question).getByRole('button', { name: 'Lower to Developer' }));
+    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/former', { role: 'developer' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  test('with policies on the page, the question names Edit policies as a way back', async () => {
+    setup(members, 'boss', ['iam:UpdateMember'], true);
+    await userEvent.selectOptions(await boxOf('former'), 'admin');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Only handing the organization over to them or Edit policies makes them an Owner again');
+  });
+
+  test.each(['Cancel', 'Escape'])('%s leaves the box on Owner and sends nothing', async (way) => {
+    setup(members, 'boss');
+    await userEvent.selectOptions(await boxOf('former'), 'viewer');
+    if (way === 'Escape') await userEvent.keyboard('{Escape}');
+    else await userEvent.click(screen.getByTestId('modal-cancel'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await boxOf('former')).toHaveValue('owner');
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  test('by keyboard: the question takes the focus on Cancel, and gives it back to the box', async () => {
+    setup(members, 'boss');
+    const box = await boxOf('former');
+    box.focus();
+    await userEvent.selectOptions(box, 'admin');
+    expect(screen.getByTestId('modal-cancel')).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  test('two quick clicks on the question send one change', async () => {
+    setup(members, 'boss');
+    vi.mocked(api.patch).mockImplementation(() => new Promise(() => {}));
+    await userEvent.selectOptions(await boxOf('former'), 'viewer');
+    await userEvent.dblClick(screen.getByTestId('modal-confirm'));
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+
+  test('removed by somebody else while the question is open: the reason is shown and the row goes', async () => {
+    const list = [...members];
+    setup(list, 'boss');
+    await userEvent.selectOptions(await boxOf('former'), 'viewer');
+    vi.mocked(api.patch).mockImplementation(async () => {
+      list.pop();
+      throw { response: { status: 404, data: { error: 'member not found' } } };
+    });
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByText('member not found')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('former', { selector: 'b' })).not.toBeInTheDocument());
+  });
+
+  test('a role other than Owner is changed on the pick, with no question', async () => {
+    setup([ACCOUNTABLE, person('dev', 'developer')], 'boss');
+    vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
+    await userEvent.selectOptions(await boxOf('dev'), 'viewer');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/dev', { role: 'viewer' });
   });
 
   test('a refusal is shown and the page reads the members, the organization and the rights again', async () => {
     const invalidate = setup(members, 'boss');
     vi.mocked(api.patch).mockRejectedValue({ response: { status: 403, data: { error: 'only an owner can change or remove an owner' } } });
-    await userEvent.selectOptions(within(await rowOf('former')).getByRole('combobox'), 'developer');
+    await lower('former', 'developer');
     expect(await screen.findByText('only an owner can change or remove an owner')).toBeInTheDocument();
     for (const queryKey of [['org-members', 'o1'], ['org', 'o1'], ['org-access', 'o1']]) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey });
@@ -107,7 +203,7 @@ describe('lowering and removing another owner', () => {
   test('a server error (a full disk, say) says the role was not changed', async () => {
     setup(members, 'boss');
     vi.mocked(api.patch).mockRejectedValue({ response: { status: 500, data: {} } });
-    await userEvent.selectOptions(within(await rowOf('former')).getByRole('combobox'), 'developer');
+    await lower('former', 'developer');
     expect(await screen.findByText('The server hit an error. The role was not changed.')).toBeInTheDocument();
   });
 
@@ -125,5 +221,60 @@ describe('lowering and removing another owner', () => {
     expect(row.getByRole('button', { name: 'Remove former' })).toBeEnabled();
     expect(row.getByRole('combobox')).toBeEnabled();
     expect(api.delete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a change with no clear end', () => {
+  const members = [ACCOUNTABLE, person('dev', 'developer')];
+  const UNSURE = 'No clear answer came back. The change may have been made: look at the list before you try again.';
+
+  test('a refusal is shown at once and the controls come back, though reading the list again hangs', async () => {
+    setup(members, 'boss');
+    const box = await boxOf('dev');
+    vi.mocked(api.patch).mockImplementation(async () => {
+      readsHang = true;
+      throw { response: { status: 503, data: {} } };
+    });
+    await userEvent.selectOptions(box, 'viewer');
+    expect(await screen.findByTestId('org-action-error')).toHaveTextContent('The server hit an error. The role was not changed.');
+    expect(box).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Remove dev' })).toBeEnabled();
+  });
+
+  test('after a change that was made the controls wait for the new list, so no old role can be picked', async () => {
+    setup(members, 'boss');
+    const box = await boxOf('dev');
+    vi.mocked(api.patch).mockImplementation(async () => {
+      readsHang = true;
+      return { data: {} } as never;
+    });
+    await userEvent.selectOptions(box, 'viewer');
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3));
+    expect(box).toBeDisabled();
+  });
+
+  test.each([
+    ['a lost answer', new AxiosError('Network Error', 'ERR_NETWORK')],
+    ['a 502', { response: { status: 502, data: '<html>' } }],
+    ['a 504', { response: { status: 504, data: {} } }],
+  ])('%s says the change may have been made, and the list is read again', async (_name, failure) => {
+    const list = [...members];
+    setup(list, 'boss');
+    const box = await boxOf('dev');
+    vi.mocked(api.patch).mockImplementation(async () => {
+      list[1] = person('dev', 'viewer');
+      throw failure;
+    });
+    await userEvent.selectOptions(box, 'viewer');
+    expect(await screen.findByTestId('org-action-error')).toHaveTextContent(UNSURE);
+    await waitFor(() => expect(box).toHaveValue('viewer'));
+  });
+
+  test('a removal whose answer is lost says the same', async () => {
+    setup(members, 'boss');
+    vi.mocked(api.delete).mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
+    await userEvent.click(within(await rowOf('dev')).getByRole('button', { name: 'Remove dev' }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByTestId('org-action-error')).toHaveTextContent(UNSURE);
   });
 });

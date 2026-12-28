@@ -82,10 +82,52 @@ test('invite, hand over, then the new owner lowers and removes the former owner'
   await expect(own.getByRole('combobox')).toHaveCount(0);
 
   await page.getByLabel('Role for former').selectOption('developer');
+  const question = page.getByRole('dialog', { name: 'Lower an owner' });
+  await expect(question).toContainText('Lower former from Owner to Developer?');
+  expect(state.calls).toEqual([]);
+  await question.getByRole('button', { name: 'Lower to Developer' }).click();
   await expect(page.getByLabel('Role for former')).toHaveValue('developer');
   await page.getByRole('button', { name: 'Remove former' }).click();
   await page.getByTestId('modal-confirm').click();
   await expect(page.getByRole('row', { name: /former@test\.com/ })).toHaveCount(0);
   await expect(page.getByTestId('org-action-error')).toHaveCount(0);
   expect(state.calls).toEqual([`PATCH ${FORMER.id}`, `DELETE ${FORMER.id}`]);
+});
+
+// Two Owners; the signed-in one is the accountable owner.
+async function openWithTwoOwners(page: Page) {
+  const state = await mockOrganization(page);
+  state.ownerId = NEXT.id;
+  state.members = [member(FORMER, 'owner'), member(NEXT, 'owner')];
+  await signIn(page, NEXT);
+  await page.goto(`/orgs/${ORG}?tab=members`);
+  return state;
+}
+
+test('by keyboard: one arrow key on an Owner asks first, and Escape or Enter leaves them Owner', async ({ page }) => {
+  const state = await openWithTwoOwners(page);
+  const box = page.getByLabel('Role for former');
+  for (const key of ['Escape', 'Enter']) {
+    await box.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByTestId('modal-cancel')).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(box).toHaveValue('owner');
+    await expect(box).toBeFocused();
+  }
+  expect(state.calls).toEqual([]);
+});
+
+test('a session that ends while the question is open leads to sign in', async ({ page }) => {
+  await openWithTwoOwners(page);
+  await page.getByLabel('Role for former').selectOption('viewer');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  const gone = json({ error: 'unauthorized' }, 401);
+  await page.route('**/api/auth/me', (route) => route.fulfill(gone));
+  await page.route(`**/api/orgs/${ORG}/members/*`, (route) => route.fulfill(gone));
+  const sent = page.waitForRequest((request) => request.method() === 'PATCH');
+  await page.getByTestId('modal-confirm').click();
+  await sent;
+  await expect(page).toHaveURL(/\/login/);
 });
