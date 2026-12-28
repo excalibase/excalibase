@@ -603,6 +603,10 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 	document, substituted, err := h.documentRecordInstead(r.Context(), path)
 	if err != nil {
 		log.Printf("WARN: document record of %s not servable: %v", projectIDForSecret(path), err)
+		if storage.IsUnavailable(err) {
+			writeNotJudged(w, err)
+			return
+		}
 		httpError(w, "the engine record of this project cannot be served", http.StatusServiceUnavailable)
 		return
 	}
@@ -625,14 +629,16 @@ func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (
 		!auth.IsCapabilityToken(auth.GetToken(ctx)) {
 		return nil, false, nil
 	}
-	inst, err := h.instances.FindByProjectID(projectID)
+	inst, err := awaited(ctx, func(context.Context) (*domain.DatabaseInstance, error) { return h.instances.FindByProjectID(projectID) })
 	if err != nil {
 		return nil, false, err
 	}
 	if inst == nil || !inst.DocumentDB {
 		return nil, false, nil
 	}
-	record, err := h.v.Get(vaultProjectPrefix + projectID + credentialsPath + domain.DocumentRecordCredential)
+	record, err := awaited(ctx, func(context.Context) (map[string]string, error) {
+		return h.v.Get(vaultProjectPrefix + projectID + credentialsPath + domain.DocumentRecordCredential)
+	})
 	if errors.Is(err, vault.ErrNotFound) {
 		return nil, false, nil
 	}

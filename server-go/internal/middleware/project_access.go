@@ -128,7 +128,9 @@ func (a *ProjectAccess) instanceOrLookup(instStore storage.InstanceStore) *domai
 	if !a.PlatformAdmin || instStore == nil {
 		return nil
 	}
-	inst, err := instStore.FindByProjectID(a.projectID)
+	inst, err := storage.Within(context.Background(), accessLookupTimeout, func(context.Context) (*domain.DatabaseInstance, error) {
+		return instStore.FindByProjectID(a.projectID)
+	})
 	if err != nil {
 		return nil
 	}

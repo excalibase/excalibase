@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -169,8 +171,7 @@ func TestAHandlerWithNoProjectStoreNeverServesADocumentRecord(t *testing.T) {
 	}
 }
 
-func (d documentVault) status(t *testing.T, path string) int {
-	t.Helper()
+func (d documentVault) answer(path string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
 	r.Get("/api/vault/secrets/*", d.h.GetSecret)
 	req := httptest.NewRequest(http.MethodGet, "/api/vault/secrets/"+path, nil)
@@ -178,6 +179,12 @@ func (d documentVault) status(t *testing.T, path string) int {
 	ctx = auth.SetToken(ctx, serviceVaultToken())
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req.WithContext(ctx))
+	return w
+}
+
+func (d documentVault) status(t *testing.T, path string) int {
+	t.Helper()
+	w := d.answer(path)
 	if strings.Contains(w.Body.String(), "mongo-password") || strings.Contains(w.Body.String(), postgresPassword) {
 		t.Fatalf("an error body carried a secret: %s", w.Body.String())
 	}
@@ -203,6 +210,77 @@ func TestAnInstanceLookupFailureForTheEngineIsAnErrorNotAFallback(t *testing.T) 
 	if _, served, err := d.h.documentRecordInstead(asService, appPath); err == nil || served {
 		t.Errorf("a failed lookup answered served=%v err=%v", served, err)
 	}
+}
+
+// EXC-1375: the engine's database login reads the project, and for DocumentDB one
+// more record, after the secret itself.
+func TestTheEnginesLoginEndsWhenALaterReadIsNotAnswered(t *testing.T) {
+	for name, breakRead := range map[string]func(*testing.T, documentVault, chan struct{}){
+		"the project": func(_ *testing.T, d documentVault, release chan struct{}) {
+			d.h.instances = silentInstances{d.instances, new(atomic.Int32), release}
+		},
+		"the document record": func(t *testing.T, d documentVault, release chan struct{}) {
+			d.h.v = vaultWithASilentDocumentRecord(t, release)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDocumentVault(t)
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			breakRead(t, d, release)
+			answered := make(chan *httptest.ResponseRecorder, 1)
+			go func() { answered <- d.answer(appPath) }()
+			select {
+			case w := <-answered:
+				assertTryAgain(t, w)
+			case <-time.After(callLookupTimeout + 3*time.Second):
+				t.Errorf("still waiting after %s", callLookupTimeout+3*time.Second)
+			}
+		})
+	}
+}
+
+// silentInstances answers the check before the secret and nothing after it.
+type silentInstances struct {
+	storage.InstanceStore
+	reads   *atomic.Int32
+	release chan struct{}
+}
+
+func (s silentInstances) FindByProjectID(projectID string) (*domain.DatabaseInstance, error) {
+	if s.reads.Add(1) > 1 {
+		<-s.release
+	}
+	return s.InstanceStore.FindByProjectID(projectID)
+}
+
+// silentDocumentRecord answers every secret but the document record.
+type silentDocumentRecord struct {
+	vault.VaultStore
+	release chan struct{}
+}
+
+func (s silentDocumentRecord) GetSecret(path string) ([]byte, error) {
+	if path == documentPath {
+		<-s.release
+	}
+	return s.VaultStore.GetSecret(path)
+}
+
+func vaultWithASilentDocumentRecord(t *testing.T, release chan struct{}) *vault.Vault {
+	t.Helper()
+	v, err := vault.NewWithStore(silentDocumentRecord{vault.NewMemoryStore(), release})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Init(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Put(appPath, map[string]string{"host": "pg", "password": postgresPassword}); err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
 
 type failingInstances struct{ storage.InstanceStore }
