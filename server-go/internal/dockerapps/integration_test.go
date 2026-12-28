@@ -60,6 +60,7 @@ func newRealRig(t *testing.T) *realRig {
 // newRealRigWith lets a test change the runtime's options and what its database container runs.
 func newRealRigWith(t *testing.T, configure func(*Options), dbCommand ...string) *realRig {
 	t.Helper()
+	takeTheHost(t)
 	direct, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
 		t.Skipf("no engine: %v", err)
