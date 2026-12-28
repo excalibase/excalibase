@@ -7,6 +7,7 @@ import { useAuthStore } from '../../../stores/auth-store';
 import { useDarkMode } from '../../../hooks/useDarkMode';
 import { useHelpBotOffered, useSupportEmail } from '../../../hooks/useDeploymentMode';
 import { HELP_ASSISTANT_LABEL, HelpAssistant } from '../../help/HelpAssistant';
+import { Brand } from '../../brand/Brand';
 
 const ICON_BUTTON = 'p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover min-w-10 min-h-10 inline-flex items-center justify-center';
 
@@ -33,8 +34,7 @@ export function TopBar({ left, onSearch }: { readonly left?: ReactNode; readonly
   return (
     <header className="flex flex-wrap items-center gap-3 px-4 py-2 bg-surface-card border-b border-border-primary flex-shrink-0 max-md:flex-nowrap max-md:gap-2 max-md:px-3">
       <GuardedLink to="/" className="flex items-center gap-2 font-bold text-text-primary" aria-label="Excalibase home">
-        <img src="/logo-icon.png" alt="" className="w-6 h-6 object-contain" />
-        <span className="max-md:sr-only">Excalibase</span>
+        <Brand nameClassName="max-md:sr-only" />
       </GuardedLink>
       {left}
       {onSearch ? <button type="button" onClick={onSearch} aria-label="Search"

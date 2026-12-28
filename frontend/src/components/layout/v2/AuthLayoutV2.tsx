@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sun, Moon } from 'lucide-react';
 import { useDarkMode } from '../../../hooks/useDarkMode';
+import { Brand } from '../../brand/Brand';
 
 // The auth pages of the console layout: the wordmark, then one card (sign in, sign up, reset, verify).
 export function AuthLayoutV2({ children }: { readonly children?: ReactNode }) {
@@ -13,8 +14,7 @@ export function AuthLayoutV2({ children }: { readonly children?: ReactNode }) {
         {dark ? <Sun className="h-5 w-5" aria-hidden="true" /> : <Moon className="h-5 w-5" aria-hidden="true" />}
       </button>
       <div className="flex items-center gap-2 text-xl font-semibold">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#b9a4ff" strokeWidth="2" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7z" /></svg>
-        Excalibase
+        <Brand />
       </div>
       <main className="flex w-full max-w-[400px] flex-col gap-4 rounded-[14px] border border-border-primary bg-surface-card p-7 text-sm">
         {children ?? <Outlet />}

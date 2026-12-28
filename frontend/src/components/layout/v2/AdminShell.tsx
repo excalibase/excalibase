@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet } from 'react-router-dom';
 import { AccountMenu } from './TopBar';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { DOCS_URL } from './navV2';
+import { Brand } from '../../brand/Brand';
 
 const LINK = 'rounded-md px-2.5 py-1.5 text-[13px] text-text-secondary hover:text-text-primary';
 
@@ -14,7 +15,9 @@ export function AdminShell() {
   return (
     <div data-testid="admin-shell" className="flex h-screen flex-col overflow-hidden bg-bg-primary">
       <header className="flex flex-shrink-0 flex-wrap items-center gap-3 border-b border-warn-border bg-warn-header px-5 py-2.5 text-[13px]">
-        <Link to="/" aria-label="Excalibase home" className="flex items-center gap-2 text-base font-semibold text-text-primary">Excalibase Admin</Link>
+        <Link to="/" aria-label="Excalibase home" className="flex items-center gap-2 text-base font-semibold text-text-primary">
+          <Brand name="Excalibase Admin" />
+        </Link>
         <span className="rounded-full border border-warn-border px-2.5 py-0.5 text-xs text-warn-text">Operator view · every action is logged with a reason</span>
         <nav aria-label="Admin" className="ml-auto flex items-center gap-1">
           <NavLink to="/admin" end className={LINK}>Console</NavLink>
