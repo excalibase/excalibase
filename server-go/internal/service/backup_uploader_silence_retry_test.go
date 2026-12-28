@@ -68,23 +68,42 @@ func TestManyHungUploadsAreEachSentOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			hungUploadIsSentOnce(t, data, limit)
+			store := &deafStore{quit: make(chan struct{}), tries: map[string]int{}}
+			srv := httptest.NewServer(store)
+			defer func() { close(store.quit); srv.CloseClientConnections(); srv.Close() }()
+			up, err := NewAWSS3Uploader(context.Background(), AWSS3UploaderConfig{AccessKeyID: "k", SecretAccessKey: "s",
+				Endpoint: srv.URL, UsePathStyle: true, silence: limit})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			hungUploadIsSentOnce(t, up, store, data, limit)
 		}()
 	}
 	wg.Wait()
 }
 
-func hungUploadIsSentOnce(t *testing.T, data []byte, limit time.Duration) {
-	store := &deafStore{quit: make(chan struct{}), tries: map[string]int{}}
-	srv := httptest.NewServer(store)
-	defer func() { close(store.quit); srv.CloseClientConnections(); srv.Close() }()
-	up, err := NewAWSS3Uploader(context.Background(), AWSS3UploaderConfig{AccessKeyID: "k", SecretAccessKey: "s",
-		Endpoint: srv.URL, UsePathStyle: true, silence: limit})
-	if err != nil {
-		t.Error(err)
-		return
+// Over TLS a connection says goodbye when it is closed. On a silent one that must not wait for a second limit.
+func TestManyHungUploadsOverTLSEndWithinTheLimit(t *testing.T) {
+	const limit = 4 * time.Second
+	data := make([]byte, 32<<20)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for range 12 {
+		store := &deafStore{quit: make(chan struct{}), tries: map[string]int{}}
+		srv := privateStore(t, store.ServeHTTP)
+		t.Cleanup(func() { close(store.quit) })
+		up := uploaderFor(t, srv.URL, limit)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			hungUploadIsSentOnce(t, up, store, data, limit)
+		}()
 	}
-	_, err = up.Upload(context.Background(), "b", "k", bytes.NewReader(data))
+}
+
+func hungUploadIsSentOnce(t *testing.T, up *AWSS3Uploader, store *deafStore, data []byte, limit time.Duration) {
+	_, err := up.Upload(context.Background(), "b", "k", bytes.NewReader(data))
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if err == nil || store.since.IsZero() {

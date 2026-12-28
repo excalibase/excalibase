@@ -99,6 +99,9 @@ func (c *movingConn) Read(p []byte) (int, error) {
 }
 
 func (c *movingConn) Write(p []byte) (int, error) {
+	if c.went.Load() {
+		return 0, storeSilent{net.ErrClosed}
+	}
 	if err := c.SetDeadline(time.Now().Add(c.limit)); err != nil {
 		return 0, c.silent(err)
 	}
