@@ -27,6 +27,10 @@ var deployFailureSentences = map[domain.FailureKind]string{
 // of the cluster's names. The raw text is in the log under the deploy's id.
 func deployFailureReason(deployID string, err error, namespaces ...string) string {
 	log.Printf("deploy %s failed: %v", deployID, err)
+	var unread *imageUnreadError
+	if errors.As(err, &unread) {
+		return unread.sentence()
+	}
 	if !errors.Is(err, k8s.ErrAppRollout) {
 		return domain.ScrubClusterText(err.Error(), namespaces...)
 	}

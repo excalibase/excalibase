@@ -191,6 +191,8 @@ const REJECTED_HEALTH_CHECK = /HealthCheckRejected: the health check GET (\S+) o
 
 export function plainFailureReason(raw?: string): string {
   if (!raw) return 'The deploy failed.';
+  // The server's own sentences for people already say why.
+  if (raw.startsWith('Your app did not ')) return raw;
   const rejected = REJECTED_HEALTH_CHECK.exec(raw);
   if (rejected) {
     return `The app is running but answers its health check path ${rejected[1]} with HTTP ${rejected[2]}. Fix the health check path, or serve it.`;

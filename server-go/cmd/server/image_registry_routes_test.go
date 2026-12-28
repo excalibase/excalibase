@@ -23,20 +23,20 @@ func TestImageRegistryRoutes(t *testing.T) {
 		{Name: "localhost:5000", Endpoint: "localhost:5000", PlainHTTP: true},
 		{Name: "registry.lan", Endpoint: "registry.lan:443", PlainHTTP: false},
 	}
-	if got := imageRegistryRoutes(cfg); !slices.Equal(got, want) {
+	if got := imageRegistryRoutes(cfg, nil); !slices.Equal(got, want) {
 		t.Fatalf("routes\n got %+v\nwant %+v", got, want)
 	}
 }
 
 func TestNoRegistriesConfiguredMeansNoRoutes(t *testing.T) {
-	if got := imageRegistryRoutes(config.AppConfig{}); len(got) != 0 {
+	if got := imageRegistryRoutes(config.AppConfig{}, nil); len(got) != 0 {
 		t.Fatalf("routes %+v, want none", got)
 	}
 }
 
 func TestAnHTTPSInternalRegistryIsReachedOverHTTPS(t *testing.T) {
 	cfg := config.AppConfig{AppRegistry: config.AppRegistryConfig{Host: "registry.example.com", URL: "https://zot.ns.svc"}}
-	got := imageRegistryRoutes(cfg)
+	got := imageRegistryRoutes(cfg, nil)
 	if len(got) != 1 || got[0].PlainHTTP || got[0].Endpoint != "zot.ns.svc:443" {
 		t.Fatalf("routes %+v, want https on 443", got)
 	}
