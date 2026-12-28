@@ -24,6 +24,8 @@ var (
 	// errOpenedUnfinished is a replaced database that is, or may be, open to customers and was not proved usable.
 	errOpenedUnfinished = errors.New("the restored database is open and was not proved usable")
 	errNotOpened        = errors.New("the restored database was never opened")
+	// errNotLetIn is one whose opening was sent for as long as it is tried, and still reads shut.
+	errNotLetIn = fmt.Errorf("%w: the write that opens it did not land", errOpenedUnfinished)
 )
 
 // The database is open with its data; the recovery pass starts the project once it answers.
@@ -33,6 +35,21 @@ const (
 	// RestorePutBackUncheckedFormat is where what was opened is the copy from before the restore.
 	RestorePutBackUncheckedFormat = "the restore did not complete. We put your data from before it back, but we could not yet check the database. The project starts by itself once it answers; if it does not, restore again from Backups. That data is in backup %s"
 )
+
+// Where the database reads shut after every try, nothing starts the project by itself.
+const (
+	RestoreNotOpenedReason        = "the restore put your data in place, but we could not open the database. Restore again from Backups"
+	RestoreNotOpenedFormat        = RestoreNotOpenedReason + ". The data from just before this restore is in backup %s"
+	RestorePutBackNotOpenedFormat = "the restore did not complete. We put your data from before it back, but we could not open the database. Restore again from Backups. That data is in backup %s"
+)
+
+// openedFormat is the sentence for cause: unchecked, or notOpened where the database reads shut.
+func openedFormat(cause error, unchecked, notOpened string) string {
+	if errors.Is(cause, errNotLetIn) {
+		return notOpened
+	}
+	return unchecked
+}
 
 // clusterRewrite makes of a database's cluster the one to write, and says whether it differs.
 type clusterRewrite = func(*unstructured.Unstructured) (*unstructured.Unstructured, bool)
@@ -188,7 +205,7 @@ func (r *InPlaceRestore) stopOpened(ctx context.Context, inst *domain.DatabaseIn
 			log.Printf(restoreLogLine, inst.ProjectID, err)
 		}
 	}
-	reason := RestoreOpenedUncheckedReason
+	reason := openedFormat(cause, RestoreOpenedUncheckedReason, RestoreNotOpenedReason)
 	if safety != nil {
 		reason = fmt.Sprintf(format, safety.id)
 	}

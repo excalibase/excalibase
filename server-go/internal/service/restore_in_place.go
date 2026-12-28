@@ -189,6 +189,7 @@ func NewInPlaceRestore(c InPlaceRestoreConfig) *InPlaceRestore {
 
 // Restore replaces projectID's database with cluster, reporting its phases.
 func (r *InPlaceRestore) Restore(ctx context.Context, cluster InPlaceCluster, projectID string, req domain.RestoreRequest) error {
+	ctx = watchLease(ctx)
 	inst, release, err := r.projects.HoldForInPlaceRestore(ctx, projectID)
 	if err != nil {
 		return err
@@ -287,6 +288,11 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		}
 		release, err = r.holdWrites(ctx, cluster, inst)
 		defer func() { _ = release() }()
+		// A run that lost its lease neither copies nor writes on: the project is somebody else's.
+		if errors.Is(err, errRunLost) {
+			log.Printf(restoreLogLine, inst.ProjectID, err)
+			return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: err}
+		}
 		if !running && errors.Is(err, ErrNothingClosed) {
 			// The copy settles whether it runs: one that fails says so.
 			unanswered, err = err, nil
@@ -341,6 +347,10 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	if cause == nil || errors.Is(cause, errCaptureNotRestarted) {
 		return r.finishedRepairingCapture(ctx, &row, rollback, cause)
 	}
+	if errors.Is(cause, errRunLostMidway) {
+		log.Printf(restoreLogLine, inst.ProjectID, cause)
+		return unfinished(rollback, cause)
+	}
 	if errors.Is(cause, errRunLost) {
 		log.Printf(restoreLogLine, inst.ProjectID, cause)
 		return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
@@ -349,7 +359,8 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	// What follows a failure does not stop with whoever asked.
 	ctx = context.WithoutCancel(ctx)
 	if errors.Is(cause, errOpenedUnfinished) {
-		return r.stopOpened(ctx, &row, rollback, RestoreOpenedUncheckedFormat, cause)
+		format := openedFormat(cause, RestoreOpenedUncheckedFormat, RestoreNotOpenedFormat)
+		return r.stopOpened(ctx, &row, rollback, format, cause)
 	}
 	if errors.Is(cause, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, &row, cause)
@@ -573,16 +584,20 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := r.projects.StopReplication(ctx, inst); err != nil {
 		log.Printf("in-place restore %s: stop replication: %v", inst.ProjectID, err)
 	}
-	// The last look before the database is removed.
+	// The last look before the database is removed; the cluster looks again at each step (EXC-1395).
 	if err := r.stillOurs(inst); err != nil {
 		return err
 	}
+	ctx = r.withRunGuard(ctx, inst)
 	if err := cluster.ReplaceDatabase(ctx, inst, target); err != nil {
 		return fmt.Errorf("replace database: %w", err)
 	}
 	// From here: a backup begun earlier is of the database that was replaced.
 	r.recordReplaced(inst, time.Now().UTC())
 	ReportRestoreProgress(ctx, domain.RestoreStepChecking)
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	if err := r.projects.ReapplyAccess(ctx, inst); errors.Is(err, ErrPreviewLoginPurge) {
 		// The passwords are set back and the stray preview logins are locked; the next restore drops them.
 		log.Printf(restoreLogLine, inst.ProjectID, err)
@@ -591,6 +606,9 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	}
 	// The copy put back was taken with writes stopped: its sign-ins are the ones there were (EXC-1292).
 	if !putBack {
+		if err := mayGoOnRemoved(ctx); err != nil {
+			return err
+		}
 		if err := r.projects.EndAppSignIns(ctx, inst); err != nil {
 			return fmt.Errorf("end the app users' sign-ins: %w", err)
 		}
@@ -643,7 +661,8 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	if errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	} else if errors.Is(err, errOpenedUnfinished) {
-		return r.stopOpened(ctx, inst, safety, withCheckedCopy(RestorePutBackUncheckedFormat, kept), errors.Join(cause, err))
+		format := openedFormat(err, RestorePutBackUncheckedFormat, RestorePutBackNotOpenedFormat)
+		return r.stopOpened(ctx, inst, safety, withCheckedCopy(format, kept), errors.Join(cause, err))
 	} else if errors.Is(err, errRunLost) {
 		return unfinished(safety, errors.Join(cause, err))
 	} else if err != nil && !errors.Is(err, errCaptureNotRestarted) {

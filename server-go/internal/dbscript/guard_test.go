@@ -59,6 +59,7 @@ var unmarked = map[string]string{
 	"service/backup_adapter_mysql_write_stop.go:StopWrites:primaryBatch":                writeStop,
 	"service/backup_adapter_mysql_write_stop.go:ResumeWrites:primaryBatch":              writeStop,
 	"service/backup_adapter_mysql_write_stop.go:waitForReplicas:mysqlBatch":             writeStop,
+	"service/backup_adapter_mysql_write_stop.go:takesWrites:primaryBatch":               marked,
 	"provisioner/mysql_sessions.go:podQuery:ExecInPodStdin":                             runner,
 	"service/backup_adapter_docker_write_stop.go:containerSQL:ExecInContainerStdin":     runner,
 	"service/backup_adapter_host_mysql_write_stop.go:rootBatch:ExecInContainerStdin":    runner,

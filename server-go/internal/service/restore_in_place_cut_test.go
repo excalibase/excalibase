@@ -83,6 +83,16 @@ func (c *cutOnCall) DeleteCRD(ctx context.Context, gvr schema.GroupVersionResour
 	return c.MockClient.DeleteCRD(ctx, gvr, ns, name)
 }
 
+func (c *cutOnCall) DeleteCRDUnchanged(ctx context.Context, gvr schema.GroupVersionResource, ns string, o *unstructured.Unstructured) error {
+	if err := c.fail("DeleteCRD " + o.GetName()); err != nil {
+		if c.carried {
+			_ = c.MockClient.DeleteCRD(ctx, gvr, ns, o.GetName())
+		}
+		return err
+	}
+	return c.MockClient.DeleteCRDUnchanged(ctx, gvr, ns, o)
+}
+
 func (c *cutOnCall) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, ns string, obj *unstructured.Unstructured) error {
 	if err := c.fail("ApplyCRD " + obj.GetKind()); err != nil {
 		return err

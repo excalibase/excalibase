@@ -17,7 +17,10 @@ import (
 // lostLease is another server copy's recovery pass, run while this one still
 // believes it holds the project.
 func lostLease(w *inPlaceWorld) func() {
-	return func() { recoveryOf(w, nil).RecoverInterruptedInPlaceRestores(context.Background()) }
+	return func() {
+		w.loseLease()
+		recoveryOf(w, nil).RecoverInterruptedInPlaceRestores(context.Background())
+	}
 }
 
 func TestWriteStop_ARunThatLostItsLeaseReplacesNothing(t *testing.T) {

@@ -25,6 +25,10 @@ func (a *MySQLBackupAdapter) writeToShut(ctx context.Context, inst *domain.Datab
 	if err := a.mysql.AwaitLoaded(ctx, a.poller, inst); err != nil {
 		return err
 	}
+	// The load is the long part: another copy may have the project by now.
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	run, err := a.primaryBatch(ctx, inst)
 	if err != nil {
 		return err

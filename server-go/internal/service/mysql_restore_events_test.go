@@ -318,6 +318,11 @@ func (k *removalThen) DeleteCRD(ctx context.Context, gvr schema.GroupVersionReso
 	return k.mock.DeleteCRD(ctx, gvr, ns, name)
 }
 
+// The MySQL cluster is removed with the version it was read at (EXC-1395).
+func (k *removalThen) DeleteCRDUnchanged(ctx context.Context, gvr schema.GroupVersionResource, ns string, o *unstructured.Unstructured) error {
+	return k.DeleteCRD(ctx, gvr, ns, o.GetName())
+}
+
 func (k *removalThen) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, ns string, o *unstructured.Unstructured) error {
 	if err := k.refused(); err != nil {
 		return err
