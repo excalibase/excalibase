@@ -305,7 +305,7 @@ func runServer(cfg config.AppConfig) {
 
 	// Runtimes made before the sandbox class was required move into it now,
 	// in the background: a cluster that cannot offer it fails functions, never boot.
-	go fnHandler.ReconcileRuntimes(context.Background())
+	go fnHandler.ReconcileRuntimesAtStart(context.Background(), handler.OldCopiesGone)
 	stopReplayer := startFunctionReplayer(cfg, fnHandler)
 	defer stopReplayer()
 

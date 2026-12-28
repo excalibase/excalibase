@@ -129,11 +129,18 @@ API and (when named) the edge pods. The rest depends on
   Cilium before 1.19 reads it as one label). An IP literal opens that one
   address. The private ranges are denied, so a name that resolves into them
   stays closed. The per-host rule therefore holds at the pod, not only in the
-  Deno sandbox.
+  Deno sandbox. The platform's API host, when served on 443, is admitted the
+  same way once the edge pods are named, so it is reached where its name resolves
+  to a public address outside the cluster. An API address inside a private range or
+  `APP_EGRESS_EXTRA_DENY_CIDRS` stays closed: such a call hangs until the time limit.
+  The rule is by address: where many sites share the addresses (a CDN), the
+  pod's network reaches them too, and only the sandbox holds the name.
 * `networkpolicy` (default, any policy-enforcing CNI): a `NetworkPolicy`. It
   cannot match hostnames, so it opens public IPv4 space (`0.0.0.0/0` except
   loopback, RFC-1918, link-local, CGNAT, this-network) on the TCP ports the
   list names, and the per-host part is held by the Deno permission alone.
+  It cannot open the API by name: where the API's name resolves outside the
+  cluster, a function reaches it only if the list has an entry on port 443.
 
 Either way an isolate escape still cannot reach the metadata endpoint,
 Vault, the platform database, the Kubernetes API, the node or another
