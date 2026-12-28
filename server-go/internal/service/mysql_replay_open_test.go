@@ -49,7 +49,7 @@ func intoANewProject(t *testing.T, lab *mysqlShipLab) {
 	}
 }
 
-// An event of the customer's must not fire between the server taking writes and the replay (REV1260S).
+// An event of the customer's must not fire between the server taking writes and the replay.
 func TestEventsAreOffBeforeARestoredServerTakesWrites(t *testing.T) {
 	for way, restore := range map[string]func(*testing.T, *mysqlShipLab){"in place": inPlaceWithTail, "new project": intoANewProject} {
 		t.Run(way, func(t *testing.T) {
