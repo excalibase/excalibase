@@ -100,7 +100,7 @@ func TestPlanStrategy_AnUnreadableLiveSlotFailsThePlanAndTheDeploy(t *testing.T)
 	if err != nil {
 		t.Fatalf("DeployApp: %v", err)
 	}
-	if got := deploys.getByID(deploy.ID); got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "which copy of the app serves") {
+	if got := deploys.getByID(deploy.ID); got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "contact support (ref ") {
 		t.Fatalf("a deploy that cannot read the live slot must fail saying so: %q %q", got.Status, got.FailureReason)
 	}
 	if called(kube, "Slot:apply") || called(kube, "Slot:flip") {
@@ -154,7 +154,7 @@ func TestStartLiveScale_ADiskOrAFailedApplyFailsTheDeploy(t *testing.T) {
 		t.Fatalf("apply: watch %v, %v", watch != nil, err)
 	}
 	got := deploys.getByID(second.ID)
-	if got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "injected") {
+	if got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "contact support (ref ") {
 		t.Errorf("status %q: %s", got.Status, got.FailureReason)
 	}
 }
@@ -167,7 +167,7 @@ func TestBlueGreen_AStopOfAnAppOnGreenThatNeverGetsReadyFailsTheDeployOnGreen(t 
 	svc.apps.(*fakeAppStoreForDeploy).apps[app.ProjectID+"/"+app.ID] = &changed
 	kube.AppRolloutErr[testDeployNamespace+"/"+greenName(app)] = errors.New("never settled")
 	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
-	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "never settled") {
+	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "contact support (ref ") {
 		t.Fatalf("%q: %s", deploy.Status, deploy.FailureReason)
 	}
 }
@@ -176,7 +176,7 @@ func TestBlueGreen_AFailedStartOfTheNewCopiesIsReportedAndTheIdleSlotRemoved(t *
 	svc, deploys, kube, app := blueGreenService(t, true, nil)
 	kube.SetSlotError("apply", errSlotStep)
 	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
-	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "start the new version beside the serving one") {
+	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "contact support (ref ") {
 		t.Fatalf("%q: %s", deploy.Status, deploy.FailureReason)
 	}
 	if !called(kube, "Slot:discard") {
@@ -385,7 +385,7 @@ func TestAbortSlot_DoesNothingForAFencedWatchAndFailsWithoutRemovingWhenTheAppIs
 	svc.abortSlot(context.Background(), busy, run, cause)
 	svc.claimer = newInProcessOperationClaimer()
 	got := deploys.getByID(busy.ID)
-	if got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "never ready") || called(kube, "Slot:discard") {
+	if got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "contact support (ref ") || called(kube, "Slot:discard") {
 		t.Errorf("busy: %q %q, calls %v", got.Status, got.FailureReason, kube.Calls)
 	}
 

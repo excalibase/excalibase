@@ -27,6 +27,9 @@ const uniqueViolation = "23505"
 
 const errMarshalApp = "marshal app: %w"
 
+// statusItIs is the detail of a refused status change.
+const statusItIs = "it is %s"
+
 // PostgresAppStore persists apps in the platform store (the `apps` table).
 //
 // The whole App is stored as a JSON document, the way the edge-function record
@@ -322,7 +325,7 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 		return ErrAppBusy
 	}
 	if version != expectedVersion {
-		return fmt.Errorf("%w: it is at version %d, not %d", ErrAppVersionConflict, version, expectedVersion)
+		return domain.Refuse(ErrAppVersionConflict, "it is at version %d, not %d", version, expectedVersion)
 	}
 	app.Version = version + 1
 	app.CreatedAt = createdAt
@@ -385,7 +388,7 @@ func (s *PostgresAppStore) Transition(projectID, id string, from []string, to st
 		return nil, fmt.Errorf("read app for transition: %w", err)
 	}
 	if !slices.Contains(from, status) {
-		return nil, fmt.Errorf("%w: it is %s", ErrAppStatusConflict, status)
+		return nil, domain.Refuse(ErrAppStatusConflict, statusItIs, status)
 	}
 	if err := admitApp(context.Background(), s.budget, tx, projectID, func(context.Context) (planbudget.Size, error) {
 		return growth(blob, blob, to)
@@ -457,7 +460,7 @@ func (s *PostgresAppStore) Delete(projectID, id string) error {
 	case StatusDeleting:
 		return nil
 	default:
-		return fmt.Errorf("%w: it is %s, not being deleted", ErrAppStatusConflict, status)
+		return domain.Refuse(ErrAppStatusConflict, "it is %s, not being deleted", status)
 	}
 }
 

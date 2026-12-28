@@ -411,3 +411,20 @@ func TestAppReadyReplicas_TheSecondSlotsNameCountsTheSameRoutedCopies(t *testing
 		t.Fatalf("ready %d, %v: the routed copy is up", got, err)
 	}
 }
+
+// The service words a refused pull by this cause, never by the engine's text (EXC-1386).
+func TestARefusedPullIsNamedAsOne(t *testing.T) {
+	h := newHarness(t, nil)
+	h.engine.pullErr["docker.io/library/busybox:1.37"] = "pull access denied"
+	workload, err := k8s.RenderAppWorkload(testDB, freeApp(), stubResolver{}, renderOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.ApplyAppWorkload(context.Background(), testDB, workload); !errors.Is(err, k8s.ErrAppImagePull) {
+		t.Fatalf("err = %v, want ErrAppImagePull", err)
+	}
+	result, err := h.rt.RunPreDeploy(context.Background(), testDB, preDeployWorkload(t, appWithPreDeploy(), "dep-2"), time.Second)
+	if err != nil || !strings.HasPrefix(result.Failure, "ErrImagePull: ") {
+		t.Fatalf("failure %q, %v", result.Failure, err)
+	}
+}

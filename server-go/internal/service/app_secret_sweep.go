@@ -72,6 +72,10 @@ func (e *SecretGoneError) Error() string {
 		"it again on the app and deploy, or redeploy a newer deploy"
 }
 
+// CustomerSentence is what the customer reads of this refusal: it names only their own variables. Without it
+// the sentence of ErrRollbackImageRemoved, which this refusal matches, would be read instead.
+func (e *SecretGoneError) CustomerSentence() string { return e.Error() }
+
 // Is makes the refusal the same answer for the customer as a redeploy whose image was removed (a 422 with this
 // text): both mean an older deploy cannot run again as it was.
 func (e *SecretGoneError) Is(target error) bool { return target == ErrRollbackImageRemoved }

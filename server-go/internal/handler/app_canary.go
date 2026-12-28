@@ -141,10 +141,10 @@ func writeCanaryError(w http.ResponseWriter, action string, err error) {
 	case errors.Is(err, service.ErrCanaryOff), errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, apphost.ErrDeployNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
 	case errors.Is(err, apphost.ErrAppVersionConflict):
-		httpError(w, err.Error(), http.StatusPreconditionFailed)
+		writeRefusal(w, err, http.StatusPreconditionFailed, "")
 	case errors.Is(err, service.ErrCanaryNotRunning), errors.Is(err, service.ErrProjectOperationRunning),
 		errors.Is(err, storage.ErrProjectBusy), errors.Is(err, apphost.ErrAppBusy):
-		httpError(w, err.Error(), http.StatusConflict)
+		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, service.ErrAppCapacity):
 		httpError(w, service.ErrAppCapacity.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, k8s.ErrAppRollout):

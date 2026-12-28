@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // Two short Jobs read and move an app's disk (the owner's downgrade rule,
@@ -168,7 +169,7 @@ func (c *Client) usageFromApp(ctx context.Context, namespace string, pod *corev1
 		}
 	}
 	log.Printf("app disk usage %s/%s: %v", namespace, pod.Name, err)
-	return AppDiskUsage{}, fmt.Errorf("%w: the app's image has no usable df; stop the app to measure it", ErrAppDiskUsageUnavailable)
+	return AppDiskUsage{}, domain.Refuse(ErrAppDiskUsageUnavailable, "the app's image has no usable df; stop the app to measure it")
 }
 
 // CopyAppDisk copies the app's current disk onto a new claim for to, which

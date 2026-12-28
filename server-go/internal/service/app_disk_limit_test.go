@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
 
 // The owner's downgrade rule (2026-09-29): when the plan's cap drops below an
@@ -337,14 +338,17 @@ func TestDeployApp_CreatesTheDiskBeforeTheWorkload(t *testing.T) {
 	if create < 0 || apply < create {
 		t.Fatalf("calls = %v, want the disk created before the workload", kube.Calls)
 	}
-	kube.AppDiskCreateErr = fmt.Errorf("%w: the platform's storage budget would be exceeded", k8s.ErrAppDiskJob)
-	kube.AppWorkloads = map[string]*k8s.AppWorkload{}
-	deploy, _ = svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
-	if got := deploys.getByID(deploy.ID); got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "storage budget") {
-		t.Fatalf("deploy %q %q, want a failure naming the budget", got.Status, got.FailureReason)
-	}
-	if len(kube.AppWorkloads) != 0 {
-		t.Error("nothing may be applied without the disk")
+	// Each budget refusal keeps its own sentence: a full budget, another disk being made, a count that failed.
+	for _, refusal := range []error{storagebudget.ErrExceeded, storagebudget.ErrBudgetBusy, storagebudget.ErrCountFailed} {
+		kube.AppDiskCreateErr = fmt.Errorf("create the disk: %w", refusal)
+		kube.AppWorkloads = map[string]*k8s.AppWorkload{}
+		deploy, _ = svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+		if got := deploys.getByID(deploy.ID); got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, refusal.Error()) {
+			t.Errorf("deploy %q %q, want a failure saying %q", got.Status, got.FailureReason, refusal)
+		}
+		if len(kube.AppWorkloads) != 0 {
+			t.Error("nothing may be applied without the disk")
+		}
 	}
 }
 

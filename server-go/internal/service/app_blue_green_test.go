@@ -129,7 +129,7 @@ func TestBlueGreen_AFlipThatFailsDiscardsTheIdleSlotToo(t *testing.T) {
 	svc, deploys, kube, app := blueGreenService(t, true, nil)
 	kube.SetSlotError("flip", errors.New("service update refused"))
 	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
-	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "service update refused") {
+	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "contact support (ref ") {
 		t.Fatalf("status %q: %s", deploy.Status, deploy.FailureReason)
 	}
 	if _, exists := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen); exists {

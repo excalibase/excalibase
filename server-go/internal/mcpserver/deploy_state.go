@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 const (
@@ -34,6 +35,9 @@ func isStatus(err error, status int) bool {
 // ciliumMissing reads a failure that comes from a cluster with no Cilium
 // network-policy kind: the raw text names a missing resource, not the cause.
 func ciliumMissing(text string) bool {
+	if text == domain.MsgNoNetworkPolicies {
+		return true
+	}
 	lower := strings.ToLower(text)
 	if strings.Contains(lower, "cilium") && strings.Contains(lower, "no matches for kind") {
 		return true

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
@@ -243,7 +244,7 @@ func lockResumingApp(tx *sql.Tx, projectID, appID string) error {
 		return fmt.Errorf("read app for resize: %w", err)
 	}
 	if status != StatusResuming {
-		return fmt.Errorf("%w: it is %s", ErrAppStatusConflict, status)
+		return domain.Refuse(ErrAppStatusConflict, statusItIs, status)
 	}
 	return nil
 }
@@ -261,7 +262,7 @@ func lockAppForDeploy(tx *sql.Tx, projectID, appID string) error {
 		return fmt.Errorf("read app for deploy: %w", err)
 	}
 	if IsBusy(status) {
-		return fmt.Errorf("%w: it is %s", ErrAppBusy, status)
+		return domain.Refuse(ErrAppBusy, statusItIs, status)
 	}
 	return nil
 }

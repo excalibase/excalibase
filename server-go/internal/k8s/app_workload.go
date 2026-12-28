@@ -23,6 +23,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 const (
@@ -180,7 +181,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	}
 	tier, err := config.GetAppTierConfig(app.Tier)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRenderApp, err)
+		return nil, fmt.Errorf(wrappedPair, ErrRenderApp, err)
 	}
 
 	envRenderer := newEnvRenderer(app, resolver)
@@ -273,7 +274,8 @@ func validateRenderInputs(namespace string, app *apphost.App, opts AppRenderOpti
 		return fmt.Errorf("%w: %q is not a project namespace", ErrRenderApp, namespace)
 	}
 	if err := app.Validate(); err != nil {
-		return fmt.Errorf("%w: %w", ErrRenderApp, err)
+		// Validate reads nothing but the app: its words name the customer's own setting.
+		return fmt.Errorf("%w: %w: %w", ErrRenderApp, domain.Say(err.Error()), err)
 	}
 	for what, value := range map[string]string{"app id": app.ID, "project id": app.ProjectID} {
 		if len(value) > maxLabelValueLength {
@@ -407,27 +409,27 @@ func (r *envRenderer) render(declared apphost.EnvVar) (corev1.EnvVar, error) {
 		}
 		return r.renderReference(declared)
 	default:
-		return corev1.EnvVar{}, fmt.Errorf("%w: variable %q has an unknown kind %q",
-			ErrRenderApp, declared.Name, declared.Kind)
+		return corev1.EnvVar{}, domain.Refuse(ErrRenderApp, "variable %q has an unknown kind %q",
+			declared.Name, declared.Kind)
 	}
 }
 
 func missingPayload(declared apphost.EnvVar) error {
-	return fmt.Errorf("%w: variable %q is declared %s and carries no %s payload",
-		ErrRenderApp, declared.Name, declared.Kind, declared.Kind)
+	return domain.Refuse(ErrRenderApp, "variable %q is declared %s and carries no %s payload",
+		declared.Name, declared.Kind, declared.Kind)
 }
 
 func (r *envRenderer) renderSecret(declared apphost.EnvVar) (corev1.EnvVar, error) {
 	if r.resolver == nil {
-		return corev1.EnvVar{}, fmt.Errorf("%w: %q is a secret and no resolver was given",
-			ErrRenderApp, declared.Name)
+		return corev1.EnvVar{}, domain.Refuse(ErrRenderApp, "%q is a secret and no resolver was given",
+			declared.Name)
 	}
 	value, err := r.resolver.ResolveSecret(r.app.ProjectID, *declared.Secret)
 	if err != nil {
-		return corev1.EnvVar{}, fmt.Errorf("%w: resolve secret for %q: %w", ErrRenderApp, declared.Name, err)
+		return corev1.EnvVar{}, refuseVariable(err, "resolve secret for %q", declared.Name)
 	}
 	if value == "" {
-		return corev1.EnvVar{}, fmt.Errorf("%w: resolve secret for %q: no value is stored", ErrRenderApp, declared.Name)
+		return corev1.EnvVar{}, domain.Refuse(ErrRenderApp, "resolve secret for %q: no value is stored", declared.Name)
 	}
 	if apphost.HasSharedRef(value) {
 		if value, err = r.expandShared(declared.Name, value); err != nil {
@@ -451,10 +453,10 @@ func (r *envRenderer) renderShared(declared apphost.EnvVar) (corev1.EnvVar, erro
 // a deploy never runs with an empty value in its place.
 func (r *envRenderer) expandShared(name, value string) (string, error) {
 	if r.app.PreviewOf != "" {
-		return "", fmt.Errorf("%w: variable %q: %w", ErrRenderApp, name, apphost.ErrPreviewVariableNotShareable)
+		return "", refuseVariable(apphost.ErrPreviewVariableNotShareable, "variable %q", name)
 	}
 	if r.resolver == nil {
-		return "", fmt.Errorf("%w: %q uses a shared variable and no resolver was given", ErrRenderApp, name)
+		return "", domain.Refuse(ErrRenderApp, "%q uses a shared variable and no resolver was given", name)
 	}
 	expanded, err := apphost.ExpandShared(value, func(shared string) (string, error) {
 		resolved, err := r.resolver.ResolveShared(r.app.ProjectID, shared)
@@ -464,7 +466,7 @@ func (r *envRenderer) expandShared(name, value string) (string, error) {
 		return resolved, err
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w: variable %q: %w", ErrRenderApp, name, err)
+		return "", refuseVariable(err, "variable %q", name)
 	}
 	return expanded, nil
 }
@@ -474,8 +476,8 @@ func (r *envRenderer) expandShared(name, value string) (string, error) {
 // only ever reaches the container through the env Secret.
 func (r *envRenderer) renderReference(declared apphost.EnvVar) (corev1.EnvVar, error) {
 	if r.resolver == nil {
-		return corev1.EnvVar{}, fmt.Errorf("%w: %q is a reference and no resolver was given",
-			ErrRenderApp, declared.Name)
+		return corev1.EnvVar{}, domain.Refuse(ErrRenderApp, "%q is a reference and no resolver was given",
+			declared.Name)
 	}
 	reference := apphost.ResolvedReference{
 		Name:   declared.Name,
@@ -484,12 +486,11 @@ func (r *envRenderer) renderReference(declared apphost.EnvVar) (corev1.EnvVar, e
 	}
 	value, err := r.resolver.ResolveReference(r.app.ProjectID, reference)
 	if err != nil {
-		return corev1.EnvVar{}, fmt.Errorf("%w: resolve %q (%s): %w",
-			ErrRenderApp, declared.Name, reference.Target, err)
+		return corev1.EnvVar{}, refuseVariable(err, "resolve %q (%s)", declared.Name, reference.Target)
 	}
 	if value == "" {
-		return corev1.EnvVar{}, fmt.Errorf("%w: resolve %q (%s): resolved to an empty value",
-			ErrRenderApp, declared.Name, reference.Target)
+		return corev1.EnvVar{}, domain.Refuse(ErrRenderApp, "resolve %q (%s): resolved to an empty value",
+			declared.Name, reference.Target)
 	}
 	if credentialBearingVariables[declared.Reference.Variable] {
 		return r.hide(declared.Name, value)
@@ -520,7 +521,7 @@ func (r *envRenderer) secret(namespace string) *corev1.Secret {
 
 func secretEnvVar(name string, selector SecretKeySelector) (corev1.EnvVar, error) {
 	if selector.SecretName == "" || selector.Key == "" {
-		return corev1.EnvVar{}, fmt.Errorf("%w: %q resolved to an incomplete secret reference", ErrRenderApp, name)
+		return corev1.EnvVar{}, domain.Refuse(ErrRenderApp, "%q resolved to an incomplete secret reference", name)
 	}
 	return corev1.EnvVar{
 		Name: name,

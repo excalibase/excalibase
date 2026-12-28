@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
@@ -42,23 +43,25 @@ func writeAppDeployRefusal(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, imagedigest.ErrUnavailable):
 		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, apphost.ErrAppVersionConflict):
-		httpError(w, err.Error(), http.StatusConflict)
+		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, apphost.ErrDeployNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
 	case errors.Is(err, apphost.ErrAppStatusConflict), errors.Is(err, apphost.ErrAppBusy),
 		errors.Is(err, storage.ErrProjectBusy),
 		errors.Is(err, k8s.ErrAppNotDeployed), errors.Is(err, k8s.ErrAppNotPaused), errors.Is(err, k8s.ErrAppImageUnreadable):
-		httpError(w, err.Error(), http.StatusConflict)
+		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, apphost.ErrPreviewsRemain):
-		httpError(w, err.Error()+"; delete again to finish", http.StatusConflict)
+		writeRefusal(w, err, http.StatusConflict, "; delete again to finish")
 	case errors.Is(err, k8s.ErrAppPodsRemain):
-		httpError(w, err.Error()+"; retry to finish", http.StatusGatewayTimeout)
+		// The error names the copies; the caller reads only that some still run (EXC-1386).
+		log.Printf("app copies did not stop: %s", safeLog(err.Error()))
+		httpError(w, k8s.ErrAppPodsRemain.Error()+"; retry to finish", http.StatusGatewayTimeout)
 	case errors.Is(err, k8s.ErrAppRollout):
 		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, service.ErrAppOverPlan), errors.Is(err, service.ErrAppDiskDeleteUnconfirmed),
 		errors.Is(err, service.ErrAppDiskUsageAbovePlan), errors.Is(err, apphost.ErrDiskAbovePlan),
 		errors.Is(err, storagebudget.ErrExceeded):
-		httpError(w, err.Error(), http.StatusConflict)
+		writeRefusal(w, err, http.StatusConflict, "")
 	case errors.Is(err, k8s.ErrAppDiskJob):
 		writePublicError(w, err, http.StatusBadGateway)
 	case errors.Is(err, service.ErrOrgTierUnresolved):
@@ -73,4 +76,20 @@ func writeAppDeployRefusal(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	return true
+}
+
+// writeRefusal answers a refusal in the words that are stored as its reason (service.CustomerWords); what
+// wraps or joins it goes to the log under the reference the answer carries (EXC-1386).
+func writeRefusal(w http.ResponseWriter, err error, status int, next string) {
+	words, ok := service.CustomerWords(err)
+	if !ok {
+		writePublicError(w, err, status)
+		return
+	}
+	if words != err.Error() {
+		ref := errorRef()
+		w.Header().Set(errorRefHeader, ref)
+		log.Printf("refused: ref %s: answered %d: %s", ref, status, safeLog(logDetail(err)))
+	}
+	httpError(w, words+next, status)
 }

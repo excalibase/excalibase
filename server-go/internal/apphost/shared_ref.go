@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // A variable's value opts in to a project's shared variable with ${{ shared.NAME }}, the same
@@ -44,7 +46,7 @@ func ExpandShared(value string, resolve func(name string) (string, error)) (stri
 		closing := strings.Index(rest[open:], sharedClose)
 		if closing < 0 {
 			if HasSharedRef(rest[open:]) {
-				return "", fmt.Errorf("%w: a ${{ shared. reference is not closed with }}", ErrSharedReferenceInvalid)
+				return "", domain.Refuse(ErrSharedReferenceInvalid, "a ${{ shared. reference is not closed with }}")
 			}
 			break
 		}
@@ -58,10 +60,13 @@ func ExpandShared(value string, resolve func(name string) (string, error)) (stri
 		}
 		name := strings.TrimPrefix(inner, sharedPrefix)
 		if err := ValidateEnvName(name); err != nil {
-			return "", fmt.Errorf("%w: %q is not a variable name", ErrSharedReferenceInvalid, name)
+			return "", domain.Refuse(ErrSharedReferenceInvalid, "%q is not a variable name", name)
 		}
 		resolved, err := resolve(name)
 		if err != nil {
+			if errors.Is(err, ErrSharedVariableUnknown) {
+				err = fmt.Errorf("%w: %w", domain.Say(fmt.Sprintf("shared variable %q: %s", name, ErrSharedVariableUnknown)), err)
+			}
 			return "", fmt.Errorf("shared variable %q: %w", name, err)
 		}
 		out.WriteString(rest[:open])

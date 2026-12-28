@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // errCanaryServes refuses an abort of a canary whose promote moved traffic but was never recorded.
-var errCanaryServes = fmt.Errorf("%w: it already serves all traffic", ErrCanaryNotRunning)
+var errCanaryServes = domain.Refuse(ErrCanaryNotRunning, "it already serves all traffic")
 
 // errCanaryNoService refuses to record a canary ended while nothing says where the app's traffic goes.
-var errCanaryNoService = fmt.Errorf("%w: the app's Service is missing, so where its traffic goes is unknown: deploy it again", ErrCanaryNotRunning)
+var errCanaryNoService = domain.Refuse(ErrCanaryNotRunning, "the app's Service is missing, so where its traffic goes is unknown: deploy it again")
 
 // asRun is the app under the name its canary runs by: an edit renames the app at once, the cluster only with the
 // next deploy. An app with no canary is answered as it is; one whose canary cannot be looked up is an error.

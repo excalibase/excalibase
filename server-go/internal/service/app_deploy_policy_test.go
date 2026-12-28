@@ -127,7 +127,7 @@ func TestPreDeploy_ACommandThatCouldNotRunFailsTheDeployWithTheCause(t *testing.
 	kube.PreDeployResult = k8s.PreDeployResult{Failure: "ErrImagePull: pull access denied"}
 	returned, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	failed := waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
-	if !strings.Contains(failed.FailureReason, "pre-deploy command could not run") || !strings.Contains(failed.FailureReason, "pull access denied") {
+	if !strings.Contains(failed.FailureReason, "pre-deploy command could not run") || !strings.Contains(failed.FailureReason, "its image could not be pulled") {
 		t.Errorf("reason %q", failed.FailureReason)
 	}
 	if callIndex(kube.Calls, "ApplyAppWorkload:") >= 0 {
@@ -366,7 +366,7 @@ func TestRolloutFailure_AFailedRestoreIsReportedNotHidden(t *testing.T) {
 	returned, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	failed := waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
 	report := reportOf(t, deploys, failed.ID)
-	if report.Rollback == nil || report.Rollback.Outcome != apphost.RollbackFailed || !strings.Contains(report.Rollback.Detail, "the cluster refused") {
+	if report.Rollback == nil || report.Rollback.Outcome != apphost.RollbackFailed || !strings.Contains(report.Rollback.Detail, "contact support (ref ") {
 		t.Errorf("rollback %+v", report.Rollback)
 	}
 }

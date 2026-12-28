@@ -33,6 +33,9 @@ type VerificationRequiredError struct{ Message string }
 
 func (e *VerificationRequiredError) Error() string { return e.Message }
 
+// CustomerSentence is what the customer reads of this refusal.
+func (e *VerificationRequiredError) CustomerSentence() string { return e.Message }
+
 func (e *VerificationRequiredError) Is(target error) bool { return target == ErrVerificationRequired }
 
 // Policy is the verification rule as configured, so the refusal can say what
