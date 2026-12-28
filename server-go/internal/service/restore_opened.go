@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // EXC-1370: once a restored database has been opened to customers, the safety copy is never put back over it:
@@ -26,6 +27,8 @@ var (
 const (
 	RestoreOpenedUncheckedReason = "the restore put your data in place, but we could not yet check the database. The project starts by itself once it answers; if it does not, restore again from Backups"
 	RestoreOpenedUncheckedFormat = RestoreOpenedUncheckedReason + ". The data from just before this restore is in backup %s"
+	// RestorePutBackUncheckedFormat is where what was opened is the copy from before the restore.
+	RestorePutBackUncheckedFormat = "the restore did not complete. We put your data from before it back, but we could not yet check the database. The project starts by itself once it answers; if it does not, restore again from Backups. That data is in backup %s"
 )
 
 // openingFinisher is a cluster that can say later whether a database it opened serves.
@@ -34,7 +37,8 @@ type openingFinisher interface {
 }
 
 // openingRecord names the record, kept with the project's cleanup results, of a restore that went on to open
-// its database.
+// its database. It stays until the project runs again: a later restore that replaces nothing leaves the pass
+// able to start it, and one that rebuilds leaves a shut database, which the pass does not start.
 const openingRecord = "restore-opening"
 
 func isOpeningRecord(r provisioner.CleanupResult) bool { return r.Name == openingRecord }
@@ -62,11 +66,12 @@ func (r *InPlaceRestore) recordOpening(inst *domain.DatabaseInstance, opening bo
 
 // openReplaced lets customers in and proves the database. Where the cluster can finish that later, the record
 // is written first and a failure once it is open is errOpenedUnfinished.
-func (r *InPlaceRestore) openReplaced(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) error {
+func (r *InPlaceRestore) openReplaced(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance,
+	putBack bool) error {
 	_, finishes := cluster.(openingFinisher)
 	if finishes {
-		if err := r.recordOpening(inst, true); err != nil {
-			return fmt.Errorf("record that the database is being opened: %w", err)
+		if err := r.recordBeforeOpening(inst, putBack); err != nil {
+			return err
 		}
 	}
 	if err := cluster.AdmitCustomers(ctx, inst); err != nil {
@@ -82,15 +87,36 @@ func (r *InPlaceRestore) openReplaced(ctx context.Context, cluster InPlaceCluste
 	return fmt.Errorf("probe replaced database: %w", err)
 }
 
+// recordBeforeOpening writes the record. A restored database is not opened without it. The copy put back is,
+// as long as the project is still this run's: nothing is ever put over it, so there is nothing to protect.
+func (r *InPlaceRestore) recordBeforeOpening(inst *domain.DatabaseInstance, putBack bool) error {
+	err := r.recordOpening(inst, true)
+	if err == nil {
+		return nil
+	}
+	if !putBack || errors.Is(err, storage.ErrProjectStatusChanged) || errors.Is(err, storage.ErrProjectDeleting) {
+		return fmt.Errorf("record that the database is being opened: %w", err)
+	}
+	log.Printf("in-place restore %s: record that the copy put back is being opened: %v", inst.ProjectID, err)
+	return nil
+}
+
 // stopOpened leaves stopped, for the recovery pass to start, a project whose database is open and not proved.
-func (r *InPlaceRestore) stopOpened(ctx context.Context, inst *domain.DatabaseInstance, safety *safetyBackup, cause error) error {
+func (r *InPlaceRestore) stopOpened(ctx context.Context, inst *domain.DatabaseInstance, safety *safetyBackup,
+	format string, cause error) error {
 	log.Printf("ERROR: in-place restore %s: %v; nothing is put back, it is checked again", inst.ProjectID, cause)
 	if r.alerter != nil {
 		r.alerter.DatabaseUnverified(ctx, inst.ProjectID)
 	}
+	// A copy put back may have been opened while the record could not be written.
+	if !openingRecorded(inst) {
+		if err := r.recordOpening(inst, true); err != nil {
+			log.Printf(restoreLogLine, inst.ProjectID, err)
+		}
+	}
 	reason := RestoreOpenedUncheckedReason
 	if safety != nil {
-		reason = fmt.Sprintf(RestoreOpenedUncheckedFormat, safety.id)
+		reason = fmt.Sprintf(format, safety.id)
 	}
 	return r.stop(inst, reason, cause)
 }

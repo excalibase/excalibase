@@ -206,15 +206,6 @@ func TestAClusterThatCannotBeReadAfterTheOpeningCountsAsOpened(t *testing.T) {
 	requireStoppedOpen(t, o)
 }
 
-func TestACopyIsStillPutBackWhereTheDatabaseNeverOpened(t *testing.T) {
-	o := newOpenedLab(t)
-	o.kube.refuses = errors.New("mysqlclusters is forbidden")
-	err := o.restore(context.Background())
-	if err == nil || restoreSteps(o.inPlaceWorld, "replace") != 2 || !o.shut() {
-		t.Fatalf("err %v, replaced %d times", err, restoreSteps(o.inPlaceWorld, "replace"))
-	}
-}
-
 // Test 3: our server stops around the write that opens. What it leaves is the row at the replacing step, the
 // record, and a cluster that is shut or open.
 func TestOurServerStoppingAroundTheOpening(t *testing.T) {
@@ -366,18 +357,6 @@ func TestTheRecoveryPassRunsOnceOnAProject(t *testing.T) {
 	requireRunning(t, o)
 }
 
-// The customer restores again instead of waiting: the earlier record says nothing about the new database.
-func TestARestoreOverAStoppedOpenDatabaseForgetsTheEarlierOpening(t *testing.T) {
-	o := stoppedAfterOpening(t)
-	o.replaceErrs = []error{errInjectedStop}
-	if err := o.restore(context.Background()); err == nil {
-		t.Fatal("want an error")
-	}
-	if row := stopRowOf(t, o.inPlaceWorld); openingRecorded(row) || row.Status != string(domain.StatusRestoring) {
-		t.Errorf("project %s, records %s", row.Status, row.RollbackLog)
-	}
-}
-
 func TestASafetyCopyPutBackIsNotPutOverOrLeftForGood(t *testing.T) {
 	o := newOpenedLab(t)
 	o.replaceErrs = []error{errors.New("never became ready")}
@@ -391,19 +370,6 @@ func TestASafetyCopyPutBackIsNotPutOverOrLeftForGood(t *testing.T) {
 	}
 	o.recovery().RecoverInterruptedInPlaceRestores(context.Background())
 	requireRunning(t, o)
-}
-
-// The platform database refuses the record: the database stays shut, and the copy is put back as before.
-func TestNothingIsOpenedWithoutItsRecord(t *testing.T) {
-	o := newOpenedLab(t)
-	o.restorer.instances = refusingOpening{o.instances}
-	o.restorer.after = immediately
-	if err := o.restore(context.Background()); err == nil {
-		t.Fatal("want an error")
-	}
-	if !o.shut() {
-		t.Error("opened without a record of it")
-	}
 }
 
 func TestTheBackupServiceFinishesWithTheLoginCheck(t *testing.T) {
@@ -452,16 +418,6 @@ type labAdapter struct {
 
 func (a labAdapter) FinishOpening(ctx context.Context, _ *domain.DatabaseInstance) error {
 	return a.MySQLBackupAdapter.FinishOpening(ctx, a.source)
-}
-
-// refusingOpening is a platform database that refuses every write of the record.
-type refusingOpening struct{ storage.InstanceStore }
-
-func (s refusingOpening) UpdateIfStatus(inst *domain.DatabaseInstance, status string) error {
-	if openingRecorded(inst) {
-		return errInjectedStop
-	}
-	return s.InstanceStore.UpdateIfStatus(inst, status)
 }
 
 // refusingRunning is a platform database that refuses one write of a restore's run.

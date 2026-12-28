@@ -349,7 +349,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 	// What follows a failure does not stop with whoever asked.
 	ctx = context.WithoutCancel(ctx)
 	if errors.Is(cause, errOpenedUnfinished) {
-		return r.stopOpened(ctx, &row, rollback, cause)
+		return r.stopOpened(ctx, &row, rollback, RestoreOpenedUncheckedFormat, cause)
 	}
 	if errors.Is(cause, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, &row, cause)
@@ -577,10 +577,6 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := r.stillOurs(inst); err != nil {
 		return err
 	}
-	// What an earlier run opened is about to go.
-	if err := r.recordOpening(inst, false); err != nil {
-		return notReplaced(err)
-	}
 	if err := cluster.ReplaceDatabase(ctx, inst, target); err != nil {
 		return fmt.Errorf("replace database: %w", err)
 	}
@@ -600,7 +596,7 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 		}
 	}
 	// Only now that its logins match may customers sign in; the probe signs in as one (EXC-1293).
-	if err := r.openReplaced(ctx, cluster, inst); err != nil {
+	if err := r.openReplaced(ctx, cluster, inst, putBack); err != nil {
 		return err
 	}
 	captureErr := r.projects.RestartReplication(ctx, inst)
@@ -647,7 +643,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	if errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	} else if errors.Is(err, errOpenedUnfinished) {
-		return r.stopOpened(ctx, inst, safety, errors.Join(cause, err))
+		return r.stopOpened(ctx, inst, safety, withCheckedCopy(RestorePutBackUncheckedFormat, kept), errors.Join(cause, err))
 	} else if errors.Is(err, errRunLost) {
 		return unfinished(safety, errors.Join(cause, err))
 	} else if err != nil && !errors.Is(err, errCaptureNotRestarted) {

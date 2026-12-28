@@ -213,6 +213,8 @@ func TestOnlyOurOwnSentencesReachACustomerAsFailureMessage(t *testing.T) {
 		fmt.Sprintf(service.RestoreReplayStalledFormat, "2026-12-23T20:43:53Z", "b-1"),
 		service.RestoreOpenedUncheckedReason + service.RestoreLaterRowsReason,
 		fmt.Sprintf(service.RestoreOpenedUncheckedFormat, "b-1"),
+		fmt.Sprintf(service.RestorePutBackUncheckedFormat, "b-1"),
+		fmt.Sprintf(service.RestorePutBackUncheckedFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2"),
 		fmt.Sprintf(service.RestoreHeldFormat, "b-1") + service.RestoreLaterRowsReason,
 		fmt.Sprintf(service.RestoreHeldFormat, "b-1") + service.RestoreLaterRowsReason + fmt.Sprintf(service.RestoreAlsoCopiedFormat, "b-2"),
 		fmt.Sprintf(service.RestoreNotPutBackFormat, "b-1") + fmt.Sprintf(service.RestoreCheckedCopyFormat, "b-2") + service.RestoreLaterRowsReason,

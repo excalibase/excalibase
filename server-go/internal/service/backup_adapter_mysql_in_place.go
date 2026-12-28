@@ -132,8 +132,8 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 	if err := stopMySQLWrites(ctx, run, mysqlStopWritesSQL); err != nil {
 		return err
 	}
-	if err := a.rewriteMySQLCluster(ctx, inst, k8s.WithoutRestoreShut); err != nil {
-		return a.unfinishedIfOpened(ctx, inst, err)
+	if err := a.sendOpening(ctx, inst); err != nil {
+		return err
 	}
 	// From here customers write to it, so a failure is finished later and never undone (EXC-1370).
 	if err := a.mysql.AwaitRestored(ctx, a.poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster)); err != nil {
@@ -142,19 +142,19 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 	return nil
 }
 
-// unfinishedIfOpened reads whether the write that opens landed although it answered with an error, even for a
-// run told to stop. A cluster that cannot be read counts as opened.
-func (a *MySQLBackupAdapter) unfinishedIfOpened(ctx context.Context, inst *domain.DatabaseInstance, cause error) error {
-	shut := false
-	err := a.poller.WaitUntilReady(context.WithoutCancel(ctx), "whether the restored database was opened", func(ctx context.Context) (bool, error) {
-		cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
-		shut = err == nil && cluster != nil && k8s.ShutForRestore(cluster)
-		return err == nil, nil
+// sendOpening writes that the cluster is shut no more. Once that write was sent the database counts as opened,
+// whatever answered: it may still land, so nothing is ever put back over it (EXC-1370).
+func (a *MySQLBackupAdapter) sendOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
+	sent := false
+	err := a.rewriteMySQLCluster(ctx, inst, func(live *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
+		opened, differs := k8s.WithoutRestoreShut(live)
+		sent = sent || differs
+		return opened, differs
 	})
-	if err == nil && shut {
-		return cause
+	if err != nil && sent {
+		return fmt.Errorf(wrappedPair, errOpenedUnfinished, err)
 	}
-	return fmt.Errorf(wrappedPair, errOpenedUnfinished, cause)
+	return err
 }
 
 // finishOpeningLimit bounds one look of the recovery pass, which has other projects to get to.
@@ -166,7 +166,8 @@ func (a *MySQLBackupAdapter) FinishOpening(ctx context.Context, inst *domain.Dat
 	if err != nil || cluster == nil {
 		return fmt.Errorf(readMySQLClusterFailed, errOrNoCluster(err))
 	}
-	if k8s.ShutForRestore(cluster) {
+	// One being removed serves only until it is gone.
+	if k8s.ShutForRestore(cluster) || cluster.GetDeletionTimestamp() != nil {
 		return errNotOpened
 	}
 	poller := a.poller
