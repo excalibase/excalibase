@@ -13,6 +13,8 @@ export interface EdgeFunction {
   version: number;
   createdAt: string;
   updatedAt: string;
+  // The stored record cannot be read: there is no code, only an id to delete or deploy over.
+  broken?: boolean;
 }
 
 export interface RuntimeStatus {

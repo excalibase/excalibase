@@ -221,6 +221,9 @@ type Function struct {
 	CronJobs  json.RawMessage `json:"cronJobs,omitempty"`
 	CreatedAt time.Time       `json:"createdAt"`
 	UpdatedAt time.Time       `json:"updatedAt"`
+	// Broken marks a stored record that cannot be read (EXC-1385): only its id,
+	// version and times are known. Set by the store when reading, never stored.
+	Broken bool `json:"broken,omitempty"`
 }
 
 // JwtVerificationRequired returns true unless the function has explicitly opted

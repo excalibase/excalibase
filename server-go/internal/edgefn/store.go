@@ -1,5 +1,17 @@
 package edgefn
 
+import "errors"
+
+// ErrUnreadableRecord is a stored function that was read and cannot be decoded
+// (EXC-1385). A store that does not answer is never this.
+var ErrUnreadableRecord = errors.New("the function's stored record cannot be read")
+
+// BrokenFunction stands for a record that cannot be read: it has an id, to be
+// deleted or deployed over, and no code.
+func BrokenFunction(projectID, id string) *Function {
+	return &Function{ProjectID: projectID, ID: id, Name: id, Files: []File{}, Broken: true}
+}
+
 // Store is the persistence contract for edge functions. Two implementations:
 // FunctionStore (filesystem, self-hosted/dev) and PostgresFunctionStore (the
 // platform store used in cloud mode). Cloud deployments must use the Postgres
@@ -8,9 +20,11 @@ package edgefn
 type Store interface {
 	// Save validates, assigns/bumps Version, and persists the function.
 	Save(fn *Function) error
-	// Get returns nil (no error) when the function does not exist.
+	// Get returns nil (no error) when the function does not exist, and
+	// ErrUnreadableRecord when it does and cannot be decoded.
 	Get(projectID, id string) (*Function, error)
 	// List returns every function for a project (empty slice, not nil, when none).
+	// One that cannot be decoded is listed as BrokenFunction.
 	List(projectID string) ([]*Function, error)
 	// Delete is a no-op when the function does not exist.
 	Delete(projectID, id string) error

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -58,6 +59,9 @@ func (h *FunctionHandler) ReplayDeploys(ctx context.Context, projectID string) (
 	allowedHosts := h.workerEgressHosts(projectID)
 	out := make([]edgefn.DeployRequest, 0, len(list))
 	for _, fn := range list {
+		if fn.Broken {
+			continue
+		}
 		h.replaySeen.put(fn.RuntimeID(), h.loads.current(projectID+"/"+fn.ID))
 		code, err := fn.BundleWith(shared)
 		if err != nil {
@@ -116,6 +120,9 @@ func (t *turnReplayRuntime) Deploy(ctx context.Context, req edgefn.DeployRequest
 		return nil
 	}
 	fn, err := t.h.store.Get(projectID, fnID)
+	if errors.Is(err, edgefn.ErrUnreadableRecord) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

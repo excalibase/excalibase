@@ -7,7 +7,6 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +60,11 @@ func (c switchConn) QueryContext(ctx context.Context, query string, args []drive
 		<-neverAnswers
 		return nil, driver.ErrBadConn
 	}
-	rows := &docRows{}
+	listed := strings.Contains(query, "SELECT id, doc,")
+	rows := &valueRows{cols: []string{"doc"}}
+	if listed {
+		rows.cols = []string{"id", "doc", "version", "created_at", "updated_at"}
+	}
 	if !strings.Contains(query, "FROM edge_functions") {
 		return rows, nil
 	}
@@ -73,21 +76,13 @@ func (c switchConn) QueryContext(ctx context.Context, query string, args []drive
 		if err != nil {
 			return nil, err
 		}
-		rows.docs = append(rows.docs, doc)
+		row := []driver.Value{doc}
+		if listed {
+			row = []driver.Value{id, doc, int64(1), time.Now(), time.Now()}
+		}
+		rows.rows = append(rows.rows, row)
 	}
 	return rows, nil
-}
-
-type docRows struct{ docs [][]byte }
-
-func (r *docRows) Columns() []string { return []string{"doc"} }
-func (r *docRows) Close() error      { return nil }
-func (r *docRows) Next(dest []driver.Value) error {
-	if len(r.docs) == 0 {
-		return io.EOF
-	}
-	dest[0], r.docs = r.docs[0], r.docs[1:]
-	return nil
 }
 
 type lookupRig struct {

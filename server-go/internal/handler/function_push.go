@@ -37,7 +37,8 @@ func (h *FunctionHandler) pushAllFunctions(r *http.Request, projectID string) er
 // pushStored deploys fn as the store holds it once its turn comes: a deploy in flight finishes first, and the
 // record, the project's secrets and its egress are all read after that, so a redeploy that waited never ships
 // older ones than a change made while it waited, and a rotated secret is never put back (EXC-31). A function
-// deleted meanwhile has nothing to push; any other failed read is an error, not "applied".
+// deleted meanwhile has nothing to push. One whose record cannot be read is taken out of the runtime: its loaded copy
+// holds the old secrets and hosts, and other functions could go on calling it. Any other failed read is an error, not "applied".
 func (h *FunctionHandler) pushStored(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function) error {
 	ctx, release, err := h.turn(ctx, listed.ProjectID, listed.ID)
 	if err != nil {
@@ -45,6 +46,9 @@ func (h *FunctionHandler) pushStored(ctx context.Context, client *edgefn.Runtime
 	}
 	defer release()
 	fn, err := h.store.Get(listed.ProjectID, listed.ID)
+	if errors.Is(err, edgefn.ErrUnreadableRecord) {
+		return client.Delete(ctx, listed.RuntimeID())
+	}
 	if err != nil {
 		return fmt.Errorf("read %s: %w", listed.RuntimeID(), err)
 	}

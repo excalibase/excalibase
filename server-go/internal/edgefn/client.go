@@ -230,6 +230,7 @@ func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeR
 	return &result, nil
 }
 
+// Delete takes a function out of the runtime. One that is not there is removed; any other refusal is an error.
 func (c *RuntimeClient) Delete(ctx context.Context, id string) error {
 	req, err := http.NewRequestWithContext(ctx, "DELETE", c.baseURL+"/delete/"+url.PathEscape(id), nil)
 	if err != nil {
@@ -241,6 +242,9 @@ func (c *RuntimeClient) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("delete %s: %w", id, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("delete %s: the runtime answered %d", id, resp.StatusCode)
+	}
 	return nil
 }
 

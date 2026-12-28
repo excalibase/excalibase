@@ -38,11 +38,24 @@ func (h *FunctionHandler) findFunction(projectID, fnID string) (*edgefn.Function
 // calledFunction is findFunction for the trusted ways in, which say outright that
 // a name is wrong or not there. It reports false once it has answered.
 func (h *FunctionHandler) calledFunction(w http.ResponseWriter, projectID, fnID string) (*edgefn.Function, bool) {
+	return h.namedFunction(w, projectID, fnID, false)
+}
+
+// shownFunction is calledFunction for the ways that run no code, so a record
+// that cannot be read is still there to be looked at and deleted (EXC-1385).
+func (h *FunctionHandler) shownFunction(w http.ResponseWriter, projectID, fnID string) (*edgefn.Function, bool) {
+	return h.namedFunction(w, projectID, fnID, true)
+}
+
+func (h *FunctionHandler) namedFunction(w http.ResponseWriter, projectID, fnID string, brokenToo bool) (*edgefn.Function, bool) {
 	if err := errors.Join(edgefn.ValidateProjectID(projectID), edgefn.ValidateID(fnID)); err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
 		return nil, false
 	}
 	fn, err := h.findFunction(projectID, fnID)
+	if brokenToo && errors.Is(err, edgefn.ErrUnreadableRecord) {
+		return edgefn.BrokenFunction(projectID, fnID), true
+	}
 	if err != nil {
 		writeLookupFailed(w, projectID, err)
 		return nil, false

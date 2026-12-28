@@ -141,7 +141,8 @@ func frozenSetup(t *testing.T) frozenWorld {
 	org := world.createOrg(owner, "frozenorg")
 	p := world.project(owner, org, "frozenproj")
 	for id, kind := range map[string]string{"open": "", "hook": "httpAction"} {
-		doc := jsonOf(map[string]any{"id": id, "projectId": p.key, "kind": kind, "active": true, "verifyJwt": false})
+		doc := jsonOf(map[string]any{"id": id, "projectId": p.key, "kind": kind, "active": true, "verifyJwt": false,
+			"files": []map[string]string{{"path": "index.ts", "content": "export default () => new Response()"}}})
 		if _, err := store.DB().Exec(`INSERT INTO edge_functions(project_id,id,doc) VALUES($1,$2,$3)`, p.key, id, doc); err != nil {
 			t.Fatal(err)
 		}

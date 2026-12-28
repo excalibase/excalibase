@@ -41,6 +41,8 @@ type functionView struct {
 	VerifyJwt    *bool  `json:"verifyJwt,omitempty"`
 	RuntimeShape string `json:"runtimeShape,omitempty"`
 	Kind         string `json:"kind,omitempty"`
+	// Broken is a record that cannot be read: delete it, or deploy it again.
+	Broken bool `json:"broken,omitempty"`
 }
 
 type functionIDArgs struct {
@@ -68,7 +70,7 @@ const secretWarning = "WARNING: the value passes through this conversation and t
 
 func functionTools() []entry {
 	return []entry{
-		tool("list_functions", "List the project's edge functions.", readTool, listFunctions),
+		tool("list_functions", "List the project's edge functions. One marked broken has a stored record that cannot be read: delete it, or deploy it again.", readTool, listFunctions),
 		tool("deploy_function", "Create or update an edge function from its source files and deploy it. "+functionContract+
 			" "+functionSecretsWarning+" Functions are for APIs and webhooks, not web pages: an answer typed HTML, XHTML, SVG, any XML or multipart is served as text/plain, and every answer carries a sandboxing Content-Security-Policy (script-src 'self', no forms, no same-origin access), so a page's inline scripts never run and its forms cannot submit. Host a web page as a container app (create_app).", writeTool, deployFunction),
 		tool("delete_function", "Delete one edge function: it stops answering at once."+confirmNote, writeTool, deleteFunction),
