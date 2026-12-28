@@ -414,8 +414,13 @@ func (s *AppDeployService) rollBack(ctx context.Context, deploy *apphost.Deploy,
 	}
 	failed := func(err error) restoreStep {
 		log.Printf("deploy %s: restore revision %d: %v", deploy.ID, previous.Revision, err)
+		why := err.Error()
+		var unread *imageUnreadError
+		if errors.As(err, &unread) {
+			why = unread.why() // the customer reads no registry name (EXC-1386)
+		}
 		return restoreStep{outcome: &apphost.RollbackReport{Outcome: apphost.RollbackFailed,
-			Detail: fmt.Sprintf("Revision %d could not be put back: %v", previous.Revision, err)}}
+			Detail: fmt.Sprintf("Revision %d could not be put back: %s", previous.Revision, why)}}
 	}
 	app, err := s.apps.Get(deploy.ProjectID, deploy.AppID)
 	if err != nil || app == nil {

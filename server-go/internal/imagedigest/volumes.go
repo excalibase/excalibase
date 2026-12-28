@@ -32,7 +32,7 @@ func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.Regi
 	defer cancel()
 	fetch := func(desc ocispec.Descriptor) ([]byte, error) {
 		if desc.Size < 0 || desc.Size > maxImageDocument {
-			return nil, fmt.Errorf("%w: %s sent a document of %d bytes", ErrUnavailable, apphost.ImageRegistry(image), desc.Size)
+			return nil, fmt.Errorf("%w: %s sent a document of %d bytes", ErrUnusable, apphost.ImageRegistry(image), desc.Size)
 		}
 		body, err := content.FetchAll(ctx, repo, desc)
 		if err != nil {
@@ -60,7 +60,7 @@ func (r *Resolver) Volumes(ctx context.Context, image string, cred *apphost.Regi
 			} `json:"config"`
 		}
 		if err := json.Unmarshal(raw, &config); err != nil {
-			return nil, "", fmt.Errorf("%w: %s has a config that cannot be read", ErrUnavailable, image)
+			return nil, "", fmt.Errorf("%w: %s has a config that cannot be read", ErrUnusable, image)
 		}
 		for path := range config.Config.Volumes {
 			union[path] = true
@@ -87,13 +87,13 @@ func linuxManifests(top ocispec.Descriptor, fetch func(ocispec.Descriptor) ([]by
 	if !isIndex(top.MediaType) {
 		var manifest ocispec.Manifest
 		if err := json.Unmarshal(raw, &manifest); err != nil {
-			return nil, fmt.Errorf("%w: %s has a manifest that cannot be read", ErrUnavailable, image)
+			return nil, fmt.Errorf("%w: %s has a manifest that cannot be read", ErrUnusable, image)
 		}
 		return []ocispec.Manifest{manifest}, nil
 	}
 	var index ocispec.Index
 	if err := json.Unmarshal(raw, &index); err != nil {
-		return nil, fmt.Errorf("%w: %s has an index that cannot be read", ErrUnavailable, image)
+		return nil, fmt.Errorf("%w: %s has an index that cannot be read", ErrUnusable, image)
 	}
 	var linux []ocispec.Descriptor
 	for _, entry := range index.Manifests {
@@ -102,15 +102,15 @@ func linuxManifests(top ocispec.Descriptor, fetch func(ocispec.Descriptor) ([]by
 		}
 	}
 	if len(linux) == 0 {
-		return nil, fmt.Errorf("%w: %s has no Linux image", ErrNotFound, image)
+		return nil, fmt.Errorf("%w: %s has no Linux image", ErrUnusable, image)
 	}
 	if len(linux) > maxIndexEntries {
-		return nil, fmt.Errorf("%w: %s lists %d Linux images, more than the %d read", ErrUnavailable, image, len(linux), maxIndexEntries)
+		return nil, fmt.Errorf("%w: %s lists %d Linux images, more than the %d read", ErrUnusable, image, len(linux), maxIndexEntries)
 	}
 	manifests := make([]ocispec.Manifest, 0, len(linux))
 	for _, entry := range linux {
 		if isIndex(entry.MediaType) {
-			return nil, fmt.Errorf("%w: %s nests an index inside its index", ErrUnavailable, image)
+			return nil, fmt.Errorf("%w: %s nests an index inside its index", ErrUnusable, image)
 		}
 		body, err := fetch(entry)
 		if err != nil {
@@ -118,7 +118,7 @@ func linuxManifests(top ocispec.Descriptor, fetch func(ocispec.Descriptor) ([]by
 		}
 		var manifest ocispec.Manifest
 		if err := json.Unmarshal(body, &manifest); err != nil {
-			return nil, fmt.Errorf("%w: %s has a manifest that cannot be read", ErrUnavailable, image)
+			return nil, fmt.Errorf("%w: %s has a manifest that cannot be read", ErrUnusable, image)
 		}
 		manifests = append(manifests, manifest)
 	}

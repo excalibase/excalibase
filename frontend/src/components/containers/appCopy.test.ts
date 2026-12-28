@@ -60,6 +60,14 @@ describe('plainFailureReason', () => {
     expect(plainFailureReason(raw)).toMatch(expected);
   });
 
+  test.each([
+    'Your app did not start: the image registry did not answer. Try the deploy again in a few minutes.',
+    'Your app did not start: it ran out of memory. Raise its memory or reduce what it loads.',
+    'Your app did not become ready in time. Check its logs, or try again.',
+  ])('shows the sentence the server wrote for people: %s', (sentence) => {
+    expect(plainFailureReason(sentence)).toBe(sentence);
+  });
+
   test('falls back to a generic sentence rather than inventing a cause', () => {
     expect(plainFailureReason('something odd')).toBe('The deploy failed.');
     expect(plainFailureReason(undefined)).toBe('The deploy failed.');

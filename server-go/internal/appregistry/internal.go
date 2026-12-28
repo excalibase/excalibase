@@ -129,6 +129,19 @@ func (in *Internal) PullCredential(projectID string) (PullCredential, error) {
 	return in.issuer.PullCredential(projectID, gen), nil
 }
 
+// PullToken signs what the token service would hand the project for one repository: pull, on
+// its own repositories alone. Provisioning reads our registry with it (EXC-1386).
+func (in *Internal) PullToken(projectID, repository string) (string, error) {
+	if !in.CanIssue() {
+		return "", errNotIssuing
+	}
+	grants := pullGrants(projectID, []string{"repository:" + repository + ":pull"})
+	if len(grants) != 1 {
+		return "", fmt.Errorf("%q is not a repository of project %q", repository, projectID)
+	}
+	return in.issuer.Mint(projectID, grants, pullTokenTTL)
+}
+
 // Client is provisioning's own client for the registry at baseURL; only an issuing registry has one.
 func (in *Internal) Client(baseURL string) (*Client, error) {
 	if !in.CanIssue() {

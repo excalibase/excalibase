@@ -901,7 +901,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if origins := projectCorsList(sqlStore, provSvc); origins != nil {
 		appDeploySvc.SetCorsOrigins(origins)
 	}
-	imageRegistry := imagedigest.NewResolverWithRoutes(cfg.ExtraDenyPrefixes(), imageRegistryRoutes(cfg))
+	imageRegistry := imagedigest.NewResolverWithRoutes(cfg.ExtraDenyPrefixes(), imageRegistryRoutes(cfg, internalRegistry))
 	appDeploySvc.SetImageResolver(imageRegistry)
 	if cfg.ProvisionerMode != "docker" {
 		// A single host asks its engine for the image's VOLUMEs instead (dockerapps.Runtime).

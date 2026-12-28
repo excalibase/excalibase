@@ -118,16 +118,21 @@ func TestTokenHandler_RefusesWhoIsNotAProject(t *testing.T) {
 	h, issuer := tokenHandler(t, map[string]bool{"proj-a": true})
 	scope := url.Values{"service": {service}, "scope": {"repository:proj-a/api:pull"}}
 	a := issuer.PullCredential("proj-a", 0)
-	cases := map[string]*httptest.ResponseRecorder{
-		"anonymous":              askToken(h, http.MethodGet, "", "", scope),
-		"a wrong password":       askToken(h, http.MethodGet, "proj-a", "nope", scope),
-		"proj-a's password as b": askToken(h, http.MethodGet, "proj-b", a.Password, scope),
-		"a deleted project":      askToken(h, http.MethodGet, "proj-gone", issuer.PullCredential("proj-gone", 0).Password, scope),
-		"a rotated-out password": askToken(h, http.MethodGet, "proj-rotated", issuer.PullCredential("proj-rotated", 1).Password, scope),
+	refused := map[string]struct{ user, password string }{
+		"anonymous":              {"", ""},
+		"a wrong password":       {"proj-a", "nope"},
+		"an empty password":      {"proj-a", ""},
+		"proj-a's password as b": {"proj-b", a.Password},
+		"a deleted project":      {"proj-gone", issuer.PullCredential("proj-gone", 0).Password},
+		"a rotated-out password": {"proj-rotated", issuer.PullCredential("proj-rotated", 1).Password},
 	}
-	for name, rec := range cases {
-		if rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "token") {
-			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+	// containerd asks by POST and others by GET, so each refusal holds for both (EXC-1386).
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for name, who := range refused {
+			rec := askToken(h, method, who.user, who.password, scope)
+			if rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "token") {
+				t.Errorf("%s %s: %d %s", method, name, rec.Code, rec.Body)
+			}
 		}
 	}
 	issuerOnly, _ := testInternal(t, nil)
@@ -147,9 +152,15 @@ func TestTokenHandler_RefusesWhoIsNotAProject(t *testing.T) {
 		}
 	}
 	for _, project := range []string{"proj-broken", "proj-sealed"} {
-		if rec := askToken(h, http.MethodGet, project, issuer.PullCredential(project, 0).Password, scope); rec.Code != http.StatusServiceUnavailable {
-			t.Errorf("%s: a store that cannot say is not a refusal: %d", project, rec.Code)
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			if rec := askToken(h, method, project, issuer.PullCredential(project, 0).Password, scope); rec.Code != http.StatusServiceUnavailable {
+				t.Errorf("%s %s: a store that cannot say is not a refusal: %d", method, project, rec.Code)
+			}
 		}
+	}
+	huge := url.Values{"service": {service}, "padding": {strings.Repeat("x", maxFormBytes)}}
+	if rec := askToken(h, http.MethodPost, a.Username, a.Password, huge); rec.Code != http.StatusBadRequest {
+		t.Errorf("a body over %d bytes: %d", maxFormBytes, rec.Code)
 	}
 	guard, _ := NewInternal(service, nil)
 	if _, err := NewTokenHandler(guard, nil); err == nil {
