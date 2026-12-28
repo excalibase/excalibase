@@ -26,17 +26,6 @@ func init() {
 	chimw.DefaultLogger = func(next http.Handler) http.Handler { return next }
 }
 
-// The router's panic stacks go nowhere: the walks cause thousands. Redirected once, before any test runs: tests in
-// parallel read os.Stderr, so none may change it. Take this out to see the stack behind a 500.
-func init() {
-	if os.Getenv(cliChild) != "" {
-		return // its parent reads what it writes there
-	}
-	if devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
-		os.Stderr = devNull
-	}
-}
-
 // keptPolicyFunction seeds the matrix's function and returns what puts it back before a request. It saves
 // again only when a request changed or removed it: a save before every request read the store's directory
 // and was a quarter of the walks' time.
