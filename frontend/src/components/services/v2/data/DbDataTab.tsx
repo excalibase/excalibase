@@ -12,6 +12,7 @@ import { CreateTablePanel } from '../../../tables/CreateTablePanel';
 import { ImportRunBanner } from '../../../tables/ImportRunBanner';
 import { ImportTablePanel } from '../../../tables/ImportTablePanel';
 import { Skeleton } from '../../../ui/Skeleton';
+import { DocumentApiAccess } from './DocumentApiAccess';
 import { DataSidebar } from './DataSidebar';
 import { dataSearch, parseDataState } from './dataModel';
 import { TableView } from './TableView';
@@ -59,7 +60,10 @@ export function DbDataTab({ project }: { readonly project: DatabaseInstance }) {
   const body = () => {
     if (view === 'sql') return <SqlView embedded />;
     if (view === 'schema') return <SchemaView embedded />;
-    if (view === 'api') return <ApiAccessView projectId={projectId} tables={list.map((t) => ({ name: t.name, schema: t.schema || fallbackSchema }))} only={table} />;
+    if (view === 'api') {
+      const rules = <ApiAccessView projectId={projectId} tables={list.map((t) => ({ name: t.name, schema: t.schema || fallbackSchema }))} only={table} />;
+      return project.documentDb ? <DocumentApiAccess projectId={projectId}>{rules}</DocumentApiAccess> : rules;
+    }
     if (open) return <TableView key={open} projectId={projectId} table={open} schema={list.find((t) => t.name === open)?.schema || fallbackSchema} mysql={mysql} onDropped={() => navigate({ search: dataSearch(params, { view: 'table', table: '' }).toString() })} />;
     if (tables.isPending) return <div className="space-y-2 p-4"><Skeleton className="h-6 w-1/3" /><Skeleton className="h-4 w-2/3" /></div>;
     if (list.length === 0 && !error) return <div className="mx-auto w-full max-w-xl p-6"><FirstApiCallGuide projectId={projectId} /></div>;
