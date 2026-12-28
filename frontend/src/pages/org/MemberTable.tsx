@@ -8,7 +8,7 @@ import { useOwnerQuestion } from './useOwnerQuestion';
 interface Props {
   readonly orgId: string;
   readonly members: readonly OrgMember[];
-  readonly viewer: Omit<Viewer, 'isOwner'>;
+  readonly viewer: Omit<Viewer, 'isOwner' | 'members'>;
   readonly canRole: boolean;
   readonly canRemove: boolean;
   readonly showAccess: boolean;
@@ -35,7 +35,7 @@ export function MemberTable({ orgId, members, viewer, canRole, canRemove, showAc
         <tbody>
           {members.map((m) => (
             <MemberRow
-              key={m.userId} orgId={orgId} member={m} viewer={{ ...viewer, isOwner }} canRole={canRole} canRemove={canRemove} showAccess={showAccess}
+              key={m.userId} orgId={orgId} member={m} viewer={{ ...viewer, isOwner, members }} canRole={canRole} canRemove={canRemove} showAccess={showAccess}
               busy={change.busy} expanded={policiesOf === m.userId}
               onRole={(role) => owner.pickRole(m, role)}
               onHoldPolicy={(pick) => owner.holdPolicy(m, pick)}

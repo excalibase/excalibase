@@ -3,7 +3,13 @@ import type { Org } from '../../api/orgs';
 import { Badge } from '../../components/ui/v2/Badge';
 import { planLabel } from '../../hooks/useMemberOrgs';
 import { useAuthStore } from '../../stores/auth-store';
-import { HandOverFirst, LeaveOrg } from './LeaveOrg';
+import { AccountableOwner, LeaveOrg } from './LeaveOrg';
+import { useOrgMembers } from './useOrgMembers';
+
+// The list does not hold the members, so they are read for each organization the person is accountable for.
+function ListedOwner({ orgId, userId }: { readonly orgId: string; readonly userId: string }) {
+  return <AccountableOwner orgId={orgId} userId={userId} members={useOrgMembers(orgId).data} />;
+}
 
 // Each organization is a link to its page: name, slug, plan and, for the owner, a role badge. Beside it every member
 // can leave, apart from the accountable owner.
@@ -22,7 +28,7 @@ export function OrgList({ orgs }: { readonly orgs: readonly Org[] }) {
             <Badge>{planLabel(org.tier)}</Badge>
           </Link>
           {userId && (org.ownerId === userId
-            ? <span className="max-w-[12rem] text-xs text-text-secondary"><HandOverFirst /></span>
+            ? <span className="basis-full text-xs text-text-secondary sm:max-w-[12rem] sm:basis-auto"><ListedOwner orgId={org.id} userId={userId} /></span>
             : <LeaveOrg orgId={org.id} userId={userId} name={org.name} />)}
         </li>
       ))}
