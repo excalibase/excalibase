@@ -177,7 +177,7 @@ func TestAPlatformAdminsProjectReadNobodyAnswersEnds(t *testing.T) {
 	t.Cleanup(func() { close(h.release) })
 	endsInTime(t, accessLookupTimeout+2*time.Second, func() string {
 		access := &ProjectAccess{PlatformAdmin: true, projectID: "p"}
-		if inst := access.instanceOrLookup(h); inst != nil {
+		if inst, err := access.instanceOrLookup(h); inst != nil || err == nil {
 			return fmt.Sprintf("got %v, want no project", inst)
 		}
 		return ""
