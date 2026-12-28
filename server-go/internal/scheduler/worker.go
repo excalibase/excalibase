@@ -379,7 +379,8 @@ const closeOversizedSQL = `
 
 // claimDueSQL selects the due rows that are within bounds. The size
 // predicate is here rather than in Go so an oversized row is refused by
-// Postgres before any of it crosses the wire.
+// Postgres before any of it crosses the wire. Tasks that already waited for
+// the platform come last: a pile of them must not delay the others (EXC-1368).
 const claimDueSQL = `
 		SELECT id, project_id, module_name, export_name, args, attempts
 		  FROM excalibase.excalibase_scheduled_functions
@@ -388,7 +389,7 @@ const claimDueSQL = `
 		   AND length(id) <= $3
 		   AND length(module_name) <= $4
 		   AND length(export_name) <= $5
-		 ORDER BY scheduled_for
+		 ORDER BY (last_error IS NOT DISTINCT FROM $6), scheduled_for
 		 LIMIT $1
 		 FOR UPDATE SKIP LOCKED
 	`
@@ -415,7 +416,7 @@ func (w *Worker) claimDue(ctx context.Context) ([]pendingRow, error) {
 		return nil, err
 	}
 
-	rs, err := tx.QueryContext(ctx, claimDueSQL, closeArgs...)
+	rs, err := tx.QueryContext(ctx, claimDueSQL, append(closeArgs, waitingForPlatform)...)
 	if err != nil {
 		return nil, err
 	}

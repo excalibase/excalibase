@@ -113,3 +113,41 @@ func TestWorker_ATaskPutBackKeepsItsAttempts(t *testing.T) {
 		t.Fatalf("sent %d times, want once", n)
 	}
 }
+
+// EXC-1368: tasks that wait for one unreadable record are looked at after the
+// others, however many they are, and are still looked at when there is room.
+func TestWorker_APileOnOneBadRecordDoesNotDelayTheOthers(t *testing.T) {
+	db, teardown := setupSchedulerPG(t)
+	defer teardown()
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO excalibase.excalibase_scheduled_functions
+		  (id, project_id, module_name, export_name, args, scheduled_for, status, attempts, last_error)
+		SELECT 'bad-' || n, 'proj_a', 'broken', 'send', '{}'::jsonb, now() - interval '1 hour', 'pending', 0, $1
+		  FROM generate_series(1, 50) n
+		UNION ALL SELECT 'good', 'proj_a', 'jobs', 'send', '{}'::jsonb, now(), 'pending', 0, NULL`, waitingForPlatform); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	var sent []string
+	w := NewWorker(WorkerConfig{DB: db, ProjectID: "proj_a", Functions: oneBadRecord{}, Batch: 5, Logger: quietLogger(),
+		Invoker: funcInvoker(func(_ context.Context, _, module, _ string, _ json.RawMessage) error {
+			sent = append(sent, module)
+			return nil
+		})})
+
+	if err := w.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(sent) != 1 || sent[0] != "jobs" {
+		t.Errorf("the first round sent %q, want the good task", sent)
+	}
+	var looked int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM excalibase.excalibase_scheduled_functions
+		WHERE module_name = 'broken' AND status = 'pending' AND scheduled_for > now()`).Scan(&looked); err != nil {
+		t.Fatal(err)
+	}
+	if looked != 4 {
+		t.Errorf("%d waiting tasks were looked at beside it, want 4", looked)
+	}
+}
