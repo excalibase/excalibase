@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -30,6 +32,27 @@ const (
 	// RestorePutBackUncheckedFormat is where what was opened is the copy from before the restore.
 	RestorePutBackUncheckedFormat = "the restore did not complete. We put your data from before it back, but we could not yet check the database. The project starts by itself once it answers; if it does not, restore again from Backups. That data is in backup %s"
 )
+
+// clusterRewrite makes of a database's cluster the one to write, and says whether it differs.
+type clusterRewrite = func(*unstructured.Unstructured) (*unstructured.Unstructured, bool)
+
+// sendOpening has write make the change that opens. Once that write was sent the database counts as opened,
+// whatever answered: it may still land, so nothing is ever put back over it (EXC-1370).
+func sendOpening(write func(clusterRewrite) error, open clusterRewrite) error {
+	sent := false
+	err := write(func(live *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
+		opened, differs := open(live)
+		sent = sent || differs
+		return opened, differs
+	})
+	if err != nil && sent {
+		return fmt.Errorf(wrappedPair, errOpenedUnfinished, err)
+	}
+	return err
+}
+
+// finishOpeningLimit bounds one look of the recovery pass, which has other projects to get to.
+const finishOpeningLimit = 30 * time.Second
 
 // openingFinisher is a cluster that can say later whether a database it opened serves.
 type openingFinisher interface {
@@ -182,6 +205,10 @@ func (s *ProvisioningService) finishOpening(ctx context.Context, projectID strin
 func (s *ProvisioningService) startFinished(ctx context.Context, inst *domain.DatabaseInstance, finisher *restoreFinisher) {
 	before := inst.RollbackLog
 	records, err := withOpening(before, false)
+	if err == nil {
+		// The run stopped the change capture to replace the database; the next pass starts it.
+		records, err = withCaptureDown(records, true)
+	}
 	if err == nil {
 		inst.Status, inst.CurrentStep, inst.FailureReason = string(domain.StatusActive), "", ""
 		inst.RollbackLog = records

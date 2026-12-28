@@ -17,9 +17,19 @@ const hbaAdmittedSQL = "SELECT count(*) = 0 FROM pg_hba_file_rules WHERE type = 
 // AdmitCustomers takes the shut lines out of the rebuilt cluster and reads that back from the instance. See
 // InPlaceCluster.
 func (a *K8sBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if err := a.rewriteCluster(ctx, inst, k8s.WithoutUnmatchedHold); err != nil {
+	write := func(open clusterRewrite) error { return a.rewriteCluster(ctx, inst, open) }
+	if err := sendOpening(write, k8s.WithoutUnmatchedHold); err != nil {
 		return err
 	}
+	// From here customers may write to it, so a failure is finished later and never undone (EXC-1388).
+	if err := a.seeOpen(ctx, inst); err != nil {
+		return fmt.Errorf(wrappedPair, errOpenedUnfinished, err)
+	}
+	return nil
+}
+
+// seeOpen waits for the primary to have the file without the shut lines, and loads it.
+func (a *K8sBackupAdapter) seeOpen(ctx context.Context, inst *domain.DatabaseInstance) error {
 	run, err := a.primarySQL(ctx, inst)
 	if err == nil {
 		err = waitForHBA(ctx, run, "rebuilt database opened", hbaAdmittedSQL)
@@ -31,4 +41,20 @@ func (a *K8sBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Data
 		return fmt.Errorf("see the rebuilt database open: %w", err)
 	}
 	return nil
+}
+
+// FinishOpening says whether a database a restore opened serves. See openingFinisher. It asks the primary
+// only, as the run does: the other copies take their file from the cluster.
+func (a *K8sBackupAdapter) FinishOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
+	cluster, err := readCluster(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
+	if err != nil || cluster == nil {
+		return fmt.Errorf(readClusterFailed, errOrNoCluster(err))
+	}
+	// One being removed serves only until it is gone.
+	if _, shut := k8s.WithoutUnmatchedHold(cluster); shut || cluster.GetDeletionTimestamp() != nil {
+		return errNotOpened
+	}
+	ctx, cancel := context.WithTimeout(ctx, finishOpeningLimit)
+	defer cancel()
+	return a.seeOpen(ctx, inst)
 }
