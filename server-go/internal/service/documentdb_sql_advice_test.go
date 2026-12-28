@@ -35,17 +35,23 @@ func TestTheAdviceAboutWhatBlocksIsOneSentenceForTheCheckAndTheRefusal(t *testin
 				t.Fatal(err)
 			}
 			refused := h.switchOn("orders", ownerFields)
-			if !errors.Is(refused, ErrSQLStillServed) || check.Advice == "" || !strings.HasSuffix(refused.Error(), check.Advice) {
-				t.Fatalf("advice %q, refusal %v", check.Advice, refused)
-			}
-			if !strings.Contains(check.Advice, separateProject) || strings.Contains(check.Advice, "Drop or move") != c.drop {
-				t.Fatalf("advice %q", check.Advice)
-			}
-			words := strings.ToLower(refused.Error())
-			if !c.drop && (strings.Contains(words, "drop") || strings.Contains(words, "untrack")) {
-				t.Fatalf("advice that cannot help: %v", refused)
-			}
+			requireOneAdvice(t, check.Advice, refused, c.drop)
 		})
+	}
+}
+
+// requireOneAdvice wants the refusal to end in the check's advice, which names dropping only when drop says so.
+func requireOneAdvice(t *testing.T, advice string, refused error, drop bool) {
+	t.Helper()
+	if !errors.Is(refused, ErrSQLStillServed) || advice == "" || !strings.HasSuffix(refused.Error(), advice) {
+		t.Fatalf("advice %q, refusal %v", advice, refused)
+	}
+	if !strings.Contains(advice, separateProject) || strings.Contains(advice, "Drop or move") != drop {
+		t.Fatalf("advice %q", advice)
+	}
+	words := strings.ToLower(refused.Error())
+	if !drop && (strings.Contains(words, "drop") || strings.Contains(words, "untrack")) {
+		t.Fatalf("advice that cannot help: %v", refused)
 	}
 }
 
