@@ -12,6 +12,9 @@ import (
 // the customer's events would run and write into the data being restored. A restoring cluster therefore reads a
 // copy of its mysqld settings with the event scheduler off, from its first start. The database's own settings are
 // not rewritten; naming them again restarts the servers with events as before.
+//
+// Only a database with one copy gets this. With more, that restart moves the primary, and MySQL keeps every
+// event disabled on the new one.
 
 const (
 	schedulerSetting = "event_scheduler"
@@ -19,9 +22,14 @@ const (
 	settingsBeforeRestore = "excalibase.io/settings-before-restore"
 )
 
-// HoldMySQLEvents writes that copy of the settings the cluster names and returns a copy of the cluster that reads
-// it. Settings that already choose for the scheduler, a held copy among them, are left and nothing is written.
+// HoldMySQLEvents returns the cluster a restore is to create, judged on the copies that one runs. With one copy
+// it writes that copy of the settings the cluster names and the returned cluster reads it; settings that already
+// choose for the scheduler, a held copy among them, are left and nothing is written. With more copies nothing is
+// written, and a cluster that still reads a held copy reads the database's own settings instead.
 func HoldMySQLEvents(ctx context.Context, kube KubeClient, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	if copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas"); copies > 1 {
+		return withOwnSettings(ctx, kube, cluster)
+	}
 	own, err := NamedMySQLSettings(ctx, kube, cluster)
 	if err != nil || SetsScheduler(own) {
 		return cluster, err
@@ -34,6 +42,15 @@ func HoldMySQLEvents(ctx context.Context, kube KubeClient, cluster *unstructured
 		return nil, fmt.Errorf("write the mysqld settings with events off: %w", err)
 	}
 	return WithMySQLSettings(cluster, held.GetName()), nil
+}
+
+// withOwnSettings is the cluster reading the database's own settings; itself when it reads no held copy.
+func withOwnSettings(ctx context.Context, kube KubeClient, cluster *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	own, err := MySQLSettingsBeforeRestore(ctx, kube, cluster)
+	if err != nil || own == "" {
+		return cluster, err
+	}
+	return WithMySQLSettings(cluster, own), nil
 }
 
 func heldSettings(own *unstructured.Unstructured, name string) *unstructured.Unstructured {

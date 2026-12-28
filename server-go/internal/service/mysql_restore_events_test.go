@@ -446,38 +446,24 @@ func TestAdmissionStopsShutWhereItCannotBeDone(t *testing.T) {
 	}
 }
 
-func threeCopies(t *testing.T) *mysqlAdapterLab {
-	t.Helper()
-	lab := newMySQLAdapterLab(t, sourceKeys()...)
-	lab.liveSourceCluster(t)
-	if err := unstructured.SetNestedField(lab.mock.CRDs[sourceClusterKey].Object, int64(3), "spec", "replicas"); err != nil {
-		t.Fatal(err)
-	}
-	replaceAgain(t, lab)
-	return lab
-}
-
-// The restart never reaches a server: the database is open, and the restore does not call itself done.
-func TestEveryCopyMustRunEventsBeforeAdmissionIsDone(t *testing.T) {
-	for copies, lab := range map[int]*mysqlAdapterLab{1: replacedLab(t), 3: threeCopies(t)} {
-		t.Run(fmt.Sprint(copies), func(t *testing.T) {
-			lab.shut.offPod = k8s.MySQLPodName(lab.source.Infra, int64(copies-1))
-			if err := admit(lab); !errors.Is(err, errOpenedUnfinished) || !strings.Contains(err.Error(), "events") {
-				t.Fatalf("AdmitCustomers = %v", err)
-			}
-		})
+// The restart never reaches the server: the database is open, and the restore does not call itself done.
+func TestTheServerMustRunEventsBeforeAdmissionIsDone(t *testing.T) {
+	lab := replacedLab(t)
+	lab.shut.offPod = k8s.MySQLPodName(lab.source.Infra, 0)
+	if err := admit(lab); !errors.Is(err, errOpenedUnfinished) || !strings.Contains(err.Error(), "events") {
+		t.Fatalf("AdmitCustomers = %v", err)
 	}
 }
 
-// The recovery pass closes its record only when every server has restarted with events on. It switches nothing:
+// The recovery pass closes its record only when the server has restarted with events on. It switches nothing:
 // a server that restarted on its old settings would have them off again.
-func TestThePassDoesNotFinishBeforeEveryServerRunsEvents(t *testing.T) {
-	lab := threeCopies(t)
-	lab.shut.offPod = k8s.MySQLPodName(lab.source.Infra, 2)
+func TestThePassDoesNotFinishBeforeTheServerRunsEvents(t *testing.T) {
+	lab := replacedLab(t)
+	lab.shut.offPod = k8s.MySQLPodName(lab.source.Infra, 0)
 	_ = admit(lab)
 	lab.shut.statements = nil
 	if err := lab.adapter.FinishOpening(context.Background(), lab.source); err == nil {
-		t.Fatal("called finished with a server still on events off")
+		t.Fatal("called finished with the server still on events off")
 	}
 	for _, statement := range lab.shut.statements {
 		if strings.Contains(statement, "SET GLOBAL event_scheduler") {
@@ -486,7 +472,7 @@ func TestThePassDoesNotFinishBeforeEveryServerRunsEvents(t *testing.T) {
 	}
 	lab.shut.offPod = ""
 	if err := lab.adapter.FinishOpening(context.Background(), lab.source); err != nil {
-		t.Fatalf("FinishOpening once all restarted: %v", err)
+		t.Fatalf("FinishOpening once it restarted: %v", err)
 	}
 }
 

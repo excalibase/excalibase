@@ -171,7 +171,8 @@ func (a *MySQLBackupAdapter) FinishOpening(ctx context.Context, inst *domain.Dat
 	}
 	poller := a.poller
 	poller.Timeout = min(poller.Timeout, finishOpeningLimit)
-	if k8s.SetsScheduler(settings) {
+	// With more copies events were never held, so no restart is waited for.
+	if k8s.SetsScheduler(settings) || mysqlReplicas(cluster) > 1 {
 		return a.mysql.AwaitRestored(ctx, poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster))
 	}
 	// Nothing is switched on here: a server still to be restarted would have events off again (EXC-1370).
