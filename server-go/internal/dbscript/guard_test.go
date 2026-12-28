@@ -46,7 +46,7 @@ var unmarked = map[string]string{
 	"service/replica_reader_refile.go:sourceWritePosition:ExecInPodStdin":               needsAnswer,
 	"provisioner/mysql_sessions.go:EndUserSessions:podQuery":                            needsAnswer,
 	"service/backup_adapter_docker_admit.go:AdmitCustomers:containerSQL":                writeStop,
-	"service/restore_admit.go:AdmitCustomers:primarySQL":                                writeStop,
+	"service/restore_admit.go:seeOpen:primarySQL":                                       writeStop,
 	"service/backup_adapter_docker_write_stop.go:StopWrites:containerSQL":               writeStop,
 	"service/backup_adapter_docker_write_stop.go:ResumeWrites:containerSQL":             writeStop,
 	"service/backup_adapter_host_mysql_write_stop.go:StopWrites:rootBatch":              writeStop,

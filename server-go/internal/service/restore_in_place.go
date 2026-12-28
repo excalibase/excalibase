@@ -455,7 +455,7 @@ func (r *InPlaceRestore) tryCloseRun(ctx context.Context, inst *domain.DatabaseI
 	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusActive), "", ""
 	*tried = true
 	before := row.RollbackLog
-	if row.RollbackLog, err = withOpening(before, false); err != nil {
+	if row.RollbackLog, err = withRunning(before, time.Now()); err != nil {
 		return err
 	}
 	err = r.instances.UpdateRestoreRun(row, from, before)
@@ -748,7 +748,7 @@ func (r *InPlaceRestore) tryClose(projectID string, status domain.ProvisioningSt
 	}
 	row.Status, row.CurrentStep, row.FailureReason = string(status), step, reason
 	if status == domain.StatusActive {
-		if row.RollbackLog, err = withOpening(row.RollbackLog, false); err != nil {
+		if row.RollbackLog, err = withRunning(row.RollbackLog, time.Now()); err != nil {
 			return err
 		}
 	}

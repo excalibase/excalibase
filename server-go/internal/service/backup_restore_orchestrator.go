@@ -581,6 +581,7 @@ func (o *RestoreOrchestrator) run(ctx context.Context, cancel context.CancelFunc
 		return err != nil || ok // a store that cannot be reached is not a loss
 	}
 	ctx = context.WithValue(ctx, restoreHeldKey{}, held)
+	ctx = context.WithValue(ctx, restoreJobKey{}, j.ID)
 	progressCtx := context.WithValue(ctx, restoreProgressKey{}, func(phase string) {
 		j.CurrentStep = phase
 		if o.write(ctx, j, "record phase "+phase) == writeLost {
@@ -691,6 +692,15 @@ func ConfirmRestoreHeld(ctx context.Context) error {
 		return nil
 	}
 	return ErrRestoreJobTaken
+}
+
+// restoreJobKey carries the running job's id.
+type restoreJobKey struct{}
+
+// restoreJobOf is the job a restore runs as, empty outside one.
+func restoreJobOf(ctx context.Context) string {
+	id, _ := ctx.Value(restoreJobKey{}).(string)
+	return id
 }
 
 // restoreProgressKey carries the running job's phase reporter.

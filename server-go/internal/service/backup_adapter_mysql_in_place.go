@@ -132,7 +132,8 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 	if err := stopMySQLWrites(ctx, run, mysqlStopWritesSQL); err != nil {
 		return err
 	}
-	if err := a.sendOpening(ctx, inst); err != nil {
+	write := func(open clusterRewrite) error { return a.rewriteMySQLCluster(ctx, inst, open) }
+	if err := sendOpening(write, k8s.WithoutRestoreShut); err != nil {
 		return err
 	}
 	// From here customers write to it, so a failure is finished later and never undone (EXC-1370).
@@ -141,24 +142,6 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 	}
 	return nil
 }
-
-// sendOpening writes that the cluster is shut no more. Once that write was sent the database counts as opened,
-// whatever answered: it may still land, so nothing is ever put back over it (EXC-1370).
-func (a *MySQLBackupAdapter) sendOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
-	sent := false
-	err := a.rewriteMySQLCluster(ctx, inst, func(live *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
-		opened, differs := k8s.WithoutRestoreShut(live)
-		sent = sent || differs
-		return opened, differs
-	})
-	if err != nil && sent {
-		return fmt.Errorf(wrappedPair, errOpenedUnfinished, err)
-	}
-	return err
-}
-
-// finishOpeningLimit bounds one look of the recovery pass, which has other projects to get to.
-const finishOpeningLimit = 30 * time.Second
 
 // FinishOpening says whether a database a restore opened serves. See openingFinisher.
 func (a *MySQLBackupAdapter) FinishOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
