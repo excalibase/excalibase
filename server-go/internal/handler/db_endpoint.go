@@ -113,6 +113,8 @@ type dbEndpointResponse struct {
 	// ipv6Address is the database's own IPv6 address (EXC-925), absent unless
 	// the dbipv6 flag is on and the project holds one.
 	IPv6Address string `json:"ipv6Address,omitempty"`
+	// MigrationTools is absent unless a Postgres public port is answering.
+	MigrationTools *migrationTools `json:"migrationTools,omitempty"`
 }
 
 // dbEndpointRequest is the PUT body. Both fields are optional: a body that
@@ -266,6 +268,7 @@ func dbEndpointResponseFor(view service.DBEndpointView, canChange, clusterAddres
 		SingleHost:     view.SingleHost,
 		Engine:         view.Engine,
 		IPv6Address:    view.IPv6Address,
+		MigrationTools: migrationToolsFor(view),
 	}
 	if clusterAddress {
 		out.Internal = &dbEndpointInternal{

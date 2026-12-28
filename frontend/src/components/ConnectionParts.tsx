@@ -39,6 +39,15 @@ function postgresSslMode(endpoint?: ProjectEndpoint): string {
 
 export const PASSWORD_PLACEHOLDER = '<password>';
 
+// What every address with the placeholder says: most programs cut an address apart at these.
+export const PASSWORD_IN_ADDRESS =
+  `Put your password in place of ${PASSWORD_PLACEHOLDER}. A generated one goes in as it is. In one you chose, write every character ` +
+  'that is not a letter or a digit as its percent code: % is %25, / is %2F, # is %23, ? is %3F, @ is %40, : is %3A, a space is %20.';
+
+export function PasswordInAddressNote() {
+  return <p className="mt-1 text-xs text-text-tertiary">{PASSWORD_IN_ADDRESS}</p>;
+}
+
 // The address a customer's own machine should be told about: the public one
 // when it answers, otherwise none, because the database cannot be reached
 // from the internet.
@@ -110,6 +119,7 @@ export function StringRow({ testId, label, value = '', shown = value, copied = v
           {justCopied ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}
         </button>
       </div>
+      {copied.includes(PASSWORD_PLACEHOLDER) && <PasswordInAddressNote />}
     </div>
   );
 }

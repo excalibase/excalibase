@@ -56,7 +56,7 @@ func TestPreflightBlockers(t *testing.T) {
 		},
 		regColumns: map[string]int{"app": 2},
 	}
-	blockers := strings.Join(preflightBlockers(findings, "17", nil), " | ")
+	blockers := strings.Join(preflightBlockers(findings, "app", "17", nil), " | ")
 	for _, want := range []string{
 		"prepared transaction",
 		`"gone"`,
@@ -77,7 +77,7 @@ func TestPreflightBlockers(t *testing.T) {
 func TestPreflightBlockers_ATargetImageWithoutAnExtensionBlocksIt(t *testing.T) {
 	findings := preflightFindings{extensions: map[string][]string{"app": {"plpgsql", "vector", "citext"}}, regColumns: map[string]int{}}
 	available := map[string]bool{"plpgsql": true, "citext": true}
-	blockers := preflightBlockers(findings, "17", available)
+	blockers := preflightBlockers(findings, "app", "17", available)
 	if len(blockers) != 1 || !strings.Contains(blockers[0], `"vector"`) || !strings.Contains(blockers[0], "17") {
 		t.Fatalf("blockers = %v", blockers)
 	}
@@ -85,7 +85,7 @@ func TestPreflightBlockers_ATargetImageWithoutAnExtensionBlocksIt(t *testing.T) 
 
 func TestPreflightBlockers_NoneForAPlainDatabase(t *testing.T) {
 	findings := preflightFindings{extensions: map[string][]string{"app": {"plpgsql"}}, regColumns: map[string]int{"app": 0}}
-	if blockers := preflightBlockers(findings, "17", nil); len(blockers) != 0 {
+	if blockers := preflightBlockers(findings, "app", "17", nil); len(blockers) != 0 {
 		t.Fatalf("blockers = %v", blockers)
 	}
 }

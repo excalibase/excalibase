@@ -377,6 +377,7 @@ func (s *ProvisioningService) createProjectRoles(ctx context.Context, spec proje
 	}
 
 	log.Printf("Created project roles for %s and stored in vault", spec.projectID)
+	s.createHelperAtRegistration(ctx, spec)
 	return s.deployWatcher(ctx, spec, pc, certificates[roleWatcher], creds.watcherPassword)
 }
 

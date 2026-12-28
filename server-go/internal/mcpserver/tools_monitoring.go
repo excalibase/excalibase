@@ -99,6 +99,17 @@ type endpointView struct {
 	MongoAvailable    *bool                `json:"mongoAvailable,omitempty"`
 	SingleHost        bool                 `json:"singleHost,omitempty"`
 	Engine            string               `json:"engine,omitempty"`
+	// MigrationTools is the lines for Prisma and Drizzle, as the API renders them for Studio too.
+	MigrationTools *migrationToolsView `json:"migrationTools,omitempty"`
+}
+
+type migrationToolsView struct {
+	Env           string   `json:"env"`
+	PrismaConfig  string   `json:"prismaConfig"`
+	DrizzleConfig string   `json:"drizzleConfig"`
+	Warnings      []string `json:"warnings"`
+	Baseline      string   `json:"baseline"`
+	NeedsCA       bool     `json:"needsCa"`
 }
 
 type readAddressView struct {

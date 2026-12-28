@@ -99,7 +99,7 @@ func (u *DockerMajorUpgrader) Preflight(ctx context.Context, inst *domain.Databa
 	if err != nil {
 		return nil, err
 	}
-	return preflightBlockers(findings, target, nil), nil
+	return preflightBlockers(findings, inst.DatabaseName, target, nil), nil
 }
 
 func (u *DockerMajorUpgrader) findings(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance) (preflightFindings, error) {
@@ -213,7 +213,7 @@ func (u *DockerMajorUpgrader) checkExtensions(ctx context.Context, dc provisione
 	if err != nil {
 		return nothingChanged(run, err), false
 	}
-	if blockers := preflightBlockers(findings, run.ToVersion, available); len(blockers) > 0 {
+	if blockers := preflightBlockers(findings, inst.DatabaseName, run.ToVersion, available); len(blockers) > 0 {
 		outcome := nothingChanged(run, errors.New(strings.Join(blockers, "; ")))
 		outcome.Public = strings.Join(blockers, "; ") + "; nothing was changed"
 		return outcome, false
@@ -279,7 +279,8 @@ func (u *DockerMajorUpgrader) newContainerSpec(ctx context.Context, inst *domain
 // new one to load the dump.
 func (u *DockerMajorUpgrader) moveData(ctx context.Context, dc provisioner.DockerClient, renamer provisioner.ContainerRenamer,
 	spec provisioner.ContainerSpec, state *swap, progress UpgradeProgress) error {
-	if _, err := runScript(ctx, dc, state.oldID, provisioner.FenceScript()); err != nil {
+	// Not cut off: a fence landing late would undo the lift by a new actor.
+	if _, err := runScript(detachFence(ctx), dc, state.oldID, provisioner.FenceScript()); err != nil {
 		return fmt.Errorf("fence: %w", err)
 	}
 	if err := progress.WritesStopped(ctx, u.now()); err != nil {

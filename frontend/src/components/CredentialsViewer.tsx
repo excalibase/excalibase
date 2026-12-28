@@ -6,7 +6,7 @@ import { useProjectEndpoint } from '../api/projectEndpoint';
 import { Button } from './Button';
 import { CertificateAuthority, CertificateHowTo } from './CertificateAuthority';
 import { Copy, Loader2 } from 'lucide-react';
-import { NOT_REACHABLE, connectAddress, postgresUri } from './ConnectionParts';
+import { NOT_REACHABLE, PasswordInAddressNote, connectAddress, postgresUri } from './ConnectionParts';
 import { ResetPasswordButton } from './ResetPasswordButton';
 
 interface CredentialsViewerProps {
@@ -92,6 +92,7 @@ export function CredentialsViewer({ projectId }: CredentialsViewerProps) {
             </Button>
           </div>
           <code className="block text-xs text-text-primary bg-bg-primary px-3 py-2 rounded mt-2 break-all">{connectionString}</code>
+          <PasswordInAddressNote />
           {!endpoint?.singleHost && (
             <div className="mt-2 space-y-2">
               {endpoint?.requireTls && endpoint.caCertificate && <CertificateHowTo projectId={projectId} />}

@@ -29,6 +29,17 @@ export interface ProjectEndpointInternal {
   connectionString: string;
 }
 
+// The lines Prisma and Drizzle need (EXC-1371), written by the control plane so Studio, the API and
+// MCP say the same. Sent only for a Postgres public port that is answering.
+export interface MigrationTools {
+  env: string;
+  prismaConfig: string;
+  drizzleConfig: string;
+  warnings: string[];
+  baseline: string;
+  needsCa: boolean;
+}
+
 // The Mongo half of a DocumentDB project. `available` is whether the gateway
 // behind the public port is serving.
 export interface ProjectMongoEndpoint {
@@ -65,6 +76,7 @@ export interface ProjectEndpoint {
   canChange?: boolean;
   // The database's own IPv6 address (EXC-925); sent only while dbipv6 is on.
   ipv6Address?: string;
+  migrationTools?: MigrationTools;
 }
 
 // The wire shape carries the Mongo half as flat fields beside the Postgres ones.
