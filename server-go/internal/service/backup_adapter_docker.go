@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -351,6 +352,10 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 	}()
 
 	size, upErr := a.uploader.Upload(ctx, a.bucket, key, pr)
+	if upErr != nil {
+		// A store that refuses reads no further, and the backup would wait for ever to hand it the rest.
+		_ = pr.CloseWithError(upErr)
+	}
 	wg.Wait()
 
 	if upErr != nil || runErr != nil {
@@ -360,7 +365,7 @@ func (a *DockerBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Da
 		_ = a.uploader.Delete(ctx, a.bucket, key)
 		record.Status = "FAILED"
 		_ = a.records.Save(ctx, record)
-		if runErr != nil {
+		if runErr != nil && (upErr == nil || !errors.Is(runErr, upErr)) {
 			return BackupRef{}, fmt.Errorf("backup runner: %w", runErr)
 		}
 		return BackupRef{}, fmt.Errorf("upload: %w", upErr)
