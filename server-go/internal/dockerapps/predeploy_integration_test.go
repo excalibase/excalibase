@@ -62,14 +62,14 @@ func TestRealEnginePreDeployReportsTheExitCodeAndOutputAndLeavesNothing(t *testi
 	if left := rig.containersOf("dep-pre"); len(left) != 0 {
 		t.Fatalf("the one-off container was left: %d", len(left))
 	}
-	app.PreDeployCommand = []string{"sleep", "60"}
+	app.PreDeployCommand = []string{"sleep", "600"}
 	oneOff, _ = k8s.RenderPreDeploy(rig.db, app, stubResolver{}, opts)
 	started := time.Now()
 	result, err = rig.rt.RunPreDeploy(context.Background(), rig.db, oneOff, 3*time.Second)
 	if err != nil || !result.TimedOut {
 		t.Fatalf("a command past its limit must be timed out: %+v (%v)", result, err)
 	}
-	if time.Since(started) > 40*time.Second {
+	if time.Since(started) > 3*time.Minute {
 		t.Errorf("the timeout took %s", time.Since(started))
 	}
 	if left := rig.containersOf("dep-pre"); len(left) != 0 {

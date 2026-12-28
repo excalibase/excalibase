@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // Longer than one wait in src/test/setup.ts, so a missing element is named instead of a test that ran out of time.
+    testTimeout: 20000,
     setupFiles: ['./src/test/setup.ts'],
     // Playwright e2e tests live under e2e/ — exclude them from the unit run.
     exclude: ['e2e/**', 'node_modules/**', 'dist/**'],

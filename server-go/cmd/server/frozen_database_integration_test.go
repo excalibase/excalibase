@@ -235,10 +235,10 @@ func (way frozenWay) send(router http.Handler, limit time.Duration) (*httptest.R
 	}
 }
 
-const frozenAnswerLimit = 6 * time.Second
+const frozenAnswerLimit = 9 * time.Second
 
 // Whatever message the database stops after, between two reads or in the middle of
-// one, every way of calling a function is answered within 6 s: 503 with
+// one, every way of calling a function is answered after one wait of 5 s, not two: 503 with
 // Retry-After, or the answer it gives anyway when the call no longer needed it.
 func TestAFrozenDatabaseNeverLeavesACallUnanswered(t *testing.T) {
 	fw := frozenSetup(t)
