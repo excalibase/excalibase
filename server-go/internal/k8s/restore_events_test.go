@@ -63,7 +63,7 @@ func heldLab(t *testing.T, copies int64) (*MockClient, *unstructured.Unstructure
 	return mock, held
 }
 
-func writes(mock *MockClient) (count int) {
+func writeCalls(mock *MockClient) (count int) {
 	for _, call := range mock.Calls {
 		if call[0] != 'G' && call[0] != 'L' {
 			count++
@@ -121,7 +121,7 @@ func requireHeldCopy(t *testing.T, mock *MockClient, name string, want, labels m
 		t.Errorf("note %q", note)
 	}
 	own := mock.CRDs[eventsNS+"/"+eventsOwn]
-	if writes(mock) != 1 || !maps.Equal(own.GetLabels(), labels) || dataOf(mock, eventsOwn)["event_scheduler"] != "" {
+	if writeCalls(mock) != 1 || !maps.Equal(own.GetLabels(), labels) || dataOf(mock, eventsOwn)["event_scheduler"] != "" {
 		t.Errorf("own settings rewritten: %v", mock.Calls)
 	}
 }
@@ -130,7 +130,7 @@ func TestThreeCopiesWriteNothing(t *testing.T) {
 	mock := NewMockClient()
 	stored(mock, ownSettings(nil))
 	got, err := HoldMySQLEvents(context.Background(), mock, clusterNaming(3, eventsOwn))
-	if err != nil || MySQLClusterSettingsName(got) != eventsOwn || writes(mock) != 0 {
+	if err != nil || MySQLClusterSettingsName(got) != eventsOwn || writeCalls(mock) != 0 {
 		t.Fatalf("reads %q, calls %v, err %v", MySQLClusterSettingsName(got), mock.Calls, err)
 	}
 }
@@ -138,7 +138,7 @@ func TestThreeCopiesWriteNothing(t *testing.T) {
 func TestThreeCopiesOnAHeldCopyReadTheOwnSettingsAgain(t *testing.T) {
 	mock, held := heldLab(t, 3)
 	got, err := HoldMySQLEvents(context.Background(), mock, held)
-	if err != nil || MySQLClusterSettingsName(got) != eventsOwn || writes(mock) != 0 {
+	if err != nil || MySQLClusterSettingsName(got) != eventsOwn || writeCalls(mock) != 0 {
 		t.Fatalf("reads %q, calls %v, err %v", MySQLClusterSettingsName(got), mock.Calls, err)
 	}
 }
@@ -147,14 +147,14 @@ func TestSettingsThatChooseForTheSchedulerAreLeft(t *testing.T) {
 	mock := NewMockClient()
 	stored(mock, ownSettings(map[string]interface{}{"event_scheduler": "ON"}))
 	got, err := HoldMySQLEvents(context.Background(), mock, clusterNaming(1, eventsOwn))
-	if err != nil || MySQLClusterSettingsName(got) != eventsOwn || writes(mock) != 0 {
+	if err != nil || MySQLClusterSettingsName(got) != eventsOwn || writeCalls(mock) != 0 {
 		t.Fatalf("reads %q, calls %v, err %v", MySQLClusterSettingsName(got), mock.Calls, err)
 	}
 
 	// A held copy is one of them: a restore that runs again writes nothing.
 	mock, held := heldLab(t, 1)
 	got, err = HoldMySQLEvents(context.Background(), mock, held)
-	if err != nil || MySQLClusterSettingsName(got) != MySQLClusterSettingsName(held) || writes(mock) != 0 {
+	if err != nil || MySQLClusterSettingsName(got) != MySQLClusterSettingsName(held) || writeCalls(mock) != 0 {
 		t.Fatalf("held again: reads %q, calls %v, err %v", MySQLClusterSettingsName(got), mock.Calls, err)
 	}
 }
@@ -227,7 +227,7 @@ func TestTheCleanupKeepsWhatAShutClusterNeeds(t *testing.T) {
 	if err := RemoveUnusedMySQLSettings(context.Background(), mock, WithRestoreShut(held)); err != nil {
 		t.Fatal(err)
 	}
-	if writes(mock) != 0 || dataOf(mock, eventsOwn) == nil {
+	if writeCalls(mock) != 0 || dataOf(mock, eventsOwn) == nil {
 		t.Errorf("calls %v", mock.Calls)
 	}
 }
