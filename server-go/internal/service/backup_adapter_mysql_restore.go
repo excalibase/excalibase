@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -152,12 +154,25 @@ func (a *MySQLBackupAdapter) runRestore(ctx context.Context, pc *provisioner.Pro
 	return restored, nil
 }
 
-// awaitCopy returns once the copy serves with everything it was to be restored to.
+// awaitCopy returns once the copy serves with everything it was to be restored to, its events on again.
 func (a *MySQLBackupAdapter) awaitCopy(ctx context.Context, copied *domain.DatabaseInstance, target mysqlRestoreTarget) error {
-	if target.tail == nil {
-		return a.mysql.AwaitRestored(ctx, a.poller, target.namespace, target.project, target.plan.Config.Instances)
+	if target.tail != nil {
+		return lateRestartKept(ctx, copied, a.loadReplayAndAdmit(ctx, copied, target.tail))
 	}
-	return a.loadReplayAndAdmit(ctx, copied, target.tail)
+	if err := a.mysql.AwaitRestored(ctx, a.poller, target.namespace, target.project, target.plan.Config.Instances); err != nil {
+		return err
+	}
+	return lateRestartKept(ctx, copied, a.eventsBack(ctx, copied, target.plan.Config.Instances))
+}
+
+// lateRestartKept lets a new project through whose data is all there and whose restart with events on is not
+// seen done: MOCO finishes it by itself, and the login is still proved before the project is handed over.
+func lateRestartKept(ctx context.Context, copied *domain.DatabaseInstance, err error) error {
+	if errors.Is(err, errOpenedUnfinished) && ctx.Err() == nil {
+		log.Printf("WARN: restore %s: %v; MOCO finishes the restart", copied.ProjectID, err)
+		return nil
+	}
+	return err
 }
 
 // createRestoredCluster creates the namespace (whose deletion compensates

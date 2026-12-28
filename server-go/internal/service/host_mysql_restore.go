@@ -182,6 +182,14 @@ func (a *HostMySQLBackupAdapter) addToArchive(ctx context.Context, archive *tar.
 	return nil
 }
 
+// hostMySQLEventsOffShell keeps the dump's events from running while the script loads and replays, and puts the
+// scheduler back however the script ends (EXC-1370). A server that restarts has it on again by itself.
+const hostMySQLEventsOffShell = `events=$("${client[@]}" --batch --skip-column-names -e "SELECT @@GLOBAL.event_scheduler")
+if [ "$events" = ON ]; then
+  trap '"${client[@]}" -e "SET GLOBAL event_scheduler = ON"' EXIT
+  "${client[@]}" -e "SET GLOBAL event_scheduler = OFF"
+fi`
+
 // hostMySQLLoadScript loads the dump into a server whose GTID history is
 // emptied first (GTID_PURGED needs that), replays the binlogs to the point,
 // and removes the copies.
@@ -190,6 +198,7 @@ func hostMySQLLoadScript(load hostMySQLLoad) string {
 	script := `set -euo pipefail
 client=(mysql --socket=` + provisioner.MySQLSocket + ` -uroot --max-allowed-packet=1073741824)
 "${client[@]}" -e "RESET BINARY LOGS AND GTIDS"
+` + hostMySQLEventsOffShell + `
 gunzip -c ` + dir + `/` + hostMySQLDumpFile + ` | "${client[@]}"
 `
 	if len(load.binlogs) > 0 {
