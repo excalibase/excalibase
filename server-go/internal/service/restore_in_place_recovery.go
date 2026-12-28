@@ -72,7 +72,11 @@ func (s *ProvisioningService) stopInterruptedRestore(ctx context.Context, projec
 	if reason == "" {
 		reason = InPlaceInterruptedReason
 	}
-	reason = withLaterRows(reason)
+	if openingMayHaveHappened(inst) {
+		reason = interruptedOpeningReason(inst)
+	} else {
+		reason = withLaterRows(reason)
+	}
 	err = s.store.RecordRestoreInterrupted(projectID, domain.RestoreStepRestoreStopped, reason)
 	if err != nil && !errors.Is(err, storage.ErrProjectNotRestoring) {
 		log.Printf("recover interrupted restore of %s: mark it stopped: %v", projectID, err)

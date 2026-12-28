@@ -51,8 +51,12 @@ func (a *K8sBackupAdapter) seeOpen(ctx context.Context, inst *domain.DatabaseIns
 // only, as the run does: the other copies take their file from the cluster.
 func (a *K8sBackupAdapter) FinishOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
 	cluster, err := readCluster(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
-	if err != nil || cluster == nil {
-		return fmt.Errorf(readClusterFailed, errOrNoCluster(err))
+	if err != nil {
+		return fmt.Errorf(readClusterFailed, err)
+	}
+	// No cluster serves nobody.
+	if cluster == nil {
+		return errNotOpened
 	}
 	// One being removed serves only until it is gone.
 	if _, shut := k8s.WithoutUnmatchedHold(cluster); shut || cluster.GetDeletionTimestamp() != nil {

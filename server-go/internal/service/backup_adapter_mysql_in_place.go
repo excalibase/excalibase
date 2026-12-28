@@ -160,8 +160,12 @@ func (a *MySQLBackupAdapter) awaitOpened(ctx context.Context, inst *domain.Datab
 // FinishOpening says whether a database a restore opened serves. See openingFinisher.
 func (a *MySQLBackupAdapter) FinishOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
 	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
-	if err != nil || cluster == nil {
-		return fmt.Errorf(readMySQLClusterFailed, errOrNoCluster(err))
+	if err != nil {
+		return fmt.Errorf(readMySQLClusterFailed, err)
+	}
+	// No cluster serves nobody.
+	if cluster == nil {
+		return errNotOpened
 	}
 	// One being removed serves only until it is gone.
 	if k8s.ShutForRestore(cluster) || cluster.GetDeletionTimestamp() != nil {

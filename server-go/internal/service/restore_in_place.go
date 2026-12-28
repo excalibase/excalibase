@@ -234,22 +234,6 @@ func namedWayBack(inst *domain.DatabaseInstance) string {
 	return inst.FailureReason
 }
 
-// holding is the project's sentence once the copy of this try exists: the
-// first good copy, and at most this newer one beside it.
-func holding(inst *domain.DatabaseInstance, copied string) string {
-	if inst.Status == string(domain.StatusActive) {
-		return fmt.Sprintf(RestoreHeldFormat, copied)
-	}
-	before, earlier, _ := strings.Cut(inst.FailureReason, restoreAlsoCopiedMark)
-	if first := firstNamedBackup(earlier); first != "" && firstNamedBackup(before) == "" {
-		before = fmt.Sprintf(RestoreHeldFormat, first)
-	}
-	if before == "" {
-		before = RestoreStoppedReason
-	}
-	return before + fmt.Sprintf(RestoreAlsoCopiedFormat, copied)
-}
-
 // namesAll reports that text holds every backup way names.
 func namesAll(text, way string) bool {
 	for _, named := range rowBackupPattern.FindAllStringSubmatch(way, -1) {
@@ -322,7 +306,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 
 	// The copy is named on the row before anything is replaced, so that no
 	// end, a restart among them, leaves it unnamed.
-	held := namedWayBack(inst)
+	held := heldUncopied(inst)
 	if rollback != nil {
 		held = holding(inst, rollback.id)
 	}
@@ -457,7 +441,7 @@ func (r *InPlaceRestore) tryCloseRun(ctx context.Context, inst *domain.DatabaseI
 	// The recovery pass takes the stop's record away, never another one in its place.
 	// The pass may also have added what it says of later rows (EXC-1286).
 	ours := (owner == run || claimed && owner == "") &&
-		(row.FailureReason == inst.FailureReason || claimed && row.FailureReason == withLaterRows(inst.FailureReason))
+		(row.FailureReason == inst.FailureReason || claimed && passWrote(row.FailureReason, inst))
 	step := row.CurrentStep == domain.RestoreStepReplacing || claimed && row.CurrentStep == domain.RestoreStepRestoreStopped
 	if !ours || !step || row.Status != string(domain.StatusRestoring) {
 		return errors.Join(errRunLost, storage.ErrProjectStatusChanged)
@@ -588,6 +572,10 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 	if err := r.stillOurs(inst); err != nil {
 		return err
 	}
+	// The first replace found it written with the replacing step.
+	if putBack {
+		r.forgetOpened(inst)
+	}
 	ctx = r.withRunGuard(ctx, inst)
 	if err := cluster.ReplaceDatabase(ctx, inst, target); err != nil {
 		return fmt.Errorf("replace database: %w", err)
@@ -713,10 +701,16 @@ func (r *InPlaceRestore) toReplacing(inst *domain.DatabaseInstance, running bool
 		return err
 	}
 	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusRestoring), domain.RestoreStepReplacing, reason
-	row.RollbackLog = inst.RollbackLog
+	// The same write says nothing is opened yet, so no death leaves an earlier restore's record at this step.
+	if row.RollbackLog, err = withNothingOpened(inst.RollbackLog); err != nil {
+		return err
+	}
 	err = r.instances.UpdateRestoreRun(row, domain.RestoreStepStoppingWrites, inst.RollbackLog)
 	if errors.Is(err, storage.ErrProjectStatusChanged) {
 		return errors.Join(errRunLost, err)
+	}
+	if err == nil {
+		inst.RollbackLog = row.RollbackLog
 	}
 	return r.recorded(inst.ProjectID, domain.StatusRestoring, err)
 }

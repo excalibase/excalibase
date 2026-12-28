@@ -25,9 +25,6 @@ import (
 func TestK3sDeleteCRDUnchanged(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if err := imagepull.EnsureLocal(ctx, testimages.K3S1316); err != nil {
-		t.Fatal(err)
-	}
 	client := k3sDynamicClient(ctx, t)
 
 	definitions := schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
@@ -87,6 +84,9 @@ func TestK3sDeleteCRDUnchanged(t *testing.T) {
 // k3sDynamicClient is a client of a k3s of its own, gone with the test.
 func k3sDynamicClient(ctx context.Context, t *testing.T) *Client {
 	t.Helper()
+	if err := imagepull.EnsureLocal(ctx, testimages.K3S1316); err != nil {
+		t.Fatal(err)
+	}
 	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
 		return k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
 	}, containerstart.Terminate)

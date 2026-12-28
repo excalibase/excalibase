@@ -48,14 +48,19 @@ func restoreSentences() map[string]struct{ sentence, then string } {
 		"RestoreOpenedUncheckedReason":  {RestoreOpenedUncheckedReason, waitsOnCustomer},
 		"RestoreOpenedUncheckedFormat":  {fmt.Sprintf(RestoreOpenedUncheckedFormat, "b-1"), waitsOnCustomer},
 		"RestorePutBackUncheckedFormat": {fmt.Sprintf(RestorePutBackUncheckedFormat, "b-1"), waitsOnCustomer},
-		"RestoreNotOpenedReason":        {RestoreNotOpenedReason, waitsOnCustomer},
-		"RestoreNotOpenedFormat":        {fmt.Sprintf(RestoreNotOpenedFormat, "b-1"), waitsOnCustomer},
-		"RestorePutBackNotOpenedFormat": {fmt.Sprintf(RestorePutBackNotOpenedFormat, "b-1"), waitsOnCustomer},
 		"RestoreUnfinishedFormat":       {fmt.Sprintf(RestoreUnfinishedFormat, "b-1"), waitsOnStaff},
 		"RestoreNotStarted":             {RestoreNotStarted, waitsOnCustomer},
 		"RestoreKeptFormat":             {fmt.Sprintf(RestoreKeptFormat, "b-1"), waitsOnStaff},
 		"RestoreCheckedCopyFormat":      {RestoreStoppedReason + fmt.Sprintf(RestoreCheckedCopyFormat, "b-2"), waitsOnCustomer},
 		"RestoreLaterRowsReason":        {fmt.Sprintf(RestoreHeldFormat, "b-1") + RestoreLaterRowsReason, waitsOnCustomer},
+
+		"RestoreOpenedUncheckedReasonBefore": {RestoreOpenedUncheckedReasonBefore, waitsOnCustomer},
+		"RestoreOpenedUncheckedFormatBefore": {fmt.Sprintf(RestoreOpenedUncheckedFormatBefore, "b-1"), waitsOnCustomer},
+		"RestoreOpeningUnknownReason":        {RestoreOpeningUnknownReason, waitsOnCustomer},
+		"RestoreOpeningUnknownFormat":        {fmt.Sprintf(RestoreOpeningUnknownFormat, "b-1"), waitsOnCustomer},
+		"RestoreNotOpenedReason":             {RestoreNotOpenedReason, waitsOnCustomer},
+		"RestoreNotOpenedFormat":             {fmt.Sprintf(RestoreNotOpenedFormat, "b-1"), waitsOnCustomer},
+		"RestorePutBackNotOpenedFormat":      {fmt.Sprintf(RestorePutBackNotOpenedFormat, "b-1"), waitsOnCustomer},
 	}
 }
 
