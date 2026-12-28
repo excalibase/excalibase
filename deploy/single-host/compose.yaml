@@ -352,7 +352,7 @@ services:
       # service account, which may only manage the three service tokens, within these lists (as the
       # Kubernetes install does, EXC-485). Keep the lists equal to bootstrap.sh's.
       BOOTSTRAP_SERVICE_PERMISSIONS: service-tokens:manage:svc-auth,service-tokens:manage:svc-graphql,service-tokens:manage:svc-s3gateway
-      SERVICE_TOKEN_CEILINGS: '{"svc-auth":["vault:read:pki/signing/*","vault:read:projects/*/credentials/auth_admin","projects:info:read","email:send","vault:read:projects/*/auth/providers/*","vault:read:projects/*/auth/captcha","vault:read:projects/*/auth/hooks","vault:read:projects/*/auth/mfa"],"svc-graphql":["vault:read:projects/*/credentials/excalibase_app","projects:info:read","policies:read"],"svc-s3gateway":["s3gateway:serve"]}'
+      SERVICE_TOKEN_CEILINGS: '{"svc-auth":["vault:read:pki/signing/*","vault:read:projects/*/credentials/auth_admin","projects:info:read","email:send","sessions:end","vault:read:projects/*/auth/providers/*","vault:read:projects/*/auth/captcha","vault:read:projects/*/auth/hooks","vault:read:projects/*/auth/mfa"],"svc-graphql":["vault:read:projects/*/credentials/excalibase_app","projects:info:read","policies:read"],"svc-s3gateway":["s3gateway:serve"]}'
       # PORT serves the other services and ignores X-Forwarded-For.
       # PUBLIC_PORT is for the edge and Studio's nginx alone: only the edge
       # network reaches it by a trusted address, and tenant containers never join it.
@@ -411,7 +411,7 @@ services:
       ACCOUNT_EMAIL_HASH_KEY: ${ACCOUNT_EMAIL_HASH_KEY:-}
       # The same ACCESS_TOKEN_TTL_SECONDS feeds auth's ACCESS_TTL, so the two cannot drift: it is how long a
       # retired signing key stays published (EXC-17).
-      SIGNING_KEY_ACCESS_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-3600}
+      SIGNING_KEY_ACCESS_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
       EXCALIBASE_SELFHEAL_ALERT_AFTER: ${EXCALIBASE_SELFHEAL_ALERT_AFTER:-5}
       # Limited trial until verified (EXC-899); off until chosen. Only the trust state exists so far; the verify flow and the limits come later.
       FEATURE_LIMITEDTRIAL: ${FEATURE_LIMITEDTRIAL:-false}
@@ -802,7 +802,7 @@ services:
       PROVISIONING_PAT_FILE: /var/run/excalibase/auth-token
       # Forgets a project's cached info and credentials the moment its owner is suspended (EXC-845).
       NATS_URL: nats://nats:4222
-      ACCESS_TTL: ${ACCESS_TOKEN_TTL_SECONDS:-3600}
+      ACCESS_TTL: ${ACCESS_TOKEN_TTL_SECONDS:-900}
       CORS_ORIGINS: "*"
       SECURE_COOKIES: "true"
       # Only the edge's network may set X-Forwarded-For (per-IP limits).

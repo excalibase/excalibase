@@ -12,8 +12,9 @@ import (
 
 const hdrIfNoneMatch = "If-None-Match"
 
-// RevokedKeys answers the engine's read of the revoked list (EXC-1221). The
-// answer carries a version, so a reread of an unchanged list is empty.
+// RevokedKeys answers the engine's read of the revoked list: the API keys
+// (EXC-1221) and, beside them, the ended app sign-ins (EXC-1325). The previous
+// engine reads "keys" alone, so a session never goes in there. The answer carries a version, so a reread of an unchanged list is empty.
 func RevokedKeys(list *revokedkeys.List) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := list.Read(r.Context())
@@ -22,7 +23,13 @@ func RevokedKeys(list *revokedkeys.List) http.HandlerFunc {
 			httpError(w, "the revoked key list cannot be read", http.StatusServiceUnavailable)
 			return
 		}
-		body, err := json.Marshal(map[string]any{"keys": rows})
+		sessions, err := list.ReadSessions(r.Context())
+		if err != nil {
+			log.Printf("ERROR: read the ended sessions: %v", err)
+			httpError(w, "the revoked key list cannot be read", http.StatusServiceUnavailable)
+			return
+		}
+		body, err := json.Marshal(map[string]any{"keys": rows, "sessions": sessions})
 		if err != nil {
 			httpError(w, "the revoked key list cannot be read", http.StatusInternalServerError)
 			return

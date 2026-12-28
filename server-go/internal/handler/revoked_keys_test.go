@@ -20,6 +20,9 @@ import (
 type revokedRows struct {
 	rows []domain.RevokedAPIKey
 	err  error
+
+	ended    []domain.EndedSession
+	endedErr error
 }
 
 func (s *revokedRows) RecordRevokedAPIKey(context.Context, domain.RevokedAPIKey) (bool, error) {
@@ -42,7 +45,7 @@ func TestRevokedKeysAnswersTheListAndNothingWhenUnchanged(t *testing.T) {
 		return rec
 	}
 	first := read("")
-	want := `{"keys":[{"projectId":"p1","keyId":4,"revokedAt":"2026-12-24T10:00:00Z"}]}`
+	want := `{"keys":[{"projectId":"p1","keyId":4,"revokedAt":"2026-12-24T10:00:00Z"}],"sessions":[]}`
 	if first.Code != http.StatusOK || first.Body.String() != want {
 		t.Fatalf("%d %s", first.Code, first.Body)
 	}
@@ -51,7 +54,7 @@ func TestRevokedKeysAnswersTheListAndNothingWhenUnchanged(t *testing.T) {
 		t.Fatalf("unchanged: %d %s", again.Code, again.Body)
 	}
 	store.rows = []domain.RevokedAPIKey{}
-	if changed := read(version); changed.Code != http.StatusOK || changed.Body.String() != `{"keys":[]}` {
+	if changed := read(version); changed.Code != http.StatusOK || changed.Body.String() != `{"keys":[],"sessions":[]}` {
 		t.Fatalf("changed: %d %s", changed.Code, changed.Body)
 	}
 	store.err = errors.New("down")
@@ -106,4 +109,17 @@ func TestARevokeThatDidNotStartSaysNothingChanged(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "nothing changed") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
+}
+
+func (s *revokedRows) RecordEndedSessions(_ context.Context, projectID string, ids []string, expiresAt, _ time.Time) error {
+	if s.endedErr != nil {
+		return s.endedErr
+	}
+	for _, id := range ids {
+		s.ended = append(s.ended, domain.EndedSession{ProjectID: projectID, SessionID: id, ExpiresAt: expiresAt})
+	}
+	return nil
+}
+func (s *revokedRows) EndedSessions(context.Context, time.Time) ([]domain.EndedSession, error) {
+	return s.ended, s.endedErr
 }

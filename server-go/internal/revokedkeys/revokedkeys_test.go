@@ -22,6 +22,8 @@ type memoryStore struct {
 	recordErr error
 	removeErr error
 	hang      bool
+	ended     []domain.EndedSession
+	endedErr  error
 }
 
 func (s *memoryStore) RecordRevokedAPIKey(_ context.Context, row domain.RevokedAPIKey) (bool, error) {

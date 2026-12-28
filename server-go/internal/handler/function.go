@@ -928,7 +928,7 @@ func (h *FunctionHandler) verifyProjectClaims(tokenStr, expectedProjectID string
 	if err := h.checkAudience(claims, expectedProjectID); err != nil {
 		return nil, err
 	}
-	if err := h.checkAPIKey(claims, expectedProjectID); err != nil {
+	if err := h.checkListed(claims, expectedProjectID); err != nil {
 		return nil, err
 	}
 	return claims, nil

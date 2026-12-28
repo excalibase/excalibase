@@ -31,6 +31,8 @@ var projectOwnedTables = []projectOwnedTable{
 	{"backfill_jobs", `DELETE FROM backfill_jobs WHERE project_id = $1`},
 	// Revoked API keys are kept for the life of the project (EXC-1292), no longer.
 	{"revoked_api_keys", `DELETE FROM revoked_api_keys WHERE project_id = $1`},
+	// Ended app sign-ins: the project's tokens go with it (EXC-1325).
+	{"ended_sessions", `DELETE FROM ended_sessions WHERE project_id = $1`},
 }
 
 // projectOwnedTable pairs a table with its constant delete statement.
