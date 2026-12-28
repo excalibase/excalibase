@@ -39,7 +39,7 @@ func (h *ProvisioningHandler) UpgradeMinorVersion(w http.ResponseWriter, r *http
 	projectID := chi.URLParam(r, "projectId")
 	inst, err := h.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return
 	}
 	if !readOptionalJSONObject(w, r) {
@@ -84,7 +84,7 @@ func (h *ProvisioningHandler) UpgradeMinorVersion(w http.ResponseWriter, r *http
 
 	got, err := h.instances.FindByProjectID(projectID)
 	if err != nil || got == nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return
 	}
 	writeJSON(w, map[string]interface{}{
@@ -109,7 +109,7 @@ func (h *ProvisioningHandler) upgradeMySQLMinor(w http.ResponseWriter, r *http.R
 	}
 	got, err := h.instances.FindByProjectID(projectID)
 	if err != nil || got == nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return
 	}
 	writeJSON(w, map[string]interface{}{

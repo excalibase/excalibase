@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"log"
 	"net/http"
 	"strconv"
@@ -114,7 +115,7 @@ func (h *ProvisioningHandler) allowCreateFor(w http.ResponseWriter, r *http.Requ
 	}
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
-		httpError(w, errProjectNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 		return false
 	}
 	return h.creates.Allow(w, r, inst.OrgID)

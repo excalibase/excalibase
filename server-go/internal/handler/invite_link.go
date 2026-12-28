@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -128,4 +129,39 @@ func (h *OrgHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"orgId": inv.OrgID, "role": inv.Role})
+}
+
+// checkRegistrationInvite validates an invite token before any account is
+// created. Without one, only the first registration or open mode may proceed:
+// an email that matches a pending invite grants nothing on its own. It reports
+// false once it has answered.
+func (h *AuthHandler) checkRegistrationInvite(ctx context.Context, w http.ResponseWriter, token, address string, firstUser bool) (string, bool) {
+	if token == "" {
+		if h.inviteOnly && !firstUser {
+			httpError(w, "registration is invite-only", http.StatusForbidden)
+			return "", false
+		}
+		return "", true
+	}
+	if h.orgStore == nil {
+		httpError(w, storage.ErrInviteInvalid.Error(), http.StatusBadRequest)
+		return "", false
+	}
+	hash := hashToken(token)
+	invite, err := awaited(ctx, func(ctx context.Context) (*domain.PendingInvite, error) {
+		return h.orgStore.FindPendingInviteByToken(ctx, hash, time.Now())
+	})
+	if err != nil {
+		writeReadRefusal(w, err, http.StatusBadRequest, storage.ErrInviteInvalid.Error(), storage.ErrInviteInvalid)
+		return "", false
+	}
+	if !strings.EqualFold(invite.Email, address) {
+		httpError(w, errInviteForAnotherAddress, http.StatusForbidden)
+		return "", false
+	}
+	if err := h.orgGuard.CheckOrg(ctx, invite.OrgID); err != nil {
+		writeOrgGuardError(w, err)
+		return "", false
+	}
+	return hash, true
 }

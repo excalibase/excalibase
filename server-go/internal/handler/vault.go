@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"maps"
 	"net/http"
@@ -187,9 +188,11 @@ func (h *VaultHandler) refuseSecretOfUnservableProject(ctx context.Context, w ht
 	if projectID == "" {
 		return false
 	}
-	inst, err := h.instances.FindByProjectID(projectID)
+	inst, err := awaited(ctx, func(context.Context) (*domain.DatabaseInstance, error) {
+		return h.instances.FindByProjectID(projectID)
+	})
 	if err != nil {
-		httpError(w, errSecretNotFound, http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errSecretNotFound)
 		return true
 	}
 	if inst == nil || domain.IsNotServable(inst.Status) {
@@ -204,8 +207,7 @@ func (h *VaultHandler) refuseSecretOfUnservableProject(ctx context.Context, w ht
 		if errors.Is(err, orgguard.ErrOrgSuspended) {
 			httpError(w, errSecretNotFound, http.StatusNotFound)
 		} else {
-			log.Printf("ERROR: suspension check for secret of %s: %v", projectID, err)
-			httpError(w, "project standing unavailable", http.StatusServiceUnavailable)
+			writeNotJudged(w, fmt.Errorf("suspension check for secret of %s: %w", projectID, err))
 		}
 		return true
 	}
@@ -581,7 +583,7 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 	if h.refuseSecretOfUnservableProject(r.Context(), w, path) {
 		return
 	}
-	data, err := h.v.Get(path)
+	data, err := awaited(r.Context(), func(context.Context) (map[string]string, error) { return h.v.Get(path) })
 	if err != nil {
 		if errors.Is(err, vault.ErrSealed) {
 			httpError(w, errVaultSealed, http.StatusServiceUnavailable)
@@ -589,6 +591,10 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, vault.ErrNotFound) {
 			httpError(w, errSecretNotFound, http.StatusNotFound)
+			return
+		}
+		if storage.IsUnavailable(err) {
+			writeNotJudged(w, err)
 			return
 		}
 		writePublicError(w, err, http.StatusInternalServerError)

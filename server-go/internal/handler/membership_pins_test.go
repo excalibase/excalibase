@@ -98,7 +98,7 @@ func TestPinMayInOrg(t *testing.T) {
 func TestPinCreditsAndBudgetAnswerMembersOnly(t *testing.T) {
 	for _, s := range pinStandings {
 		t.Run(s.name, func(t *testing.T) {
-			want := http.StatusNotFound
+			want := outsiderAnswer(s)
 			if isMember(s) {
 				want = http.StatusOK
 			}
@@ -134,11 +134,24 @@ func TestPinOrgMembershipHelpers(t *testing.T) {
 	for _, s := range pinStandings {
 		t.Run(s.name, func(t *testing.T) {
 			h := NewOrgHandler(&pinStore{standing: s}, nil)
-			if got := h.isMemberOrPlatformAdmin(pinRequest(http.MethodGet), pinOrg, pinUser); got != isMember(s) {
-				t.Fatalf("isMemberOrPlatformAdmin = %v", got)
+			w := httptest.NewRecorder()
+			if got := h.requireMember(w, pinRequest(http.MethodGet), pinOrg, pinUser); got != isMember(s) {
+				t.Fatalf("requireMember = %v", got)
+			}
+			if want := outsiderAnswer(s); !isMember(s) && w.Code != want {
+				t.Fatalf("code=%d, want %d", w.Code, want)
 			}
 		})
 	}
+}
+
+// outsiderAnswer is what somebody not found to be a member is told; a store
+// that could not say is told to try again (EXC-1375).
+func outsiderAnswer(s standing) int {
+	if s.name == "store-error" {
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusNotFound
 }
 
 func TestPinDenyOrgActionTellsOutsidersTheOrgIsGone(t *testing.T) {
@@ -146,7 +159,7 @@ func TestPinDenyOrgActionTellsOutsidersTheOrgIsGone(t *testing.T) {
 		t.Run(s.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			NewOrgHandler(&pinStore{standing: s}, nil).denyOrgAction(w, pinRequest(http.MethodGet), pinOrg, pinUser, "nope")
-			want := map[bool]int{true: http.StatusForbidden, false: http.StatusNotFound}[isMember(s)]
+			want := map[bool]int{true: http.StatusForbidden, false: outsiderAnswer(s)}[isMember(s)]
 			if w.Code != want {
 				t.Fatalf("%d, want %d", w.Code, want)
 			}
@@ -208,7 +221,7 @@ func TestPinOrgListsAndMemberList(t *testing.T) {
 		w = httptest.NewRecorder()
 		list := &pinStore{standing: s, listed: []*domain.OrgMember{{UserID: "u9", Role: "admin"}}}
 		NewOrgHandler(list, nil).ListOrgMembers(w, pinRequest(http.MethodGet))
-		wantCode := map[bool]int{true: 200, false: 404}[isMember(s)]
+		wantCode := map[bool]int{true: 200, false: outsiderAnswer(s)}[isMember(s)]
 		if w.Code != wantCode || (isMember(s) && !strings.Contains(w.Body.String(), "u9")) {
 			t.Fatalf("%s: member list %d %s", s.name, w.Code, w.Body.String())
 		}

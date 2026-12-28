@@ -192,7 +192,7 @@ func (h *SDKKeysHandler) resolve(w http.ResponseWriter, r *http.Request) (string
 	projectID := chi.URLParam(r, "projectId")
 	inst, err := h.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		httpError(w, "project not found", http.StatusNotFound)
+		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return "", "", false
 	}
 	org, err := h.orgs.FindOrgByID(r.Context(), inst.OrgID)

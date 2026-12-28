@@ -47,6 +47,10 @@ func NewWakerTokens(clientset kubernetes.Interface, namespace, serviceAccount, a
 	}
 }
 
+// ErrWakerTokenRefused is a review that answered: the token is not a waker's. A
+// review that could not be made is any other error.
+var ErrWakerTokenRefused = errors.New("not the waker's token")
+
 // WakerNode returns the server of the waker holding token.
 func (w *WakerTokens) WakerNode(ctx context.Context, token string) (string, error) {
 	key := sha256.Sum256([]byte(token))

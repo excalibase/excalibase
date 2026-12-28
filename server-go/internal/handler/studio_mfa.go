@@ -135,18 +135,11 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		token, _ = auth.ReadCookie(r, studioMFACookie)
 	}
 	ctx, now, tokenHash := r.Context(), h.now(), auth.HashToken(token)
-	userID, err := h.store.StudioMFAChallengeUser(ctx, tokenHash, now)
-	if err != nil {
-		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
+	user, ok := h.challengedUser(ctx, w, tokenHash, now)
+	if !ok {
 		return
 	}
-	// Read before the challenge is spent: an undo of a change of address after
-	// this read ends the challenge or refuses the session made below.
-	user, err := h.auth.userStore.FindUserByID(ctx, userID)
-	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
-		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
-		return
-	}
+	userID := user.ID
 	// Read before anything is counted: a vault that cannot answer is no wrong guess.
 	secret, err := h.secretFor(userID, body)
 	if err != nil {
@@ -154,8 +147,10 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Each guess is counted on the token and on the account before its code is looked at.
-	if _, err := h.store.ReserveStudioMFAChallengeAttempt(ctx, tokenHash, now, studioMFAMaxAttempts); err != nil {
-		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
+	if _, err := awaited(ctx, func(ctx context.Context) (string, error) {
+		return h.store.ReserveStudioMFAChallengeAttempt(ctx, tokenHash, now, studioMFAMaxAttempts)
+	}); err != nil {
+		refuseSignInStep(w, err)
 		return
 	}
 	if err := h.checkSecondFactor(ctx, r, userID, body, secret, now); err != nil {
@@ -163,8 +158,10 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Spent only once the code is right, and by one request only.
-	if _, err := h.store.ConsumeStudioMFAChallenge(ctx, tokenHash, now); err != nil {
-		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
+	if _, err := awaited(ctx, func(ctx context.Context) (string, error) {
+		return h.store.ConsumeStudioMFAChallenge(ctx, tokenHash, now)
+	}); err != nil {
+		refuseSignInStep(w, err)
 		return
 	}
 	raw, expiry, err := h.auth.startSession(r, w, user, sessionMethodTwoStep)
@@ -181,6 +178,32 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	writeJSON(w, response)
+}
+
+// challengedUser is the account whose sign-in waits on this interim token.
+func (h *StudioMFAHandler) challengedUser(ctx context.Context, w http.ResponseWriter, tokenHash string, now time.Time) (*domain.User, bool) {
+	userID, err := awaited(ctx, func(ctx context.Context) (string, error) {
+		return h.store.StudioMFAChallengeUser(ctx, tokenHash, now)
+	})
+	if err != nil {
+		refuseSignInStep(w, err)
+		return nil, false
+	}
+	// Read before the challenge is spent: an undo of a change of address after
+	// this read ends the challenge or refuses the session made afterwards.
+	user, err := awaited(ctx, func(ctx context.Context) (*domain.User, error) {
+		return h.auth.userStore.FindUserByID(ctx, userID)
+	})
+	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
+		refuseSignInStep(w, err)
+		return nil, false
+	}
+	return user, true
+}
+
+func refuseSignInStep(w http.ResponseWriter, err error) {
+	writeReadRefusal(w, err, http.StatusUnauthorized, msgMFAInvalidSignIn,
+		storage.ErrStudioMFAChallengeInvalid, storage.ErrUserNotFound)
 }
 
 // secretFor reads the sealed secret when a TOTP code is to be checked; a recovery code needs none, so

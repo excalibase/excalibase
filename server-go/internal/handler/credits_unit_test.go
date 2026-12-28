@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,7 +94,7 @@ func (m unitMembers) GetOrgMember(_ context.Context, orgID, userID string) (*dom
 	if orgID == m.orgID && userID == m.userID {
 		return &domain.OrgMember{OrgID: orgID, UserID: userID}, nil
 	}
-	return nil, errors.New("not a member")
+	return nil, fmt.Errorf("not a member: %w", sql.ErrNoRows)
 }
 
 // approveStepUp accepts any code: the tests of the grant's own rules are not about the second step.

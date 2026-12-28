@@ -208,9 +208,8 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	inviteHash, status, msg := h.checkRegistrationInvite(r.Context(), req.InviteToken, req.Email, isFirstUser)
-	if status != 0 {
-		httpError(w, msg, status)
+	inviteHash, ok := h.checkRegistrationInvite(r.Context(), w, req.InviteToken, req.Email, isFirstUser)
+	if !ok {
 		return
 	}
 	// The network's budget is spent only by a sign-up nothing has refused, and
@@ -848,33 +847,6 @@ func (h *AuthHandler) registrationTaken(ctx context.Context, username, email str
 	byName, _ := h.userStore.FindUserByUsername(ctx, username)
 	byEmail, _ := h.userStore.FindUserByEmail(ctx, email)
 	return byName != nil, byEmail != nil
-}
-
-// checkRegistrationInvite validates an invite token before any account is
-// created. Without one, only the first registration or open mode may proceed:
-// an email that matches a pending invite grants nothing on its own.
-func (h *AuthHandler) checkRegistrationInvite(ctx context.Context, token, address string, firstUser bool) (string, int, string) {
-	if token == "" {
-		if h.inviteOnly && !firstUser {
-			return "", http.StatusForbidden, "registration is invite-only"
-		}
-		return "", 0, ""
-	}
-	if h.orgStore == nil {
-		return "", http.StatusBadRequest, storage.ErrInviteInvalid.Error()
-	}
-	hash := hashToken(token)
-	invite, err := h.orgStore.FindPendingInviteByToken(ctx, hash, time.Now())
-	if err != nil {
-		return "", inviteErrorStatus(err), inviteErrorMessage(err)
-	}
-	if !strings.EqualFold(invite.Email, address) {
-		return "", http.StatusForbidden, errInviteForAnotherAddress
-	}
-	if err := h.orgGuard.CheckOrg(ctx, invite.OrgID); err != nil {
-		return "", http.StatusForbidden, orgguard.Message
-	}
-	return hash, 0, ""
 }
 
 // joinInvitedOrg spends the invite for the account just created. If the token
