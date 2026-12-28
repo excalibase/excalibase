@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -76,13 +77,25 @@ func (s *ProvisioningService) changeHeld(ctx context.Context, projectID, name st
 	if err := s.refuseWhileSQLIsServed(ctx, inst, string(text)); err != nil {
 		return "", err
 	}
-	// Rules go on a new switch (a left-over one would expose it unasked) and on a removal.
 	if entry == nil || !was {
-		if err := s.purgeRules(ctx, projectID, inst.DatabaseName+"."+name); err != nil {
+		if err := s.purgeRules(ctx, projectID, rulesToDrop(inst.DatabaseName, name, len(declared) == 0 && entry != nil)); err != nil {
 			return "", err
 		}
 	}
 	return string(text), s.fileHeld(ctx, inst, string(text))
+}
+
+// rulesToDrop picks the rules that go on a new switch (a left-over one would
+// expose the collection unasked) and on a removal. While nothing is live every
+// document rule is left over, as on a restored copy, and any one of them would
+// block the first switch.
+func rulesToDrop(database, name string, first bool) func(table string) bool {
+	return func(table string) bool {
+		if first {
+			return strings.HasPrefix(table, database+".")
+		}
+		return table == database+"."+name
+	}
 }
 
 // holdDocumentProject takes the lease of an active DocumentDB project.
@@ -137,8 +150,8 @@ func replaceEntry(declared []map[string]json.RawMessage, name string,
 	return next, at >= 0
 }
 
-// purgeRules removes every permission of one collection and tells the engine.
-func (s *ProvisioningService) purgeRules(ctx context.Context, projectID, table string) error {
+// purgeRules removes every permission on the tables drop picks and tells the engine.
+func (s *ProvisioningService) purgeRules(ctx context.Context, projectID string, drop func(string) bool) error {
 	purger, ok := s.documentPermissions.(documentRulePurger)
 	if !ok {
 		return ErrDocumentPermissionsUnavailable
@@ -148,7 +161,7 @@ func (s *ProvisioningService) purgeRules(ctx context.Context, projectID, table s
 		return fmt.Errorf(wrapWithCause, ErrDocumentPermissionsUnavailable, err)
 	}
 	for _, rule := range document.Tables {
-		if rule.Table != table {
+		if !drop(rule.Table) {
 			continue
 		}
 		if err := s.purgeRule(ctx, purger, projectID, rule); err != nil {

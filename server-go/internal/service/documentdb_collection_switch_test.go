@@ -302,3 +302,17 @@ func TestAVaultThatCannotWriteKeepsWhatWasDeclared(t *testing.T) {
 		t.Fatalf("declared %s", got)
 	}
 }
+
+// A restored or copied project gets the source's rules and none of its live
+// collections. A left-over rule of another collection must not block the switch.
+func TestACopyWithLeftOverRulesCanSwitchItsFirstCollectionOn(t *testing.T) {
+	h := newMongoUsersHarness(t).withEngine()
+	docs := fakePermissionDocs{mongoProject: {selectRule(ordersTable, selectAll), selectRule(itemsTable, selectAll)}}
+	h.svc.SetDocumentPermissions(docs)
+	if err := h.switchOn("orders", ownerFields); err != nil {
+		t.Fatalf("first switch on a copy: %v", err)
+	}
+	if len(docs[mongoProject]) != 0 {
+		t.Fatalf("left-over rules stay: %+v", docs[mongoProject])
+	}
+}
