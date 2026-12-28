@@ -19,11 +19,19 @@ import (
 func TestRealEngineStreamsAnAppDiskAsATar(t *testing.T) {
 	rig := newRealRig(t)
 	ctx := context.Background()
-	app := itApp("held")
+	app := rig.itApp("held")
 	if err := rig.rt.CreateAppDisk(ctx, rig.db, app, "", k8s.DiskJobOptions{Timeout: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
 	rig.writeToDisk(rig.rt.diskVolume(app.ID, 0), "echo hello > /disk/note.txt && mkdir /disk/sub && echo rows > /disk/sub/data.db")
+
+	// A reader a stopped run left on the host is not this backup's.
+	stopped, err := rig.direct.ContainerCreate(ctx, &container.Config{Image: itBusybox,
+		Labels: map[string]string{labelManaged: "true", labelComponent: componentDiskTool}}, &container.HostConfig{}, nil, nil, rig.prefix+"-stopped-reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rig.direct.ContainerRemove(ctx, stopped.ID, container.RemoveOptions{Force: true}) })
 
 	var archive bytes.Buffer
 	if err := rig.rt.StreamAppDisk(ctx, rig.db, app.ID, *app.Disk, &archive); err != nil {
@@ -38,7 +46,7 @@ func TestRealEngineStreamsAnAppDiskAsATar(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range left {
-		if c.Labels[labelComponent] == componentDiskTool {
+		if c.Labels[labelComponent] == componentDiskTool && c.Labels[labelProject] == rig.project {
 			t.Fatalf("the reader container %v is left behind", c.Names)
 		}
 	}

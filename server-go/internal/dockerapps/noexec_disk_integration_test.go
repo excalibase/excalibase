@@ -20,8 +20,8 @@ func TestRealPodmanDiskIsNoexec(t *testing.T) {
 	if !isPodman(ctx, rig) {
 		t.Skip("the per-mount noexec option is Podman's; Docker keeps the plain mount until its own route lands")
 	}
-	rig.deploy(itApp("one"), "dep-1")
-	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: filters.NewArgs(filters.Arg("label", labelApp+"=app-it"))})
+	rig.deploy(rig.itApp("one"), "dep-1")
+	list, err := rig.direct.ContainerList(ctx, container.ListOptions{Filters: filters.NewArgs(filters.Arg("label", labelApp+"="+rig.appID("it")))})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("app containers %d (%v)", len(list), err)
 	}
