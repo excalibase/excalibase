@@ -271,6 +271,22 @@ describe('mongo users', () => {
     return renderTab(<MongoUsersView project={docDb} />);
   }
 
+  test.each([
+    ['a certificate offered', 'PEM', true],
+    ['none offered', '', false],
+  ])('%s: the new user\'s string carries the encoded password and names the file only when there is one (EXC-1387)', async (_name, caCertificate, named) => {
+    vi.mocked(api.post).mockResolvedValue({ data: { username: 'etl', role: 'read', password: 'a/#?@:% b' } } as never);
+    open();
+    plane.routes['/projects/p1/db-endpoint'] = { projectId: 'p1', publicEnabled: true, available: true, host: 'h.example.test', mongo: { available: true, port: 30101 }, caCertificate };
+    await userEvent.type(await screen.findByLabelText('User name'), 'etl');
+    await userEvent.click(screen.getByRole('button', { name: 'Create user' }));
+    const secret = await screen.findByTestId('new-mongo-user');
+    await waitFor(() => expect(secret).toHaveTextContent('mongodb://etl:a%2F%23%3F%40%3A%25%20b@h.example.test:30101/'));
+    expect(secret.textContent?.includes('&tlsCAFile=p1-ca.crt')).toBe(named);
+    expect(secret).not.toHaveTextContent('.mjs');
+    expect(within(secret).queryByTestId('conn-ca-download') !== null).toBe(named);
+  });
+
   test('says when the project is not DocumentDB', async () => {
     renderTab(<MongoUsersView project={database()} />);
     expect(await screen.findByText('Mongo users are available for projects created with DocumentDB.')).toBeInTheDocument();

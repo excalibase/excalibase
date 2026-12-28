@@ -39,7 +39,7 @@ func monitoringTools() []entry {
 			"Backups are not covered: no alert here does not mean backups are fine. Read-only.", readTool, listAlerts),
 		tool("get_database_info", "The project database's disk (size, limit, used), plan, CPU, memory and tunable settings; use it when a disk fills up. No secrets. "+
 			"Kubernetes only: a database on a single host is refused. The tunable settings and the used size are Postgres only: a MySQL database reports neither.", readTool, getDatabaseInfo),
-		tool("get_db_endpoint", "Where to connect to the project's database from outside: host, port, TLS and CA certificate, and the connection string with <password> in place of the password, the same one Studio shows. A string with sslrootcert or ssl-ca needs caCertificate saved as <projectId>-ca.crt in the folder you connect from. "+
+		tool("get_db_endpoint", "Where to connect to the project's database from outside: host, port, TLS and CA certificate, and the connection string with <password> in place of the password, the same one Studio shows. A string with sslrootcert, ssl-ca or tlsCAFile needs caCertificate saved as <projectId>-ca.crt in the folder you connect from. "+
 			"There is no internal address: an app hosted on Excalibase gets DATABASE_URL injected (declare it with database_env in create_app or update_app). "+
 			"Needs Developer. Opening or closing the public port is an Admin's choice in Studio.", readTool, getDBEndpoint),
 		tool("get_auth_settings", "How the project's end users may sign in: email verification and site URL always; redirect URLs and who may sign up only while a sign-in flag "+
@@ -313,6 +313,10 @@ func (v endpointView) oneString() endpointView {
 	v.ConnectionString = withCAFile(readAddressString(chosen), v.ProjectID)
 	if v.MongoAvailable != nil && *v.MongoAvailable && v.MongoPort > 0 {
 		v.MongoString = withPasswordPlaceholder(both.MongoRequireTLS)
+		// The gateway's certificate is the project's own, so the string names it, as Studio's does (EXC-1387).
+		if v.CACertificate != "" {
+			v.MongoString += "&tlsCAFile=" + caFileName(v.ProjectID)
+		}
 	}
 	return v
 }

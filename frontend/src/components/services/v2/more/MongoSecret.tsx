@@ -2,13 +2,16 @@ import { useState } from 'react';
 import { mongoUserUri, type MongoUserCredential } from '../../../../api/mongoUsers';
 import type { ProjectEndpoint } from '../../../../api/projectEndpoint';
 import { AppsConnectionNote } from '../../../AppsConnectionNote';
+import { caFileName } from '../../../CertificateAuthority';
+import { MongoCertificate } from '../../../MongoConnect';
 
 // The Mongo addresses this credential works on: the public one, only while it is answering.
 function publicUri(cred: MongoUserCredential, endpoint: ProjectEndpoint | undefined): string | null {
   const mongo = endpoint?.mongo;
   if (!(endpoint?.publicEnabled && endpoint.available && mongo?.available && mongo.port)) return null;
   // The gateway takes TLS only; Require TLS changes Postgres alone (EXC-530).
-  return mongoUserUri(cred.username, cred.password, endpoint.host, mongo.port, true);
+  const caFile = endpoint.caCertificate ? caFileName(endpoint.projectId) : undefined;
+  return mongoUserUri(cred.username, cred.password, endpoint.host, mongo.port, true, caFile);
 }
 
 function CopyRow({ label, value }: { readonly label: string; readonly value: string }) {
@@ -39,6 +42,7 @@ export function MongoSecret({ cred, endpoint, hostsApps, onDone }: { readonly cr
       <p className="font-semibold text-ok-text">Copy the password for {cred.username} now. It will not be shown again.</p>
       <CopyRow label="Password" value={cred.password} />
       {uri && <CopyRow label="Public connection string" value={uri} />}
+      {uri && endpoint && <MongoCertificate projectId={endpoint.projectId} pem={endpoint.caCertificate} />}
       {hostsApps && <AppsConnectionNote />}
       <button type="button" className="pri self-start" onClick={onDone}>I have saved it</button>
     </section>

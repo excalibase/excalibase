@@ -61,7 +61,7 @@ const documentDBAuthMechanism = "SCRAM-SHA-256"
 // possible values, a MongoDB driver takes tls as a boolean, and a customer
 // handed the Postgres spelling has a string their driver rejects outright.
 // Verifying the chain is a separate, client-side matter — drivers take the CA
-// as a file (--tlsCAFile), not as a URI option — and the CA to put in that file
+// as a file, named by tlsCAFile in the address or as an option — and the CA to put in that file
 // is the one the endpoint API returns alongside this string.
 //
 // Like the Postgres string it carries no password. The endpoint API is a

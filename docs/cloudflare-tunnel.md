@@ -61,8 +61,10 @@ On a single host (Docker or Podman) the same template deploys the same app: no r
    mysql -h 127.0.0.1 -P 13306 -u <user> -p --ssl-mode=REQUIRED <database>
 
    # DocumentDB, MongoDB protocol: open the tunnel with --url localhost:20260
-   mongosh "mongodb://<user>:<password>@localhost:20260/?tls=true&tlsAllowInvalidHostnames=true&authMechanism=SCRAM-SHA-256&retryWrites=false"
+   mongosh "mongodb://<user>:<password>@localhost:20260/?tls=true&tlsAllowInvalidHostnames=true&authMechanism=SCRAM-SHA-256&retryWrites=false&tlsCAFile=<project>-ca.crt"
    ```
+
+   `tlsCAFile` names the certificate authority: save the field `caCertificate` of `GET /api/projects/{id}/db-endpoint` (or of the MCP tool `get_db_endpoint`) under that name in the folder you connect from. With a public port open, the Connect tab offers it as a download.
 
    `retryWrites=false` turns off automatic write retries: after a lost connection a repeated update could be applied twice. Your app gets an error instead and can check before trying again.
 
