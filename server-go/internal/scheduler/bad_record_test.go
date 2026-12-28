@@ -92,8 +92,8 @@ func TestCronRunner_AnUnreadableRecordHoldsBackOnlyItsOwnJob(t *testing.T) {
 			mock.ExpectBegin().WillReturnError(errors.New("enqueue reached"))
 		}
 		sweep, err := cr.Sweep(context.Background())
-		// Both good jobs reach their enqueue (which fails here), and the bad one is counted.
-		if err != nil || sweep.Failures != 3 {
+		// Both good jobs reach their enqueue (which fails here); the bad one is not a failure of the walk.
+		if err != nil || sweep.Failures != 2 || sweep.Next.IsZero() {
 			t.Fatalf("round %d: sweep %+v, err %v", round, sweep, err)
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {

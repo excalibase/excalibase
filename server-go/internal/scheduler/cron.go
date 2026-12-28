@@ -185,10 +185,12 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		admitted, err := cr.admissible(name, projectID, moduleName, exportName)
 		if err != nil {
 			cr.logger.Printf("scheduler: cron %s of %s, function %s, waits: %v", name, cr.projectID, moduleName, err)
-			sweep.Failures++
 			if errors.Is(err, ErrRecordUnreadable) {
+				// Not a failed walk, which due work answers with a growing wait for every job.
+				sweep.Next = earlierOf(sweep.Next, now.Add(cr.minInterval))
 				continue
 			}
+			sweep.Failures++
 			break // the jobs left are read on the sweep this one asks for
 		}
 		if !admitted {
