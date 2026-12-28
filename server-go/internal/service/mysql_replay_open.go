@@ -79,7 +79,7 @@ func stopEvents(ctx context.Context, run mysqlRunner) error {
 }
 
 // loadReplayAndAdmit keeps a new project whose restore has a replay to come closed until the replay has ended,
-// as an in-place restore is. MOCO's own load comes before this and is not covered by it.
+// as an in-place restore is. Events during MOCO's own load are kept off by the cluster's settings (mysql_restore_events.go).
 func (a *MySQLBackupAdapter) loadReplayAndAdmit(ctx context.Context, inst *domain.DatabaseInstance, tail *mysqlTail) error {
 	if err := a.writeToShut(ctx, inst, tail); err != nil {
 		return fmt.Errorf("load %s and replay: %w", k8s.MySQLClusterName(inst.Infra), err)

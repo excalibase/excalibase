@@ -214,7 +214,12 @@ func (p *MySQLProvisioner) ApplyRestoredCluster(ctx context.Context, opts k8s.My
 	if err != nil {
 		return err
 	}
-	return p.ApplyRestore(ctx, cluster, source, job)
+	// MOCO loads, and replays, with the customer's events off (EXC-1370).
+	held, err := k8s.HoldMySQLEvents(ctx, p.client, cluster)
+	if err != nil {
+		return err
+	}
+	return p.ApplyRestore(ctx, held, source, job)
 }
 
 // ApplyRestore creates cluster as one MOCO fills from source.

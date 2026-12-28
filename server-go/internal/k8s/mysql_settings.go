@@ -43,6 +43,14 @@ func RemoveUnusedMySQLSettings(ctx context.Context, kube KubeClient, cluster *un
 	if named == "" {
 		return nil
 	}
+	settings, err := NamedMySQLSettings(ctx, kube, cluster)
+	if err != nil {
+		return err
+	}
+	// A restore left this cluster shut and has to name the database's own settings again (EXC-1370).
+	if settings.GetAnnotations()[settingsBeforeRestore] != "" {
+		return nil
+	}
 	return RemoveMySQLSettings(ctx, kube, cluster.GetNamespace(), cluster.GetName()+mysqlSettingsSuffix, named)
 }
 

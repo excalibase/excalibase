@@ -132,15 +132,27 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 	if err := stopMySQLWrites(ctx, run, mysqlStopWritesSQL); err != nil {
 		return err
 	}
+	own, err := k8s.MySQLSettingsBeforeRestore(ctx, a.kube, cluster)
+	if err != nil {
+		return err
+	}
 	write := func(open clusterRewrite) error { return a.rewriteMySQLCluster(ctx, inst, open) }
-	if err := sendOpening(write, k8s.WithoutRestoreShut); err != nil {
+	if err := sendOpening(write, openWith(own)); err != nil {
 		return err
 	}
 	// From here customers write to it, so a failure is finished later and never undone (EXC-1370).
-	if err := a.mysql.AwaitRestored(ctx, a.poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster)); err != nil {
+	if err := a.awaitOpened(ctx, inst, mysqlReplicas(cluster), own != ""); err != nil {
 		return fmt.Errorf(wrappedPair, errOpenedUnfinished, err)
 	}
 	return nil
+}
+
+// awaitOpened returns once the opened database serves and, where events were held, runs them again.
+func (a *MySQLBackupAdapter) awaitOpened(ctx context.Context, inst *domain.DatabaseInstance, instances int, held bool) error {
+	if err := a.mysql.AwaitRestored(ctx, a.poller, inst.Namespace, inst.ProjectID, instances); err != nil || !held {
+		return err
+	}
+	return a.awaitEventsBack(ctx, a.poller, inst, instances)
 }
 
 // FinishOpening says whether a database a restore opened serves. See openingFinisher.
@@ -153,9 +165,17 @@ func (a *MySQLBackupAdapter) FinishOpening(ctx context.Context, inst *domain.Dat
 	if k8s.ShutForRestore(cluster) || cluster.GetDeletionTimestamp() != nil {
 		return errNotOpened
 	}
+	settings, err := k8s.NamedMySQLSettings(ctx, a.kube, cluster)
+	if err != nil {
+		return err
+	}
 	poller := a.poller
 	poller.Timeout = min(poller.Timeout, finishOpeningLimit)
-	return a.mysql.AwaitRestored(ctx, poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster))
+	if k8s.SetsScheduler(settings) {
+		return a.mysql.AwaitRestored(ctx, poller, inst.Namespace, inst.ProjectID, mysqlReplicas(cluster))
+	}
+	// Nothing is switched on here: a server still to be restarted would have events off again (EXC-1370).
+	return a.awaitEventsBack(ctx, poller, inst, mysqlReplicas(cluster))
 }
 
 // NeverOpened says the cluster there is one a restore rebuilt and admitted nobody to. See ShutDatabase.
@@ -171,46 +191,22 @@ func (a *MySQLBackupAdapter) NeverOpened(ctx context.Context, inst *domain.Datab
 // volumes are gone, and recreates it under the same name restored to target,
 // shut until AdmitCustomers.
 func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
-	raw, _ := target[mysqlRestorePointKey].(string)
-	point, err := time.Parse(time.RFC3339, raw)
+	next, err := a.prepareReplacement(ctx, inst, target)
 	if err != nil {
-		return fmt.Errorf("in-place restore %s: unreadable restore point %q", inst.ProjectID, raw)
-	}
-	// Read now, after the safety backup: its run may have made the tail MOCO's.
-	backups, marks, err := a.catalog(ctx, inst)
-	if err != nil {
-		return notReplaced(err)
-	}
-	wanted := point
-	point, tail, err := a.restoreAt(ctx, inst, backups, marks, point)
-	if err != nil {
-		return notReplaced(fmt.Errorf("in-place restore %s: %w", inst.ProjectID, err))
-	}
-	template, err := a.clusterTemplate(ctx, inst)
-	if err != nil {
-		return notReplaced(err)
-	}
-	job, err := a.inPlaceJobOpts(inst, template)
-	if err != nil {
-		return notReplaced(err)
-	}
-	// Judged again on what will really be replayed, while the database is still there.
-	memory := func() (string, error) { return a.clusterMemory(ctx, inst) }
-	if err := a.requireReplayFits(ctx, inst, backups, marks, wanted, memory); err != nil {
-		return notReplaced(err)
+		return err
 	}
 	if err := a.removeCluster(ctx, inst); err != nil {
 		return err
 	}
 	source := k8s.MySQLRestoreSource{
-		Namespace: inst.Namespace, ProjectID: inst.ProjectID, Point: point,
+		Namespace: inst.Namespace, ProjectID: inst.ProjectID, Point: next.point,
 		CredentialsSecret: k8s.MySQLBackupAccessName,
 	}
 	// Shut from the write that creates it: the dump brings the logins of its own time (EXC-1293).
-	if err := a.mysql.ApplyRestore(ctx, k8s.WithRestoreShut(freshMySQLCluster(template)), source, job); err != nil {
+	if err := a.mysql.ApplyRestore(ctx, k8s.WithRestoreShut(freshMySQLCluster(next.cluster)), source, next.job); err != nil {
 		return err
 	}
-	if err := a.writeToShut(ctx, inst, tail); err != nil {
+	if err := a.writeToShut(ctx, inst, next.tail); err != nil {
 		return err
 	}
 	if err := a.mysql.LinkBackupPolicy(ctx, inst.Namespace, inst.ProjectID); err != nil {
@@ -220,6 +216,51 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 		log.Printf("in-place restore %s: remove the saved cluster definition: %v", inst.ProjectID, err)
 	}
 	return nil
+}
+
+// mysqlReplacement is all a replace needs, worked out while the database is still there.
+type mysqlReplacement struct {
+	cluster *unstructured.Unstructured
+	job     k8s.MySQLBackupOpts
+	point   time.Time
+	tail    *mysqlTail
+}
+
+// prepareReplacement does everything that can fail before the database is removed. It removes nothing.
+func (a *MySQLBackupAdapter) prepareReplacement(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) (mysqlReplacement, error) {
+	var none mysqlReplacement
+	raw, _ := target[mysqlRestorePointKey].(string)
+	wanted, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return none, fmt.Errorf("in-place restore %s: unreadable restore point %q", inst.ProjectID, raw)
+	}
+	// Read now, after the safety backup: its run may have made the tail MOCO's.
+	backups, marks, err := a.catalog(ctx, inst)
+	if err != nil {
+		return none, notReplaced(err)
+	}
+	point, tail, err := a.restoreAt(ctx, inst, backups, marks, wanted)
+	if err != nil {
+		return none, notReplaced(fmt.Errorf("in-place restore %s: %w", inst.ProjectID, err))
+	}
+	template, err := a.clusterTemplate(ctx, inst)
+	if err != nil {
+		return none, notReplaced(err)
+	}
+	job, err := a.inPlaceJobOpts(inst, template)
+	if err != nil {
+		return none, notReplaced(err)
+	}
+	// Judged again on what will really be replayed.
+	memory := func() (string, error) { return a.clusterMemory(ctx, inst) }
+	if err := a.requireReplayFits(ctx, inst, backups, marks, wanted, memory); err != nil {
+		return none, notReplaced(err)
+	}
+	held, err := k8s.HoldMySQLEvents(ctx, a.kube, template)
+	if err != nil {
+		return none, notReplaced(err)
+	}
+	return mysqlReplacement{cluster: held, job: job, point: point, tail: tail}, nil
 }
 
 // inPlaceJobOpts sizes the restore job from the cluster it rebuilds.

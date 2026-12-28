@@ -233,6 +233,17 @@ func (lab *mocoLab) sql(ctx context.Context, t *testing.T, namespace, project st
 	return strings.TrimSpace(out)
 }
 
+// sqlOn runs a statement on one server.
+func (lab *mocoLab) sqlOn(ctx context.Context, t *testing.T, namespace, pod, statement string) string {
+	t.Helper()
+	out, err := lab.client.ExecInPodStdin(ctx, namespace, pod, provisioner.MOCOMySQLContainer,
+		[]string{"mysql", "--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile, "--batch", "--skip-column-names"}, statement+";\n")
+	if err != nil {
+		t.Fatalf("%s on %s: %v", statement, pod, err)
+	}
+	return strings.TrimSpace(out)
+}
+
 // backup runs a backup now and waits for MOCO to record it. A replica that
 // was just cloned can refuse the first job's connection, so it tries thrice.
 func (lab *mocoLab) backup(ctx context.Context, t *testing.T) {
