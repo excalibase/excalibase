@@ -20,7 +20,7 @@ interface Row {
 
 // Every collection of the database, and every declared one that is gone.
 function rowsOf(existing: readonly string[], declared: readonly string[]): Row[] {
-  return [...new Set([...existing, ...declared])].sort()
+  return [...new Set([...existing, ...declared])].sort((a, b) => a.localeCompare(b))
     .map((name) => ({ name, live: declared.includes(name), exists: existing.includes(name) }));
 }
 

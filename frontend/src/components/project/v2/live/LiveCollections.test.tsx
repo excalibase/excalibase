@@ -46,6 +46,12 @@ const openForm = async () => {
   await screen.findByTestId('live-consequences');
 };
 
+test('collections stand in the order of the alphabet, one with a capital letter among them', async () => {
+  plane.routes[EXISTING] = { collections: ['orders', 'Notes', 'apples'].map((name) => ({ name, type: 'collection' })) };
+  await open();
+  expect(screen.getAllByTestId(/^live-row-/).map((row) => row.dataset.testid)).toEqual(['live-row-apples', 'live-row-Notes', 'live-row-orders']);
+});
+
 describe('switching a collection on', () => {
   test('the sample proposes fields, secret names stay unticked, and only what is ticked is sent', async () => {
     await openForm();

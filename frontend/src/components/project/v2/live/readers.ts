@@ -17,13 +17,13 @@ export const READERS_TEXT: Record<Readers, string> = {
 };
 
 const readsEverything = (entry: TablePermissions) =>
-  entry.select !== undefined && entry.select.columns === '*' && Object.keys(entry.select.filter).length === 0 && !entry.select.limit;
+  entry.select?.columns === '*' && Object.keys(entry.select.filter).length === 0 && !entry.select.limit;
 
 export function readersOf(doc: PermissionDocument | undefined, table: string): Readers {
   const rules = (doc?.tables ?? []).filter((entry) => entry.table === table && entry.select !== undefined);
   if (rules.length === 0) return 'nobody';
   if (!rules.every(readsEverything)) return 'custom';
-  const roles = rules.map((entry) => entry.role).sort().join(',');
+  const roles = rules.map((entry) => entry.role).sort((a, b) => a.localeCompare(b)).join(',');
   const match = (['users', 'public'] as const).find((readers) => ROLES_OF[readers].join(',') === roles);
   return match ?? 'custom';
 }

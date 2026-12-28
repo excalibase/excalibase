@@ -23,7 +23,7 @@ export interface Proposal {
   readonly skipped: { readonly name: string; readonly why: string }[];
 }
 
-export const canBeDeclared = (name: string) => /^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(name);
+export const canBeDeclared = (name: string) => /^[A-Za-z]\w{0,62}$/.test(name);
 
 // Long words count anywhere in a name, short ones only as a word of it.
 const SECRET_ANYWHERE = /passw|passphrase|secret|token|api_?key|private/i;

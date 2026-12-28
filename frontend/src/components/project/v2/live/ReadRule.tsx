@@ -43,7 +43,7 @@ export function ReadRule({ projectId, table, name }: { readonly projectId: strin
   return (
     <div className="space-y-1">
       <label className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
-        Who can read
+        Who can read{' '}
         <select className="inp" aria-label={`Who can read ${name}`} value={current} disabled={set.isPending}
           onChange={(event) => choose(event.target.value as ReadersChoice)}>
           {offered.map((value) => <option key={value} value={value}>{READERS_TEXT[value]}</option>)}
