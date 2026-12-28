@@ -32,7 +32,7 @@ export function ExistingFunctions({ projectId, editingId, onEdit }: Props) {
           <li key={fn.id} className="flex items-center justify-between gap-3 py-2">
             <span className="min-w-0">
               <span className="block truncate text-text-primary">{fn.name}</span>
-              <span className="block text-xs text-text-tertiary">{fn.id} · v{fn.version} · {fn.files.length} {fn.files.length === 1 ? 'file' : 'files'}</span>
+              <span className="block text-xs text-text-tertiary">{fn.id} · v{fn.version} · {fn.broken ? <span className="text-bad-text">cannot be read</span> : `${fn.files.length} ${fn.files.length === 1 ? 'file' : 'files'}`}</span>
             </span>
             <button type="button" className="btn" data-testid={`fn-item-${fn.id}`} aria-pressed={fn.id === editingId} aria-label={`Edit ${fn.name}`} onClick={() => onEdit(fn)}>Edit</button>
           </li>

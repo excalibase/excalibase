@@ -33,8 +33,17 @@ export function FunctionDetail({ projectId, fn, invokeBase, canDevelop, onDelete
       onError: (err) => done(functionAnswer(err) ?? `Error: ${serverErrorMessage(err, 'The function did not answer')}`),
     });
   };
+  const remove = canDevelop && <button type="button" className="text-bad-text hover:underline" onClick={() => onDelete(fn.id)} aria-label="Delete function">Delete</button>;
+  if (fn.broken) {
+    return (
+      <Section id="fn-detail" title={fn.name} aside={remove}>
+        <p className="text-[13px] text-bad-text">This function&apos;s stored record cannot be read, so it does not run. Delete it, or deploy it again with its code.</p>
+        {canDevelop && <Link to={`/project/${projectId}/edge-functions`} className="btn">Deploy it again</Link>}
+      </Section>
+    );
+  }
   return (
-    <Section id="fn-detail" title={fn.name} aside={canDevelop && <button type="button" className="text-bad-text hover:underline" onClick={() => onDelete(fn.id)} aria-label="Delete function">Delete</button>}>
+    <Section id="fn-detail" title={fn.name} aside={remove}>
       {invokeBase
         ? <CopyRow label="Invoke URL" value={`${invokeBase}/${fn.id}`} />
         : <p className="text-xs text-text-secondary">This installation does not report its public API address, so no invoke URL can be shown.</p>}

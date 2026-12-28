@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -107,7 +108,7 @@ func (s *PostgresFunctionStore) get(ctx context.Context, projectID, id string) (
 	if err != nil {
 		return nil, fmt.Errorf("get function: %w", err)
 	}
-	return decodeFunction(blob)
+	return readRecord(projectID, id, blob)
 }
 
 func (s *PostgresFunctionStore) List(projectID string) ([]*Function, error) {
@@ -121,7 +122,7 @@ func (s *PostgresFunctionStore) list(ctx context.Context, projectID string) ([]*
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT doc FROM edge_functions WHERE project_id = $1 ORDER BY id`, projectID)
+		`SELECT id, doc, version, created_at, updated_at FROM edge_functions WHERE project_id = $1 ORDER BY id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list functions: %w", err)
 	}
@@ -130,11 +131,18 @@ func (s *PostgresFunctionStore) list(ctx context.Context, projectID string) ([]*
 	out := make([]*Function, 0)
 	for rows.Next() {
 		var blob []byte
-		if err := rows.Scan(&blob); err != nil {
+		var id string
+		var version int
+		var createdAt, updatedAt time.Time
+		if err := rows.Scan(&id, &blob, &version, &createdAt, &updatedAt); err != nil {
 			return nil, fmt.Errorf("scan function: %w", err)
 		}
-		fn, err := decodeFunction(blob)
-		if err != nil {
+		// One record that cannot be read is shown marked, so it costs that function only.
+		fn, err := readRecord(projectID, id, blob)
+		if errors.Is(err, ErrUnreadableRecord) {
+			fn = BrokenFunction(projectID, id)
+			fn.Version, fn.CreatedAt, fn.UpdatedAt = version, createdAt, updatedAt
+		} else if err != nil {
 			return nil, err
 		}
 		out = append(out, fn)
@@ -228,10 +236,22 @@ func (s *PostgresFunctionStore) DeleteSharedFile(projectID, path string) error {
 	return nil
 }
 
-func decodeFunction(blob []byte) (*Function, error) {
+// readRecord decodes the row's document. One that is not this function is
+// ErrUnreadableRecord; why goes to the log only, it can quote the record.
+func readRecord(projectID, id string, blob []byte) (*Function, error) {
 	var fn Function
-	if err := json.Unmarshal(blob, &fn); err != nil {
-		return nil, fmt.Errorf("unmarshal function: %w", err)
+	err := json.Unmarshal(blob, &fn)
+	switch {
+	case err != nil:
+	case fn.ID != id || fn.ProjectID != projectID:
+		err = errors.New("the document does not name this function of this project")
+	case len(fn.Files) == 0: // Save never stores one
+		err = errors.New("the document has no files")
 	}
+	if err != nil {
+		log.Printf("WARN: function %s/%s: unreadable record: %q", projectID, id, err.Error())
+		return nil, ErrUnreadableRecord
+	}
+	fn.Broken = false
 	return &fn, nil
 }

@@ -152,6 +152,16 @@ func TestRuntimeClientDelete(t *testing.T) {
 	}
 }
 
+func TestRuntimeClientDelete_OnlyWhatIsGoneIsDeleted(t *testing.T) {
+	for status, gone := range map[int]bool{http.StatusOK: true, http.StatusNotFound: true, http.StatusForbidden: false, http.StatusServiceUnavailable: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		if err := NewRuntimeClient(srv.URL, "").Delete(context.Background(), "fn"); (err == nil) != gone {
+			t.Errorf("%d: %v", status, err)
+		}
+		srv.Close()
+	}
+}
+
 func TestRuntimeClientInvokeInvalidJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(testContentType, testAppJSON)
