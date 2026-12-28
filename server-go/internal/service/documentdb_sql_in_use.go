@@ -18,11 +18,10 @@ import (
 var ErrSQLStillServed = errors.New("this project's API still serves SQL")
 
 const (
-	sqlTableMark   = "table:"
-	maxSQLShown    = 20
-	sqlListBudget  = 30 * time.Second
-	sqlInUseAdvice = "The first collection takes them out of the API. Drop or move your own tables and untrack " +
-		"your functions, or keep the documents in a separate project"
+	sqlTableMark  = "table:"
+	maxSQLShown   = 20
+	sqlListBudget = 30 * time.Second
+	ownAdvice     = "Drop or move your own tables and untrack your functions, or keep the documents in a separate project"
 	// edgeTablePrefix is the schema an edge function's declared tables are made in.
 	edgeTablePrefix = "nosql."
 	edgeAdvice      = "Tables an edge function made hold its data: keep the documents in a separate project"
@@ -30,14 +29,15 @@ const (
 
 // sqlTablesSQL lists what the engine would serve as SQL: tables and views of
 // the customer's own schemas. The platform's schemas and what an extension
-// owns are not the customer's.
+// owns are not the customer's. Edge functions' tables come first, so the cut
+// never hides that there is one.
 var sqlTablesSQL = `SELECT '` + sqlTableMark + `' || n.nspname || '.' || c.relname
 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r','p','v','m','f')
 AND n.nspname NOT IN ('auth','excalibase','information_schema','cron')
 AND NOT starts_with(n.nspname,'pg_') AND NOT starts_with(n.nspname,'excalibase_') AND NOT starts_with(n.nspname,'documentdb_')
 AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
-ORDER BY 1 LIMIT 21`
+ORDER BY n.nspname <> 'nosql', 1 LIMIT 21`
 
 // DocumentLiveCheck is what Studio asks before it offers the switch.
 type DocumentLiveCheck struct {
@@ -48,6 +48,8 @@ type DocumentLiveCheck struct {
 	EdgeTables    []string `json:"edgeTables"`
 	SQLFunctions  []string `json:"sqlFunctions"`
 	RealtimeSetUp bool     `json:"realtimeSetUp"`
+	// Advice is what to do about what stands in the way; empty when nothing does.
+	Advice string `json:"advice"`
 }
 
 // DocumentLiveCheck reads what stands in the way of live collections.
@@ -72,6 +74,7 @@ func (s *ProvisioningService) DocumentLiveCheck(ctx context.Context, projectID s
 	if check.SQLFunctions, err = s.trackedFunctions(ctx, inst.ProjectID); err != nil {
 		return check, err
 	}
+	check.Advice = sqlAdvice(check.SQLTables, check.SQLFunctions, check.EdgeTables)
 	primary, err := s.currentPrimary(ctx, inst)
 	if err != nil {
 		return check, err
@@ -157,24 +160,33 @@ func (s *ProvisioningService) refuseWhileSQLIsServed(ctx context.Context, inst *
 
 func sqlStillServed(tables, functions []string) error {
 	own, edge := splitEdgeTables(tables)
-	var found, advice []string
+	var found []string
 	if len(own) > 0 {
 		found = append(found, "tables "+shown(own))
 	}
 	if len(functions) > 0 {
 		found = append(found, "functions "+shown(functions))
 	}
-	if len(found) > 0 {
-		advice = append(advice, sqlInUseAdvice)
-	}
 	if len(edge) > 0 {
 		found = append(found, "tables an edge function made "+shown(edge))
-		advice = append(advice, edgeAdvice)
 	}
 	if len(found) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s. %s", ErrSQLStillServed, strings.Join(found, "; "), strings.Join(advice, ". "))
+	return fmt.Errorf("%w: %s. The first collection takes them out of the API. %s",
+		ErrSQLStillServed, strings.Join(found, "; "), sqlAdvice(own, functions, edge))
+}
+
+// sqlAdvice is the one place that says what to do about what blocks the first
+// collection. An edge function's table blocks whatever else is dropped.
+func sqlAdvice(own, functions, edge []string) string {
+	switch {
+	case len(edge) > 0:
+		return edgeAdvice
+	case len(own)+len(functions) > 0:
+		return ownAdvice
+	}
+	return ""
 }
 
 func shown(names []string) string {

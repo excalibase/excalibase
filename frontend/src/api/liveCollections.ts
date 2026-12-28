@@ -16,6 +16,8 @@ export interface LiveCheck {
   edgeTables: string[];
   sqlFunctions: string[];
   realtimeSetUp: boolean;
+  /** the server's words on what to do about what stands in the way; empty when nothing does. */
+  advice: string;
 }
 
 const base = (projectId: string) => `/provision/${encodeURIComponent(projectId)}/documentdb`;

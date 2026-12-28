@@ -54,8 +54,7 @@ function Blocked({ check }: { readonly check: LiveCheck }) {
       <p className="font-semibold">Live collections cannot be switched on yet: this project&apos;s API still serves SQL.</p>
       <SqlInUse check={check} />
       <p>The first collection would take all of these out of the API.</p>
-      {check.sqlTables.length + check.sqlFunctions.length > 0 && <p>Drop or move your own tables and untrack your functions, or keep your documents in a separate project.</p>}
-      {check.edgeTables.length > 0 && <p>With an edge function&apos;s tables, keep your documents in a separate project.</p>}
+      <p>{check.advice}.</p>
     </div>
   );
 }

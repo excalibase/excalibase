@@ -16,7 +16,7 @@ const EXISTING = '/projects/p1/documentdb/databases/app/collections';
 const SAMPLE = `${EXISTING}/orders/sample`;
 const RULES = '/provision/p1/permissions/';
 const READERS = `${BASE}/collections/orders/readers/`;
-const check = (extra = {}) => ({ database: 'app', sqlTables: [], edgeTables: [], sqlFunctions: [], realtimeSetUp: true, ...extra });
+const check = (extra = {}) => ({ database: 'app', sqlTables: [], edgeTables: [], sqlFunctions: [], realtimeSetUp: true, advice: '', ...extra });
 const full = (role: string) => ({ table: 'app.orders', role, select: { filter: {}, columns: '*' } });
 const refusal = (status: number, error: string) => Object.assign(new Error('x'), { response: { status, data: { error } } });
 
@@ -421,6 +421,115 @@ describe('switching off the last live collection', () => {
   test('without a table the form still says how to add a field', async () => {
     await openForm();
     expect(screen.getByTestId('live-consequences')).toHaveTextContent('switch off, then on again');
+  });
+});
+
+// What the box advises is the server's sentence: Studio words none of its own.
+describe('the box that says why collections cannot be switched on', () => {
+  const OWN = 'Drop or move your own tables and untrack your functions, or keep the documents in a separate project';
+  const EDGE = 'Tables an edge function made hold its data: keep the documents in a separate project';
+  const mixes = [
+    ['own tables only', { sqlTables: ['public.customers'], advice: OWN }],
+    ['tracked functions only', { sqlFunctions: ['public.total'], advice: OWN }],
+    ['an edge function table only', { edgeTables: ['nosql.todos'], advice: EDGE }],
+    ['own and edge function tables', { sqlTables: ['public.customers'], edgeTables: ['nosql.todos'], advice: EDGE }],
+    ['a function and an edge function table', { sqlFunctions: ['public.total'], edgeTables: ['nosql.todos'], advice: EDGE }],
+  ] as const;
+  const advisesOnly = (box: HTMLElement, advice: string) => {
+    expect(box).toHaveTextContent(advice);
+    if (advice === EDGE) expect(box).not.toHaveTextContent(/drop|move your|untrack/i);
+  };
+
+  test.each(mixes)('with %s, before the first switch', async (_, found) => {
+    plane.routes[CHECK] = check(found);
+    await open();
+    advisesOnly(screen.getByTestId('live-blocked'), found.advice);
+  });
+
+  test.each(mixes)('with %s, after the last live collection was switched off', async (_, found) => {
+    live();
+    plane.routes[CHECK] = check(found);
+    vi.mocked(api.delete).mockImplementation((async () => {
+      plane.routes[DECLARED] = { collections: [] };
+      return { data: {} };
+    }) as never);
+    await open();
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch off' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+    advisesOnly(await screen.findByTestId('live-blocked'), found.advice);
+  });
+
+  test('a table made between the check and the click: the server\'s refusal is shown, then the box', async () => {
+    const said = `this project's API still serves SQL: tables an edge function made nosql.todos. ${EDGE}`;
+    vi.mocked(api.put).mockImplementation((async () => {
+      plane.routes[CHECK] = check({ edgeTables: ['nosql.todos'], advice: EDGE });
+      throw refusal(409, said);
+    }) as never);
+    await openForm();
+    await userEvent.click(screen.getByRole('button', { name: 'Switch on' }));
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    advisesOnly(await screen.findByTestId('live-blocked'), EDGE);
+  });
+});
+
+describe('switching off and on again beside tables', () => {
+  const both = { sqlTables: ['public.customers'], edgeTables: ['nosql.todos'] };
+  const offAndConfirm = async () => {
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch off' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+  };
+
+  test('with a second collection live, on again is offered and nothing is said to block', async () => {
+    plane.routes[DECLARED] = { collections: [{ name: 'orders' }, { name: 'notes' }] };
+    plane.routes[CHECK] = check(both);
+    vi.mocked(api.delete).mockImplementation((async () => {
+      plane.routes[DECLARED] = { collections: [{ name: 'notes' }] };
+      return { data: {} };
+    }) as never);
+    await open();
+    await offAndConfirm();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Switch on orders' })).toBeEnabled());
+    expect(screen.queryByTestId('live-blocked')).not.toBeInTheDocument();
+  });
+
+  test('the API access page warns the same way and gives no drop advice', async () => {
+    live();
+    plane.routes[CHECK] = check(both);
+    renderTab(<DocumentApiAccess projectId="p1"><p>sql rules</p></DocumentApiAccess>, '/project/p1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch off orders' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('public.customers');
+    expect(dialog).toHaveTextContent('nosql.todos');
+    expect(dialog).not.toHaveTextContent(/drop|move your|untrack/i);
+  });
+
+  test('after a failed read and "Try again", asking again names what was made meanwhile', async () => {
+    live();
+    await open();
+    plane.failing.add(CHECK);
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off orders' }));
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    plane.failing.clear();
+    plane.routes[CHECK] = check({ sqlTables: ['public.late'] });
+    await userEvent.click(retry);
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch off orders' }));
+    expect(await screen.findByTestId('last-off-warning')).toHaveTextContent('public.late');
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  test.each(['developer', 'viewer'])('a %s gets no switch and no advice, and the check is not asked', async (role) => {
+    plane.role = role;
+    plane.routes[CHECK] = check(both);
+    renderTab(<RealtimeV2 />, '/project/p1');
+    await settle();
+    await settle();
+    expect(screen.queryByRole('button', { name: /^Switch (off|on) / })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('live-blocked')).not.toBeInTheDocument();
+    expect(calledWith('live-check')).toBe(false);
   });
 });
 
