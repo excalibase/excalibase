@@ -56,14 +56,8 @@ func TestFindByOrgsKeepsItsOrderWhenAStatusChanges(t *testing.T) {
 	for _, status := range []string{"ACTIVE", "PAUSING", "PAUSED", "RESUMING", "ACTIVE"} {
 		mustExec(t, s, `UPDATE database_instances SET status = $2 WHERE project_id = $1`, want[3], status)
 
-		found, err := s.FindByOrgs([]string{"org-a"})
-
-		got := []string{}
-		for _, inst := range found {
-			got = append(got, inst.ProjectID)
-		}
-		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("with one database %s the list is %v, want %v (%v)", status, got, want, err)
+		if got := listedIDs(t, s, "org-a"); !slices.Equal(got, want) {
+			t.Errorf("with one database %s the list is %v, want %v", status, got, want)
 		}
 	}
 }
@@ -98,4 +92,44 @@ func TestServicesOfOrgListsAppsAndSitesToo(t *testing.T) {
 	if err != nil || !slices.Equal(got[container], alone) {
 		t.Fatalf("the org read %v and the project read %v differ (%v)", got[container], alone, err)
 	}
+}
+
+// Four databases created at the same moment and four without a time: the oldest first, those without a time last,
+// equal ones by id, whatever happens to one of them.
+func TestFindByOrgsKeepsOneOrderForEqualAndEmptyTimes(t *testing.T) {
+	s := testStore(t)
+	want := []string{"z-first", "a-equal", "b-equal", "c-equal", "d-equal", "a-none", "b-none", "c-none", "d-none"}
+	seconds := map[string]any{"z-first": 100}
+	for _, id := range want[1:5] {
+		seconds[id] = 5000
+	}
+	for _, id := range []string{"d-none", "b-equal", "z-first", "a-none", "d-equal", "c-none", "a-equal", "b-none", "c-equal"} {
+		if err := s.Create(&domain.DatabaseInstance{ProjectID: id, ProjectName: id, OrgID: "org-a", DBType: domain.PostgreSQL,
+			Tier: domain.Free, Namespace: "org-a-" + id, Status: "ACTIVE"}); err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, s, `UPDATE database_instances SET created_at = to_timestamp($2::float8) WHERE project_id = $1`, id, seconds[id])
+	}
+
+	for _, changed := range []string{"b-equal", "c-none"} {
+		for _, status := range []string{"ACTIVE", "PAUSING", "PAUSED", "ACTIVE"} {
+			mustExec(t, s, `UPDATE database_instances SET status = $2 WHERE project_id = $1`, changed, status)
+			if got := listedIDs(t, s, "org-a"); !slices.Equal(got, want) {
+				t.Errorf("with %s %s the list is %v, want %v", changed, status, got, want)
+			}
+		}
+	}
+}
+
+func listedIDs(t *testing.T, s *Store, org string) []string {
+	t.Helper()
+	found, err := s.FindByOrgs([]string{org})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, inst := range found {
+		ids = append(ids, inst.ProjectID)
+	}
+	return ids
 }
