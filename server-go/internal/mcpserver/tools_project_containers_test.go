@@ -40,6 +40,11 @@ func (containerStore) ServicesOfProject(context.Context, string) ([]domain.Proje
 	return []domain.ProjectService{{Kind: domain.ServiceDatabase, ID: "proj-db000001", Name: "main", Status: "ACTIVE"}}, nil
 }
 
+func (s containerStore) ServicesOfOrg(ctx context.Context, _ string) (map[string][]domain.ProjectService, error) {
+	services, err := s.ServicesOfProject(ctx, testContainer)
+	return map[string][]domain.ProjectService{testContainer: services}, err
+}
+
 type containerOrgs struct{}
 
 func (containerOrgs) GetOrgMember(context.Context, string, string) (*domain.OrgMember, error) {
