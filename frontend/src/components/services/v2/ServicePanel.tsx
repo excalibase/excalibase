@@ -3,6 +3,7 @@ import type { DatabaseInstance } from '../../../types';
 import { Spinner } from '../../containers/ContainerBits';
 import { LazyPart } from '../../ui/v2/LazyPart';
 import { DatabasePanel } from './DatabasePanel';
+import { PanelCloseButton } from './PanelFrame';
 import type { ServiceRef } from './panelState';
 
 // These panels are fetched when their kind of service is first opened. The database panel comes with
@@ -25,7 +26,12 @@ interface ServicePanelProps {
 // The side panel of the selected service. Each tab shows the page or component
 // the service already has; this only arranges them.
 export function ServicePanel(props: ServicePanelProps) {
-  const waiting = <div className="min-w-0 flex-1 border-l border-border-primary bg-bg-secondary px-5 pt-[18px]"><Spinner /></div>;
+  const waiting = (
+    <div className="flex min-w-0 flex-1 items-start justify-between gap-3 border-l border-border-primary bg-bg-secondary px-5 pt-[18px]">
+      <Spinner />
+      <PanelCloseButton onClose={props.onClose} />
+    </div>
+  );
   return (
     <LazyPart fallback={waiting}>
       <PanelOfKind {...props} />
