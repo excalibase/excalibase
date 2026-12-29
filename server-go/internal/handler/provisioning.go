@@ -286,12 +286,6 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	allInstances, err := h.svc.GetAllInstances()
-	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
-		return
-	}
-
 	// The list is the caller's own projects, whatever their platform role: a
 	// platform admin is a customer of every org but their own, and reaches
 	// other customers' projects through the admin console only (EXC-757). This
@@ -301,7 +295,16 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	filtered, err := h.visibleInstances(r.Context(), user.ID, allInstances)
+	var readErr error
+	filtered, err := h.visibleInstances(r.Context(), user.ID, func(orgIDs []string) ([]*domain.DatabaseInstance, error) {
+		var all []*domain.DatabaseInstance
+		all, readErr = h.svc.InstancesOfOrgs(orgIDs)
+		return all, readErr
+	})
+	if readErr != nil {
+		writePublicError(w, readErr, http.StatusInternalServerError)
+		return
+	}
 	if err != nil {
 		writeListError(w, err, http.StatusInternalServerError, "failed to list projects")
 		return
