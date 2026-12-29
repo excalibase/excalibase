@@ -3,8 +3,10 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/docker/docker/api/types/container"
@@ -25,6 +27,24 @@ func TestDockerRunnerTakesTheBaseBackupWithAFastCheckpoint(t *testing.T) {
 	}
 	if !slices.Contains(fake.cmdSeen, "--checkpoint=fast") || fake.cmdSeen[0] != "pg_basebackup" {
 		t.Fatalf("cmd %v", fake.cmdSeen)
+	}
+}
+
+// The tar of a pg_basebackup that failed halfway is incomplete: it must never pass for a backup.
+func TestDockerRunnerRefusesABaseBackupThatExitsWithAnError(t *testing.T) {
+	runner := &DockerBackupRunner{sdk: &fakeDockerSDK{stdout: []byte("half a tar"), stderr: []byte("no space left"), exitCode: 1}}
+	err := runner.BasebackupTo(context.Background(), &domain.DatabaseInstance{ProjectID: "p1", Namespace: "c1"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "pg_basebackup exited 1") {
+		t.Fatalf("a failed base backup answered %v", err)
+	}
+}
+
+func TestDockerRunnerRefusesABaseBackupItCannotRead(t *testing.T) {
+	lost := errors.New("connection lost")
+	runner := &DockerBackupRunner{sdk: &fakeDockerSDK{attachErr: lost}}
+	err := runner.BasebackupTo(context.Background(), &domain.DatabaseInstance{ProjectID: "p1", Namespace: "c1"}, &bytes.Buffer{})
+	if !errors.Is(err, lost) {
+		t.Fatalf("an unread base backup answered %v", err)
 	}
 }
 

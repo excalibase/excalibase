@@ -67,9 +67,9 @@ func putSecret(v *vault.Vault) http.HandlerFunc {
 func requireToken(tokens []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			got := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+			got, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 			for _, token := range tokens {
-				if got == token {
+				if bearer && got == token {
 					next.ServeHTTP(w, req)
 					return
 				}
