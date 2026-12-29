@@ -101,7 +101,8 @@ func (s *Store) admitAddedDatabase(ctx context.Context, tx *sql.Tx, inst *domain
 		return planbudget.Size{}, 0, nil
 	}
 	adding := planbudget.ReservedDatabase(planbudget.Database{Status: status, PerCopy: perCopy, Copies: copies})
-	err = s.budget.Admit(ctx, tx, orgID, func(ctx context.Context) (planbudget.Size, error) {
+	database := newDatabaseOf(inst.Tier, perCopy, copies)
+	err = s.budget.AdmitNewDatabase(ctx, tx, orgID, &database, func(ctx context.Context) (planbudget.Size, error) {
 		row, err := readReservedRow(ctx, tx, inst.ProjectID)
 		if err != nil || row.copies > 0 {
 			return planbudget.Size{}, err

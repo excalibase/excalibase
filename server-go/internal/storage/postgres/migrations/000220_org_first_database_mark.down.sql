@@ -1,0 +1,1 @@
+-- The marks go with the column, which the down migration of 000218 drops; there is nothing to undo here.

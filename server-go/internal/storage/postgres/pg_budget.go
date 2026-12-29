@@ -26,11 +26,20 @@ type reservedRow struct {
 
 // held is what the row reserves now.
 func (r reservedRow) held() planbudget.Size {
+	return planbudget.ReservedDatabase(planbudget.Database{Status: r.status, PerCopy: r.perCopyNow(), Copies: r.copies})
+}
+
+// perCopyNow is one copy's size, the disk as last resized.
+func (r reservedRow) perCopyNow() planbudget.Size {
 	perCopy := r.perCopy
 	if disk, err := planbudget.ParseBytes(r.storageSize); err == nil && r.storageSize != "" {
 		perCopy.DiskBytes = disk
 	}
-	return planbudget.ReservedDatabase(planbudget.Database{Status: r.status, PerCopy: perCopy, Copies: r.copies})
+	return perCopy
+}
+
+func newDatabaseOf(tier domain.TierType, perCopy planbudget.Size, copies int64) planbudget.NewDatabase {
+	return planbudget.NewDatabase{Tier: tier, DiskBytes: perCopy.DiskBytes, Copies: copies}
 }
 
 // readReservedRow locks and reads the project's row; the caller holds the org lock.
@@ -138,7 +147,8 @@ func (s *Store) admitInsert(ctx context.Context, tx *sql.Tx, inst *domain.Databa
 		copies = 0
 	}
 	held := planbudget.ReservedDatabase(planbudget.Database{Status: inst.Status, PerCopy: perCopy, Copies: copies})
-	if err := s.budget.Admit(ctx, tx, inst.OrgID, func(context.Context) (planbudget.Size, error) { return held, nil }); err != nil {
+	database := newDatabaseOf(inst.Tier, perCopy, copies)
+	if err := s.budget.AdmitNewDatabase(ctx, tx, inst.OrgID, &database, func(context.Context) (planbudget.Size, error) { return held, nil }); err != nil {
 		return err
 	}
 	if err := insertInstance(tx, inst, containerID); err != nil {
@@ -150,13 +160,16 @@ func (s *Store) admitInsert(ctx context.Context, tx *sql.Tx, inst *domain.Databa
 // admitStatusChange admits the growth a status change causes: a paused database
 // that resumes takes its CPU and memory back.
 func (s *Store) admitStatusChange(ctx context.Context, tx *sql.Tx, orgID string, inst *domain.DatabaseInstance) error {
-	return s.budget.Admit(ctx, tx, orgID, func(ctx context.Context) (planbudget.Size, error) {
+	// A failed database holds nothing, so leaving FAILED makes it anew (the single-host retry).
+	var database planbudget.NewDatabase
+	return s.budget.AdmitNewDatabase(ctx, tx, orgID, &database, func(ctx context.Context) (planbudget.Size, error) {
 		row, err := readReservedRow(ctx, tx, inst.ProjectID)
 		if err != nil {
 			return planbudget.Size{}, err
 		}
 		after := row
 		after.status = inst.Status
+		database = newDatabaseOf(domain.TierType(row.tier), after.perCopyNow(), row.copies)
 		return after.held().Sub(row.held()), nil
 	})
 }

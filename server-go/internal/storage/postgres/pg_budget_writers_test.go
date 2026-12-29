@@ -208,7 +208,7 @@ var mustAdmit = map[string]bool{
 	"apphost/postgres_deploy_store.go:RecordResize":                       true,
 }
 
-var admissionCalls = map[string]bool{"Admit": true, "admitApp": true, "admitInsert": true, "admitStatusChange": true, "admitDiskChange": true, "admitDeploy": true, "admitResize": true, "updateAdmitted": true, "admitAddedDatabase": true}
+var admissionCalls = map[string]bool{"Admit": true, "AdmitNewDatabase": true, "admitApp": true, "admitInsert": true, "admitStatusChange": true, "admitDiskChange": true, "admitDeploy": true, "admitResize": true, "updateAdmitted": true, "admitAddedDatabase": true}
 
 // admittingHelpers are shared writers that hold the gate call for their callers. A caller counts as reaching the
 // gate through one only while the helper itself calls the gate, so removing it from the helper fails the helper and
