@@ -39,3 +39,63 @@ func TestFindByOrgsAnswersOnlyThoseOrgs(t *testing.T) {
 		}
 	}
 }
+
+func TestFindByOrgsKeepsItsOrderWhenAStatusChanges(t *testing.T) {
+	s := testStore(t)
+	want := []string{}
+	for i := range 9 {
+		id := string(rune('i'-i)) + "-db"
+		want = append(want, id)
+		if err := s.Create(&domain.DatabaseInstance{ProjectID: id, ProjectName: id, OrgID: "org-a", DBType: domain.PostgreSQL,
+			Tier: domain.Free, Namespace: "org-a-" + id, Status: "ACTIVE"}); err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, s, `UPDATE database_instances SET created_at = to_timestamp($2) WHERE project_id = $1`, id, 1000+i)
+	}
+
+	for _, status := range []string{"ACTIVE", "PAUSING", "PAUSED", "RESUMING", "ACTIVE"} {
+		mustExec(t, s, `UPDATE database_instances SET status = $2 WHERE project_id = $1`, want[3], status)
+
+		found, err := s.FindByOrgs([]string{"org-a"})
+
+		got := []string{}
+		for _, inst := range found {
+			got = append(got, inst.ProjectID)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("with one database %s the list is %v, want %v (%v)", status, got, want, err)
+		}
+	}
+}
+
+func TestServicesOfOrgListsAppsAndSitesToo(t *testing.T) {
+	s := testStore(t)
+	if err := s.Create(&domain.DatabaseInstance{ProjectID: "db-1", ProjectName: "db-1", OrgID: "org-a", DBType: domain.PostgreSQL,
+		Tier: domain.Free, Namespace: "org-a-db-1", Status: "ACTIVE"}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, s, `INSERT INTO apps (project_id, id, name, status, version, doc, container_id, created_at)
+		VALUES ('db-1', 'a1', 'api', 'RUNNING', 1, '{"tier":"FREE","replicas":1}'::jsonb,
+		(SELECT container_id FROM database_instances WHERE project_id = 'db-1'), now())`)
+	mustExec(t, s, `INSERT INTO sites (id, project_id, name, hostname, created_by, container_id)
+		VALUES ('s1', 'db-1', 'web', 'h.services.test', 'u-1', (SELECT container_id FROM database_instances WHERE project_id = 'db-1'))`)
+	var container string
+	if err := s.db.QueryRow(`SELECT container_id FROM database_instances WHERE project_id = 'db-1'`).Scan(&container); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.ServicesOfOrg(t.Context(), "org-a")
+
+	kinds := []string{}
+	for _, service := range got[container] {
+		kinds = append(kinds, string(service.Kind)+" "+service.Name)
+	}
+	slices.Sort(kinds)
+	if err != nil || !slices.Equal(kinds, []string{"app api", "database db-1", "site web"}) {
+		t.Fatalf("the project holds %v (%v)", kinds, err)
+	}
+	alone, err := s.ServicesOfProject(t.Context(), container)
+	if err != nil || !slices.Equal(got[container], alone) {
+		t.Fatalf("the org read %v and the project read %v differ (%v)", got[container], alone, err)
+	}
+}
