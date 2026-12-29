@@ -28,7 +28,7 @@ interface ServicePanelProps {
 export function ServicePanel(props: ServicePanelProps) {
   const waiting = (
     <div className="flex min-w-0 flex-1 items-start justify-between gap-3 border-l border-border-primary bg-bg-secondary px-5 pt-[18px]">
-      <Spinner />
+      <div className="min-w-0 flex-1"><Spinner /></div>
       <PanelCloseButton onClose={props.onClose} />
     </div>
   );

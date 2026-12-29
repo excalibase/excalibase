@@ -138,3 +138,15 @@ test('a panel that failed opens again without a reload once the network is back'
   await expect(page.getByRole('region', { name: 'api panel' })).toBeVisible();
   await expectSamePage(page);
 });
+
+test('a panel still waiting for its file shows that it is loading and can be closed', async ({ page }) => {
+  await openStudio(page, '/project/p1', { savesData: true });
+  await page.route(APP_PANEL, () => undefined); // never answers
+  await page.getByRole('region', { name: 'Services canvas' }).getByRole('link', { name: /^api/ }).first().click();
+  await expect(page.getByRole('status', { name: 'Loading' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Close panel' }).click();
+
+  await expect(page.getByRole('region', { name: 'Services canvas' })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Loading' })).toHaveCount(0);
+});
