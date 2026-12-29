@@ -27,8 +27,8 @@ func NewDockerStreamer(c *client.Client) *DockerStreamer {
 	return &DockerStreamer{sdk: &realDockerSDK{c: c}}
 }
 
-// streamExitWait bounds the wait for an exec's exit code once its output ended.
-const streamExitWait = 30 * time.Second
+// streamExitWait bounds the wait for an exec's exit code once its output ended. A variable so tests need not wait it out.
+var streamExitWait = 30 * time.Second
 
 // StreamExec copies the command's stdout to dst and fails unless it exits 0;
 // the error carries the start of its stderr.
