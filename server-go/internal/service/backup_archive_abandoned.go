@@ -98,7 +98,7 @@ func abandonedSpan(job domain.RestoreJob, later []domain.RestoreJob, files []tim
 		// A run that answered had made its branches. One whose server died may have promoted any time before
 		// the project ran on it. A later branch is a failover's.
 		seen := ended
-		if job.FailureReason == abandonedRestoreReason && finishedAt.After(ended) {
+		if sweepWrote(job.FailureReason) && finishedAt.After(ended) {
 			seen = finishedAt
 		}
 		if made := seen.Add(restoreClockMargin); made.Before(to) {

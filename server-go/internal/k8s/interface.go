@@ -51,6 +51,8 @@ type KubeClient interface {
 	// via GetCRD (they carry a resourceVersion, which Create rejects).
 	UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error
 	DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error
+	// DeleteCRDUnchanged deletes read only as it was read: a write since then answers with a conflict (EXC-1395).
+	DeleteCRDUnchanged(ctx context.Context, gvr schema.GroupVersionResource, namespace string, read *unstructured.Unstructured) error
 	// DeleteJobWithPods deletes a Job and what it owns; one already gone is not an error.
 	DeleteJobWithPods(ctx context.Context, namespace, name string) error
 	// DeletePod deletes one pod and, with it, the ephemeral volumes it owns;

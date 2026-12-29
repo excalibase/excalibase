@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -67,6 +68,33 @@ func SavedCopiesOf(records []provisioner.CleanupResult) []domain.SavedCopy {
 	return copies
 }
 
+// holding is the project's sentence once the copy of this try exists: the
+// first good copy, and at most this newer one beside it.
+func holding(inst *domain.DatabaseInstance, copied string) string {
+	if inst.Status == string(domain.StatusActive) {
+		return fmt.Sprintf(RestoreHeldFormat, copied)
+	}
+	before, earlier, _ := strings.Cut(inst.FailureReason, restoreAlsoCopiedMark)
+	if first := firstNamedBackup(earlier); first != "" && firstNamedBackup(before) == "" {
+		before = fmt.Sprintf(RestoreHeldFormat, first)
+	}
+	kept := RestoreStoppedReason
+	if firstNamedBackup(before) != "" {
+		kept = copiesNamed(before)
+	}
+	return kept + fmt.Sprintf(RestoreAlsoCopiedFormat, copied)
+}
+
+// heldUncopied is that sentence where there is nothing left to copy. Either one is written as the database is about to
+// be removed, so of an earlier restore it keeps the names of the copies and nothing it said of the database.
+func heldUncopied(inst *domain.DatabaseInstance) string {
+	way := namedWayBack(inst)
+	if way == "" {
+		return ""
+	}
+	return copiesNamed(way)
+}
+
 // keepCopyName names with the project a copy taken by a restore that then
 // replaced nothing. The copy is in the backup list whether this lands or not.
 func (r *InPlaceRestore) keepCopyName(projectID string, kept *safetyBackup) {
@@ -92,10 +120,21 @@ func (r *InPlaceRestore) stoppedToReplacing(inst *domain.DatabaseInstance, reaso
 	}
 	row.Status, row.CurrentStep, row.FailureReason = string(domain.StatusRestoring), domain.RestoreStepReplacing, reason
 	if kept == nil {
-		return r.recorded(inst.ProjectID, domain.StatusRestoring, r.instances.Update(row))
+		ours := row.RollbackLog == inst.RollbackLog
+		if row.RollbackLog, err = withNothingOpened(row.RollbackLog); err != nil {
+			return err
+		}
+		if err = r.instances.Update(row); err == nil && ours {
+			inst.RollbackLog = row.RollbackLog
+		}
+		return r.recorded(inst.ProjectID, domain.StatusRestoring, err)
 	}
 	closedWith := inst.RollbackLog
-	if row.RollbackLog, err = withSavedCopy(closedWith, kept.id, kept.takenAt.Format(time.RFC3339)); err != nil {
+	saved, err := withSavedCopy(closedWith, kept.id, kept.takenAt.Format(time.RFC3339))
+	if err != nil {
+		return err
+	}
+	if row.RollbackLog, err = withNothingOpened(saved); err != nil {
 		return err
 	}
 	err = r.instances.UpdateRestoreRun(row, domain.RestoreStepRestoreStopped, closedWith)

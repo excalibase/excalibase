@@ -46,9 +46,7 @@ func (r *InPlaceRestore) keepRebuilt(ctx context.Context, cluster InPlaceCluster
 	if err := r.stillOurs(inst); err != nil {
 		return "", err
 	}
-	stopCtx, cancel := context.WithTimeout(ctx, writeStopLimit)
-	defer cancel()
-	if err := cluster.StopWrites(stopCtx, inst); err != nil {
+	if err := r.stopWrites(ctx, cluster, inst); err != nil {
 		if neverReady && errors.Is(err, ErrNothingClosed) {
 			return "", nil
 		}

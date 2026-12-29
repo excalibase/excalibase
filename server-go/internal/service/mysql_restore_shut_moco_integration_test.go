@@ -42,7 +42,8 @@ type shutProjects struct {
 	failOnce error
 }
 
-func (p *shutProjects) HoldForInPlaceRestore(_ context.Context, id string) (*domain.DatabaseInstance, func(), error) {
+func (p *shutProjects) HoldForInPlaceRestore(ctx context.Context, id string) (*domain.DatabaseInstance, func(), error) {
+	noteLease(ctx, func(context.Context) bool { return true })
 	inst, err := p.instances.FindByProjectID(id)
 	return inst, func() {}, err
 }

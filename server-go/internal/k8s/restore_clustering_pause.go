@@ -1,6 +1,11 @@
 package k8s
 
-import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+import (
+	"strconv"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
 
 // MOCO makes its primary writable again on its own, so a MySQL database is
 // held read-only with clustering stopped, as MOCO documents for it
@@ -10,6 +15,7 @@ const (
 	restoreStoppedWrites = "excalibase.io/restore-writes-stopped"
 	// An only copy is held offline; the value is its event scheduler before.
 	restoreOffline         = "excalibase.io/restore-offline"
+	restoreReopening       = "excalibase.io/restore-reopening"
 	clusteringWasRunning   = "resume-clustering"
 	clusteringWasStopped   = "keep-clustering-stopped"
 	mocoClusteringActive   = "ClusteringActive"
@@ -33,6 +39,8 @@ func WithClusteringStopped(cluster *unstructured.Unstructured) *unstructured.Uns
 		}
 	}
 	annotations[mocoClusteringStopped] = "true"
+	// Closed anew: an opening begun before this no longer counts.
+	delete(annotations, restoreReopening)
 	changed.SetAnnotations(annotations)
 	return changed
 }
@@ -50,6 +58,30 @@ func WithOfflineNoted(cluster *unstructured.Unstructured, events string) *unstru
 	}
 	changed.SetAnnotations(annotations)
 	return changed
+}
+
+// WithWritesReopening is a copy of the cluster noting that its database is about to take writes again. mark
+// makes every note a new one, so the API server versions the object for it.
+func WithWritesReopening(cluster *unstructured.Unstructured, mark string) *unstructured.Unstructured {
+	changed := cluster.DeepCopy()
+	annotations := changed.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations[restoreReopening] = mark
+	changed.SetAnnotations(annotations)
+	return changed
+}
+
+// WritesReopening says an opening was begun and the database not closed again since.
+func WritesReopening(cluster *unstructured.Unstructured) bool {
+	return cluster.GetAnnotations()[restoreReopening] != ""
+}
+
+// OpeningSince says an opening was begun after t: its mark is the time it began.
+func OpeningSince(cluster *unstructured.Unstructured, t time.Time) bool {
+	began, err := strconv.ParseInt(cluster.GetAnnotations()[restoreReopening], 36, 64)
+	return err == nil && time.Unix(0, began).After(t)
 }
 
 // OfflineNoted says a restore noted that it took the database offline.
@@ -78,6 +110,7 @@ func WithoutClusteringStop(cluster *unstructured.Unstructured) (*unstructured.Un
 	}
 	delete(annotations, restoreStoppedWrites)
 	delete(annotations, restoreOffline)
+	delete(annotations, restoreReopening)
 	changed.SetAnnotations(annotations)
 	return changed, true
 }

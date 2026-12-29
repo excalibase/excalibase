@@ -70,7 +70,7 @@ type ProjectOperationClaimer interface {
 // the lease holds across them.
 type inProcessOperationClaimer struct {
 	mu      sync.Mutex
-	running map[string]ProjectOperation
+	running map[string]*ProjectOperation
 	runners map[string]bool
 }
 
@@ -82,16 +82,23 @@ func NewInProcessOperationClaimer() ProjectOperationClaimer {
 }
 
 func newInProcessOperationClaimer() *inProcessOperationClaimer {
-	return &inProcessOperationClaimer{running: map[string]ProjectOperation{}, runners: map[string]bool{}}
+	return &inProcessOperationClaimer{running: map[string]*ProjectOperation{}, runners: map[string]bool{}}
 }
 
-func (c *inProcessOperationClaimer) Claim(_ context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
+func (c *inProcessOperationClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, busy := c.running[projectID]; busy {
 		return nil, false, nil
 	}
-	c.running[projectID] = op
+	// Its own for each claim, so that a later one of the same project is not taken for it.
+	mine := &op
+	c.running[projectID] = mine
+	noteLease(ctx, func(context.Context) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.running[projectID] == mine
+	})
 	return func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -120,6 +127,8 @@ func (c *advisoryOperationClaimer) Claim(ctx context.Context, projectID string, 
 	if err != nil || !got {
 		return nil, false, err
 	}
+	// Asked on the session that holds the key, so another holder does not count.
+	noteLease(ctx, lease.Valid)
 	return func() { _ = lease.Release(context.WithoutCancel(ctx)) }, true, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -102,7 +103,11 @@ func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.
 	defer release()
 	forget, err := a.retireContainer(ctx, dc, inst)
 	if err != nil {
-		kept := keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
+		// A run that lost its project asked nothing of the engine, and starts nothing either.
+		kept := notReplaced(err)
+		if !errors.Is(err, errRunLost) {
+			kept = keptAfterFailedRemoval(ctx, dc, inst, limits, gatewayTLS, err)
+		}
 		if errors.Is(kept, ErrDatabaseNotReplaced) && forget != nil {
 			if err := forget(); err != nil {
 				log.Printf("in-place restore %s: forget the rebuild that did not happen: %v", inst.ProjectID, err)
@@ -111,6 +116,9 @@ func (a *DockerBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.
 		return kept
 	}
 	release()
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	seeded, err := a.recoverContainer(ctx, dc, inst, req, recoveryTarget{
 		projectID:     inst.ProjectID,
 		containerName: provisioner.DatabaseContainerName(inst.ProjectID),
@@ -217,6 +225,24 @@ func (a *DockerBackupAdapter) retireContainer(ctx context.Context, dc provisione
 	}
 	removal, cancel := removalContext(ctx)
 	defer cancel()
+	// A container has no version to delete at. The reopen waits for the same turn, so that nothing opens the
+	// database between this look and its removal (EXC-1395).
+	done, err := a.openingTurn(removal, inst.ProjectID)
+	if err != nil {
+		return forget, err
+	}
+	defer done()
+	if err := mayGoOn(removal); err != nil {
+		return forget, err
+	}
+	// Inspected again: it may have started while this waited for its turn.
+	if state, err = dc.ContainerState(removal, inst.Namespace); err != nil {
+		return forget, fmt.Errorf("inspect the project's database: %w", err)
+	}
+	// A run that had lost its lease may have opened it since this one closed it.
+	if inRun(ctx) && state.Running && takesLogins(removal, containerSQL(dc, state.ID)) {
+		return forget, errDatabaseNotShut
+	}
 	for _, container := range containers {
 		if err := dc.RemoveContainer(removal, container); err != nil {
 			return forget, fmt.Errorf("remove the project's database: %w", err)
@@ -402,4 +428,28 @@ func (a *DockerBackupAdapter) refuseUnknownBackup(ctx context.Context, inst *dom
 		}
 	}
 	return unknownBackup(id)
+}
+
+const (
+	takesLoginsTries = 3
+	takesLoginsPause = time.Second
+)
+
+// takesLogins says the database answered that neither a restore's close nor its rebuild keeps the network out.
+// No answer is no proof: a broken database is what restores are for.
+func takesLogins(ctx context.Context, run superuserSQL) bool {
+	ctx, cancel := context.WithTimeout(ctx, openingTryLimit)
+	defer cancel()
+	for _, query := range []string{hbaOpenSQL, hbaAdmittedSQL} {
+		out, err := run(ctx, query)
+		// One failed call is not a database that does not answer.
+		for again := 1; err != nil && again < takesLoginsTries && ctx.Err() == nil; again++ {
+			time.Sleep(takesLoginsPause)
+			out, err = run(ctx, query)
+		}
+		if err != nil || strings.TrimSpace(out) != "t" {
+			return false
+		}
+	}
+	return true
 }

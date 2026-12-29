@@ -242,32 +242,6 @@ func (o *RestoreOrchestrator) Get(ctx context.Context, projectID, id string) (*d
 	return o.asOfNow(job), nil
 }
 
-// What a job says once the database its restore left closed is no longer held closed: a project that is not
-// running since, paused among them, is told only what the restore did.
-const (
-	restoreChangedNothingSaid = "the restore did not start and nothing was changed."
-	restoreReopenedSaid       = restoreChangedNothingSaid + " The database is open again"
-)
-
-// asOfNow is job without its claim that the database is not open yet, once the project is no longer RESTORING: the job was
-// written when that was true, and the reopening may come before or after it (EXC-1219). A project that cannot
-// be read proves nothing, so the job stands.
-func (o *RestoreOrchestrator) asOfNow(job *domain.RestoreJob) *domain.RestoreJob {
-	if o.instances == nil || job.Mode != domain.RestoreModeInPlace || job.FailureReason != RestoreWritesStillStopped {
-		return job
-	}
-	row, err := o.instances.FindByProjectID(job.NewProjectID)
-	if err != nil || row == nil || row.Status == string(domain.StatusRestoring) {
-		return job
-	}
-	now := *job
-	now.FailureReason = restoreChangedNothingSaid
-	if domain.IsActive(row.Status) {
-		now.FailureReason = restoreReopenedSaid
-	}
-	return &now
-}
-
 // ErrInPlaceTargetMismatch refuses an in-place restore aimed at a project
 // other than the one it was asked on.
 var ErrInPlaceTargetMismatch = errors.New("restore: an in-place restore replaces the project it was asked on")
@@ -397,7 +371,16 @@ func (o *RestoreOrchestrator) settleAbandoned(ctx context.Context, finder storag
 		return
 	}
 	status, reason := domain.RestoreStatusFailed, abandonedRestoreReason
-	if job.Mode != domain.RestoreModeInPlace {
+	if job.Mode == domain.RestoreModeInPlace {
+		row, err := o.projectOf(job)
+		if err != nil {
+			o.logger.Printf("restore %s: read %s to settle the job (tried again by the next pass): %v", job.ID, job.NewProjectID, err)
+			return
+		}
+		if o.instances != nil {
+			status, reason = abandonedOutcome(job.ID, row)
+		}
+	} else {
 		served, err := o.settler.SettleAbandonedRestore(ctx, job)
 		if err != nil {
 			o.logger.Printf("restore %s: settle the abandoned target %s (tried again by the next pass): %v", job.ID, job.NewProjectID, err)
@@ -419,7 +402,7 @@ func (o *RestoreOrchestrator) settleAbandoned(ctx context.Context, finder storag
 		if status == domain.RestoreStatusFailed {
 			countFailedRestore(&job, nil)
 		}
-		if job.Mode == domain.RestoreModeInPlace {
+		if job.Mode == domain.RestoreModeInPlace && status == domain.RestoreStatusFailed {
 			o.markTargetInterrupted(job)
 		}
 	}
@@ -447,7 +430,13 @@ func (o *RestoreOrchestrator) markTargetInterrupted(job domain.RestoreJob) {
 		if read && firstNamedBackup(row.FailureReason) != "" {
 			reason = row.FailureReason
 		}
-		if read && replacingDatabase(row) {
+		switch {
+		case read && openingMayHaveHappened(row) && !replacingDatabase(row):
+			// The run or the recovery pass has said of it what it knows.
+			return
+		case read && openingMayHaveHappened(row):
+			reason = interruptedOpeningReason(row)
+		case read && replacingDatabase(row):
 			reason = withLaterRows(reason)
 		}
 	}

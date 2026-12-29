@@ -39,6 +39,28 @@ type faultyPostgresHost struct {
 	// cannotStart refuses every start; removals counts what was removed.
 	cannotStart bool
 	removals    int
+	noLogin     [2]bool
+}
+
+func (h *faultyPostgresHost) ExecInContainerStdin(ctx context.Context, id string, cmd []string, in string) (string, error) {
+	out, err := h.execFaulty(ctx, id, cmd, in)
+	if err != nil {
+		return out, err
+	}
+	yes := map[bool]string{true: "t\n", false: "f\n"}
+	switch in {
+	case closeHBASQL:
+		h.noLogin[0] = true
+	case reopenHBASQL:
+		h.noLogin[0] = false
+	case admitHBASQL:
+		h.noLogin = [2]bool{}
+	case hbaOpenSQL:
+		return yes[!h.noLogin[0]], err
+	case hbaAdmittedSQL:
+		return yes[!h.noLogin[1]], err
+	}
+	return out, err
 }
 
 func (h *faultyPostgresHost) CreateContainer(ctx context.Context, name, image string, env, ports map[string]string, limits provisioner.ContainerLimits) (string, error) {
@@ -50,6 +72,9 @@ func (h *faultyPostgresHost) CreateContainerSpec(ctx context.Context, spec provi
 		return "", err
 	}
 	h.containers.create(spec.Name)
+	if spec.Name == provisioner.DatabaseContainerName("dk-1") {
+		h.noLogin = [2]bool{false, true}
+	}
 	return h.recordingDocker.CreateContainerSpec(ctx, spec)
 }
 
@@ -138,7 +163,7 @@ func (h *faultyPostgresHost) ExecInContainer(ctx context.Context, id string, cmd
 	return h.recordingDocker.ExecInContainer(ctx, id, cmd)
 }
 
-func (h *faultyPostgresHost) ExecInContainerStdin(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
+func (h *faultyPostgresHost) execFaulty(ctx context.Context, id string, cmd []string, stdin string) (string, error) {
 	proxyexec.Check(cmd)
 	if err := h.fail("ExecStdin " + id); err != nil {
 		return "", err

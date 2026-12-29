@@ -17,6 +17,10 @@ const hbaAdmittedSQL = "SELECT count(*) = 0 FROM pg_hba_file_rules WHERE type = 
 // AdmitCustomers takes the shut lines out of the rebuilt cluster and reads that back from the instance. See
 // InPlaceCluster.
 func (a *K8sBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.DatabaseInstance) error {
+	// The rebuild took a while: a run that lost its project meanwhile opens nothing (EXC-1395).
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	write := func(open clusterRewrite) error { return a.rewriteCluster(ctx, inst, open) }
 	if err := sendOpening(write, k8s.WithoutUnmatchedHold); err != nil {
 		return err
@@ -47,8 +51,12 @@ func (a *K8sBackupAdapter) seeOpen(ctx context.Context, inst *domain.DatabaseIns
 // only, as the run does: the other copies take their file from the cluster.
 func (a *K8sBackupAdapter) FinishOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
 	cluster, err := readCluster(ctx, a.k8sClient, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
-	if err != nil || cluster == nil {
-		return fmt.Errorf(readClusterFailed, errOrNoCluster(err))
+	if err != nil {
+		return fmt.Errorf(readClusterFailed, err)
+	}
+	// No cluster serves nobody.
+	if cluster == nil {
+		return errNotOpened
 	}
 	// One being removed serves only until it is gone.
 	if _, shut := k8s.WithoutUnmatchedHold(cluster); shut || cluster.GetDeletionTimestamp() != nil {

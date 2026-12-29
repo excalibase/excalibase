@@ -122,6 +122,9 @@ func (a *K8sBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.Dat
 	if err := a.removeCluster(ctx, inst.Namespace, name); err != nil {
 		return err
 	}
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	if err := a.k8sClient.ApplyCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, replacement); err != nil {
 		return fmt.Errorf("create the recovered cluster: %w", err)
 	}
@@ -156,7 +159,8 @@ func (a *K8sBackupAdapter) removeCluster(ctx context.Context, namespace, name st
 		return notReplaced(fmt.Errorf("read the project's cluster: %w", err))
 	}
 	if exists {
-		if err := deleteCluster(ctx, a.k8sClient, a.poller, k8s.CNPGClusterGVR, namespace, name); err != nil {
+		remove := func(ctx context.Context) error { return deleteShut(ctx, a.k8sClient, shutCNPG, namespace, name) }
+		if err := deleteClusterBy(ctx, a.k8sClient, a.poller, k8s.CNPGClusterGVR, namespace, name, remove); err != nil {
 			return err
 		}
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // DatabaseWriteStopper is how a deployment holds a database still while it is
@@ -29,6 +30,9 @@ type DatabaseWriteStopper interface {
 // ErrNothingClosed marks a stop that failed before it changed anything.
 var ErrNothingClosed = errors.New("nothing was closed")
 
+// errStillOpening is a stop refused because an earlier run may still let writes in.
+var errStillOpening = fmt.Errorf("%w: an earlier run is still opening the database", ErrNothingClosed)
+
 // errRunLost is a restore that no longer owns its project's row.
 var errRunLost = errors.New("another server took the project over; nothing was replaced")
 
@@ -36,6 +40,7 @@ var errRunLost = errors.New("another server took the project over; nothing was r
 // replaced, and how long one try to open them again may take.
 const (
 	writeStopLimit   = 45 * time.Second
+	openingPollEvery = 5 * time.Second
 	writeResumeLimit = 30 * time.Second
 )
 
@@ -106,15 +111,37 @@ func (s *BackupService) ResumeWrites(ctx context.Context, inst *domain.DatabaseI
 	return cluster.ResumeWrites(ctx, inst)
 }
 
+// stopWrites closes the database, each try within writeStopLimit. An opening under way is waited for, not closed over.
+// The lease can drop during a wait, and whoever takes the project then may put it back in service: each wait ends
+// with asking for the run's own lease, before the next try.
+func (r *InPlaceRestore) stopWrites(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) error {
+	try := func() error {
+		stopCtx, cancel := context.WithTimeout(ctx, writeStopLimit)
+		defer cancel()
+		return cluster.StopWrites(stopCtx, inst)
+	}
+	err := try()
+	for waited := time.Duration(0); errors.Is(err, errStillOpening) && waited <= openingUnderWay; waited += openingPollEvery {
+		select {
+		case <-ctx.Done():
+			return err
+		case <-r.after(openingPollEvery):
+			if !ownLeaseAlive(ctx) {
+				return errors.Join(ErrNothingClosed, errRunLost)
+			}
+			err = try()
+		}
+	}
+	return err
+}
+
 // holdWrites stops writes on the database closeProject put on record. The returned release is never nil, lets writes in
 // the first time it is called, and answers how that went.
 func (r *InPlaceRestore) holdWrites(ctx context.Context, cluster InPlaceCluster, inst *domain.DatabaseInstance) (func() error, error) {
 	ReportRestoreProgress(ctx, domain.RestoreStepStoppingWrites)
 	run := stopOwner(inst.RollbackLog)
 	release := sync.OnceValue(func() error { return r.releaseWrites(context.WithoutCancel(ctx), cluster, inst, run) })
-	stopCtx, cancel := context.WithTimeout(ctx, writeStopLimit)
-	defer cancel()
-	if err := cluster.StopWrites(stopCtx, inst); errors.Is(err, ErrNothingClosed) {
+	if err := r.stopWrites(ctx, cluster, inst); errors.Is(err, ErrNothingClosed) {
 		if ferr := r.forgetStoppedWrites(inst.ProjectID, run); ferr != nil {
 			log.Printf(restoreLogLine, inst.ProjectID, ferr)
 		}
@@ -136,7 +163,8 @@ func (r *InPlaceRestore) stillOurs(inst *domain.DatabaseInstance) error {
 		return errors.Join(errRunLost, err)
 	}
 	if row.Status != string(domain.StatusRestoring) || row.CurrentStep != domain.RestoreStepReplacing || row.RollbackLog != inst.RollbackLog {
-		return errRunLost
+		// Read and answered: asking again would say the same.
+		return errors.Join(errRunLost, storage.ErrProjectStatusChanged)
 	}
 	return nil
 }

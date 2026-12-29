@@ -37,6 +37,20 @@ describe('the notice on every project page', () => {
     expect(screen.getByRole('link', { name: 'Project settings' })).toHaveAttribute('href', '/project/p1/settings');
   });
 
+  test('a sentence that says not to restore again does not offer Backups first', async () => {
+    plane.routes['/provision/p1'] = interrupted('the platform stopped. Do not restore again: that would remove what was written since');
+    renderTab(<RestoreInterruptedBanner projectId="p1" />);
+    await screen.findByRole('alert');
+    expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Project settings', 'Open Backups']);
+  });
+
+  test('any other interrupted restore offers Backups first', async () => {
+    plane.routes['/provision/p1'] = interrupted();
+    renderTab(<RestoreInterruptedBanner projectId="p1" />);
+    await screen.findByRole('alert');
+    expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Open Backups', 'Project settings']);
+  });
+
   test('a protected project is told what to do before it can be deleted', async () => {
     plane.routes['/provision/p1'] = { ...interrupted(NEW_PROJECT), deletionProtection: true };
     renderTab(<RestoreInterruptedBanner projectId="p1" />);

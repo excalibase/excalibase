@@ -83,6 +83,7 @@ func TestATimeBetweenAFinishedRestoreAndTheNext(t *testing.T) {
 		"opened":             {openedUnchecked, []time.Time{decDay(12, 2)}},
 		"put back unchecked": {putBackUnchecked, []time.Time{decDay(12, 2), decDay(12, 10)}},
 		"our server died":    {abandonedRestoreReason, []time.Time{decDay(12, 2)}},
+		"died while opening": {RestoreOpeningUnknownReason, []time.Time{decDay(12, 2)}},
 	}
 	seconds := map[string]struct {
 		status   domain.ProvisioningStage
@@ -134,7 +135,7 @@ func TestATimeAfterALaterPutBackCanBeRestored(t *testing.T) {
 
 // A failover after the restore makes a branch too; it takes no time back.
 func TestAFailoverAfterAFinishedRestoreTakesNoTimeBack(t *testing.T) {
-	for _, reason := range []string{openedUnchecked, putBackUnchecked, abandonedRestoreReason} {
+	for _, reason := range []string{openedUnchecked, putBackUnchecked, abandonedRestoreReason, RestoreOpeningUnknownReason, restoreRanReason} {
 		jobs := []domain.RestoreJob{endedJob("job-1", reason, decDay(12, 0), decDay(12, 12))}
 		log := finishedLog(t, map[string]time.Time{"job-1": decDay(12, 13)})
 		requireTimes(t, func(at time.Time) error {
@@ -146,7 +147,7 @@ func TestAFailoverAfterAFinishedRestoreTakesNoTimeBack(t *testing.T) {
 // Our clock 2 minutes behind the store's. The put back's attempt stays refused, later times are accepted.
 func TestOurClockBehindChangesNoTime(t *testing.T) {
 	const behind = 2 * time.Minute
-	for _, reason := range []string{putBackUnchecked, abandonedRestoreReason} {
+	for _, reason := range []string{putBackUnchecked, abandonedRestoreReason, restorePutBackRunningReason} {
 		jobs := []domain.RestoreJob{endedJob("job-1", reason, decDay(12, 0), decDay(12, 12))}
 		log := finishedLog(t, map[string]time.Time{"job-1": decDay(12, 10).Add(30*time.Second - behind)})
 		requireTimes(t, func(at time.Time) error {
@@ -157,11 +158,13 @@ func TestOurClockBehindChangesNoTime(t *testing.T) {
 
 // Our server died, its job was failed, and the replacement promoted only then: the finish is later than the job.
 func TestABranchMadeAfterTheJobWasFailedCountsUpToTheFinish(t *testing.T) {
-	jobs := []domain.RestoreJob{endedJob("job-1", abandonedRestoreReason, decDay(12, 0), decDay(12, 3))}
-	log := finishedLog(t, map[string]time.Time{"job-1": decDay(12, 30)})
-	requireTimes(t, func(at time.Time) error {
-		return askTime(t, domain.StatusActive, log, jobs, at, decDay(12, 2), decDay(12, 20))
-	}, []time.Time{decDay(12, 20), decDay(13, 0)}, []time.Time{decDay(12, 5)})
+	for _, reason := range []string{abandonedRestoreReason, RestoreOpeningUnknownReason, restoreRanReason} {
+		jobs := []domain.RestoreJob{endedJob("job-1", reason, decDay(12, 0), decDay(12, 3))}
+		log := finishedLog(t, map[string]time.Time{"job-1": decDay(12, 30)})
+		requireTimes(t, func(at time.Time) error {
+			return askTime(t, domain.StatusActive, log, jobs, at, decDay(12, 2), decDay(12, 20))
+		}, []time.Time{decDay(12, 20), decDay(13, 0)}, []time.Time{decDay(12, 5)})
+	}
 }
 
 // A record that cannot be read is no record.
@@ -364,8 +367,9 @@ func TestThePassRecordsTheJobOfARunWhoseServerStopped(t *testing.T) {
 	})
 }
 
-// MySQL starts finished projects by the same function: its records stay as they were, job or no job.
-func TestAMySQLProjectGetsNoRecordOfItsJob(t *testing.T) {
+// MySQL's opening record names no job; the finished record names the one that opened, so that job stays as it
+// was read after later restores. No MySQL restore to a time reads it.
+func TestAMySQLProjectRecordsWhichJobItRanOn(t *testing.T) {
 	o := newOpenedLab(t)
 	row := stopRowOf(t, o.inPlaceWorld)
 	row.DBType = domain.MySQL
@@ -381,7 +385,7 @@ func TestAMySQLProjectGetsNoRecordOfItsJob(t *testing.T) {
 	}
 	o.recovery().RecoverInterruptedInPlaceRestores(context.Background())
 	requireRunning(t, o)
-	if log := stopRowOf(t, o.inPlaceWorld).RollbackLog; len(finishedRestores(log)) != 0 {
+	if log := stopRowOf(t, o.inPlaceWorld).RollbackLog; finishedAs(log, "job-1") != finishedRestored {
 		t.Errorf("records %s", log)
 	}
 }

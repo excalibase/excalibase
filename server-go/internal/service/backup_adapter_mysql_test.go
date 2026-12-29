@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -476,8 +477,23 @@ func (p *writablePods) StreamExecInPod(_ context.Context, _, pod, _ string, cmd 
 			answer = ""
 		case strings.Contains(string(raw), "SET GLOBAL super_read_only = ON"):
 			answer = "1\n"
+		case string(raw) == mysqlHeldClosedSQL && p.readOnly():
+			answer = "1\n"
 		}
 		_, err = io.WriteString(out, answer)
 		return err
 	})
+}
+
+// readOnly is what the last switch left it.
+func (p *writablePods) readOnly() bool {
+	for _, told := range slices.Backward(p.statements) {
+		switch {
+		case strings.Contains(told, "super_read_only = ON"):
+			return true
+		case strings.Contains(told, "read_only = OFF"):
+			return false
+		}
+	}
+	return false
 }

@@ -129,6 +129,9 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 	if err != nil {
 		return err
 	}
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	if err := stopMySQLWrites(ctx, run, mysqlStopWritesSQL); err != nil {
 		return err
 	}
@@ -136,8 +139,7 @@ func (a *MySQLBackupAdapter) AdmitCustomers(ctx context.Context, inst *domain.Da
 	if err != nil {
 		return err
 	}
-	write := func(open clusterRewrite) error { return a.rewriteMySQLCluster(ctx, inst, open) }
-	if err := sendOpening(write, openWith(own)); err != nil {
+	if err := a.letIn(ctx, inst, openWith(own)); err != nil {
 		return err
 	}
 	// From here customers write to it, so a failure is finished later and never undone (EXC-1370).
@@ -158,8 +160,12 @@ func (a *MySQLBackupAdapter) awaitOpened(ctx context.Context, inst *domain.Datab
 // FinishOpening says whether a database a restore opened serves. See openingFinisher.
 func (a *MySQLBackupAdapter) FinishOpening(ctx context.Context, inst *domain.DatabaseInstance) error {
 	cluster, err := readCluster(ctx, a.kube, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
-	if err != nil || cluster == nil {
-		return fmt.Errorf(readMySQLClusterFailed, errOrNoCluster(err))
+	if err != nil {
+		return fmt.Errorf(readMySQLClusterFailed, err)
+	}
+	// No cluster serves nobody.
+	if cluster == nil {
+		return errNotOpened
 	}
 	// One being removed serves only until it is gone.
 	if k8s.ShutForRestore(cluster) || cluster.GetDeletionTimestamp() != nil {
@@ -203,8 +209,14 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 		Namespace: inst.Namespace, ProjectID: inst.ProjectID, Point: next.point,
 		CredentialsSecret: k8s.MySQLBackupAccessName,
 	}
+	if err := mayGoOnRemoved(ctx); err != nil {
+		return err
+	}
 	// Shut from the write that creates it: the dump brings the logins of its own time (EXC-1293).
 	if err := a.mysql.ApplyRestore(ctx, k8s.WithRestoreShut(freshMySQLCluster(next.cluster)), source, next.job); err != nil {
+		return err
+	}
+	if err := mayGoOnRemoved(ctx); err != nil {
 		return err
 	}
 	if err := a.writeToShut(ctx, inst, next.tail); err != nil {
@@ -322,7 +334,10 @@ func (a *MySQLBackupAdapter) DatabaseIdentity(ctx context.Context, inst *domain.
 // restore Job are gone: the replacement takes the same names.
 func (a *MySQLBackupAdapter) removeCluster(ctx context.Context, inst *domain.DatabaseInstance) error {
 	name := k8s.MySQLClusterName(inst.Infra)
-	if err := deleteCluster(ctx, a.kube, a.poller, k8s.MOCOClusterGVR, inst.Namespace, name); err != nil {
+	kind := shutMySQL
+	kind.takesWrites = func(ctx context.Context) bool { return a.takesWrites(ctx, inst) }
+	remove := func(ctx context.Context) error { return deleteShut(ctx, a.kube, kind, inst.Namespace, name) }
+	if err := deleteClusterBy(ctx, a.kube, a.poller, k8s.MOCOClusterGVR, inst.Namespace, name, remove); err != nil {
 		return err
 	}
 	return a.poller.WaitUntilClear(ctx, "cluster "+name+" removed", func(ctx context.Context) ([]string, error) {
