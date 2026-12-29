@@ -1,21 +1,24 @@
 import { DatabaseRequired } from '../../DatabaseRequired';
 import { DatabaseRunning } from '../../DatabaseRunning';
-import { Suspense } from 'react';
+import { lazy } from 'react';
 import { Spinner } from '../../containers/ContainerBits';
 import type { DatabaseInstance } from '../../../types';
 import { databaseServiceStatus } from '../serviceStatus';
-import { DbBackupsTab } from './DbBackupsTab';
-import { DbConnectTab } from './DbConnectTab';
-import { DbDataTab } from './data/DbDataTab';
-import { DbLogsTab } from './DbLogsTab';
-import { DbMetricsTab } from './DbMetricsTab';
 import { DbOverviewTab } from './DbOverviewTab';
-import { MoreTab } from './more/MoreTab';
-import { DbSettingsTab } from './DbSettingsTab';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
 import { engineLabel, isMySQLProject, MYSQL_BETA_NOTE } from '../../../utils/engine';
 import { BetaMark } from '../../ui/v2/BetaMark';
+import { LazyPart } from '../../ui/v2/LazyPart';
+
+// The panel opens on the overview; the other tabs (editor, charts, logs) are fetched when first opened.
+const DbBackupsTab = lazy(() => import('./DbBackupsTab').then((x) => ({ default: x.DbBackupsTab })));
+const DbConnectTab = lazy(() => import('./DbConnectTab').then((x) => ({ default: x.DbConnectTab })));
+const DbDataTab = lazy(() => import('./data/DbDataTab').then((x) => ({ default: x.DbDataTab })));
+const DbLogsTab = lazy(() => import('./DbLogsTab').then((x) => ({ default: x.DbLogsTab })));
+const DbMetricsTab = lazy(() => import('./DbMetricsTab').then((x) => ({ default: x.DbMetricsTab })));
+const MoreTab = lazy(() => import('./more/MoreTab').then((x) => ({ default: x.MoreTab })));
+const DbSettingsTab = lazy(() => import('./DbSettingsTab').then((x) => ({ default: x.DbSettingsTab })));
 
 interface PanelProps {
   readonly tab: string;
@@ -80,9 +83,9 @@ export function DatabasePanel({ project, tab, onTab, onClose }: PanelProps & { r
       idPrefix="db"
       guardTabs
     >
-      <Suspense fallback={<Spinner />}>
+      <LazyPart key={tab} fallback={<Spinner />}>
         <TabBody project={project} tab={tab} />
-      </Suspense>
+      </LazyPart>
     </PanelFrame>
   );
 }

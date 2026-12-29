@@ -1,10 +1,16 @@
+import { lazy } from 'react';
 import type { DatabaseInstance } from '../../../types';
-import { AppPanel } from './AppPanel';
+import { Spinner } from '../../containers/ContainerBits';
+import { LazyPart } from '../../ui/v2/LazyPart';
 import { DatabasePanel } from './DatabasePanel';
-import { FunctionsPanel } from './FunctionsPanel';
 import type { ServiceRef } from './panelState';
-import { SitePanel } from './SitePanel';
-import { StoragePanel } from './StoragePanel';
+
+// These panels are fetched when their kind of service is first opened. The database panel comes with
+// the page: it is the one opened most, and fetching it on the click made that click visibly slower.
+const AppPanel = lazy(() => import('./AppPanel').then((m) => ({ default: m.AppPanel })));
+const FunctionsPanel = lazy(() => import('./FunctionsPanel').then((m) => ({ default: m.FunctionsPanel })));
+const SitePanel = lazy(() => import('./SitePanel').then((m) => ({ default: m.SitePanel })));
+const StoragePanel = lazy(() => import('./StoragePanel').then((m) => ({ default: m.StoragePanel })));
 
 interface ServicePanelProps {
   readonly projectId: string;
@@ -18,7 +24,16 @@ interface ServicePanelProps {
 
 // The side panel of the selected service. Each tab shows the page or component
 // the service already has; this only arranges them.
-export function ServicePanel({ projectId, service, tab, database, onTab, onClose }: ServicePanelProps) {
+export function ServicePanel(props: ServicePanelProps) {
+  const waiting = <div className="min-w-0 flex-1 border-l border-border-primary bg-bg-secondary px-5 pt-[18px]"><Spinner /></div>;
+  return (
+    <LazyPart fallback={waiting}>
+      <PanelOfKind {...props} />
+    </LazyPart>
+  );
+}
+
+function PanelOfKind({ projectId, service, tab, database, onTab, onClose }: ServicePanelProps) {
   switch (service.kind) {
     case 'database':
       return database ? <DatabasePanel project={database} tab={tab} onTab={onTab} onClose={onClose} /> : null;
