@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -61,10 +62,26 @@ func TestHostMySQLRestoreBesideAnEvent(t *testing.T) {
 		"CREATE EVENT tick ON SCHEDULE EVERY 1 SECOND DO INSERT INTO ticks (server) VALUES (@@server_uuid)",
 		"CREATE TABLE bulk (id INT AUTO_INCREMENT PRIMARY KEY, body VARCHAR(1000))",
 		// One the customer switched off.
-		"CREATE EVENT paused ON SCHEDULE EVERY 1 SECOND DISABLE DO SELECT 1")
+		"CREATE EVENT paused ON SCHEDULE EVERY 1 SECOND DISABLE DO SELECT 1",
+		// EXC-1394: one-time events of the backup, past their time when restored: one dropped, one moved, and one
+		// left alone that is due only after the point.
+		"CREATE TABLE ran (event VARCHAR(20))",
+		"CREATE EVENT gone ON SCHEDULE AT NOW() + INTERVAL 1 HOUR DO INSERT INTO ran VALUES ('gone')",
+		"CREATE EVENT moved ON SCHEDULE AT NOW() + INTERVAL 1 HOUR DO INSERT INTO ran VALUES ('moved')",
+		"ALTER EVENT gone ON SCHEDULE AT NOW() + INTERVAL 25 SECOND",
+		"ALTER EVENT moved ON SCHEDULE AT NOW() + INTERVAL 25 SECOND",
+		// Switched off and past its time before the backup: the server keeps it, a load on a later clock does not.
+		"CREATE EVENT expired ON SCHEDULE AT NOW() + INTERVAL 2 SECOND DISABLE DO SELECT 1",
+		"DO SLEEP(5)",
+		"CREATE EVENT later ON SCHEDULE AT NOW() + INTERVAL 45 SECOND DO INSERT INTO ran VALUES ('later')",
+		// Kept once its time is past: made on an earlier clock it would run in the copy.
+		"CREATE EVENT kept ON SCHEDULE AT NOW() + INTERVAL 45 SECOND ON COMPLETION PRESERVE DO INSERT INTO ran VALUES ('kept')")
+	// The clock of the load is also the age of an account's password.
+	asHostRoot(ctx, t, result.Namespace, "CREATE USER aged@'%' IDENTIFIED BY 'Aged-"+source+"' PASSWORD EXPIRE INTERVAL 1 DAY")
 	if _, err := adapter.TriggerManual(ctx, inst); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
+	execAll(ctx, t, db, "DROP EVENT gone", "DROP EVENT expired", "ALTER EVENT moved ON SCHEDULE AT '2037-01-01 00:00:00'")
 	// Enough after the backup that the replay lasts several of the event's turns.
 	for range 40 {
 		execAll(ctx, t, db, "INSERT INTO bulk (body) SELECT REPEAT('x', 900) FROM (WITH RECURSIVE n(i) AS "+
@@ -73,12 +90,14 @@ func TestHostMySQLRestoreBesideAnEvent(t *testing.T) {
 	}
 	time.Sleep(3 * time.Second)
 	point := time.Now().UTC().Truncate(time.Second)
+	// "later" is still ahead at the point and past at the restore.
 	time.Sleep(3 * time.Second)
 	var sourceServer string
 	if err := db.QueryRowContext(ctx, "SELECT @@server_uuid").Scan(&sourceServer); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
+	time.Sleep(45 * time.Second)
 	if _, err := adapter.RunScheduled(ctx, inst); err != nil {
 		t.Fatalf("ship: %v", err)
 	}
@@ -97,7 +116,16 @@ func TestHostMySQLRestoreBesideAnEvent(t *testing.T) {
 	if err := copyDB.QueryRowContext(ctx, "SELECT COUNT(*), MAX(id) FROM ticks WHERE server = ?", sourceServer).Scan(&ticks, &last); err != nil {
 		t.Fatal(err)
 	}
-	requireEvents(ctx, t, copyDB, "paused:DISABLED,tick:ENABLED")
+	requireEvents(ctx, t, copyDB, "kept:DISABLED,moved:ENABLED,paused:DISABLED,tick:ENABLED")
+	time.Sleep(3 * time.Second)
+	var ran int
+	if err := copyDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM ran").Scan(&ran); err != nil || ran != 0 {
+		t.Errorf("%d events ran in the copy (%v): none was due before the point", ran, err)
+	}
+	young := asHostRoot(ctx, t, restored.Namespace, "SELECT password_last_changed > NOW() - INTERVAL 1 HOUR FROM mysql.user WHERE user = 'aged'")
+	if young != "1" {
+		t.Errorf("an account's password is old in the copy (%q), so it is expired at its first login", young)
+	}
 	if ticks < 3 || ticks != last {
 		t.Errorf("the source's rows: %d, the last is %d: rows are missing or were taken by the restored server's event", ticks, last)
 	}
@@ -110,4 +138,14 @@ func requireEvents(ctx context.Context, t *testing.T, copyDB *sql.DB, want strin
 	if err := copyDB.QueryRowContext(ctx, query).Scan(&names); err != nil || names != want {
 		t.Errorf("events of the copy %q (%v), the source has %s", names, err, want)
 	}
+}
+
+func asHostRoot(ctx context.Context, t *testing.T, container, statement string) string {
+	t.Helper()
+	out, err := exec.CommandContext(ctx, "docker", "exec", container, "mysql", "--socket="+provisioner.MySQLSocket,
+		"-uroot", "--batch", "--skip-column-names", "-e", statement).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v: %s", statement, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -45,6 +46,7 @@ func restoreSentences() map[string]struct{ sentence, then string } {
 		"RestorePutBackFormatBefore":    {fmt.Sprintf(RestorePutBackFormatBefore, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
 		"RestorePointNotFoundFormat":    {fmt.Sprintf(RestorePointNotFoundFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
 		"RestoreReplayStalledFormat":    {fmt.Sprintf(RestoreReplayStalledFormat, "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
+		"RestoreOnceEventFormat":        {fmt.Sprintf(putBackAnswer(&onceEventLost{event: "app.once", backupAt: "2026-10-11T00:00:00Z", cause: errors.New("x")}), "2026-12-24T10:00:00Z", "b-1"), waitsOnCustomer},
 		"RestoreOpenedUncheckedReason":  {RestoreOpenedUncheckedReason, waitsOnCustomer},
 		"RestoreOpenedUncheckedFormat":  {fmt.Sprintf(RestoreOpenedUncheckedFormat, "b-1"), waitsOnCustomer},
 		"RestorePutBackUncheckedFormat": {fmt.Sprintf(RestorePutBackUncheckedFormat, "b-1"), waitsOnCustomer},
