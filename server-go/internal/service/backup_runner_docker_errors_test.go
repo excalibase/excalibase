@@ -18,6 +18,7 @@ type brokenDockerSDK struct {
 	fakeDockerSDK
 	output     io.Reader
 	inspectErr error
+	running    bool
 }
 
 func (b *brokenDockerSDK) ContainerExecAttach(ctx context.Context, id string, o container.ExecStartOptions) (dockerHijackedResponse, error) {
@@ -30,6 +31,10 @@ func (b *brokenDockerSDK) ContainerExecAttach(ctx context.Context, id string, o 
 func (b *brokenDockerSDK) ContainerExecInspect(ctx context.Context, id string) (container.ExecInspect, error) {
 	if b.inspectErr != nil {
 		return container.ExecInspect{}, b.inspectErr
+	}
+	// The real client fails a request whose context has ended.
+	if b.running {
+		return container.ExecInspect{Running: true}, ctx.Err()
 	}
 	return b.fakeDockerSDK.ContainerExecInspect(ctx, id)
 }
