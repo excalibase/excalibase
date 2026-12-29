@@ -7,7 +7,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -90,9 +89,4 @@ func newCopiesChoices(options []CopiesOption) copiesChoices {
 		option(&choices)
 	}
 	return choices
-}
-
-// budgetCharges reports whether the plan budget is on and admits steps now.
-func (s *ProvisioningService) budgetCharges(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.PlanBudget) && s.reserver != nil && s.reserver.BudgetActive(ctx)
 }

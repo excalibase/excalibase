@@ -661,13 +661,6 @@ func (h *AppHandler) appPath(w http.ResponseWriter, r *http.Request) (string, st
 	return projectID, appID, true
 }
 
-// writeAppJSON answers with the app and the version to send back with the
-// next write, so a client never has to invent one.
-func (h *AppHandler) writeAppJSON(w http.ResponseWriter, app *apphost.App) {
-	w.Header().Set("ETag", strconv.Itoa(app.Version))
-	writeJSON(w, h.present(app))
-}
-
 // appVersionPrecondition reads the version the caller claims to have read,
 // from If-Match. An update without one is refused: the server cannot tell an
 // informed write from one about to overwrite a change the caller never saw.

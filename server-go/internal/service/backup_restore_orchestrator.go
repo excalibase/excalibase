@@ -26,9 +26,6 @@ type RestoreStep struct {
 	Run  func(ctx context.Context, j *domain.RestoreJob) error
 }
 
-// StepFn is sugar for use sites that want to inline a step.
-type StepFn func(ctx context.Context, j *domain.RestoreJob) error
-
 // RestoreOrchestrator runs the multi-step restore pipeline against
 // a registered set of RestoreSteps. Steps are run sequentially; the
 // first failure marks the RestoreJob FAILED and stops further steps.
