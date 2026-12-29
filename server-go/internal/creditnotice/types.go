@@ -20,7 +20,8 @@ import (
 type Event string
 
 const (
-	// EventGraceStarted: credit ran out; services above the allowance pause on a date.
+	// EventGraceStarted: credit ran out; services above the allowance pause on a date, or
+	// nothing does (Details.NothingToPause).
 	EventGraceStarted Event = "grace_started"
 	// EventReminder: about a day before that date.
 	EventReminder Event = "reminder"
@@ -43,6 +44,9 @@ type Details struct {
 	Services []ServiceRef `json:"services"`
 	// NotDeployed are apps that never ran and whose reservation does not fit the free allowance.
 	NotDeployed []ServiceRef `json:"notDeployed,omitempty"`
+	// NothingToPause marks a grace-start mail that names no pause: nothing runs above the free
+	// allowance. The enforcer does not count its grace from such a notice (Warned).
+	NothingToPause bool `json:"nothingToPause,omitempty"`
 }
 
 // Notice is one event of one grace period of one org. GraceStart is the credit_zero_orgs date the
@@ -88,6 +92,12 @@ type Store interface {
 	// Create records the event and one pending delivery per recipient, together. It reports false,
 	// changing nothing, when the event is already recorded.
 	Create(ctx context.Context, notice Notice, recipients []string) (bool, error)
+	// Replace turns a recorded grace-start notice that names no pause into the given warning, with
+	// its date and its recipients' deliveries, together. It reports false, changing nothing, when
+	// there is no such notice.
+	Replace(ctx context.Context, notice Notice, recipients []string) (bool, error)
+	// UsedUp says whether the org's credit is used up at this moment.
+	UsedUp(ctx context.Context, orgID string) (bool, error)
 	// GraceOn says whether the org's grace period that began at graceStart is still running.
 	GraceOn(ctx context.Context, orgID string, graceStart time.Time) (bool, error)
 	// ClaimNext marks the next due delivery as sending and returns it; false when none is due. One

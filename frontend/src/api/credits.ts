@@ -51,6 +51,8 @@ export interface CreditZero {
   graceEndsAt: string | null;
   graceDays: number;
   paused: PausedForCredit[];
+  // Whether anything runs above the free allowance; absent when the server could not tell.
+  willPause?: boolean;
 }
 
 export interface CreditOverview {

@@ -33,7 +33,7 @@ func Render(d Delivery, cfg MailConfig) (subject, body string) {
 	switch d.Event {
 	case EventGraceStarted:
 		subject = "Your Excalibase services will pause on " + day
-		fmt.Fprintf(&b, "The credit of your organisation %q is used up. New services and growth are blocked now.\n\n", org)
+		fmt.Fprintf(&b, "The credit of your organisation %q is used up. %s\n\n", org, blockedNow)
 		fmt.Fprintf(&b, "On %s, %s, we will pause these services, newest first, so that what keeps running fits your free allowance:\n", day, clock(d))
 		writeServices(&b, d.Details.Services)
 		writeNotDeployed(&b, d, day)
@@ -69,13 +69,20 @@ func Render(d Delivery, cfg MailConfig) (subject, body string) {
 	return subject, b.String()
 }
 
-// renderNothingToPause is the first mail of an org that runs nothing above its allowance but holds
-// apps that were never deployed: it must not announce a pause of anything that runs.
+// blockedNow is what credit at zero refuses at once, in the words Studio's banner uses.
+const blockedNow = "Until credit returns, adding disk, or compute above your free allowance, is refused."
+
+// renderNothingToPause is the first mail of an org that runs nothing above its allowance, with any
+// apps it never deployed: it must not announce a pause of anything that runs.
 func renderNothingToPause(b *strings.Builder, d Delivery, cfg MailConfig, org, day string) (subject, body string) {
-	fmt.Fprintf(b, "The credit of your organisation %q is used up. New services and growth are blocked now.\n\n", org)
+	fmt.Fprintf(b, "The credit of your organisation %q is used up. %s\n\n", org, blockedNow)
 	b.WriteString("Nothing you are running will be paused: it fits your free allowance.\n")
 	writeNotDeployed(b, d, day)
-	b.WriteString("\nTo run these apps, add credit. " + addCreditText(cfg) + "\n")
+	ask := "\nTo start more, add credit. "
+	if len(d.Details.NotDeployed) > 0 {
+		ask = "\nTo run these apps, add credit. "
+	}
+	b.WriteString(ask + addCreditText(cfg) + "\n")
 	writeUsageLink(b, cfg)
 	b.WriteString(signOff)
 	return "Your Excalibase credit is used up", b.String()

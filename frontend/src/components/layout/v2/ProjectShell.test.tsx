@@ -18,13 +18,16 @@ const PROJECTS = [
   { projectId: 'p2', orgId: 'org-1', tier: 'FREE', status: 'ACTIVE', databaseType: 'POSTGRESQL' },
 ];
 
+let creditsOn = false;
+
 function renderShell(path: string, projectError?: unknown, project: Record<string, unknown> = PROJECTS[0]) {
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'd@e.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'u1', role: 'owner' }] }) as never;
     if (url === '/provision') return Promise.resolve({ data: PROJECTS }) as never;
     if (url === '/projects') return Promise.resolve({ data: [] }) as never;
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) as never;
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: { credits: creditsOn } } }) as never;
+    if (url === '/orgs/org-1/credits/') return Promise.resolve({ data: { balanceMicros: 0, metering: true, zero: { atZero: true, lowCredit: false, graceEndsAt: null, graceDays: 7, paused: [], willPause: false } } }) as never;
     if (projectError && url.startsWith('/provision/')) return Promise.reject(projectError) as never;
     return Promise.resolve({ data: project }) as never;
   });
@@ -45,7 +48,22 @@ function renderShell(path: string, projectError?: unknown, project: Record<strin
 }
 
 describe('ProjectShell', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { vi.clearAllMocks(); creditsOn = false; });
+
+  test('shows the same credit banner as the other pages', async () => {
+    creditsOn = true;
+    renderShell('/project/p1');
+    expect(await screen.findByTestId('credit-banner')).toHaveTextContent(/credit is used up/i);
+  });
+
+  test('a project that is in none of my organizations gets no banner of another one', async () => {
+    creditsOn = true;
+    renderShell('/project/elsewhere');
+    await screen.findByText('services page');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision'));
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(screen.queryByTestId('credit-banner')).not.toBeInTheDocument();
+  });
 
   test('shows Org / Project and the tab bar with the current tab marked', async () => {
     renderShell('/project/p1');
