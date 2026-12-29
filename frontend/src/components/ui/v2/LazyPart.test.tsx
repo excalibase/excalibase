@@ -64,4 +64,22 @@ describe('LazyPart', () => {
 
     expect(await screen.findByText('Another page')).toBeInTheDocument();
   });
+
+  test('a page that fails in the same step as the address changes says so once', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let drawn = 0;
+    const Broken = () => {
+      drawn += 1;
+      if (drawn > 20) return <p>Drawn again and again</p>;
+      throw new Error('broken');
+    };
+    const view = render(<LazyPart fallback={wait} resetKey="/a"><p>First page</p></LazyPart>);
+
+    view.rerender(<LazyPart fallback={wait} resetKey="/b"><Broken /></LazyPart>);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be shown');
+    expect(screen.queryByText('Drawn again and again')).not.toBeInTheDocument();
+    view.rerender(<LazyPart fallback={wait} resetKey="/c"><p>Third page</p></LazyPart>);
+    expect(await screen.findByText('Third page')).toBeInTheDocument();
+  });
 });

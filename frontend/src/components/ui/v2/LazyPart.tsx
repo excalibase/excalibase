@@ -13,10 +13,18 @@ interface Props {
   readonly resetKey?: string;
 }
 
+// Marks a failure whose address is not noted yet, so a new address in the same step does not clear it.
+const JUST_FAILED = Symbol('just failed');
+
+interface State {
+  readonly failed: boolean;
+  readonly shownFor: string | undefined | typeof JUST_FAILED;
+}
+
 // A part fetched when first shown. If its file cannot be fetched (offline, or a deploy renamed it
 // and Studio could not reload), or it fails while drawing, this says so instead of the whole page going blank.
-class LoadBoundary extends Component<Props, { failed: boolean }> {
-  state = { failed: false };
+class LoadBoundary extends Component<Props, State> {
+  state: State = { failed: false, shownFor: this.props.resetKey };
 
   // A new boundary is a new open: a file that failed with nobody looking is asked for again.
   constructor(props: Props) {
@@ -24,16 +32,16 @@ class LoadBoundary extends Component<Props, { failed: boolean }> {
     renewFailedParts();
   }
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(): State {
+    return { failed: true, shownFor: JUST_FAILED };
+  }
+
+  static getDerivedStateFromProps({ resetKey }: Props, { shownFor }: State): State | null {
+    return shownFor === resetKey ? null : { failed: shownFor === JUST_FAILED, shownFor: resetKey };
   }
 
   componentDidCatch() {
     renewFailedParts();
-  }
-
-  componentDidUpdate(before: Props) {
-    if (this.state.failed && before.resetKey !== this.props.resetKey) this.setState({ failed: false });
   }
 
   render() {
