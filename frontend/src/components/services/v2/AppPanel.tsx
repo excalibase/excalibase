@@ -1,9 +1,10 @@
+import { lazyPart } from '../../../utils/lazyPart';
 import { Link } from 'react-router-dom';
 import { apiErrorMessage, useApp, useAppFollowsDeploys, useDeploys, type App, type Deploy } from '../../../api/apps';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { AppLogs } from '../../containers/AppLogs';
 import { Spinner } from '../../containers/ContainerBits';
-import { ProjectContainersSection } from '../../monitoring/ProjectContainersSection';
+import { LazyPart } from '../../ui/v2/LazyPart';
 import { AppDeploysTab } from './app/AppDeploysTab';
 import { AppSettingsTab } from './app/AppSettingsTab';
 import { AppVariablesTab } from './app/AppVariablesTab';
@@ -14,9 +15,12 @@ import { APPS_STAGE } from '../../../utils/stage';
 
 const POLL_MS = 2000;
 
+// The charts are fetched when the Metrics tab is first opened.
+const ProjectContainersSection = lazyPart(() => import('../../monitoring/ProjectContainersSection').then((m) => m.ProjectContainersSection));
+
 function MetricsTab({ projectId }: { readonly projectId: string }) {
   const { enabled } = useFeatureEnabled('hostmetrics');
-  if (enabled) return <ProjectContainersSection projectId={projectId} />;
+  if (enabled) return <LazyPart fallback={<Spinner />}><ProjectContainersSection projectId={projectId} /></LazyPart>;
   return (
     <p className="text-sm text-text-secondary">
       Per-app metrics are not available here. The project&apos;s resource use is on the{' '}

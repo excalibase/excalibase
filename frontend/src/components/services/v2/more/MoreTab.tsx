@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ComponentType } from 'react';
+import { Suspense, type ComponentType } from 'react';
+import { lazyPart } from '../../../../utils/lazyPart';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DatabaseRequired } from '../../../DatabaseRequired';
 import { DatabaseRunning } from '../../../DatabaseRunning';
@@ -11,7 +12,7 @@ import { ListLoading } from './MoreParts';
 type ViewProps = { readonly project: DatabaseInstance };
 
 const named = <K extends string>(load: () => Promise<Record<K, ComponentType<ViewProps>>>, name: K) =>
-  lazy(() => load().then((m) => ({ default: m[name] })));
+  lazyPart(() => load().then((m) => m[name]));
 
 const VIEWS: Readonly<Record<MoreView, ComponentType<ViewProps>>> = {
   indexes: named(() => import('./IndexesView'), 'IndexesView'),

@@ -36,6 +36,14 @@ const isHighOnScreen = (element: HTMLElement): boolean => {
   return top >= 0 && top < window.innerHeight / 2;
 };
 
+export function PanelCloseButton({ onClose, held = false }: { readonly onClose: () => void; readonly held?: boolean }) {
+  return (
+    <button type="button" aria-label="Close panel" onClick={onClose} disabled={held} title={held ? 'Copy the secret and press Done first: it is shown once' : undefined} className="rounded-lg p-1.5 text-text-tertiary hover:bg-surface-hover hover:text-text-primary">
+      <X className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
+}
+
 // The side panel's header (name, status, close) and its tabs. A service with
 // no tabs shows its one view under the header.
 export function PanelFrame({ title, subtitle, note, mark, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, guardTabs = false, held = false, children }: PanelFrameProps) {
@@ -80,9 +88,7 @@ export function PanelFrame({ title, subtitle, note, mark, status, onClose, tabsL
         </div>
         <div className="flex items-center gap-2">
           {status && <ToneBadge {...status} testId="panel-status" />}
-          <button type="button" aria-label="Close panel" onClick={onClose} disabled={held || anyHeld} title={held || anyHeld ? 'Copy the secret and press Done first: it is shown once' : undefined} className="rounded-lg p-1.5 text-text-tertiary hover:bg-surface-hover hover:text-text-primary">
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <PanelCloseButton onClose={onClose} held={held || anyHeld} />
         </div>
       </header>
       {note && <p role="note" className="mb-4 text-xs text-text-secondary">{note}</p>}

@@ -62,7 +62,7 @@ beforeEach(() => {
 describe('database panel', () => {
   test("a MySQL database's panel head carries the Beta mark and the sentence", async () => {
     renderPanel({ kind: 'database' }, 'overview', { database: database({ databaseType: 'MYSQL', postgresVersion: undefined, mysqlVersion: '8.4.10' }) });
-    const head = within(screen.getByTestId('service-panel').querySelector('header')!.parentElement!);
+    const head = within((await screen.findByTestId('service-panel')).querySelector('header')!.parentElement!);
     expect(head.getByText('Beta')).toBeVisible();
     expect(head.getByRole('note')).toHaveTextContent('MySQL is in beta. It works with backups and restore, and we are still improving it. After one very large change, you can restore to a moment before it or to a backup taken after it.');
   });

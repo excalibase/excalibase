@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useIsPhone } from '../../../layout/v2/MobileNav';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTables } from '../../../../hooks/useSchema';
@@ -16,10 +16,11 @@ import { DocumentApiAccess } from './DocumentApiAccess';
 import { DataSidebar } from './DataSidebar';
 import { dataSearch, parseDataState } from './dataModel';
 import { TableView } from './TableView';
+import { lazyPart } from '../../../../utils/lazyPart';
 
-const SqlView = lazy(() => import('../../../sql/v2/SqlEditorV2').then((m) => ({ default: m.SqlEditorV2 })));
-const SchemaView = lazy(() => import('../../../schema/v2/SchemaV2').then((m) => ({ default: m.SchemaV2 })));
-const ApiAccessView = lazy(() => import('./ApiAccessView').then((m) => ({ default: m.ApiAccessView })));
+const SqlView = lazyPart<{ readonly embedded?: boolean }>(() => import('../../../sql/v2/SqlEditorV2').then((m) => m.SqlEditorV2));
+const SchemaView = lazyPart<{ readonly embedded?: boolean }>(() => import('../../../schema/v2/SchemaV2').then((m) => m.SchemaV2));
+const ApiAccessView = lazyPart(() => import('./ApiAccessView').then((m) => m.ApiAccessView));
 
 const NO_TABLES: never[] = [];
 
