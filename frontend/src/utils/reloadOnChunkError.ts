@@ -11,6 +11,8 @@ interface Options {
   storage?: Pick<Storage, 'getItem' | 'setItem'>;
   reload?: () => void;
   now?: () => number;
+  /** True while a reload would cut something off, or nobody asked for the file that failed. */
+  mustNotReload?: () => boolean;
 }
 
 /** Starts listening; returns the function that stops. */
@@ -35,6 +37,7 @@ export function installChunkErrorReload(options: Options = {}): () => void {
   };
 
   const onPreloadError = (event: Event) => {
+    if (options.mustNotReload?.()) return; // the error reaches the part's boundary, which says it
     const at = now();
     if (recentlyReloaded(at)) return; // already reloaded: let the error reach the error boundary
     lastReloadAt = at;

@@ -2,6 +2,7 @@ import { api } from './client';
 import { IMPORT_TIMEOUT_MS, PREVIEW_TIMEOUT_MS } from './requestLimits';
 import { serverErrorMessage } from '../utils/serverError';
 import { formatBytes } from '../utils/formatBytes';
+import { holdReload } from '../utils/reloadSafety';
 
 // Studio's table import (EXC-368). The server parses every file itself; this
 // module only carries the file, the user's choices and the answers.
@@ -210,6 +211,18 @@ export async function previewImport(
 }
 
 export async function importTable(
+  ...args: Parameters<typeof sendImport>
+): Promise<ImportResult> {
+  // Not a query mutation, so it holds off the automatic reload itself.
+  const done = holdReload();
+  try {
+    return await sendImport(...args);
+  } finally {
+    done();
+  }
+}
+
+async function sendImport(
   projectId: string,
   source: ImportSource,
   options: ImportOptions,

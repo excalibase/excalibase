@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, type ReactNode } from 'react';
+import { LazyPart } from './components/ui/v2/LazyPart';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthGuard } from './components/auth/AuthGuard';
 import { VaultGuard } from './components/auth/VaultGuard';
@@ -78,8 +79,9 @@ function PageLoader() {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
   return (
-    <Suspense fallback={<PageLoader />}>
+    <LazyPart fallback={<PageLoader />} resetKey={pathname}>
       <Routes>
         <Route element={<VaultGuard />}>
           {/* Vault setup wizard — own route under AuthLayout so the branded card frame is reused */}
@@ -228,6 +230,6 @@ export default function App() {
         </Route>
         </Route>
       </Routes>
-    </Suspense>
+    </LazyPart>
   );
 }
