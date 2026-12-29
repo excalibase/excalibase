@@ -10,8 +10,15 @@ const NO_SANITIZE = { sanitizeOps: false, sanitizeResources: false };
 function publicAddress(runtime: () => RuntimeHandle) {
   const server = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (req) => {
     const rt = runtime();
-    const res = await rt.invoke(`p__${new URL(req.url).pathname.slice(1)}`, { method: "POST", url: "/", headers: {}, body: "" });
-    return new Response(res.body, { status: res.status });
+    const res = await rt.raw(`/invoke/p__${new URL(req.url).pathname.slice(1)}`, {
+      method: "POST",
+      headers: { "X-Runtime-Secret": rt.secret },
+      body: JSON.stringify({ method: "POST", url: "/", headers: {}, body: "" }),
+    });
+    // The function's answer travels inside a 200; a refusal is passed on whole, so its code can be read.
+    if (!res.ok) return res;
+    const answer = await res.json() as { status: number; body: string };
+    return new Response(answer.body, { status: answer.status });
   });
   return { host: `127.0.0.1:${server.addr.port}`, close: () => server.shutdown() };
 }
@@ -50,6 +57,8 @@ for (const [name, env, ring] of [
       const answer = await circle(env, [...ring]);
       assertEquals(answer.status, 503, answer.body);
       assertStringIncludes(answer.body, "call each other in a circle");
+      // Provisioning words this refusal itself and knows it by this code (server-go/internal/edgefn).
+      assertStringIncludes(answer.body, '"code":"no_free_slot"');
     },
     ...NO_SANITIZE,
   });

@@ -75,7 +75,7 @@ func TestAnUnreadableAppIsAnErrorNotZero(t *testing.T) {
 }
 
 func TestTheFunctionsRuntimeHoldsOneSmallPodAndNeverNothing(t *testing.T) {
-	if ReservedFunctions("FREE") != (Size{CPUMilli: 200, MemoryBytes: 192 << 20, Services: 1}) {
+	if ReservedFunctions("FREE") != (Size{CPUMilli: 200, MemoryBytes: 128 << 20, Services: 1}) {
 		t.Fatal("free")
 	}
 	if ReservedFunctions("MYSTERY").Services != 1 {

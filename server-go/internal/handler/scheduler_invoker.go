@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
@@ -95,13 +96,24 @@ func (i *RuntimeInvoker) Invoke(
 	if errors.Is(err, edgefn.ErrFunctionNotDeployed) {
 		resp, err = i.invokeStored(ctx, client, lostFunction{projectID, moduleName, seen}, req, err, inTime)
 	}
-	if err != nil {
-		return fmt.Errorf("invoke %s.%s: %w", moduleName, exportName, notServable(err))
+	return scheduledOutcome(moduleName+"."+exportName, resp, err)
+}
+
+// scheduledOutcome is what a scheduled call failed with. The scheduler writes it to the task's last_error, the log
+// of a cron call, so a circle of calls is named there too, and by no inner name (EXC-1318).
+func scheduledOutcome(task string, resp *edgefn.InvokeResponse, err error) error {
+	switch {
+	case errors.Is(err, edgefn.ErrNoFreeWorker):
+		return fmt.Errorf("invoke %s: %w. %s", task, edgefn.ErrNoFreeWorker, circleOfCalls)
+	case err != nil:
+		return fmt.Errorf("invoke %s: %w", task, notServable(err))
+	case resp.Status < 400:
+		return nil
+	// The function's own call was refused, and it handed that answer on or threw it.
+	case strings.Contains(resp.Body, edgefn.CircleOfCalls):
+		return fmt.Errorf("invoke %s: function returned %d. %s", task, resp.Status, circleOfCalls)
 	}
-	if resp.Status >= 400 {
-		return fmt.Errorf("invoke %s.%s: function returned %d", moduleName, exportName, resp.Status)
-	}
-	return nil
+	return fmt.Errorf("invoke %s: function returned %d", task, resp.Status)
 }
 
 // notServable marks an error that says the project may not be served, which closes the task instead of retrying it.

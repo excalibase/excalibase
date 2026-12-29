@@ -246,7 +246,7 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 	name, config := functionContainerName(scope), functionConfigHash(spec)
 	current, err := f.engine.ContainerInspect(ctx, name)
 	switch {
-	case err == nil && current.Config.Labels[labelFunctionConfig] == config && current.State.Running && hasTierMemory(current, spec.Tier):
+	case err == nil && current.Config.Labels[labelFunctionConfig] == config && current.State.Running:
 		if egressBitsOf(current.Config.Labels) == spec.EgressBitsPerSecond {
 			return nil
 		}
@@ -289,13 +289,6 @@ func (f *FunctionRuntime) create(ctx context.Context, scope string, spec k8s.Den
 		return err
 	}
 	return f.startCapped(ctx, created)
-}
-
-// hasTierMemory says whether the runtime runs under the memory limit its plan has now. A limit that changed with
-// a release is in no label, so it is read from the container (EXC-1318).
-func hasTierMemory(current container.InspectResponse, tier string) bool {
-	_, memory := k8s.DenoTierLimits(tier)
-	return current.HostConfig != nil && current.HostConfig.Memory == memory
 }
 
 // runtimeBody is what differs between one runtime and the next; the rest of the body is fixed.
@@ -450,11 +443,13 @@ func functionEnv(spec k8s.DenoRuntimeSpec, memoryBytes int64) []string {
 	return env
 }
 
-// functionConfigHash names everything a running runtime must match; a different one replaces it.
+// functionConfigHash names everything a running runtime must match; a different one replaces it. The plan's limits
+// are named as asked for: an engine with no memory cgroup keeps a limit of 0, which must not count as a change (EXC-1318).
 func functionConfigHash(spec k8s.DenoRuntimeSpec) string {
+	nanoCPUs, memory := k8s.DenoTierLimits(spec.Tier)
 	// "file" marks the secret as a file: a runtime made when it was in the environment is replaced.
 	sum := sha256.Sum256([]byte(fmt.Sprint("file|", spec.Image, "|", spec.RuntimeSecret, "|", spec.Tier, "|", spec.ProvisioningURL, "|",
-		edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)))))
+		edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)), "|", nanoCPUs, "|", memory)))
 	return hex.EncodeToString(sum[:8])
 }
 

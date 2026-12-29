@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import axios, { AxiosError, type AxiosRequestConfig } from 'axios';
 import { api } from '../../../api/client';
 import { useAuthStore } from '../../../stores/auth-store';
 import { FunctionsPanel } from './FunctionsPanel';
@@ -273,5 +274,42 @@ describe('FunctionDetail on its own', () => {
     expect(screen.queryByRole('button', { name: 'Delete function' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Invoke' })).not.toBeInTheDocument();
     expect(screen.getByText(/does not report its public API address/)).toBeInTheDocument();
+  });
+});
+
+// EXC-1318: the answer of a test call is kept as text, a refusal included, so Studio has to read the platform's words
+// out of that text. The call goes through axios itself, which is what turns (or does not turn) the text into an object.
+describe('functions panel: a test call the platform refused', () => {
+  const answeredWith = (status: number, text: string, headers: Record<string, string> = {}) => {
+    const real = axios.create({
+      adapter: (config) => Promise.reject(new AxiosError('refused', 'ERR_BAD_RESPONSE', config, null,
+        { status, statusText: '', headers, config, data: text })),
+    });
+    vi.mocked(api.post).mockImplementation(((url: string, body: unknown, config: AxiosRequestConfig) => real.post(url, body, config)) as never);
+  };
+  const invoke = async () => {
+    renderPanel('functions');
+    await userEvent.click(await screen.findByRole('button', { name: 'Invoke' }));
+    return screen.findByTestId('invoke-result');
+  };
+
+  test('shows the words the platform refused it with, such as those about a circle of calls', async () => {
+    const words = 'the function runtime had no free worker. Functions that call each other in a circle end like this';
+    answeredWith(503, JSON.stringify({ error: words, status: 503 }));
+    expect(await invoke()).toHaveTextContent(`Error: ${words}`);
+  });
+
+  test.each([
+    ['a page from a proxy', '<html>bad gateway</html>'],
+    ['nothing', ''],
+    ['a JSON value that is no object', 'null'],
+  ])('says the call failed when the refusal is %s', async (_name, text) => {
+    answeredWith(502, text);
+    expect(await invoke()).toHaveTextContent('Error: The function did not answer: the server hit an error. Try again in a moment.');
+  });
+
+  test('shows the function\'s own error answer as the function wrote it', async () => {
+    answeredWith(503, '{"error":"my own words"}', { 'x-excalibase-function-response': '1' });
+    expect((await invoke()).textContent).toBe('HTTP 503\n{"error":"my own words"}');
   });
 });

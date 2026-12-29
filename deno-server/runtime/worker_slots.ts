@@ -6,12 +6,16 @@
 export class BusyError extends Error {
   override readonly name = "BusyError";
   readonly status = 503;
+  /** code tells provisioning which refusal it is, so it can word it for the caller. */
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
 }
 
 /** The 503 a busy runtime answers with, or null for any other error. */
 export function busyResponse(err: unknown, headers: Record<string, string>): Response | null {
   if (!(err instanceof BusyError)) return null;
-  return Response.json({ error: err.message }, { status: 503, headers: { ...headers, "Retry-After": "1" } });
+  return Response.json({ error: err.message, code: err.code }, { status: 503, headers: { ...headers, "Retry-After": "1" } });
 }
 
 // Functions that call each other in a circle run out of places too, and trying again never helps them.
@@ -64,7 +68,7 @@ export class WorkerSlots {
       const timer = setTimeout(() => {
         const at = this.waiters.indexOf(grant);
         if (at >= 0) this.waiters.splice(at, 1);
-        reject(new BusyError(NO_FREE_SLOT));
+        reject(new BusyError(NO_FREE_SLOT, "no_free_slot"));
       }, waitMs);
       this.waiters.push(grant);
     });
