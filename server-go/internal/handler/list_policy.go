@@ -81,7 +81,8 @@ func (h *ProvisioningHandler) SetDatabaseHomes(homes DatabaseHomes) { h.homes = 
 
 // visibleInstances is the databases of the caller's orgs that the policies, where they have a say, let them see.
 // A person's orgs or grants that cannot be read are an error, never a shorter list.
-func (h *ProvisioningHandler) visibleInstances(ctx context.Context, userID string, all []*domain.DatabaseInstance) ([]*domain.DatabaseInstance, error) {
+// Only the rows of those orgs are read; the filter below still decides about every one of them.
+func (h *ProvisioningHandler) visibleInstances(ctx context.Context, userID string, read func([]string) ([]*domain.DatabaseInstance, error)) ([]*domain.DatabaseInstance, error) {
 	orgs, list, err := callerOrgs(ctx, h.orgStore, userID)
 	if err != nil {
 		if errors.Is(err, policyctx.ErrUnreadable) {
@@ -94,8 +95,14 @@ func (h *ProvisioningHandler) visibleInstances(ctx context.Context, userID strin
 		return nil, err
 	}
 	inOrg := make(map[string]bool, len(orgs))
+	ids := make([]string, 0, len(orgs))
 	for _, org := range orgs {
 		inOrg[org.ID] = true
+		ids = append(ids, org.ID)
+	}
+	all, err := read(ids)
+	if err != nil {
+		return nil, err
 	}
 	token := auth.GetToken(ctx)
 	kept := []*domain.DatabaseInstance{}
