@@ -54,7 +54,6 @@ var ownErrorTextBaseline = map[string]int{
 	"email_tokens.go":                3,
 	"function_egress.go":             1,
 	"function_scheduler_internal.go": 1,
-	"handler.go":                     3,
 	"helpers.go":                     4,
 	"host_monitoring.go":             1,
 	"iam_policies.go":                2,

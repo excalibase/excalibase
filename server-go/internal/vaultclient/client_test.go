@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/handler/vaultapi"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 )
@@ -42,14 +41,13 @@ func setupVaultServer(t *testing.T, tokens []string) (*httptest.Server, *vault.V
 		t.Fatalf("unseal vault: %v", err)
 	}
 
-	h := vaultapi.NewVaultHandler(v)
 	r := chi.NewRouter()
 	if len(tokens) == 0 {
-		// Routes refuses to start without a PAT. Tests that don't exercise
+		// Secret routes need a token. Tests that don't exercise
 		// the auth surface get a placeholder.
 		tokens = []string{testPAT}
 	}
-	h.Routes(r, tokens)
+	serveVault(r, v, tokens)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 	return ts, v

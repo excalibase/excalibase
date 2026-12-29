@@ -4,7 +4,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/handler/vaultapi"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 )
@@ -34,12 +33,11 @@ func setupIntegrationServer(t *testing.T, tokens []string) (*httptest.Server, *v
 		t.Fatalf("unseal vault: %v", err)
 	}
 
-	h := vaultapi.NewVaultHandler(v)
 	r := chi.NewRouter()
 	if len(tokens) == 0 {
 		tokens = []string{integrationTestPAT}
 	}
-	h.Routes(r, tokens)
+	serveVault(r, v, tokens)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 	return ts, v

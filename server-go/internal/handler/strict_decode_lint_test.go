@@ -58,7 +58,6 @@ var lenientWriteHandlers = []string{
 	"SiteHandler.update",
 	"TierHandler.Update",
 	"VaultHandler.PutSecret",
-	"vaultapi.VaultHandler.PutSecret",
 }
 
 // lintPackage is one package's functions ("Type.method" or "func"), struct
