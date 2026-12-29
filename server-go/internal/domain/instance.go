@@ -39,6 +39,16 @@ func (ft *FlexTime) UnmarshalJSON(b []byte) error {
 	return nil // silently ignore unparseable times
 }
 
+// EventToCheck is a scheduled event of a MySQL database that is off since a restore.
+type EventToCheck struct {
+	Name    string `json:"name"`
+	Definer string `json:"definer"`
+	// SwitchOn is the statement that switches it on and keeps its definer; empty when MySQL names none.
+	SwitchOn string `json:"switchOn,omitempty"`
+	// RunsAtOnce says it is a one-time event whose time is past: switching it on runs it.
+	RunsAtOnce bool `json:"runsAtOnce,omitempty"`
+}
+
 // DatabaseInstance is the core entity tracking a provisioned database.
 type DatabaseInstance struct {
 	ID             *int64         `json:"id,omitempty"`
@@ -136,6 +146,8 @@ type DatabaseInstance struct {
 	RollbackLog  string            `json:"rollbackLog,omitempty"` // JSON array of cleanup results
 	// SavedCopies is worked out from RollbackLog for an answer (EXC-1286).
 	SavedCopies []SavedCopy `json:"savedCopies,omitempty"`
+	// EventsToCheck is worked out from RollbackLog for an answer (EXC-1378).
+	EventsToCheck []EventToCheck `json:"eventsToCheck,omitempty"`
 
 	// Deletion progress. Both empty until a teardown fails: DeletionStep is
 	// the step that did not complete and DeletionError why, so a retry of
@@ -256,6 +268,7 @@ func (inst *DatabaseInstance) Clone() *DatabaseInstance {
 	copied.DeletionDueAt = clonePtr(inst.DeletionDueAt)
 	copied.Parameters = maps.Clone(inst.Parameters)
 	copied.SavedCopies = slices.Clone(inst.SavedCopies)
+	copied.EventsToCheck = slices.Clone(inst.EventsToCheck)
 	return &copied
 }
 

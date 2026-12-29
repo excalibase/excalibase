@@ -270,7 +270,7 @@ func WithMySQLRestore(cluster *unstructured.Unstructured, source MySQLRestoreSou
 	if err := unstructured.SetNestedMap(out.Object, restore, "spec", "restore"); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return withEventsPending(out), nil
 }
 
 // MySQLClusterRestored is MOCO reporting a restoring cluster's data in; a
