@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { followImportRun, importTable, importErrorOf, type ImportRun } from './tableImport';
 import { api } from './client';
+import { reloadWouldLoseWork } from '../utils/reloadSafety';
 
 vi.mock('./client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -44,5 +45,25 @@ describe('importTable', () => {
     vi.mocked(api.get).mockRejectedValue({ response: { status: 404, data: { error: 'import not found' } } });
     await expect(followImportRun('p1', run(), 5)).rejects.toBeTruthy();
     expect(api.get).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The upload is not a query mutation: without its own hold a failed panel load would reload over it.
+describe('a table import and the automatic reload', () => {
+  const start = () => importTable('p1', { kind: 'sheets', url: 'u' }, { table: 't' } as never);
+
+  test.each([
+    ['ends well', (answer: { ok: (v: unknown) => void }) => answer.ok({ status: 201, data: {} })],
+    ['is refused', (answer: { fail: (e: Error) => void }) => answer.fail(new Error('refused'))],
+  ])('holds the reload off until the import %s', async (_, finish) => {
+    const answer = {} as { ok: (v: unknown) => void; fail: (e: Error) => void };
+    vi.mocked(api.post).mockReturnValue(new Promise((ok, fail) => Object.assign(answer, { ok, fail })));
+
+    const running = start().catch(() => undefined);
+    expect(reloadWouldLoseWork()).toBe(true);
+    finish(answer);
+    await running;
+
+    expect(reloadWouldLoseWork()).toBe(false);
   });
 });
