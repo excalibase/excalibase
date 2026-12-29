@@ -296,7 +296,10 @@ describe('functions panel: a test call the platform refused', () => {
   test('shows the words the platform refused it with, such as those about a circle of calls', async () => {
     const words = 'the function runtime had no free worker. Functions that call each other in a circle end like this';
     answeredWith(503, JSON.stringify({ error: words, status: 503 }));
-    expect(await invoke()).toHaveTextContent(`Error: ${words}`);
+    const result = await invoke();
+    expect(result).toHaveTextContent(`Error: ${words}`);
+    // A long refusal is read to its end without scrolling sideways.
+    expect(result).toHaveClass('whitespace-pre-wrap');
   });
 
   test.each([
