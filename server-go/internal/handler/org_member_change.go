@@ -23,9 +23,13 @@ const (
 	errRoleChangeNotAllowed = "you may no longer change members or roles in this organization; ask an owner"
 )
 
+// querySeenRole carries, on a DELETE, the role the caller saw in the member list. Optional.
+const querySeenRole = "seenRole"
+
 // memberChange names the member in the path and the caller changing them.
 func memberChange(r *http.Request, orgID, actorID string) storage.MemberChange {
-	return storage.MemberChange{OrgID: orgID, ActorID: actorID, UserID: chi.URLParam(r, paramMemberID)}
+	return storage.MemberChange{OrgID: orgID, ActorID: actorID, UserID: chi.URLParam(r, paramMemberID),
+		SeenRole: r.URL.Query().Get(querySeenRole)}
 }
 
 // isLeaving is a person removing themself, which every member may do. A key with a policy of its own is held to
@@ -113,6 +117,8 @@ func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string)
 		httpError(w, storage.ErrAccountableOwner.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrLastOwner):
 		httpError(w, storage.ErrLastOwner.Error(), http.StatusConflict)
+	case errors.Is(err, storage.ErrRoleMoved):
+		httpError(w, storage.ErrRoleMoved.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrDeniedRemoval):
 		httpError(w, storage.ErrDeniedRemoval.Error(), http.StatusForbidden)
 	case errors.Is(err, storage.ErrOwnerOnly):

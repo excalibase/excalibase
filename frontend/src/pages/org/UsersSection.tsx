@@ -37,7 +37,7 @@ export function UsersSection({ orgId, currentUserId, can, showAccess, accountabl
     if (!removing) return;
     const target = removing;
     setRemoving(null);
-    await change.attempt(() => removeOrgMember(orgId, target.userId), 'The member was not removed.');
+    await change.attempt(() => removeOrgMember(orgId, target.userId, target.role), 'The member was not removed.');
   };
   const confirmCancel = async () => {
     if (!cancelling) return;

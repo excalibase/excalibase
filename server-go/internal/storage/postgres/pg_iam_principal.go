@@ -145,6 +145,12 @@ func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChang
 	if err != nil {
 		return err
 	}
+	// Someone who holds nothing is no member, which derive says.
+	if have.rowRole != "" || len(have.stored) > 0 {
+		if err := storage.SeenRoleRefusal(have.rowRole, managedIDOf(have.access.role), change.who.SeenRole); err != nil {
+			return err
+		}
+	}
 	if attaching.policy != nil {
 		have.policies[change.policy.CustomID] = attaching.policy
 	}

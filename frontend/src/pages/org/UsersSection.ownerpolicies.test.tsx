@@ -87,7 +87,7 @@ describe('Edit policies takes the owner right only after the question', () => {
     expect(sent()).toEqual([]);
     vi.mocked(api.get).mockClear();
     await userEvent.click(within(question).getByRole('button', { name: 'Detach' }));
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`${POLICY_PATH}OwnerAccess?scope=*`));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`${POLICY_PATH}OwnerAccess?scope=*&seenRole=owner`));
     expect(vi.mocked(api.get).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.delete).mock.invocationCallOrder[0]);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -100,7 +100,7 @@ describe('Edit policies takes the owner right only after the question', () => {
       expect(pointsOf()).toEqual(expect.arrayContaining([...ENDS, 'Raising them again brings neither back.']));
       expect(sent()).toEqual([]);
       await userEvent.click(screen.getByRole('button', { name: `Lower to ${role}` }));
-      await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: id, scope: '*' }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: id, scope: '*', seenRole: 'owner' }));
     });
 
   test('Attach of a policy with a deny asks, and says that detaching it gives Owner back but nothing else', async () => {
@@ -110,7 +110,7 @@ describe('Edit policies takes the owner right only after the question', () => {
     expect(pointsOf()).toEqual(expect.arrayContaining([...ENDS, 'Detaching it again makes them an Owner again, and brings neither back.']));
     expect(sent()).toEqual([]);
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Attach' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: 'pol-deny', scope: '*' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: 'pol-deny', scope: '*', seenRole: 'owner' }));
   });
 
   test('Attach of a deny for one project to an Owner asks, because it takes the whole Owner role', async () => {
@@ -123,7 +123,7 @@ describe('Edit policies takes the owner right only after the question', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Attach no-deploys to former? They stop being an Owner.');
     expect(sent()).toEqual([]);
     await userEvent.click(screen.getByTestId('modal-confirm'));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: 'pol-deny', scope: 'project/prj-a' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(POLICY_PATH, { policy: 'pol-deny', scope: 'project/prj-a', seenRole: 'owner' }));
   });
 
   test('a deny just detached, the member list not read again yet: Detach of the owner policy asks', async () => {

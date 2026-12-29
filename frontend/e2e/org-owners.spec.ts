@@ -43,7 +43,8 @@ async function mockOrganization(page: Page) {
     return route.fulfill(json({ status: 'pending', inviteLink: '/invite/abc', emailed: true }, 201));
   });
   await page.route(`**/api/orgs/${ORG}/members/*`, (route) => {
-    const id = route.request().url().split('/').pop() ?? '';
+    // A removal names the role the page showed in the query.
+    const id = new URL(route.request().url()).pathname.split('/').pop() ?? '';
     const method = route.request().method();
     state.calls.push(`${method} ${id}`);
     if (id === state.ownerId) return route.fulfill(json({ error: 'the accountable owner stays an owner of the organization; transfer ownership first' }, 409));
@@ -169,6 +170,6 @@ test('under Edit policies, Detach and Attach on an Owner ask first', async ({ pa
   await expect(question).toContainText('Detach OwnerAccess from former? They stop being an Owner.');
   expect(state.calls).toEqual([]);
   await question.getByRole('button', { name: 'Detach' }).click();
-  await expect.poll(() => state.calls).toEqual([`DELETE members/${FORMER.id}/policies/OwnerAccess?scope=*`]);
+  await expect.poll(() => state.calls).toEqual([`DELETE members/${FORMER.id}/policies/OwnerAccess?scope=*&seenRole=owner`]);
 });
 

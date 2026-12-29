@@ -496,7 +496,8 @@ func (h *OrgHandler) UpdateOrgMemberRole(w http.ResponseWriter, r *http.Request)
 	}
 
 	var req struct {
-		Role string `json:"role"`
+		Role     string `json:"role"`
+		SeenRole string `json:"seenRole"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpError(w, errInvalidRequest, http.StatusBadRequest)
@@ -513,6 +514,7 @@ func (h *OrgHandler) UpdateOrgMemberRole(w http.ResponseWriter, r *http.Request)
 	}
 
 	member := memberChange(r, orgID, user.ID)
+	member.SeenRole = req.SeenRole
 	if err := h.orgStore.UpdateOrgMemberRole(r.Context(), member, req.Role); err != nil {
 		writeOrgMemberChangeError(w, err, "failed to update role")
 		return

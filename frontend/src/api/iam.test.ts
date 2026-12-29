@@ -45,10 +45,10 @@ describe('iam client', () => {
   });
 
   test('attach sends the policy and scope, detach names the scope in the query', async () => {
-    await attachMemberPolicy('o1', 'u1', { policy: 'Viewer', scope: '*' });
-    expect(api.post).toHaveBeenCalledWith('/orgs/o1/iam/members/u1/policies/', { policy: 'Viewer', scope: '*' });
-    await detachMemberPolicy('o1', 'u1', { policy: 'Viewer', scope: 'prj-abc' });
-    expect(api.delete).toHaveBeenCalledWith('/orgs/o1/iam/members/u1/policies/Viewer?scope=prj-abc');
+    await attachMemberPolicy('o1', 'u1', { policy: 'Viewer', scope: '*' }, 'viewer');
+    expect(api.post).toHaveBeenCalledWith('/orgs/o1/iam/members/u1/policies/', { policy: 'Viewer', scope: '*', seenRole: 'viewer' });
+    await detachMemberPolicy('o1', 'u1', { policy: 'Viewer', scope: 'prj-abc' }, 'custom');
+    expect(api.delete).toHaveBeenCalledWith('/orgs/o1/iam/members/u1/policies/Viewer?scope=prj-abc&seenRole=custom');
   });
 
   test('service accounts, their state and keys', async () => {
