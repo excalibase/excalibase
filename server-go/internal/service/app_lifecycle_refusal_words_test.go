@@ -93,15 +93,8 @@ func namedRefusals(t *testing.T, file string, functions []string) []string {
 		}
 		read++
 		ast.Inspect(fn.Body, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.SelectorExpr:
-				if pkg, ok := n.X.(*ast.Ident); ok && strings.HasPrefix(n.Sel.Name, "Err") && n.Sel.Name != "Error" {
-					names = append(names, pkg.Name+"."+n.Sel.Name)
-				}
-			case *ast.StarExpr:
-				if of, ok := n.X.(*ast.SelectorExpr); ok {
-					names = append(names, of.X.(*ast.Ident).Name+"."+of.Sel.Name)
-				}
+			if name := refusalNamed(node); name != "" {
+				names = append(names, name)
 			}
 			return true
 		})
@@ -110,6 +103,21 @@ func namedRefusals(t *testing.T, file string, functions []string) []string {
 		t.Fatalf("%s: read %d of %v", file, read, functions)
 	}
 	return names
+}
+
+// refusalNamed is the error a piece of code names: pkg.ErrName, or *pkg.Type as errors.As declares it.
+func refusalNamed(node ast.Node) string {
+	switch n := node.(type) {
+	case *ast.SelectorExpr:
+		if pkg, ok := n.X.(*ast.Ident); ok && strings.HasPrefix(n.Sel.Name, "Err") && n.Sel.Name != "Error" {
+			return pkg.Name + "." + n.Sel.Name
+		}
+	case *ast.StarExpr:
+		if of, ok := n.X.(*ast.SelectorExpr); ok {
+			return of.X.(*ast.Ident).Name + "." + of.Sel.Name
+		}
+	}
+	return ""
 }
 
 // A refusal the waiting form words is red here until the background form has the sentence too.
