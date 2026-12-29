@@ -8,8 +8,10 @@ import "strings"
 // They never tell the customer to pick a smaller size, because that would say
 // how full the platform is.
 const (
-	// MsgNoRoom answers a refusal for lack of the platform's room, for a create or a resize.
-	MsgNoRoom = "We can't create this right now. Please try again in a few minutes or contact support."
+	// MsgNoRoom answers a refusal for lack of the platform's room. It does not ask the customer to wait a
+	// few minutes, which rarely makes room, and says who can add some (EXC-1376).
+	MsgNoRoom  = "There is no room right now" + noRoomHelp
+	noRoomHelp = ", and nothing was changed. To have it added, contact support."
 	// MsgNoRoomForCopies, MsgNoRoomForChange and MsgNoRoomToRestore answer refusals that waiting a few
 	// minutes does not lift, so they do not ask the customer to.
 	MsgNoRoomForCopies = "There is no room to run this many copies of the database. Nothing was changed. Contact support if you need them."
@@ -39,4 +41,10 @@ func ForAddedDatabase(reason string) string {
 		}
 	}
 	return reason
+}
+
+// NoRoom is the refusal that names what the customer asked for. asked is in the customer's own terms (a
+// plan, a number of copies), never a server, a figure of ours or a total.
+func NoRoom(asked string) string {
+	return "You asked for " + asked + ". There is no room for this size right now" + noRoomHelp
 }

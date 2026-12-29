@@ -306,7 +306,7 @@ func TestAppCreateRefusesADiskAboveThePlatformBudget(t *testing.T) {
 	r.Route("/api/projects/{projectId}/apps", func(r chi.Router) { h.Routes(r) })
 
 	w := doAppRequest(t, r, http.MethodPost, "/api/projects/"+appTestProject+"/apps/", diskAppBody("3Gi"))
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "We can't create this right now") {
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), domain.MsgNoRoom) {
 		t.Fatalf("got %d %s, want 409 with the one capacity sentence", w.Code, w.Body.String())
 	}
 	if len(store.apps) != 0 {

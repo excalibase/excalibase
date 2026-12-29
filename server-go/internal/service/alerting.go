@@ -52,8 +52,12 @@ func NewAlertingService(storagePath string) *AlertingService {
 }
 
 func (s *AlertingService) AddAlert(alert domain.Alert) {
+	s.addAlert(context.Background(), alert)
+}
+
+func (s *AlertingService) addAlert(ctx context.Context, alert domain.Alert) {
 	if s.store != nil {
-		s.save(alert)
+		s.save(ctx, alert)
 		return
 	}
 	s.mu.Lock()
@@ -222,7 +226,7 @@ func (s *AlertingService) CheckMetrics(metrics *domain.DatabaseMetrics) {
 				Timestamp: &domain.FlexTime{Time: s.now()},
 			})
 		case open != nil && *rule.value < rule.closeBelow:
-			s.resolve(*open)
+			s.resolve(context.Background(), *open)
 		}
 	}
 }
@@ -266,6 +270,12 @@ func (s *AlertingService) OpenForProject(ctx context.Context, projectID string) 
 // TrackAmong is Track against the project's open alerts as the caller has already read them, so a caller
 // that tracks several metrics of one project reads the table once.
 func (s *AlertingService) TrackAmong(active []domain.Alert, projectID, metric string, breached bool, newAlert func() domain.Alert) AlertChange {
+	return s.TrackAmongWithin(context.Background(), active, projectID, metric, breached, newAlert)
+}
+
+// TrackAmongWithin is TrackAmong with a save that gives up when ctx ends. The alert is then not kept, so
+// it is only for one that is raised again if its cause goes on.
+func (s *AlertingService) TrackAmongWithin(ctx context.Context, active []domain.Alert, projectID, metric string, breached bool, newAlert func() domain.Alert) AlertChange {
 	open := findAlert(active, metric)
 	switch {
 	case breached && open == nil:
@@ -274,11 +284,11 @@ func (s *AlertingService) TrackAmong(active []domain.Alert, projectID, metric st
 		if alert.Timestamp == nil {
 			alert.Timestamp = &domain.FlexTime{Time: s.now()}
 		}
-		s.AddAlert(alert)
+		s.addAlert(ctx, alert)
 		return AlertChange{Raised: &alert}
 	case !breached && open != nil:
 		resolved := *open
-		s.resolve(resolved)
+		s.resolve(ctx, resolved)
 		resolved.Resolved = true
 		return AlertChange{Resolved: &resolved}
 	}
@@ -338,12 +348,12 @@ func findAlert(alerts []domain.Alert, metric string) *domain.Alert {
 	return nil
 }
 
-func (s *AlertingService) resolve(alert domain.Alert) {
+func (s *AlertingService) resolve(ctx context.Context, alert domain.Alert) {
 	alert.Resolved = true
 	closedAt := &domain.FlexTime{Time: s.now()}
 	alert.ResolvedAt = closedAt
 	if s.store != nil {
-		s.save(alert)
+		s.save(ctx, alert)
 		return
 	}
 	s.mu.Lock()
@@ -371,15 +381,15 @@ func (s *AlertingService) ResolveOpenPlatform(match func(domain.Alert) bool) []d
 		if alert.ProjectID != "" || alert.Resolved || !match(alert) {
 			continue
 		}
-		s.resolve(alert)
+		s.resolve(context.Background(), alert)
 		alert.Resolved = true
 		resolved = append(resolved, alert)
 	}
 	return resolved
 }
 
-func (s *AlertingService) save(alert domain.Alert) {
-	if err := s.store.SaveAlert(context.Background(), &alert); err != nil {
+func (s *AlertingService) save(ctx context.Context, alert domain.Alert) {
+	if err := s.store.SaveAlert(ctx, &alert); err != nil {
 		log.Printf("alerts: save %s: %v", alert.ID, err)
 	}
 }

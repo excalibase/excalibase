@@ -36,6 +36,7 @@ func (ProjectRightsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		"role":          role,
 		"canDelete":     writes && canDelete,
 		"canAdminister": writes && canAdminister,
+		"canSetCopies":  writes && access.May(authz.DatabaseSetCopies),
 	})
 }
 

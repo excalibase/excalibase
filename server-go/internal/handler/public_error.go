@@ -52,6 +52,11 @@ func publicText(err error) (string, bool) {
 	if err == nil {
 		return "", false
 	}
+	// A refusal that names what was asked for is written for the customer.
+	var noRoom *service.RoomRefusal
+	if errors.As(err, &noRoom) {
+		return noRoom.Error(), true
+	}
 	for _, sentinel := range publicSentinels {
 		if errors.Is(err, sentinel) {
 			return sentinel.Error(), true
