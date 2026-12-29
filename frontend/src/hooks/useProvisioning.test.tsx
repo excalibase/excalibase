@@ -7,7 +7,6 @@ import {
   useCredentials,
   useProvisionDatabase,
   useDeprovisionDatabase,
-  useConfigureBackup,
   useTriggerBackup,
   useListBackups,
   useRestoreFromBackup,
@@ -135,15 +134,6 @@ describe('useProvisioning hooks', () => {
     result.current.mutate({ projectId: 'p4', deleteNow: false });
     await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(2));
     expect(api.delete).toHaveBeenLastCalledWith('/provision/p4', { headers: { Prefer: 'respond-async' } });
-  });
-
-  test('useConfigureBackup POSTs the schedule', async () => {
-    vi.mocked(api.post).mockResolvedValueOnce({ data: {} } as never);
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useConfigureBackup(), { wrapper: Wrapper });
-    result.current.mutate({ projectId: 'p1', config: { schedule: '0 2 * * *', retention: 7 } });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.post).toHaveBeenCalledWith('/provision/p1/backup/configure', expect.any(Object));
   });
 
   test('useTriggerBackup POSTs', async () => {

@@ -117,20 +117,6 @@ func (s *PerformanceService) connectionFigures(ctx context.Context, inst *domain
 	return &n, &m
 }
 
-// queryInt runs a single-cell SQL query and returns the int result, or nil on any error.
-func (s *PerformanceService) queryInt(ctx context.Context, inst *domain.DatabaseInstance, sql string) *int {
-	out, err := s.execSQL(ctx, inst, sql)
-	if err != nil {
-		return nil
-	}
-	v64, err := parseFirstInt(out)
-	if err != nil {
-		return nil
-	}
-	v := int(v64)
-	return &v
-}
-
 // queryFloat runs a single-cell SQL query and returns the float64 result, or nil on any error.
 func (s *PerformanceService) queryFloat(ctx context.Context, inst *domain.DatabaseInstance, sql string) *float64 {
 	out, err := s.execSQL(ctx, inst, sql)
@@ -241,10 +227,6 @@ func extractFirstLine(s string) string {
 		return strings.TrimSpace(lines[0])
 	}
 	return ""
-}
-
-func parseFirstInt(s string) (int, error) {
-	return strconv.Atoi(strings.TrimSpace(extractFirstLine(s)))
 }
 
 func parseFirstFloat(s string) (float64, error) {

@@ -505,7 +505,7 @@ func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, 
 	}
 	render.EnvRevision = strconv.Itoa(previous.Revision)
 	render.DeployID = previous.ID
-	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
+	render.DiskReadWriteOncePod = true
 	render.ReusePinnedImages = cfg.ImagePull == apphost.ImagePullPublic
 	render.FastSwitchProbes = true
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {

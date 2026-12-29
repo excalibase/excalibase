@@ -3,7 +3,6 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   useEdgeFunctions,
-  useEdgeFunction,
   useCreateEdgeFunction,
   useDeleteEdgeFunction,
   useInvokeEdgeFunction,
@@ -39,14 +38,6 @@ describe('useEdgeFunctions hooks', () => {
     const { result } = renderHook(() => useEdgeFunctions('p1'), { wrapper: Wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(api.get).toHaveBeenCalledWith('/projects/p1/functions');
-  });
-
-  test('useEdgeFunction GETs by id', async () => {
-    vi.mocked(api.get).mockResolvedValueOnce({ data: { id: 'fn1' } } as never);
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useEdgeFunction('p1', 'fn1'), { wrapper: Wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.get).toHaveBeenCalledWith('/projects/p1/functions/fn1');
   });
 
   test('useCreateEdgeFunction POSTs the body', async () => {

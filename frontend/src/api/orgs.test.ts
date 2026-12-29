@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { api } from './client';
 import {
   listMyOrgs, getOrg, createOrg, updateOrg, deleteOrg, listOrgMembers, inviteOrgMember,
-  updateOrgMemberRole, removeOrgMember, listProjectMembers, addProjectMember, listPendingInvites,
+  updateOrgMemberRole, removeOrgMember, listPendingInvites,
 } from './orgs';
 
 vi.mock('./client', () => ({
@@ -22,10 +22,9 @@ describe('orgs api', () => {
     expect(await listMyOrgs()).toEqual(['got']);
     expect(await getOrg('o1')).toEqual(['got']);
     expect(await listOrgMembers('o1')).toEqual(['got']);
-    expect(await listProjectMembers('o1', 'p1')).toEqual(['got']);
     expect(await listPendingInvites('o1')).toEqual(['got']);
     expect(vi.mocked(api.get).mock.calls.map((c) => c[0])).toEqual([
-      '/orgs', '/orgs/o1', '/orgs/o1/members', '/orgs/o1/projects/p1/members', '/orgs/o1/invites',
+      '/orgs', '/orgs/o1', '/orgs/o1/members', '/orgs/o1/invites',
     ]);
   });
 
@@ -36,13 +35,11 @@ describe('orgs api', () => {
 
   test('writes hit the org endpoints', async () => {
     await createOrg('Org', 'org');
-    await addProjectMember('o1', 'p1', 'u1', 'developer');
     expect(await updateOrg('o1', { name: 'n' })).toEqual({ id: 'o1' });
     await updateOrgMemberRole('o1', 'u1', 'admin', 'viewer');
     await removeOrgMember('o1', 'u1');
     await deleteOrg('o1');
     expect(api.post).toHaveBeenCalledWith('/orgs', { name: 'Org', slug: 'org' });
-    expect(api.post).toHaveBeenCalledWith('/orgs/o1/projects/p1/members', { userId: 'u1', role: 'developer' });
     expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u1', { role: 'admin', seenRole: 'viewer' });
     expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u1');
     expect(api.delete).toHaveBeenCalledWith('/orgs/o1');

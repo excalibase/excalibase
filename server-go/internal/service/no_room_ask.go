@@ -148,5 +148,5 @@ func (s *ProvisioningService) askDatabaseRoom(ctx context.Context, req *domain.P
 	if s.k8sClient == nil {
 		return nil
 	}
-	return s.checkClusterCapacity(tier, req.DocumentDB && s.documentDBRealtimeOn(ctx))
+	return s.checkClusterCapacity(tier, req.DocumentDB)
 }

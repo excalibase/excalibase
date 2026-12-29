@@ -115,15 +115,6 @@ export async function cancelOrgInvite(orgId: string, inviteId: number): Promise<
   await api.delete(`/orgs/${orgId}/invites/${inviteId}`);
 }
 
-export async function listProjectMembers(orgId: string, projectId: string): Promise<ProjectMember[]> {
-  const { data } = await api.get<ProjectMember[]>(`/orgs/${orgId}/projects/${projectId}/members`);
-  return data;
-}
-
-export async function addProjectMember(orgId: string, projectId: string, userId: string, role: string): Promise<void> {
-  await api.post(`/orgs/${orgId}/projects/${projectId}/members`, { userId, role });
-}
-
 export interface PendingInvite {
   id: number;
   orgId: string;

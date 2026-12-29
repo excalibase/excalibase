@@ -29,8 +29,6 @@ function served({ method, path }: Pick<Call, 'method' | 'path'>): boolean {
 // Calls to routes the server does not have, each with why it is left. Remove the
 // line when the call is fixed; a line that no longer matches a call fails.
 const KNOWN_MISSING = [
-  // useConfigureBackup: no page uses it; the server's route is .../backup/schedule.
-  `POST /provision/${PARAM}/backup/configure`,
   // tusUpload: the server names the whole address of a resumable upload in its Location header.
   `PATCH ${PARAM}`,
 ];

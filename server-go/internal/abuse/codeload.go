@@ -260,11 +260,6 @@ func pythonWarningsLoadCode(value string) bool {
 	return false
 }
 
-// CodeLoadVariables are the variables of an environment that load outside code, sorted.
-func CodeLoadVariables(values map[string]string) []string {
-	return codeLoadVariables(values, writableSet(nil))
-}
-
 func codeLoadVariables(values map[string]string, writable []string) []string {
 	var found []string
 	for name, value := range values {

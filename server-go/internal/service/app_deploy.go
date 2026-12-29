@@ -482,7 +482,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, tierType)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
-	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
+	render.DiskReadWriteOncePod = true
 	render.FastSwitchProbes = true
 	render.ReusePinnedImages = cfg.ImagePull == apphost.ImagePullPublic
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {

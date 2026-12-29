@@ -18,10 +18,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/tenantcert"
 )
 
-const primaryPodSuffix = "-postgres-1"
-
-const clusterNameSuffix = "-postgres"
-
 // watcherReleaseName is the Helm release of the per-project CDC watcher.
 const watcherReleaseName = "excalibase-watcher"
 

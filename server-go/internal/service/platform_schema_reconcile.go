@@ -375,7 +375,6 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	logMemoryGuards(s.ReconcileMemoryGuards(ctx))
 	logHostLogLogins(s.ReconcileHostLogLogins(ctx))
 	logSmartShutdown(s.ReconcileSmartShutdown(ctx))
-	logDocumentWatchers(s.ReconcileDocumentWatchers(ctx))
 	logPublicCertNames(s.ReconcilePublicCertNames(ctx))
 	report := s.ReconcileProjectRoles(ctx)
 	for _, failure := range report.Failed {

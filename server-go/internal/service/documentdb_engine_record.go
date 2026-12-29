@@ -77,10 +77,6 @@ func documentRecordVaultPath(projectID string) string {
 	return vaultCredentialPath(projectID, domain.DocumentRecordCredential)
 }
 
-func (s *ProvisioningService) documentEngineOn() bool {
-	return true
-}
-
 // documentTarget is where the engine reaches a project's gateway and what it
 // verifies it with.
 type documentTarget struct {
@@ -106,9 +102,6 @@ const undoDeadline = 30 * time.Second
 // has declared (none for a project that has just been created). Off, nothing
 // is made. A failure is logged, not returned.
 func (s *ProvisioningService) fileDocumentEngineRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
-	if !s.documentEngineOn() {
-		return nil
-	}
 	pc.SetStep(documentEngineStep)
 	// The record matters once collections are declared, and the sync makes it then, so a
 	// gateway that is not ready at registration never fails the project.
@@ -516,9 +509,6 @@ func (s *ProvisioningService) StartDocumentRecordSync(ctx context.Context, leade
 }
 
 func (s *ProvisioningService) syncDocumentRecordsIfLeader(ctx context.Context, leader LeaderChecker) {
-	if !s.documentEngineOn() {
-		return
-	}
 	leads, err := leader.IsLeader(ctx)
 	if err != nil {
 		s.syncReport("ERROR: DocumentDB engine record sync: leadership check: %v", err)

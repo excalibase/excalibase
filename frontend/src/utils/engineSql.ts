@@ -27,10 +27,6 @@ export function idColumnTypeFor(mysql: boolean): string {
   return mysql ? 'bigint unsigned auto_increment' : 'serial';
 }
 
-export function defaultSuggestionsFor(mysql: boolean): string[] {
-  return mysql ? ['CURRENT_TIMESTAMP', '(UUID())', 'NULL'] : ['now()', 'gen_random_uuid()', 'NULL'];
-}
-
 export function indexTypesFor(mysql: boolean): string[] {
   return mysql ? ['btree'] : ['btree', 'hash', 'gin', 'gist', 'brin'];
 }

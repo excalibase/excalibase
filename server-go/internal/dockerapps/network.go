@@ -169,10 +169,6 @@ func (r *Runtime) joinEdge(ctx context.Context, inspect network.Inspect) error {
 	return r.connect(ctx, inspect.Name, r.opts.EdgeContainer, r.projectEdgeSettings())
 }
 
-func (r *Runtime) join(ctx context.Context, inspect network.Inspect, container string) error {
-	return r.joinAs(ctx, inspect, container, nil)
-}
-
 func (r *Runtime) joinAs(ctx context.Context, inspect network.Inspect, container string, settings *network.EndpointSettings) error {
 	if isMember(inspect, container) {
 		return nil

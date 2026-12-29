@@ -79,7 +79,7 @@ func countInlineBuilders(source string) int {
 // gains the instance. The count may only go down, except for a site that mints a new
 // row: it names the row's infrastructure from the id it just made (the read replica
 // create, EXC-956, is one).
-const derivationPointsBaseline = 124
+const derivationPointsBaseline = 123
 
 func TestDerivationFromTheProjectIDOnlyShrinks(t *testing.T) {
 	root := filepath.Join("..", "..")

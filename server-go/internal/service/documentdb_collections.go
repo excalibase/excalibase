@@ -129,7 +129,7 @@ func (s *ProvisioningService) serveRecord(ctx context.Context, projectID, collec
 // something to serve, while the feature is on. The declaration stands whether
 // or not this works: a gateway that is not ready is retried by the sync.
 func (s *ProvisioningService) recordAfterDeclaring(ctx context.Context, projectID, collections string) {
-	if !s.documentEngineOn() || !domain.HasDeclaredCollections(collections) {
+	if !domain.HasDeclaredCollections(collections) {
 		return
 	}
 	budgeted, cancel := context.WithTimeout(ctx, s.recordBudget())

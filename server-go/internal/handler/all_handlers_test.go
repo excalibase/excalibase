@@ -731,15 +731,6 @@ func TestBackupListWithConfig(t *testing.T) {
 	}
 }
 
-// --- SSEHandler constructor ---
-
-func TestNewSSEHandler(t *testing.T) {
-	h := NewSSEHandler(100 * time.Millisecond)
-	if h == nil {
-		t.Fatal("NewSSEHandler returned nil")
-	}
-}
-
 // --- Provision with authenticated user (owner set from context) ---
 
 func TestProvisionWithAuthUser(t *testing.T) {

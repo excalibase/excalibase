@@ -81,9 +81,6 @@ func (s *ProvisioningService) SetDocumentPermissions(source DocumentPermissionSo
 func (s *ProvisioningService) SaveDocumentPermission(ctx context.Context, perm domain.TablePermission,
 	save, fallback func() error) (applies bool, err error) {
 	projectID := perm.ProjectID
-	if !s.documentEngineOn() {
-		return false, nil
-	}
 	found, err := s.store.FindByProjectID(projectID)
 	if err != nil {
 		return false, fmt.Errorf(readProjectFailed, projectID, err)
@@ -117,9 +114,6 @@ func (s *ProvisioningService) SaveDocumentPermission(ctx context.Context, perm d
 // feature on, a DocumentDB project, and at least one collection declared. It
 // returns the declaration.
 func (s *ProvisioningService) documentsServed(projectID string) (declared string, served bool, err error) {
-	if !s.documentEngineOn() {
-		return "", false, nil
-	}
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil {
 		return "", false, fmt.Errorf(readProjectFailed, projectID, err)
@@ -137,7 +131,7 @@ func (s *ProvisioningService) documentsServed(projectID string) (declared string
 // refuseOrphans stops a declaration that would leave a saved rule the engine
 // refuses. An empty declaration serves no documents, so it leaves the rules alone.
 func (s *ProvisioningService) refuseOrphans(ctx context.Context, inst *domain.DatabaseInstance, collections string) error {
-	if !s.documentEngineOn() || !domain.HasDeclaredCollections(collections) {
+	if !domain.HasDeclaredCollections(collections) {
 		return nil
 	}
 	if s.documentPermissions == nil {

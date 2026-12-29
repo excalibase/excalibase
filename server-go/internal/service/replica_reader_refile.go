@@ -90,7 +90,7 @@ func (s *ProvisioningService) bringReplicaUpToDate(ctx context.Context, replica 
 // sourceWritePosition is how far the source's primary has written, which a replica must replay to hold the
 // rotation. Empty when sessions are not ended (the feature is off, or this is not a cluster).
 func (s *ProvisioningService) sourceWritePosition(ctx context.Context, source *domain.DatabaseInstance) string {
-	if !s.endsSessionsOnRotation(ctx) || s.k8sClient == nil || source.DeploymentMode == domain.ModeDocker {
+	if s.k8sClient == nil || source.DeploymentMode == domain.ModeDocker {
 		return ""
 	}
 	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, source.Namespace, source.Infra.PostgresCluster())
