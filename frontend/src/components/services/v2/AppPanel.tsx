@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { lazyPart } from '../../../utils/lazyPart';
 import { Link } from 'react-router-dom';
 import { apiErrorMessage, useApp, useAppFollowsDeploys, useDeploys, type App, type Deploy } from '../../../api/apps';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
@@ -16,7 +16,7 @@ import { APPS_STAGE } from '../../../utils/stage';
 const POLL_MS = 2000;
 
 // The charts are fetched when the Metrics tab is first opened.
-const ProjectContainersSection = lazy(() => import('../../monitoring/ProjectContainersSection').then((m) => ({ default: m.ProjectContainersSection })));
+const ProjectContainersSection = lazyPart(() => import('../../monitoring/ProjectContainersSection').then((m) => m.ProjectContainersSection));
 
 function MetricsTab({ projectId }: { readonly projectId: string }) {
   const { enabled } = useFeatureEnabled('hostmetrics');

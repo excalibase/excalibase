@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import { useLoadPartsWhenIdle } from '../hooks/useLoadPartsWhenIdle';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams, type To } from 'react-router-dom';
 import { apiErrorMessage } from '../api/apps';
@@ -46,6 +47,7 @@ export function ProjectServicesPage() {
   const queryClient = useQueryClient();
   const { service, tab } = useMemo(() => parsePanelState(params), [params]);
   const add = useMemo(() => parseAddState(params), [params]);
+  useLoadPartsWhenIdle(!services.loading && !services.error);
 
   const to = useCallback(
     (next: ServiceRef | null, nextTab?: string): To => ({ search: panelSearch(params, next, nextTab).toString() }),

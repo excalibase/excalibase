@@ -1,6 +1,6 @@
 import { DatabaseRequired } from '../../DatabaseRequired';
 import { DatabaseRunning } from '../../DatabaseRunning';
-import { lazy } from 'react';
+import { lazyPart } from '../../../utils/lazyPart';
 import { Spinner } from '../../containers/ContainerBits';
 import type { DatabaseInstance } from '../../../types';
 import { databaseServiceStatus } from '../serviceStatus';
@@ -12,13 +12,13 @@ import { BetaMark } from '../../ui/v2/BetaMark';
 import { LazyPart } from '../../ui/v2/LazyPart';
 
 // The panel opens on the overview; the other tabs (editor, charts, logs) are fetched when first opened.
-const DbBackupsTab = lazy(() => import('./DbBackupsTab').then((x) => ({ default: x.DbBackupsTab })));
-const DbConnectTab = lazy(() => import('./DbConnectTab').then((x) => ({ default: x.DbConnectTab })));
-const DbDataTab = lazy(() => import('./data/DbDataTab').then((x) => ({ default: x.DbDataTab })));
-const DbLogsTab = lazy(() => import('./DbLogsTab').then((x) => ({ default: x.DbLogsTab })));
-const DbMetricsTab = lazy(() => import('./DbMetricsTab').then((x) => ({ default: x.DbMetricsTab })));
-const MoreTab = lazy(() => import('./more/MoreTab').then((x) => ({ default: x.MoreTab })));
-const DbSettingsTab = lazy(() => import('./DbSettingsTab').then((x) => ({ default: x.DbSettingsTab })));
+const DbBackupsTab = lazyPart(() => import('./DbBackupsTab').then((x) => x.DbBackupsTab));
+const DbConnectTab = lazyPart(() => import('./DbConnectTab').then((x) => x.DbConnectTab));
+const DbDataTab = lazyPart(() => import('./data/DbDataTab').then((x) => x.DbDataTab));
+const DbLogsTab = lazyPart(() => import('./DbLogsTab').then((x) => x.DbLogsTab));
+const DbMetricsTab = lazyPart(() => import('./DbMetricsTab').then((x) => x.DbMetricsTab));
+const MoreTab = lazyPart(() => import('./more/MoreTab').then((x) => x.MoreTab));
+const DbSettingsTab = lazyPart(() => import('./DbSettingsTab').then((x) => x.DbSettingsTab));
 
 interface PanelProps {
   readonly tab: string;

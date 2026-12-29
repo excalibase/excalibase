@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { lazyPart } from '../../../utils/lazyPart';
 import type { DatabaseInstance } from '../../../types';
 import { Spinner } from '../../containers/ContainerBits';
 import { LazyPart } from '../../ui/v2/LazyPart';
@@ -7,10 +7,10 @@ import type { ServiceRef } from './panelState';
 
 // These panels are fetched when their kind of service is first opened. The database panel comes with
 // the page: it is the one opened most, and fetching it on the click made that click visibly slower.
-const AppPanel = lazy(() => import('./AppPanel').then((m) => ({ default: m.AppPanel })));
-const FunctionsPanel = lazy(() => import('./FunctionsPanel').then((m) => ({ default: m.FunctionsPanel })));
-const SitePanel = lazy(() => import('./SitePanel').then((m) => ({ default: m.SitePanel })));
-const StoragePanel = lazy(() => import('./StoragePanel').then((m) => ({ default: m.StoragePanel })));
+const AppPanel = lazyPart(() => import('./AppPanel').then((m) => m.AppPanel));
+const FunctionsPanel = lazyPart(() => import('./FunctionsPanel').then((m) => m.FunctionsPanel));
+const SitePanel = lazyPart(() => import('./SitePanel').then((m) => m.SitePanel));
+const StoragePanel = lazyPart(() => import('./StoragePanel').then((m) => m.StoragePanel));
 
 interface ServicePanelProps {
   readonly projectId: string;
