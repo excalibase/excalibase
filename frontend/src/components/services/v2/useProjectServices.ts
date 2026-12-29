@@ -4,6 +4,7 @@ import { useApps, type App } from '../../../api/apps';
 import { useSites, type Site } from '../../../api/sites';
 import { useBuckets, type Bucket } from '../../../hooks/useStorage';
 import { isNotOffered } from '../../../utils/notOffered';
+import { isAddingDatabase } from '../../../utils/engine';
 import { useEdgeFunctions } from '../../../hooks/useEdgeFunctions';
 import type { DatabaseInstance } from '../../../types';
 import type { EdgeFunction } from '../../../types/edgefn';
@@ -100,6 +101,7 @@ export const isEmptyProject = (services: ProjectServices): boolean =>
   services.error == null &&
   services.project !== undefined &&
   services.database === undefined &&
+  !isAddingDatabase(services.project) &&
   services.apps.length === 0 &&
   services.sites.length === 0 &&
   services.buckets.length === 0 &&

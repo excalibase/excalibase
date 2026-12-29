@@ -129,6 +129,33 @@ describe('ProjectContainerPage', () => {
     expect(screen.queryByText('This project has no database.')).not.toBeInTheDocument();
   });
 
+  // EXC-1317
+  test.each([
+    ['the first database', [{ ...db('PROVISIONING'), noDatabase: true }]],
+    ['a second database', [db('ACTIVE'), { ...db('PROVISIONING'), id: 'db-2', name: 'ledger' }]],
+    ['one added while another is deleted', [db('DELETING'), { ...db('PROVISIONING'), id: 'db-2', name: 'ledger' }]],
+  ])('names Reset password while %s is being added, to a member with read rights too', async (_name, services) => {
+    world.role = 'viewer';
+    world.container = { ...base, services };
+    renderPage();
+    expect(await screen.findByTestId('database-password-note')).toHaveTextContent('an owner or admin can use Reset password');
+    expect(screen.queryByText('This project has no database.')).not.toBeInTheDocument();
+  });
+
+  test('names no password while only a read replica is being built', async () => {
+    world.container = { ...base, services: [db('ACTIVE'), { ...db('PROVISIONING'), id: 'db-2', name: 'copy' }] };
+    world.instances = [{ projectId: 'db-2', kind: 'READ_REPLICA' }];
+    renderPage();
+    await screen.findAllByTestId('service-row');
+    await waitFor(() => expect(screen.queryByTestId('database-password-note')).not.toBeInTheDocument());
+  });
+
+  test('names no password once every database is running', async () => {
+    renderPage();
+    await screen.findAllByTestId('service-row');
+    expect(screen.queryByTestId('database-password-note')).not.toBeInTheDocument();
+  });
+
   test('goes on polling a project made without a database until its database is there', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     world.container = { ...base, services: [{ ...db('PROVISIONING'), noDatabase: true }] };

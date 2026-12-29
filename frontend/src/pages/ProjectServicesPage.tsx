@@ -2,6 +2,8 @@ import { useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams, type To } from 'react-router-dom';
 import { apiErrorMessage } from '../api/apps';
+import { DatabaseBeingAdded, DatabasePasswordNote } from '../components/DatabaseBeingAdded';
+import { isAddingDatabase, isDatabaseBuilding } from '../utils/engine';
 import { SitesUnavailable } from '../components/services/SitesUnavailable';
 import { AddServiceButton, EmptyServices } from '../components/services/v2/AddService';
 import { AddServiceDialog } from '../components/services/v2/add/AddServiceDialog';
@@ -60,7 +62,9 @@ export function ProjectServicesPage() {
   const dialogKind = useOpenAddKind(add.kind, services);
   const open = service && !services.loading && hasService(services, service) ? service : null;
   // A project waiting to be deleted lists nothing, so a missing service is not known to be gone.
-  const gone = service !== null && !services.loading && open === null && services.project?.status !== 'PENDING_DELETION';
+  // Nor is the database that is still being added.
+  const onItsWay = service?.kind === 'database' && isAddingDatabase(services.project);
+  const gone = service !== null && !services.loading && open === null && !onItsWay && services.project?.status !== 'PENDING_DELETION';
 
   if (services.error && !services.project) {
     return (
@@ -84,6 +88,8 @@ export function ProjectServicesPage() {
   const reason = add.kind && !dialogKind ? unavailableReason(add.kind, services) : null;
   const notice = (
     <>
+      {isAddingDatabase(services.project) && <DatabaseBeingAdded />}
+      {isDatabaseBuilding(services.project) && !services.project?.noDatabase && <DatabasePasswordNote className="px-5 pt-3" />}
       {leaving && <DeletionNotice projectId={projectId} dueAt={services.project?.deletionDueAt} unlisted={refusedByDeletion} />}
       {reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />}
     </>

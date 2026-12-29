@@ -23,7 +23,8 @@ import { ErrorState } from '../../../ui/v2/ErrorState';
 import { HeadingShiftProvider } from '../../../ui/Heading';
 import { isDeletionProtected } from '../../../../utils/deletionProtection';
 import { serverErrorMessage } from '../../../../utils/serverError';
-import { hasMaintenanceWindow, isMySQLProject } from '../../../../utils/engine';
+import { hasMaintenanceWindow, isMySQLProject, isAddingDatabase } from '../../../../utils/engine';
+import { DatabaseBeingAdded } from '../../../DatabaseBeingAdded';
 import type { DatabaseInstance } from '../../../../types';
 import { isRestoreInterrupted } from '../../../../utils/restoreState';
 import { LoadingRows, PageSection, ProjectPage } from '../ProjectPage';
@@ -77,11 +78,12 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
         {project.status === 'FAILED' && <FailedBanner project={project} />}
         <EventsToCheckNotice project={project} />
         {noDatabase && (
-          <p className="rounded-lg border border-border-primary bg-bg-secondary px-4 py-3 text-sm text-text-secondary" data-testid="settings-no-database">
+          !isAddingDatabase(project) && <p className="rounded-lg border border-border-primary bg-bg-secondary px-4 py-3 text-sm text-text-secondary" data-testid="settings-no-database">
             This project has no database, so it has no connection details, public port, backups or database settings.{' '}
             {project.canAddDatabase && <Link to={`/project/${id}/database/add`} className="text-accent-primary-hover underline">Add a database</Link>}
           </p>
         )}
+        {isAddingDatabase(project) && <DatabaseBeingAdded />}
         <RoleHidden projectId={id} admin={noDatabase ? undefined : 'Connection details'}
           developer={noDatabase ? 'Allowed origins' : 'The public port, the read-only address and allowed origins'} />
         {postgres && (
