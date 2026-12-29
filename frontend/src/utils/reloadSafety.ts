@@ -26,15 +26,18 @@ const forgetGoneFields = () => {
   for (const field of typedInto) if (!field.isConnected) typedInto.delete(field);
 };
 
-/** Notes every field that is typed into; returns the function that stops. */
+// An editor may handle paste, drop and cut itself and cancel the input event that would follow.
+const CHANGES = ['input', 'paste', 'drop', 'cut'];
+
+/** Notes every field that is typed or pasted into; returns the function that stops. */
 export function watchTyping(doc: Document = document): () => void {
   const note = (event: Event) => {
     forgetGoneFields();
     if (event.target instanceof Element) typedInto.add(event.target);
   };
-  doc.addEventListener('input', note, true);
+  for (const kind of CHANGES) doc.addEventListener(kind, note, true);
   return () => {
-    doc.removeEventListener('input', note, true);
+    for (const kind of CHANGES) doc.removeEventListener(kind, note, true);
     typedInto.clear();
   };
 }

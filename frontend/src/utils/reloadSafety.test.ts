@@ -51,6 +51,24 @@ describe('reloadWouldLoseWork', () => {
     expect(reloadWouldLoseWork()).toBe(false);
   });
 
+  // An editor that handles these itself cancels the browser's own change, so no input event follows.
+  test.each(['paste', 'drop', 'cut'])('a %s an editor handles itself counts', (kind) => {
+    stop = watchTyping();
+    const editor = add('div');
+    editor.addEventListener(kind, (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    editor.dispatchEvent(new Event(kind, { bubbles: true, cancelable: true }));
+    expect(reloadWouldLoseWork()).toBe(true);
+  });
+
+  test('after watching stops, a paste is not noted', () => {
+    watchTyping()();
+    add('div').dispatchEvent(new Event('paste', { bubbles: true }));
+    expect(reloadWouldLoseWork()).toBe(false);
+  });
+
   test('a secret shown once counts', () => {
     useHeldSecret.getState().hold('key');
     expect(reloadWouldLoseWork()).toBe(true);
