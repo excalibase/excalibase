@@ -65,5 +65,58 @@ for bad in failure cancelled skipped ""; do
   run_gate success success success "$bad"; check "red when the unit tests end as '$bad'" 1 "$?"
 done
 
+# "Go Test" is a required check of its own: two parts run the tests, and the job of that name stands for both.
+check "the unit tests run in two parts" "services,rest" "$(job_field go-test-part matrix part)"
+check "one failing part does not cancel the other" 1 "$(python3 -I -c 'import sys,yaml; print(int(yaml.safe_load(open(sys.argv[1]))["jobs"]["go-test-part"]["strategy"].get("fail-fast") is False))' "$workflow" 2>/dev/null)"
+check "a part may not ignore a failure" False "$(job_field go-test-part continue)"
+check "the required name is on the job that stands for the parts" "Go Test" "$(job_field go-test name)"
+check "it waits for the parts" "changes,go-test-part" "$(job_field go-test needs)"
+check "it also runs when the run is cancelled or change detection broke" 1 \
+  "$(grep -c "^\${{ always() && (needs.changes.result != 'success' || " <<<"$(job_field go-test if)")"
+parts=$(job_field go-test run "Both parts passed")
+run_parts() { CHANGES=$1 PARTS=$2 bash -eo pipefail -c "$parts" >/dev/null 2>&1; }
+run_parts success success; check "Go Test passes when both parts passed" 0 "$?"
+for bad in failure cancelled skipped ""; do
+  run_parts "$bad" success; check "Go Test is red when change detection ends as '$bad'" 1 "$?"
+  run_parts success "$bad"; check "Go Test is red when a part ends as '$bad'" 1 "$?"
+done
+# shellcheck disable=SC2016 # the workflow's own expression, not ours
+check "each part runs its own unit tests" 1 "$(job_field go-test-part runs | grep -c 'scripts/unit-tests.sh \${{ matrix.part }}')"
+
+check "the commands are tested once, by part rest" "matrix.part == 'rest'" "$(python3 -I -c 'import sys,yaml; print(",".join(s.get("if","") for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["go-test-part"]["steps"] if "go test ./cmd/..." in s.get("run","")))' "$workflow")"
+
+# unit-tests.sh with a go whose "test" only writes down what it was asked to run: the two parts together run every
+# package once, and a failing or unknown part is red.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+real_go=$(command -v go)
+cat >"$tmp/go" <<'SH'
+#!/bin/sh
+if [ "$1" = test ]; then printf '%s\n' "$@" >>"$RECORD"; exit "${FAKE_TEST_EXIT:-0}"; fi
+[ -z "$FAKE_LIST_EXIT" ] || exit "$FAKE_LIST_EXIT"
+exec "$REAL_GO" "$@"
+SH
+chmod +x "$tmp/go"
+unit="$root/server-go/scripts/unit-tests.sh"
+part() { PATH="$tmp:$PATH" REAL_GO=$real_go RECORD="$tmp/$1.args" bash "$unit" "$1" >/dev/null 2>&1; }
+module=$(cd "$root/server-go" && "$real_go" list -m)
+: >"$tmp/ran"
+for name in services rest; do
+  : >"$tmp/$name.args"
+  part "$name"; check "part $name runs" 0 "$?"
+  grep "^$module/\|^\./" "$tmp/$name.args" | sed "s|^\./|$module/|" >>"$tmp/ran"
+  for flag in -race -cover -count=1 "-coverprofile=coverage-unit-$name.out"; do
+    check "part $name tests with $flag" 1 "$(grep -cx -- "$flag" "$tmp/$name.args")"
+  done
+done
+check "the two parts run every package once" \
+  "$(cd "$root/server-go" && "$real_go" list ./internal/... ./pkg/... | sort)" "$(sort "$tmp/ran")"
+FAKE_TEST_EXIT=1 part services; check "a failing test fails part services" 1 "$?"
+FAKE_TEST_EXIT=1 part rest; check "a failing test fails part rest" 1 "$?"
+: >"$tmp/rest.args"
+FAKE_LIST_EXIT=1 part rest; check "a package list that cannot be read fails part rest" 1 "$?"
+check "and nothing is tested in its place" "" "$(cat "$tmp/rest.args")"
+part other; check "an unknown part is an error" 2 "$?"
+
 [[ $failures -eq 0 ]] || { echo "$failures check(s) failed"; exit 1; }
 echo "all workflow checks passed"

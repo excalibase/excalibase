@@ -813,11 +813,15 @@ jobs:
         working-directory: excalibase-vault
         run: go vet ./... && go build ./... && go test ./...
 
-  go-test:
-    name: Go Test
+  go-test-part:
+    name: Go Test part (${{ matrix.part }})
     runs-on: ubuntu-24.04
     # Beside the lint, not after it: it takes longer than the lint.
     needs: [changes]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [services, rest]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true'
     env:
       EXCALIBASE_REQUIRE_DENO: '1'
@@ -853,19 +857,20 @@ jobs:
           curl -fsSL https://deno.land/install.sh | sh -s "v$DENO_VERSION"
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
           "$HOME/.deno/bin/deno" --version
-      # Every test without the integration build tag runs here, once, and nowhere else. Its coverage is added to
-      # the shards' in the go-integration job, which holds the 70% gate.
-      - run: go test ./internal/... ./pkg/... -race -cover -coverprofile=coverage-unit.out -count=1 -timeout 15m
+      # Every test without the integration build tag runs here, once, and nowhere else: unit-tests.sh splits internal
+      # and pkg in two, and the commands run in "rest". Its coverage is added to the shards' in the go-integration job,
+      # which holds the 70% gate.
+      - run: scripts/unit-tests.sh ${{ matrix.part }}
       # The shards also compile packages only the integration tests need. Built here and run by `true`, so the
       # week's cache holds them too (EXC-1343).
       - name: Compile the integration tests into the build cache
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        if: matrix.part == 'rest' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         timeout-minutes: 15
         run: go test -tags=integration -race -cover -exec true ./internal/... ./pkg/... ./cmd/...
       # Saved before the next step, which builds without -race and would make the cache a third larger.
       - name: Keep the Go build cache of main
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        if: matrix.part == 'rest' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -873,11 +878,28 @@ jobs:
             ~/go/pkg/mod
           key: go-race-${{ steps.week.outputs.week }}
       # The route, role and feature-flag guards live here.
-      - run: go test ./cmd/... -count=1 -timeout 10m
+      - if: matrix.part == 'rest'
+        run: go test ./cmd/... -count=1 -timeout 10m
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: go-coverage-shard-unit
-          path: server-go/coverage-unit.out
+          name: go-coverage-shard-unit-${{ matrix.part }}
+          path: server-go/coverage-unit-${{ matrix.part }}.out
+
+  # The required check "Go Test": passes only when both parts passed. always(): a skipped job counts as passing, so a
+  # cancelled run or a broken change detection has to end it red.
+  go-test:
+    name: Go Test
+    runs-on: ubuntu-24.04
+    needs: [changes, go-test-part]
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true') }}
+    steps:
+      - name: Both parts passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          PARTS: ${{ needs.go-test-part.result }}
+        run: |
+          echo "changes=$CHANGES parts=$PARTS"
+          [ "$CHANGES" = success ] && [ "$PARTS" = success ] || exit 1
 
   frontend-lint:
     name: Frontend Lint and Type Check
