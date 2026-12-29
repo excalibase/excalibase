@@ -45,5 +45,25 @@ check "the lint proves the cover of $shards shards" 1 "$(job_field go-lint runs 
 check "the lint runs this test" 1 "$(job_field go-lint runs | grep -c 'scripts/ci_workflow_test.sh')"
 check "a shard may not ignore a failure" False "$(job_field go-integration-shard continue)"
 
+# The required check "Go Integration (testcontainers)". A skipped job counts as passing, so it must run whenever the
+# run is cancelled or the change detection broke, and be red then.
+gate_name="Lint, unit tests and every shard passed"
+condition=$(job_field go-integration if)
+check "the required check also runs when the run is cancelled or change detection broke" 1 \
+  "$(grep -c "^\${{ always() && (needs.changes.result != 'success' || " <<<"$condition")"
+check "its step gets the four results" "CHANGES=\${{ needs.changes.result }} LINT=\${{ needs.go-lint.result }} SHARDS=\${{ needs.go-integration-shard.result }} UNIT=\${{ needs.go-test.result }}" \
+  "$(job_field go-integration env "$gate_name" | paste -sd' ' -)"
+check "it runs outside server-go, which is not checked out yet" . "$(python3 -I -c 'import sys,yaml; print(next(s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["go-integration"]["steps"] if s.get("name")==sys.argv[2]).get("working-directory",""))' "$workflow" "$gate_name")"
+gate=$(job_field go-integration run "$gate_name")
+run_gate() { CHANGES=$1 LINT=$2 SHARDS=$3 UNIT=$4 bash -eo pipefail -c "$gate" >/dev/null 2>&1; }
+run_gate success success success success
+check "it passes when everything passed" 0 "$?"
+for bad in failure cancelled skipped ""; do
+  run_gate "$bad" success success success; check "red when change detection ends as '$bad'" 1 "$?"
+  run_gate success "$bad" success success; check "red when the lint ends as '$bad'" 1 "$?"
+  run_gate success success "$bad" success; check "red when the shards end as '$bad'" 1 "$?"
+  run_gate success success success "$bad"; check "red when the unit tests end as '$bad'" 1 "$?"
+done
+
 [[ $failures -eq 0 ]] || { echo "$failures check(s) failed"; exit 1; }
 echo "all workflow checks passed"

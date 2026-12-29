@@ -1202,15 +1202,24 @@ jobs:
     name: Go Integration (testcontainers)
     runs-on: ubuntu-24.04
     needs: [changes, go-lint, go-test, go-integration-shard]
-    # !cancelled(): a failed shard must fail this check, not skip it.
-    if: ${{ !cancelled() && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true') }}
+    # always(): a skipped job counts as passing, so a failed shard, a cancelled run or a broken change detection has to
+    # end this check red.
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.deno == 'true') }}
     defaults:
       run:
         working-directory: server-go
     steps:
       - name: Lint, unit tests and every shard passed
-        if: needs.go-lint.result != 'success' || needs.go-integration-shard.result != 'success' || needs.go-test.result != 'success'
-        run: echo "lint ${{ needs.go-lint.result }}, integration shards ${{ needs.go-integration-shard.result }}, unit tests ${{ needs.go-test.result }}" && exit 1
+        # Before the checkout, so server-go is not there yet.
+        working-directory: .
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.go-lint.result }}
+          SHARDS: ${{ needs.go-integration-shard.result }}
+          UNIT: ${{ needs.go-test.result }}
+        run: |
+          echo "changes=$CHANGES lint=$LINT shards=$SHARDS unit=$UNIT"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && [ "$SHARDS" = success ] && [ "$UNIT" = success ] || exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
