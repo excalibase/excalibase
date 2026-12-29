@@ -1,12 +1,16 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +70,89 @@ func TestAResumeRefusedForCreditIsRecordedWithWhatToDo(t *testing.T) {
 	}
 	if got := f.stored(); got.Status != apphost.StatusRunning || got.LifecycleFailure != nil {
 		t.Fatalf("with credit again: %+v, want running and no failure", got)
+	}
+}
+
+// The process dies after the 202 and before the run has written anything: the run is taken and never made.
+// The app is as it was, paused, and the button works again.
+func TestAResumeThatDiesAfterThe202LeavesTheAppPausedAndCanBePressedAgain(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	runs := captureLifecycleRuns(f)
+	before := *f.stored()
+
+	for press := 1; press <= 2; press++ {
+		if _, err := f.svc.ResumeAppInBackground(context.Background(), f.app.ProjectID, f.app.ID, "dev"); err != nil {
+			t.Fatalf("press %d: %v", press, err)
+		}
+		if got := f.stored(); !reflect.DeepEqual(*got, before) || len(f.kube.Calls) != 0 {
+			t.Fatalf("press %d, not run yet: app %+v, cluster %v; want nothing touched", press, got, f.kube.Calls)
+		}
+	}
+
+	(*runs)[1]() // only the second press's run is ever made
+	if got := f.stored(); got.Status != apphost.StatusRunning || got.LifecycleFailure != nil {
+		t.Fatalf("pressed again: %+v, want running and no failure", got)
+	}
+}
+
+// fullDisk cannot write why a start was refused.
+type fullDisk struct {
+	refusingStart
+	full bool
+}
+
+func (s *fullDisk) RecordLifecycleFailure(projectID, id string, failure *apphost.LifecycleFailure) error {
+	if s.full {
+		return errors.New("could not extend file: No space left on device")
+	}
+	return s.fakeAppStoreForDeploy.RecordLifecycleFailure(projectID, id, failure)
+}
+
+func TestAResumeWhoseReasonCannotBeWrittenIsLoggedAndCanBePressedAgain(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	store := &fullDisk{refusingStart: refusingStart{fakeAppStoreForDeploy: f.apps, refusal: creditUsedUp()}, full: true}
+	f.svc.apps = store
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	press := func() {
+		t.Helper()
+		if _, err := f.svc.ResumeAppInBackground(context.Background(), f.app.ProjectID, f.app.ID, "dev"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	press()
+	if got := f.stored(); got.Status != apphost.StatusStopped || got.LifecycleFailure != nil {
+		t.Fatalf("with a full disk: %+v, want still paused and nothing recorded", got)
+	}
+	if !strings.Contains(logged.String(), "record the resume outcome: could not extend file") {
+		t.Fatalf("the lost reason is not in the log: %q", logged.String())
+	}
+
+	store.full, store.refusal = false, nil
+	press()
+	if got := f.stored(); got.Status != apphost.StatusRunning {
+		t.Fatalf("pressed again: %+v, want running", got)
+	}
+}
+
+// The recorded reason is read by everybody in this project, who may not see the organisation's other projects.
+func TestAStoredRefusalNamesNoProjectThatWaitsForDeletion(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	refusal := &planbudget.Refusal{Dimension: "disk", Need: planbudget.Size{DiskBytes: 1 << 30}, Budget: planbudget.Size{DiskBytes: 1 << 30},
+		Waiting: []planbudget.Holding{{ProjectID: "proj-other", Name: "secret-shop", DiskBytes: 1 << 30}}}
+	f.svc.apps = &refusingStart{fakeAppStoreForDeploy: f.apps, refusal: fmt.Errorf("record: %w", refusal)}
+
+	if _, err := f.svc.ResumeAppInBackground(context.Background(), f.app.ProjectID, f.app.ID, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.stored().LifecycleFailure
+	if got == nil || !strings.Contains(got.Reason, "a deleted project is waiting for deletion") {
+		t.Fatalf("recorded %+v, want the waiting disk without its project", got)
+	}
+	if strings.Contains(got.Reason, "secret-shop") || strings.Contains(got.Reason, "proj-other") {
+		t.Fatalf("the stored reason names another project: %q", got.Reason)
 	}
 }
 

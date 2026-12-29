@@ -189,6 +189,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 	if err := updateAppInTx(tx, s.budget, record.App, record.ExpectedVersion); err != nil {
 		return err
 	}
+	// The switch is a finished deploy too, and the write above keeps what was recorded before it.
+	if err := recordDeployedStatus(tx, switched.ProjectID, switched.AppID, record.App.Status, switched.Status); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -361,6 +365,18 @@ func (s *PostgresDeployStore) ReleaseWatch(id, owner string) error {
 	return nil
 }
 
+// recordDeployedStatus writes the app's status as a deploy observed it. A deploy that succeeded also drops why an
+// earlier pause, resume or deletion did not complete: it is no longer true of the app (EXC-1382).
+func recordDeployedStatus(tx *sql.Tx, projectID, appID, appStatus, deployStatus string) error {
+	if _, err := tx.Exec(
+		`UPDATE apps SET status = $3, doc = jsonb_set(CASE WHEN $4::boolean THEN doc - 'lifecycleFailure' ELSE doc END,
+		 '{status}', to_jsonb($3::text)) WHERE project_id = $1 AND id = $2`,
+		projectID, appID, appStatus, deployStatus == DeployStatusSucceeded); err != nil {
+		return fmt.Errorf("record app status: %w", err)
+	}
+	return nil
+}
+
 // Finish leaves the app's version alone: the status is observed state, not a
 // change to the record a developer's If-Match is checked against.
 func (s *PostgresDeployStore) Finish(id, status, failureReason string, finishedAt time.Time, appStatus string) error {
@@ -394,10 +410,8 @@ func (s *PostgresDeployStore) Finish(id, status, failureReason string, finishedA
 	if appStatus == "" {
 		return tx.Commit()
 	}
-	if _, err := tx.Exec(
-		`UPDATE apps SET status = $3, doc = jsonb_set(doc, '{status}', to_jsonb($3::text))
-		 WHERE project_id = $1 AND id = $2`, projectID, appID, appStatus); err != nil {
-		return fmt.Errorf("record app status: %w", err)
+	if err := recordDeployedStatus(tx, projectID, appID, appStatus, status); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -434,10 +448,8 @@ func (s *PostgresDeployStore) FinishCanary(id, status, failureReason string, fin
 		return false, fmt.Errorf("finish canary: %w", err)
 	}
 	if appStatus != "" {
-		if _, err := tx.Exec(
-			`UPDATE apps SET status = $3, doc = jsonb_set(doc, '{status}', to_jsonb($3::text))
-			 WHERE project_id = $1 AND id = $2`, projectID, appID, appStatus); err != nil {
-			return false, fmt.Errorf("record app status: %w", err)
+		if err := recordDeployedStatus(tx, projectID, appID, appStatus, status); err != nil {
+			return false, err
 		}
 	}
 	return true, tx.Commit()
