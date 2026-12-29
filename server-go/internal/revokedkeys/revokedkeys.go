@@ -1,7 +1,7 @@
-// Package revokedkeys is the revoked list (EXC-1221): the API keys revoked
-// recently enough that a token they made may still be alive. Every copy holds it
-// in memory and rereads it, so a request only looks and never waits. Only a row
-// on the list refuses a token.
+// Package revokedkeys is the revoked list (EXC-1221): the API keys revoked and
+// the app sign-ins ended (EXC-1325) recently enough that a token of theirs may
+// still be alive. Every copy holds it in memory and rereads it, so a request
+// only looks and never waits. Only a row on the list refuses a token.
 package revokedkeys
 
 import (
@@ -31,6 +31,8 @@ const (
 	keptPast = 5 * time.Minute
 	// logEvery is one warning per this many failed reads.
 	logEvery = 60
+	// storeTimeLimit is how long a write or one read of a reread waits for the database.
+	storeTimeLimit = 2 * time.Second
 )
 
 // running is the list this process keeps current, the one the metric speaks of.
@@ -59,6 +61,11 @@ type Store interface {
 	RemoveRevokedAPIKey(ctx context.Context, row domain.RevokedAPIKey) error
 	// RevokedAPIKeys lists the keys revoked at or after since.
 	RevokedAPIKeys(ctx context.Context, since time.Time) ([]domain.RevokedAPIKey, error)
+	// RecordEndedSessions writes every id or none, never moving a row to an
+	// earlier time, and may delete rows expired at now.
+	RecordEndedSessions(ctx context.Context, projectID string, sessionIDs []string, expiresAt, now time.Time) error
+	// EndedSessions lists the sign-ins whose rows have not expired at now.
+	EndedSessions(ctx context.Context, now time.Time) ([]domain.EndedSession, error)
 }
 
 type key struct {
@@ -68,19 +75,22 @@ type key struct {
 
 // List is this copy's memory of the rows.
 type List struct {
-	store    Store
-	lifetime time.Duration
-	now      func() time.Time
+	store     Store
+	lifetime  time.Duration
+	timeLimit time.Duration
+	now       func() time.Time
 
 	mu        sync.RWMutex
 	rows      map[key]time.Time
+	sessions  map[session]time.Time
 	startedAt time.Time
 	readAt    time.Time
 }
 
 // New makes an empty list; lifetime is the longest a token a key made can live.
 func New(store Store, lifetime time.Duration) *List {
-	return &List{store: store, lifetime: lifetime, now: time.Now, rows: map[key]time.Time{}, startedAt: time.Now()}
+	return &List{store: store, lifetime: lifetime, now: time.Now, timeLimit: storeTimeLimit,
+		rows: map[key]time.Time{}, sessions: map[session]time.Time{}, startedAt: time.Now()}
 }
 
 // Since is the oldest revoke a living token can still need.
@@ -91,8 +101,22 @@ func (l *List) Read(ctx context.Context) ([]domain.RevokedAPIKey, error) {
 	return l.store.RevokedAPIKeys(ctx, l.Since())
 }
 
-// Refresh replaces the memory with the rows; a failed read keeps what is held.
+// Refresh rereads both parts of the list; one that cannot be read keeps what is
+// held and does not stop the other. The age counts from a read of both.
 func (l *List) Refresh(ctx context.Context) error {
+	if err := errors.Join(l.refreshKeys(ctx), l.refreshSessions(ctx)); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.readAt = l.now()
+	return nil
+}
+
+// refreshKeys replaces the held keys with the rows.
+func (l *List) refreshKeys(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, l.timeLimit)
+	defer cancel()
 	read, err := l.Read(ctx)
 	if err != nil {
 		return fmt.Errorf("read the revoked key list: %w", err)
@@ -103,7 +127,7 @@ func (l *List) Refresh(ctx context.Context) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.rows, l.readAt = rows, l.now()
+	l.rows = rows
 	return nil
 }
 

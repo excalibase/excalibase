@@ -43,7 +43,7 @@ BOOTSTRAP_TOKEN_FILE="${BOOTSTRAP_TOKEN_FILE:-/bootstrap-token/token}"
 REFRESH="run 'docker compose up -d --force-recreate provisioning bootstrap' (or 'podman compose ...')"
 
 # Permission lists — keep in sync with charts/platform-aio values.yaml.
-AUTH_PERMISSIONS='["vault:read:pki/signing/*","vault:read:projects/*/credentials/auth_admin","projects:info:read","email:send"]'
+AUTH_PERMISSIONS='["vault:read:pki/signing/*","vault:read:projects/*/credentials/auth_admin","projects:info:read","email:send","sessions:end"]'
 # End-user sign-in (EXC-662): each project's own Google/GitHub client secret, guest Turnstile secret, auth hook
 # signing secret and MFA key.
 AUTH_PERMISSIONS=$(printf '%s' "$AUTH_PERMISSIONS" | jq -c '. + ["vault:read:projects/*/auth/providers/*", "vault:read:projects/*/auth/captcha", "vault:read:projects/*/auth/hooks", "vault:read:projects/*/auth/mfa"]')

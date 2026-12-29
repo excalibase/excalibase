@@ -35,6 +35,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"database_instances":                ScopeDatabase,
 	"database_major_upgrades":           ScopeDatabase,
 	"database_metrics":                  ScopeDatabase,
+	"ended_sessions":                    ScopeDatabase,
 	"edge_function_settings":            ScopeDatabase,
 	"edge_functions":                    ScopeDatabase,
 	"edge_shared_files":                 ScopeDatabase,
