@@ -112,7 +112,7 @@ func writeIfPoolBusy(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	w.Header().Set("Retry-After", "5")
-	httpError(w, "the platform is busy; retry shortly", http.StatusServiceUnavailable)
+	httpError(w, domain.MsgPlatformBusy, http.StatusServiceUnavailable)
 	return true
 }
 

@@ -77,6 +77,9 @@ func (r *Refusal) Error() string {
 	return r.Message(nil)
 }
 
+// CustomerSentence is what is stored and read where the refusal is not answered to the caller.
+func (r *Refusal) CustomerSentence() string { return r.Error() }
+
 // Message is Error for one reader: a project waiting for deletion is named only if they may see it, and a
 // reader who may not delete them all is told once who can. "; " parts the projects, "," the parts of one.
 func (r *Refusal) Message(rights Rights) string {

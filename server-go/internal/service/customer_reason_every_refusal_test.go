@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -22,7 +23,7 @@ import (
 // refusalSources are the files whose errors an app route or a stored reason of an app can carry.
 var refusalSources = map[string][]string{
 	"abuse": {"*.go"}, "apphost": {"*.go"}, "dockerapps": {"*.go"}, "domain": {"refusal.go"}, "imagedigest": {"*.go"},
-	"k8s": {"app*.go", "volume_growth.go"}, "orgguard": {"*.go"}, "storagebudget": {"*.go"}, "trust": {"*.go"},
+	"k8s": {"app*.go", "volume_growth.go"}, "orgguard": {"*.go"}, "planbudget": {"*.go"}, "storagebudget": {"*.go"}, "trust": {"*.go"},
 	"service": {"app_*.go", "image_unread.go", "deploy_failure_reason.go"},
 }
 
@@ -104,9 +105,7 @@ const (
 )
 
 var silentRefusals = map[string][]string{
-	ownRoute: {"abuse.CodeLoadRefusal", "abuse.EmailRefusal", "abuse.ErrBlockedRegistry", "abuse.ErrEmailRefused", "abuse.ErrEnvLoadsCode",
-		"abuse.ErrProxyApp", "abuse.ErrSignupRateLimited", "abuse.ErrSignupUnavailable", "abuse.ProxyRefusal", "abuse.RegistryRefusal",
-		"apphost.AppLimitError", "apphost.DomainLimitError", "apphost.ErrAppLimitReached", "apphost.ErrAppNameTaken", "apphost.ErrAppNotFound",
+	ownRoute: {"abuse.EmailRefusal", "abuse.ErrEmailRefused", "abuse.ErrSignupRateLimited", "abuse.ErrSignupUnavailable", "apphost.AppLimitError", "apphost.DomainLimitError", "apphost.ErrAppLimitReached", "apphost.ErrAppNameTaken", "apphost.ErrAppNotFound",
 		"apphost.ErrBadPreviewLabel", "apphost.ErrDeployNotFound", "apphost.ErrDomainClaimed", "apphost.ErrDomainExists",
 		"apphost.ErrDomainNotFound", "apphost.ErrInvalidDomain", "apphost.ErrNoPreviewOfService", "apphost.ErrPreviewAppPath",
 		"apphost.ErrPreviewParentGone", "apphost.ErrPreviewParentVariableMissing", "apphost.ErrPrivateRegistry", "apphost.ErrProjectLeaving", "apphost.ErrReservedEnvName", "apphost.ErrUnresolvedReference",
@@ -121,12 +120,13 @@ var silentRefusals = map[string][]string{
 	internalUse: {"dockerapps.ErrEgressLimiterUnavailable", "dockerapps.ErrFunctionPortsUnguarded", "dockerapps.ErrNoFunctionSandbox",
 		"dockerapps.ErrUsernsPoolFull", "k8s.ErrAppDiskInUse", "k8s.ErrAppDiskJob", "k8s.ErrAppDiskNotCreated", "k8s.ErrAppImagePull",
 		"k8s.ErrAppRollout", "k8s.ErrClusterIssuerNotReady", "k8s.ErrNoCertificate", "k8s.ErrPrepareSwitch", "k8s.ErrRenderApp",
-		"k8s.ErrTrafficMovedRouteNotWritten", "k8s.PodRefusedError", "k8s.errAlreadySlotted", "k8s.errNothingToClose",
+		"k8s.ErrTrafficMovedRouteNotWritten", "planbudget.ErrUnknownKind", "planbudget.ErrUnrecordedSize", "k8s.PodRefusedError", "k8s.errAlreadySlotted", "k8s.errNothingToClose",
 		"service.errAppGoneMidBuild", "service.errArchiveRefused", "service.errClaimLost", "service.errNoCanaryRuntime",
 		"service.errNoCodeLoad", "service.errNoImageResolver", "service.errNoPreviewVariables", "service.errNoVault",
 		"service.errPromoteMoved", "service.errWatchOutdated", "service.shownError", "trust.ErrContainerGateOff"},
 	viaValidate: {"apphost.ErrCanaryPercentUnreachable", "apphost.ErrEnvValueControlCharacter", "apphost.ErrInvalidImage"},
-	viaOther: {"apphost.ErrSharedVariableUnknown", "apphost.ErrPreviewVariableNotShareable", "imagedigest.ErrDenied",
+	viaOther: {"abuse.ErrBlockedRegistry", "abuse.ErrEnvLoadsCode", "abuse.ErrProxyApp",
+		"apphost.ErrSharedVariableUnknown", "apphost.ErrPreviewVariableNotShareable", "imagedigest.ErrDenied",
 		"imagedigest.ErrNotFound", "imagedigest.ErrNotPublic", "imagedigest.ErrRateLimited", "imagedigest.ErrUnavailable",
 		"imagedigest.ErrUnusable", "storagebudget.countError", "trust.ErrVerificationRequired", "service.imageUnreadError"},
 }
@@ -134,7 +134,11 @@ var silentRefusals = map[string][]string{
 // wordedRefusals is one of every error with words for the customer, and the words.
 func wordedRefusals() map[string]error {
 	return map[string]error{
-		"apphost.ErrAppBusy": apphost.ErrAppBusy, "apphost.ErrAppStatusConflict": apphost.ErrAppStatusConflict,
+		"abuse.CodeLoadRefusal": &abuse.CodeLoadRefusal{Variables: []string{"NODE_OPTIONS"}},
+		"abuse.ProxyRefusal":    &abuse.ProxyRefusal{},
+		"abuse.RegistryRefusal": &abuse.RegistryRefusal{Host: "bad.example"},
+		"planbudget.Refusal":    creditUsedUp(),
+		"apphost.ErrAppBusy":    apphost.ErrAppBusy, "apphost.ErrAppStatusConflict": apphost.ErrAppStatusConflict,
 		"apphost.ErrAppVersionConflict": apphost.ErrAppVersionConflict, "apphost.ErrDiskAbovePlan": apphost.ErrDiskAbovePlan,
 		"apphost.ErrInvalidDisk": apphost.ErrInvalidDisk, "apphost.ErrLocalRegistryNeedsDigest": apphost.ErrLocalRegistryNeedsDigest,
 		"apphost.ErrNoRoute": apphost.ErrNoRoute, "apphost.ErrPreviewsRemain": apphost.ErrPreviewsRemain,

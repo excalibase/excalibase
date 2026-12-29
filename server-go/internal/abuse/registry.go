@@ -25,6 +25,9 @@ func (e *RegistryRefusal) Error() string {
 
 func (e *RegistryRefusal) Unwrap() error { return ErrBlockedRegistry }
 
+// CustomerSentence is what the customer reads of this refusal.
+func (e *RegistryRefusal) CustomerSentence() string { return e.Error() }
+
 // imageRegistryHost is the registry host of an image reference, lower-cased and without port,
 // or empty when the reference names no registry (a Docker Hub short name such as nginx or acme/app).
 func imageRegistryHost(image string) string {

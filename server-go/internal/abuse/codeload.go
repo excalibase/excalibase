@@ -25,6 +25,9 @@ func (e *CodeLoadRefusal) Error() string {
 
 func (e *CodeLoadRefusal) Unwrap() error { return ErrEnvLoadsCode }
 
+// CustomerSentence is what the customer reads of this refusal.
+func (e *CodeLoadRefusal) CustomerSentence() string { return e.Error() }
+
 // writablePaths are where any process, or a download, can put a file.
 // The app's disk mount paths are added per app: a disk is as writable as /tmp.
 var writablePaths = []string{"/tmp", "/var/tmp", "/var/run", "/var/cache", "/run", "/dev/shm", "/proc"}

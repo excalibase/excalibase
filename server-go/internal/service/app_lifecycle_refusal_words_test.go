@@ -1,0 +1,173 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/abuse"
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/appregistry"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storagebudget"
+	"github.com/excalibase/provisioning-poc/internal/trust"
+)
+
+// refusingStart refuses the move to RESUMING, as the store does when the plan budget has no room for the app.
+type refusingStart struct {
+	*fakeAppStoreForDeploy
+	refusal error
+}
+
+func (s *refusingStart) Transition(projectID, id string, from []string, to string) (*apphost.App, error) {
+	if to == apphost.StatusResuming && s.refusal != nil {
+		return nil, s.refusal
+	}
+	return s.fakeAppStoreForDeploy.Transition(projectID, id, from, to)
+}
+
+func creditUsedUp() *planbudget.Refusal {
+	return &planbudget.Refusal{Dimension: "memory", CreditExhausted: true,
+		Need: planbudget.Size{MemoryBytes: 1 << 30}, Budget: planbudget.Size{MemoryBytes: 1 << 30}}
+}
+
+// Start app in Studio runs in the background: what refuses it is read from the app, so it must say what the
+// waiting form says. Pressed twice it says the same, and once it may start the failure is gone.
+func TestAResumeRefusedForCreditIsRecordedWithWhatToDo(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	store := &refusingStart{fakeAppStoreForDeploy: f.apps, refusal: fmt.Errorf("record: %w", creditUsedUp())}
+	f.svc.apps = store
+
+	for press := 1; press <= 2; press++ {
+		if _, err := f.svc.ResumeAppInBackground(context.Background(), f.app.ProjectID, f.app.ID, "dev"); err != nil {
+			t.Fatalf("press %d: %v", press, err)
+		}
+		got := f.stored()
+		if got.Status != apphost.StatusStopped || got.LifecycleFailure == nil {
+			t.Fatalf("press %d: %+v, want still paused with the refusal", press, got)
+		}
+		if reason := got.LifecycleFailure.Reason; reason != creditUsedUp().Error() || !strings.Contains(reason, "add credit") {
+			t.Fatalf("press %d: recorded %q, want %q", press, reason, creditUsedUp().Error())
+		}
+	}
+
+	store.refusal = nil
+	if _, err := f.svc.ResumeAppInBackground(context.Background(), f.app.ProjectID, f.app.ID, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.stored(); got.Status != apphost.StatusRunning || got.LifecycleFailure != nil {
+		t.Fatalf("with credit again: %+v, want running and no failure", got)
+	}
+}
+
+// waitingWriters are the functions that word an app route's refusal in the waiting form.
+var waitingWriters = map[string][]string{
+	"../handler/app_deploy_refusals.go":  {"writeAppDeployRefusal"},
+	"../handler/helpers.go":              {"writeIfPoolBusy", "writeStartRefusal", "writeOrgGuardError"},
+	"../handler/plan_budget.go":          {"writePlanBudgetRefusal"},
+	"../handler/storage_count_failed.go": {"writeIfCountFailed"},
+}
+
+// namedRefusals reads the errors a function tells apart: pkg.ErrName, and the types it declares for errors.As.
+func namedRefusals(t *testing.T, file string, functions []string) []string {
+	t.Helper()
+	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	read := 0
+	for _, decl := range parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !slices.Contains(functions, fn.Name.Name) {
+			continue
+		}
+		read++
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.SelectorExpr:
+				if pkg, ok := n.X.(*ast.Ident); ok && strings.HasPrefix(n.Sel.Name, "Err") && n.Sel.Name != "Error" {
+					names = append(names, pkg.Name+"."+n.Sel.Name)
+				}
+			case *ast.StarExpr:
+				if of, ok := n.X.(*ast.SelectorExpr); ok {
+					names = append(names, of.X.(*ast.Ident).Name+"."+of.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
+	if read != len(functions) {
+		t.Fatalf("%s: read %d of %v", file, read, functions)
+	}
+	return names
+}
+
+// A refusal the waiting form words is red here until the background form has the sentence too.
+func TestEveryRefusalTheWaitingFormWordsHasASentence(t *testing.T) {
+	worded := map[string]error{
+		"abuse.ErrProxyApp": &abuse.ProxyRefusal{}, "abuse.ErrBlockedRegistry": &abuse.RegistryRefusal{Host: "bad.example"},
+		"abuse.ErrEnvLoadsCode":  &abuse.CodeLoadRefusal{Variables: []string{"NODE_OPTIONS"}},
+		"planbudget.Refusal":     creditUsedUp(),
+		"storage.ErrPoolBusy":    storage.ErrPoolBusy,
+		"storage.ErrProjectBusy": storage.ErrProjectBusy,
+		"apphost.ErrAppBusy":     apphost.ErrAppBusy, "apphost.ErrAppStatusConflict": apphost.ErrAppStatusConflict,
+		"apphost.ErrAppVersionConflict": apphost.ErrAppVersionConflict, "apphost.ErrPreviewsRemain": apphost.ErrPreviewsRemain,
+		"apphost.ErrDiskAbovePlan": apphost.ErrDiskAbovePlan, "apphost.ErrLocalRegistryNeedsDigest": apphost.ErrLocalRegistryNeedsDigest,
+		"appregistry.ErrInternalImage": appregistry.ErrInternalImage,
+		"k8s.ErrAppNotDeployed":        k8s.ErrAppNotDeployed, "k8s.ErrAppNotPaused": k8s.ErrAppNotPaused,
+		"k8s.ErrAppPodsRemain": k8s.ErrAppPodsRemain, "k8s.ErrAppImageUnreadable": k8s.ErrAppImageUnreadable,
+		"service.ErrAppCapacity": ErrAppCapacity, "service.ErrNoPodSlots": ErrNoPodSlots,
+		"service.ErrAppNoSandboxNode": ErrAppNoSandboxNode, "service.ErrOrgTierUnresolved": ErrOrgTierUnresolved,
+		"service.ErrAppOverPlan": ErrAppOverPlan, "service.ErrAppDiskDeleteUnconfirmed": ErrAppDiskDeleteUnconfirmed,
+		"service.ErrAppDiskUsageAbovePlan": ErrAppDiskUsageAbovePlan, "service.ErrRollbackImageRemoved": ErrRollbackImageRemoved,
+		"storagebudget.ErrExceeded": storagebudget.ErrExceeded, "storagebudget.ErrCountFailed": storagebudget.ErrCountFailed,
+		"storagebudget.ErrBudgetBusy": storagebudget.ErrBudgetBusy,
+		"orgguard.ErrOrgSuspended":    orgguard.ErrOrgSuspended, "orgguard.ErrCheckUnavailable": orgguard.ErrCheckUnavailable,
+		"trust.ErrVerificationRequired": &trust.VerificationRequiredError{Message: "verify the account first"},
+	}
+	const notFound = "not a refusal: the thing is not there"
+	const asked = "met while a deploy is asked for, never by a pause, resume or deletion"
+	exempt := map[string]string{
+		"apphost.ErrAppNotFound": notFound, "apphost.ErrDeployNotFound": notFound,
+		"k8s.ErrAppRollout": "lifecycleFailureReason words it", "k8s.ErrAppDiskJob": "lifecycleFailureReason words it",
+		"apphost.ErrInvalidImage": asked, "imagedigest.ErrNotPublic": asked, "imagedigest.ErrNotFound": asked,
+		"imagedigest.ErrDenied": asked, "imagedigest.ErrRateLimited": asked, "imagedigest.ErrUnavailable": asked,
+	}
+	var names []string
+	for file, functions := range waitingWriters {
+		names = append(names, namedRefusals(t, file, functions)...)
+	}
+	for _, name := range []string{"planbudget.Refusal", "abuse.ErrProxyApp", "storage.ErrPoolBusy"} {
+		if !slices.Contains(names, name) {
+			t.Fatalf("the scan did not see %s: %v", name, names)
+		}
+	}
+	for _, name := range names {
+		if _, ok := exempt[name]; ok {
+			continue
+		}
+		refusal, ok := worded[name]
+		if !ok {
+			t.Errorf("%s: the waiting form words it; give it a sentence here and in CustomerWords", name)
+			continue
+		}
+		chain := errors.Join(fmt.Errorf("step: %w", refusal), errors.New(innerStoreFailure))
+		got := lifecycleFailureReason("a1", OperationResume, chain, false)
+		if got == "the resume did not complete; try again" || strings.Contains(got, innerStoreFailure) {
+			t.Errorf("%s: recorded %q", name, got)
+		}
+		if words, ok := CustomerWords(chain); !ok || words != got {
+			t.Errorf("%s: recorded %q, the customer's sentence is %q (%v)", name, got, words, ok)
+		}
+	}
+}
