@@ -212,3 +212,33 @@ describe('a MySQL run the platform named itself (EXC-1242)', () => {
     expect(screen.getByText(/Restoring from the backup of /)).not.toHaveTextContent(/moco|manual-/i);
   });
 });
+
+// EXC-1335: a database with no finished backup says so, and a list that cannot be read is not "no backups".
+describe('backups tab when backups do not finish', () => {
+  const openList = (list: object) => {
+    plane.routes['/provision/p1/backup/list'] = list;
+    plane.routes['/provision/p1'] = database();
+    renderTab(<DbBackupsTab project={database()} />);
+  };
+
+  test('says in plain words that none has finished for more than a day, and what to do', async () => {
+    openList({ ...LIST, backupStanding: 'overdue' });
+    const notice = await screen.findByTestId('backup-overdue');
+    expect(notice).toHaveTextContent('No backup has finished for more than a day. Use Back up now. If that one fails too, contact support.');
+  });
+
+  test('says nothing once the server no longer calls it overdue', async () => {
+    openList(LIST);
+    await screen.findByText('Nightly backups at 02:00 UTC');
+    expect(screen.queryByTestId('backup-overdue')).not.toBeInTheDocument();
+  });
+
+  test('a list that cannot be read says so and never that there are no backups', async () => {
+    plane.routes['/provision/p1'] = database();
+    plane.failing.add('/provision/p1/backup/list');
+    renderTab(<DbBackupsTab project={database()} />);
+    expect(await screen.findByTestId('backups-unreadable', {}, { timeout: 5000 })).toHaveTextContent('The backups cannot be read just now.');
+    expect(screen.queryByText(/No backups yet/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('backup-overdue')).not.toBeInTheDocument();
+  });
+});
