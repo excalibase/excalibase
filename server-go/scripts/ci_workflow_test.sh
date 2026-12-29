@@ -85,6 +85,8 @@ check "each part runs its own unit tests" 1 "$(job_field go-test-part runs | gre
 
 check "the commands are tested once, by part rest" "matrix.part == 'rest'" "$(python3 -I -c 'import sys,yaml; print(",".join(s.get("if","") for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["go-test-part"]["steps"] if "go test ./cmd/..." in s.get("run","")))' "$workflow")"
 
+check "only part rest saves the build cache, so two jobs never write one key" "1 1" "$(python3 -I -c 'import sys,yaml; s=[x for x in yaml.safe_load(open(sys.argv[1]))["jobs"]["go-test-part"]["steps"] if "actions/cache/save@" in x.get("uses","")]; print(len(s), sum("matrix.part == \x27rest\x27" in x.get("if","") for x in s))' "$workflow")"
+
 # unit-tests.sh with a go whose "test" only writes down what it was asked to run: the two parts together run every
 # package once, and a failing or unknown part is red.
 tmp=$(mktemp -d)
