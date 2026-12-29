@@ -10,6 +10,8 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/docker/docker/api/types/container"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -69,5 +71,38 @@ func TestDockerRunnerGivesUpOnABaseBackupThatNeverReportsItsExit(t *testing.T) {
 	err := (&DockerBackupRunner{sdk: &brokenDockerSDK{running: true}}).BasebackupTo(ctx, &domain.DatabaseInstance{ProjectID: "p1", Namespace: "c1"}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "did not exit within 300ms") {
 		t.Fatalf("answered %v", err)
+	}
+}
+
+func TestDockerRunnerStopsWaitingForTheExitWhenTheCallerGivesUp(t *testing.T) {
+	shortExitWait(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := (&DockerBackupRunner{sdk: &brokenDockerSDK{running: true}}).BasebackupTo(ctx, &domain.DatabaseInstance{ProjectID: "p1", Namespace: "c1"}, &bytes.Buffer{})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("answered %v", err)
+	}
+}
+
+// lateExitSDK reports the command as running at the first look and as ended well at the next.
+type lateExitSDK struct {
+	fakeDockerSDK
+	looks int
+}
+
+func (l *lateExitSDK) ContainerExecInspect(context.Context, string) (container.ExecInspect, error) {
+	l.looks++
+	return container.ExecInspect{Running: l.looks == 1}, nil
+}
+
+func TestAWholeBackupWhoseExitComesLateIsTaken(t *testing.T) {
+	whole := func() *lateExitSDK { return &lateExitSDK{fakeDockerSDK: fakeDockerSDK{stdout: []byte("whole")}} }
+	var dump, base bytes.Buffer
+	if err := (&DockerStreamer{sdk: whole()}).StreamExec(context.Background(), "c1", []string{"bash", "-c", "x"}, &dump); err != nil || dump.String() != "whole" {
+		t.Errorf("stream: %q, %v", dump.String(), err)
+	}
+	inst := &domain.DatabaseInstance{ProjectID: "p1", Namespace: "c1"}
+	if err := (&DockerBackupRunner{sdk: whole()}).BasebackupTo(context.Background(), inst, &base); err != nil || base.String() != "whole" {
+		t.Errorf("base backup: %q, %v", base.String(), err)
 	}
 }
