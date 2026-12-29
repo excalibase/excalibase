@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -38,6 +39,7 @@ func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
 		"a write outside a transaction is refused":                writeOutsideTransactionRefused,
 		"an error rolls the whole write back":                     errorRollsBack,
 		"only an empty container is deleted":                      onlyEmptyContainerIsDeleted,
+		"services of an org":                                      servicesOfAnOrg,
 		"services of a container":                                 servicesOfAContainer,
 		"a container takes a slot":                                containerTakesASlot,
 		"a teardown frees the slot":                               teardownFreesTheSlot,
@@ -288,6 +290,35 @@ func databaseTakesNoSlot(t *testing.T, store storage.ProjectWriteStore) {
 	}
 	if err := createWithinLimit(store, orgOne, 2); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
 		t.Fatalf("two containers fill a limit of two: %v", err)
+	}
+}
+
+// The services of every container of an org, read at once, are the ones each container lists by itself, and
+// never another org's.
+func servicesOfAnOrg(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	mine, empty, theirs := newProject(orgOne), newProject(orgOne), newProject("org-2")
+	write(t, store, func(w storage.ProjectWriter) error {
+		return errors.Join(w.CreateProject(ctx, mine), w.CreateProject(ctx, empty), w.CreateProject(ctx, theirs))
+	})
+	stub := newDatabase("db-none", orgOne)
+	stub.NoDatabase = true
+	write(t, store, func(w storage.ProjectWriter) error {
+		return errors.Join(w.InsertDatabase(ctx, newDatabase("db-one", orgOne), mine.ID), w.InsertDatabase(ctx, stub, mine.ID),
+			w.InsertDatabase(ctx, newDatabase("db-theirs", "org-2"), theirs.ID))
+	})
+
+	got, err := store.ServicesOfOrg(ctx, orgOne)
+
+	if err != nil || len(got) != 1 {
+		t.Fatalf("one container of org-1 holds services: %v %v", got, err)
+	}
+	alone, err := store.ServicesOfProject(ctx, mine.ID)
+	if err != nil || !slices.Equal(got[mine.ID], alone) {
+		t.Fatalf("the org read %v and the container read %v differ (%v)", got[mine.ID], alone, err)
+	}
+	if none, err := store.ServicesOfOrg(ctx, "org-none"); err != nil || len(none) != 0 {
+		t.Fatalf("an org with nothing has no services: %v %v", none, err)
 	}
 }
 

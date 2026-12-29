@@ -111,6 +111,25 @@ func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]dom
 	return services, nil
 }
 
+// ServicesOfOrg lists the databases of every container of an org.
+func (p *Projects) ServicesOfOrg(ctx context.Context, orgID string) (map[string][]domain.ProjectService, error) {
+	containers, err := p.ProjectsOfOrg(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	services := map[string][]domain.ProjectService{}
+	for _, container := range containers {
+		held, err := p.ServicesOfProject(ctx, container.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(held) > 0 {
+			services[container.ID] = held
+		}
+	}
+	return services, nil
+}
+
 // WithV2Writer runs fn against a copy and keeps it only when fn succeeds.
 func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter) error) error {
 	p.mu.Lock()

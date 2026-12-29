@@ -129,6 +129,9 @@ type ProjectWriteStore interface {
 	// ServicesOfProject lists what a container holds: its databases, apps and
 	// sites, oldest first. An empty container has none.
 	ServicesOfProject(ctx context.Context, projectID string) ([]domain.ProjectService, error)
+	// ServicesOfOrg is ServicesOfProject for every container of an org in one read, by container id. A container
+	// that holds nothing has no entry.
+	ServicesOfOrg(ctx context.Context, orgID string) (map[string][]domain.ProjectService, error)
 	// WithV2Writer runs fn in one transaction with the mirror triggers told to
 	// stand aside; an error from fn rolls everything back.
 	WithV2Writer(ctx context.Context, fn func(ProjectWriter) error) error
