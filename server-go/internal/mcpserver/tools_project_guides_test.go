@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -111,4 +112,17 @@ func TestAuthGuideDescribesAccountSelfServiceWhileAuthUserIsOn(t *testing.T) {
 	urls, _ := out["endpoints"].(map[string]any)
 	text, _ := auth["account"].(string)
 	mustContain(t, "account", text, "GET "+urls["auth"].(string)+"/user", "PATCH", "scope=global", "scope=others")
+}
+
+// EXC-1427: a document database refuses a trial or capped write, so neither text may call one a way to try a write there.
+func TestRestGuideSaysADocumentDatabaseRefusesATrialWrite(t *testing.T) {
+	prefer, _ := guide(t, projectInfo(t), "restApi")["prefer"].(map[string]any)
+	trial, _ := prefer["tx=rollback"].(string)
+	mustContain(t, "tx=rollback", trial, "REST write", "document database refuses this, and max-affected, with 400 and writes nothing")
+	page, err := os.ReadFile("../../../docs/mcp.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, "docs/mcp.md", string(page), "`Prefer: tx=rollback` tries a REST write without keeping it; "+
+		"a document database refuses it, and `max-affected`, with 400 and writes nothing.")
 }
