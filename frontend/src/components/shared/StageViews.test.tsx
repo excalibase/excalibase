@@ -1,14 +1,12 @@
 import { describe, test, expect, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { StageTimeline } from './StageTimeline';
-import { PipelineVisualizer } from '../PipelineVisualizer';
 import { STAGE_LABELS } from '../../utils/stageLabels';
 import { ProvisioningStage } from '../../types';
 import { useAuthStore } from '../../stores/auth-store';
 
 const VIEWS = [
   ['StageTimeline', StageTimeline],
-  ['PipelineVisualizer', PipelineVisualizer],
 ] as const;
 
 describe.each(VIEWS)('%s', (_name, View) => {

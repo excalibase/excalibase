@@ -4,7 +4,6 @@ import { expect, test } from 'vitest';
 import { AXIS_TICK } from './chartTheme';
 
 const root = resolve(__dirname, '..');
-const V1_DASHBOARD = join('components', 'MonitoringDashboard.tsx');
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -21,7 +20,6 @@ test('axis ticks are painted with the readable text token', () => {
 test('every chart axis in the studio uses the shared tick style', () => {
   const bare: string[] = [];
   for (const file of sources(root)) {
-    if (file.endsWith(V1_DASHBOARD)) continue;
     const text = readFileSync(file, 'utf8');
     for (const [index, match] of [...text.matchAll(/<[XY]Axis\b[\s\S]*?\/>/g)].entries()) {
       if (!match[0].includes('AXIS_TICK')) bare.push(`${file}#${index}`);
