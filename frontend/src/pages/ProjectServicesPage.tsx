@@ -11,6 +11,7 @@ import { UnavailableNotice } from '../components/services/v2/add/UnavailableNoti
 import { useOpenAddKind } from '../components/services/v2/add/useOpenAddKind';
 import { addSearch, parseAddState, unavailableReason, type AddKind } from '../components/services/v2/add/addModel';
 import { NotOffered } from '../components/services/v2/NotOffered';
+import { PausedByDeletionNotice } from '../components/services/v2/PausedByDeletionNotice';
 import { ServicePanel } from '../components/services/v2/ServicePanel';
 import { ServicesLoading } from '../components/services/v2/ServiceList';
 import { ServicesCanvas } from '../components/services/v2/ServicesCanvas';
@@ -91,6 +92,7 @@ export function ProjectServicesPage() {
       {isAddingDatabase(services.project) && <DatabaseBeingAdded />}
       {isDatabaseBuilding(services.project) && !services.project?.noDatabase && <DatabasePasswordNote className="px-5 pt-3" />}
       {leaving && <DeletionNotice projectId={projectId} dueAt={services.project?.deletionDueAt} unlisted={refusedByDeletion} />}
+      {services.project?.status === 'ACTIVE' && <PausedByDeletionNotice projectId={projectId} />}
       {reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />}
     </>
   );

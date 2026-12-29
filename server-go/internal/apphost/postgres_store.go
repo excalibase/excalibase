@@ -85,7 +85,7 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 	now := time.Now().UTC()
 	app.LifecycleFailure = nil
 	app.Suspension = nil
-	app.StoppedByDeletion = false
+	app.StoppedByDeletion, app.LeftForOwner = false, false
 	app.Version = 1
 	app.CreatedAt = now
 	app.UpdatedAt = now
@@ -310,10 +310,10 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 	var createdAt time.Time
 	var status string
 	var failure, suspension, held []byte
-	var stoppedByDeletion bool
+	var stoppedByDeletion, leftForOwner bool
 	err := tx.QueryRow(
-		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc, COALESCE((doc->>'stoppedByDeletion')::boolean, false) FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
-		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held, &stoppedByDeletion)
+		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc, COALESCE((doc->>'stoppedByDeletion')::boolean, false), COALESCE((doc->>'leftForOwner')::boolean, false) FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
+		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held, &stoppedByDeletion, &leftForOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrAppNotFound
 	}
@@ -331,7 +331,7 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 	app.CreatedAt = createdAt
 	// Only a finished deploy moves the status; the caller's copy may predate it.
 	app.Status = status
-	app.StoppedByDeletion = stoppedByDeletion
+	app.StoppedByDeletion, app.LeftForOwner = stoppedByDeletion, leftForOwner
 	if err := keepOtherWriters(app, failure, suspension); err != nil {
 		return err
 	}

@@ -40,7 +40,7 @@ func TestBuildAccountDeletionRequestedEmail_CarriesTheCancelLinkAndDate(t *testi
 	}
 	assertBodies(t, msg, deleteTestAddress, deleteTestCancel, "18 December 2026", "signed out", "new keys")
 	// A cancel brings the projects back paused: the mail says so and how to start them.
-	assertBodies(t, msg, "Paused databases and apps do not start by themselves", "press Resume database", "Start app")
+	assertBodies(t, msg, "Paused databases and apps do not start by themselves", "press Resume database, then start the apps that were running with one button")
 }
 
 func TestBuildAccountDeletionRequestedEmail_RefusesALinkThatIsNotHTTP(t *testing.T) {

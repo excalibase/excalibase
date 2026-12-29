@@ -27,6 +27,7 @@ type AppDeployer interface {
 	GetDeploy(projectID, appID, deployID string) (*apphost.Deploy, error)
 	ListDeploys(projectID, appID string, limit int) ([]*apphost.Deploy, error)
 	PauseApp(ctx context.Context, projectID, appID string) (*apphost.App, error)
+	KeepAppPaused(ctx context.Context, projectID, appID string) (*apphost.App, error)
 	ResumeApp(ctx context.Context, projectID, appID, actor string) (*apphost.App, error)
 	DeleteApp(ctx context.Context, projectID, appID string, confirmDeleteDisk bool) error
 	PauseAppInBackground(ctx context.Context, projectID, appID string) (*apphost.App, error)
@@ -236,7 +237,13 @@ func (h *AppDeployHandler) appPath(w http.ResponseWriter, r *http.Request) (stri
 	return projectID, appID, true
 }
 
+// Pause stops an app. With ?onlyIfPaused=true it stops nothing: an app that is paused stays so for good, and the
+// record of the deletion that paused it ends; any other app is refused and left as it is (EXC-1373).
 func (h *AppDeployHandler) Pause(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("onlyIfPaused") == "true" {
+		h.lifecycle(w, r, h.deploys.KeepAppPaused)
+		return
+	}
 	if prefersRespondAsync(r) {
 		h.lifecycleAccepted(w, r, h.deploys.PauseAppInBackground)
 		return

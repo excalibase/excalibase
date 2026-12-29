@@ -235,6 +235,8 @@ func TestPendingDeletionProjectAllowsOnlyStatusDeleteAndCancel(t *testing.T) {
 		{http.MethodPost, "/api/provision/" + testProject + "/credentials/rotate", http.StatusConflict},
 		{http.MethodPost, "/api/provision/" + testProject + "/backups/purge", http.StatusConflict},
 		{http.MethodPost, "/api/projects/" + testProject + "/functions", http.StatusConflict},
+		// EXC-1373: a project deleted again while its apps are being started starts no more of them.
+		{http.MethodPost, "/api/projects/" + testProject + "/apps/app-1/resume", http.StatusConflict},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(tc.method, tc.path, nil)

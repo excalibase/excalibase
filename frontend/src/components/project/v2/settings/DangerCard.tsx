@@ -119,8 +119,8 @@ function DeletionScheduled({ project, mayDelete }: { readonly project: DatabaseI
       <p className={NOTE}>
         This project is scheduled for deletion on {project.deletionDueAt ? formatInstant(project.deletionDueAt) : 'its due date'}.{' '}
         {project.noDatabase === true
-          ? 'Its containers are stopped and its files kept until then. An org owner can cancel; resume each container afterwards.'
-          : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; the project is then left paused, and each container is resumed on its own.'}
+          ? 'Its containers are stopped and its files kept until then. An org owner can cancel. Then start the apps that were running with one button.'
+          : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; resume the project, then start the apps that were running with one button.'}
       </p>
       {project.deletionHeldBy ? (
         <output data-testid="deletion-held-by" className="block break-words text-xs text-warn-text">
