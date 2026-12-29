@@ -18,6 +18,12 @@ interface Props {
 class LoadBoundary extends Component<Props, { failed: boolean }> {
   state = { failed: false };
 
+  // A new boundary is a new open: a file that failed with nobody looking is asked for again.
+  constructor(props: Props) {
+    super(props);
+    renewFailedParts();
+  }
+
   static getDerivedStateFromError() {
     return { failed: true };
   }

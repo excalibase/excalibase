@@ -110,4 +110,21 @@ describe('lazyPart', () => {
     expect(await screen.findByText('Charts')).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(3);
   });
+
+  test('a file that failed after its part was closed is asked for again at the next open', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let fail = (): void => undefined;
+    const load = vi.fn<() => Promise<React.ComponentType>>()
+      .mockImplementationOnce(() => new Promise((_, no) => { fail = () => no(new TypeError('offline')); }))
+      .mockResolvedValue(part('Charts'));
+    const Part = lazyPart(load);
+    const open = () => render(<LazyPart fallback={<p>Waiting</p>}><Part /></LazyPart>);
+    open().unmount();
+    await act(async () => fail());
+
+    open();
+
+    expect(await screen.findByText('Charts')).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
 });
