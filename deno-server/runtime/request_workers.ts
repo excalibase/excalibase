@@ -180,5 +180,7 @@ export function createRequestWorkers(
     : requestWorkerCap(memory.limitBytes, memory.baselineBytes);
   const queued = Number(env.get("EXCALIBASE_MAX_QUEUED_REQUESTS"));
   const maxQueued = Number.isFinite(queued) && queued >= 1 ? Math.floor(queued) : limit * 4;
+  const mib = (bytes: number) => Math.round(bytes / (1024 * 1024));
+  console.log(`[runtime] room for ${limit} workers (memory limit ${mib(memory.limitBytes)} MiB, ${mib(memory.baselineBytes)} MiB used at start)`);
   return new RequestWorkers(limit, 10_000, boot, Math.max(1, limit - 1), maxQueued);
 }

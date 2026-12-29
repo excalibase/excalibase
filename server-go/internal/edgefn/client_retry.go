@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"syscall"
 	"time"
@@ -39,6 +40,25 @@ var ErrFunctionNotDeployed = errors.New("function not deployed in the runtime")
 // ErrRuntimeBusy means the runtime refused the call because every worker was taken. It refuses before the
 // function runs, so the caller may send the call again (EXC-1298).
 var ErrRuntimeBusy = errors.New("function runtime busy: the call was not run")
+
+// ErrNoFreeWorker is the ErrRuntimeBusy of a call that waited its turn and no worker came free, which is also how
+// a circle of calls ends (EXC-1318).
+var ErrNoFreeWorker = fmt.Errorf("%w: no worker came free", ErrRuntimeBusy)
+
+// CircleOfCalls begins what a caller reads about such a circle.
+const CircleOfCalls = "Functions that call each other in a circle end like this"
+
+// busyRefusal reads which refusal the runtime's 503 is. Only its code is read: its words name its own parts and
+// are not passed on.
+func busyRefusal(body io.Reader) error {
+	var answer struct {
+		Code string `json:"code"`
+	}
+	if json.NewDecoder(io.LimitReader(body, 4096)).Decode(&answer) == nil && answer.Code == "no_free_slot" {
+		return ErrNoFreeWorker
+	}
+	return ErrRuntimeBusy
+}
 
 // retryPolicy says which transport failures a call may be sent again after.
 type retryPolicy int

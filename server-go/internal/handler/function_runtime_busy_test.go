@@ -114,23 +114,9 @@ func TestScheduledCall_ABusyRuntimeIsAFailureThatSaysSo(t *testing.T) {
 // Every route that runs a function answers the same: the public, http, internal and studio ones.
 func TestEveryInvokeRoute_ABusyRuntimeIsA503(t *testing.T) {
 	f, received := busyFixture(t, refuseBusy)
-	fn, err := f.handler.store.Get(testRestartProject, "hello")
-	if err != nil || fn == nil {
-		t.Fatalf("read the function: %v", err)
-	}
-	// The file store hands out the record itself; saving would read the kind off the code again.
-	open := false
-	fn.VerifyJwt, fn.Kind = &open, "httpAction"
-	router := chi.NewRouter()
-	router.Post("/functions/v1/{projectId}/{fnId}", f.handler.PublicInvoke)
-	router.Post("/functions/v1/{projectId}/http/*", f.handler.PublicHttpInvoke)
-	router.Post("/internal/invoke/{projectId}/{fnId}", f.handler.InternalInvoke)
+	router := openInvokeRouter(t, f)
 
-	for _, path := range []string{
-		"/functions/v1/" + testRestartProject + "/hello",
-		"/functions/v1/" + testRestartProject + "/http/hello",
-		"/internal/invoke/" + testRestartProject + "/hello",
-	} {
+	for _, path := range invokeRoutePaths {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
 		req.Header.Set(runtimeTokenHeader, edgefn.DeriveRuntimeSecret(f.handler.runtimeSecret, testRestartProject))
 		w := httptest.NewRecorder()
@@ -143,4 +129,27 @@ func TestEveryInvokeRoute_ABusyRuntimeIsA503(t *testing.T) {
 	if got := received.Load(); got != 3 {
 		t.Errorf("the runtime received %d calls for 3 made", got)
 	}
+}
+
+var invokeRoutePaths = []string{
+	"/functions/v1/" + testRestartProject + "/hello",
+	"/functions/v1/" + testRestartProject + "/http/hello",
+	"/internal/invoke/" + testRestartProject + "/hello",
+}
+
+// openInvokeRouter serves the deployed "hello" on the routes that need no Studio sign-in.
+func openInvokeRouter(t *testing.T, f restartFixture) chi.Router {
+	t.Helper()
+	fn, err := f.handler.store.Get(testRestartProject, "hello")
+	if err != nil || fn == nil {
+		t.Fatalf("read the function: %v", err)
+	}
+	// The file store hands out the record itself; saving would read the kind off the code again.
+	open := false
+	fn.VerifyJwt, fn.Kind = &open, "httpAction"
+	router := chi.NewRouter()
+	router.Post("/functions/v1/{projectId}/{fnId}", f.handler.PublicInvoke)
+	router.Post("/functions/v1/{projectId}/http/*", f.handler.PublicHttpInvoke)
+	router.Post("/internal/invoke/{projectId}/{fnId}", f.handler.InternalInvoke)
+	return router
 }

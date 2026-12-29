@@ -214,7 +214,7 @@ func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeR
 
 	// The function's own status travels inside a 200 answer, so this one is the runtime's refusal.
 	if resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, fmt.Errorf("invoke %s: %w", id, ErrRuntimeBusy)
+		return nil, fmt.Errorf("invoke %s: %w", id, busyRefusal(resp.Body))
 	}
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

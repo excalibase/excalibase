@@ -58,7 +58,7 @@ export function FunctionDetail({ projectId, fn, invokeBase, canDevelop, onDelete
             {outcome === null && <span className="text-xs text-text-tertiary">Result and time appear below.</span>}
             {outcome !== null && <span className="text-xs text-text-tertiary">Took {outcome.ms} ms</span>}
           </div>
-          {outcome !== null && <pre data-testid="invoke-result" className="max-h-48 overflow-auto rounded-lg border border-border-primary bg-bg-input p-3 font-mono text-xs text-text-primary">{outcome.text}</pre>}
+          {outcome !== null && <pre data-testid="invoke-result" className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border-primary bg-bg-input p-3 font-mono text-xs text-text-primary">{outcome.text}</pre>}
         </>
       )}
     </Section>

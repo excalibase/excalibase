@@ -2,7 +2,10 @@ package dockerapps
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -557,4 +561,48 @@ func (e *fakeEngine) functionsOn(network string) []*fakeContainer {
 		}
 	}
 	return out
+}
+
+// A single host's runtime made by a release that did not name the limits in its configuration is replaced at the next
+// ensure, once, and gets the limit its plan has now (EXC-1318).
+func TestFunctionRuntimeMadeWithAnotherMemoryLimitIsReplacedOnce(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx, spec := context.Background(), functionSpec()
+	if err := host.Ensure(ctx, functionScope, spec); err != nil {
+		t.Fatal(err)
+	}
+	// What the older release wrote: the same spec, no limits.
+	older := sha256.Sum256([]byte(fmt.Sprint("file|", spec.Image, "|", spec.RuntimeSecret, "|", spec.Tier, "|", spec.ProvisioningURL, "|",
+		edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)))))
+	engine.created[0].config.Labels[labelFunctionConfig] = hex.EncodeToString(older[:8])
+	engine.created[0].host.Memory = 128 << 20
+	for i := 0; i < 2; i++ {
+		if err := host.Ensure(ctx, functionScope, spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(engine.created) != 2 {
+		t.Fatalf("want the old runtime replaced once, got %d containers: %v", len(engine.created), engine.calls)
+	}
+	if _, want := k8s.DenoTierLimits("FREE"); engine.created[1].host.Memory != want {
+		t.Fatalf("memory = %d, want %d", engine.created[1].host.Memory, want)
+	}
+}
+
+// An engine on a host with no memory cgroup drops the limit and keeps 0. The runtime made there is the one asked for:
+// replacing it at every ensure would cut running calls for ever (EXC-1318).
+func TestFunctionRuntimeOnAnEngineThatKeepsNoMemoryLimitIsNotReplacedAgain(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+			t.Fatal(err)
+		}
+		for _, made := range engine.created {
+			made.host.Memory = 0
+		}
+	}
+	if len(engine.created) != 1 {
+		t.Fatalf("want one runtime for five ensures, got %d: %v", len(engine.created), engine.calls)
+	}
 }
