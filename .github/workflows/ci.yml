@@ -791,7 +791,10 @@ jobs:
       # Tagged tests only run in their own jobs; compile them on every PR.
       - run: go vet -tags=integration ./... && go vet -tags=live ./...
       - name: Integration shard scripts
-        run: scripts/integration_shard_test.sh && scripts/integration-shard-check.sh 4
+        run: |
+          scripts/ci_workflow_test.sh
+          scripts/integration_shard_test.sh
+          scripts/integration-shard-check.sh 8
       - name: Integration test images are in the pre-pull list
         working-directory: .
         run: sh deploy/ci/third-party-images.sh check
@@ -1088,7 +1091,7 @@ jobs:
         run: cd frontend && npm ci && npm audit --audit-level=critical
 
   go-integration-shard:
-    name: Go Integration shard ${{ matrix.shard }}/4
+    name: Go Integration shard ${{ matrix.shard }}/8
     runs-on: ubuntu-24.04
     # Not behind Go Lint: the required check below waits for both (EXC-1343).
     needs: [changes]
@@ -1105,7 +1108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       # The handler suites that start the real Deno runtime fail, not skip, without it (EXC-1054).
       EXCALIBASE_REQUIRE_DENO: '1'
@@ -1170,7 +1173,7 @@ jobs:
           timeout 20m sh ../deploy/ci/third-party-images.sh pull go-integration ${{ matrix.shard == 1 && 'project-image' || '' }} &
           pull=$!
           rc=0
-          scripts/integration-run.sh ${{ matrix.shard }} 4 || rc=$?
+          scripts/integration-run.sh ${{ matrix.shard }} 8 || rc=$?
           wait "$pull" || echo "::warning::not every image was pulled ahead of the tests"
           exit "$rc"
       # EXC-1083: the superuser's extension installs, on the published project
