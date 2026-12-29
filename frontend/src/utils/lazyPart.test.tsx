@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { LazyPart } from '../components/ui/v2/LazyPart';
 import { forgetPartsForTest, inBackgroundLoad, lazyPart, loadPartsInBackground } from './lazyPart';
 
 const part = (text: string) => () => <p>{text}</p>;
@@ -88,5 +89,25 @@ describe('lazyPart', () => {
     show(Other);
 
     expect(await screen.findByText('Other')).toBeInTheDocument();
+  });
+
+  test('a part that failed asks for its file again each time it is opened again, and not by itself', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const gone = () => Promise.reject(new TypeError('offline'));
+    const load = vi.fn<() => Promise<React.ComponentType>>()
+      .mockImplementationOnce(gone).mockImplementationOnce(gone).mockResolvedValue(part('Charts'));
+    const Part = lazyPart(load);
+    const open = () => render(<LazyPart fallback={<p>Waiting</p>}><Part /></LazyPart>);
+
+    for (const asked of [1, 2]) {
+      const view = open();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(load).toHaveBeenCalledTimes(asked);
+      view.unmount();
+    }
+    open();
+
+    expect(await screen.findByText('Charts')).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(3);
   });
 });

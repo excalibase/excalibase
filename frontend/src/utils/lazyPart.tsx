@@ -1,21 +1,29 @@
 // A part of a page whose file is fetched when first shown, or earlier in the background while the
 // browser is idle. A part whose file has arrived draws at once: React.lazy would still show its
 // waiting mark, and hold it for a moment.
-import { createElement, lazy, useState, type ComponentType, type FunctionComponent } from 'react';
+import { createElement, lazy, type ComponentType, type FunctionComponent } from 'react';
 
 type Load = () => Promise<void>;
 
 let parts: Load[] = [];
 let running: Promise<void> | undefined;
 let background = false;
+const failed = new Set<() => void>();
 
 /** True while a file is being fetched that nobody asked to see. */
 export const inBackgroundLoad = (): boolean => background;
+
+/** React keeps a lazy component's failure for good: once it has been said, the next mount needs a new one. */
+export function renewFailedParts(): void {
+  failed.forEach((renew) => renew());
+  failed.clear();
+}
 
 export function forgetPartsForTest(): void {
   parts = [];
   running = undefined;
   background = false;
+  failed.clear();
 }
 
 export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>): FunctionComponent<P> {
@@ -24,14 +32,22 @@ export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>
     loaded = await load();
     return loaded;
   };
-  const Lazy = lazy(async () => ({ default: loaded ?? (await fetched()) }));
+  const fresh = (): ComponentType<P> => lazy(async () => {
+    try {
+      return { default: loaded ?? (await fetched()) };
+    } catch (error) {
+      failed.add(() => { Lazy = fresh(); });
+      throw error;
+    }
+  }) as unknown as ComponentType<P>;
+  let Lazy = fresh();
   parts.push(async () => {
     if (!loaded) await fetched();
   });
   return function Part(props: P) {
-    // Chosen once per mount: changing it later would mount the part again and drop what it holds.
-    const [Shown] = useState<ComponentType<P>>(() => loaded ?? (Lazy as unknown as ComponentType<P>));
-    return createElement(Shown, props);
+    // Does not change while the part stays on screen: a first mount that waits for its file is
+    // thrown away, and what mounts then is the part itself.
+    return createElement(loaded ?? Lazy, props);
   };
 }
 

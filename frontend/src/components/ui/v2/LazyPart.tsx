@@ -1,4 +1,5 @@
 import { Component, Suspense, type ReactNode } from 'react';
+import { renewFailedParts } from '../../../utils/lazyPart';
 import { reloadWouldLoseWork } from '../../../utils/reloadSafety';
 
 const reload = () => {
@@ -19,6 +20,10 @@ class LoadBoundary extends Component<Props, { failed: boolean }> {
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  componentDidCatch() {
+    renewFailedParts();
   }
 
   componentDidUpdate(before: Props) {
