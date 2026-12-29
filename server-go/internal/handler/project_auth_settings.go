@@ -77,9 +77,7 @@ func (h *ProvisioningHandler) authSettingsView(ctx context.Context, projectID st
 		return authSettingsResponse{}, err
 	}
 	response.AllowNewUsers = signIn.AllowNewUsers
-	if h.signInPolicyOn(ctx) {
-		response.authSignInResponse = h.authSignInResponseFor(ctx, signIn)
-	}
+	response.authSignInResponse = h.authSignInResponseFor(ctx, signIn)
 	if response.MFAEnabled, err = h.mfaView(ctx, projectID); err != nil {
 		return authSettingsResponse{}, err
 	}
@@ -117,26 +115,7 @@ func (h *ProvisioningHandler) PutAuthSettings(w http.ResponseWriter, r *http.Req
 		RequireEmailVerification: body.RequireEmailVerification,
 		SiteURL:                  siteURL,
 	}
-	if h.signInPolicyOn(r.Context()) || (body.AllowNewUsers != nil && h.authOAuth.SignIn != nil) {
-		h.putAuthSettingsWithSignIn(w, r, projectID, settings, body)
-		return
-	}
-	if err := h.authSettingsStore.SetAuthSettings(r.Context(), projectID, settings); err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
-		return
-	}
-	response := authSettingsResponseFor(settings)
-	signIn, err := h.signInForInfo(r.Context(), projectID)
-	if err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
-		return
-	}
-	response.AllowNewUsers = signIn.AllowNewUsers
-	if response.MFAEnabled, err = h.mfaView(r.Context(), projectID); err != nil {
-		writePublicError(w, err, http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, response)
+	h.putAuthSettingsWithSignIn(w, r, projectID, settings, body)
 }
 
 // mayWriteAllowNewUsers is the registration switch's own write policy (EXC-457):
@@ -194,8 +173,7 @@ func (h *ProvisioningHandler) authSettingsForInfo(ctx context.Context, projectID
 // sign-in policy in one upsert, absent policy fields keeping their stored value.
 func (h *ProvisioningHandler) putAuthSettingsWithSignIn(w http.ResponseWriter, r *http.Request, projectID string, settings domain.ProjectAuthSettings, body authSettingsRequest) {
 	var redirectURLs []string
-	policyOn := h.signInPolicyOn(r.Context())
-	if body.RedirectURLs != nil && policyOn {
+	if body.RedirectURLs != nil {
 		normalized, err := domain.NormalizeRedirectURLs(*body.RedirectURLs)
 		if err != nil {
 			httpError(w, safeError(err), http.StatusBadRequest)
@@ -208,16 +186,16 @@ func (h *ProvisioningHandler) putAuthSettingsWithSignIn(w http.ResponseWriter, r
 		writePublicError(w, err, http.StatusInternalServerError)
 		return
 	}
-	if body.RedirectURLs != nil && policyOn {
+	if body.RedirectURLs != nil {
 		signIn.RedirectURLs = redirectURLs
 	}
 	if body.AllowNewUsers != nil {
 		signIn.AllowNewUsers = *body.AllowNewUsers
 	}
-	if body.EmailOTPEnabled != nil && h.authOTPOn(r.Context()) {
+	if body.EmailOTPEnabled != nil {
 		signIn.EmailOTPEnabled = *body.EmailOTPEnabled
 	}
-	if body.GuestSignInEnabled != nil && h.authGuestOn(r.Context()) {
+	if body.GuestSignInEnabled != nil {
 		signIn.GuestSignInEnabled = *body.GuestSignInEnabled
 	}
 	if err := h.authOAuth.SignIn.SetAuthSettingsWithSignIn(r.Context(), projectID, settings, signIn); err != nil {
@@ -228,12 +206,8 @@ func (h *ProvisioningHandler) putAuthSettingsWithSignIn(w http.ResponseWriter, r
 	h.recordAuthSignIn(r, projectID, settings, signIn)
 	response := authSettingsResponseFor(settings)
 	response.AllowNewUsers = signIn.AllowNewUsers
-	if policyOn {
-		response.authSignInResponse = h.authSignInResponseFor(r.Context(), signIn)
-	}
-	if h.authMFAOn(r.Context()) {
-		response.MFAEnabled = &signIn.MFAEnabled
-	}
+	response.authSignInResponse = h.authSignInResponseFor(r.Context(), signIn)
+	response.MFAEnabled = &signIn.MFAEnabled
 	writeJSON(w, response)
 }
 
@@ -254,26 +228,16 @@ func (h *ProvisioningHandler) signInForInfo(ctx context.Context, projectID strin
 	return h.authOAuth.SignIn.GetAuthSignIn(ctx, projectID)
 }
 
-// authOAuthForInfo is the sign-in policy on /info: nil while every sign-in
-// flag is off, so none of its keys appear; providers only with authoauth,
-// the email switch only with authotp. The new-user switch is not here: it is
-// sent regardless of the flags.
+// authOAuthForInfo is the sign-in policy on /info.
 func (h *ProvisioningHandler) authOAuthForInfo(ctx context.Context, signIn domain.ProjectAuthSignIn, projectID, orgSlug string) (*domain.ProjectOAuthInfo, error) {
-	if !h.signInPolicyOn(ctx) {
-		return nil, nil
-	}
 	info := &domain.ProjectOAuthInfo{RedirectURLs: []string{}, OAuthProviders: []domain.OAuthProviderInfo{}}
 	if signIn.RedirectURLs != nil {
 		info.RedirectURLs = signIn.RedirectURLs
 	}
-	if h.authOTPOn(ctx) {
-		info.EmailOTPEnabled = &signIn.EmailOTPEnabled
-	}
-	if h.authGuestOn(ctx) {
-		info.GuestSignInEnabled = &signIn.GuestSignInEnabled
-		info.GuestCaptchaEnabled = signIn.GuestCaptchaSecretSet
-	}
-	if h.authOAuth.Providers != nil && h.authOAuthOn(ctx) {
+	info.EmailOTPEnabled = &signIn.EmailOTPEnabled
+	info.GuestSignInEnabled = &signIn.GuestSignInEnabled
+	info.GuestCaptchaEnabled = signIn.GuestCaptchaSecretSet
+	if h.authOAuth.Providers != nil {
 		stored, err := h.authOAuth.Providers.ListAuthProviders(ctx, projectID)
 		if err != nil {
 			return nil, err
@@ -289,13 +253,9 @@ func (h *ProvisioningHandler) authSignInResponseFor(ctx context.Context, signIn 
 		urls = []string{}
 	}
 	response := &authSignInResponse{RedirectURLs: urls}
-	if h.authOTPOn(ctx) {
-		response.EmailOTPEnabled = &signIn.EmailOTPEnabled
-	}
-	if h.authGuestOn(ctx) {
-		response.GuestSignInEnabled = &signIn.GuestSignInEnabled
-		response.GuestCaptchaSecretSet = &signIn.GuestCaptchaSecretSet
-	}
+	response.EmailOTPEnabled = &signIn.EmailOTPEnabled
+	response.GuestSignInEnabled = &signIn.GuestSignInEnabled
+	response.GuestCaptchaSecretSet = &signIn.GuestCaptchaSecretSet
 	return response
 }
 
@@ -312,12 +272,8 @@ func (h *ProvisioningHandler) recordAuthSignIn(r *http.Request, projectID string
 	fields := map[string]any{
 		"siteUrl": settings.SiteURL, "redirectUrls": signIn.RedirectURLs, "allowNewUsers": signIn.AllowNewUsers,
 	}
-	if h.authOTPOn(r.Context()) {
-		fields["emailOtpEnabled"] = signIn.EmailOTPEnabled
-	}
-	if h.authGuestOn(r.Context()) {
-		fields["guestSignInEnabled"] = signIn.GuestSignInEnabled
-	}
+	fields["emailOtpEnabled"] = signIn.EmailOTPEnabled
+	fields["guestSignInEnabled"] = signIn.GuestSignInEnabled
 	details, _ := json.Marshal(fields)
 	h.writeAuthAudit(r, projectID, auditActionAuthSettingsUpdate, auditResourceAuthSettings, projectID, string(details))
 }

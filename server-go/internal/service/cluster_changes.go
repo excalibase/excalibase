@@ -400,24 +400,16 @@ func (s *ProvisioningService) commitTierChange(ctx context.Context, inst *domain
 		putBack()
 		return started(errors.Join(fmt.Errorf("record the %s plan: %w", change.orgTier, err), s.restoreSizing(ctx, inst, change.cluster)))
 	}
-	return s.recordPlanCopies(ctx, inst, change.plan)
+	return nil
 }
 
 // applyMySQLPlan moves a MySQL database onto the plan and records the copies it now runs.
 func (s *ProvisioningService) applyMySQLPlan(ctx context.Context, inst *domain.DatabaseInstance, orgTier domain.TierType, plan config.TierConfig) error {
-	if err := s.applyMySQLTier(ctx, inst, orgTier, plan); err != nil {
-		return err
-	}
-	return s.recordPlanCopies(ctx, inst, plan)
+	return s.applyMySQLTier(ctx, inst, orgTier, plan)
 }
 
-// retieredCluster is the cluster on the plan. With per-database copies off the
-// replication rule follows the plan's own count, as it always did; on, it follows
-// the copies that are ready.
+// retieredCluster is the cluster on the plan; its replication rule follows the copies that are ready.
 func (s *ProvisioningService) retieredCluster(ctx context.Context, cluster *unstructured.Unstructured, plan config.TierConfig, disk string) *unstructured.Unstructured {
-	if !s.perDatabaseCopies(ctx) {
-		return k8s.WithTierReady(cluster, plan, disk, plan.Instances)
-	}
 	return k8s.WithTier(cluster, plan, disk)
 }
 

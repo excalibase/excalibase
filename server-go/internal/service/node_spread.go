@@ -34,26 +34,16 @@ func (e *NotEnoughNodesError) Detail() string {
 // not be read: an unanswered lookup is never taken as room.
 var ErrNodePlacementUnknown = errors.New(domain.MsgTryAgain)
 
-// RequireNodesForTier is RequireNodeCount at the tier's current configuration.
-func (s *ProvisioningService) RequireNodesForTier(ctx context.Context, tierType domain.TierType) error {
-	if s.perDatabaseCopies(ctx) {
-		// Each database's own copies are checked against the nodes when it is created or resized.
-		return nil
-	}
-	tier, err := s.tierConfig(ctx, tierType)
-	if err != nil {
-		return err
-	}
-	return s.RequireNodeCount(ctx, tierType, tier.Instances)
+// RequireNodesForTier passes every tier: each database's own copies are checked
+// against the nodes when it is created or resized.
+func (s *ProvisioningService) RequireNodesForTier(context.Context, domain.TierType) error {
+	return nil
 }
 
-// RequireNodesForPlanEdit is RequireNodeCount for an admin saving a plan's instance count. With copies
-// a database's own choice no new database runs that count, so there is nothing to spread (EXC-901).
-func (s *ProvisioningService) RequireNodesForPlanEdit(ctx context.Context, tierType domain.TierType, instances int) error {
-	if s.perDatabaseCopies(ctx) {
-		return nil
-	}
-	return s.RequireNodeCount(ctx, tierType, instances)
+// RequireNodesForPlanEdit passes an admin's edit of a plan's instance count. With copies a database's own
+// choice no new database runs that count, so there is nothing to spread (EXC-901).
+func (s *ProvisioningService) RequireNodesForPlanEdit(context.Context, domain.TierType, int) error {
+	return nil
 }
 
 // RequireNodeCount refuses a tier with more instances than the platform has

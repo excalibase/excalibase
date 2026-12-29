@@ -30,10 +30,6 @@ type mfaRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
-func (h *ProvisioningHandler) authMFAOn(ctx context.Context) bool {
-	return true
-}
-
 // PutAuthMFA serves PUT /api/projects/{projectId}/auth-settings/mfa. Enabling
 // makes sure the vault holds the key before the row says MFA is on.
 func (h *ProvisioningHandler) PutAuthMFA(w http.ResponseWriter, r *http.Request) {
@@ -177,10 +173,6 @@ func (h *ProvisioningHandler) authMFAProject(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return "", false
 	}
-	if !h.authMFAOn(r.Context()) {
-		http.NotFound(w, r)
-		return "", false
-	}
 	if h.authOAuth.MFA == nil || h.authOAuth.SignIn == nil || h.authOAuth.Secrets == nil {
 		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return "", false
@@ -190,9 +182,6 @@ func (h *ProvisioningHandler) authMFAProject(w http.ResponseWriter, r *http.Requ
 
 // mfaView is the settings' mfaEnabled: present only while authmfa is on.
 func (h *ProvisioningHandler) mfaView(ctx context.Context, projectID string) (*bool, error) {
-	if !h.authMFAOn(ctx) {
-		return nil, nil
-	}
 	signIn, err := h.storedAuthSignIn(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -205,7 +194,7 @@ func (h *ProvisioningHandler) mfaView(ctx context.Context, projectID string) (*b
 // the wire. The fingerprint names the key the factors were sealed with, so
 // the auth service can refuse any other key the vault answers.
 func (h *ProvisioningHandler) mfaForInfo(ctx context.Context, projectID string) (*bool, string, error) {
-	if !h.authMFAOn(ctx) || h.authOAuth.SignIn == nil || h.authOAuth.MFA == nil {
+	if h.authOAuth.SignIn == nil || h.authOAuth.MFA == nil {
 		return nil, "", nil
 	}
 	signIn, err := h.authOAuth.SignIn.GetAuthSignIn(ctx, projectID)

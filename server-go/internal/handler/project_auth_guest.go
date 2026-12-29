@@ -90,10 +90,6 @@ func (h *ProvisioningHandler) guestCaptchaProject(w http.ResponseWriter, r *http
 	if !ok {
 		return "", false
 	}
-	if !h.authGuestOn(r.Context()) {
-		http.NotFound(w, r)
-		return "", false
-	}
 	if h.authOAuth.SignIn == nil || h.authOAuth.Secrets == nil {
 		httpError(w, errSecretStoreUnavailable, http.StatusServiceUnavailable)
 		return "", false

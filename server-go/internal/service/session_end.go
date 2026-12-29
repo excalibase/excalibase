@@ -66,11 +66,6 @@ $excalibase_await_replay$;
 `, replayWaitSeconds*2, position)
 }
 
-// endsSessionsOnRotation reports whether a rotation ends the old sessions.
-func (s *ProvisioningService) endsSessionsOnRotation(ctx context.Context) bool {
-	return true
-}
-
 // sessionEndOutcome is what ending the old sessions left undone without it being a failure.
 type sessionEndOutcome struct {
 	// catchingUp counts copies that were not ready, whose old sessions end once they are (bug 58).

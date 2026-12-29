@@ -199,7 +199,7 @@ func (s *ProvisioningService) rotationAnswer(ctx context.Context, projectID stri
 
 // endRotatedSessions ends the sessions opened with the rotated roles' old passwords.
 func (s *ProvisioningService) endRotatedSessions(ctx context.Context, inst *domain.DatabaseInstance, rotated []string) (sessionEndOutcome, error) {
-	if len(rotated) == 0 || !s.endsSessionsOnRotation(ctx) {
+	if len(rotated) == 0 {
 		return sessionEndOutcome{}, nil
 	}
 	outcome, err := s.endRoleSessions(ctx, inst, rotated)

@@ -50,10 +50,6 @@ type authHookUpdate struct {
 // SetAuthHookDeny refuses hook URLs that name one of the install's own addresses.
 func (h *ProvisioningHandler) SetAuthHookDeny(deny []netip.Prefix) { h.authHookDeny = deny }
 
-func (h *ProvisioningHandler) authHooksOn(ctx context.Context) bool {
-	return true
-}
-
 // GetAuthHooks serves GET /api/projects/{projectId}/auth-hooks: all three
 // hooks in order, and whether the signing secret is set (never the secret).
 func (h *ProvisioningHandler) GetAuthHooks(w http.ResponseWriter, r *http.Request) {
@@ -261,10 +257,6 @@ func (h *ProvisioningHandler) authHooksProject(w http.ResponseWriter, r *http.Re
 		httpError(w, "auth hooks are not available", http.StatusServiceUnavailable)
 		return "", false
 	}
-	if !h.authHooksOn(r.Context()) {
-		http.NotFound(w, r)
-		return "", false
-	}
 	return projectID, true
 }
 
@@ -284,7 +276,7 @@ func (h *ProvisioningHandler) authHooksSecretProject(w http.ResponseWriter, r *h
 // caller but a platform service (a URL may carry the receiver's token), else
 // the URL of each enabled hook. A hook is never reported without its secret.
 func (h *ProvisioningHandler) authHooksForInfo(ctx context.Context, projectID string) (*domain.AuthHooksInfo, error) {
-	if !h.authHooksOn(ctx) || !auth.TokenGrants(auth.GetToken(ctx), auth.ProjectInfoReadCapability()) {
+	if !auth.TokenGrants(auth.GetToken(ctx), auth.ProjectInfoReadCapability()) {
 		return nil, nil
 	}
 	info := &domain.AuthHooksInfo{}
