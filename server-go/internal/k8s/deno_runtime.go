@@ -49,6 +49,9 @@ const (
 // and limits. Free tier is intentionally tight (minimal footprint for hobby
 // projects), enterprise has more headroom. Limits are burstable, requests
 // are what K8s actually reserves on the node.
+//
+// Free is 192Mi so that a function can call another one of its project: under gVisor the runtime reads its own
+// size as 108-114 MiB, and needs room for three workers above that (EXC-1318).
 func denoTierResources(tier string) (cpuReq, cpuLim, memReq, memLim string) {
 	switch strings.ToUpper(tier) {
 	case "ENTERPRISE":
@@ -56,7 +59,7 @@ func denoTierResources(tier string) (cpuReq, cpuLim, memReq, memLim string) {
 	case "STANDARD":
 		return "50m", "500m", "128Mi", "256Mi"
 	default: // FREE or unknown
-		return "10m", "200m", "64Mi", "128Mi"
+		return "10m", "200m", "64Mi", "192Mi"
 	}
 }
 

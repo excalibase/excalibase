@@ -14,6 +14,10 @@ export function busyResponse(err: unknown, headers: Record<string, string>): Res
   return Response.json({ error: err.message }, { status: 503, headers: { ...headers, "Retry-After": "1" } });
 }
 
+// Functions that call each other in a circle run out of places too, and trying again never helps them.
+const NO_FREE_SLOT = "runtime busy: no free worker slot, try again. Functions that call each other in a circle " +
+  "end like this too: check that no call leads back to its caller";
+
 export class WorkerSlots {
   private held = 0;
   private readonly waiters: Array<() => void> = [];
@@ -60,7 +64,7 @@ export class WorkerSlots {
       const timer = setTimeout(() => {
         const at = this.waiters.indexOf(grant);
         if (at >= 0) this.waiters.splice(at, 1);
-        reject(new BusyError("runtime busy: no free worker slot, try again"));
+        reject(new BusyError(NO_FREE_SLOT));
       }, waitMs);
       this.waiters.push(grant);
     });

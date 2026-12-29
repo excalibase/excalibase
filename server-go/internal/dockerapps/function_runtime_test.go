@@ -558,3 +558,25 @@ func (e *fakeEngine) functionsOn(network string) []*fakeContainer {
 	}
 	return out
 }
+
+// A single host's runtime made under an older, smaller limit is replaced at the next ensure even when nothing else
+// about it changed (EXC-1318).
+func TestFunctionRuntimeMadeWithAnotherMemoryLimitIsReplacedOnce(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	engine.created[0].host.Memory = 128 << 20
+	for i := 0; i < 2; i++ {
+		if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(engine.created) != 2 {
+		t.Fatalf("want the old runtime replaced once, got %d containers: %v", len(engine.created), engine.calls)
+	}
+	if _, want := k8s.DenoTierLimits("FREE"); engine.created[1].host.Memory != want {
+		t.Fatalf("memory = %d, want %d", engine.created[1].host.Memory, want)
+	}
+}

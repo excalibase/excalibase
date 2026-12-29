@@ -107,6 +107,11 @@ chain can be refused when all places are taken: after 10 s it answers `503` with
 The functions earlier in the chain have already run up to that call, so make sure
 that trying again is safe.
 
+Functions that call each other in a circle end the same way, and the answer says
+to look for one. In a gVisor sandbox, which takes memory of its own at start, a
+runtime had 3 places at 192 MiB (the Free size), 5 at 256 MiB (Standard) and 16
+at 512 MiB (Enterprise); the runtime logs its number when it starts.
+
 A function whose calls take it over the memory mark, by what they allocate or by
 what they load on first use and keep, gets a new worker every one or few calls:
 slower, but not an error. Data loaded at the top of the module is counted before

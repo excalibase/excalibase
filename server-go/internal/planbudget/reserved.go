@@ -43,7 +43,7 @@ func ReservedDatabase(db Database) Size {
 // functionsRuntimeSizes is the pod a project's functions share, by plan. It
 // mirrors the limits the Deno runtime is rendered with (k8s/deno_runtime.go).
 var functionsRuntimeSizes = map[string]Size{
-	"FREE":       {CPUMilli: 200, MemoryBytes: 128 << 20, Services: 1},
+	"FREE":       {CPUMilli: 200, MemoryBytes: 192 << 20, Services: 1},
 	"STANDARD":   {CPUMilli: 500, MemoryBytes: 256 << 20, Services: 1},
 	"ENTERPRISE": {CPUMilli: 1000, MemoryBytes: 512 << 20, Services: 1},
 }

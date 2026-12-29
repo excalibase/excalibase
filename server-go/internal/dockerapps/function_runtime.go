@@ -246,7 +246,7 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 	name, config := functionContainerName(scope), functionConfigHash(spec)
 	current, err := f.engine.ContainerInspect(ctx, name)
 	switch {
-	case err == nil && current.Config.Labels[labelFunctionConfig] == config && current.State.Running:
+	case err == nil && current.Config.Labels[labelFunctionConfig] == config && current.State.Running && hasTierMemory(current, spec.Tier):
 		if egressBitsOf(current.Config.Labels) == spec.EgressBitsPerSecond {
 			return nil
 		}
@@ -289,6 +289,13 @@ func (f *FunctionRuntime) create(ctx context.Context, scope string, spec k8s.Den
 		return err
 	}
 	return f.startCapped(ctx, created)
+}
+
+// hasTierMemory says whether the runtime runs under the memory limit its plan has now. A limit that changed with
+// a release is in no label, so it is read from the container (EXC-1318).
+func hasTierMemory(current container.InspectResponse, tier string) bool {
+	_, memory := k8s.DenoTierLimits(tier)
+	return current.HostConfig != nil && current.HostConfig.Memory == memory
 }
 
 // runtimeBody is what differs between one runtime and the next; the rest of the body is fixed.
