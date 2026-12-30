@@ -38,7 +38,7 @@ func (s *ProvisioningService) awaitReaderFenceLive(ctx context.Context, inst *do
 	spec := reconcileSpec(inst)
 	exec := s.roleSQLExecer(spec.namespace, inst.Infra.PostgresPrimaryPod())
 	for attempt := 0; attempt < readerFenceAttempts; attempt++ {
-		out, err := exec(ctx, readerFenceProbeCommand(spec.databaseName), "")
+		out, err := askProjectDatabase(ctx, exec, spec.databaseName, readerFenceProbeCommand(spec.databaseName))
 		if err != nil {
 			return fmt.Errorf("check the database server's access rules: %w", err)
 		}

@@ -17,67 +17,110 @@ import (
 
 const noTimeoutOption = "-c transaction_timeout=0"
 
-// pinnedCalls runs each caller of a pinned connection against a server of one
-// version and returns the commands it sent, the version question left out.
-func pinnedCalls(t *testing.T, version string) map[string]string {
+var errCutOff = errors.New("psql exit 2: FATAL:  terminating connection due to transaction timeout")
+
+// ownersServer is a server of one version whose owner set transaction_timeout:
+// from 17 on, a call into the project's database that leaves it on is cut off.
+type ownersServer struct {
+	version string
+	// lockOnce makes the first role script meet a held lock.
+	lockOnce bool
+	sent     []string
+	versions int
+}
+
+func (o *ownersServer) exec(ctx context.Context, cmd []string, stdin string) (string, error) {
+	if isProbe(cmd) {
+		o.versions++
+		return o.version, nil
+	}
+	joined := strings.Join(cmd, " ")
+	o.sent = append(o.sent, joined)
+	if o.version >= "170000" && !strings.Contains(joined, noTimeoutOption) {
+		return "", errCutOff
+	}
+	switch {
+	case stdin != "" && o.lockOnce:
+		o.lockOnce = false
+		return "", errors.New("ERROR:  55P03: canceling statement due to lock timeout")
+	case stdin != "":
+		return (&scriptedExecer{}).exec(ctx, cmd, stdin)
+	case strings.Contains(joined, probeAuthTag):
+		return probeAnswer("f"), nil
+	}
+	return "f", nil
+}
+
+// everyPinnedCall runs the repair, with a lock to clear, and both questions
+// about the platform's roles.
+func everyPinnedCall(t *testing.T, o *ownersServer) {
 	t.Helper()
-	sent := map[string]string{}
-	record := func(name string, fail map[int]error) roleSQLExecer {
-		e := &scriptedExecer{}
-		n := 0
-		return func(ctx context.Context, cmd []string, stdin string) (string, error) {
-			out, err := e.exec(ctx, cmd, stdin)
-			if isProbe(cmd) {
-				return version, nil
-			}
-			n++
-			sent[name+" "+string(rune('0'+n))] = strings.Join(cmd, " ")
-			if fail[n] != nil {
-				return out, fail[n]
-			}
-			switch {
-			case strings.Contains(strings.Join(cmd, " "), probeAuthTag):
-				return probeAnswer("f"), err
-			case stdin == "":
-				return "f", err
-			}
-			return out, err
-		}
-	}
 	ctx := context.Background()
-	lock := map[int]error{1: errors.New("ERROR:  55P03: canceling statement due to lock timeout")}
-	if err := runSuperuserRoleSQL(ctx, record("repair", lock), "app", "SELECT 1;"); err != nil {
-		t.Fatalf("repair: %v", err)
+	o.lockOnce = true
+	if err := runSuperuserRoleSQL(ctx, o.exec, "app", "SELECT 1;"); err != nil {
+		t.Errorf("repair: %v", err)
 	}
-	if _, err := appReachesAuth(ctx, record("auth question", nil), "app"); err != nil {
-		t.Fatalf("auth question: %v", err)
+	if _, err := appReachesAuth(ctx, o.exec, "app"); err != nil {
+		t.Errorf("auth question: %v", err)
 	}
 	inst := &domain.DatabaseInstance{DatabaseName: "app", Username: "owner_app"}
-	if _, err := probePlatform(ctx, record("platform question", nil), inst); err != nil {
-		t.Fatalf("platform question: %v", err)
+	if _, err := probePlatform(ctx, o.exec, inst); err != nil {
+		t.Errorf("platform question: %v", err)
 	}
-	return sent
 }
 
 func TestEveryPinnedCallTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
-	sent := pinnedCalls(t, "170004")
-	// attempt, terminate, retry, and the two questions
-	if len(sent) != 5 {
-		t.Fatalf("calls = %d, want 5: %v", len(sent), sent)
-	}
-	for name, cmd := range sent {
-		if !strings.Contains(cmd, noTimeoutOption) {
-			t.Errorf("%s leaves the owner's transaction_timeout on: %s", name, cmd)
+	o := &ownersServer{version: "170004"}
+	everyPinnedCall(t, o)
+	terminated := false
+	for _, cmd := range o.sent {
+		if strings.Contains(cmd, "pg_terminate_backend") {
+			terminated = strings.Contains(cmd, noTimeoutOption)
 		}
+	}
+	if !terminated {
+		t.Errorf("the lock holder is not ended past the owner's timeout: %v", o.sent)
 	}
 }
 
 func TestNoPinnedCallNamesTransactionTimeoutBefore17(t *testing.T) {
-	for _, version := range []string{"160004", "not a number", ""} {
-		for name, cmd := range pinnedCalls(t, version) {
+	for _, version := range []string{"160004", ""} {
+		o := &ownersServer{version: version}
+		everyPinnedCall(t, o)
+		for _, cmd := range o.sent {
 			if strings.Contains(cmd, "transaction_timeout") {
-				t.Errorf("version %q: %s names a setting the server may not have: %s", version, name, cmd)
+				t.Errorf("version %q: a setting the server may not have is named: %s", version, cmd)
 			}
+		}
+	}
+}
+
+// A question that answers costs one call: the version is not asked for it.
+func TestAQuestionThatAnswersAsksNoVersion(t *testing.T) {
+	o := &ownersServer{version: "160004"}
+	if _, err := appReachesAuth(context.Background(), o.exec, "app"); err != nil {
+		t.Fatal(err)
+	}
+	if o.versions != 0 || len(o.sent) != 1 {
+		t.Fatalf("version questions %d, calls %d", o.versions, len(o.sent))
+	}
+}
+
+// A question that fails for another reason is repeated once at most and keeps
+// its error.
+func TestAQuestionThatKeepsFailingIsAskedTwiceAtMost(t *testing.T) {
+	down := errors.New("exec refused")
+	for version, want := range map[string]int{"170004": 2, "160004": 1, "": 1} {
+		calls := 0
+		exec := func(_ context.Context, cmd []string, _ string) (string, error) {
+			if isProbe(cmd) {
+				return version, nil
+			}
+			calls++
+			return "", down
+		}
+		if _, err := appReachesAuth(context.Background(), exec, "app"); !errors.Is(err, down) || calls != want {
+			t.Errorf("version %q: calls %d want %d, err %v", version, calls, want, err)
 		}
 	}
 }
@@ -98,14 +141,15 @@ func TestReaderFenceQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 	quickFencePolling(t)
 	h, access := previewDatabaseHarness(t)
 	previous := h.kube.ExecAnswer
-	var asked string
 	h.kube.ExecAnswer = func(cmd []string) (string, error) {
 		joined := strings.Join(cmd, " ")
 		if strings.Contains(joined, "server_version_num") {
 			return "170004", nil
 		}
 		if strings.Contains(joined, readerFenceProbeTag) {
-			asked = joined
+			if !strings.Contains(joined, noTimeoutOption) {
+				return "", errCutOff
+			}
 			return "true", nil
 		}
 		return previous(cmd)
@@ -113,32 +157,23 @@ func TestReaderFenceQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 	if _, err := access.Grant(context.Background(), rotProject, testPreviewDatabaseID); err != nil {
 		t.Fatalf("Grant: %v", err)
 	}
-	if !strings.Contains(asked, noTimeoutOption) {
-		t.Fatalf("the question leaves the owner's transaction_timeout on: %s", asked)
-	}
 }
 
 func TestStoredOwnerPasswordQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 	sim := newOwnerRoleSim(t, appBootstrap())
-	var asked []string
 	sim.h.kube.ExecAnswer = func(cmd []string) (string, error) {
 		joined := strings.Join(cmd, " ")
 		if strings.Contains(joined, "server_version_num") {
 			return "170004", nil
 		}
-		if strings.Contains(joined, "rolpassword") {
-			asked = append(asked, joined)
+		if strings.Contains(joined, "rolpassword") && !strings.Contains(joined, noTimeoutOption) {
+			return "", errCutOff
 		}
 		return sim.answer(cmd)
 	}
 	sim.reset(t)
-	if len(asked) == 0 {
-		t.Fatal("the stored password was never read")
-	}
-	for _, cmd := range asked {
-		if !strings.Contains(cmd, noTimeoutOption) {
-			t.Fatalf("the question leaves the owner's transaction_timeout on: %s", cmd)
-		}
+	if sim.rehashes != 1 {
+		t.Fatalf("the reset answered without seeing the re-hash (%d)", sim.rehashes)
 	}
 }
 
@@ -176,6 +211,9 @@ func TestReusableRoomQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 		if strings.Contains(joined, "server_version_num") {
 			return "170004", nil
 		}
+		if !strings.Contains(joined, noTimeoutOption) {
+			return "", errCutOff
+		}
 		measured = joined
 		return "", nil
 	}
@@ -184,7 +222,7 @@ func TestReusableRoomQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 	if _, err := guard.reusableBytes(context.Background(), inst, "p-1"); err != nil {
 		t.Fatalf("measure: %v", err)
 	}
-	if !strings.Contains(measured, noTimeoutOption) {
-		t.Fatalf("the measure leaves the owner's transaction_timeout on: %s", measured)
+	if measured == "" {
+		t.Fatal("nothing was measured")
 	}
 }

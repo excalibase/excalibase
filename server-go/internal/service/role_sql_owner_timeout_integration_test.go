@@ -30,6 +30,23 @@ func TestRepairWithstandsTheOwnersTransactionTimeout_Postgres18(t *testing.T) {
 	ownerTimeoutSuite(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, testimages.Postgres18) })
 }
 
+// Before 17 the server has no such setting: nothing names it and the repair runs.
+func TestRepairNamesNoTransactionTimeout_Postgres16(t *testing.T) {
+	c := ownerCase(t, startRolePostgresImage(t, testimages.Postgres16Alpine))
+	owner := c.pg.connect(t, customerOwner, customerOwnerPassword)
+	if _, err := owner.Exec(ownerCutsOff); err == nil {
+		t.Fatal("Postgres 16 took a transaction_timeout")
+	}
+	exec := c.pg.execer()
+	if err := c.repair(t, exec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appReachesAuth(context.Background(), exec, "app"); err != nil {
+		t.Fatal(err)
+	}
+	c.assertSchemaTakenBack(t)
+}
+
 // ownerCase is a project registered before EXC-623 with its owner connected.
 // The admin session is opened before any setting, so none reaches it.
 func ownerCase(t *testing.T, pg *rolePostgres) *platformSchemaCase {
@@ -94,10 +111,13 @@ func ownerTimeoutSuite(t *testing.T, start func(*testing.T) *rolePostgres) {
 			}
 			return exec(ctx, cmd, stdin)
 		}
-		// Unknown version: the owner's setting cuts the repair off, and that is
-		// an error, never a repair reported as done.
-		if err := c.repair(t, unasked); err == nil {
-			t.Fatal("a repair cut off by the owner was reported as done")
+		// Unknown version: the owner's setting may cut the repair off, and then it
+		// is an error. A repair reported as done has to be whole.
+		switch err := c.repair(t, unasked); {
+		case err == nil:
+			c.assertSchemaTakenBack(t)
+		case !strings.Contains(err.Error(), "transaction timeout"):
+			t.Fatal(err)
 		}
 		if err := c.repair(t, exec); err != nil {
 			t.Fatalf("the next pass did not repair: %v", err)

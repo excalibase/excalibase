@@ -239,7 +239,8 @@ func platformProbeSQL(roles []string) string {
 // probePlatform runs the batched probe. An answer missing either flag is an
 // error, never a guess.
 func probePlatform(ctx context.Context, exec roleSQLExecer, inst *domain.DatabaseInstance) (platformState, error) {
-	out, err := exec(ctx, superuserProbeCommand(inst.DatabaseName, platformProbeSQL(passwordDriftRoles(inst.Username))), "")
+	out, err := askProjectDatabase(ctx, exec, inst.DatabaseName,
+		superuserProbeCommand(inst.DatabaseName, platformProbeSQL(passwordDriftRoles(inst.Username))))
 	if err != nil {
 		return platformState{}, fmt.Errorf("probe the project's auth access and platform schemas: %w", withoutVerifiers(err))
 	}

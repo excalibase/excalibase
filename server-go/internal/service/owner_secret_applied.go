@@ -68,7 +68,8 @@ func (s *ProvisioningService) storedOwnerVerifier(ctx context.Context, inst *dom
 		return "", err
 	}
 	query := "SELECT rolpassword FROM pg_authid WHERE rolname = ANY (" + textArraySQL([]string{username}) + ")"
-	out, err := s.k8sClient.ExecInPod(ctx, inst.Namespace, primary, postgresContainer, superuserProbeCommand(inst.DatabaseName, query))
+	out, err := askProjectDatabase(ctx, s.roleSQLExecer(inst.Namespace, primary), inst.DatabaseName,
+		superuserProbeCommand(inst.DatabaseName, query))
 	if err != nil {
 		return "", fmt.Errorf("read the stored password of the owner: %w", withoutVerifiers(err))
 	}
