@@ -88,7 +88,7 @@ func (s *ProvisioningService) changeHeld(ctx context.Context, projectID, name st
 	if err := s.purgeRules(ctx, projectID, rulesToDrop(inst.DatabaseName, name, len(declared) == 0 && entry != nil)); err != nil {
 		return "", err
 	}
-	return string(text), s.fileHeld(ctx, inst, string(text), entry == nil)
+	return string(text), s.fileHeld(ctx, inst, string(text))
 }
 
 // alreadyLive refuses, after putting the declaration into the engine record: the

@@ -23,13 +23,14 @@ func (h *ProvisioningHandler) DocumentCollectionRoutes(r chi.Router) {
 	h.SplitDocumentCollectionRoutes(r, r)
 }
 
-// SplitDocumentCollectionRoutes mounts reading and changing apart: a Developer
+// SplitDocumentCollectionRoutes mounts reading and changing apart: any member
 // reads which collections are live, so SQL switches that do nothing are not
-// offered to them (EXC-1372).
+// shown to them (EXC-1372, EXC-1399).
 func (h *ProvisioningHandler) SplitDocumentCollectionRoutes(read, change chi.Router) {
 	read.Get("/", h.GetDocumentCollections)
 	change.Put("/", h.PutDocumentCollections)
 	change.Put("/{collection}", h.PutDocumentCollection)
+	change.Patch("/{collection}", h.PatchDocumentCollection)
 	change.Delete("/{collection}", h.DeleteDocumentCollection)
 }
 
@@ -67,6 +68,20 @@ func (h *ProvisioningHandler) PutDocumentCollection(w http.ResponseWriter, r *ht
 		return
 	}
 	err := h.svc.SetDocumentCollection(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, collectionParam), body)
+	if err != nil {
+		writeCollectionsError(w, err)
+		return
+	}
+	h.GetDocumentCollections(w, r)
+}
+
+// PatchDocumentCollection changes the fields of a live collection (EXC-1399).
+func (h *ProvisioningHandler) PatchDocumentCollection(w http.ResponseWriter, r *http.Request) {
+	body, ok := readCollectionsBody(w, r)
+	if !ok {
+		return
+	}
+	err := h.svc.ChangeDocumentFields(r.Context(), chi.URLParam(r, snapshotProjectParam), chi.URLParam(r, collectionParam), body)
 	if err != nil {
 		writeCollectionsError(w, err)
 		return
@@ -142,7 +157,7 @@ func writeCollectionsError(w http.ResponseWriter, err error) {
 		log.Printf("DocumentDB collections: %s", safeLog(err.Error()))
 		httpError(w, service.ErrDocumentPermissionsUnavailable.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrNotDocumentDBProject), errors.Is(err, service.ErrSQLStillServed),
-		errors.Is(err, service.ErrCollectionAlreadyLive):
+		errors.Is(err, service.ErrCollectionAlreadyLive), errors.Is(err, service.ErrFieldDeclaredOtherwise):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrCollectionNotLive):
 		httpError(w, service.ErrCollectionNotLive.Error(), http.StatusNotFound)

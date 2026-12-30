@@ -38,6 +38,16 @@ export async function switchCollectionOff(projectId: string, name: string): Prom
   await api.delete(`${base(projectId)}/collections/${encodeURIComponent(name)}`);
 }
 
+export interface FieldChange {
+  add: Record<string, FieldType>;
+  remove: string[];
+}
+
+// Only what changes is sent; the server applies it to what is stored now.
+export async function changeCollectionFields(projectId: string, name: string, change: FieldChange): Promise<void> {
+  await api.patch(`${base(projectId)}/collections/${encodeURIComponent(name)}`, change);
+}
+
 export type ReadersChoice = 'nobody' | 'users' | 'public';
 
 // The server works out the rules from what is stored now.

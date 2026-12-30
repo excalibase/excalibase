@@ -239,8 +239,8 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| ViewerAccess | `Read` |
-| DeveloperAccess | `ListDeclaredCollections`, `Write` |
+| ViewerAccess | `ListDeclaredCollections`, `Read` |
+| DeveloperAccess | `CheckLiveCollections`, `Write` |
 | AdminAccess | `DeclareCollections`, `ListUsers`, `ManageUsers`, `SetRealtime` |
 
 ### schema

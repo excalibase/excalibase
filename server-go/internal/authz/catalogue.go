@@ -85,6 +85,7 @@ var catalogue = []Action{
 	BackupSchedule,
 	BackupSnapshot,
 	BackupTrigger,
+	DocumentDBCheckLiveCollections,
 	DocumentDBDeclareCollections,
 	DocumentDBListDeclaredCollections,
 	DocumentDBListUsers,

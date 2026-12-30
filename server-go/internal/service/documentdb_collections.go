@@ -86,13 +86,13 @@ func (s *ProvisioningService) fileDeclaration(ctx context.Context, projectID, co
 	if err := s.refuseWhileSQLIsServed(ctx, inst, collections); err != nil {
 		return err
 	}
-	return s.fileHeld(ctx, inst, collections, false)
+	return s.fileHeld(ctx, inst, collections)
 }
 
 // fileHeld judges and files a declaration; the caller holds the project lease.
-// switchedOff closes subscriptions even when the list no longer changes, so a
-// second try finishes a switch off.
-func (s *ProvisioningService) fileHeld(ctx context.Context, inst *domain.DatabaseInstance, collections string, switchedOff bool) error {
+// It closes subscriptions only when something is taken away, also from a record
+// or a close that an earlier try left behind.
+func (s *ProvisioningService) fileHeld(ctx context.Context, inst *domain.DatabaseInstance, collections string) error {
 	projectID := inst.ProjectID
 	if err := s.refuseOrphans(ctx, inst, collections); err != nil {
 		return err
@@ -101,7 +101,7 @@ func (s *ProvisioningService) fileHeld(ctx context.Context, inst *domain.Databas
 	if err != nil {
 		return err
 	}
-	return s.takingAway(ctx, projectID, narrows || switchedOff, func() error {
+	return s.takingAway(ctx, projectID, narrows, func() error {
 		return s.writeDeclaration(ctx, projectID, collections)
 	})
 }
