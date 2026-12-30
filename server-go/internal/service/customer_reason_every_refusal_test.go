@@ -122,7 +122,7 @@ var silentRefusals = map[string][]string{
 		"k8s.ErrAppRollout", "k8s.ErrClusterIssuerNotReady", "k8s.ErrNoCertificate", "k8s.ErrPrepareSwitch", "k8s.ErrRenderApp",
 		"k8s.ErrTrafficMovedRouteNotWritten", "planbudget.ErrUnknownKind", "planbudget.ErrUnrecordedSize", "k8s.PodRefusedError", "k8s.errAlreadySlotted", "k8s.errNothingToClose",
 		"service.errAppGoneMidBuild", "service.errArchiveRefused", "service.errClaimLost", "service.errNoCanaryRuntime",
-		"service.errNoCodeLoad", "service.errNoImageResolver", "service.errNoPreviewVariables", "service.errNoVault",
+		"service.errNoCodeLoad", "service.errNothingToStop", "service.errNoImageResolver", "service.errNoPreviewVariables", "service.errNoVault",
 		"service.errPromoteMoved", "service.errWatchOutdated", "service.shownError", "trust.ErrContainerGateOff"},
 	viaValidate: {"apphost.ErrCanaryPercentUnreachable", "apphost.ErrEnvValueControlCharacter", "apphost.ErrInvalidImage"},
 	viaOther: {"abuse.ErrBlockedRegistry", "abuse.ErrEnvLoadsCode", "abuse.ErrProxyApp",
