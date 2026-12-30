@@ -62,9 +62,9 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 	if s.replicaBuilder == nil {
 		return nil, ErrReplicaBuilderUnavailable
 	}
-	source, err := s.store.FindByProjectID(sourceID)
-	if err != nil || source == nil {
-		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, sourceID)
+	source, err := foundProject(s.store, sourceID)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.orgGuard.CheckOrg(ctx, source.OrgID); err != nil {
 		return nil, err
@@ -266,9 +266,9 @@ func graceEnds(replica *domain.DatabaseInstance) string {
 
 // ListReadReplicas lists the replicas of a project the caller already has access to.
 func (s *ProvisioningService) ListReadReplicas(sourceID string) ([]*domain.DatabaseInstance, error) {
-	source, err := s.store.FindByProjectID(sourceID)
-	if err != nil || source == nil {
-		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, sourceID)
+	_, err := foundProject(s.store, sourceID)
+	if err != nil {
+		return nil, err
 	}
 	return s.replicasOf(sourceID)
 }

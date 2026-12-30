@@ -65,7 +65,10 @@ func NewMetricsService(store storage.InstanceStore, client k8s.KubeClient, stora
 
 func (s *MetricsService) GetCurrentMetrics(ctx context.Context, projectID string) (*domain.DatabaseMetrics, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
 	}
 

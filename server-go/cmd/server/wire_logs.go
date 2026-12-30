@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -31,7 +31,10 @@ func newLogDrainService(cfg config.AppConfig, sqlStore any, vc vaultclient.Vault
 	instances := func(projectID string) (*domain.DatabaseInstance, error) {
 		inst, err := provSvc.GetInstance(projectID)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", service.ErrProjectNotFound, err)
+			if errors.Is(err, service.ErrProjectNotFound) {
+				return nil, err
+			}
+			return nil, storage.ReadFailed(theProject, err)
 		}
 		return inst, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"log"
 	"strings"
 	"sync"
@@ -379,7 +380,10 @@ func (a *DockerBackupAdapter) recordContainer(inst *domain.DatabaseInstance, con
 		return errors.New("docker restore: instance store not configured")
 	}
 	row, err := store.FindByProjectID(inst.ProjectID)
-	if err != nil || row == nil {
+	if err != nil {
+		return storage.ReadFailed(theProject, err)
+	}
+	if row == nil {
 		return fmt.Errorf("read project %s: %w", inst.ProjectID, errors.Join(err, ErrProjectNotFound))
 	}
 	row.Namespace = containerID

@@ -529,8 +529,11 @@ func (s *MajorUpgradeService) progressStep(ctx context.Context, run *domain.Majo
 // setStatus writes the project's status from its current row and tells the observers.
 func (s *MajorUpgradeService) setStatus(projectID string, status domain.ProvisioningStage, step, reason string) error {
 	row, err := s.cfg.Instances.FindByProjectID(projectID)
-	if err != nil || row == nil {
-		return fmt.Errorf("read project %s: %w", projectID, errors.Join(err, storage.ErrProjectNotFound))
+	if err != nil {
+		return storage.ReadFailed(theProject, err)
+	}
+	if row == nil {
+		return fmt.Errorf(readProjectFailed, projectID, storage.ErrProjectNotFound)
 	}
 	row.Status = string(status)
 	row.CurrentStep = step

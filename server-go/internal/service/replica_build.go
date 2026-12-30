@@ -386,8 +386,11 @@ func (b *kubeReplicaBuilder) activate(ctx context.Context, replica, source *doma
 		return fmt.Errorf("file the replica's read-only login: %w", err)
 	}
 	stored, err := b.s.store.FindByProjectID(replica.ProjectID)
-	if err != nil || stored == nil {
-		return fmt.Errorf("read the replica's row: %w", errors.Join(err, ErrProjectNotFound))
+	if err != nil {
+		return storage.ReadFailed("the replica's row", err)
+	}
+	if stored == nil {
+		return fmt.Errorf("read the replica's row: %w", ErrProjectNotFound)
 	}
 	if stored.Status != string(domain.StatusProvisioning) && stored.Status != string(domain.StatusActive) {
 		return fmt.Errorf("%w: it is %s", errReplicaBuildEnded, stored.Status)

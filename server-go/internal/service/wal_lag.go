@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -34,7 +35,10 @@ type WalLagInfo struct {
 // HTTP layer can map cleanly.
 func (s *BackupService) GetWalLag(ctx context.Context, projectID string) (WalLagInfo, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return WalLagInfo{}, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return WalLagInfo{}, fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
