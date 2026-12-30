@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -72,7 +73,7 @@ func (b *endlessBody) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func sendBody(h *policyHarness, method, path, token string, body *endlessBody, length int64) *httptest.ResponseRecorder {
+func sendBody(h *policyHarness, method, path, token string, body io.Reader, length int64) *httptest.ResponseRecorder {
 	h.reseed()
 	req := httptest.NewRequest(method, path, body)
 	req.ContentLength = length
@@ -214,6 +215,22 @@ func TestAMigrationOverItsLimitWithNoDeclaredLengthIsRefusedWith413(t *testing.T
 		w := sendBody(harness, http.MethodPost, path, token, &endlessBody{most: limit + 1}, -1)
 		if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), strconv.Itoa(limit)) {
 			t.Errorf("%s: got %d %.120s, want 413 naming the limit", path, w.Code, w.Body.String())
+		}
+	}
+}
+
+// A body of exactly 4 MiB is taken on every route: whatever it answers, it is not the refusal of this limit.
+func TestABodyOfExactlyTheLimitIsNotRefusedByIt(t *testing.T) {
+	harness, principals := policyRouter(t)
+	token := signedInToken(t, principals, "platformAdmin")
+	exactly := bytes.Repeat([]byte(" "), everyBodyLimit)
+	for _, key := range mountedRoutes(t, harness.router) {
+		if _, large := allowedBody(key.Method, key.Pattern); large {
+			continue
+		}
+		w := sendBody(harness, key.Method, matrixRequestPath(key.Pattern), token, bytes.NewReader(exactly), everyBodyLimit)
+		if w.Code == http.StatusRequestEntityTooLarge && strings.Contains(w.Body.String(), strconv.Itoa(everyBodyLimit)) {
+			t.Errorf("%s: a body of exactly the limit is refused: %.160s", key, w.Body.String())
 		}
 	}
 }
