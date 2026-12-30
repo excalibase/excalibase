@@ -37,7 +37,7 @@ func TestASessionTheServerEndsOrSilencesIsCountedAsABreak(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(limit / 5)
-	if n := broke(func() { _ = count(limited) }); n == 0 {
+	if broke(func() { _ = count(limited) }) == 0 {
 		t.Error("a session the server ended was not counted")
 	}
 }
@@ -48,7 +48,7 @@ func TestALoginThatFailsIsCountedAndACallerThatLeftIsNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = refused.Close() }()
-	if n := broke(func() { _ = refused.Ping() }); n == 0 {
+	if broke(func() { _ = refused.Ping() }) == 0 {
 		t.Error("a refused connection was not counted")
 	}
 	gone, cancel := context.WithCancel(context.Background())
