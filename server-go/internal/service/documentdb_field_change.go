@@ -44,7 +44,7 @@ func parseFieldChange(body []byte) (fieldChange, error) {
 // in both gets the new type.
 func (s *ProvisioningService) ChangeDocumentFields(ctx context.Context, projectID, name string, body []byte) error {
 	if !collectionNamePattern.MatchString(name) {
-		return invalidCollections("a collection name is letters, digits and underscores, starting with a letter")
+		return invalidCollections(collectionNameRule)
 	}
 	change, err := parseFieldChange(body)
 	if err != nil {

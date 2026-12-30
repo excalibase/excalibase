@@ -28,12 +28,14 @@ type documentRuleStore interface {
 // the truth: it would put other fields under rules the caller has not seen.
 var ErrCollectionAlreadyLive = errors.New("this collection is switched on already: its fields and read rules were not changed")
 
+const collectionNameRule = "a collection name is letters, digits and underscores, starting with a letter"
+
 // SetDocumentCollection switches one collection on. body is {"id":...,
 // "fields":{...}}. It starts with no rule.
 func (s *ProvisioningService) SetDocumentCollection(ctx context.Context, projectID, name string, body []byte) error {
 	entry := map[string]json.RawMessage{}
 	if !collectionNamePattern.MatchString(name) {
-		return invalidCollections("a collection name is letters, digits and underscores, starting with a letter")
+		return invalidCollections(collectionNameRule)
 	}
 	if json.Unmarshal(body, &entry) != nil || entry == nil || entry["name"] != nil {
 		return invalidCollections("the body is {\"id\": type, \"fields\": {name: type}}")
