@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,7 +50,8 @@ func runSuperuserRoleSQL(ctx context.Context, exec roleSQLExecer, dbName string,
 		if !isLockTimeout(out, err) || attempt == roleSQLRetries-1 {
 			return withoutVerifiers(err)
 		}
-		if _, termErr := exec(ctx, terminateNonServiceBackendsCommand(dbName), ""); termErr != nil {
+		terminate := atVersion(terminateNonServiceBackendsCommand(dbName), dbName, versionNum)
+		if _, termErr := exec(ctx, terminate, ""); termErr != nil {
 			log.Printf("role SQL: could not terminate the backends blocking %s: %v", dbName, termErr)
 		}
 	}
@@ -85,10 +87,43 @@ func isLockTimeout(output string, err error) bool {
 	return err != nil && lockTimeoutError.MatchString(err.Error())
 }
 
-// probeServerVersionNum reads server_version_num with a connect-safe command.
-// On any trouble it returns 0 (unknown): the SQL still turns
-// transaction_timeout off per transaction, so the only cost is not pinning it
-// at connect.
+// atVersion is command with its pinned connection into dbName made for a
+// server of that version, 0 leaving it as it is.
+func atVersion(command []string, dbName string, versionNum int) []string {
+	pinned := slices.Clone(command)
+	if at := slices.Index(pinned, superuserConninfo(dbName, 0)); at >= 0 {
+		pinned[at] = superuserConninfo(dbName, versionNum)
+	}
+	return pinned
+}
+
+// pastOwnersTimeout runs a call into the project's database, and when it fails
+// on a server that has transaction_timeout, which its owner may have set
+// (EXC-1400), runs it once more with that turned off. The version is asked only
+// then, so a call that answers costs no second one. run must be safe to repeat.
+func pastOwnersTimeout(ctx context.Context, exec roleSQLExecer, dbName string, run func(versionNum int) (string, error)) (string, error) {
+	out, err := run(0)
+	if err == nil {
+		return out, nil
+	}
+	versionNum := probeServerVersionNum(ctx, exec, dbName)
+	if versionNum < transactionTimeoutMinVersion {
+		return out, err
+	}
+	return run(versionNum)
+}
+
+// askProjectDatabase is pastOwnersTimeout for one read-only command.
+func askProjectDatabase(ctx context.Context, exec roleSQLExecer, dbName string, command []string) (string, error) {
+	return pastOwnersTimeout(ctx, exec, dbName, func(versionNum int) (string, error) {
+		return exec(ctx, atVersion(command, dbName, versionNum), "")
+	})
+}
+
+// probeServerVersionNum reads the version of the server holding dbName with a
+// connect-safe command. On any trouble it returns 0 (unknown): nothing then
+// pins transaction_timeout at connect, so a call into a database whose owner
+// set a short one can be cut off and reports that as its own error.
 func probeServerVersionNum(ctx context.Context, exec roleSQLExecer, dbName string) int {
 	out, err := exec(ctx, serverVersionProbeCommand(dbName), "")
 	if err != nil {
@@ -105,7 +140,7 @@ func probeServerVersionNum(ctx context.Context, exec roleSQLExecer, dbName strin
 // appReachesAuth reports whether excalibase_app can still reach the auth
 // schema. An answer that is neither t nor f is an error, never a guess.
 func appReachesAuth(ctx context.Context, exec roleSQLExecer, dbName string) (bool, error) {
-	out, err := exec(ctx, authAccessProbeCommand(dbName), "")
+	out, err := askProjectDatabase(ctx, exec, dbName, authAccessProbeCommand(dbName))
 	if err != nil {
 		return false, fmt.Errorf("probe excalibase_app's access to auth: %w", err)
 	}
