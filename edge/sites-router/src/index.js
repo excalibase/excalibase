@@ -86,7 +86,7 @@ export default {
       return notFound(env.ABUSE_URL);
     }
     // Only a host in the table is sent on: a custom domain is written there once its certificate is active.
-    if (url.protocol === "http:" && !url.pathname.startsWith(CERTIFICATE_CHECK_PATH)) {
+    if (url.protocol === "http:" && !visitorIsOnHttps(request) && !url.pathname.startsWith(CERTIFICATE_CHECK_PATH)) {
       return httpsRedirect(url);
     }
     // Server code never runs with unfiltered egress (deploy.sh --outbound binds the filter).
@@ -119,8 +119,14 @@ export default {
   },
 };
 
-// The scheme is that of the visitor's own connection to Cloudflare, so no header can cause a loop. 308 keeps the
-// method and body, as for apps; the port goes, as https does not answer on an http one.
+// A customer's own proxy in front may fetch over http for a visitor on https: a redirect there never ends. Anyone
+// can send these headers, and gains only the page over http for themselves, as before.
+function visitorIsOnHttps(request) {
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase();
+  return proto === "https" || /"scheme"\s*:\s*"https"/i.test(request.headers.get("cf-visitor") ?? "");
+}
+
+// 308 keeps the method and body, as for apps; the port goes, as https does not answer on an http one.
 function httpsRedirect(url) {
   const target = new URL(url);
   target.protocol = "https:";

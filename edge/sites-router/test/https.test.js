@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import router from "../src/index.js";
 
 // A site asked over http answers with a redirect to https on the same address (EXC-1339), as apps do.
-// The scheme is the one of the visitor's own connection: no header decides it, so none can cause a loop.
+// The scheme is the one of the connection to us, unless a proxy in front says its visitor is already on https.
 const BASE = "excalibase.app";
 const SCRIPT = "site-0b6f2c9e-6a51-4c07-9a3c-7f1d2e3a4b5c";
 const PREVIEW = `shop--${"a".repeat(26)}.${BASE}`;
@@ -91,11 +91,33 @@ describe("a site asked over http", () => {
     await expectRedirect(`http://shop.${BASE}:8080/a`, `https://shop.${BASE}/a`);
   });
 
-  it("is redirected whatever scheme the visitor's own headers claim", async () => {
-    for (const headers of [{ "x-forwarded-proto": "https" }, { "x-forwarded-proto": "https, http" },
-      { "cf-visitor": '{"scheme":"https"}' }, { forwarded: "proto=https" }]) {
+  it("is redirected when a header does not say https", async () => {
+    for (const headers of [{ "x-forwarded-proto": "http" }, { "x-forwarded-proto": "http, https" },
+      { "x-forwarded-proto": "" }, { "cf-visitor": '{"scheme":"http"}' }, { "cf-visitor": "https" }]) {
       await expectRedirect(`http://shop.${BASE}/`, `https://shop.${BASE}/`, { headers });
     }
+  });
+});
+
+// The customer's own proxy or CDN in front: the visitor is on https, the proxy asks us over http. A redirect
+// would send the visitor to the address they are on, for ever.
+describe("a site behind a proxy that fetches over http", () => {
+  const says = [{ "x-forwarded-proto": "https" }, { "x-forwarded-proto": "HTTPS, http" },
+    { "cf-visitor": '{"scheme":"https"}' }];
+  for (const headers of says) {
+    it(`serves the page to a visitor on https (${Object.entries(headers)[0].join(": ")})`, async () => {
+      const { env, calls } = fakeEnv();
+      const response = await ask(env, "http://www.customer.com/p?x=1", { headers });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("location")).toBeNull();
+      expect(calls).toEqual(["http://www.customer.com/p?x=1"]);
+    });
+  }
+
+  it("still answers 404 for a host that is not in the table", async () => {
+    const { env } = fakeEnv();
+    const response = await ask(env, "http://not-yet.customer.com/", { headers: { "x-forwarded-proto": "https" } });
+    expect(response.status).toBe(404);
   });
 });
 
