@@ -219,7 +219,7 @@ The target is always `{data plane}/{projectId}/...`, built from the server's set
 - A read-only connection sends only `GET`/`HEAD`, or GraphQL with no mutation.
 - Each user gets 10 probes at once, then one every 2 seconds: every probe leaves from the platform's own address.
 - The data plane is `MCP_DATA_PLANE_URL`, else an explicitly set `PUBLIC_BASE_URL`; with neither the tool answers that it is not available. An in-cluster `MCP_DATA_PLANE_URL` must be the same gateway the public edge uses, routing both `/auth/...` and `/{projectId}/...`, or the probe sees something different from a browser.
-- It probes table REST and GraphQL only; `PUT`, `rpc/` and non-public schemas are not covered. `Prefer: tx=rollback` tries a write without keeping it.
+- It probes table REST and GraphQL only; `PUT`, `rpc/` and non-public schemas are not covered. `Prefer: tx=rollback` tries a REST write without keeping it; a document database refuses it, and `max-affected`, with 400 and writes nothing.
 
 ## Connecting a client
 
