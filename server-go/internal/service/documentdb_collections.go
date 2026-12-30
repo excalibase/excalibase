@@ -303,7 +303,7 @@ func validateCollection(collection map[string]json.RawMessage) (string, error) {
 	}
 	var name string
 	if json.Unmarshal(collection["name"], &name) != nil || !collectionNamePattern.MatchString(name) {
-		return "", invalidCollections("a collection name is letters, digits and underscores, starting with a letter")
+		return "", invalidCollections(collectionNameRule)
 	}
 	if raw, ok := collection["id"]; ok {
 		var idType string
