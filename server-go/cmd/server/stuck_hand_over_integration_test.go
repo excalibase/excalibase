@@ -288,6 +288,12 @@ func TestStaffHandOver_Refusals(t *testing.T) {
 		}
 		w.unchanged()
 	}
+}
+
+// Odd and huge bodies, and everyone who is not a platform admin with a signed-in session.
+func TestStaffHandOver_BadRequestsAndRights(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
 	for name, body := range map[string]string{"empty": "", "no name": `{}`, "not JSON": `x`, "huge": `{"toUserId":"` + strings.Repeat("a", 1<<20) + `"}`} {
 		res := w.call(staff, "platform_admin", auth.ScopeSession, http.MethodPost, handOverPath(leaver, leaverOrg), body)
 		if res.Code != http.StatusBadRequest && res.Code != http.StatusRequestEntityTooLarge {

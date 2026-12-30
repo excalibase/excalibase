@@ -61,7 +61,7 @@ func (h *AccountDeleteHandler) TransferOwnership(w http.ResponseWriter, r *http.
 	if h.notifier != nil {
 		h.notifier.OwnershipTransferred(moved)
 	}
-	writeJSON(w, map[string]string{statusKey: "transferred", iamOrgParam: moved.OrgID, "ownerId": body.UserID})
+	writeJSON(w, map[string]string{statusKey: "transferred", iamOrgParam: moved.OrgID, ownerIDKey: body.UserID})
 }
 
 // ownershipHeldText says why a transfer is held back and from when it works.

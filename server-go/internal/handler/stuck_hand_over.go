@@ -10,7 +10,10 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const stuckHandOverPath = "/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over"
+const (
+	stuckHandOverPath = "/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over"
+	ownerIDKey        = "ownerId"
+)
 
 // StuckHandOverRoutes mounts on the console's needs-attention router, which has the gate: manage_orgs and a
 // signed-in session. Without a deletion service that hands over, nothing is mounted.
@@ -20,7 +23,7 @@ func (h *AccountDeleteHandler) StuckHandOverRoutes(r chi.Router) {
 		return
 	}
 	r.Get(stuckHandOverPath, func(w http.ResponseWriter, r *http.Request) {
-		choice, err := svc.HandOverChoice(r.Context(), chi.URLParam(r, "userId"), chi.URLParam(r, iamOrgParam))
+		choice, err := svc.HandOverChoice(r.Context(), chi.URLParam(r, paramMemberID), chi.URLParam(r, iamOrgParam))
 		if err != nil {
 			writeStuckHandOverError(w, err)
 			return
@@ -47,7 +50,7 @@ func (h *AccountDeleteHandler) handOverStuck(w http.ResponseWriter, r *http.Requ
 		httpError(w, "name the person to hand the organization to", http.StatusBadRequest)
 		return
 	}
-	userID := chi.URLParam(r, "userId")
+	userID := chi.URLParam(r, paramMemberID)
 	moved, err := svc.HandOverStuck(r.Context(), staff.ID, userID, chi.URLParam(r, iamOrgParam), body.ToUserID)
 	if err != nil {
 		writeStuckHandOverError(w, err)
@@ -57,7 +60,7 @@ func (h *AccountDeleteHandler) handOverStuck(w http.ResponseWriter, r *http.Requ
 	if h.notifier != nil {
 		h.notifier.OwnershipTransferred(moved)
 	}
-	writeJSON(w, map[string]string{statusKey: "transferred", iamOrgParam: moved.OrgID, "ownerId": body.ToUserID})
+	writeJSON(w, map[string]string{statusKey: "transferred", iamOrgParam: moved.OrgID, ownerIDKey: body.ToUserID})
 }
 
 func writeStuckHandOverError(w http.ResponseWriter, err error) {
