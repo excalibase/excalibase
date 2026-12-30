@@ -87,7 +87,8 @@ func TestQueryStats_PostgresReadsThePrimaryAsTheSuperuserInTheProjectDatabase(t 
 	if q := report.Queries[0]; q.Query != "SELECT $1" || q.Calls != 3 || q.TotalTimeMs != 12.5 || q.MeanTimeMs != 4.1 || q.Rows != 3 {
 		t.Errorf("query = %+v", q)
 	}
-	cmd := strings.Join(dbs.commands[0], " ")
+	// The read itself; the version question before it goes elsewhere (EXC-1400).
+	cmd := strings.Join(dbs.commands[len(dbs.commands)-1], " ")
 	if !strings.Contains(cmd, "-U postgres") || !strings.Contains(cmd, "dbname='appdb'") {
 		t.Errorf("psql = %s", cmd)
 	}

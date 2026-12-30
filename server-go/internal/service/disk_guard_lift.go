@@ -152,13 +152,18 @@ func (g *DiskGuard) reusableBytes(ctx context.Context, inst *domain.DatabaseInst
 	if _, err := rand.Read(suffix); err != nil {
 		return 0, err
 	}
-	command := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser,
-		"-d", conninfoWith(dbName, 0, pgroles.QuietSessionOptions()), "-f", "-"}
+	measure := fmt.Sprintf(reusableScript, fmt.Sprintf("excalibase_probe_%x", suffix))
 	// psql exits 0 on half a script, which would add up fewer batches.
-	output, err := dbscript.Psql(ctx, fmt.Sprintf(reusableScript, fmt.Sprintf("excalibase_probe_%x", suffix)),
-		func(ctx context.Context, script string) (string, error) {
-			return g.projects.k8sClient.ExecInPodStdin(ctx, inst.Namespace, pod, postgresContainer, command, script)
+	output, err := dbscript.Psql(ctx, measure, func(ctx context.Context, script string) (string, error) {
+		exec := func(ctx context.Context, cmd []string, stdin string) (string, error) {
+			return g.projects.k8sClient.ExecInPodStdin(ctx, inst.Namespace, pod, postgresContainer, cmd, stdin)
+		}
+		return pastOwnersTimeout(ctx, exec, dbName, func(versionNum int) (string, error) {
+			command := []string{"psql", "-X", "-q", "-tA", "-v", psqlStopOnError, "-U", defaultPostgresSuperuser,
+				"-d", conninfoWith(dbName, versionNum, pgroles.QuietSessionOptions()), "-f", "-"}
+			return exec(ctx, command, script)
 		})
+	})
 	if err != nil {
 		return 0, err
 	}
