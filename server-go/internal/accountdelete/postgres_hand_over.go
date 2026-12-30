@@ -28,6 +28,7 @@ const (
 	// How the list names what a taker is now.
 	shownOwner        = "owner"
 	shownAdmin        = "admin"
+	readTakersFailed  = "read who can take the org: %w"
 	heldProjectsSQL   = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
 	dropOrgProjectSQL = `UPDATE account_deletions SET queued_projects = ARRAY(SELECT p FROM unnest(queued_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)), scheduled_projects = ARRAY(SELECT p FROM unnest(scheduled_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)) WHERE user_id = $1`
 )
@@ -71,7 +72,7 @@ func (s *PostgresStore) readTakers(ctx context.Context, tx *sql.Tx, orgID, userI
 	}
 	runners, err := membership.Runners(ctx, s.members, orgID)
 	if err != nil {
-		return fmt.Errorf("read who can take the org: %w", err)
+		return fmt.Errorf(readTakersFailed, err)
 	}
 	ids, shown := []string{}, map[string]string{}
 	for _, runner := range runners {
@@ -82,13 +83,13 @@ func (s *PostgresStore) readTakers(ctx context.Context, tx *sql.Tx, orgID, userI
 	}
 	rows, err := tx.QueryContext(ctx, handOverPeopleSQL, pq.Array(ids), userID)
 	if err != nil {
-		return fmt.Errorf("read who can take the org: %w", err)
+		return fmt.Errorf(readTakersFailed, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var taker HandOverTaker
 		if err := rows.Scan(&taker.UserID, &taker.Email); err != nil {
-			return fmt.Errorf("read who can take the org: %w", err)
+			return fmt.Errorf(readTakersFailed, err)
 		}
 		taker.Role = shown[taker.UserID]
 		choice.People = append(choice.People, taker)
