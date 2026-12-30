@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
-import { database, plane, renderTab, resetPlane, settle } from '../../../services/v2/dbTabTestKit';
+import { calledWith, database, plane, renderTab, resetPlane, settle } from '../../../services/v2/dbTabTestKit';
 import { RealtimeV2 } from '../RealtimeV2';
 import { LiveCollections } from './LiveCollections';
 
@@ -155,6 +155,9 @@ describe('a Viewer', () => {
     plane.failing.add(DECLARED);
     renderTab(<LiveCollections projectId="p1" />, '/project/p1');
     await settle();
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    plane.failing.delete(DECLARED);
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByTestId('live-names')).toHaveTextContent('orders');
+    expect(calledWith('live-check')).toBe(false);
   });
 });

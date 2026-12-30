@@ -153,7 +153,7 @@ export function LiveCollections({ projectId }: { readonly projectId: string }) {
       <h2 className="text-sm font-semibold">Collections</h2>
       <p className="text-xs text-text-secondary">A live collection is served by the API and sends its changes to subscribers. A secret key sees every declared field.</p>
       {reason && <p data-testid="role-reason" className="text-xs text-text-tertiary">{reason}</p>}
-      {failed && <ErrorState title="Live collections could not be read" onRetry={() => { void check.refetch(); void declared.refetch(); }}>{serverErrorMessage(failed, 'Nothing was changed; try again in a moment.')}</ErrorState>}
+      {failed && <ErrorState title="Live collections could not be read" onRetry={() => { if (allowed) void check.refetch(); void declared.refetch(); }}>{serverErrorMessage(failed, 'Nothing was changed; try again in a moment.')}</ErrorState>}
       {!allowed && !failed && declared.data && <p className="text-[13px]" data-testid="live-names">{liveText(declared.data.map((c) => c.name))}</p>}
       {allowed && !failed && (!check.data || !declared.data) && <LoadingRows label="Loading collections" />}
       {allowed && !failed && check.data && declared.data && <Collections projectId={projectId} check={check.data} declared={declared.data}
