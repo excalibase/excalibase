@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 // driverText is what no answer may show: our database's address, or the driver's own words.
@@ -143,6 +145,10 @@ func TestARefusedPlatformConnectionAnswersTryAgain(t *testing.T) {
 // that it may have been and asks to look first; nothing invites a second one.
 func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
 	w, relay, token, org, first := studioWorld(t, 1)
+	// The world's metrics keys are a fake's: these go to the platform database, as the server's do.
+	deps := w.deps()
+	deps.metricsKeysHandler = newMetricsKeysHandler(w.store)
+	w.router = buildRouter(config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}, w.store, w.store, deps)
 	rows := func(table string) (n int) {
 		if err := w.store.DB().QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
 			t.Fatal(err)
