@@ -38,6 +38,11 @@ func (p *policyEvents) PublishPolicyChange(_ context.Context, event domain.Polic
 	p.projects = append(p.projects, event.ProjectID)
 }
 
+func (p *policyEvents) PublishConfirmed(ctx context.Context, evt domain.PolicyChangeEvent) error {
+	p.PublishPolicyChange(ctx, evt)
+	return nil
+}
+
 func TestProjectCorsListAnnouncesOnlyARealChange(t *testing.T) {
 	const origin = "https://preview.example.test"
 	failed := errors.New("not written")

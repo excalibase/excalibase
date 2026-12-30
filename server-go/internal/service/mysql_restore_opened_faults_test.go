@@ -374,6 +374,11 @@ func (p *publishedEvents) PublishPolicyChange(_ context.Context, e domain.Policy
 	p.projects = append(p.projects, e.ProjectID)
 }
 
+func (p *publishedEvents) PublishConfirmed(ctx context.Context, evt domain.PolicyChangeEvent) error {
+	p.PublishPolicyChange(ctx, evt)
+	return nil
+}
+
 func TestThePassClosesTheStaffAlertAndTellsTheDataPlane(t *testing.T) {
 	o := stoppedAfterOpening(t)
 	recovery, published := o.recovery(), &publishedEvents{}

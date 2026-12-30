@@ -444,6 +444,10 @@ func (s *ProvisioningService) backfillOne(ctx context.Context, inst *domain.Data
 	projectCtx, cancel := context.WithTimeout(ctx, s.recordBudget())
 	defer cancel()
 	outcome, err := s.EnsureDocumentEngineRecord(projectCtx, inst.ProjectID)
+	// Also after a refusal: a project that switched its last collection off is one.
+	if owed := s.payOwedClose(projectCtx, inst.ProjectID); owed != nil {
+		s.syncReport("WARN: the close owed by %s is not paid, the next sync tries again: %v", inst.ProjectID, owed)
+	}
 	if err != nil {
 		result.Outcome, result.Reason = DocumentRecordRefused, err.Error()
 		return result

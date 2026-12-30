@@ -115,16 +115,26 @@ func TestARemovalDoneTwiceStillCloses(t *testing.T) {
 	}
 }
 
-// The platform died after the list was filed and before the record was.
+// recordWriteDies stands for a platform that dies between the list and the record.
+type recordWriteDies struct{ *fakeVault }
+
+func (v recordWriteDies) Put(path string, data map[string]string) error {
+	if path == documentRecordVaultPath(mongoProject) {
+		panic("the platform died")
+	}
+	return v.fakeVault.Put(path, data)
+}
+
 func TestAnOwedCloseOfAHalfDoneSwitchOffIsPaidWithTheRecordRight(t *testing.T) {
 	h, _, events := servedHarness(t)
 	if err := h.switchOff("items"); err != nil {
 		t.Fatal(err)
 	}
-	h.svc.SetVault(recordWriteFails{h.vault})
-	if err := h.switchOff("orders"); err == nil {
-		t.Fatal("reported done")
-	}
+	h.svc.SetVault(recordWriteDies{h.vault})
+	func() {
+		defer func() { _ = recover() }()
+		_ = h.switchOff("orders")
+	}()
 	h.svc.SetVault(h.vault)
 	events.kinds = nil
 	h.syncAll(t)

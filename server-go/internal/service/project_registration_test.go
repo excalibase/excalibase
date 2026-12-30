@@ -34,6 +34,11 @@ func (f *fakePolicyPublisher) PublishPolicyChange(_ context.Context, evt domain.
 	f.events = append(f.events, evt)
 }
 
+func (f *fakePolicyPublisher) PublishConfirmed(ctx context.Context, evt domain.PolicyChangeEvent) error {
+	f.PublishPolicyChange(ctx, evt)
+	return nil
+}
+
 func newRegistrationHarness(t *testing.T) *registrationHarness {
 	t.Helper()
 	store, err := storage.NewFileSystemStore(t.TempDir())

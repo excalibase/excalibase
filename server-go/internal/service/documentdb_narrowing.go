@@ -15,7 +15,7 @@ import (
 // something away raises the version.
 
 // documentCloseOwedVaultPath holds a note while a narrowing is not yet told to
-// the engine to its end.
+// the engine to its end. The record sync pays it.
 func documentCloseOwedVaultPath(projectID string) string {
 	return vaultProjectPrefix(projectID) + "documentdb/close-owed"
 }
@@ -24,7 +24,8 @@ func documentCloseOwedVaultPath(projectID string) string {
 // before (if that fails nothing is written) and again after, with the engine
 // told, so a subscription opened in between is closed too. A write that fails
 // part way is treated as done. The second raise does not end with the caller,
-// and until it has happened a note says it is owed.
+// and until it has happened and the bus has taken the message, a note says it
+// is owed.
 func (s *ProvisioningService) takingAway(ctx context.Context, projectID string, narrows bool, write func() error) error {
 	if !narrows {
 		return write()
@@ -44,15 +45,65 @@ func (s *ProvisioningService) takingAway(ctx context.Context, projectID string, 
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoDeadline)
 	defer cancel()
 	err := store.BumpPermissionVersion(after, projectID)
-	s.publishPermissionChange(after, projectID, collectionsKey)
+	untold := s.tellNarrowed(after, projectID)
 	if err != nil {
 		return errors.Join(written, fmt.Errorf(wrapWithCause, ErrDocumentPermissionsUnavailable, err))
+	}
+	if untold != nil {
+		s.syncReport("WARN: the engine is not told of the close owed by %s, the record sync will tell it: %v", projectID, untold)
+		return written
 	}
 	// A note that stays costs one more close at the next change.
 	if err := s.vault.Delete(note); err != nil {
 		s.syncReport("WARN: the note of a close owed by %s is not removed: %v", projectID, err)
 	}
 	return written
+}
+
+// tellNarrowed has the engine drop its cached record, which a permission change
+// alone does not, and then close what it streams. An error means the bus did not
+// take both.
+func (s *ProvisioningService) tellNarrowed(ctx context.Context, projectID string) error {
+	if s.projectEvents == nil {
+		return nil
+	}
+	for _, event := range []domain.PolicyChangeEvent{
+		{ProjectID: projectID, Kind: domain.CredentialChangeKind, Resource: domain.DocumentRecordCredential, Op: domain.OpChangeUpdate},
+		{ProjectID: projectID, Kind: domain.PermissionChangeKind, Resource: collectionsKey, Op: domain.OpChangeUpdate},
+	} {
+		if err := s.projectEvents.PublishConfirmed(ctx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// payOwedClose tells the engine of a narrowing it was never told of, without
+// waiting for the next change: until then an open subscription keeps what was
+// taken away. The record is made to serve what is filed first.
+func (s *ProvisioningService) payOwedClose(ctx context.Context, projectID string) error {
+	if owed, err := s.closeOwed(projectID); err != nil || !owed {
+		return err
+	}
+	_, release, err := s.holdMongoUsers(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Read again under the lease: a change since the first read may have paid it.
+	if owed, err := s.closeOwed(projectID); err != nil || !owed {
+		return err
+	}
+	declared, err := s.declaredCollections(projectID)
+	if err != nil {
+		return err
+	}
+	return s.takingAway(ctx, projectID, true, func() error {
+		if declared == "" {
+			return nil
+		}
+		return s.serveRecord(ctx, projectID, declared)
+	})
 }
 
 // closeOwed says whether an earlier narrowing never got its second raise.
