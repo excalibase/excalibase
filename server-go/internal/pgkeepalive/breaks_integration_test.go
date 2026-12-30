@@ -33,12 +33,12 @@ func TestASessionTheServerEndsOrSilencesIsCountedAsABreak(t *testing.T) {
 	if err := limited.QueryRow(`SELECT pg_backend_pid()`).Scan(&session); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.Exec(`SELECT pg_terminate_backend($1)`, session); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(limit / 5)
-	if broke(func() { _ = count(limited) }) == 0 {
-		t.Error("a session the server ended was not counted")
+	go func() {
+		time.Sleep(limit / 5)
+		_, _ = other.Exec(`SELECT pg_terminate_backend($1)`, session)
+	}()
+	if broke(func() { _, _ = limited.Exec(`SELECT pg_sleep(1)`) }) == 0 {
+		t.Error("a session the server ended under a statement was not counted")
 	}
 }
 

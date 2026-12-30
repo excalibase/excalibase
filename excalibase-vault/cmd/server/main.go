@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -13,10 +14,10 @@ import (
 
 	"github.com/excalibase/excalibase-vault/internal/handler"
 	"github.com/excalibase/provisioning-poc/pkg/kmsseal"
+	"github.com/excalibase/provisioning-poc/pkg/pgonce"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	_ "github.com/lib/pq"
 )
 
 func main() {
@@ -28,7 +29,7 @@ func main() {
 	corsOrigins := envOr("CORS_ORIGINS", "*")
 	accessTokens := parseTokens(os.Getenv("VAULT_ACCESS_TOKENS"))
 
-	db, err := sql.Open("postgres", dbURL)
+	db, err := openStore(dbURL)
 	if err != nil {
 		log.Fatalf("Failed to connect Postgres: %v", err)
 	}
@@ -138,4 +139,13 @@ func parseTokens(raw string) []string {
 		}
 	}
 	return tokens
+}
+
+// openStore opens the vault's own database: a write whose answer is lost is told, a read is asked again.
+func openStore(dbURL string) (*sql.DB, error) {
+	connector, err := pgonce.NewConnector(dbURL, &net.Dialer{}, pgonce.ReadsAgain)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
 }

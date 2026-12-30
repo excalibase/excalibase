@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"net"
-	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/lib/pq"
+	"github.com/excalibase/provisioning-poc/pkg/pgonce"
 )
 
 // readGrace is how long the socket waits past the limit, so that a server that
@@ -31,7 +31,7 @@ func OpenDBWithReadLimit(dsn string, limit time.Duration) (*sql.DB, error) {
 }
 
 type readLimitConnector struct {
-	inner *pq.Connector
+	inner *pgonce.Connector
 	limit time.Duration
 }
 
@@ -42,31 +42,31 @@ func (c readLimitConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		dialer.until = deadline.Add(readGrace)
 	}
-	connector := *c.inner
-	connector.Dialer(dialer)
-	conn, err := connector.Connect(ctx)
+	conn, err := c.inner.ConnectThrough(ctx, dialer)
 	if err != nil {
 		noteBreak(err)
 		return nil, err
 	}
 	// The login was bounded; from here only a read in flight is.
-	socket := dialer.first.Load()
-	socket.release()
-	full, ok := conn.(pqConn)
+	socket, ok := conn.NetConn().(*limitedSocket)
 	if !ok {
 		_ = conn.Close()
-		return nil, driver.ErrBadConn
+		return nil, errors.New("pgkeepalive: this connection cannot be limited")
 	}
-	return &readLimitConn{pqConn: full, socket: socket, limit: c.limit}, nil
+	dialer.loggedIn.Store(true)
+	socket.session = true
+	socket.release()
+	return &readLimitConn{Conn: conn, socket: socket, limit: c.limit}, nil
 }
 
-// limitDialer opens sockets that start limited. The first is the session's; a
-// later one carries lib/pq's cancel request and stays limited.
+// limitDialer opens sockets that start limited. One opened after the login
+// carries lib/pq's cancel request and stays limited.
 type limitDialer struct {
 	Dialer
 	wait  time.Duration
 	until time.Time // the login's caller gives up here; zero is never
-	first atomic.Pointer[limitedSocket]
+	// loggedIn is set once the session has its socket.
+	loggedIn atomic.Bool
 }
 
 func (d *limitDialer) wrap(conn net.Conn, err error) (net.Conn, error) {
@@ -75,12 +75,8 @@ func (d *limitDialer) wrap(conn net.Conn, err error) (net.Conn, error) {
 	}
 	socket := &limitedSocket{Conn: conn, wait: d.wait}
 	socket.limited.Store(true)
-	if d.first.CompareAndSwap(nil, socket) {
-		// A later socket ends with the server closing it, which is not a break.
-		socket.session = true
-		if !d.until.IsZero() {
-			socket.until.Store(&d.until)
-		}
+	if !d.loggedIn.Load() && !d.until.IsZero() {
+		socket.until.Store(&d.until)
 	}
 	return socket, nil
 }
@@ -103,8 +99,11 @@ type limitedSocket struct {
 	wait    time.Duration
 	limited atomic.Bool
 	until   atomic.Pointer[time.Time]
-	session bool
+	session bool // the end of any other socket is not a break
 }
+
+// NetConn is the socket underneath.
+func (s *limitedSocket) NetConn() net.Conn { return s.Conn }
 
 // hold limits the reads from here on, and ends them when ctx has run out.
 func (s *limitedSocket) hold(ctx context.Context) {
@@ -149,18 +148,6 @@ func (s *limitedSocket) note(err error) {
 	}
 }
 
-// pqConn is what a lib/pq connection does for database/sql.
-type pqConn interface {
-	driver.Conn
-	driver.ConnBeginTx
-	driver.ConnPrepareContext
-	driver.ExecerContext
-	driver.QueryerContext
-	driver.Pinger
-	driver.SessionResetter
-	driver.Validator
-}
-
 // pqRows is what lib/pq's rows do for database/sql.
 type pqRows interface {
 	driver.RowsNextResultSet
@@ -172,21 +159,21 @@ type pqRows interface {
 
 // readLimitConn is one session. database/sql uses it from one goroutine at a time.
 type readLimitConn struct {
-	pqConn
+	*pgonce.Conn
 	socket *limitedSocket
 	limit  time.Duration
 	inTx   bool
 }
 
 func (c *readLimitConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if c.inTx || !isRead(query) {
-		return c.pqConn.QueryContext(ctx, query, args)
+	if c.inTx || !pgonce.IsRead(query) {
+		return c.Conn.QueryContext(ctx, query, args)
 	}
 	c.socket.hold(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	// Cancelling is what ends the statement on a server that still listens.
 	timer := time.AfterFunc(c.limit, cancel)
-	rows, err := c.pqConn.QueryContext(ctx, query, args)
+	rows, err := c.Conn.QueryContext(ctx, query, args)
 	timer.Stop()
 	done := func() { c.socket.release(); cancel() }
 	if err != nil {
@@ -204,17 +191,17 @@ func (c *readLimitConn) QueryContext(ctx context.Context, query string, args []d
 
 func (c *readLimitConn) Ping(ctx context.Context) error {
 	if c.inTx {
-		return c.pqConn.Ping(ctx)
+		return c.Conn.Ping(ctx)
 	}
 	c.socket.hold(ctx)
 	defer c.socket.release()
-	return c.pqConn.Ping(ctx)
+	return c.Conn.Ping(ctx)
 }
 
 func (c *readLimitConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	c.socket.hold(ctx)
 	defer c.socket.release()
-	tx, err := c.pqConn.BeginTx(ctx, opts)
+	tx, err := c.Conn.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -245,26 +232,4 @@ type readLimitRows struct {
 func (r *readLimitRows) Close() error {
 	defer r.done()
 	return r.pqRows.Close()
-}
-
-// isRead reports whether query only reads, so that giving up on it changes
-// nothing: a SELECT, or a WITH that writes nowhere.
-func isRead(query string) bool {
-	words := strings.Fields(strings.ToUpper(query))
-	if len(words) == 0 {
-		return false
-	}
-	if words[0] == "SELECT" {
-		return true
-	}
-	if words[0] != "WITH" {
-		return false
-	}
-	for _, word := range words {
-		switch strings.TrimLeft(word, "(") {
-		case "INSERT", "UPDATE", "DELETE":
-			return false
-		}
-	}
-	return true
 }

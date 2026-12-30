@@ -9,9 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lib/pq"
-
 	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
+	"github.com/excalibase/provisioning-poc/pkg/pgonce"
 )
 
 // ConnectTimeout bounds dial, TLS and login on a project database.
@@ -56,13 +55,12 @@ func OpenPostgresRefreshing(dsn string, ioTimeout time.Duration, label string, r
 	return sql.OpenDB(&reauthConnector{build: build, reread: reread, label: label, inner: inner, dsn: dsn}), nil
 }
 
-func boundedConnector(dsn string, ioTimeout time.Duration) (*pq.Connector, error) {
-	connector, err := pq.NewConnector(dsn)
+func boundedConnector(dsn string, ioTimeout time.Duration) (*pgonce.Connector, error) {
+	connector, err := pgonce.NewConnector(dsn, boundedDialer{timeout: ioTimeout}, pgonce.ReadsOnce)
 	if err != nil {
 		// lib/pq can echo the connection string, password included.
 		return nil, errors.New("project database connection string is not valid")
 	}
-	connector.Dialer(boundedDialer{timeout: ioTimeout})
 	return connector, nil
 }
 
@@ -102,6 +100,9 @@ type deadlineConn struct {
 	readLimit  time.Time
 	writeLimit time.Time
 }
+
+// NetConn is the socket underneath.
+func (c *deadlineConn) NetConn() net.Conn { return c.Conn }
 
 func (c *deadlineConn) Read(b []byte) (int, error) {
 	if err := c.arm(&c.readLimit, c.Conn.SetReadDeadline); err != nil {

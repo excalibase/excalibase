@@ -10,12 +10,13 @@ import (
 )
 
 // opensPostgres matches the calls that make a lib/pq connection or pool.
-var opensPostgres = regexp.MustCompile(`\b(sql\.Open|pq\.NewConnector|pq\.Open|pq\.NewListener|pq\.DialOpen|pq\.NewDialListener)\(`)
+var opensPostgres = regexp.MustCompile(`\b(sql\.Open|pq\.NewConnector|pq\.Open|pq\.NewListener|pq\.DialOpen|pq\.NewDialListener|pgonce\.NewConnector)\(`)
 
 // allowedOpeners are the only files that may open a Postgres connection:
 // all three dial through this package's net dialer (EXC-1043). The seed pool is a
 // test helper that is never part of a running server.
 var allowedOpeners = map[string]bool{
+	"pkg/pgonce/pgonce.go":                                true, // dials through the dialer its caller gives
 	"internal/pgkeepalive/pgkeepalive.go":                 true,
 	"internal/projectdb/io_deadline.go":                   true,
 	"internal/sshtunnel/listen.go":                        true,
