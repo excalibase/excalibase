@@ -50,3 +50,6 @@
 ./internal/service:TestARestoreThatFailedBeforeItsArchiveExistsGoesBack_Postgres 90000
 ./internal/service:TestARestoreToAMomentFollowsTheLiveHistory_MySQL 150000
 ./internal/service:TestAFailedInPlaceRestoreKeepsTheRowsWrittenDuringIt_MySQL 150000
+./cmd/server:TestAFloodOfFunctionBodiesFromManyAddressesLeavesThePlatformUp 260000
+./cmd/server:TestAFloodOfFunctionBodiesLeavesThePlatformServing 250000
+./cmd/server:TestAFloodOfWholeFunctionCallsThatWaitLeavesThePlatformUp 120000

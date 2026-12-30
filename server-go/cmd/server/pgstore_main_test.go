@@ -10,6 +10,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	serveFloodIfAsked()
 	code := m.Run()
 	pgstore.Shutdown()
 	os.Exit(code)
