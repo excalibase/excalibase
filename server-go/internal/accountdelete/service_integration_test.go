@@ -67,6 +67,10 @@ func (p *dbProjects) DeleteProjectNow(ctx context.Context, projectID string) err
 	return p.remove(projectID)
 }
 
+func (p *dbProjects) ReturnProjectUnprotected(ctx context.Context, id string) error {
+	return p.CancelProjectDeletion(ctx, id)
+}
+
 func (p *dbProjects) CancelProjectDeletion(ctx context.Context, projectID string) error {
 	if p.onRestore != nil {
 		p.onRestore(projectID)

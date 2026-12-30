@@ -203,6 +203,17 @@ export const getFailedProjects = (cursor?: string) => attentionPage<ProjectBrief
 export const getStuckContainers = (cursor?: string) => attentionPage<StuckContainerBrief>('stuck-containers', cursor);
 export const getStuckAccountDeletions = (cursor?: string) => attentionPage<StuckAccountBrief>('stuck-account-deletions', cursor);
 
+// Who can take an organization from a stuck account deletion, and the plan that stays with it.
+export interface HandOverChoice {
+  orgName: string;
+  plan: string;
+  people: { userId: string; email: string; role: 'owner' | 'admin' }[];
+}
+
+const handOverPath = (userId: string, orgId: string) => `/admin/attention/stuck-account-deletions/${userId}/orgs/${orgId}/hand-over`;
+export const getHandOverChoice = async (userId: string, orgId: string) => (await api.get<HandOverChoice>(handOverPath(userId, orgId))).data;
+export const handOverStuckOrg = async (userId: string, orgId: string, toUserId: string) => { await api.post(handOverPath(userId, orgId), { toUserId }); };
+
 export const getOverview = async () => (await api.get<Overview>('/admin/console/overview')).data;
 
 export const listConsoleUsers = async (query: ListQuery) =>

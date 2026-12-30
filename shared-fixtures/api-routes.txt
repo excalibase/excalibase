@@ -92,6 +92,7 @@ GET /api/admin/analytics/users
 GET /api/admin/attention/exec-disks
 GET /api/admin/attention/failed-projects
 GET /api/admin/attention/stuck-account-deletions
+GET /api/admin/attention/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over
 GET /api/admin/attention/stuck-containers
 GET /api/admin/attention/suspensions
 GET /api/admin/audit/
@@ -360,6 +361,7 @@ PATCH /functions/v1/{projectId}/{fnId}
 PATCH /mcp
 PATCH /storage/v1/{projectId}/buckets/{bucket}/tus
 PATCH /storage/v1/{projectId}/buckets/{bucket}/tus/*
+POST /api/admin/attention/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over
 POST /api/admin/behaviour/reviews/dismiss
 POST /api/admin/console/credits/bulk-grants
 POST /api/admin/console/credits/bulk-grants/preview

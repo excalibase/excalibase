@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 const (
@@ -135,6 +136,10 @@ func (m *AccountDeletionMailer) TeamKeysRevoked(_ context.Context, owners []stri
 // OwnershipTransferred mails both sides of a transfer.
 func (m *AccountDeletionMailer) OwnershipTransferred(transfer *accountdelete.Transfer) {
 	for _, recipient := range []string{transfer.FromEmail, transfer.ToEmail} {
+		// A deletion stuck long enough has its address hashed: nobody is behind it.
+		if emailhash.IsHashed(recipient) {
+			continue
+		}
 		data := email.AccountDeletionData{UserEmail: recipient, ProductName: m.productName, OrgName: transfer.OrgName, MemberEmail: transfer.ToEmail}
 		m.later("org_ownership_transferred", recipient, func() (email.Message, error) { return email.BuildOwnershipTransferredEmail(data) })
 	}

@@ -37,6 +37,10 @@ func (p accountProjects) CancelProjectDeletion(ctx context.Context, id string) e
 	return p.svc.CancelAccountsDeletion(ctx, id)
 }
 
+func (p accountProjects) ReturnProjectUnprotected(ctx context.Context, id string) error {
+	return p.svc.CancelAccountsDeletionUnprotected(ctx, id)
+}
+
 func (p accountProjects) DeleteProjectNow(context.Context, string) error { return errors.New("unused") }
 
 func (p accountProjects) ProjectStatus(_ context.Context, id string) (string, error) {

@@ -136,3 +136,25 @@ test.describe('needs attention columns', () => {
     await page.screenshot({ path: `${SHOTS_DIR}/needs-attention-phone.png`, fullPage: true });
   });
 });
+
+// EXC-1324: a stuck account deletion whose organization somebody else uses is handed over in three clicks.
+test('hands an organization that blocks an account deletion to its admin in three clicks', async ({ page }) => {
+  await stub(page);
+  const sent: unknown[] = [];
+  const blocked = { ...stuckAccounts[0], blockers: [{ kind: 'shared_org', orgId: 'o1', orgName: 'Acme', reason: 'the org has other members now' }] };
+  await page.route('**/api/admin/attention/stuck-account-deletions**', (route) => route.fulfill(json({ items: sent.length ? [] : [blocked], total: sent.length ? 0 : 1 })));
+  await page.route('**/api/admin/attention/stuck-account-deletions/u-gone/orgs/o1/hand-over', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill(json({ orgName: 'Acme', plan: 'STANDARD', people: [{ userId: 'u-bo', email: 'bo@example.test', role: 'admin' }] }));
+    sent.push(route.request().postDataJSON());
+    return route.fulfill(json({ status: 'transferred' }));
+  });
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Hand over Acme' }).click();
+  await expect(page.getByText(/Plan STANDARD stays with Acme/)).toBeVisible();
+  await page.getByRole('button', { name: 'bo@example.test (Admin)' }).click();
+  await page.screenshot({ path: `${SHOTS_DIR}/stuck-hand-over.png` });
+  await page.getByRole('button', { name: 'Make bo@example.test the owner' }).click();
+  await expect(page.getByText('bo@example.test now owns Acme')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Stuck account deletions · 0' })).toBeVisible();
+  expect(sent).toEqual([{ toUserId: 'u-bo' }]);
+});
