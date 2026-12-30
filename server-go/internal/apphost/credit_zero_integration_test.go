@@ -5,11 +5,17 @@ package apphost_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 // zeroGateFor: a Free plan of 8 vCPU, whose allowance is 1 vCPU / 1 GiB, with the credit check wired as the platform wires it.
@@ -113,5 +119,34 @@ func TestAtZeroAnAppThatFitsTheAllowanceIsAdmittedAndTheNextOneIsNot(t *testing.
 	}
 	if err := f.apps.Create(sampleApp(f.project, "second", "second"), 100); !isCreditRefusal(err) {
 		t.Fatalf("a second one is over it: %v", err)
+	}
+}
+
+// Start app in Studio answers before the app has started, so the refusal the real store makes is read from the app.
+func TestAtZeroAStartInTheBackgroundRecordsTheCreditOnTheApp(t *testing.T) {
+	f := newCreditFixture(t, "czstart", 0)
+	f.add(t, "live", 1, apphost.StatusRunning)
+	asleep := f.add(t, "asleep", 1, apphost.StatusStopped)
+	f.useGate(zeroGateFor())
+	instances := fakestore.NewInstances()
+	instances.Items[f.project] = &domain.DatabaseInstance{ProjectID: f.project, Namespace: "ns-czstart"}
+	deploys := service.NewAppDeployService(f.apps, f.deploys, k8s.NewMockClient(), instances, nil, k8s.AppRenderOptions{})
+
+	if _, err := deploys.ResumeAppInBackground(context.Background(), f.project, asleep.ID, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	var got *apphost.App
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		app, err := f.apps.Get(f.project, asleep.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got = app; got.LifecycleFailure != nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	if got.Status != apphost.StatusStopped || got.LifecycleFailure == nil ||
+		!strings.HasPrefix(got.LifecycleFailure.Reason, "your credit is used up") {
+		t.Fatalf("status %s, failure %+v; want paused with the credit named", got.Status, got.LifecycleFailure)
 	}
 }

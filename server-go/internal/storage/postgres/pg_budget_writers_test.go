@@ -58,6 +58,7 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_budget.go:backfillOne":                             "boot backfill: records sizes already running, touches no workload",
 	"storage/postgres/pg_budget.go:MarkFunctionsRuntimes":                   "boot backfill: records runtimes already running",
 	"apphost/postgres_store.go:RecordLifecycleFailure":                      "writes a failure note into the record",
+	"apphost/postgres_deploy_store.go:recordDeployedStatus":                 "writes the status a deploy observed, and that deploy was admitted when it started; a switch back passes the status the row already holds",
 	"apphost/postgres_deploy_store.go:Finish":                               "records the status a deploy observed; the deploy was admitted when it started",
 	"apphost/postgres_deploy_store.go:FinishCanary":                         "records how a canary ended; its copies were admitted when it started and at its promote",
 	"apphost/postgres_suspension.go:RecordSuspension":                       "writes the suspension note; a suspension stops the app",
@@ -69,7 +70,7 @@ var neverGrowWriters = map[string]string{
 
 // writerCalls are the functions that hold the SQL: a function that calls one is a writer too,
 // even though no statement appears in its own body.
-var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true, "updateInstanceHeld": true, "updateAppInTx": true}
+var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true, "updateInstanceHeld": true, "updateAppInTx": true, "recordDeployedStatus": true}
 
 var writerStatements = []string{"INSERT INTO database_instances", "UPDATE database_instances", "INSERT INTO apps", "UPDATE apps"}
 
