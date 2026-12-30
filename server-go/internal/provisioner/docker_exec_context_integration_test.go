@@ -11,7 +11,7 @@ import (
 
 // EXC-1284: a command that never ends does not hold its caller past the caller's own context, and one that ends
 // in time is read to its end.
-func TestExecInContainerStdinEndsWithItsContext(t *testing.T) {
+func TestExecInContainerStdinEndsWithItsContextOnARealEngine(t *testing.T) {
 	// Through the engine proxy, as a single host's platform reaches its engine.
 	direct, docker := platformEngine(t)
 	id, err := docker.CreateContainerSpec(t.Context(), databaseSpec(newTestProject(t, direct)))
