@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { OrgProjects } from './OrgProjects';
@@ -9,8 +9,8 @@ vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: 
 
 const ORG = { id: 'o1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u-me' };
 
-function show(projects: unknown[]) {
-  vi.mocked(api.get).mockImplementation(async () => ({ data: projects }) as never);
+function show(projects: unknown[], answer: () => Promise<never> = async () => ({ data: projects }) as never) {
+  vi.mocked(api.get).mockImplementation(answer);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -37,5 +37,18 @@ describe('OrgProjects status words', () => {
   test('an active project reads Active', async () => {
     show([{ projectId: 'p3', projectName: 'ok', orgId: 'o1', status: 'ACTIVE' }]);
     await waitFor(() => expect(screen.getByText('Active')).toBeInTheDocument());
+  });
+
+  test('a list that cannot be read says so and can be tried again', async () => {
+    let down = true;
+    show([], async () => {
+      if (down) throw new Error('503');
+      return { data: [{ projectId: 'p4', projectName: 'back', orgId: 'o1', status: 'ACTIVE' }] } as never;
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load projects');
+    expect(screen.queryByText('No projects yet')).not.toBeInTheDocument();
+    down = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('back')).toBeInTheDocument();
   });
 });

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -28,7 +29,7 @@ func (s *orgScopedStore) FindAll() ([]*domain.DatabaseInstance, error) {
 	return nil, errors.New("the whole platform was read")
 }
 
-func (s *orgScopedStore) FindByOrgs(orgIDs []string) ([]*domain.DatabaseInstance, error) {
+func (s *orgScopedStore) FindByOrgs(_ context.Context, orgIDs []string) ([]*domain.DatabaseInstance, error) {
 	s.asked = append(s.asked, orgIDs)
 	return s.rows, s.err
 }

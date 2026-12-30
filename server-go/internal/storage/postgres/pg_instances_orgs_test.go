@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestFindByOrgsAnswersOnlyThoseOrgs(t *testing.T) {
 		}
 	}
 	ids := func(orgs ...string) []string {
-		found, err := s.FindByOrgs(orgs)
+		found, err := s.FindByOrgs(context.Background(), orgs)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +124,7 @@ func TestFindByOrgsKeepsOneOrderForEqualAndEmptyTimes(t *testing.T) {
 
 func listedIDs(t *testing.T, s *Store, org string) []string {
 	t.Helper()
-	found, err := s.FindByOrgs([]string{org})
+	found, err := s.FindByOrgs(context.Background(), []string{org})
 	if err != nil {
 		t.Fatal(err)
 	}

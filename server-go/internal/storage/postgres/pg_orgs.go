@@ -96,6 +96,9 @@ func (s *Store) FindAllOrgs(ctx context.Context) ([]*domain.Org, error) {
 		}
 		orgs = append(orgs, org)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return orgs, nil
 }
 
@@ -289,6 +292,9 @@ func (s *Store) ListOrgMembers(ctx context.Context, orgID string) ([]*domain.Org
 		}
 		members = append(members, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return members, nil
 }
 
@@ -449,6 +455,9 @@ func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]*do
 			m.CreatedAt = &domain.FlexTime{Time: createdAt.Time}
 		}
 		members = append(members, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return members, nil
 }

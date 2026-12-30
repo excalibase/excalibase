@@ -65,12 +65,21 @@ func WithSession(dsn string) string {
 // OpenDB opens a lib/pq pool to the platform database whose sockets come from
 // Dialer. The dsn is used as given; see WithSession.
 func OpenDB(dsn string) (*sql.DB, error) {
+	connector, err := newConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
+}
+
+// newConnector is a lib/pq connector that dials through Dialer.
+func newConnector(dsn string) (*pq.Connector, error) {
 	connector, err := pq.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
 	connector.Dialer(Dialer{})
-	return sql.OpenDB(connector), nil
+	return connector, nil
 }
 
 // Dialer is a lib/pq dialer whose sockets notice a dead server as soon as the
