@@ -43,6 +43,9 @@ func (p *policyEvents) PublishConfirmed(ctx context.Context, event domain.Policy
 	if p.away {
 		return errors.New("nats bus not connected")
 	}
+	if ctx.Err() != nil {
+		return ctx.Err() // as the real one, which waits for the bus within ctx
+	}
 	p.PublishPolicyChange(ctx, event)
 	return nil
 }

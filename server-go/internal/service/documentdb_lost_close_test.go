@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -198,4 +199,19 @@ func TestAnOwedCloseThatFailsIsReportedAndTriedAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A database that hangs uses up the whole time of its project, so what is owed
+// is paid before the database is asked anything.
+func TestAnOwedCloseIsPaidWhileTheDatabaseHangs(t *testing.T) {
+	h, docs, events := servedHarness(t)
+	events.away = true
+	if err := h.changeFields("orders", `{"remove":["email"]}`); err != nil {
+		t.Fatal(err)
+	}
+	events.away, docs.raised, events.kinds = false, 0, nil
+	h.svc.k8sClient = blockingExec{h.kube}
+	h.svc.documentRecordBudget = 200 * time.Millisecond
+	_ = returnsWithin(t, 5*time.Second, func() error { h.syncAll(t); return nil })
+	assertPaid(t, h, docs, events)
 }
