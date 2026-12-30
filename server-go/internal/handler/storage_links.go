@@ -268,6 +268,8 @@ func (h *StorageHandler) ReceiveUpload(w http.ResponseWriter, r *http.Request) {
 		httpError(w, storagesvc.ErrUploadBusy.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, storagesvc.ErrObjectNotFound):
 		httpError(w, errLinkNotFound, http.StatusNotFound)
+	case errors.Is(err, storagesvc.ErrBucketUnread):
+		writeNotJudged(w, err)
 	default:
 		storageError(w, "receive upload", err)
 	}

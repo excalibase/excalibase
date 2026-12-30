@@ -50,3 +50,6 @@ func ForAddedDatabase(reason string) string {
 func NoRoom(asked string) string {
 	return "You asked for " + asked + ". There is no room for this size right now" + noRoomHelp
 }
+
+// MsgNotJudged is what a caller reads when a read the platform needed failed (EXC-1422).
+const MsgNotJudged = "service temporarily unavailable; try again"

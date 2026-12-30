@@ -140,6 +140,9 @@ func (h *MigrationHandler) Pending(w http.ResponseWriter, r *http.Request) {
 // migrationFailure answers a refusal in its own words (409, or 400 for a bad request) and anything else as the
 // sanitized error.
 func migrationFailure(w http.ResponseWriter, err error) {
+	if writeIfCountFailed(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrMigrationInvalid):
 		httpError(w, err.Error(), http.StatusBadRequest)

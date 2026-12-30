@@ -311,7 +311,9 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 			httpError(w, err.Error(), http.StatusConflict)
 			return
 		}
-		httpError(w, safeError(err), http.StatusBadRequest)
+		if !writeIfCountFailed(w, err) {
+			httpError(w, safeError(err), http.StatusBadRequest)
+		}
 		return
 	}
 	if h.orchestrator != nil {

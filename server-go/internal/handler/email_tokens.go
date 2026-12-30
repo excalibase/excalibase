@@ -73,6 +73,8 @@ type emailTokenUsers interface {
 }
 
 // SetVerifier wires the Studio email verification the verify routes use.
+const errNoSuchUser = "user not found"
+
 func (h *EmailTokensHandler) SetVerifier(v *EmailVerifier) { h.verifier = v }
 
 // SetPublicLimit replaces the per-client limit on the two public sends.
@@ -358,7 +360,7 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 	}
 	user, err := h.store.FindUserByID(r.Context(), userID)
 	if err != nil || user == nil {
-		httpError(w, "user not found", http.StatusBadRequest)
+		writeReadRefusal(w, err, http.StatusBadRequest, errNoSuchUser)
 		return
 	}
 	// Hashed before the transaction: it is slow, and a refusal for load changes nothing.

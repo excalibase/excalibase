@@ -977,9 +977,9 @@ type ProjectSitePurger interface {
 // row the decision to delete has been made and recorded, and a protection
 // flag set meanwhile must not strand it half torn down.
 func (s *ProvisioningService) checkDeletable(ctx context.Context, projectID string, opts DeprovisionOptions) error {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return err
 	}
 	if !domain.IsDeletionStatus(inst.Status) && inst.DeletionProtection != nil && *inst.DeletionProtection {
 		return fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
@@ -994,9 +994,9 @@ func (s *ProvisioningService) checkDeletable(ctx context.Context, projectID stri
 // won the race has turned protection back on, and a sweep that listed the
 // project earlier may find it no longer due.
 func (s *ProvisioningService) recheckUnderLease(projectID string, opts DeprovisionOptions) (*domain.DatabaseInstance, error) {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return nil, err
 	}
 	if !domain.IsDeletionStatus(inst.Status) && isProtected(inst) {
 		return nil, fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
@@ -1153,8 +1153,8 @@ func (s *ProvisioningService) claimDeletion(projectID string, opts DeprovisionOp
 		return nil, false, s.recordDeletionFailure(inst, domain.DeletionStepDeleteBackups, ErrBackupPurgeNotConfigured)
 	}
 	// Work from the claimed row, not the pre-claim snapshot.
-	if inst, err = s.store.FindByProjectID(projectID); err != nil || inst == nil {
-		return nil, false, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	if inst, err = foundProject(s.store, projectID); err != nil {
+		return nil, false, err
 	}
 	return inst, deleteBackups, nil
 }
@@ -1379,9 +1379,9 @@ func (s *ProvisioningService) purgeProjectObjects(ctx context.Context, inst *dom
 // projects are refused so this can never be used to wipe a running
 // project's backups. Returns the number of objects deleted.
 func (s *ProvisioningService) PurgeBackups(ctx context.Context, projectID string) (int, error) {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return 0, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return 0, err
 	}
 	if inst.Status != string(domain.StatusBackupsPendingDelete) {
 		return 0, ErrBackupsNotPendingDelete

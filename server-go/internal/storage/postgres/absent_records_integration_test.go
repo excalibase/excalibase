@@ -37,6 +37,12 @@ func assertNoRowsSaid(ctx context.Context, t *testing.T, s *Store, id string) {
 	if _, err := s.GetOrgMember(ctx, id, id); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("member: %v", err)
 	}
+	if _, err := s.GetProjectMember(ctx, id, id); !errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrReadFailed) {
+		t.Errorf("project member: %v", err)
+	}
+	if _, err := s.FindOrgBySlug(ctx, id); !errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrReadFailed) {
+		t.Errorf("org by slug: %v", err)
+	}
 }
 
 func assertNilForAbsent(ctx context.Context, t *testing.T, s *Store, id string) {

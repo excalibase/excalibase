@@ -71,6 +71,9 @@ func (h *ProvisioningHandler) DeleteMongoUser(w http.ResponseWriter, r *http.Req
 // writeMongoUserError answers a refusal in its own words; anything else is
 // logged and answered without the database's detail.
 func writeMongoUserError(w http.ResponseWriter, err error) {
+	if writeIfCountFailed(w, err) {
+		return
+	}
 	for _, refusal := range []struct {
 		err    error
 		status int

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -46,7 +47,10 @@ func (s *BackupService) CheckRestoreTarget(ctx context.Context, inst *domain.Dat
 // adapter does not bound one or it has no backup yet.
 func (s *BackupService) RestoreWindow(ctx context.Context, projectID string) (*RestoreWindow, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
 	}
 	adapter, err := s.adapterFor(inst)
