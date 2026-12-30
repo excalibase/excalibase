@@ -16,6 +16,7 @@ var platformPools = map[string]int{
 	"internal/storage/postgres/migrate_ahead.go":          1, // the migrate command's pool, closed when it ends
 	"internal/storage/postgres/pg_session_keepalive.go":   1, // openPlatformDB itself
 	"internal/pgkeepalive/pgkeepalive.go":                 1, // pgkeepalive.OpenDB itself
+	"internal/pgkeepalive/readlimit.go":                   1, // the same pool with a limit on its reads; openPlatformDB is counted where it is called
 	"internal/storage/postgres/container_test_support.go": 1, // tests only
 	"internal/sshtunnel/listen.go":                        1, // the SSH tunnel push listener, only while sshbastion is on; cmd/server's listenerConnections adds it to the budget
 	"internal/projectdb/mysql.go":                         1, // customer database
@@ -24,7 +25,7 @@ var platformPools = map[string]int{
 	"internal/service/database_probe.go":                  1, // customer database
 }
 
-var poolOpeners = []string{"sql.Open", "sql.OpenDB", "pq.NewListener", "pq.NewDialListener", "pgx.Connect", "pgxpool.New", "pgxpool.NewWithConfig", "openPlatformDB", "pgkeepalive.OpenDB"}
+var poolOpeners = []string{"sql.Open", "sql.OpenDB", "pq.NewListener", "pq.NewDialListener", "pgx.Connect", "pgxpool.New", "pgxpool.NewWithConfig", "openPlatformDB", "pgkeepalive.OpenDB", "pgkeepalive.OpenDBWithReadLimit"}
 
 // storePoolLimits are the limits ConnectionsPerReplica adds up.
 var storePoolLimits = []string{"db: maxOpen", "innerLockDB: InnerLockConns(maxOpen)", "lockDB: LifecycleLockConns(maxOpen)", "probeDB: 1"}

@@ -206,6 +206,10 @@ func (s *Store) hashAuditRows(ctx context.Context, tx *sql.Tx, userID string) ([
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	// Close says nothing of a read that broke off; only Err does.
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	var found []string
 	for _, row := range audit {
 		hashed, plain, changed := hashDetails(row.details, s.emailHasher)
@@ -262,6 +266,9 @@ func (s *Store) hashColumn(ctx context.Context, tx *sql.Tx, userID, query string
 		values = append(values, value)
 	}
 	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	plain := make([]string, 0, len(values))

@@ -206,6 +206,9 @@ func (s *Store) ListObjects(ctx context.Context, bucketID, prefix string, limit 
 		}
 		out = append(out, *o)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
 	next := ""
 	if len(out) > limit {
 		next = out[limit-1].Key
