@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/httplimit"
 	"github.com/excalibase/provisioning-poc/internal/sshbastion"
 	"github.com/excalibase/provisioning-poc/internal/sshbastion/cpclient"
 	"golang.org/x/crypto/ssh"
@@ -51,7 +52,6 @@ const (
 	defaultRecheck         = 30 * time.Second
 	defaultRecheckMissed   = 3
 	hostKeyFetchTimeout    = 15 * time.Second
-	healthReadTimeout      = 5 * time.Second
 	maxSettingSeconds      = 24 * 60 * 60
 	maxSettingMissedChecks = 100
 )
@@ -127,7 +127,7 @@ func serveHealth(ctx context.Context, listen func(network, address string) (net.
 	if err != nil {
 		return fmt.Errorf("health listener: %w", err)
 	}
-	health := &http.Server{Handler: sshbastion.HealthHandler(server), ReadHeaderTimeout: healthReadTimeout}
+	health := &http.Server{Handler: sshbastion.HealthHandler(server), ReadHeaderTimeout: httplimit.HeaderTime, MaxHeaderBytes: httplimit.HeaderBytes}
 	go func() { _ = health.Serve(ln) }()
 	context.AfterFunc(ctx, func() { _ = health.Close() })
 	return nil
