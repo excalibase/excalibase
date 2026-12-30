@@ -60,9 +60,9 @@ func (s *ProvisioningService) takingAway(ctx context.Context, projectID string, 
 	return written
 }
 
-// tellNarrowed has the engine drop its cached record, which a permission change
-// alone does not, and then close what it streams. An error means the bus did not
-// take both.
+// tellNarrowed has the engine drop its cached record and then close what it
+// streams. Without the first, a subscription opened right after the close may
+// still be served from the old record. An error means the bus did not take both.
 func (s *ProvisioningService) tellNarrowed(ctx context.Context, projectID string) error {
 	if s.projectEvents == nil {
 		return nil
