@@ -29,6 +29,8 @@ type Counter struct {
 	open   sync.Map
 	loseAt atomic.Int64
 	mute   atomic.Bool
+	// losing ends the connections a moment after the answer was thrown away.
+	losing atomic.Pointer[time.Timer]
 }
 
 // LoseAnswerAt lets the k-th statement reach the database and throws its answer away.
@@ -55,6 +57,10 @@ func (c *Counter) Cut() bool { return c.away.Load() }
 
 // Heal brings the database back.
 func (c *Counter) Heal() {
+	// A cut still to come must not land on what runs after this.
+	if timer := c.losing.Swap(nil); timer != nil {
+		timer.Stop()
+	}
 	c.cutAt.Store(0)
 	c.loseAt.Store(0)
 	c.mute.Store(false)
@@ -135,7 +141,7 @@ func (c *Counter) forward(server io.Writer, client io.Reader) error {
 				return io.ErrClosedPipe
 			} else if at := c.loseAt.Load(); at != 0 && n == at {
 				c.mute.Store(true)
-				time.AfterFunc(200*time.Millisecond, c.drop)
+				c.losing.Store(time.AfterFunc(200*time.Millisecond, c.drop))
 			}
 		}
 		if err := copyMessage(server, client, kind); err != nil {

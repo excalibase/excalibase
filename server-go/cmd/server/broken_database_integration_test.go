@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"fmt"
 	"log"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
+	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
 	"github.com/excalibase/provisioning-poc/internal/testutil/querycount"
 )
 
@@ -142,18 +145,37 @@ func TestARefusedPlatformConnectionAnswersTryAgain(t *testing.T) {
 	}
 }
 
-// rows counts a table of the platform database.
-func (w *pgWorld) rows(table string) (n int) {
-	w.t.Helper()
-	if err := w.store.DB().QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
-		w.t.Fatal(err)
+// besideTheRelay is a world whose test reads and tidies the database directly: what cuts the server's
+// connections must not cut the test's own.
+func besideTheRelay(t *testing.T) (*pgWorld, *querycount.Counter, *sql.DB) {
+	t.Helper()
+	_, dsn := pgstore.NewWithURL(t)
+	relayed, relay := querycount.Relay(t, dsn)
+	store, err := postgres.Open(relayed, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = direct.Close(), store.Close() })
+	// No connection is kept: a request must not meet one that the last lost answer cut.
+	store.DB().SetMaxIdleConns(0)
+	return newPGWorldOn(t, store), relay, direct
+}
+
+func rowsOf(t *testing.T, db *sql.DB, table string) (n int) {
+	t.Helper()
+	if err := db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
+		t.Fatal(err)
 	}
 	return n
 }
 
 // loseEachAnswer repeats a write, losing the answer of its k-th statement, and says how many runs
 // saved the row and were answered with an error.
-func loseEachAnswer(t *testing.T, w *pgWorld, relay *querycount.Counter, table string, send func(int64) *httptest.ResponseRecorder) (savedAndRefused int) {
+func loseEachAnswer(t *testing.T, db *sql.DB, relay *querycount.Counter, table string, send func(int64) *httptest.ResponseRecorder) (savedAndRefused int) {
 	t.Helper()
 	before := relay.Statements()
 	if healthy := send(0); healthy.Code != http.StatusCreated {
@@ -162,17 +184,17 @@ func loseEachAnswer(t *testing.T, w *pgWorld, relay *querycount.Counter, table s
 	statements := relay.Statements() - before
 	// Some runs take a statement or two more than the first did.
 	for k := int64(1); k <= statements+2; k++ {
-		if _, err := w.store.DB().Exec(`DELETE FROM access_tokens WHERE name LIKE 'lost%'`); err != nil {
+		if _, err := db.Exec(`DELETE FROM access_tokens WHERE name LIKE 'lost%'`); err != nil {
 			t.Fatal(err)
 		}
-		had := w.rows(table)
+		had := rowsOf(t, db, table)
 		relay.LoseAnswerAt(k)
 		got := send(k)
 		relay.Heal()
 		if got.Code < 300 {
 			continue
 		}
-		saved := w.rows(table) > had
+		saved := rowsOf(t, db, table) > had
 		if saved {
 			savedAndRefused++
 		}
@@ -186,7 +208,13 @@ func loseEachAnswer(t *testing.T, w *pgWorld, relay *querycount.Counter, table s
 // EXC-1447: the write reaches the database and only its answer is lost. It is saved, so the answer says
 // that it may have been and asks to look first; nothing invites a second one.
 func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
-	w, relay, token, org, first := studioWorld(t, 1)
+	w, relay, db := besideTheRelay(t)
+	owner := w.signUp("lost-owner")
+	org, token := w.createOrg(owner, "lost-org"), owner.session
+	if _, err := db.Exec(`UPDATE orgs SET tier = 'ENTERPRISE' WHERE id = $1`, org); err != nil {
+		t.Fatal(err)
+	}
+	first := w.project(owner, org, "first")
 	// The world's metrics keys are a fake's: these go to the platform database, as the server's do.
 	deps := w.deps()
 	deps.metricsKeysHandler = newMetricsKeysHandler(w.store)
@@ -199,7 +227,7 @@ func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
 			send := func(i int64) *httptest.ResponseRecorder {
 				return w.answerOf(token, http.MethodPost, route.path, fmt.Sprintf(route.body, i))
 			}
-			if loseEachAnswer(t, w, relay, route.table, send) == 0 {
+			if loseEachAnswer(t, db, relay, route.table, send) == 0 {
 				t.Error("no run saved the row and then lost its answer: the case was not reached")
 			}
 		})
