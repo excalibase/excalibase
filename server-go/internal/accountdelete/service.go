@@ -438,7 +438,7 @@ func (s *Service) dropUnscheduled(ctx context.Context, cancelled *Cancelled, pro
 		return err
 	}
 	if cancelled.askedByTheDeletion(asked) {
-		return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
+		return s.takeBack(ctx, cancelled, projectID)
 	}
 	if status == string(domain.StatusPausing) {
 		return fmt.Errorf("project is %s", status)
@@ -460,6 +460,14 @@ func (s *Service) cancelProjectDeletion(ctx context.Context, cancelled *Cancelle
 	}
 	if !cancelled.setByTheDeletion(projectID, scheduledAt, due) {
 		return fmt.Errorf("%w: it was deleted again after the account came back", errNotRestorable)
+	}
+	return s.takeBack(ctx, cancelled, projectID)
+}
+
+// takeBack cancels the project's deletion; a cancel turns its deletion protection on, a hand over not yet.
+func (s *Service) takeBack(ctx context.Context, cancelled *Cancelled, projectID string) error {
+	if cancelled.LeaveUnprotected {
+		return s.deps.Projects.ReturnProjectUnprotected(ctx, projectID)
 	}
 	return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
 }

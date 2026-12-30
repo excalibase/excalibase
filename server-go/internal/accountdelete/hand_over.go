@@ -15,11 +15,18 @@ import (
 var (
 	// ErrNotStuck refuses a hand over for an account that is not in the list of stuck deletions.
 	ErrNotStuck = errors.New("this account's deletion is not stuck: its holder may still keep the account, or it has finished")
+	// ErrHandOverToSelf refuses staff who name themselves as the new owner.
+	ErrHandOverToSelf = errors.New("you cannot hand an organization to yourself; another member of staff has to do it")
 	// ErrOwnerSuspended holds the org of a suspended account, as its own hand over is held.
 	ErrOwnerSuspended = errors.New("the leaving account is suspended; its organization cannot change hands while it is")
 	// ErrProjectsNotBack means a project the deletion scheduled could not be brought back yet; the org did not move.
 	ErrProjectsNotBack = errors.New("a project of the organization could not be brought back yet, so nothing was handed over; try again in a few minutes")
 )
+
+// PlanFullError means the org's plan has no room for a project the deletion stopped; Reason names what holds it.
+type PlanFullError struct{ Reason string }
+
+func (e *PlanFullError) Error() string { return e.Reason }
 
 // HandOverChoice is what staff see before they hand an org over.
 type HandOverChoice struct {
@@ -62,8 +69,12 @@ func (s *Service) HandOverChoice(ctx context.Context, userID, orgID string) (*Ha
 
 // HandOverStuck brings back what the deletion scheduled in the org, as a cancel does, then hands the org to
 // toUserID and removes the leaving account if nothing else blocks it. The org moves last: until then it is
-// shared, so nothing of it is torn down, and a hand over that stops half way is asked again.
+// shared, so nothing of it is torn down, and a hand over that stops half way is asked again. What it brings
+// back stays unprotected until the org has moved, so the deletion can still take it if the org is left alone.
 func (s *Service) HandOverStuck(ctx context.Context, staffID, userID, orgID, toUserID string) (*Transfer, error) {
+	if toUserID == staffID {
+		return nil, ErrHandOverToSelf
+	}
 	choice, err := s.HandOverChoice(ctx, userID, orgID)
 	if err != nil {
 		return nil, err
@@ -97,10 +108,15 @@ func (s *Service) handOverLeased(ctx context.Context, claim *SchedulingClaim, st
 		return nil, err
 	}
 	asCancel := &Cancelled{UserID: claim.UserID, RequestedAt: claim.RequestedAt, Queued: held.Queued,
-		RestoreDue: held.RestoreDue, UnrecordedBefore: held.UnrecordedBefore}
+		RestoreDue: held.RestoreDue, UnrecordedBefore: held.UnrecordedBefore, LeaveUnprotected: true}
 	for _, projectID := range held.Queued {
 		// One that is gone, or that somebody else deleted since, stays as it is.
-		if err := s.restore(ctx, asCancel, projectID); err != nil && !errors.Is(err, errNotRestorable) {
+		err := s.restore(ctx, asCancel, projectID)
+		var full *PlanFullError
+		if errors.As(err, &full) {
+			return nil, full
+		}
+		if err != nil && !errors.Is(err, errNotRestorable) {
 			return nil, fmt.Errorf("%w: project %s: %w", ErrProjectsNotBack, projectID, err)
 		}
 	}

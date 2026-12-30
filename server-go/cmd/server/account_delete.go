@@ -57,6 +57,7 @@ type accountDeleteArgs struct {
 func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
 	pg := accountdelete.NewPostgresStore(a.sqlStore.DB())
 	pg.SetOwnerGrant(pgstore.GrantOrgOwnerInTx)
+	pg.SetMembers(a.sqlStore)
 	pg.SetLease(accountDeleteLease(a.cfg.PauseTimeout))
 	mailer := handler.NewAccountDeletionMailer(a.mail, a.cfg.StudioURL, a.cfg.EmailProductName)
 	deps := accountdelete.Deps{Store: pg, Projects: projectLifecycle{prov: a.provSvc, store: a.store}, Notifier: mailer,
@@ -147,7 +148,22 @@ func (p projectLifecycle) DeleteProjectNow(ctx context.Context, projectID string
 }
 
 func (p projectLifecycle) CancelProjectDeletion(ctx context.Context, projectID string) error {
-	return p.prov.CancelAccountsDeletion(ctx, projectID)
+	return planFull(p.prov.CancelAccountsDeletion(ctx, projectID))
+}
+
+func (p projectLifecycle) ReturnProjectUnprotected(ctx context.Context, projectID string) error {
+	return planFull(p.prov.CancelAccountsDeletionUnprotected(ctx, projectID))
+}
+
+// planFull gives the deletion the plan's refusal without the customer's "cancel again before" date.
+func planFull(err error) error {
+	var full *service.RestoreProjectLimitError
+	if !errors.As(err, &full) {
+		return err
+	}
+	undated := *full
+	undated.DueAt = nil
+	return &accountdelete.PlanFullError{Reason: undated.Error()}
 }
 
 func (p projectLifecycle) ProjectDeletion(_ context.Context, projectID string) (scheduledAt, dueAt *time.Time, err error) {

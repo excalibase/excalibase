@@ -252,6 +252,10 @@ func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) (*t
 	return p.due, nil
 }
 
+func (p *fakeProjects) ReturnProjectUnprotected(ctx context.Context, id string) error {
+	return p.CancelProjectDeletion(ctx, id)
+}
+
 func (p *fakeProjects) CancelProjectDeletion(_ context.Context, id string) error {
 	if p.restoreErr != nil {
 		err := p.restoreErr

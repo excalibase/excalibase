@@ -269,11 +269,14 @@ func TestStaffHandOver_Refusals(t *testing.T) {
 	w.person("u-suspended", "user")
 	w.member("u-suspended", "admin")
 	w.exec(`INSERT INTO abuse_suspensions (user_id, email, reason) VALUES ('u-suspended', 's@example.test', 'abuse')`)
+	w.person("u-developer", "user")
+	w.member("u-developer", "developer")
 	w.person("u-off", "user")
 	w.member("u-off", "owner")
 	w.exec(`UPDATE users SET active = false WHERE id = 'u-off'`)
 
 	for name, to := range map[string]string{"a viewer": viewer, "not a member": outsider, "a suspended admin": "u-suspended",
+		"a developer":          "u-developer",
 		"a switched-off owner": "u-off", "the leaving person": leaver, "nobody": "u-none"} {
 		if res := w.handOver(staff, to); res.Code != http.StatusConflict {
 			t.Errorf("%s: %d %s", name, res.Code, res.Body.String())
@@ -541,5 +544,84 @@ func TestStaffHandOver_TheTakerIsLoweredMeanwhile(t *testing.T) {
 	w.unchanged()
 	if w.count(`SELECT count(*) FROM org_members WHERE user_id = $1 AND role = 'viewer'`, colleague) != 1 {
 		t.Fatal("setup: nobody lowered the taker while the hand over ran")
+	}
+}
+
+// The deletion freed the plan's only slot and somebody filled it: staff are told why, and what frees it.
+func TestStaffHandOver_APlanWithNoFreeSlot(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	if err := w.pg.Create(&domain.DatabaseInstance{ProjectID: "p-new", ProjectName: "reports", OrgID: leaverOrg, Status: string(domain.StatusActive),
+		DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s, Namespace: "ns-new"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		res := w.handOver(staff, colleague)
+		if res.Code != http.StatusConflict {
+			t.Fatalf("%d %s", res.Code, res.Body.String())
+		}
+		for _, want := range []string{"plan allows 1 project", "reports", "delete one", "larger plan"} {
+			if !strings.Contains(res.Body.String(), want) {
+				t.Fatalf("the answer does not say %q: %s", want, res.Body.String())
+			}
+		}
+		for _, wrong := range []string{"try again in a few minutes", "cancel the deletion", leaverDB, leaverOrg} {
+			if strings.Contains(res.Body.String(), wrong) {
+				t.Fatalf("the answer says %q: %s", wrong, res.Body.String())
+			}
+		}
+		w.unchanged()
+	}
+	w.exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, leaverOrg)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusOK {
+		t.Fatalf("with a larger plan: %d %s", res.Code, res.Body.String())
+	}
+	w.handedOverAndDeleted()
+}
+
+// The projects came back, the move failed, and the colleague left: the deletion takes the organization again.
+func TestStaffHandOver_HalfwayThenTheColleagueLeaves(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	w.exec(`CREATE FUNCTION refuse_move() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'disk full'; END $$`)
+	w.exec(`CREATE TRIGGER refuse_move BEFORE UPDATE OF owner_id ON orgs FOR EACH ROW EXECUTE FUNCTION refuse_move()`)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusInternalServerError {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	w.exec(`DELETE FROM org_members WHERE user_id IN ($1, $2)`, colleague, viewer)
+	w.later()
+	if inst := w.row(); inst.DeletionDueAt == nil {
+		t.Fatalf("the project of an organization that is the account's alone again is not being deleted: %s %q", inst.Status, inst.FailureReason)
+	}
+}
+
+// Once handed over, the colleague's project is protected from deletion, as after a cancel.
+func TestStaffHandOver_TheProjectIsProtectedOnceMoved(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	if res := w.handOver(staff, colleague); res.Code != http.StatusOK {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	if w.count(`SELECT count(*) FROM database_instances WHERE project_id = $1 AND deletion_protection`, leaverDB) != 1 {
+		t.Fatal("the handed over project is not protected")
+	}
+}
+
+// Staff who are in the organization cannot give it to themselves; another member of staff can.
+func TestStaffHandOver_NotToOneself(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	w.member(staff, "admin")
+	before := w.row().Status
+	res := w.handOver(staff, staff)
+	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "another member of staff") {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	w.unchanged()
+	if w.row().Status != before {
+		t.Fatalf("a refused hand over changed the project: %s to %s", before, w.row().Status)
+	}
+	if res := w.handOver(staffTwo, staff); res.Code != http.StatusOK {
+		t.Fatalf("by another member of staff: %d %s", res.Code, res.Body.String())
 	}
 }

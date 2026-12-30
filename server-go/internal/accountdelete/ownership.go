@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -35,6 +36,7 @@ const (
 	targetMemberSQL   = `SELECT u.email FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.user_id = $2 AND u.active AND u.kind <> 'service' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = u.id) FOR SHARE OF u`
 	moveOwnerSQL      = `UPDATE orgs SET owner_id = $2, updated_at = now() WHERE id = $1`
 	userEmailSQL      = `SELECT email FROM users WHERE id = $1`
+	generationSQL     = `SELECT credential_generation FROM users WHERE id = $1 FOR SHARE`
 	securityChangeSQL = `SELECT security_changed_at FROM users WHERE id = $1`
 	recordTransferSQL = `INSERT INTO org_ownership_transfers (org_id, from_user_id, transferred_at) VALUES ($1, $2, $3)`
 )
@@ -59,6 +61,12 @@ type OwnerGrant func(ctx context.Context, tx *sql.Tx, change storage.MemberChang
 
 // SetOwnerGrant wires the IAM write a transfer uses; without it every transfer fails.
 func (s *PostgresStore) SetOwnerGrant(grant OwnerGrant) { s.grantOwner = grant }
+
+// errNoMembers means the store was built without the membership reads a staff hand over judges with.
+var errNoMembers = errors.New("hand over has no membership reads")
+
+// SetMembers wires the membership reads a staff hand over uses; without it every one fails.
+func (s *PostgresStore) SetMembers(members membership.RunnerSource) { s.members = members }
 
 // TransferOwnership makes another active member of the org its accountable owner, and an Owner.
 func (s *PostgresStore) TransferOwnership(ctx context.Context, orgID, fromUserID, toUserID string) (*Transfer, error) {
@@ -138,7 +146,10 @@ func judgeTransfer(ctx context.Context, tx *sql.Tx, t transfer) (*Transfer, erro
 func (s *PostgresStore) moveOwner(ctx context.Context, tx *sql.Tx, t transfer, moved *Transfer) error {
 	grantCtx := ctx
 	if t.forOwner {
-		grantCtx = credgen.Unchecked(ctx)
+		var err error
+		if grantCtx, err = asOldOwner(ctx, tx, t.from); err != nil {
+			return err
+		}
 	}
 	if err := s.grantOwner(grantCtx, tx, storage.MemberChange{OrgID: t.orgID, ActorID: t.from, UserID: t.to}); err != nil {
 		return grantRefusal(err)
@@ -153,6 +164,16 @@ func (s *PostgresStore) moveOwner(ctx context.Context, tx *sql.Tx, t transfer, m
 		return fmt.Errorf("record transfer: %w", err)
 	}
 	return nil
+}
+
+// asOldOwner stamps the request with the old owner's credential generation, held until the transaction ends: the
+// Owner grant runs as them, while the caller who asked was held before.
+func asOldOwner(ctx context.Context, tx *sql.Tx, userID string) (context.Context, error) {
+	var generation int64
+	if err := tx.QueryRowContext(ctx, generationSQL, userID).Scan(&generation); err != nil {
+		return nil, fmt.Errorf("read the old owner's sign-in: %w", err)
+	}
+	return credgen.With(ctx, userID, generation), nil
 }
 
 func refuseHeldOwnership(ctx context.Context, tx *sql.Tx, userID string, now time.Time) error {

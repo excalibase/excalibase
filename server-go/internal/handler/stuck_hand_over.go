@@ -65,7 +65,13 @@ func (h *AccountDeleteHandler) handOverStuck(w http.ResponseWriter, r *http.Requ
 
 func writeStuckHandOverError(w http.ResponseWriter, err error) {
 	var held *accountdelete.OwnershipHeldError
+	var full *accountdelete.PlanFullError
 	switch {
+	case errors.As(err, &full):
+		httpError(w, "Nothing was handed over: a project the deletion stopped cannot come back. "+full.Reason+
+			". Staff can change the organization's plan; an Owner or Admin in it can delete a project. Then hand over again.", http.StatusConflict)
+	case errors.Is(err, accountdelete.ErrHandOverToSelf):
+		httpError(w, accountdelete.ErrHandOverToSelf.Error(), http.StatusConflict)
 	case errors.As(err, &held):
 		httpError(w, "The leaving account's password, email or two-step sign-in changed recently. The organization can be handed over from "+
 			held.Until.UTC().Format("2 January 2006, 15:04")+" UTC.", http.StatusConflict)
