@@ -20,7 +20,7 @@ const (
 	ScheduleBodyLimit int64 = 8 << 20
 	// importBodyLimit is the largest import file and the form around it.
 	importBodyLimit = tableimport.MaxUploadBytes + 1<<20
-	// siteBodyBackstop stands behind the handler's own limit, which is the plan's and at most about 1.2 GiB.
+	// siteBodyBackstop stands behind the handler's own limit, which is the plan's and at most about 1.3 GiB.
 	siteBodyBackstop int64 = 2 << 30
 )
 
