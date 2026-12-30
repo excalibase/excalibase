@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"sync"
@@ -84,151 +85,182 @@ func (c *platformSchemaCase) askAndRepair(t *testing.T, exec roleSQLExecer) erro
 	return err
 }
 
+// ownersDatabase is a registered project whose owner cuts every statement off.
+type ownersDatabase struct {
+	c     *platformSchemaCase
+	owner *sql.DB
+	exec  roleSQLExecer
+}
+
 func ownerTimeoutSuite(t *testing.T, start func(*testing.T) *rolePostgres) {
 	c := ownerCase(t, start(t))
-	owner := c.pg.connect(t, customerOwner, customerOwnerPassword)
-	mustExec(t, owner, ownerCutsOff)
-	exec := c.pg.execer()
+	o := &ownersDatabase{c: c, owner: c.pg.connect(t, customerOwner, customerOwnerPassword), exec: c.pg.execer()}
+	mustExec(t, o.owner, ownerCutsOff)
+	t.Run("50 of 50", o.fiftyPasses)
+	t.Run("the version question fails", o.versionQuestionFails)
+	t.Run("a lock holder is still ended", o.lockHolderEnded)
+	t.Run("two at once", o.questionsAtOnce)
+	t.Run("set and taken back between the question and the repair", o.changedUnderTheRepair)
+	t.Run("no time limit and the largest one", o.oddLimits)
+	t.Run("the owner cannot reach where the version is asked", o.ownerCannotReach)
+	t.Run("the project database is postgres", o.projectDatabaseIsPostgres)
+}
 
-	t.Run("50 of 50", func(t *testing.T) {
-		failed := 0
-		var last error
-		for i := 0; i < ownerTimeoutRuns; i++ {
-			if err := c.askAndRepair(t, exec); err != nil {
-				failed, last = failed+1, err
-			}
+func (o *ownersDatabase) fiftyPasses(t *testing.T) {
+	c := o.c
+	exec := o.exec
+	failed := 0
+	var last error
+	for i := 0; i < ownerTimeoutRuns; i++ {
+		if err := c.askAndRepair(t, exec); err != nil {
+			failed, last = failed+1, err
 		}
-		if failed > 0 {
-			t.Fatalf("%d of %d passes failed, the last with: %v", failed, ownerTimeoutRuns, last)
+	}
+	if failed > 0 {
+		t.Fatalf("%d of %d passes failed, the last with: %v", failed, ownerTimeoutRuns, last)
+	}
+	c.assertSchemaTakenBack(t)
+}
+
+func (o *ownersDatabase) versionQuestionFails(t *testing.T) {
+	c := o.c
+	exec := o.exec
+	unasked := func(ctx context.Context, cmd []string, stdin string) (string, error) {
+		if isProbe(cmd) {
+			return "", errors.New("exec refused")
 		}
+		return exec(ctx, cmd, stdin)
+	}
+	// Unknown version: the owner's setting may cut the repair off, and then it
+	// is an error. A repair reported as done has to be whole.
+	switch err := c.repair(t, unasked); {
+	case err == nil:
 		c.assertSchemaTakenBack(t)
-	})
+	case !strings.Contains(err.Error(), "transaction timeout"):
+		t.Fatal(err)
+	}
+	if err := c.repair(t, exec); err != nil {
+		t.Fatalf("the next pass did not repair: %v", err)
+	}
+	c.assertSchemaTakenBack(t)
+}
 
-	t.Run("the version question fails", func(t *testing.T) {
-		unasked := func(ctx context.Context, cmd []string, stdin string) (string, error) {
+func (o *ownersDatabase) lockHolderEnded(t *testing.T) {
+	c := o.c
+	exec := o.exec
+	app := c.pg.connect(t, roleApp, customerAppPassword)
+	app.SetMaxOpenConns(1)
+	mustExec(t, c.admin, "CREATE TABLE excalibase.app_planted (id int)")
+	mustExec(t, c.admin, "GRANT SELECT ON excalibase.app_planted TO "+roleApp)
+	mustExec(t, c.admin, "GRANT USAGE ON SCHEMA excalibase TO "+roleApp)
+	// The holder turns the owner's limit off for itself, as anybody may.
+	mustExec(t, app, "SET transaction_timeout = 0")
+	tx, err := app.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("LOCK TABLE excalibase.app_planted IN ACCESS SHARE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.repair(t, exec); err != nil {
+		t.Fatalf("the holder blocked the repair: %v", err)
+	}
+	c.assertSchemaTakenBack(t)
+}
+
+func (o *ownersDatabase) questionsAtOnce(t *testing.T) {
+	exec := o.exec
+	var wg sync.WaitGroup
+	// Cut off only now and then, so asked often enough to meet it.
+	versions := make([]int, 6*ownerTimeoutRuns)
+	for i := range versions {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			versions[i] = probeServerVersionNum(context.Background(), exec, "app")
+		}(i)
+		if i%10 == 9 {
+			wg.Wait()
+		}
+	}
+	wg.Wait()
+	for i, version := range versions {
+		if version < transactionTimeoutMinVersion {
+			t.Fatalf("question %d was not answered", i)
+		}
+	}
+}
+
+func (o *ownersDatabase) changedUnderTheRepair(t *testing.T) {
+	c := o.c
+	owner := o.owner
+	exec := o.exec
+	for _, change := range []string{"ALTER DATABASE app RESET transaction_timeout", ownerCutsOff} {
+		changing := func(ctx context.Context, cmd []string, stdin string) (string, error) {
+			out, err := exec(ctx, cmd, stdin)
 			if isProbe(cmd) {
-				return "", errors.New("exec refused")
+				mustExec(t, owner, "SET transaction_timeout = 0")
+				mustExec(t, owner, change)
 			}
-			return exec(ctx, cmd, stdin)
+			return out, err
 		}
-		// Unknown version: the owner's setting may cut the repair off, and then it
-		// is an error. A repair reported as done has to be whole.
-		switch err := c.repair(t, unasked); {
-		case err == nil:
-			c.assertSchemaTakenBack(t)
-		case !strings.Contains(err.Error(), "transaction timeout"):
-			t.Fatal(err)
+		if err := c.repair(t, changing); err != nil {
+			t.Fatalf("after %q: %v", change, err)
 		}
-		if err := c.repair(t, exec); err != nil {
-			t.Fatalf("the next pass did not repair: %v", err)
-		}
-		c.assertSchemaTakenBack(t)
-	})
+	}
+}
 
-	t.Run("a lock holder is still ended", func(t *testing.T) {
-		app := c.pg.connect(t, roleApp, customerAppPassword)
-		app.SetMaxOpenConns(1)
-		mustExec(t, c.admin, "CREATE TABLE excalibase.app_planted (id int)")
-		mustExec(t, c.admin, "GRANT SELECT ON excalibase.app_planted TO "+roleApp)
-		mustExec(t, c.admin, "GRANT USAGE ON SCHEMA excalibase TO "+roleApp)
-		// The holder turns the owner's limit off for itself, as anybody may.
-		mustExec(t, app, "SET transaction_timeout = 0")
-		tx, err := app.Begin()
+func (o *ownersDatabase) oddLimits(t *testing.T) {
+	c := o.c
+	owner := o.owner
+	exec := o.exec
+	mustExec(t, owner, "SET transaction_timeout = 0")
+	for _, limit := range []string{"0", "2147483647"} {
+		mustExec(t, owner, "ALTER DATABASE app SET transaction_timeout = "+limit)
+		mustExec(t, owner, "ALTER ROLE "+customerOwner+" SET transaction_timeout = 1")
+		if err := c.askAndRepair(t, exec); err != nil {
+			t.Fatalf("limit %s: %v", limit, err)
+		}
+	}
+	mustExec(t, owner, "ALTER ROLE "+customerOwner+" RESET transaction_timeout")
+	mustExec(t, owner, ownerCutsOff)
+}
+
+func (o *ownersDatabase) ownerCannotReach(t *testing.T) {
+	owner := o.owner
+	mustExec(t, owner, "SET transaction_timeout = 0")
+	for _, statement := range []string{
+		"ALTER DATABASE postgres SET transaction_timeout = 1",
+		"ALTER DATABASE template1 SET transaction_timeout = 1",
+		"ALTER ROLE postgres SET transaction_timeout = 1",
+		"ALTER ROLE ALL SET transaction_timeout = 1",
+	} {
+		if _, err := owner.Exec(statement); err == nil {
+			t.Errorf("the owner ran %q", statement)
+		}
+	}
+}
+
+// A first database may be named postgres, and then the owner owns it.
+func (o *ownersDatabase) projectDatabaseIsPostgres(t *testing.T) {
+	c := o.c
+	owner := o.owner
+	exec := o.exec
+	mustExec(t, c.admin, "ALTER DATABASE postgres OWNER TO "+customerOwner)
+	mustExec(t, owner, "SET transaction_timeout = 0")
+	mustExec(t, owner, "ALTER DATABASE postgres SET transaction_timeout = '1ms'")
+	failed := 0
+	for i := 0; i < ownerTimeoutRuns; i++ {
+		err := runSuperuserRoleSQL(context.Background(), exec, "postgres", "SELECT 1;")
 		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.Exec("LOCK TABLE excalibase.app_planted IN ACCESS SHARE MODE"); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.repair(t, exec); err != nil {
-			t.Fatalf("the holder blocked the repair: %v", err)
-		}
-		c.assertSchemaTakenBack(t)
-	})
-
-	t.Run("two at once", func(t *testing.T) {
-		var wg sync.WaitGroup
-		// Cut off only now and then, so asked often enough to meet it.
-		versions := make([]int, 6*ownerTimeoutRuns)
-		for i := range versions {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				versions[i] = probeServerVersionNum(context.Background(), exec, "app")
-			}(i)
-			if i%10 == 9 {
-				wg.Wait()
+			if !strings.Contains(err.Error(), "transaction timeout") {
+				t.Fatal(err)
 			}
+			failed++
 		}
-		wg.Wait()
-		for i, version := range versions {
-			if version < transactionTimeoutMinVersion {
-				t.Fatalf("question %d was not answered", i)
-			}
-		}
-	})
-
-	t.Run("set and taken back between the question and the repair", func(t *testing.T) {
-		for _, change := range []string{"ALTER DATABASE app RESET transaction_timeout", ownerCutsOff} {
-			changing := func(ctx context.Context, cmd []string, stdin string) (string, error) {
-				out, err := exec(ctx, cmd, stdin)
-				if isProbe(cmd) {
-					mustExec(t, owner, "SET transaction_timeout = 0")
-					mustExec(t, owner, change)
-				}
-				return out, err
-			}
-			if err := c.repair(t, changing); err != nil {
-				t.Fatalf("after %q: %v", change, err)
-			}
-		}
-	})
-
-	t.Run("no time limit and the largest one", func(t *testing.T) {
-		mustExec(t, owner, "SET transaction_timeout = 0")
-		for _, limit := range []string{"0", "2147483647"} {
-			mustExec(t, owner, "ALTER DATABASE app SET transaction_timeout = "+limit)
-			mustExec(t, owner, "ALTER ROLE "+customerOwner+" SET transaction_timeout = 1")
-			if err := c.askAndRepair(t, exec); err != nil {
-				t.Fatalf("limit %s: %v", limit, err)
-			}
-		}
-		mustExec(t, owner, "ALTER ROLE "+customerOwner+" RESET transaction_timeout")
-		mustExec(t, owner, ownerCutsOff)
-	})
-
-	t.Run("the owner cannot reach where the version is asked", func(t *testing.T) {
-		mustExec(t, owner, "SET transaction_timeout = 0")
-		for _, statement := range []string{
-			"ALTER DATABASE postgres SET transaction_timeout = 1",
-			"ALTER DATABASE template1 SET transaction_timeout = 1",
-			"ALTER ROLE postgres SET transaction_timeout = 1",
-			"ALTER ROLE ALL SET transaction_timeout = 1",
-		} {
-			if _, err := owner.Exec(statement); err == nil {
-				t.Errorf("the owner ran %q", statement)
-			}
-		}
-	})
-
-	// A first database may be named postgres, and then the owner owns it.
-	t.Run("the project database is postgres", func(t *testing.T) {
-		mustExec(t, c.admin, "ALTER DATABASE postgres OWNER TO "+customerOwner)
-		mustExec(t, owner, "SET transaction_timeout = 0")
-		mustExec(t, owner, "ALTER DATABASE postgres SET transaction_timeout = '1ms'")
-		failed := 0
-		for i := 0; i < ownerTimeoutRuns; i++ {
-			err := runSuperuserRoleSQL(context.Background(), exec, "postgres", "SELECT 1;")
-			if err != nil {
-				if !strings.Contains(err.Error(), "transaction timeout") {
-					t.Fatal(err)
-				}
-				failed++
-			}
-		}
-		if failed > 0 {
-			t.Fatalf("%d of %d repairs were cut off", failed, ownerTimeoutRuns)
-		}
-	})
+	}
+	if failed > 0 {
+		t.Fatalf("%d of %d repairs were cut off", failed, ownerTimeoutRuns)
+	}
 }
