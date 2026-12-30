@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -18,7 +19,7 @@ import (
 // working once it frees up.
 func TestEveryPasswordPathRefusesWhenTheGateIsFull(t *testing.T) {
 	password := testutil.FixturePassword("gate-path")
-	hash, err := auth.HashPassword(password)
+	hash, err := auth.HashPassword(context.Background(), password)
 	if err != nil {
 		t.Fatalf("seed hash: %v", err)
 	}

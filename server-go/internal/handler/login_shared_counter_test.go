@@ -56,6 +56,10 @@ type unreadableCounter struct{}
 
 var errCounterUnreadable = errors.New("counter unreadable")
 
+func (c unreadableCounter) Peek(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (unreadableCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{}, errCounterUnreadable
 }

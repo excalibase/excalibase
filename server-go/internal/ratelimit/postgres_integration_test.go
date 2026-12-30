@@ -289,3 +289,36 @@ func TestPostgresConcurrentFirstHitsOnNewKeysNeverErrorAndNeverExceedTheLimit(t 
 		}
 	}
 }
+
+func TestPostgresPeekReadsWithoutCounting(t *testing.T) {
+	counter := ratelimit.NewPostgres(sharedDB(t))
+	ctx := context.Background()
+	const key = "peek|office"
+	if res, err := counter.Peek(ctx, key, 1, time.Minute); err != nil || !res.Allowed {
+		t.Fatalf("no window yet: %+v %v", res, err)
+	}
+	if res, err := counter.Take(ctx, key, 1, time.Minute); err != nil || !res.Allowed {
+		t.Fatalf("peeking spent the budget: %+v %v", res, err)
+	}
+	if res, err := counter.Peek(ctx, key, 1, time.Minute); err != nil || res.Allowed || res.Hits != 1 {
+		t.Fatalf("spent: %+v %v", res, err)
+	}
+}
+
+// An address is free again when its window ends, not only when the sweep has
+// deleted the row (EXC-1419).
+func TestPostgresPeekAllowsAgainWhenTheWindowHasEnded(t *testing.T) {
+	counter := ratelimit.NewPostgres(sharedDB(t))
+	ctx := context.Background()
+	const key, window = "peek|window-over", 500 * time.Millisecond
+	if _, err := counter.Take(ctx, key, 1, window); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := counter.Peek(ctx, key, 1, window); err != nil || res.Allowed {
+		t.Fatalf("inside the window: %+v %v", res, err)
+	}
+	time.Sleep(window + 100*time.Millisecond)
+	if res, err := counter.Peek(ctx, key, 1, window); err != nil || !res.Allowed {
+		t.Fatalf("after the window: %+v %v", res, err)
+	}
+}

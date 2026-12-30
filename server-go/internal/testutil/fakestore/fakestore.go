@@ -606,6 +606,8 @@ func (s *Users) DeleteUser(_ context.Context, id string) error {
 }
 func (s *Users) UpdateUserPassword(context.Context, string, string) error { return nil }
 
+func (s *Users) RenewPasswordHash(context.Context, string, string, string) error { return nil }
+
 func (s *Users) ChangeUserPassword(context.Context, string, string, int64) (int64, error) {
 	return 0, nil
 }

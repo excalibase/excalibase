@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -77,9 +78,9 @@ func TestLoginHashesThePasswordEvenForAnUnknownIdentifier(t *testing.T) {
 	r, _, _ := identifierLoginRouter(t, 10)
 	calls := 0
 	original := verifyPassword
-	verifyPassword = func(password, hash, client string) (bool, error) {
+	verifyPassword = func(ctx context.Context, password, hash, client string) (bool, error) {
 		calls++
-		return original(password, hash, client)
+		return original(ctx, password, hash, client)
 	}
 	t.Cleanup(func() { verifyPassword = original })
 
@@ -125,13 +126,13 @@ func recordedLoginFrom(r chi.Router, ip, username, password string) *httptest.Re
 func holdSlotsFor(t *testing.T, client string, hold time.Duration) {
 	t.Helper()
 	original := verifyPassword
-	verifyPassword = func(password, hash, from string) (bool, error) {
+	verifyPassword = func(ctx context.Context, password, hash, from string) (bool, error) {
 		if from == client {
 			if err := auth.RunInPasswordGate(from, func() { time.Sleep(hold) }); err != nil {
 				return false, err
 			}
 		}
-		return original(password, hash, from)
+		return original(ctx, password, hash, from)
 	}
 	t.Cleanup(func() { verifyPassword = original })
 }
@@ -162,8 +163,9 @@ func floodFrom(r chi.Router, ip string, workers int) (stop func()) {
 // another address still gets in (EXC-749).
 func TestLoginFromAnotherAddressSucceedsDuringAFlood(t *testing.T) {
 	r, user, password := guardedLoginRouter(t, 1_000_000)
-	defer auth.ConfigurePasswordGate(4, 100*time.Millisecond)()
-	recordedLoginFrom(r, "203.0.113.1", "warm-up", "wrong-pass") // cold start of the cached dummy hash
+	// The quiet address waits for one check of the flooding one at most: they take turns.
+	defer auth.ConfigurePasswordGate(4, time.Second)()
+	recordedLoginFrom(r, "203.0.113.1", "warm-up", "wrong-pass")
 	holdSlotsFor(t, "203.0.113.1", 150*time.Millisecond)
 	defer floodFrom(r, "203.0.113.1", 32)()
 	time.Sleep(50 * time.Millisecond)
@@ -214,7 +216,7 @@ func TestBusyRefusalDoesNotTellARealAccountFromAnUnknownName(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, user, _ := guardedLoginRouter(t, 1_000_000)
 			defer auth.ConfigurePasswordGate(1, 20*time.Millisecond)()
-			recordedLoginFrom(r, prober, "warm-up", "wrong-pass") // cold start of the cached dummy hash
+			recordedLoginFrom(r, prober, "warm-up", "wrong-pass")
 			release := holdGateFull(t, holder)
 
 			const probes = 10

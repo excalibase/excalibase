@@ -47,6 +47,17 @@ func (m *Memory) Take(_ context.Context, key string, limit int, window time.Dura
 	return Result{Allowed: true, Hits: w.hits, WindowStart: w.opened}, nil
 }
 
+// Peek implements Counter.
+func (m *Memory) Peek(_ context.Context, key string, limit int, _ time.Duration) (Result, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.windows[key]
+	if !ok || w.expired(m.now()) {
+		return Result{Allowed: true}, nil
+	}
+	return Result{Allowed: w.hits < limit, Hits: w.hits, WindowStart: w.opened}, nil
+}
+
 // Refund implements Counter.
 func (m *Memory) Refund(_ context.Context, key string, windowStart time.Time) error {
 	m.mu.Lock()

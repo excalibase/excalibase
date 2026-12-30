@@ -152,6 +152,10 @@ type brokenCounter struct{}
 
 var errCounterDown = errors.New("counter down")
 
+func (c brokenCounter) Peek(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (brokenCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	// A result that looks allowed beside an error: the error must win.
 	return ratelimit.Result{Allowed: true, Hits: 1}, errCounterDown

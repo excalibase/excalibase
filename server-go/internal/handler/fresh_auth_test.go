@@ -46,7 +46,10 @@ func TestReauthenticate_AnAccountWithNoPasswordConfirmsByEmail(t *testing.T) {
 	f.h.SetPasswordless(&fakePasswordless{marked: map[string]bool{mfaUserID: true}})
 	checks := 0
 	original := verifyPassword
-	verifyPassword = func(password, hash, client string) (bool, error) { checks++; return original(password, hash, client) }
+	verifyPassword = func(ctx context.Context, password, hash, client string) (bool, error) {
+		checks++
+		return original(ctx, password, hash, client)
+	}
 	t.Cleanup(func() { verifyPassword = original })
 
 	byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{})
@@ -169,7 +172,7 @@ func TestReauthenticate_FailsClosed(t *testing.T) {
 	})
 	t.Run("an account that signs in only through a provider", func(t *testing.T) {
 		f := newMFAFixture(t)
-		hash, err := unusablePasswordHash()
+		hash, err := unusablePasswordHash(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,11 +244,11 @@ func TestReauthenticate_ABusyGateSpendsNoGuess(t *testing.T) {
 	f.h.auth.SetLoginSleep(func(context.Context, time.Duration) error { return nil })
 	original := verifyPassword
 	busy := true
-	verifyPassword = func(password, hash, client string) (bool, error) {
+	verifyPassword = func(ctx context.Context, password, hash, client string) (bool, error) {
 		if busy {
 			return false, auth.ErrBusy
 		}
-		return original(password, hash, client)
+		return original(ctx, password, hash, client)
 	}
 	t.Cleanup(func() { verifyPassword = original })
 	for n := 0; n < accountFreeFailures+defaultLoginAttempts+3; n++ {

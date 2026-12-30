@@ -37,7 +37,8 @@ ingress:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/proxy-body-size: "10m"
     nginx.ingress.kubernetes.io/limit-rps: "20"
-    nginx.ingress.kubernetes.io/limit-connections: "10"
+    # A sign-in may wait 10 s for its turn: an office behind one address holds one connection a person.
+    nginx.ingress.kubernetes.io/limit-connections: "200"
 
 resources:
   limits:
