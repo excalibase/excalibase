@@ -665,3 +665,56 @@ func TestPreviewRemoverWired_OnlyOnceItIsSet(t *testing.T) {
 		t.Fatal("not wired after SetPreviewRemover")
 	}
 }
+
+// A paused app is stopped by staff only while a deploy of it runs (EXC-1433): with none, and when the
+// deploys cannot be read, nothing about it changes.
+func TestStopApp_APausedAppIsTouchedOnlyWhileADeployOfItRuns(t *testing.T) {
+	unreadable := errors.New("the database is away")
+	for name, tc := range map[string]struct {
+		deploy  string
+		readErr error
+		stopped bool
+	}{
+		"no deploy":                  {},
+		"a finished deploy":          {deploy: apphost.DeployStatusSucceeded},
+		"a pending deploy":           {deploy: apphost.DeployStatusPending, stopped: true},
+		"a rolling deploy":           {deploy: apphost.DeployStatusRolling, stopped: true},
+		"a live canary":              {deploy: apphost.DeployStatusCanary, stopped: true},
+		"an aborted canary":          {deploy: apphost.DeployStatusAborted},
+		"a failed deploy":            {deploy: apphost.DeployStatusFailed},
+		"a superseded deploy":        {deploy: apphost.DeployStatusSuperseded},
+		"the deploys cannot be read": {deploy: apphost.DeployStatusRolling, readErr: unreadable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := pausedAppWithDeploy(t, tc.deploy)
+			f.deploys.listErr = tc.readErr
+
+			app, err := f.svc.StopApp(context.Background(), f.app.ProjectID, f.app.ID)
+
+			if !errors.Is(err, tc.readErr) {
+				t.Fatalf("StopApp = %v, want %v", err, tc.readErr)
+			}
+			if tc.readErr == nil && app.Status != apphost.StatusStopped {
+				t.Errorf("status = %q, want %q", app.Status, apphost.StatusStopped)
+			}
+			if got := f.kube.AppPaused[f.key()]; got != tc.stopped {
+				t.Errorf("workload scaled down = %v, want %v", got, tc.stopped)
+			}
+		})
+	}
+}
+
+// pausedAppWithDeploy is a paused app whose newest deploy has this status; "" is an app never deployed.
+func pausedAppWithDeploy(t *testing.T, status string) *lifecycleFixture {
+	t.Helper()
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	if status == "" {
+		return f
+	}
+	deploy := &apphost.Deploy{ID: "d1", AppID: f.app.ID, ProjectID: f.app.ProjectID, Status: apphost.DeployStatusPending}
+	if err := f.deploys.Create(deploy); err != nil {
+		t.Fatal(err)
+	}
+	f.deploys.deploys[0].Status = status
+	return f
+}

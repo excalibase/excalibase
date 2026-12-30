@@ -99,7 +99,8 @@ func (a *AdminConsole) Suspend(ctx context.Context, suspension adminconsole.Susp
 	})
 }
 
-// RecordSuspendedApps keeps the apps a suspension is about to stop, with their replicas.
+// RecordSuspendedApps keeps the apps a suspension is about to stop, with their replicas. On an account released
+// meanwhile a running app is not recorded: a row left behind would start it at a later release.
 func (a *AdminConsole) RecordSuspendedApps(ctx context.Context, userID string, apps []adminconsole.SuspendedApp) error {
 	return a.inTx(ctx, func(tx *sql.Tx) error {
 		return recordSuspendedApps(ctx, tx, userID, apps)
@@ -111,6 +112,7 @@ func recordSuspendedApps(ctx context.Context, tx *sql.Tx, userID string, apps []
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO abuse_suspension_apps (user_id, project_id, app_id, app_name, previous_replicas, container_id)
 			SELECT $1, $2, $3, $4, $5, a.container_id FROM apps a WHERE a.project_id = $2 AND a.id = $3
+				AND (a.status <> 'ACTIVE' OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = $1))
 			ON CONFLICT (user_id, project_id, app_id) DO UPDATE SET previous_replicas = EXCLUDED.previous_replicas, app_name = EXCLUDED.app_name`,
 			userID, app.ProjectID, app.AppID, app.AppName, app.PreviousReplicas); err != nil {
 			return fmt.Errorf("record app: %w", err)
@@ -230,8 +232,10 @@ func (a *AdminConsole) SuspendedApps(ctx context.Context, userID string) ([]admi
 	return out, rows.Err()
 }
 
+// ForgetSuspendedApp keeps the row while the account is suspended: a suspension made since needs it for its release.
 func (a *AdminConsole) ForgetSuspendedApp(ctx context.Context, userID, projectID, appID string) error {
-	_, err := a.db.ExecContext(ctx, `DELETE FROM abuse_suspension_apps WHERE user_id = $1 AND project_id = $2 AND app_id = $3`, userID, projectID, appID)
+	_, err := a.db.ExecContext(ctx, `DELETE FROM abuse_suspension_apps WHERE user_id = $1 AND project_id = $2 AND app_id = $3
+		AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = $1)`, userID, projectID, appID)
 	return err
 }
 

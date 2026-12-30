@@ -332,7 +332,7 @@ func (s *AppDeployService) underLease(ctx context.Context, projectID, appID stri
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return nil, err
 	}
-	release, err := s.holdAppForDeploy(ctx, projectID, appID)
+	release, err := s.holdAppToStart(ctx, projectID, appID)
 	if err != nil {
 		return nil, err
 	}
