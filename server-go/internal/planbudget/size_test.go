@@ -157,3 +157,13 @@ func TestARefusalCarriesTheWholeStepNotOnlyTheDimensionThatDidNotFit(t *testing.
 		t.Fatalf("the step is all of what was asked for, so a caller can tell whether it fits alone: %+v", refusal.Step)
 	}
 }
+
+func TestARefusalsCustomerSentenceIsWhatTheCallerReads(t *testing.T) {
+	var refusal *Refusal
+	if err := Decide(Size{CPUMilli: 1500}, Size{CPUMilli: 600}, freeBudget); !errors.As(err, &refusal) {
+		t.Fatalf("one over the plan: %v", err)
+	}
+	if got := refusal.CustomerSentence(); got != refusal.Error() || !strings.Contains(got, "CPU") {
+		t.Fatalf("the stored sentence is %q", got)
+	}
+}

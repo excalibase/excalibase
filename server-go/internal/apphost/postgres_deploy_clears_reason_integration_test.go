@@ -112,3 +112,52 @@ func TestPGDeployStore_ASwitchBackClearsWhyAStartWasRefused(t *testing.T) {
 		t.Errorf("after a switch back the app says %q", got)
 	}
 }
+
+// refuseAppWrites makes the database refuse every change of one app's row, as a full disk would.
+func refuseAppWrites(t *testing.T, appID string) {
+	t.Helper()
+	name := "refuse_" + appID
+	if _, err := sharedDB.Exec(`CREATE FUNCTION ` + name + `() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'no space left' USING ERRCODE = '53100'; END $$;
+		CREATE TRIGGER ` + name + ` BEFORE UPDATE ON apps FOR EACH ROW WHEN (OLD.id = '` + appID + `')
+		EXECUTE FUNCTION ` + name + `()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := sharedDB.Exec(`DROP FUNCTION ` + name + `() CASCADE`); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// The end of a deploy and the app's status are one write: when the second is refused the first is not kept, so
+// the deploy is still open and is ended by the next try.
+func TestPGDeployStore_ADeployWhoseAppCannotBeWrittenStaysOpen(t *testing.T) {
+	ensureProjects(t, "proj_reason_full", "proj_reason_full_can")
+	_, app := createdApp(t, "proj_reason_full", "app_reason_full")
+	_, canaryApp := createdApp(t, "proj_reason_full_can", "app_reason_full_can")
+	deploys := apphost.NewPostgresDeployStore(sharedDB)
+	deploy := sampleDeploy(app.ProjectID, app.ID, "dev-full")
+	if err := deploys.Create(deploy); err != nil {
+		t.Fatal(err)
+	}
+	canary := canaryDeploy(t, deploys, canaryApp.ProjectID, canaryApp.ID, "can-full")
+	refuseAppWrites(t, app.ID)
+	refuseAppWrites(t, canaryApp.ID)
+
+	if err := deploys.Finish(deploy.ID, apphost.DeployStatusSucceeded, "", time.Now(), apphost.StatusRunning); err == nil {
+		t.Error("the deploy ended although its app could not be written")
+	}
+	if ended, err := deploys.FinishCanary(canary.ID, apphost.DeployStatusSucceeded, "", time.Now(), apphost.StatusRunning); err == nil || ended {
+		t.Errorf("the canary ended although its app could not be written: %v, %v", ended, err)
+	}
+	for _, id := range []string{deploy.ID, canary.ID} {
+		var finished *time.Time
+		if err := sharedDB.QueryRow(`SELECT finished_at FROM app_deploys WHERE id = $1`, id).Scan(&finished); err != nil {
+			t.Fatal(err)
+		}
+		if finished != nil {
+			t.Errorf("deploy %s is recorded as ended", id)
+		}
+	}
+}
