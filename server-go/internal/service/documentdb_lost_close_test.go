@@ -71,18 +71,23 @@ func TestARemovalTheBusNeverTookIsToldByTheSync(t *testing.T) {
 			}
 			events.away, docs.raised = false, 0
 			h.syncAll(t)
-			if !events.toldToDrop() || docs.raised == 0 || h.closeNoted() {
-				t.Fatalf("events %v raised %d noted %v", events.kinds, docs.raised, h.closeNoted())
-			}
-			if h.recordedCollections() != h.declaredNow(t) || !events.bounded {
-				t.Fatalf("record %s bounded %v", h.recordedCollections(), events.bounded)
-			}
+			assertPaid(t, h, docs, events)
 			events.kinds, docs.raised = nil, 0
 			h.syncAll(t)
 			if events.closes() || docs.raised != 0 {
 				t.Fatalf("paid twice: events %v raised %d", events.kinds, docs.raised)
 			}
 		})
+	}
+}
+
+func assertPaid(t *testing.T, h *mongoUsersHarness, docs *versionedDocs, events *policyEvents) {
+	t.Helper()
+	if !events.toldToDrop() || docs.raised == 0 || h.closeNoted() {
+		t.Fatalf("events %v raised %d noted %v", events.kinds, docs.raised, h.closeNoted())
+	}
+	if h.recordedCollections() != h.declaredNow(t) || !events.bounded {
+		t.Fatalf("record %s bounded %v", h.recordedCollections(), events.bounded)
 	}
 }
 
