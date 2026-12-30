@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // The messages of the Postgres protocol that run a statement: a simple query, and an execute.
@@ -29,26 +28,36 @@ type Counter struct {
 	open  sync.Map
 	// gate makes a cut, Heal and letting a connection in happen one at a time.
 	gate   sync.Mutex
-	heals  int
 	loseAt atomic.Int64
-	mute   atomic.Bool
-	// losing ends the connections a moment after the answer was thrown away.
-	losing atomic.Pointer[time.Timer]
+	// muted is the connection whose next answer is thrown away, and ends the database.
+	muted atomic.Pointer[net.Conn]
 }
 
 // LoseAnswerAt lets the k-th statement reach the database and throws its answer away.
 func (c *Counter) LoseAnswerAt(k int64) { c.loseAt.Store(c.statements.Load() + k) }
 
 type mutedWriter struct {
-	io.Writer
-	c *Counter
+	client net.Conn
+	c      *Counter
 }
 
 func (m mutedWriter) Write(b []byte) (int, error) {
-	if m.c.mute.Load() {
+	if m.c.answerLost(m.client) {
 		return len(b), nil
 	}
-	return m.Writer.Write(b)
+	return m.client.Write(b)
+}
+
+// answerLost drops the database when client's is the answer to lose. The server has given it, so what the
+// statement did is done.
+func (c *Counter) answerLost(client net.Conn) bool {
+	c.gate.Lock()
+	defer c.gate.Unlock()
+	if at := c.muted.Load(); at == nil || *at != client {
+		return false
+	}
+	c.drop()
+	return true
 }
 
 // CutAt makes the database go away as the k-th statement from here is sent: every connection ends and
@@ -62,14 +71,10 @@ func (c *Counter) Cut() bool { return c.away.Load() }
 func (c *Counter) Heal() {
 	c.gate.Lock()
 	defer c.gate.Unlock()
-	c.heals++
 	// A cut still to come must not land on what runs after this.
-	if timer := c.losing.Swap(nil); timer != nil {
-		timer.Stop()
-	}
 	c.cutAt.Store(0)
 	c.loseAt.Store(0)
-	c.mute.Store(false)
+	c.muted.Store(nil)
 	c.away.Store(false)
 }
 
@@ -88,20 +93,6 @@ func (c *Counter) cutReached(n int64) bool {
 	}
 	c.drop()
 	return true
-}
-
-// loseSoon drops the database a moment from now, unless it is healed first.
-func (c *Counter) loseSoon() {
-	c.gate.Lock()
-	defer c.gate.Unlock()
-	heals := c.heals
-	c.losing.Store(time.AfterFunc(200*time.Millisecond, func() {
-		c.gate.Lock()
-		defer c.gate.Unlock()
-		if c.heals == heals {
-			c.drop()
-		}
-	}))
 }
 
 // letIn passes client on to the server, unless the database is away.
@@ -165,6 +156,7 @@ func Relay(t testing.TB, dsn string) (string, *Counter) {
 
 // forward passes the client's messages on, counting each before the server can answer it.
 func (c *Counter) forward(server io.Writer, client io.Reader) error {
+	conn, _ := client.(net.Conn)
 	// The first message has no type byte: a length, then the rest.
 	if err := copyMessage(server, client, nil); err != nil {
 		return err
@@ -180,8 +172,7 @@ func (c *Counter) forward(server io.Writer, client io.Reader) error {
 				return io.ErrClosedPipe
 			}
 			if at := c.loseAt.Load(); at != 0 && n == at {
-				c.mute.Store(true)
-				c.loseSoon()
+				c.muted.Store(&conn)
 			}
 		}
 		if err := copyMessage(server, client, kind); err != nil {

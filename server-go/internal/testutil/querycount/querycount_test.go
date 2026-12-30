@@ -124,3 +124,53 @@ func TestAConnectionMadeAfterHealIsNotClosedByTheCut(t *testing.T) {
 		}
 	}
 }
+
+// A lost answer is lost after the server has given it: however slow the server is, what the statement did is done.
+func TestTheAnswerIsLostOnlyOnceTheServerHasGivenIt(t *testing.T) {
+	const slow = 500 * time.Millisecond
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	done := make(chan struct{})
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := io.ReadFull(conn, make([]byte, len(message("", "s"))+len(message("Q", "insert")))); err != nil {
+			return
+		}
+		time.Sleep(slow)
+		close(done)
+		_, _ = conn.Write(message("C", "INSERT 0 1"))
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	relayed, relay := Relay(t, "postgres://u@"+listener.Addr().String()+"/db?sslmode=disable")
+	parsed, err := url.Parse(relayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := net.Dial("tcp", parsed.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	_ = client.SetDeadline(time.Now().Add(10 * time.Second))
+	relay.LoseAnswerAt(1)
+	// The first message of a connection has no type byte; the statement follows it.
+	if _, err := client.Write(append(message("", "s"), message("Q", "insert")...)); err != nil {
+		t.Fatal(err)
+	}
+	read, _ := io.ReadAll(client)
+	select {
+	case <-done:
+	default:
+		t.Error("the connection was dropped before the server had done the statement")
+	}
+	if len(read) != 0 || !relay.Cut() {
+		t.Errorf("the answer was to be lost: %q, cut=%v", read, relay.Cut())
+	}
+}

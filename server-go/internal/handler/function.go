@@ -1100,23 +1100,6 @@ func isVaultUnavailableError(err error) bool {
 		strings.Contains(msg, "fetch public key from vault")
 }
 
-// parseContentLength returns the request's Content-Length as an int64 if
-// present and valid. Avoids importing strconv into the hot path.
-func parseContentLength(v string) (int64, error) {
-	var n int64
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		if c < '0' || c > '9' {
-			return 0, fmt.Errorf("invalid content-length %q", v)
-		}
-		n = n*10 + int64(c-'0')
-		if n < 0 {
-			return 0, fmt.Errorf("content-length overflow")
-		}
-	}
-	return n, nil
-}
-
 // maxInvokeBodyBytes caps the request body forwarded to the runtime (1 MB).
 // Matches the Deno runtime's MAX_INVOKE_BODY; the Deno runtime will also
 // refuse larger payloads.
