@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/buildegress"
+	"github.com/excalibase/provisioning-poc/internal/httplimit"
 )
 
 type settings struct {
@@ -54,7 +55,7 @@ func newServer(egress settings) (*http.Server, error) {
 		return nil, err
 	}
 	proxy := &buildegress.Proxy{Policy: policy, Resolver: net.DefaultResolver, Log: log.Default()}
-	return &http.Server{Addr: egress.listen, Handler: proxy, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}, nil
+	return &http.Server{Addr: egress.listen, Handler: proxy, ReadHeaderTimeout: httplimit.HeaderTime, MaxHeaderBytes: httplimit.HeaderBytes, IdleTimeout: 2 * time.Minute}, nil
 }
 
 func main() {
