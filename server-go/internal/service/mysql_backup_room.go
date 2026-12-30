@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"log"
 	"time"
 
@@ -199,7 +200,10 @@ func anyPodWaitsForRoom(pods []corev1.Pod) bool {
 // it has nowhere to run.
 func (s *BackupService) TriggerRequestedBackup(ctx context.Context, projectID string) (map[string]interface{}, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 	if err := s.requireBackupRoom(ctx, inst); err != nil {

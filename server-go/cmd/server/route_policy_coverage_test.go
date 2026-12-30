@@ -294,6 +294,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	// authorization outcome under test.
 	deps.rlUnauth = custommw.RateLimit(custommw.PerIP, 1_000_000, time.Minute)
 	deps.rlStatus = custommw.RateLimit(custommw.PerIP, 1_000_000, time.Minute)
+	deps.rlProviderSignIn = custommw.RateLimit(custommw.PerIP, 1_000_000, time.Minute)
 	deps.rlAuthed = custommw.RateLimit(custommw.PerUser, 1_000_000, time.Minute)
 	deps.rlDataPlane = custommw.RateLimit(custommw.PerProjectAndUser, 1_000_000, time.Second)
 	// The mail budget is production's, because a test that raised it would
@@ -633,7 +634,7 @@ func TestStatusReadsKeepToTheirOwnBucket(t *testing.T) {
 
 	login := func() int {
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"nobody@example.test","password":"x"}`)))
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/auth/register", strings.NewReader(`{"username":"nobody@example.test","password":"x"}`)))
 		return w.Code
 	}
 	login()
@@ -669,7 +670,7 @@ func TestStatusReadsAreStillLimitedOnTheirOwn(t *testing.T) {
 
 // The credential routes stay on the strict credential bucket, whatever the status bucket allows.
 func TestCredentialRoutesStayOnTheCredentialBucket(t *testing.T) {
-	for _, route := range []string{"/api/auth/register", "/api/auth/login", "/api/auth/login/mfa"} {
+	for _, route := range []string{"/api/auth/register", "/api/auth/login/mfa"} {
 		t.Run(route, func(t *testing.T) {
 			instances := fakestore.NewInstances()
 			platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -38,9 +37,9 @@ func (s *ProvisioningService) admitDeleteNow(ctx context.Context, projectID stri
 	if err := s.checkDeletable(ctx, projectID, opts); err != nil {
 		return opts, err
 	}
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return opts, fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return opts, err
 	}
 	if err := s.checkExpectedLast(ctx, inst, opts); err != nil {
 		return opts, err

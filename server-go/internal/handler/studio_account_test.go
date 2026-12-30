@@ -143,7 +143,10 @@ func TestChangePassword_WeakNewPasswordSpendsNoCheck(t *testing.T) {
 	f := newAccountFixture(t)
 	checks := 0
 	original := verifyPassword
-	verifyPassword = func(password, hash, client string) (bool, error) { checks++; return original(password, hash, client) }
+	verifyPassword = func(ctx context.Context, password, hash, client string) (bool, error) {
+		checks++
+		return original(ctx, password, hash, client)
+	}
 	t.Cleanup(func() { verifyPassword = original })
 	w := f.call(http.MethodPost, accountPasswordPath, f.session, f.passwordBody(f.password, "short", "", false))
 	if w.Code != http.StatusBadRequest || checks != 0 {

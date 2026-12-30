@@ -77,7 +77,7 @@ func (s *AppDeployService) switchBackOnce(ctx context.Context, projectID, appID,
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return SwitchBackResult{}, err
 	}
-	release, err := s.holdAppForDeploy(ctx, projectID, appID)
+	release, err := s.holdAppToStart(ctx, projectID, appID)
 	if err != nil {
 		return SwitchBackResult{}, err
 	}

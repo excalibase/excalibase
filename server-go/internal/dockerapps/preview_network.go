@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"maps"
 	"slices"
 
@@ -321,6 +322,9 @@ func (r *Runtime) disconnectMembers(ctx context.Context, name string, inspect ne
 // leavePreviewDatabaseUnlessRead takes the database network down once no preview reads the database.
 func (r *Runtime) leavePreviewDatabaseUnlessRead(ctx context.Context, project string) error {
 	database, err := r.opts.Projects.NamespaceOf(project)
+	if errors.Is(err, storage.ErrReadFailed) {
+		return err
+	}
 	if err != nil {
 		return nil // a project that is gone has no database left to take off
 	}

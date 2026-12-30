@@ -343,6 +343,10 @@ func TestUnusableReplyIsUnavailableAndStaysCounted(t *testing.T) {
 
 type brokenCounter struct{ ratelimit.Counter }
 
+func (c brokenCounter) Peek(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (brokenCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{}, errors.New("platform database down")
 }

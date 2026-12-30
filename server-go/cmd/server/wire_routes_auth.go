@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -56,15 +58,25 @@ func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.
 	})
 }
 
+// What one address may have open at sign-in: as many as its places in the password
+// line, each with this long to send its body (EXC-1419).
+const (
+	signInsInProgressPerAddress = 200
+	signInBodyTime              = 10 * time.Second
+)
+
 // mountAuthRoutes mounts /api/auth (mixed public + authed).
 func mountAuthRoutes(r *chi.Mux, d *handlerDeps, sessions *handler.StudioSessionsHandler) {
 	r.Route("/api/auth", func(r chi.Router) {
 		authBody := custommw.LimitBody(custommw.AuthBodyLimit)
 		r.With(d.rlUnauth, authBody).Post("/register", d.authHandler.Register)
-		r.With(d.rlUnauth, authBody).Post("/login", d.authHandler.Login)
+		// Sign-in has no limit on all requests per address: the handler counts wrong passwords only (EXC-1419).
+		// Bodies are bounded in time and number before one is read.
+		held := custommw.LimitBodiesInProgress(signInsInProgressPerAddress, custommw.PerIP)
+		r.With(custommw.BodyDeadline(signInBodyTime), held, authBody).Post("/login", d.authHandler.Login)
 		r.With(d.rlUnauth, authBody).Post("/login/mfa", d.studioMFAHandler.CompleteLogin)
 		r.With(d.rlStatus).Get("/setup-status", d.authHandler.GetSetupStatus)
-		r.Route("/oauth", func(r chi.Router) { d.oauthHandler.Routes(r, d.rlUnauth) })
+		r.Route("/oauth", func(r chi.Router) { d.oauthHandler.Routes(r, d.rlProviderSignIn) })
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.WhoAmI)
 		mountSSHKeyRoutes(r, d)

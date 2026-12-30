@@ -441,6 +441,7 @@ func (h *ProvisioningHandler) PurgeBackups(w http.ResponseWriter, r *http.Reques
 	projectID := chi.URLParam(r, "projectId")
 	deleted, err := h.svc.PurgeBackups(r.Context(), projectID)
 	switch {
+	case writeIfCountFailed(w, err):
 	case errors.Is(err, service.ErrProjectNotFound):
 		httpError(w, safeError(err), http.StatusNotFound)
 	case errors.Is(err, service.ErrBackupsNotPendingDelete):

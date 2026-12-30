@@ -174,8 +174,11 @@ func (s *AppDomainService) Verify(ctx context.Context, projectID, appID, id stri
 		return nil, err
 	}
 	domain, err = s.domains.Get(projectID, appID, id)
-	if err != nil || domain == nil {
-		return nil, fmt.Errorf("read domain: %w", errors.Join(err, apphost.ErrDomainNotFound))
+	if err != nil {
+		return nil, storage.ReadFailed("the domain", err)
+	}
+	if domain == nil {
+		return nil, fmt.Errorf("read domain: %w", apphost.ErrDomainNotFound)
 	}
 	return s.view(app, domain)
 }

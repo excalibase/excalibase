@@ -67,9 +67,9 @@ var errPromotionNotMarked = errors.New("the replica is no longer marked as being
 // prepareMarkedPromotion prepares the promotion of a replica a resume found marked, and checks under the lease
 // that it still is: a run that ended while the resume waited for the lease must not start again.
 func (s *ProvisioningService) prepareMarkedPromotion(ctx context.Context, replicaID string) (*preparedPromotion, error) {
-	row, err := s.store.FindByProjectID(replicaID)
-	if err != nil || row == nil {
-		return nil, ErrProjectNotFound
+	row, err := foundProject(s.store, replicaID)
+	if err != nil {
+		return nil, err
 	}
 	prepared, err := s.preparePromotion(ctx, row.SourceProjectID, replicaID)
 	if err != nil {

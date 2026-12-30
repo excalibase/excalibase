@@ -203,7 +203,7 @@ func (h *StudioAccountHandler) RevertEmailChange(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	unusable, err := unusablePasswordHash()
+	unusable, err := unusablePasswordHash(r.Context())
 	if err != nil {
 		if errors.Is(err, auth.ErrBusy) {
 			writePasswordBusy(w, err)

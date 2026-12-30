@@ -820,12 +820,12 @@ func (p *PostgreSQLProvisioner) extractCredentials(ctx context.Context, namespac
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("secret %s not found (context cancelled): %w", secretName, ctx.Err())
+			return nil, fmt.Errorf("read secret %s (context cancelled): %w", secretName, ctx.Err())
 		case <-time.After(2 * time.Second):
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("secret %s not found: %w", secretName, err)
+		return nil, fmt.Errorf("read secret %s: %w", secretName, err)
 	}
 
 	dbName := string(secretData["dbname"])

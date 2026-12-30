@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"slices"
 	"strings"
 	"time"
@@ -192,7 +193,10 @@ func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string,
 		return nil, err
 	}
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 	versions := make([]string, 0, len(items))

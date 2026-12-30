@@ -307,7 +307,7 @@ func (s *Store) GetOrgMember(ctx context.Context, orgID, userID string) (*domain
 		 WHERE m.org_id = $1 AND m.user_id = $2`, orgID, userID,
 	).Scan(&m.OrgID, &m.UserID, &m.Role, &createdAt, &m.Email, &m.Username)
 	if err != nil {
-		return nil, fmt.Errorf("org member not found: %w", err)
+		return nil, readOrGone("org member", err)
 	}
 	if createdAt.Valid {
 		m.CreatedAt = &domain.FlexTime{Time: createdAt.Time}
@@ -471,7 +471,7 @@ func (s *Store) GetProjectMember(ctx context.Context, projectID, userID string) 
 		 WHERE `+memberOfProject+` AND m.user_id = $2`, projectID, userID,
 	).Scan(&m.ProjectID, &m.OrgID, &m.UserID, &m.Role, &createdAt, &m.Email, &m.Username)
 	if err != nil {
-		return nil, fmt.Errorf("project member not found: %w", err)
+		return nil, readOrGone("project member", err)
 	}
 	if createdAt.Valid {
 		m.CreatedAt = &domain.FlexTime{Time: createdAt.Time}
@@ -750,7 +750,7 @@ func (s *Store) scanOrg(row *sql.Row) (*domain.Org, error) {
 	var createdAt, updatedAt sql.NullTime
 	err := row.Scan(&org.ID, &org.Name, &org.Slug, &org.Tier, &org.OwnerID, &createdAt, &updatedAt)
 	if err != nil {
-		return nil, fmt.Errorf("org not found: %w", err)
+		return nil, readOrGone("org", err)
 	}
 	if createdAt.Valid {
 		org.CreatedAt = &domain.FlexTime{Time: createdAt.Time}
@@ -780,3 +780,12 @@ func (s *Store) scanOrgRow(rows *sql.Rows, extra ...any) (*domain.Org, error) {
 }
 
 var _ membership.AttachedOrgLister = (*Store)(nil)
+
+// readOrGone is the error of a read of one record: "not found" only when the
+// database answered that there is none.
+func readOrGone(what string, err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%s not found: %w", what, err)
+	}
+	return storage.ReadFailed(what, err)
+}

@@ -215,6 +215,7 @@ func TestEveryRefusalTheWaitingFormWordsHasASentence(t *testing.T) {
 		"planbudget.Refusal":     creditUsedUp(),
 		"storage.ErrPoolBusy":    storage.ErrPoolBusy,
 		"storage.ErrProjectBusy": storage.ErrProjectBusy,
+		"storage.ErrReadFailed":  storage.ReadFailed("the app", errors.New("no answer")),
 		"apphost.ErrAppBusy":     apphost.ErrAppBusy, "apphost.ErrAppStatusConflict": apphost.ErrAppStatusConflict,
 		"apphost.ErrAppVersionConflict": apphost.ErrAppVersionConflict, "apphost.ErrPreviewsRemain": apphost.ErrPreviewsRemain,
 		"apphost.ErrDiskAbovePlan": apphost.ErrDiskAbovePlan, "apphost.ErrLocalRegistryNeedsDigest": apphost.ErrLocalRegistryNeedsDigest,

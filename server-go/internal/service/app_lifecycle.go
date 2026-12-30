@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -56,6 +57,21 @@ func (s *AppDeployService) holdAppForDeploy(ctx context.Context, projectID, appI
 	return s.holdAppQueued(ctx, projectID, appID, OperationDeploy, s.deployLeaseWait)
 }
 
+// holdAppToStart is holdAppForDeploy for a request that starts copies: the start
+// check is asked again once the lease is held, so a suspension that stopped the
+// app while the request waited still holds.
+func (s *AppDeployService) holdAppToStart(ctx context.Context, projectID, appID string) (func(), error) {
+	release, err := s.holdAppForDeploy(ctx, projectID, appID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkStart(ctx, projectID); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
 // holdAppForLifecycle queues a pause, resume or deletion behind whatever holds
 // the app, so a short read such as a disk measurement does not refuse it.
 func (s *AppDeployService) holdAppForLifecycle(ctx context.Context, projectID, appID string, op ProjectOperation) (func(), error) {
@@ -89,11 +105,33 @@ func (s *AppDeployService) PauseApp(ctx context.Context, projectID, appID string
 // StopApp is PauseApp for a suspension (EXC-845): it also takes an app whose
 // first deploy or resume is still rolling out, which holds pods before it
 // reads ACTIVE and would converge to running after the suspension. A user's
-// pause still refuses those; the rollout is not theirs to cut short.
+// pause still refuses those; the rollout is not theirs to cut short. A paused
+// app is taken only while a deploy of it runs or a canary of it is live: the
+// stop ends that deploy or canary.
 func (s *AppDeployService) StopApp(ctx context.Context, projectID, appID string) (*apphost.App, error) {
-	s.forgetDeletionMark(projectID, appID)
-	return s.pause(ctx, projectID, appID, append([]string{apphost.StatusCreated, apphost.StatusResuming}, pausableStatuses...), nil)
+	from := append([]string{apphost.StatusCreated, apphost.StatusResuming, apphost.StatusStopped}, pausableStatuses...)
+	app, err := s.pause(ctx, projectID, appID, from, func(app *apphost.App) error {
+		if app.Status == apphost.StatusStopped {
+			latest, err := s.deploys.GetLatest(projectID, appID)
+			if err != nil {
+				return fmt.Errorf("look up the newest deploy: %w", err)
+			}
+			if latest == nil || (!isUnfinished(latest.Status) && latest.Status != apphost.DeployStatusCanary) {
+				s.endLeftRecord(app) // suspended is a reason of its own to stay paused
+				return errNothingToStop
+			}
+		}
+		s.forgetDeletionMark(projectID, appID)
+		return nil
+	})
+	if errors.Is(err, errNothingToStop) {
+		return app, nil
+	}
+	return app, err
 }
+
+// errNothingToStop: the app is paused and no deploy of it runs, so its record is left as it is.
+var errNothingToStop = errors.New("the app is paused and no deploy of it runs")
 
 var pausableStatuses = []string{apphost.StatusRunning, apphost.StatusFailed, apphost.StatusPausing}
 
@@ -136,7 +174,7 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, f
 	if err == nil && admit != nil {
 		err = admit(app)
 	}
-	if err != nil || app.Status == apphost.StatusStopped {
+	if err != nil || (app.Status == apphost.StatusStopped && !slices.Contains(from, app.Status)) {
 		return app, err
 	}
 	namespace, err := s.namespaceFor(projectID)
@@ -179,6 +217,10 @@ func (s *AppDeployService) ResumeApp(ctx context.Context, projectID, appID, acto
 		return nil, err
 	}
 	defer release()
+	// Asked again under the lease: a suspension that stopped this app meanwhile must hold.
+	if err := s.checkStart(ctx, projectID); err != nil {
+		return nil, err
+	}
 
 	app, err := s.lookupApp(projectID, appID)
 	if err != nil || app.Status == apphost.StatusRunning {
