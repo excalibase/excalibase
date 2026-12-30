@@ -158,6 +158,7 @@ func writeTemplateError(w http.ResponseWriter, err error) {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "confirm_private_network", "status": http.StatusConflict})
 	case errors.As(err, &incomplete):
 		log.Printf("template deploy: rollback incomplete: %v", err)
+		custommw.KeepAnswer(w)
 		httpError(w, "the template was not deployed and could not remove "+strings.Join(incomplete.Remaining, ", ")+"; delete them and deploy again", http.StatusInternalServerError)
 	case errors.As(err, &failed):
 		log.Printf("template deploy: rolled back: %v", err)

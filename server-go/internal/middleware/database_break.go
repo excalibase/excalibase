@@ -7,32 +7,48 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/excalibase/provisioning-poc/internal/dbconn"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
+	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
 )
 
 // brokenRetryAfterSeconds is when to ask again after a database break.
 const brokenRetryAfterSeconds = "5"
 
-// errBrokenDatabase carries domain.MsgNotJudged in the shape of the other refusals.
-const errBrokenDatabase = `{"code":"unavailable","error":"` + domain.MsgNotJudged + `","status":503}` + "\n"
+// The two answers over a break, in the shape of the other refusals. A read is
+// asked to try again; anything else may have been saved before the break.
+const (
+	errBrokenRead  = `{"code":"unavailable","error":"` + domain.MsgNotJudged + `","status":503}` + "\n"
+	errBrokenWrite = `{"code":"unavailable","error":"` + dbconn.Lost + `","status":503}` + "\n"
+)
+
+// keepAnswerHeader marks an answer for TryAgainWhenDatabaseBreaks alone; it is never sent.
+const keepAnswerHeader = "X-Keep-Answer-Over-A-Break"
+
+// KeepAnswer keeps this answer over a database break: its sentence is ours and
+// tells the caller what is left for them to clean up or check.
+func KeepAnswer(w http.ResponseWriter) { w.Header().Set(keepAnswerHeader, "1") }
 
 // rewrittenOnBreak are the answers a broken read or write was seen to turn into.
 var rewrittenOnBreak = []int{http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable}
 
 // TryAgainWhenDatabaseBreaks answers an error given while a connection to the
-// platform database broke as 503 "try again", whatever the handler made of it
-// (EXC-1447): its status and its text then say nothing true about the request,
-// and may carry our database's address. breaks counts the breaks.
+// platform database broke as 503, whatever the handler made of it (EXC-1447):
+// its status and its text then say nothing true about the request, and may
+// carry our database's address. Only a GET or HEAD is told to try again.
+// breaks counts the breaks.
 func TryAgainWhenDatabaseBreaks(breaks func() uint64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(&breakWriter{ResponseWriter: w, breaks: breaks, before: breaks()}, r)
+			next.ServeHTTP(&breakWriter{ResponseWriter: w, request: r, breaks: breaks, before: breaks()}, r)
 		})
 	}
 }
 
 type breakWriter struct {
 	http.ResponseWriter
+	request           *http.Request
 	breaks            func() uint64
 	before            uint64
 	started, replaced bool
@@ -44,20 +60,47 @@ func (w *breakWriter) WriteHeader(code int) {
 	}
 	// An informational status is not the answer.
 	w.started = code >= http.StatusOK
+	header := w.Header()
+	kept := header.Get(keepAnswerHeader) != ""
+	header.Del(keepAnswerHeader)
 	if !slices.Contains(rewrittenOnBreak, code) || w.breaks() == w.before {
 		w.ResponseWriter.WriteHeader(code)
 		return
 	}
+	w.log(code, kept)
+	if kept {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	w.replaced = true
-	log.Printf("ERROR: the platform database broke during a request; its %d is answered 503", code)
+	w.replace()
+}
+
+// log names the request and the cause. The path goes without its query, which
+// can hold a signature or a token.
+func (w *breakWriter) log(code int, kept bool) {
+	outcome := "is answered 503"
+	if kept {
+		outcome = "keeps its own words"
+	}
+	log.Printf("ERROR: the platform database broke during a request; its %d %s: method=%s path=%s last_connection_error=%s",
+		code, outcome, logsafe.Value(w.request.Method), logsafe.Value(w.request.URL.Path), logsafe.Value(pgkeepalive.LastBreak()))
+}
+
+func (w *breakWriter) replace() {
 	header := w.Header()
 	header.Del("Content-Length")
 	header.Del("Content-Encoding")
+	header.Del(headerRetryAfter)
 	header.Set(headerContentType, jsonContentType)
-	header.Set(headerRetryAfter, brokenRetryAfterSeconds)
+	body := errBrokenWrite
+	if method := w.request.Method; method == http.MethodGet || method == http.MethodHead {
+		header.Set(headerRetryAfter, brokenRetryAfterSeconds)
+		body = errBrokenRead
+	}
 	w.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)
 	// A caller that is gone gets nothing either way.
-	_, _ = w.ResponseWriter.Write([]byte(errBrokenDatabase))
+	_, _ = w.ResponseWriter.Write([]byte(body))
 }
 
 func (w *breakWriter) Write(b []byte) (int, error) {

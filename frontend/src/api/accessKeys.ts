@@ -86,7 +86,7 @@ export function useExpireAccessKey() {
 }
 
 interface HttpFailure {
-  response?: { status?: number; data?: { error?: string }; headers?: Record<string, string> };
+  response?: { status?: number; data?: { code?: string; error?: string }; headers?: Record<string, string> };
 }
 
 // The server words its own 409 refusals plainly (two keys held, about to
@@ -99,6 +99,8 @@ export function keyErrorText(err: unknown, fallback: string): string {
     const when = Number.isInteger(wait) && wait > 0 ? countOf(wait, 'second') : 'a minute';
     return `Too many requests. Wait ${when}, then try again.`;
   }
+  // Over a break of the platform database the key may have been saved: the server's words say to look (EXC-1447).
+  if (response?.status === 503 && response.data?.code === 'unavailable') return sent || fallback;
   if (response?.status === 503) return 'Access keys are unavailable on this server right now. Try again later.';
   return sent || fallback;
 }

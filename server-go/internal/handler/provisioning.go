@@ -422,6 +422,7 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 	case errors.As(err, &lastBackup):
 		writeJSONStatus(w, http.StatusConflict, map[string]interface{}{"error": lastBackup.Text, "code": codeLastBackupFailed})
 	case errors.Is(err, service.ErrDeletionStopFailed):
+		custommw.KeepAnswer(w)
 		httpError(w, errDeletionStopFailed, http.StatusInternalServerError)
 	case errors.Is(err, storage.ErrProjectBusy):
 		httpError(w, "project is busy: "+busyState(err)+"; retry when it settles", http.StatusConflict)
