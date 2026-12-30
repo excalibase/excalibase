@@ -63,10 +63,40 @@ func largeBodyFor(method, path string) (largeBody, bool) {
 	return largeBody{}, false
 }
 
-// answersOwnOrigins are the end-user routes: they answer a browser with their own CORS and their own, smaller,
-// limits, so this leaves the answering to them.
-func answersOwnOrigins(path string) bool {
-	return strings.HasPrefix(path, "/functions/v1/") || strings.HasPrefix(path, "/storage/v1/")
+// The end-user routes answer a browser with their own CORS and their own, smaller, limits, so BoundBody only
+// caps them and leaves the answering to them.
+const (
+	publicFunctionsPrefix = "/functions/v1/"
+	appStoragePrefix      = "/storage/v1/"
+)
+
+// bodyRule is what one request's body is held to.
+type bodyRule struct {
+	limit int64
+	// readHere is whether a signed-in caller's body is read before the handler runs.
+	readHere bool
+	// ownAnswer is a route that writes its own refusal.
+	ownAnswer bool
+}
+
+func bodyRuleFor(method, path string) bodyRule {
+	own := strings.HasPrefix(path, publicFunctionsPrefix) || strings.HasPrefix(path, appStoragePrefix)
+	rule := bodyRule{limit: SchemaBodyLimit, readHere: true, ownAnswer: own}
+	if listed, ok := largeBodyFor(method, path); ok {
+		rule.limit, rule.readHere = listed.limit, listed.readHere
+	}
+	return rule
+}
+
+// readers holds, for each limit that is read ahead, the handler that reads the whole body first.
+func readers(next http.Handler) map[int64]http.Handler {
+	read := map[int64]http.Handler{SchemaBodyLimit: LimitBody(SchemaBodyLimit)(next)}
+	for _, listed := range largeBodies {
+		if listed.readHere {
+			read[listed.limit] = LimitBody(listed.limit)(next)
+		}
+	}
+	return read
 }
 
 // BoundBody holds every route to SchemaBodyLimit, or to its own limit in largeBodies. A signed-in caller's body
@@ -74,33 +104,22 @@ func answersOwnOrigins(path string) bool {
 // it. A route's own smaller limit still applies behind this.
 func BoundBody(signedIn func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		// One wrapper for each limit that is read here.
-		read := map[int64]http.Handler{SchemaBodyLimit: LimitBody(SchemaBodyLimit)(next)}
-		for _, listed := range largeBodies {
-			if listed.readHere {
-				read[listed.limit] = LimitBody(listed.limit)(next)
-			}
-		}
+		read := readers(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Body == nil || r.Body == http.NoBody {
 				next.ServeHTTP(w, r)
 				return
 			}
-			listed, isLarge := largeBodyFor(r.Method, r.URL.Path)
-			limit := SchemaBodyLimit
-			if isLarge {
-				limit = listed.limit
-			}
-			own := answersOwnOrigins(r.URL.Path)
-			if !own && r.ContentLength > limit {
-				refuseOversizedBody(w, limit)
+			rule := bodyRuleFor(r.Method, r.URL.Path)
+			if !rule.ownAnswer && r.ContentLength > rule.limit {
+				refuseOversizedBody(w, rule.limit)
 				return
 			}
-			if !own && (!isLarge || listed.readHere) && signedIn(r) {
-				read[limit].ServeHTTP(w, r)
+			if !rule.ownAnswer && rule.readHere && signedIn(r) {
+				read[rule.limit].ServeHTTP(w, r)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			r.Body = http.MaxBytesReader(w, r.Body, rule.limit)
 			next.ServeHTTP(w, r)
 		})
 	}

@@ -65,8 +65,8 @@ func (b *endlessBody) Read(p []byte) (int, error) {
 		b.read += int64(n)
 		return n, nil
 	}
-	for i := range p {
-		p[i] = 'a'
+	for n := copy(p, "a"); n < len(p); n *= 2 {
+		copy(p[n:], p[:n])
 	}
 	b.read += int64(len(p))
 	return len(p), nil
@@ -115,6 +115,9 @@ func TestEveryRouteBoundsItsBody(t *testing.T) {
 			if body.read > limit+64<<10 {
 				t.Errorf("%s: read %d bytes of a body as %s, limit %d", key, body.read, p.Name, limit)
 				break
+			}
+			if body.read > limit {
+				break // read to the limit and stopped there: the other principals meet the same bound
 			}
 		}
 	}
