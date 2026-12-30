@@ -89,14 +89,14 @@ func sendBody(h *policyHarness, method, path, token string, body *endlessBody, l
 	return w
 }
 
-func signedInToken(t *testing.T, principals []principal) string {
+func signedInToken(t *testing.T, principals []principal, name string) string {
 	t.Helper()
 	for _, p := range principals {
-		if p.Name == "platformAdmin" {
+		if p.Name == name {
 			return p.token
 		}
 	}
-	t.Fatal("no platform admin among the principals")
+	t.Fatalf("no %s among the principals", name)
 	return ""
 }
 
@@ -122,9 +122,10 @@ func TestEveryRouteBoundsItsBody(t *testing.T) {
 
 func TestATooLargeBodyIsRefusedWith413(t *testing.T) {
 	harness, principals := policyRouter(t)
-	token := signedInToken(t, principals)
+	token := signedInToken(t, principals, "platformAdmin")
 	for _, key := range mountedRoutes(t, harness.router) {
-		if _, large := allowedBody(key.Method, key.Pattern); large || answersOwnOrigins(key.Pattern) {
+		// A preflight is answered by CORS before anything could read it; the walk above still holds it to the limit.
+		if _, large := allowedBody(key.Method, key.Pattern); large || answersOwnOrigins(key.Pattern) || key.Method == http.MethodOptions {
 			continue
 		}
 		path := matrixRequestPath(key.Pattern)
@@ -143,7 +144,7 @@ func TestATooLargeBodyIsRefusedWith413(t *testing.T) {
 
 func TestLargeBodyRoutesKeepTheirLimit(t *testing.T) {
 	harness, principals := policyRouter(t)
-	token := signedInToken(t, principals)
+	token := signedInToken(t, principals, "platformAdmin")
 	used := map[string]bool{}
 	for _, key := range mountedRoutes(t, harness.router) {
 		limit, large := allowedBody(key.Method, key.Pattern)
@@ -151,6 +152,9 @@ func TestLargeBodyRoutesKeepTheirLimit(t *testing.T) {
 			continue
 		}
 		used[key.Method+" "+key.Pattern], used[key.Pattern] = true, true
+		if key.Method == http.MethodOptions {
+			continue
+		}
 		path := matrixRequestPath(key.Pattern)
 		at := sendBody(harness, key.Method, path, token, &endlessBody{most: 1 << 10}, limit)
 		if at.Code == http.StatusRequestEntityTooLarge {
@@ -193,5 +197,20 @@ func TestABodyWithoutASignInIsNotRead(t *testing.T) {
 	w := sendBody(harness, http.MethodPost, "/api/auth/tokens/", "", body, -1)
 	if w.Code != http.StatusUnauthorized || body.read != 0 {
 		t.Errorf("got %d after reading %d bytes, want 401 and nothing read", w.Code, body.read)
+	}
+}
+
+// The migration routes have no limit of their own behind the list, so a body that does not declare its length
+// has to get the same 413 there too.
+func TestAMigrationOverItsLimitWithNoDeclaredLengthIsRefusedWith413(t *testing.T) {
+	harness, principals := policyRouter(t)
+	token := signedInToken(t, principals, "orgDeveloper")
+	const limit = 10 << 20
+	for _, tail := range []string{"", "pending"} {
+		path := "/api/provision/" + matrixProjectA + "/migrations/" + tail
+		w := sendBody(harness, http.MethodPost, path, token, &endlessBody{most: limit + 1}, -1)
+		if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), strconv.Itoa(limit)) {
+			t.Errorf("%s: got %d %.120s, want 413 naming the limit", path, w.Code, w.Body.String())
+		}
 	}
 }

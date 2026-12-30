@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -26,7 +27,7 @@ const (
 	// maxScheduleOps caps the calls one mutation or action records at once.
 	maxScheduleOps = 1000
 	// maxScheduleBody bounds the request before any op is read.
-	maxScheduleBody = 8 << 20
+	maxScheduleBody = middleware.ScheduleBodyLimit
 )
 
 type scheduleOp struct {
