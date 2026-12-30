@@ -149,7 +149,8 @@ func ownerTimeoutSuite(t *testing.T, start func(*testing.T) *rolePostgres) {
 
 	t.Run("two at once", func(t *testing.T) {
 		var wg sync.WaitGroup
-		versions := make([]int, 2*ownerTimeoutRuns)
+		// Cut off only now and then, so asked often enough to meet it.
+		versions := make([]int, 6*ownerTimeoutRuns)
 		for i := range versions {
 			wg.Add(1)
 			go func(i int) {
