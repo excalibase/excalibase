@@ -243,6 +243,8 @@ everything the lower ones do.
 | DeveloperAccess | `CheckLiveCollections`, `Write` |
 | AdminAccess | `DeclareCollections`, `ListUsers`, `ManageUsers`, `SetRealtime` |
 
+The live check (`documentdb/live-check`) needs `documentdb:CheckLiveCollections`, not `documentdb:ListDeclaredCollections`: a custom policy that allows or denies it names the new action.
+
 ### schema
 
 | Lowest policy | Actions |
