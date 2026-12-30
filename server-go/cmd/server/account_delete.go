@@ -60,7 +60,7 @@ func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
 	pg.SetLease(accountDeleteLease(a.cfg.PauseTimeout))
 	mailer := handler.NewAccountDeletionMailer(a.mail, a.cfg.StudioURL, a.cfg.EmailProductName)
 	deps := accountdelete.Deps{Store: pg, Projects: projectLifecycle{prov: a.provSvc, store: a.store}, Notifier: mailer,
-		Auditor: accountdelete.NewAuditLog(a.sqlStore)}
+		Auditor: accountdelete.NewAuditLog(a.sqlStore), HandOver: pg}
 	deps = stuckReporting(deps, pg, mailer, a.alerts, func() service.AlertNotifier { return adminAlertNotifier(a.cfg, a.sqlStore, a.mail, a.alerts) })
 	if a.mfa != nil {
 		deps.ForgetMFA = a.mfa.Forget

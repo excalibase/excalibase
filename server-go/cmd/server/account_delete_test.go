@@ -64,6 +64,14 @@ func matrixAccountDelete() accountDeleteParts {
 	return accountDeleteParts{handler: handler.NewAccountDeleteHandler(emptyAccountDeletion{}), stuckAccounts: noStuckAccounts{}}
 }
 
+func (emptyAccountDeletion) HandOverChoice(context.Context, string, string) (*accountdelete.HandOverChoice, error) {
+	return &accountdelete.HandOverChoice{}, nil
+}
+
+func (emptyAccountDeletion) HandOverStuck(context.Context, string, string, string, string) (*accountdelete.Transfer, error) {
+	return &accountdelete.Transfer{}, nil
+}
+
 // The deletion keeps a project it began stopping as queued only on the stop's own failure.
 func TestScheduleError_MarksOnlyAStopThatFailedPartWay(t *testing.T) {
 	stopFailed := fmt.Errorf("%w: backup timed out", service.ErrDeletionStopFailed)

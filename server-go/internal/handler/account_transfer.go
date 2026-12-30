@@ -57,7 +57,7 @@ func (h *AccountDeleteHandler) TransferOwnership(w http.ResponseWriter, r *http.
 		writeTransferError(w, err)
 		return
 	}
-	h.auditTransfer(r, user.ID, moved, body.UserID)
+	h.auditTransfer(r, user.ID, moved, map[string]string{"to": body.UserID})
 	if h.notifier != nil {
 		h.notifier.OwnershipTransferred(moved)
 	}
@@ -89,12 +89,12 @@ func writeTransferError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (h *AccountDeleteHandler) auditTransfer(r *http.Request, actorID string, moved *accountdelete.Transfer, toUserID string) {
+func (h *AccountDeleteHandler) auditTransfer(r *http.Request, actorID string, moved *accountdelete.Transfer, what map[string]string) {
 	if h.audit == nil {
 		return
 	}
 	now := time.Now()
-	details, err := json.Marshal(map[string]string{"to": toUserID})
+	details, err := json.Marshal(what)
 	if err != nil {
 		log.Printf(auditFailureFormat, auditActionTransfer, actorID, err)
 		return

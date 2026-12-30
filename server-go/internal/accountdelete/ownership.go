@@ -62,6 +62,21 @@ func (s *PostgresStore) SetOwnerGrant(grant OwnerGrant) { s.grantOwner = grant }
 
 // TransferOwnership makes another active member of the org its accountable owner, and an Owner.
 func (s *PostgresStore) TransferOwnership(ctx context.Context, orgID, fromUserID, toUserID string) (*Transfer, error) {
+	return s.transfer(ctx, transfer{orgID: orgID, from: fromUserID, to: toUserID, caller: fromUserID})
+}
+
+// transfer is one hand over, whoever asks for it: the owner, or staff for a stuck deletion (EXC-1324).
+type transfer struct {
+	orgID, from, to string
+	// caller is whose sign-in is held while it happens.
+	caller string
+	// forOwner runs the Owner grant as the old owner when somebody else asks.
+	forOwner bool
+	// also is what one way in adds, run with the org locked and before the owner moves.
+	also func(context.Context, *sql.Tx) error
+}
+
+func (s *PostgresStore) transfer(ctx context.Context, t transfer) (*Transfer, error) {
 	if s.grantOwner == nil {
 		return nil, errNoOwnerGrant
 	}
@@ -71,48 +86,73 @@ func (s *PostgresStore) TransferOwnership(ctx context.Context, orgID, fromUserID
 	}
 	defer func() { _ = tx.Rollback() }()
 	// The caller's row first, as in every write of access: a change of their sign-in waits or is seen below.
-	if err := credgen.Hold(ctx, tx, fromUserID); err != nil {
-		return nil, fmt.Errorf("hold the old owner: %w", err)
+	if err := credgen.Hold(ctx, tx, t.caller); err != nil {
+		return nil, fmt.Errorf("hold the caller: %w", err)
 	}
-	moved := &Transfer{OrgID: orgID}
+	moved, err := judgeTransfer(ctx, tx, t)
+	if err != nil {
+		return nil, err
+	}
+	if t.also != nil {
+		if err := t.also(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.moveOwner(ctx, tx, t, moved); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit transfer: %w", err)
+	}
+	return moved, nil
+}
+
+// judgeTransfer locks the org and refuses what no hand over may do.
+func judgeTransfer(ctx context.Context, tx *sql.Tx, t transfer) (*Transfer, error) {
+	moved := &Transfer{OrgID: t.orgID}
 	var ownerID string
-	err = tx.QueryRowContext(ctx, lockOrgOwnerSQL, orgID).Scan(&moved.OrgName, &ownerID)
+	err := tx.QueryRowContext(ctx, lockOrgOwnerSQL, t.orgID).Scan(&moved.OrgName, &ownerID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrOrgNotFound
 	case err != nil:
 		return nil, fmt.Errorf("read org: %w", err)
-	case ownerID != fromUserID:
+	case ownerID != t.from:
 		return nil, ErrNotAccountableOwner
-	case toUserID == fromUserID:
+	case t.to == t.from:
 		return nil, ErrTargetNotEligible
 	}
-	if err := refuseHeldOwnership(ctx, tx, fromUserID, time.Now()); err != nil {
+	if err := refuseHeldOwnership(ctx, tx, t.from, time.Now()); err != nil {
 		return nil, err
 	}
-	err = tx.QueryRowContext(ctx, targetMemberSQL, orgID, toUserID).Scan(&moved.ToEmail)
+	err = tx.QueryRowContext(ctx, targetMemberSQL, t.orgID, t.to).Scan(&moved.ToEmail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTargetNotEligible
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read new owner: %w", err)
 	}
-	if err := s.grantOwner(ctx, tx, storage.MemberChange{OrgID: orgID, ActorID: fromUserID, UserID: toUserID}); err != nil {
-		return nil, grantRefusal(err)
-	}
-	if err := tx.QueryRowContext(ctx, userEmailSQL, fromUserID).Scan(&moved.FromEmail); err != nil {
-		return nil, fmt.Errorf("read old owner: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, moveOwnerSQL, orgID, toUserID); err != nil {
-		return nil, fmt.Errorf("move owner: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, recordTransferSQL, orgID, fromUserID, time.Now().UTC()); err != nil {
-		return nil, fmt.Errorf("record transfer: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit transfer: %w", err)
-	}
 	return moved, nil
+}
+
+func (s *PostgresStore) moveOwner(ctx context.Context, tx *sql.Tx, t transfer, moved *Transfer) error {
+	grantCtx := ctx
+	if t.forOwner {
+		grantCtx = credgen.Unchecked(ctx)
+	}
+	if err := s.grantOwner(grantCtx, tx, storage.MemberChange{OrgID: t.orgID, ActorID: t.from, UserID: t.to}); err != nil {
+		return grantRefusal(err)
+	}
+	if err := tx.QueryRowContext(ctx, userEmailSQL, t.from).Scan(&moved.FromEmail); err != nil {
+		return fmt.Errorf("read old owner: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, moveOwnerSQL, t.orgID, t.to); err != nil {
+		return fmt.Errorf("move owner: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, recordTransferSQL, t.orgID, t.from, time.Now().UTC()); err != nil {
+		return fmt.Errorf("record transfer: %w", err)
+	}
+	return nil
 }
 
 func refuseHeldOwnership(ctx context.Context, tx *sql.Tx, userID string, now time.Time) error {

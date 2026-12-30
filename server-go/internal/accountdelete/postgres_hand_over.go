@@ -1,0 +1,124 @@
+package accountdelete
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/lib/pq"
+)
+
+const (
+	// The deletions the stuck list shows as past their cancel link (postgres_stuck.go): a cancel needs due_at
+	// ahead or an owed link, so none of these can still be taken back.
+	stuckDeletionWhere = ` FROM account_deletions d WHERE d.user_id = $1 AND d.status = 'pending' AND d.due_at < now() - make_interval(secs => $2) AND NOT (d.requested_by = 'self' AND NOT d.delete_now AND d.link_owed)`
+	isStuckSQL         = `SELECT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id)` + stuckDeletionWhere
+	lockStuckSQL       = `SELECT 1` + stuckDeletionWhere + ` AND d.busy_token = $3 FOR UPDATE OF d`
+	handOverOrgSQL     = `SELECT name, tier, owner_id FROM orgs WHERE id = $1`
+	// Who targetMemberSQL takes, and only with the role to run an org already.
+	handOverPeopleSQL = `SELECT u.id, u.email, m.role FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.user_id <> $2 AND m.role IN ('owner', 'admin') AND u.active AND u.kind <> 'service' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = u.id) ORDER BY m.role DESC, u.email`
+	takerRoleSQL      = `SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2 AND role IN ('owner', 'admin')`
+	heldProjectsSQL   = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
+	dropOrgProjectSQL = `UPDATE account_deletions SET queued_projects = ARRAY(SELECT p FROM unnest(queued_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)), scheduled_projects = ARRAY(SELECT p FROM unnest(scheduled_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)) WHERE user_id = $1`
+)
+
+// HandOverChoice reads, without changing anything, whether the org can be handed over and to whom.
+func (s *PostgresStore) HandOverChoice(ctx context.Context, userID, orgID string) (*HandOverChoice, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin the hand over's read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var suspended bool
+	err = tx.QueryRowContext(ctx, isStuckSQL, userID, StuckAfter.Seconds()).Scan(&suspended)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrNotStuck
+	case err != nil:
+		return nil, fmt.Errorf("read the deletion: %w", err)
+	case suspended:
+		return nil, ErrOwnerSuspended
+	}
+	choice := &HandOverChoice{People: []HandOverTaker{}}
+	var ownerID string
+	err = tx.QueryRowContext(ctx, handOverOrgSQL, orgID).Scan(&choice.OrgName, &choice.Plan, &ownerID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && ownerID != userID) {
+		return nil, ErrOrgNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read org: %w", err)
+	}
+	if err := refuseHeldOwnership(ctx, tx, userID, time.Now()); err != nil {
+		return nil, err
+	}
+	return choice, readTakers(ctx, tx, orgID, userID, choice)
+}
+
+func readTakers(ctx context.Context, tx *sql.Tx, orgID, userID string, choice *HandOverChoice) error {
+	rows, err := tx.QueryContext(ctx, handOverPeopleSQL, orgID, userID)
+	if err != nil {
+		return fmt.Errorf("read who can take the org: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taker HandOverTaker
+		if err := rows.Scan(&taker.UserID, &taker.Email, &taker.Role); err != nil {
+			return fmt.Errorf("read who can take the org: %w", err)
+		}
+		choice.People = append(choice.People, taker)
+	}
+	return rows.Err()
+}
+
+// HeldProjects reads the org's projects the deletion queued, with what a cancel's restore reads to tell its own.
+func (s *PostgresStore) HeldProjects(ctx context.Context, userID, orgID string) (*Held, error) {
+	held := &Held{}
+	var due []byte
+	var before sql.NullTime
+	err := s.db.QueryRowContext(ctx, heldProjectsSQL, userID, orgID, s.leaseSeconds()).Scan(pq.Array(&held.Queued), &due, &before)
+	if err != nil {
+		return nil, fmt.Errorf("read what the deletion scheduled: %w", err)
+	}
+	held.UnrecordedBefore = before.Time
+	held.RestoreDue, err = decodeRestoreDue(due)
+	return held, err
+}
+
+// HandOverStuck is the owner's own hand over, asked by staff under the lease on a stuck deletion.
+func (s *PostgresStore) HandOverStuck(ctx context.Context, claim *SchedulingClaim, staffID, orgID, toUserID string) (*Transfer, error) {
+	return s.transfer(ctx, transfer{orgID: orgID, from: claim.UserID, to: toUserID, caller: staffID, forOwner: true,
+		also: func(ctx context.Context, tx *sql.Tx) error { return takeFromDeletion(ctx, tx, claim, orgID, toUserID) }})
+}
+
+// takeFromDeletion judges the deletion again with the org locked (the order a purge locks in), and takes the org's
+// kept copies and projects off it.
+func takeFromDeletion(ctx context.Context, tx *sql.Tx, claim *SchedulingClaim, orgID, toUserID string) error {
+	var found int
+	err := tx.QueryRowContext(ctx, lockStuckSQL, claim.UserID, StuckAfter.Seconds(), claim.Token).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotStuck
+	}
+	if err != nil {
+		return fmt.Errorf("lock the deletion: %w", err)
+	}
+	err = tx.QueryRowContext(ctx, takerRoleSQL, orgID, toUserID).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrTargetNotEligible
+	}
+	if err != nil {
+		return fmt.Errorf("read the new owner's role: %w", err)
+	}
+	// As a cancel does: copies the deletion cut to day 20 get their own date back.
+	for _, query := range []string{restoreKeptDatabasesSQL, restoreKeptServicesSQL} {
+		if _, err := tx.ExecContext(ctx, query+` AND o.id = $3`, claim.UserID, storage.RetainedServiceBackupPeriod.Seconds(), orgID); err != nil {
+			return fmt.Errorf("give the kept backups their date back: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, dropOrgProjectSQL, claim.UserID, orgID); err != nil {
+		return fmt.Errorf("take the org's projects off the deletion: %w", err)
+	}
+	return nil
+}

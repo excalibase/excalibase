@@ -7,6 +7,8 @@ GET	/api/admin/analytics/users	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/exec-disks	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/failed-projects	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/stuck-account-deletions	platform:ReadConsole	platform:manage_orgs
+GET	/api/admin/attention/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over	platform:ReadConsole	platform:manage_orgs
+POST	/api/admin/attention/stuck-account-deletions/{userId}/orgs/{orgId}/hand-over	platform:HandOverOrg	platform:manage_orgs
 GET	/api/admin/attention/stuck-containers	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/attention/suspensions	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/audit/	platform:ReadConsole	platform:manage_orgs

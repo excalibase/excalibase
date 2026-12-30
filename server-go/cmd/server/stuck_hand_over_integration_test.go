@@ -17,6 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/handler"
@@ -105,7 +106,9 @@ func newHandOverWorld(t *testing.T) *handOverWorld {
 	t.Helper()
 	cw := newCancelWorld(t)
 	w := &handOverWorld{cancelWorld: cw, mail: &handOverMail{}}
-	parts := newAccountDelete(accountDeleteArgs{sqlStore: cw.pg, store: cw.pg, provSvc: cw.prov, mail: w.mail, admin: &handler.AuthHandler{}})
+	parts := newAccountDelete(accountDeleteArgs{cfg: config.AppConfig{StudioURL: "https://studio.example.test", EmailProductName: "Excalibase"}, sqlStore: cw.pg, store: cw.pg, provSvc: cw.prov, mail: w.mail, admin: &handler.AuthHandler{}})
+	// The sweeps run through the service as the server wires it.
+	cw.accounts = parts.service
 	w.deps = &handlerDeps{accountDelete: parts, adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(nil))}
 	w.exec(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'owner')`, leaverOrg, leaver)
 	for _, id := range []string{colleague, viewer, outsider} {
@@ -181,6 +184,15 @@ func (w *handOverWorld) unchanged() {
 	}
 }
 
+// kept is the project still there with no deletion on it: running, or paused as after a cancel (EXC-1311).
+func (w *handOverWorld) kept() {
+	w.t.Helper()
+	inst := w.row()
+	if (inst.Status != string(domain.StatusActive) && inst.Status != string(domain.StatusPaused)) || inst.DeletionScheduledAt != nil || inst.DeletionDueAt != nil {
+		w.t.Fatalf("status %s, scheduled %v, due %v, says %q", inst.Status, inst.DeletionScheduledAt, inst.DeletionDueAt, inst.FailureReason)
+	}
+}
+
 // handedOverAndDeleted is the whole promise: the colleague owns it, the project stays, the leaver goes.
 func (w *handOverWorld) handedOverAndDeleted() {
 	w.t.Helper()
@@ -189,7 +201,7 @@ func (w *handOverWorld) handedOverAndDeleted() {
 	}
 	w.finish()
 	w.later()
-	w.inUseWithNoDeletion()
+	w.kept()
 	if w.count(`SELECT count(*) FROM users WHERE id = $1`, leaver) != 0 {
 		w.t.Fatal("the leaving person is still there")
 	}
@@ -201,7 +213,7 @@ func TestStaffHandOver_KeepsTheColleaguesWorkAndDeletesTheLeaver(t *testing.T) {
 		t.Fatalf("setup: the deletion scheduled nothing: %s", w.row().Status)
 	}
 	w.stuck()
-	w.exec(`UPDATE orgs SET tier = 'PRO' WHERE id = $1`, leaverOrg)
+	w.exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, leaverOrg)
 
 	list := w.call(staff, "platform_admin", auth.ScopeSession, http.MethodGet, handOverPath(leaver, leaverOrg), "")
 	var choice struct {
@@ -211,7 +223,7 @@ func TestStaffHandOver_KeepsTheColleaguesWorkAndDeletesTheLeaver(t *testing.T) {
 	if err := json.Unmarshal(list.Body.Bytes(), &choice); err != nil || list.Code != http.StatusOK {
 		t.Fatalf("who can take it: %d %s", list.Code, list.Body.String())
 	}
-	if choice.Plan != "PRO" || len(choice.People) != 1 || choice.People[0].UserID != colleague || choice.People[0].Role != "admin" {
+	if choice.Plan != "STANDARD" || len(choice.People) != 1 || choice.People[0].UserID != colleague || choice.People[0].Role != "admin" {
 		t.Fatalf("choice %+v", choice)
 	}
 
@@ -221,14 +233,14 @@ func TestStaffHandOver_KeepsTheColleaguesWorkAndDeletesTheLeaver(t *testing.T) {
 	if w.count(`SELECT count(*) FROM org_members WHERE org_id = $1 AND user_id = $2 AND role = 'owner'`, leaverOrg, colleague) != 1 {
 		t.Fatal("the colleague is not an Owner")
 	}
-	if w.count(`SELECT count(*) FROM audit_log WHERE action = 'org.ownership_transferred' AND user_id = $1 AND resource_id = $2 AND details LIKE '%u-colleague%' AND details LIKE '%u-leaver%'`, staff, leaverOrg) != 1 {
+	if w.count(`SELECT count(*) FROM audit_log WHERE action = 'org.ownership_transferred' AND user_id = $1 AND resource_id = $2 AND details::jsonb->>'to' = $3 AND details::jsonb->>'from' = $4`, staff, leaverOrg, colleague, leaver) != 1 {
 		t.Fatal("not in the audit log with who did it")
 	}
 	to := w.mail.handedOverTo()
 	if !to[leaver+"@example.test"] || !to[colleague+"@example.test"] {
 		t.Fatalf("mailed %v", to)
 	}
-	if w.count(`SELECT count(*) FROM orgs WHERE id = $1 AND tier = 'PRO'`, leaverOrg) != 1 {
+	if w.count(`SELECT count(*) FROM orgs WHERE id = $1 AND tier = 'STANDARD'`, leaverOrg) != 1 {
 		t.Fatal("the plan changed")
 	}
 	w.handedOverAndDeleted()
@@ -377,7 +389,7 @@ func TestStaffHandOver_DiesHalfwayThenIsRetried(t *testing.T) {
 	}
 	w.unchanged()
 	w.later()
-	w.inUseWithNoDeletion()
+	w.kept()
 	w.exec(`DROP TRIGGER refuse_move ON orgs`)
 	if res := w.handOver(staff, colleague); res.Code != http.StatusOK {
 		t.Fatalf("retry: %d %s", res.Code, res.Body.String())

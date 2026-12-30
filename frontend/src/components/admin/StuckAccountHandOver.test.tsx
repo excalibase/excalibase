@@ -3,9 +3,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { NeedsAttention } from './NeedsAttention';
+import { toast } from 'sonner';
 import { api } from '../../api/client';
 
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn() } }));
 
 const PATH = '/admin/attention/stuck-account-deletions/u-gone/orgs/o1/hand-over';
 const stuck = {
@@ -14,7 +16,7 @@ const stuck = {
   blockers: [{ kind: 'shared_org', orgId: 'o1', orgName: 'Acme', reason: 'the org has other members now' }],
 };
 const overview = { newlySuspended: [], signups24h: 0, signupDomains: [], failedProjects: [], topCpu: [], topMemory: [], topEgress: [] };
-const choice = { orgName: 'Acme', plan: 'PRO', people: [{ userId: 'u-bo', email: 'bo@x.test', role: 'admin' }] };
+const choice = { orgName: 'Acme', plan: 'STANDARD', people: [{ userId: 'u-bo', email: 'bo@x.test', role: 'admin' }] };
 
 function renderCard(people: () => Promise<unknown>) {
   const page = (items: object[] = []) => ({ data: { items, total: items.length } });
@@ -38,7 +40,7 @@ describe('handing over an organization that blocks an account deletion', () => {
     vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
     renderCard(() => Promise.resolve({ data: choice }));
     await open();
-    expect(await screen.findByText(/Plan PRO stays with Acme/)).toBeInTheDocument();
+    expect(await screen.findByText(/Plan STANDARD stays with Acme/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'bo@x.test (Admin)' }));
     expect(api.post).not.toHaveBeenCalled();
     const confirm = screen.getByRole('button', { name: 'Make bo@x.test the owner' });
@@ -46,7 +48,7 @@ describe('handing over an organization that blocks an account deletion', () => {
     fireEvent.click(confirm);
     await vi.waitFor(() => expect(api.post).toHaveBeenCalledWith(PATH, { toUserId: 'u-bo' }));
     expect(api.post).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole('status')).toHaveTextContent('bo@x.test now owns Acme');
+    await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith('bo@x.test now owns Acme'));
   });
 
   test('says why when the server refuses', async () => {

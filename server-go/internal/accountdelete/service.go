@@ -64,6 +64,8 @@ type Deps struct {
 	Stuck       StuckStore
 	StuckMail   StuckNotifier
 	StuckAlerts StuckAlerts
+	// HandOver is staff handing the org of a stuck deletion to somebody in it (EXC-1324).
+	HandOver HandOverStore
 }
 
 // Service is the one deletion path the holder's request and the admin's delete share.

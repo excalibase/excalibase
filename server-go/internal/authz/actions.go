@@ -299,6 +299,7 @@ const (
 	PlatformDeleteProject            Action = "platform:DeleteProject"
 	PlatformDismissBehaviourReview   Action = "platform:DismissBehaviourReview"
 	PlatformGrantCredits             Action = "platform:GrantCredits"
+	PlatformHandOverOrg              Action = "platform:HandOverOrg"
 	PlatformIsolateDatabase          Action = "platform:IsolateDatabase"
 	PlatformManageNotices            Action = "platform:ManageNotices"
 	PlatformManageSSOProviders       Action = "platform:ManageSSOProviders"

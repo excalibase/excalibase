@@ -235,6 +235,7 @@ var catalogue = []Action{
 	PlatformDeleteProject,
 	PlatformDismissBehaviourReview,
 	PlatformGrantCredits,
+	PlatformHandOverOrg,
 	PlatformIsolateDatabase,
 	PlatformManageNotices,
 	PlatformManageSSOProviders,
