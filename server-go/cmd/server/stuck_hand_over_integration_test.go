@@ -507,3 +507,39 @@ func TestStaffHandOver_ADeleteNow(t *testing.T) {
 	}
 	w.handedOverAndDeleted()
 }
+
+// A project that cannot be brought back holds the organization where it is: moved, its deletion would run.
+func TestStaffHandOver_AProjectThatCannotComeBack(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	before := w.row().Status
+	w.exec(`UPDATE orgs SET tier = 'NO-SUCH-PLAN' WHERE id = $1`, leaverOrg)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusConflict {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	w.unchanged()
+	w.later()
+	if w.row().Status != before {
+		t.Fatalf("the held project moved on: %s to %s", before, w.row().Status)
+	}
+	w.exec(`UPDATE orgs SET tier = 'FREE' WHERE id = $1`, leaverOrg)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusOK {
+		t.Fatalf("retry: %d %s", res.Code, res.Body.String())
+	}
+	w.handedOverAndDeleted()
+}
+
+// The role is judged again with the organization locked: here it is lowered while the projects come back.
+func TestStaffHandOver_TheTakerIsLoweredMeanwhile(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	w.exec(`CREATE FUNCTION lower_taker() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE org_members SET role = 'viewer' WHERE user_id = 'u-colleague'; RETURN NEW; END $$`)
+	w.exec(`CREATE TRIGGER lower_taker AFTER UPDATE ON database_instances FOR EACH ROW EXECUTE FUNCTION lower_taker()`)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusConflict {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	w.unchanged()
+	if w.count(`SELECT count(*) FROM org_members WHERE user_id = $1 AND role = 'viewer'`, colleague) != 1 {
+		t.Fatal("setup: nobody lowered the taker while the hand over ran")
+	}
+}
