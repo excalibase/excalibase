@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"bufio"
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/dbconn"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/logsafe"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
 )
 

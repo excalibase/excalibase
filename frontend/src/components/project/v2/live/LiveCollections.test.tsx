@@ -157,12 +157,12 @@ describe('switching a collection on', () => {
     expect(screen.queryByRole('button', { name: /Switch on/ })).not.toBeInTheDocument();
   });
 
-  test.each(['developer', 'viewer'])('a %s is told who can, and nothing is asked of the server', async (role) => {
+  test.each(['developer', 'viewer'])('a %s is told who can, and only what is live is read', async (role) => {
     plane.role = role;
     renderTab(<LiveCollections projectId="p1" />, '/project/p1');
     await settle();
     expect(screen.getByTestId('role-reason')).toHaveTextContent('Admin');
-    expect(calledWith('documentdb')).toBe(false);
+    expect(calledWith('live-check')).toBe(false);
   });
 });
 
@@ -206,7 +206,7 @@ describe('a live collection', () => {
     const who = await screen.findByRole('combobox', { name: 'Who can read orders' });
     expect(screen.getByText(/Every signed-in user reads every document/)).toBeInTheDocument();
     await userEvent.selectOptions(who, 'nobody');
-    expect(await screen.findByText('another operation is running on this project')).toBeInTheDocument();
+    expect(await screen.findByText('another operation is running on this project', { exact: false })).toBeInTheDocument();
     await waitFor(() => expect(who).toHaveValue('users'));
   });
 
@@ -359,6 +359,7 @@ describe('switching off the last live collection', () => {
     expect(warning).toHaveTextContent('nosql.todos');
     expect(warning).toHaveTextContent('public.total');
     expect(warning).toHaveTextContent('switch a second collection on first');
+    expect(warning).toHaveTextContent('without switching it off');
     expect(api.delete).not.toHaveBeenCalled();
     const confirm = within(dialog).getByRole('button', { name: 'Switch off' });
     await waitFor(() => expect(confirm).toBeEnabled());
@@ -414,19 +415,11 @@ describe('switching off the last live collection', () => {
     expect(within(await askOff()).queryByTestId('last-off-warning')).not.toBeInTheDocument();
   });
 
-  test('beside a table the form does not advise switching off and on again', async () => {
-    plane.routes[DECLARED] = { collections: [{ name: 'notes' }] };
-    plane.routes[CHECK] = check({ sqlTables: ['public.customers'] });
+  test('the form says how a field is added later, and nothing about switching off', async () => {
     await openForm();
     const words = screen.getByTestId('live-consequences');
-    expect(words).not.toHaveTextContent('switch off, then on again');
     expect(words).toHaveTextContent('New fields stay hidden');
-    expect(words).toHaveTextContent('could not be switched on again');
-  });
-
-  test('without a table the form still says how to add a field', async () => {
-    await openForm();
-    expect(screen.getByTestId('live-consequences')).toHaveTextContent('switch off, then on again');
+    expect(words).not.toHaveTextContent(/switch off/i);
   });
 });
 

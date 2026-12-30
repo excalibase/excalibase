@@ -159,7 +159,7 @@ func (c *RuntimeClient) deploy(ctx context.Context, deployReq DeployRequest) (Cr
 	if err != nil {
 		return CronReport{}, fmt.Errorf("marshal deploy body: %w", err)
 	}
-	resp, err := c.send(ctx, http.MethodPost, "/deploy", body, retryTransport)
+	resp, err := c.send(ctx, http.MethodPost, "/deploy", wholeBody(body), retryTransport)
 	if err != nil {
 		return CronReport{}, fmt.Errorf("deploy %s: %w", deployReq.ID, err)
 	}
@@ -202,7 +202,7 @@ func runtimeErrorText(body []byte) string {
 // Invoke calls the function with the given Request shape and returns the
 // Response shape. Caller is responsible for forwarding it to the end user.
 func (c *RuntimeClient) Invoke(ctx context.Context, id string, invokeReq InvokeRequest) (*InvokeResponse, error) {
-	body, err := json.Marshal(invokeReq)
+	body, err := invokeBody(invokeReq)
 	if err != nil {
 		return nil, fmt.Errorf("marshal invoke body: %w", err)
 	}

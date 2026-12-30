@@ -1,10 +1,10 @@
 package middleware
 
 import (
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )

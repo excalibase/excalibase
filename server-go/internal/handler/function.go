@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -26,6 +24,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/revokedkeys"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -1156,12 +1155,8 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	// Defense-in-depth: MaxBytesReader enforces the cap for chunked
-	// transfer-encoded requests that lack Content-Length.
-	r.Body = http.MaxBytesReader(w, r.Body, maxInvokeBodyBytes)
-	bodyBytes, err := io.ReadAll(r.Body)
-	if err != nil {
-		httpError(w, "failed to read body", http.StatusBadRequest)
+	bodyBytes, ok := readCallBody(w, r)
+	if !ok {
 		return
 	}
 

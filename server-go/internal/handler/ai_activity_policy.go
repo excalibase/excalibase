@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 const errRevokeFailed = "revoke failed"

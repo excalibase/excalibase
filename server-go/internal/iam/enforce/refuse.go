@@ -1,11 +1,12 @@
 package enforce
 
 import (
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // The labels are fixed words: the verdict, the reason of the decision and nothing from the request.

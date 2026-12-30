@@ -51,6 +51,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
+	"github.com/excalibase/provisioning-poc/internal/httplimit"
 	"github.com/excalibase/provisioning-poc/internal/memlimit"
 )
 
@@ -166,7 +167,8 @@ func serve(getenv func(string) string) error {
 	server := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: httplimit.HeaderTime,
+		MaxHeaderBytes:    httplimit.HeaderBytes,
 	}
 	log.Printf("engine proxy: %s -> %s, networks %v prefix %q", cfg.listen, cfg.socket, cfg.policy.Networks, cfg.policy.NetworkPrefix)
 	listener, err := listen(cfg.listen)

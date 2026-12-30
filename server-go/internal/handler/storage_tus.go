@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"io"
 	"log"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 	"github.com/go-chi/chi/v5"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
@@ -89,7 +90,7 @@ const tusScopeCtxKey tusCtxKey = "tusScope"
 
 // tusMaxPartBytes bounds one PATCH, the size of a part a client sends. It is
 // the edge's own limit for any other request.
-const tusMaxPartBytes = 10 << 20
+const tusMaxPartBytes = middleware.TusPartBodyLimit
 
 // tusAAD is what an app caller's upload ids are bound to: the project, the bucket
 // and the user, so another user or another bucket cannot open them.

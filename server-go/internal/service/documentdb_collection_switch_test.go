@@ -24,13 +24,30 @@ func (f fakePermissionDocs) DeletePermission(_ context.Context, projectID, table
 	return nil
 }
 
+// policyEvents records what reaches the bus. While away, nothing does.
 type policyEvents struct {
 	ProjectEventPublisher
-	kinds []string
+	kinds   []string
+	away    bool
+	bounded bool // the last confirmed send had a time limit
 }
 
 func (p *policyEvents) PublishPolicyChange(_ context.Context, event domain.PolicyChangeEvent) {
-	p.kinds = append(p.kinds, event.Kind)
+	if !p.away {
+		p.kinds = append(p.kinds, event.Kind)
+	}
+}
+
+func (p *policyEvents) PublishConfirmed(ctx context.Context, event domain.PolicyChangeEvent) error {
+	_, p.bounded = ctx.Deadline()
+	if p.away {
+		return errors.New("nats bus not connected")
+	}
+	if ctx.Err() != nil {
+		return ctx.Err() // as the real one, which waits for the bus within ctx
+	}
+	p.PublishPolicyChange(ctx, event)
+	return nil
 }
 
 // sqlTables makes the project's database answer the table listing.

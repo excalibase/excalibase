@@ -2,11 +2,11 @@ package middleware
 
 import (
 	"database/sql"
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 const poolGuardPoll = 25 * time.Millisecond

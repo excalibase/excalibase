@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useDocumentSample } from '../../../../hooks/useDocuments';
 import { useSwitchOn } from '../../../../hooks/useLiveCollections';
-import { canBeDeclared, FIELD_TYPES, MAX_FIELDS, NAME_RULE, proposeFields, type FieldType, type Proposal, type ProposedField } from '../../../../utils/collectionFields';
+import { MAX_FIELDS, proposeFields, type Proposal } from '../../../../utils/collectionFields';
 import { serverErrorMessage } from '../../../../utils/serverError';
+import { AddField, FieldRow } from './fieldRows';
 
 interface Props {
   readonly projectId: string;
@@ -11,39 +12,10 @@ interface Props {
   readonly first: boolean;
   /** realtime is already set up for the project. */
   readonly isSetUp: boolean;
-  /** the project has SQL tables or functions, so the last live collection cannot be switched on again. */
-  readonly sqlBeside: boolean;
   readonly onDone: () => void;
 }
 
-function FieldRow({ field, onChange }: { readonly field: ProposedField; readonly onChange: (next: ProposedField) => void }) {
-  return (
-    <li className="flex items-center gap-2">
-      <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
-        <input type="checkbox" checked={field.shown} onChange={(e) => onChange({ ...field, shown: e.target.checked })} />
-        <code className="truncate">{field.name}</code>
-        {field.sensitive && <span className="text-xs text-warn-text">looks secret, so it is not ticked</span>}
-      </label>
-      <select className="inp" aria-label={`Type of ${field.name}`} value={field.type} onChange={(e) => onChange({ ...field, type: e.target.value as FieldType })}>
-        {FIELD_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-      </select>
-    </li>
-  );
-}
-
-function AddField({ taken, onAdd }: { readonly taken: readonly string[]; readonly onAdd: (name: string) => void }) {
-  const [name, setName] = useState('');
-  const usable = canBeDeclared(name) && name !== 'id' && !taken.includes(name);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <input className="inp font-mono" aria-label="New field" placeholder="field name" value={name} onChange={(e) => setName(e.target.value)} />
-      <button type="button" className="btn" disabled={!usable} onClick={() => { onAdd(name); setName(''); }}>Add field</button>
-      {name && !usable && <span className="text-xs text-text-tertiary">{NAME_RULE} id and names already listed are taken.</span>}
-    </div>
-  );
-}
-
-function Confirm({ projectId, name, first, isSetUp, sqlBeside, proposal, onDone }: Omit<Props, 'database'> & { readonly proposal: Proposal }) {
+function Confirm({ projectId, name, first, isSetUp, proposal, onDone }: Omit<Props, 'database'> & { readonly proposal: Proposal }) {
   const [fields, setFields] = useState(proposal.fields);
   const switchOn = useSwitchOn(projectId);
   const shown = fields.filter((f) => f.shown);
@@ -68,9 +40,7 @@ function Confirm({ projectId, name, first, isSetUp, sqlBeside, proposal, onDone 
         <p><b>{shown.length}</b> {shown.length === 1 ? 'field' : 'fields'} and the document id become part of this project&apos;s API.</p>
         <p>A secret key sees every declared field of every document at once.</p>
         <p>Browsers and signed-in users see nothing until you choose who can read.</p>
-        {sqlBeside
-          ? <p>New fields stay hidden until you add them. This project has SQL tables or functions: do not switch off its only live collection to add one, it could not be switched on again.</p>
-          : <p>New fields stay hidden until you add them (switch off, then on again).</p>}
+        <p>New fields stay hidden until you add them, with Fields on the live collection.</p>
         {first && <p>This is the first live collection: from now on the API serves documents, not SQL tables.</p>}
       </div>
       {shown.length > MAX_FIELDS && <p role="alert" className="text-bad-text">At most {MAX_FIELDS} fields: untick {shown.length - MAX_FIELDS}.</p>}

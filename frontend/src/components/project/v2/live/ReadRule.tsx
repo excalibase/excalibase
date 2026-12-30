@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReadersChoice } from '../../../../api/liveCollections';
 import { useSetReaders } from '../../../../hooks/useLiveCollections';
 import { usePermissionDocument } from '../../../../hooks/usePermissions';
-import { serverErrorMessage } from '../../../../utils/serverError';
+import { serverErrorMessage, serverErrorStatus } from '../../../../utils/serverError';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { READERS_TEXT, readersOf, writeRulesOf, type Readers } from './readers';
 
@@ -21,10 +21,18 @@ function question(asked: Asked, name: string) {
     : { confirmLabel: 'Remove read rules', title: `Remove the custom read rules of ${name}?`, message: 'The rules written through the API are deleted. Afterwards only a secret key reads it.' };
 }
 
+// A 409 is a project that is paused or busy: say that nothing changed and who
+// can still read, so nobody takes a collection for closed.
+function refusedText(error: unknown, current: Readers) {
+  const reason = serverErrorMessage(error, 'The read rule was not saved');
+  if (serverErrorStatus(error) !== 409) return reason;
+  return `Not changed, who can read is still: ${READERS_TEXT[current]}. ${reason}. Try again when the project is running and no other operation is under way.`;
+}
+
 // Who reads one live collection. The page sends the choice and shows what the
 // server holds; it never works out which rules to change.
 export function ReadRule({ projectId, table, name }: { readonly projectId: string; readonly table: string; readonly name: string }) {
-  const doc = usePermissionDocument(projectId, true);
+  const doc = usePermissionDocument(projectId, true, true);
   const set = useSetReaders(projectId, name);
   const [asking, setAsking] = useState<Asked | null>(null);
 
@@ -51,7 +59,7 @@ export function ReadRule({ projectId, table, name }: { readonly projectId: strin
       </label>
       {NOTE[current] && <p className="text-xs text-warn-text">{NOTE[current]}</p>}
       {writes.length > 0 && <p className="text-xs text-text-tertiary">Write rules also exist: {writes.join(', ')}. This choice does not change them.</p>}
-      {set.isError && <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(set.error, 'The read rule was not saved')}</p>}
+      {set.isError && <p role="alert" className="text-xs text-bad-text">{refusedText(set.error, current)}</p>}
       <ConfirmModal open={asking !== null} onClose={() => setAsking(null)} onConfirm={() => send(asking ?? 'nobody')} loading={set.isPending}
         confirmLabel={words.confirmLabel} title={words.title} message={words.message} />
     </div>

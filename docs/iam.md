@@ -239,9 +239,11 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| ViewerAccess | `Read` |
-| DeveloperAccess | `ListDeclaredCollections`, `Write` |
+| ViewerAccess | `ListDeclaredCollections`, `Read` |
+| DeveloperAccess | `CheckLiveCollections`, `Write` |
 | AdminAccess | `DeclareCollections`, `ListUsers`, `ManageUsers`, `SetRealtime` |
+
+The live check (`documentdb/live-check`) needs `documentdb:CheckLiveCollections`, not `documentdb:ListDeclaredCollections`: a custom policy that allows or denies it names the new action.
 
 ### schema
 

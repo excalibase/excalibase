@@ -2,11 +2,12 @@ package middleware
 
 import (
 	"context"
-	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // KeyResolver turns a public database id into the internal key.
