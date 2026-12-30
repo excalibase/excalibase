@@ -30,6 +30,10 @@ const PROJECT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // Cloudflare's own ceilings for one request of a user Worker.
 const MAX_CPU_MS = 300000;
 const MAX_SUBREQUESTS = 10000;
+// How long a browser keeps to https for one host, and remembers the redirect there: a day, for now.
+const HTTPS_MEMORY_SECONDS = 86400;
+// A certificate is checked over http, before https may work.
+const CERTIFICATE_CHECK_PATH = "/.well-known/acme-challenge/";
 // KV's minimum: an unrouted host keeps serving for at most this long. KV bills
 // each get the same whether it is answered from cache or not.
 const LOOKUP_CACHE_SECONDS = 30;
@@ -71,7 +75,8 @@ export default {
       console.error("sites router: BASE_DOMAIN, SITES or SITE_HOSTS is not bound");
       return plainError(503, "This site is temporarily unavailable.");
     }
-    const hostname = new URL(request.url).hostname;
+    const url = new URL(request.url);
+    const hostname = url.hostname;
     const key = hostKey(hostname, baseDomain);
     if (!key) {
       return notFound(env.ABUSE_URL);
@@ -79,6 +84,10 @@ export default {
     const entry = await lookupEntry(env.SITE_HOSTS, key);
     if (!entry) {
       return notFound(env.ABUSE_URL);
+    }
+    // Only a host in the table is sent on: a custom domain is written there once its certificate is active.
+    if (url.protocol === "http:" && !url.pathname.startsWith(CERTIFICATE_CHECK_PATH)) {
+      return httpsRedirect(url);
     }
     // Server code never runs with unfiltered egress (deploy.sh --outbound binds the filter).
     if (entry.limits && !env.OUTBOUND) {
@@ -109,6 +118,18 @@ export default {
     return withSiteHeaders(response, hostname, previewLabel(hostname, baseDomain) !== null, entry.limits !== undefined);
   },
 };
+
+// The scheme is that of the visitor's own connection to Cloudflare, so no header can cause a loop. 308 keeps the
+// method and body, as for apps; the port goes, as https does not answer on an http one.
+function httpsRedirect(url) {
+  const target = new URL(url);
+  target.protocol = "https:";
+  target.port = "";
+  return new Response(null, {
+    status: 308,
+    headers: { location: target.href, "cache-control": `max-age=${HTTPS_MEMORY_SECONDS}` },
+  });
+}
 
 // A single-page site answers a file it does not have with its start page and 200: during a deploy a browser
 // would take that for the script it asked for, and may keep it. No static file of these kinds is served as HTML.
@@ -252,6 +273,8 @@ export function siteHeaders(source, hostname, ranCode, preview = false) {
     }
   }
   headers.set("x-content-type-options", "nosniff");
+  // This host alone, never its subdomains, whatever the site's code asks for. A browser ignores it over http.
+  headers.set("strict-transport-security", `max-age=${HTTPS_MEMORY_SECONDS}`);
   if (preview) {
     headers.set("x-robots-tag", "noindex, nofollow");
     headers.set("referrer-policy", "no-referrer");
