@@ -151,7 +151,7 @@ func (s *ProvisioningService) admitContainerDatabaseFor(ctx context.Context, con
 			return containerAdd{}, ErrHeldRestoreIntoStub
 		}
 		if req.ProjectName != "" {
-			return containerAdd{}, fmt.Errorf("%w: the project's first database keeps the project's name", ErrAddDatabaseRequest)
+			return containerAdd{}, errFirstDatabaseNamed{}
 		}
 		admitted, release, err := s.admitDatabaseAdd(ctx, stub, req)
 		return containerAdd{svc: s, admitted: admitted, release: release}, err
@@ -399,6 +399,16 @@ func (s *ProvisioningService) databaseNamespaceContainer(ctx context.Context, in
 const maxDatabaseNameLength = 63
 
 var databaseNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.-]*$`)
+
+// errFirstDatabaseNamed refuses a name for the database that fills a project's placeholder, saying what to
+// do instead. It is an ErrAddDatabaseRequest.
+type errFirstDatabaseNamed struct{}
+
+func (errFirstDatabaseNamed) Error() string {
+	return "the project's first database takes the project's name: add it again without a name"
+}
+
+func (errFirstDatabaseNamed) Is(target error) bool { return target == ErrAddDatabaseRequest }
 
 // ErrDatabaseNameRequired refuses a database added beside another without a name to tell them apart.
 var ErrDatabaseNameRequired = errors.New("a database added beside another needs a name of its own")
