@@ -108,7 +108,7 @@ func asString(value any) string {
 func (w *pgWorld) signUp(name string) *pgPerson {
 	w.t.Helper()
 	password := testutil.FixturePassword(name)
-	hash, err := auth.HashPassword(password)
+	hash, err := auth.HashPassword(context.Background(), password)
 	if err != nil {
 		w.t.Fatal(err)
 	}

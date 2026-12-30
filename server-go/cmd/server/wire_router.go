@@ -469,6 +469,14 @@ func newKeyFailures(cfg config.AppConfig, audit auth.AuditSink, counter ratelimi
 	}
 }
 
+// providerSignInBudget is how many starts and callbacks of a provider sign-in one network may
+// make per minute: an office of fifty needs a hundred (EXC-1419).
+const providerSignInBudget = 200
+
+func newProviderSignInLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
+	return sharedLimit(counter, "provider-signin", custommw.PerIP, providerSignInBudget, time.Minute)
+}
+
 func newTokenCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
 	return sharedLimit(counter, "token-create", custommw.PerUser, tokenCreateBudget, time.Hour)
 }

@@ -143,11 +143,13 @@ func (h *EmailTokensHandler) Routes(r chi.Router, sendLimits ...func(http.Handle
 	r.With(append([]func(http.Handler) http.Handler{auth.RequireAuth}, sendLimits...)...).
 		Post("/verify/send", h.SendVerify)
 	publicLimit, confirmLimit := h.limits()
-	r.With(confirmLimit).Post("/verify/confirm", h.ConfirmVerify)
-	r.With(publicLimit).Post("/verify/resend", h.ResendVerify)
-	r.With(publicLimit).Post("/reset/send", h.SendReset)
-	r.With(confirmLimit).Post("/reset/confirm", h.ConfirmReset)
-	r.With(confirmLimit).Post("/reset/check", h.CheckReset)
+	// Nobody has signed in here, so the body is small (EXC-1419).
+	body := middleware.LimitBody(middleware.AuthBodyLimit)
+	r.With(confirmLimit, body).Post("/verify/confirm", h.ConfirmVerify)
+	r.With(publicLimit, body).Post("/verify/resend", h.ResendVerify)
+	r.With(publicLimit, body).Post("/reset/send", h.SendReset)
+	r.With(confirmLimit, body).Post("/reset/confirm", h.ConfirmReset)
+	r.With(confirmLimit, body).Post("/reset/check", h.CheckReset)
 }
 
 // --- email verification ---
@@ -360,7 +362,7 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// Hashed before the transaction: it is slow, and a refusal for load changes nothing.
-	hashed, err := auth.HashPassword(body.NewPassword)
+	hashed, err := auth.HashPassword(r.Context(), body.NewPassword)
 	if err != nil {
 		if errors.Is(err, auth.ErrBusy) {
 			writePasswordBusy(w, err)

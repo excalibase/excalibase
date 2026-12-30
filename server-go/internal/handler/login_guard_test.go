@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -25,7 +26,7 @@ func guardedLoginRouter(t *testing.T, limit int) (chi.Router, string, string) {
 func guardedLoginRouterAtProductionCost(t *testing.T, limit int) (chi.Router, string, string) {
 	t.Helper()
 	return guardedLoginRouterWith(t, limit, func(password string) string {
-		hash, err := auth.HashPassword(password)
+		hash, err := auth.HashPassword(context.Background(), password)
 		if err != nil {
 			t.Fatalf("hash the fixture password: %v", err)
 		}

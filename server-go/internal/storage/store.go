@@ -535,6 +535,10 @@ type UserStore interface {
 	// writes only while the generation the request read is current, else
 	// credgen.ErrStale. It returns the new generation.
 	ChangeUserPassword(ctx context.Context, userID, passwordHash string, generation int64) (int64, error)
+	// RenewPasswordHash stores a new hash of the same password, only while was is
+	// still the stored one, so a password changed meanwhile stays. It ends no
+	// session.
+	RenewPasswordHash(ctx context.Context, userID, was, renewed string) error
 }
 
 // ErrEmailVerificationInvalid is returned when a verification link is unknown,

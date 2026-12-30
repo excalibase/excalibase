@@ -38,7 +38,7 @@ func (h *AuthHandler) recheckPassword(r *http.Request, user *domain.User, passwo
 	if err := h.sleep(ctx, delay); err != nil {
 		return err
 	}
-	matched, err := verifyPassword(password, user.PasswordHash, loginAddress(clientIP(r)))
+	matched, err := verifyPassword(ctx, password, user.PasswordHash, loginAddress(clientIP(r)))
 	if err != nil {
 		h.refundAttempt(ctx, attempt)
 		return err

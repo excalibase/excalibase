@@ -53,6 +53,15 @@ const (
 		WHERE id = $1 AND credential_generation = $4 RETURNING id, credential_generation`
 )
 
+const renewPasswordHashSQL = `UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2`
+
+// RenewPasswordHash replaces the stored hash of an unchanged password. The
+// compare and the write are one statement; no row matching is not an error.
+func (s *Store) RenewPasswordHash(ctx context.Context, userID, was, renewed string) error {
+	_, err := s.db.ExecContext(ctx, renewPasswordHashSQL, userID, was, renewed)
+	return err
+}
+
 // UpdateUserPassword sets the password and, in the same transaction, removes
 // the account's no-password mark: an account that has a password is asked for it.
 func (s *Store) UpdateUserPassword(ctx context.Context, username, passwordHash string) error {

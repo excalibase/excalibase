@@ -25,6 +25,8 @@ type Counter interface {
 	// Take counts one hit unless the key already holds limit hits in its window. An error
 	// means the count is unknown; callers guarding anything sensitive must refuse.
 	Take(ctx context.Context, key string, limit int, window time.Duration) (Result, error)
+	// Peek is Take without counting: Allowed says whether a hit would be.
+	Peek(ctx context.Context, key string, limit int, window time.Duration) (Result, error)
 	// Refund gives back one hit that never led to the work it paid for. It does nothing when
 	// the key's window is no longer the one the hit was counted in (windowStart).
 	Refund(ctx context.Context, key string, windowStart time.Time) error
@@ -63,6 +65,13 @@ func (l *Limiter) Allow(ctx context.Context, key string) (bool, error) {
 func (l *Limiter) Take(ctx context.Context, key string) (Result, error) {
 	return storage.Within(ctx, takeTimeout, func(ctx context.Context) (Result, error) {
 		return l.counter.Take(ctx, l.scope+"|"+key, l.limit, l.window)
+	})
+}
+
+// Peek is Take without spending the hit.
+func (l *Limiter) Peek(ctx context.Context, key string) (Result, error) {
+	return storage.Within(ctx, takeTimeout, func(ctx context.Context) (Result, error) {
+		return l.counter.Peek(ctx, l.scope+"|"+key, l.limit, l.window)
 	})
 }
 

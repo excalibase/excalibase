@@ -11,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/totp"
 )
@@ -33,6 +34,8 @@ const parallelGuesses = 40
 func TestStudioMFAParallelGuessesAreCountedBeforeTheyAreChecked(t *testing.T) {
 	f := newMFAFixture(t)
 	f.enrol(t)
+	// More password steps than one account may take in a minute: not what this test is about.
+	f.h.auth.rightByAccount = ratelimit.NewLimiter(ratelimit.NewMemory(), "test-setup", parallelGuesses, time.Minute)
 	tokens := make([]string, parallelGuesses)
 	for i := range tokens {
 		tokens[i] = f.passwordStep(t)

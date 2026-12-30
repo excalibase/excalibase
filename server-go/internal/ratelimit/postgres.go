@@ -32,6 +32,8 @@ SELECT hits, window_start, true FROM taken
 UNION ALL
 SELECT hits, window_start, false FROM shared_rate_limits WHERE key = $1 AND NOT EXISTS (SELECT 1 FROM taken)`
 
+	peekSQL = `SELECT hits, window_start FROM shared_rate_limits WHERE key = $1 AND expires_at > now()`
+
 	refundSQL = `UPDATE shared_rate_limits SET hits = GREATEST(hits - 1, 0)
 WHERE key = $1 AND window_start = $2 AND expires_at > now()`
 
@@ -76,6 +78,20 @@ func (p *Postgres) Take(ctx context.Context, key string, limit int, window time.
 	if err != nil {
 		return Result{}, fmt.Errorf("ratelimit: count hit: %w", err)
 	}
+	return res, nil
+}
+
+// Peek implements Counter.
+func (p *Postgres) Peek(ctx context.Context, key string, limit int, _ time.Duration) (Result, error) {
+	var res Result
+	err := p.db.QueryRowContext(ctx, peekSQL, storedKey(key)).Scan(&res.Hits, &res.WindowStart)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Result{Allowed: true}, nil
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("ratelimit: read count: %w", err)
+	}
+	res.Allowed = res.Hits < limit
 	return res, nil
 }
 

@@ -150,7 +150,7 @@ func runPasswordReset(ctx context.Context, store passwordResetStore, username st
 		return fmt.Errorf("generate password: %w", err)
 	}
 	newPassword := hex.EncodeToString(passBytes)
-	hash, err := auth.HashPassword(newPassword)
+	hash, err := auth.HashPassword(context.Background(), newPassword)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}

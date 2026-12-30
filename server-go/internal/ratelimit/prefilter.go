@@ -59,6 +59,22 @@ func (p *Prefiltered) Take(ctx context.Context, key string, limit int, window ti
 	return res, nil
 }
 
+// Peek implements Counter. A budget seen spent is remembered, as by Take.
+func (p *Prefiltered) Peek(ctx context.Context, key string, limit int, window time.Duration) (Result, error) {
+	digest := storedKey(key)
+	if res, spent := p.spent(digest, limit); spent {
+		return res, nil
+	}
+	res, err := p.shared.Peek(ctx, key, limit, window)
+	if err != nil {
+		return res, err
+	}
+	if !res.Allowed {
+		p.remember(digest, limit, window, res)
+	}
+	return res, nil
+}
+
 // spent says whether this pod already knows key's current window has no hits left.
 func (p *Prefiltered) spent(key string, limit int) (Result, bool) {
 	p.mu.Lock()
