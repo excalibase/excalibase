@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/testutil/querycount"
 )
 
 // driverText is what no answer may show: our database's address, or the driver's own words.
@@ -141,6 +142,47 @@ func TestARefusedPlatformConnectionAnswersTryAgain(t *testing.T) {
 	}
 }
 
+// rows counts a table of the platform database.
+func (w *pgWorld) rows(table string) (n int) {
+	w.t.Helper()
+	if err := w.store.DB().QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// loseEachAnswer repeats a write, losing the answer of its k-th statement, and says how many runs
+// saved the row and were answered with an error.
+func loseEachAnswer(t *testing.T, w *pgWorld, relay *querycount.Counter, table string, send func(int64) *httptest.ResponseRecorder) (savedAndRefused int) {
+	t.Helper()
+	before := relay.Statements()
+	if healthy := send(0); healthy.Code != http.StatusCreated {
+		t.Fatalf("healthy: %d %s", healthy.Code, healthy.Body)
+	}
+	statements := relay.Statements() - before
+	// Some runs take a statement or two more than the first did.
+	for k := int64(1); k <= statements+2; k++ {
+		if _, err := w.store.DB().Exec(`DELETE FROM access_tokens WHERE name LIKE 'lost%'`); err != nil {
+			t.Fatal(err)
+		}
+		had := w.rows(table)
+		relay.LoseAnswerAt(k)
+		got := send(k)
+		relay.Heal()
+		if got.Code < 300 {
+			continue
+		}
+		saved := w.rows(table) > had
+		if saved {
+			savedAndRefused++
+		}
+		if !saysWhatABreakMay(http.MethodPost, got) {
+			t.Errorf("answer %d lost, saved=%v: %d (Retry-After %q) %s", k, saved, got.Code, got.Header().Get("Retry-After"), got.Body)
+		}
+	}
+	return savedAndRefused
+}
+
 // EXC-1447: the write reaches the database and only its answer is lost. It is saved, so the answer says
 // that it may have been and asks to look first; nothing invites a second one.
 func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
@@ -149,12 +191,6 @@ func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
 	deps := w.deps()
 	deps.metricsKeysHandler = newMetricsKeysHandler(w.store)
 	w.router = buildRouter(config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}, w.store, w.store, deps)
-	rows := func(table string) (n int) {
-		if err := w.store.DB().QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
 	for _, route := range []struct{ name, table, path, body string }{
 		{"project", "projects", "/api/projects", `{"orgId":"` + org + `","name":"lost%d"}`},
 		{"metrics key", "access_tokens", "/api/projects/" + first.key + "/metrics-keys/", `{"name":"lost%d"}`},
@@ -163,34 +199,7 @@ func TestAWriteWhoseAnswerIsLostSaysItMayHaveBeenSaved(t *testing.T) {
 			send := func(i int64) *httptest.ResponseRecorder {
 				return w.answerOf(token, http.MethodPost, route.path, fmt.Sprintf(route.body, i))
 			}
-			before := relay.Statements()
-			healthy := send(0)
-			statements := relay.Statements() - before
-			if healthy.Code != http.StatusCreated {
-				t.Fatalf("healthy: %d %s", healthy.Code, healthy.Body)
-			}
-			savedAndRefused := 0
-			// Some runs take a statement or two more than the first did.
-			for k := int64(1); k <= statements+2; k++ {
-				if _, err := w.store.DB().Exec(`DELETE FROM access_tokens WHERE name LIKE 'lost%'`); err != nil {
-					t.Fatal(err)
-				}
-				had := rows(route.table)
-				relay.LoseAnswerAt(k)
-				got := send(k)
-				relay.Heal()
-				if got.Code < 300 {
-					continue
-				}
-				if rows(route.table) > had {
-					savedAndRefused++
-				}
-				if !saysWhatABreakMay(http.MethodPost, got) {
-					t.Errorf("answer %d lost, saved=%v: %d (Retry-After %q) %s", k, rows(route.table) > had,
-						got.Code, got.Header().Get("Retry-After"), got.Body)
-				}
-			}
-			if savedAndRefused == 0 {
+			if loseEachAnswer(t, w, relay, route.table, send) == 0 {
 				t.Error("no run saved the row and then lost its answer: the case was not reached")
 			}
 		})
