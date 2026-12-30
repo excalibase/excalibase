@@ -133,7 +133,7 @@ function httpsRedirect(url) {
   target.port = "";
   return new Response(null, {
     status: 308,
-    headers: { location: target.href, "cache-control": `max-age=${HTTPS_MEMORY_SECONDS}` },
+    headers: { location: target.href, "cache-control": `private, max-age=${HTTPS_MEMORY_SECONDS}` },
   });
 }
 

@@ -63,7 +63,8 @@ describe("a site asked over http", () => {
 
   it("is remembered by a browser for a day at most", async () => {
     const response = await expectRedirect(`http://shop.${BASE}/`, `https://shop.${BASE}/`);
-    expect(response.headers.get("cache-control")).toBe("max-age=86400");
+    // private: a cache in a proxy must not hand one visitor's redirect to the next, who may be on https.
+    expect(response.headers.get("cache-control")).toBe("private, max-age=86400");
   });
 
   it("follows to the page and is not redirected again", async () => {
@@ -102,7 +103,7 @@ describe("a site asked over http", () => {
 // The customer's own proxy or CDN in front: the visitor is on https, the proxy asks us over http. A redirect
 // would send the visitor to the address they are on, for ever.
 describe("a site behind a proxy that fetches over http", () => {
-  const says = [{ "x-forwarded-proto": "https" }, { "x-forwarded-proto": "HTTPS, http" },
+  const says = [{ "x-forwarded-proto": "https" }, { "x-forwarded-proto": "HTTPS, http" }, { "x-forwarded-proto": "https , http" },
     { "cf-visitor": '{"scheme":"https"}' }];
   for (const headers of says) {
     it(`serves the page to a visitor on https (${Object.entries(headers)[0].join(": ")})`, async () => {
