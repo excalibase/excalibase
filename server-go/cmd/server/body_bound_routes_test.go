@@ -219,6 +219,29 @@ func TestAMigrationOverItsLimitWithNoDeclaredLengthIsRefusedWith413(t *testing.T
 	}
 }
 
+// The router answers an address with and without its last slash, and Studio sends migrations without it: both
+// forms take the same body.
+func TestALargeBodyRouteKeepsItsLimitWithoutTheLastSlash(t *testing.T) {
+	harness, principals := policyRouter(t)
+	token := signedInToken(t, principals, "platformAdmin")
+	tried := 0
+	for _, key := range mountedRoutes(t, harness.router) {
+		limit, large := allowedBody(key.Method, key.Pattern)
+		if !large || key.Method == http.MethodOptions || !strings.HasSuffix(key.Pattern, "/") {
+			continue
+		}
+		tried++
+		path := strings.TrimSuffix(matrixRequestPath(key.Pattern), "/")
+		w := sendBody(harness, key.Method, path, token, &endlessBody{most: 1 << 10}, limit)
+		if w.Code == http.StatusRequestEntityTooLarge {
+			t.Errorf("%s %s: a body of %d is refused: %.160s", key.Method, path, limit, w.Body.String())
+		}
+	}
+	if tried == 0 {
+		t.Fatal("no route with a last slash was tried")
+	}
+}
+
 // A body of exactly 4 MiB is taken on every route: whatever it answers, it is not the refusal of this limit.
 func TestABodyOfExactlyTheLimitIsNotRefusedByIt(t *testing.T) {
 	harness, principals := policyRouter(t)

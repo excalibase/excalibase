@@ -78,6 +78,21 @@ func TestABodyThatStopsArrivingIsEnded(t *testing.T) {
 	}
 }
 
+// Their answers may take long, but their bodies are read before the handler: a caller who stops sending is not
+// waited for, on these routes either.
+func TestABodyThatStopsArrivingIsEndedOnALongRouteToo(t *testing.T) {
+	for _, path := range []string{"/api/provision/", "/api/provision/p/pause", "/api/provision/p/migrations", "/api/projects/p/apps/a/deploy", "/mcp"} {
+		server, ran, _ := boundServer(t, true, BodyDeadline(200*time.Millisecond))
+		started := time.Now()
+		if status := rawCall(t, server, path, "Content-Length: 1000", `{"a":`, false); status != http.StatusBadRequest || ran.Load() != 0 {
+			t.Errorf("%s: got %d, handler ran %d times; want 400 and not run", path, status, ran.Load())
+		}
+		if waited := time.Since(started); waited > 5*time.Second {
+			t.Errorf("%s: answered after %v", path, waited)
+		}
+	}
+}
+
 func TestADeclaredLengthThatLiesIsNotBelieved(t *testing.T) {
 	server, ran, got := boundServer(t, true)
 	// Says too large and sends nothing: refused at once.
@@ -171,7 +186,9 @@ func TestLargeRoutesAreMatchedByMethodAndWholePath(t *testing.T) {
 		{"PATCH", "/api/projects/p/storage/tus/abc", TusPartBodyLimit},
 		{"POST", "/api/projects/p/storage/tusx", 0},
 		{"POST", "/api/provision/p/migrations/", MigrationBodyLimit},
+		{"POST", "/api/provision/p/migrations", MigrationBodyLimit},
 		{"POST", "/api/provision/p/migrations/pending", MigrationBodyLimit},
+		{"POST", "/api/provision/p/migrationsx", 0},
 		{"POST", "/api/provision/p/migrations/pending/x", 0},
 		{"DELETE", "/api/provision/p", 0},
 	} {
