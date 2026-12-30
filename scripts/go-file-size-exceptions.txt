@@ -1,6 +1,6 @@
 1181 server-go/cmd/server/main.go
 1753 server-go/internal/service/provisioning.go
-1635 server-go/internal/handler/function.go
+1622 server-go/internal/handler/function.go
 1670 server-go/internal/k8s/mock.go
 1457 server-go/internal/handler/function_test.go
 1194 server-go/internal/config/config.go
@@ -12,7 +12,7 @@
 1036 server-go/internal/service/provisioning_test.go
 1077 server-go/internal/mcpserver/tools_test.go
 875 server-go/internal/provisioner/postgresql.go
-916 server-go/internal/handler/auth.go
+907 server-go/internal/handler/auth.go
 982 server-go/internal/handler/org_test.go
 944 server-go/internal/storage/postgres/pg_test.go
 951 server-go/internal/apphost/postgres_deploy_store_integration_test.go

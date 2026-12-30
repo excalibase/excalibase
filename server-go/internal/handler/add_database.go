@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -28,6 +29,7 @@ func (h *ProvisioningHandler) AddDatabase(w http.ResponseWriter, r *http.Request
 	if statedTier != nil {
 		inst, err := h.svc.GetInstance(projectID)
 		if err != nil {
+			overbreak.NothingRan(w)
 			writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 			return
 		}

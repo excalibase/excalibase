@@ -46,6 +46,7 @@ func (c readLimitConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	connector.Dialer(dialer)
 	conn, err := connector.Connect(ctx)
 	if err != nil {
+		noteBreak(err)
 		return nil, err
 	}
 	// The login was bounded; from here only a read in flight is.
@@ -74,8 +75,12 @@ func (d *limitDialer) wrap(conn net.Conn, err error) (net.Conn, error) {
 	}
 	socket := &limitedSocket{Conn: conn, wait: d.wait}
 	socket.limited.Store(true)
-	if d.first.CompareAndSwap(nil, socket) && !d.until.IsZero() {
-		socket.until.Store(&d.until)
+	if d.first.CompareAndSwap(nil, socket) {
+		// A later socket ends with the server closing it, which is not a break.
+		socket.session = true
+		if !d.until.IsZero() {
+			socket.until.Store(&d.until)
+		}
 	}
 	return socket, nil
 }
@@ -98,6 +103,7 @@ type limitedSocket struct {
 	wait    time.Duration
 	limited atomic.Bool
 	until   atomic.Pointer[time.Time]
+	session bool
 }
 
 // hold limits the reads from here on, and ends them when ctx has run out.
@@ -126,7 +132,21 @@ func (s *limitedSocket) Read(b []byte) (int, error) {
 			return 0, err
 		}
 	}
-	return s.Conn.Read(b)
+	n, err := s.Conn.Read(b)
+	s.note(err)
+	return n, err
+}
+
+func (s *limitedSocket) Write(b []byte) (int, error) {
+	n, err := s.Conn.Write(b)
+	s.note(err)
+	return n, err
+}
+
+func (s *limitedSocket) note(err error) {
+	if s.session {
+		noteBreak(err)
+	}
 }
 
 // pqConn is what a lib/pq connection does for database/sql.

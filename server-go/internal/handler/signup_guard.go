@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // signupRetryAfter is how long a network limited by the sign-up budget waits (seconds).
@@ -16,6 +17,7 @@ func writeSignupRefusal(w http.ResponseWriter, err error) {
 	var refusal *abuse.EmailRefusal
 	switch {
 	case errors.Is(err, abuse.ErrSignupRateLimited):
+		overbreak.NothingRan(w)
 		w.Header().Set(headerRetryAfter, signupRetryAfter)
 		httpError(w, err.Error(), http.StatusTooManyRequests)
 	case errors.As(err, &refusal):

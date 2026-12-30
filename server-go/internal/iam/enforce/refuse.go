@@ -5,6 +5,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // The labels are fixed words: the verdict, the reason of the decision and nothing from the request.
@@ -38,6 +40,7 @@ func refuse(w http.ResponseWriter, status int) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	if status == http.StatusServiceUnavailable {
+		overbreak.NothingRan(w)
 		w.Header().Set("Retry-After", retryAfter)
 	}
 	w.WriteHeader(status)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -115,6 +116,7 @@ func writeAccountDenial(w http.ResponseWriter, answer decision.Decision) {
 }
 
 func writeAccountUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	writeAccountError(w, http.StatusServiceUnavailable, "service temporarily unavailable")
 }

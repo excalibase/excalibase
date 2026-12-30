@@ -7,6 +7,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 type orgMemberLookup interface{ membership.Getter }
@@ -45,6 +46,7 @@ func policiesUnreadable(w http.ResponseWriter, r *http.Request, userID, orgID st
 	if _, err := standing.Member(); err == nil {
 		return false
 	}
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	httpError(w, "service temporarily unavailable", http.StatusServiceUnavailable)
 	return true

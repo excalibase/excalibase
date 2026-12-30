@@ -16,6 +16,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/promexport"
 )
 
@@ -193,6 +194,7 @@ func (h *MetricsKeysHandler) revoke(w http.ResponseWriter, r *http.Request) {
 		return h.tokens.FindByTokenHash(ctx, chi.URLParam(r, paramKeyID))
 	})
 	if err != nil || key == nil || !auth.IsMetricsKey(key) || key.ProjectID != projectID {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errMetricsKeyNotFound)
 		return
 	}

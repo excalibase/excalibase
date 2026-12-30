@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/go-chi/chi/v5"
 )
@@ -150,6 +151,7 @@ func migrationFailure(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrMigrationOutcomeUnknown):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrMigrationTooManyRuns):
+		overbreak.NothingRan(w)
 		w.Header().Set(headerRetryAfter, retryAfterSeconds)
 		httpError(w, service.ErrMigrationTooManyRuns.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrMigrationNotRecorded):

@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -146,6 +147,7 @@ const lookupTimeout = 5 * time.Second
 
 // writeUnavailable answers 503: the token was not judged.
 func writeUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerContentType, contentTypeJSON)
 	w.Header().Set("Retry-After", "5")
 	w.WriteHeader(http.StatusServiceUnavailable)

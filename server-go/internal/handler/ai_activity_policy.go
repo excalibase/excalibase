@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 const errRevokeFailed = "revoke failed"
@@ -49,6 +50,7 @@ func (h *AIActivityHandler) mayRevokeUnderPolicies(w http.ResponseWriter, r *htt
 	switch {
 	case err != nil:
 		log.Printf("ai activity: read the policies of the token's owner: %v", err)
+		overbreak.NothingRan(w)
 		w.Header().Set(headerRetryAfter, "5")
 		httpError(w, "service temporarily unavailable", http.StatusServiceUnavailable)
 		return false

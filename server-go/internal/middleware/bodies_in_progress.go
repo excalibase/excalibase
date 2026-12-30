@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // inProgress counts what the requests with a body hold open, per address and in
@@ -73,6 +75,7 @@ func busyBody() []byte {
 
 // writeBusy sends the whole 503 answer and says the connection ends with it.
 func writeBusy(w http.ResponseWriter, body []byte) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerContentType, jsonContentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.Header().Set("Connection", "close")

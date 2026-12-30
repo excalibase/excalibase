@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/logsafe"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/wakerapi"
 	"github.com/excalibase/provisioning-poc/internal/warmpool"
@@ -85,6 +86,7 @@ func (h *WakerHandler) requireWaker(next http.Handler) http.Handler {
 		})
 		if err != nil || node == "" {
 			log.Printf("waker: refused a token: %v", err)
+			overbreak.NothingRan(w)
 			writeReadRefusal(w, err, http.StatusUnauthorized, errUnauthorized, k8s.ErrWakerTokenRefused)
 			return
 		}

@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/loginguard"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -446,17 +447,6 @@ const sessionTokenTTL = domain.StudioSessionTTL
 // verifyPassword is swapped in tests to count password checks.
 var verifyPassword = auth.VerifyPassword
 
-// writePasswordBusy answers a password check the gate refused with a fast 503
-// and Retry-After; any other error is an internal one.
-func writePasswordBusy(w http.ResponseWriter, err error) {
-	if errors.Is(err, auth.ErrBusy) {
-		w.Header().Set(headerRetryAfter, strconv.Itoa(passwordBusyRetrySeconds))
-		httpError(w, "server is busy; try again shortly", http.StatusServiceUnavailable)
-		return
-	}
-	httpError(w, msgInternalError, http.StatusInternalServerError)
-}
-
 const (
 	headerRetryAfter         = "Retry-After"
 	passwordBusyRetrySeconds = 2
@@ -525,6 +515,7 @@ func (h *AuthHandler) forgetAttempts(ctx context.Context, attempt *signInAttempt
 // writeAttemptsUnavailable answers a sign-in the counters could not judge. It is refused, not
 // waved through: guesses must stay bounded while the count is unreadable.
 func writeAttemptsUnavailable(w http.ResponseWriter, err error) {
+	overbreak.NothingRan(w)
 	log.Printf("ERROR: sign-in counters unavailable, refusing: %v", err)
 	w.Header().Set(headerRetryAfter, strconv.Itoa(passwordBusyRetrySeconds))
 	httpError(w, "sign-in is unavailable; try again shortly", http.StatusServiceUnavailable)

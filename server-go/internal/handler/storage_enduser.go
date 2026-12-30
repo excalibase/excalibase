@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 	"github.com/go-chi/chi/v5"
@@ -186,6 +187,7 @@ func (h *EndUserStorageHandler) verifyCaller(w http.ResponseWriter, r *http.Requ
 			return storagesvc.EndUser{}, false
 		}
 		if isVaultUnavailableError(err) {
+			overbreak.NothingRan(w)
 			w.Header().Set(headerRetryAfter, lookupRetryAfter)
 			httpError(w, "auth temporarily unavailable", http.StatusServiceUnavailable)
 			return storagesvc.EndUser{}, false

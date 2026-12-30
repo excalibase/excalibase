@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/sites"
 )
 
 // maxSiteArchiveBytes bounds a deploy_site archive so its base64 fits one MCP
@@ -72,9 +74,17 @@ func sitePath(c *call, projectArgument, siteID string) (string, error) {
 	return projectsAPI + projectID + sitesSegment + site, nil
 }
 
+// withoutSites is the route saying this install has no Sites. Any other 503 keeps its own words: a
+// database that broke, or a check that could not be made (EXC-1447).
+func withoutSites(err error) bool {
+	var routeErr *RouteError
+	return errors.As(err, &routeErr) && routeErr.Status == http.StatusServiceUnavailable &&
+		routeErr.Message == sites.ErrSitesUnavailable.Error()
+}
+
 // siteFailure says plainly when the install has no Sites, and where a frontend goes instead.
 func siteFailure(err error) error {
-	if isStatus(err, http.StatusServiceUnavailable) {
+	if withoutSites(err) {
 		return errors.New(sitesUnavailableMessage)
 	}
 	return err

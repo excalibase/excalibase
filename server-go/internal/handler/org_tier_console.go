@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 const maxTierReasonLength = 500
@@ -52,6 +53,7 @@ func (h *OrgHandler) SetOrgTier(w http.ResponseWriter, r *http.Request) {
 	orgID := chi.URLParam(r, "orgId")
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil || org == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return
 	}

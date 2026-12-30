@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
@@ -115,6 +116,7 @@ func (h *ProvisioningHandler) allowCreateFor(w http.ResponseWriter, r *http.Requ
 	}
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 		return false
 	}

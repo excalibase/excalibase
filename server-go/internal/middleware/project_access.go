@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -474,6 +475,7 @@ func RequireProjectRoleForWrites(minRole string, instStore storage.InstanceStore
 const errBodyUnavailable = `{"error":"service temporarily unavailable","code":"unavailable"}`
 
 func writeUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	w.Header().Set(headerContentType, jsonContentType)
 	w.WriteHeader(http.StatusServiceUnavailable)

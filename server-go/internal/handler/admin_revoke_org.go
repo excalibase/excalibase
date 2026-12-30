@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // The query parameter and the answer keys the cascade uses.
@@ -61,6 +62,7 @@ func (h *AdminHandler) RevokeOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil || org == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, "org not found", goneOrg...)
 		return
 	}

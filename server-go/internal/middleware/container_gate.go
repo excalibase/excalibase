@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 	"github.com/go-chi/chi/v5"
@@ -58,6 +59,7 @@ func RequireVerifiedForContainers(gate *trust.Gate) func(http.Handler) http.Hand
 				return gate.CheckProject(ctx, projectID)
 			})
 			if err != nil {
+				overbreak.NothingRan(w)
 				trust.WriteRefusal(w, err)
 				return
 			}

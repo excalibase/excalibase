@@ -24,6 +24,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/revokedkeys"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -558,10 +559,12 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.orgGuard.CheckProject(r.Context(), projectID); err != nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, err)
 		return
 	}
 	if err := h.containerGate.CheckProject(r.Context(), projectID); err != nil {
+		overbreak.NothingRan(w)
 		writeStartRefusal(w, err)
 		return
 	}
@@ -595,7 +598,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// A record that cannot be read is deployed over, with no version to go back to.
 	previous, err := h.store.Get(projectID, fn.ID)
 	if err != nil && !errors.Is(err, edgefn.ErrUnreadableRecord) {
-		writeLookupFailed(w, projectID, err)
+		writeLookupNotStarted(w, projectID, err)
 		return
 	}
 	// The runtime loads the new version first and the record is stored only after it said yes (EXC-31), so nothing
@@ -1097,23 +1100,6 @@ func isVaultUnavailableError(err error) bool {
 		strings.Contains(msg, "fetch public key from vault")
 }
 
-// parseContentLength returns the request's Content-Length as an int64 if
-// present and valid. Avoids importing strconv into the hot path.
-func parseContentLength(v string) (int64, error) {
-	var n int64
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		if c < '0' || c > '9' {
-			return 0, fmt.Errorf("invalid content-length %q", v)
-		}
-		n = n*10 + int64(c-'0')
-		if n < 0 {
-			return 0, fmt.Errorf("content-length overflow")
-		}
-	}
-	return n, nil
-}
-
 // maxInvokeBodyBytes caps the request body forwarded to the runtime (1 MB).
 // Matches the Deno runtime's MAX_INVOKE_BODY; the Deno runtime will also
 // refuse larger payloads.
@@ -1168,12 +1154,13 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 
 	client, err := h.runtimeClient(r.Context(), fn.ProjectID, forCall)
 	if err != nil {
+		overbreak.NothingRan(w)
 		writeRuntimeUnavailable(w, "invoke "+fn.RuntimeID(), err)
 		return
 	}
 	resp, err := h.invokeLogged(r.Context(), client, fn, invokeReq)
 	if errors.Is(err, errLookupFailed) {
-		writeLookupFailed(w, fn.ProjectID, err)
+		writeLookupNotStarted(w, fn.ProjectID, err)
 		return
 	}
 	if err != nil {

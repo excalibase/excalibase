@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -39,6 +40,7 @@ func (h *ProvisioningHandler) UpgradeMinorVersion(w http.ResponseWriter, r *http
 	projectID := chi.URLParam(r, "projectId")
 	inst, err := h.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return
 	}

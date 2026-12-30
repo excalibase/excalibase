@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -63,6 +64,7 @@ func RefuseSuspendedWrites(guard *orgguard.Guard) func(http.Handler) http.Handle
 			case errors.Is(err, orgguard.ErrOrgSuspended):
 				writeSuspendedBody(w, http.StatusForbidden, errBodySuspended)
 			default:
+				overbreak.NothingRan(w)
 				w.Header().Set("Retry-After", "5")
 				writeSuspendedBody(w, http.StatusServiceUnavailable, errBodyStandingErr)
 			}

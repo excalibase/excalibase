@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 const poolGuardPoll = 25 * time.Millisecond
@@ -33,6 +34,7 @@ func PoolGuard(stats func() sql.DBStats, wait time.Duration) func(http.Handler) 
 					return
 				case <-deadline.C:
 					metrics.CountPoolRejected()
+					overbreak.NothingRan(w)
 					w.Header().Set("Retry-After", "2")
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusServiceUnavailable)

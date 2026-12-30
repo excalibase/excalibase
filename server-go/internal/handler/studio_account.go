@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -232,6 +233,7 @@ func writeSweepFailure(w http.ResponseWriter, what, userID string, err error) {
 		msg = what + " and sessions signed out, but some access keys could not be revoked; revoke them on the access keys page"
 	}
 	clearSessionCookie(w)
+	overbreak.Keep(w)
 	httpError(w, msg, http.StatusInternalServerError)
 }
 

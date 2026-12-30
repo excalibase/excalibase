@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -96,6 +97,7 @@ func deployTokenContext(w http.ResponseWriter, r *http.Request, tokens DeployTok
 	if err != nil {
 		log.Printf("deploy token: %v", err)
 		if storage.IsUnavailable(err) {
+			overbreak.NothingRan(w)
 			w.Header().Set("Retry-After", "5")
 			writeGateError(w, http.StatusServiceUnavailable, "service temporarily unavailable")
 			return nil, false

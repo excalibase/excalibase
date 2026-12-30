@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 	"github.com/go-chi/chi/v5"
 )
@@ -264,11 +265,13 @@ func (h *StorageHandler) ReceiveUpload(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		w.WriteHeader(http.StatusOK)
 	case errors.Is(err, storagesvc.ErrUploadBusy):
+		overbreak.NothingRan(w)
 		w.Header().Set(headerRetryAfter, "5")
 		httpError(w, storagesvc.ErrUploadBusy.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, storagesvc.ErrObjectNotFound):
 		httpError(w, errLinkNotFound, http.StatusNotFound)
 	case errors.Is(err, storagesvc.ErrBucketUnread):
+		overbreak.NothingRan(w)
 		writeNotJudged(w, err)
 	default:
 		storageError(w, "receive upload", err)

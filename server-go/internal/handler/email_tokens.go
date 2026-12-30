@@ -19,6 +19,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -360,6 +361,7 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 	}
 	user, err := h.store.FindUserByID(r.Context(), userID)
 	if err != nil || user == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusBadRequest, errNoSuchUser)
 		return
 	}

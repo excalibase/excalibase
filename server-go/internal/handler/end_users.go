@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/endusers"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 const (
@@ -132,6 +133,7 @@ func (h *EndUsersHandler) resolve(w http.ResponseWriter, r *http.Request) (endUs
 	projectID := chi.URLParam(r, "projectId")
 	inst, err := h.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return endUserTarget{}, false
 	}

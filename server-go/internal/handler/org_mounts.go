@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // SetCredits mounts the credit routes under each org.
@@ -119,6 +120,7 @@ func (h *OrgHandler) refuseSuspendedIAMDeletes(next http.Handler) http.Handler {
 		case membership.IsAbsent(err), err == nil && member == nil:
 			next.ServeHTTP(w, r)
 		case err != nil:
+			overbreak.NothingRan(w)
 			writeOrgGuardError(w, fmt.Errorf("%w: read the membership: %w", orgguard.ErrCheckUnavailable, err))
 		case h.orgAllowsChange(w, r, orgID):
 			next.ServeHTTP(w, r)

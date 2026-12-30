@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -65,6 +66,7 @@ const (
 // the same address again issues a fresh one.
 func (h *OrgHandler) createInviteLink(w http.ResponseWriter, r *http.Request, orgID, email, role string) {
 	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, err)
 		return
 	}
@@ -116,6 +118,7 @@ func (h *OrgHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.orgGuard.CheckOrg(r.Context(), invite.OrgID); err != nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, err)
 		return
 	}
@@ -152,6 +155,7 @@ func (h *AuthHandler) checkRegistrationInvite(ctx context.Context, w http.Respon
 		return h.orgStore.FindPendingInviteByToken(ctx, hash, time.Now())
 	})
 	if err != nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusBadRequest, storage.ErrInviteInvalid.Error(), storage.ErrInviteInvalid)
 		return "", false
 	}
@@ -160,6 +164,7 @@ func (h *AuthHandler) checkRegistrationInvite(ctx context.Context, w http.Respon
 		return "", false
 	}
 	if err := h.orgGuard.CheckOrg(ctx, invite.OrgID); err != nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, err)
 		return "", false
 	}

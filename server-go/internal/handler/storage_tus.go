@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 	"github.com/go-chi/chi/v5"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
@@ -143,6 +144,7 @@ func (h *StorageHandler) serveTusScoped(w http.ResponseWriter, r *http.Request, 
 		// one of the same slots, is bounded, and has a minute to send each next piece.
 		release, err := h.svc.TryAcquireUploadSlot()
 		if err != nil {
+			overbreak.NothingRan(w)
 			w.Header().Set(headerRetryAfter, "5")
 			httpError(w, storagesvc.ErrUploadBusy.Error(), http.StatusServiceUnavailable)
 			return

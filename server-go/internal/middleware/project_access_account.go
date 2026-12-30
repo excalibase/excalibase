@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -50,6 +51,7 @@ func (a *ProjectAccess) targetID() string {
 }
 
 func writeProjectUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	w.Header().Set(headerContentType, jsonContentType)
 	w.WriteHeader(http.StatusServiceUnavailable)
