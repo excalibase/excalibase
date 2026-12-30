@@ -20,6 +20,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 )
 
@@ -444,4 +445,59 @@ func TestStaffHandOver_KeptBackupsKeepTheirOwnDate(t *testing.T) {
 	if w.count(`SELECT count(*) FROM retained_backups WHERE project_id = 'prj-gone' AND purge_after > deleted_at + interval '12 days'`) != 1 {
 		t.Fatal("the copy still ends with the deletion that no longer reaches it")
 	}
+}
+
+// Nine days after the request the leaving address is hashed (email_retention.go): only the new owner can be mailed.
+func TestStaffHandOver_AHashedAddressIsNotMailed(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	hashed := emailhash.Prefix + "0123abcd"
+	w.exec(`UPDATE users SET email = $2 WHERE id = $1`, leaver, hashed)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusOK {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	to := w.mail.handedOverTo()
+	if !to[colleague+"@example.test"] || to[hashed] {
+		t.Fatalf("mailed %v", to)
+	}
+}
+
+// Two organizations somebody else uses: one hand over leaves the other where it was, its projects held, and the
+// account waits until both have moved. An organization of the account alone is deleted with it.
+func TestStaffHandOver_OneOrganizationAtATime(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	ctx := context.Background()
+	for _, org := range []string{"org-second", "org-alone"} {
+		if err := w.pg.CreateOrg(ctx, &domain.Org{ID: org, Name: org, Slug: org, Tier: "FREE", OwnerID: leaver}); err != nil {
+			t.Fatal(err)
+		}
+		w.exec(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'owner')`, org, leaver)
+	}
+	w.exec(`INSERT INTO org_members (org_id, user_id, role) VALUES ('org-second', $1, 'owner')`, colleague)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusOK {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	w.later()
+	if w.count(`SELECT count(*) FROM users WHERE id = $1`, leaver) != 1 || w.count(`SELECT count(*) FROM orgs WHERE id = 'org-second' AND owner_id = $1`, leaver) != 1 {
+		t.Fatal("the account went while it still owns a shared organization")
+	}
+	if res := w.call(staff, "platform_admin", auth.ScopeSession, http.MethodPost, handOverPath(leaver, "org-second"), `{"toUserId":"u-colleague"}`); res.Code != http.StatusOK {
+		t.Fatalf("the second: %d %s", res.Code, res.Body.String())
+	}
+	w.handedOverAndDeleted()
+	if w.count(`SELECT count(*) FROM orgs WHERE id = 'org-alone'`) != 0 {
+		t.Fatal("the organization of the account alone stayed")
+	}
+}
+
+// Delete now, stopped because somebody got access before anything was torn down.
+func TestStaffHandOver_ADeleteNow(t *testing.T) {
+	w := newHandOverWorld(t)
+	w.stuck()
+	w.exec(`UPDATE account_deletions SET delete_now = true, cancel_hash = NULL, scheduled_projects = ARRAY[$2], queued_projects = ARRAY[$2] WHERE user_id = $1`, leaver, leaverDB)
+	if res := w.handOver(staff, colleague); res.Code != http.StatusOK {
+		t.Fatalf("%d %s", res.Code, res.Body.String())
+	}
+	w.handedOverAndDeleted()
 }

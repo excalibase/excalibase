@@ -58,7 +58,7 @@ function Choice({ userId, orgId, orgName, onClose }: HandOverProps & { readonly 
       {failure && <p role="alert" className="text-bad-text">{serverErrorMessage(failure, 'Could not be done')}</p>}
       <div className="flex flex-wrap gap-2">
         {taker && (
-          <button type="button" className={`${BUTTON} break-all font-medium`} disabled={sending} onClick={() => { setSending(true); handOver.mutate(taker); }}>
+          <button type="button" className={`${BUTTON} font-medium [overflow-wrap:anywhere]`} disabled={sending} onClick={() => { setSending(true); handOver.mutate(taker); }}>
             Make {taker.email} the owner
           </button>
         )}
