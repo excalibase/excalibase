@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -50,6 +51,7 @@ func (a *ProjectAccess) targetID() string {
 }
 
 func writeProjectUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	w.Header().Set(headerContentType, jsonContentType)
 	w.WriteHeader(http.StatusServiceUnavailable)

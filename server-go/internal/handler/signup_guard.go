@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 
@@ -16,6 +17,7 @@ func writeSignupRefusal(w http.ResponseWriter, err error) {
 	var refusal *abuse.EmailRefusal
 	switch {
 	case errors.Is(err, abuse.ErrSignupRateLimited):
+		overbreak.NothingRan(w)
 		w.Header().Set(headerRetryAfter, signupRetryAfter)
 		httpError(w, err.Error(), http.StatusTooManyRequests)
 	case errors.As(err, &refusal):

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"io"
 	"log"
 	"net/http"
@@ -184,6 +185,7 @@ func (h *ProvisioningHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	if h.instances != nil {
 		if inst, err := h.instances.FindByProjectID(projectID); err != nil || inst == nil {
+			overbreak.NothingRan(w)
 			writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 			return
 		}
@@ -228,6 +230,7 @@ func (h *ProvisioningHandler) Resume(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	if h.instances != nil {
 		if inst, err := h.instances.FindByProjectID(projectID); err != nil || inst == nil {
+			overbreak.NothingRan(w)
 			writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 			return
 		}
@@ -422,7 +425,7 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 	case errors.As(err, &lastBackup):
 		writeJSONStatus(w, http.StatusConflict, map[string]interface{}{"error": lastBackup.Text, "code": codeLastBackupFailed})
 	case errors.Is(err, service.ErrDeletionStopFailed):
-		custommw.KeepAnswer(w)
+		overbreak.Keep(w)
 		httpError(w, errDeletionStopFailed, http.StatusInternalServerError)
 	case errors.Is(err, storage.ErrProjectBusy):
 		httpError(w, "project is busy: "+busyState(err)+"; retry when it settles", http.StatusConflict)

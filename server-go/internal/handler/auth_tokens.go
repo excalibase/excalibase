@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"strconv"
@@ -607,6 +608,7 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 	}
 	managed, unread := h.mayRotateManaged(r.Context(), caller, tok)
 	if err := restrictCapabilityRotation(caller, tok, managed); err != nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, unread, err.status, err.message, storage.ErrUserNotFound)
 		return
 	}
@@ -735,6 +737,7 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 		return h.tokenStore.FindByTokenHash(ctx, chi.URLParam(r, "tokenHash"))
 	})
 	if err != nil || tok == nil || tok.IsRevoked() {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errTokenNotFound)
 		return nil, false
 	}
@@ -744,6 +747,7 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 		// A service token acts only on the tokens of the principals it
 		// manages, whatever role its own principal carries (EXC-485).
 		if managed, err := h.managedOwner(r.Context(), callerToken, tok); managed == nil {
+			overbreak.NothingRan(w)
 			writeReadRefusal(w, err, http.StatusNotFound, errTokenNotFound, storage.ErrUserNotFound)
 			return nil, false
 		}
@@ -753,6 +757,7 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 	// customer's token is revoked through the console, with a reason (EXC-757).
 	byService, err := h.ownedByService(r.Context(), tok)
 	if !owner && (err != nil || !byService || !auth.HasPermission(caller.Role, auth.PermManageUsers)) {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errTokenNotFound, storage.ErrUserNotFound)
 		return nil, false
 	}

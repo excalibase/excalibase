@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"strings"
@@ -150,6 +151,7 @@ func migrationFailure(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrMigrationOutcomeUnknown):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrMigrationTooManyRuns):
+		overbreak.NothingRan(w)
 		w.Header().Set(headerRetryAfter, retryAfterSeconds)
 		httpError(w, service.ErrMigrationTooManyRuns.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrMigrationNotRecorded):

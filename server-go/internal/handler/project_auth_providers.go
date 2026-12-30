@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"time"
@@ -242,6 +243,7 @@ func (h *ProvisioningHandler) authProvidersProject(w http.ResponseWriter, r *htt
 	}
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 		return "", "", false
 	}

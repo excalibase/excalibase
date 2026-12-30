@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"regexp"
@@ -37,6 +38,7 @@ func ResolveDatabaseID(keys KeyResolver) func(http.Handler) http.Handler {
 			key, found, err := keys.Resolve(r.Context(), segment)
 			if err != nil {
 				log.Printf("ERROR: resolve database id %s: %v", segment, err)
+				overbreak.NothingRan(w)
 				w.Header().Set(headerRetryAfter, "5")
 				writeGateError(w, http.StatusServiceUnavailable, errDatabaseIDUnavailable)
 				return

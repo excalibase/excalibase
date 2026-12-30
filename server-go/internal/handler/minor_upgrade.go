@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"io"
 	"net/http"
 	"strings"
@@ -39,6 +40,7 @@ func (h *ProvisioningHandler) UpgradeMinorVersion(w http.ResponseWriter, r *http
 	projectID := chi.URLParam(r, "projectId")
 	inst, err := h.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound)
 		return
 	}

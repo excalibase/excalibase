@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"time"
 
@@ -115,6 +116,7 @@ func writeAccountDenial(w http.ResponseWriter, answer decision.Decision) {
 }
 
 func writeAccountUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	writeAccountError(w, http.StatusServiceUnavailable, "service temporarily unavailable")
 }

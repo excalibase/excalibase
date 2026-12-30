@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"regexp"
@@ -95,6 +96,7 @@ func (h *CreditsHandler) member(w http.ResponseWriter, r *http.Request) (orgID s
 	}
 	member, err := membership.Of(r.Context(), h.members, orgID, user.ID)
 	if err != nil || member == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return "", nil, false
 	}

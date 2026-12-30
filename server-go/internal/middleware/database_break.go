@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bufio"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net"
 	"net/http"
@@ -23,20 +24,14 @@ const (
 	errBrokenWrite = `{"code":"unavailable","error":"` + dbconn.Lost + `","status":503}` + "\n"
 )
 
-// keepAnswerHeader marks an answer for TryAgainWhenDatabaseBreaks alone; it is never sent.
-const keepAnswerHeader = "X-Keep-Answer-Over-A-Break"
-
-// KeepAnswer keeps this answer over a database break: its sentence is ours and
-// tells the caller what is left for them to clean up or check.
-func KeepAnswer(w http.ResponseWriter) { w.Header().Set(keepAnswerHeader, "1") }
-
 // rewrittenOnBreak are the answers a broken read or write was seen to turn into.
 var rewrittenOnBreak = []int{http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable}
 
 // TryAgainWhenDatabaseBreaks answers an error given while a connection to the
 // platform database broke as 503, whatever the handler made of it (EXC-1447):
 // its status and its text then say nothing true about the request, and may
-// carry our database's address. Only a GET or HEAD is told to try again.
+// carry our database's address. Only a GET or HEAD is told to try again. An
+// answer marked with package overbreak keeps its own words.
 // breaks counts the breaks.
 func TryAgainWhenDatabaseBreaks(breaks func() uint64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -52,7 +47,13 @@ type breakWriter struct {
 	breaks            func() uint64
 	before            uint64
 	started, replaced bool
+	keep, nothingRan  bool
 }
+
+var _ overbreak.Marker = (*breakWriter)(nil)
+
+func (w *breakWriter) Keep()       { w.keep = true }
+func (w *breakWriter) NothingRan() { w.nothingRan = true }
 
 func (w *breakWriter) WriteHeader(code int) {
 	if w.started {
@@ -61,8 +62,8 @@ func (w *breakWriter) WriteHeader(code int) {
 	// An informational status is not the answer.
 	w.started = code >= http.StatusOK
 	header := w.Header()
-	kept := header.Get(keepAnswerHeader) != ""
-	header.Del(keepAnswerHeader)
+	// A read is told to try again as it is, so only a write has something of its own to keep there.
+	kept := w.keep || (w.nothingRan && !w.reads() && code == http.StatusServiceUnavailable && header.Get(headerRetryAfter) != "")
 	if !slices.Contains(rewrittenOnBreak, code) || w.breaks() == w.before {
 		w.ResponseWriter.WriteHeader(code)
 		return
@@ -94,13 +95,17 @@ func (w *breakWriter) replace() {
 	header.Del(headerRetryAfter)
 	header.Set(headerContentType, jsonContentType)
 	body := errBrokenWrite
-	if method := w.request.Method; method == http.MethodGet || method == http.MethodHead {
+	if w.reads() {
 		header.Set(headerRetryAfter, brokenRetryAfterSeconds)
 		body = errBrokenRead
 	}
 	w.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)
 	// A caller that is gone gets nothing either way.
 	_, _ = w.ResponseWriter.Write([]byte(body))
+}
+
+func (w *breakWriter) reads() bool {
+	return w.request.Method == http.MethodGet || w.request.Method == http.MethodHead
 }
 
 func (w *breakWriter) Write(b []byte) (int, error) {

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 
@@ -28,6 +29,7 @@ func (h *ProvisioningHandler) AddDatabase(w http.ResponseWriter, r *http.Request
 	if statedTier != nil {
 		inst, err := h.svc.GetInstance(projectID)
 		if err != nil {
+			overbreak.NothingRan(w)
 			writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 			return
 		}

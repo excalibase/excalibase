@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"strings"
@@ -238,6 +239,7 @@ func (h *OrgHandler) UpdateOrg(w http.ResponseWriter, r *http.Request) {
 
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return
 	}
@@ -704,6 +706,7 @@ func (h *OrgHandler) requireMember(w http.ResponseWriter, r *http.Request, orgID
 	// must not read as membership, and must not be dereferenced afterwards.
 	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
 	if err != nil || member == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return false
 	}
@@ -724,6 +727,7 @@ func (h *OrgHandler) hasOrgPermission(r *http.Request, orgID, userID string, act
 func (h *OrgHandler) denyOrgAction(w http.ResponseWriter, r *http.Request, orgID, userID, message string) {
 	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
 	if err != nil || member == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errOrgNotFound, goneOrg...)
 		return
 	}
@@ -743,6 +747,7 @@ func (h *OrgHandler) refuseSuspendedMemberWrites(next http.Handler) http.Handler
 			return
 		}
 		if h.orgGuard == nil {
+			overbreak.NothingRan(w)
 			writeOrgGuardError(w, orgguard.ErrCheckUnavailable)
 			return
 		}
@@ -753,6 +758,7 @@ func (h *OrgHandler) refuseSuspendedMemberWrites(next http.Handler) http.Handler
 			next.ServeHTTP(w, r)
 			return
 		case err != nil:
+			overbreak.NothingRan(w)
 			writeOrgGuardError(w, fmt.Errorf("%w: read the membership: %w", orgguard.ErrCheckUnavailable, err))
 			return
 		}
@@ -774,10 +780,12 @@ func isReadOrDelete(method string) bool {
 // refuses a change to the org (suspended or otherwise held).
 func (h *OrgHandler) orgAllowsChange(w http.ResponseWriter, r *http.Request, orgID string) bool {
 	if h.orgGuard == nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, orgguard.ErrCheckUnavailable)
 		return false
 	}
 	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, err)
 		return false
 	}

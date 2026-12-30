@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 )
 
 // answered serves one request whose handler may break the database before it answers.
@@ -148,5 +150,69 @@ func TestOnlyAReadIsToldToTryAgain(t *testing.T) {
 		if !read && (after != "" || !strings.Contains(body, lost) || strings.Contains(body, "try again")) {
 			t.Errorf("%s: Retry-After %q, %s", method, after, body)
 		}
+	}
+}
+
+// A refusal given before anything ran keeps its own words and Retry-After, for a write too. It says
+// nothing about any other answer.
+func TestARefusalBeforeAnythingRanKeepsItsRetryAfter(t *testing.T) {
+	for name, c := range map[string]struct {
+		code  int
+		after string
+		kept  bool
+	}{
+		"503 with Retry-After":    {http.StatusServiceUnavailable, "7", true},
+		"503 without Retry-After": {http.StatusServiceUnavailable, "", false},
+		"500":                     {http.StatusInternalServerError, "7", false},
+		"404":                     {http.StatusNotFound, "", false},
+	} {
+		broken := uint64(0)
+		handler := TryAgainWhenDatabaseBreaks(func() uint64 { return broken })(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				broken++
+				overbreak.NothingRan(w)
+				if c.after != "" {
+					w.Header().Set("Retry-After", c.after)
+				}
+				w.WriteHeader(c.code)
+				_, _ = w.Write([]byte("own words"))
+			}))
+		got := httptest.NewRecorder()
+		handler.ServeHTTP(got, httptest.NewRequest(http.MethodPost, "/x", nil))
+		kept := got.Code == c.code && got.Body.String() == "own words" && got.Header().Get("Retry-After") == c.after
+		if kept != c.kept {
+			t.Errorf("%s: %d %q %s", name, got.Code, got.Header().Get("Retry-After"), got.Body)
+		}
+	}
+}
+
+// Every gate that refuses over a read it could not make says that nothing ran.
+func TestEveryGateThatCouldNotReadKeepsItsTryAgain(t *testing.T) {
+	refusals := map[string]func(http.ResponseWriter){
+		"project access":  writeUnavailable,
+		"project unread":  writeProjectUnavailable,
+		"unservable":      refuseUnread,
+		"service account": writeAccountUnavailable,
+		"server busy":     refuseBusy,
+	}
+	for name, refuse := range refusals {
+		var count atomic.Uint64
+		direct, got := httptest.NewRecorder(), httptest.NewRecorder()
+		refuse(direct)
+		TryAgainWhenDatabaseBreaks(count.Load)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			count.Add(1)
+			refuse(w)
+		})).ServeHTTP(got, httptest.NewRequest(http.MethodPost, "/x", nil))
+		if got.Code != direct.Code || got.Body.String() != direct.Body.String() || got.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: %d %q %s", name, got.Code, got.Header().Get("Retry-After"), got.Body)
+		}
+	}
+}
+
+// A read is told to try again as before, whatever it was marked with.
+func TestAMarkedReadIsStillToldToTryAgain(t *testing.T) {
+	got := answered(true, func(w http.ResponseWriter, _ *http.Request) { refuseUnread(w) })
+	if !strings.Contains(got.Body.String(), "try again") || got.Header().Get("Retry-After") != brokenRetryAfterSeconds {
+		t.Errorf("%d %q %s", got.Code, got.Header().Get("Retry-After"), got.Body)
 	}
 }

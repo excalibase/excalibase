@@ -49,6 +49,12 @@ func (w *pgWorld) answerOf(token, method, path, body string) *httptest.ResponseR
 	return recorder
 }
 
+// refusedUnstarted is a write refused before anything of it was sent or saved: it may be sent again.
+func refusedUnstarted(got *httptest.ResponseRecorder) bool {
+	return got.Code == http.StatusServiceUnavailable && got.Header().Get("Retry-After") != "" &&
+		!strings.Contains(got.Body.String(), mayBeSaved)
+}
+
 // brokenAnswer holds the answer to a request whose k-th statement was cut.
 func brokenAnswer(t *testing.T, method string, k int64, cut bool, healthy int, got *httptest.ResponseRecorder) {
 	t.Helper()
@@ -59,7 +65,7 @@ func brokenAnswer(t *testing.T, method string, k int64, cut bool, healthy int, g
 	if !cut || (got.Code == healthy && got.Code < 300) {
 		return
 	}
-	if !saysWhatABreakMay(method, got) {
+	if !saysWhatABreakMay(method, got) && !refusedUnstarted(got) {
 		t.Errorf("cut at statement %d: %d (Retry-After %q) %s", k, got.Code, got.Header().Get("Retry-After"), body)
 	}
 }
@@ -198,7 +204,8 @@ func loseEachAnswer(t *testing.T, db *sql.DB, relay *querycount.Counter, table s
 		if saved {
 			savedAndRefused++
 		}
-		if !saysWhatABreakMay(http.MethodPost, got) {
+		// Only a run that saved nothing may be invited to send it again.
+		if !saysWhatABreakMay(http.MethodPost, got) && (saved || !refusedUnstarted(got)) {
 			t.Errorf("answer %d lost, saved=%v: %d (Retry-After %q) %s", k, saved, got.Code, got.Header().Get("Retry-After"), got.Body)
 		}
 	}
@@ -261,5 +268,58 @@ func TestTheLogNamesTheRequestAndTheCauseOfABreak(t *testing.T) {
 		if len(lines) != 1 || !cause.MatchString(lines[0]) || strings.Contains(lines[0], "hunter2") {
 			t.Errorf("cut at %d: %q", k, lines)
 		}
+	}
+}
+
+// EXC-1447: a write is cut at each statement. Where it says "send it again", nothing of it was saved;
+// the first cut, before anything was looked up, always says so.
+func TestAWriteRefusedBeforeItBeganSaysTryAgain(t *testing.T) {
+	w, relay, db := besideTheRelay(t)
+	owner := w.signUp("unstarted-owner")
+	org, token := w.createOrg(owner, "unstarted-org"), owner.session
+	for _, route := range []struct{ name, method, path, body, state string }{
+		{"rename org", http.MethodPatch, "/api/orgs/" + org, `{"name":"renamed%d"}`, `SELECT name FROM orgs WHERE id = '` + org + `'`},
+		{"invite", http.MethodPost, "/api/orgs/" + org + "/members/", `{"email":"guest%d@example.test","role":"developer"}`, `SELECT count(*)::text FROM pending_invites`},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			state := func() (value string) {
+				if err := db.QueryRow(route.state).Scan(&value); err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			send := func(i int64) *httptest.ResponseRecorder {
+				body := route.body
+				if strings.Contains(body, "%d") {
+					body = fmt.Sprintf(body, i)
+				}
+				return w.answerOf(token, route.method, route.path, body)
+			}
+			before := relay.Statements()
+			if healthy := send(0); healthy.Code >= 300 {
+				t.Fatalf("healthy: %d %s", healthy.Code, healthy.Body)
+			}
+			statements := relay.Statements() - before
+			for k := int64(1); k <= statements; k++ {
+				had := state()
+				relay.CutAt(k)
+				got := send(k)
+				cut := relay.Cut()
+				relay.Heal()
+				if !cut || got.Code < 300 {
+					continue
+				}
+				again := refusedUnstarted(got)
+				if again && state() != had {
+					t.Errorf("cut at %d: told to try again after it saved: %s", k, got.Body)
+				}
+				if !again && !saysWhatABreakMay(route.method, got) {
+					t.Errorf("cut at %d: %d %s", k, got.Code, got.Body)
+				}
+				if k == 1 && !again {
+					t.Errorf("cut before anything ran: %d %s", got.Code, got.Body)
+				}
+			}
+		})
 	}
 }

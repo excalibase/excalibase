@@ -24,9 +24,12 @@ const (
 type Counter struct {
 	statements atomic.Int64
 	// cutAt is the statement at which the database goes away; 0 is never.
-	cutAt  atomic.Int64
-	away   atomic.Bool
-	open   sync.Map
+	cutAt atomic.Int64
+	away  atomic.Bool
+	open  sync.Map
+	// gate makes a cut, Heal and letting a connection in happen one at a time.
+	gate   sync.Mutex
+	heals  int
 	loseAt atomic.Int64
 	mute   atomic.Bool
 	// losing ends the connections a moment after the answer was thrown away.
@@ -57,6 +60,9 @@ func (c *Counter) Cut() bool { return c.away.Load() }
 
 // Heal brings the database back.
 func (c *Counter) Heal() {
+	c.gate.Lock()
+	defer c.gate.Unlock()
+	c.heals++
 	// A cut still to come must not land on what runs after this.
 	if timer := c.losing.Swap(nil); timer != nil {
 		timer.Stop()
@@ -67,9 +73,54 @@ func (c *Counter) Heal() {
 	c.away.Store(false)
 }
 
+// drop is called with gate held, so Heal returns only when every connection of the cut is closed.
 func (c *Counter) drop() {
 	c.away.Store(true)
-	c.open.Range(func(conn, _ any) bool { _ = conn.(net.Conn).Close(); return true })
+	c.open.Range(func(conn, _ any) bool { _ = conn.(net.Conn).Close(); c.open.Delete(conn); return true })
+}
+
+// cutReached drops the database when statement n is the one to cut at, or a later one.
+func (c *Counter) cutReached(n int64) bool {
+	c.gate.Lock()
+	defer c.gate.Unlock()
+	if at := c.cutAt.Load(); at == 0 || n < at {
+		return false
+	}
+	c.drop()
+	return true
+}
+
+// loseSoon drops the database a moment from now, unless it is healed first.
+func (c *Counter) loseSoon() {
+	c.gate.Lock()
+	defer c.gate.Unlock()
+	heals := c.heals
+	c.losing.Store(time.AfterFunc(200*time.Millisecond, func() {
+		c.gate.Lock()
+		defer c.gate.Unlock()
+		if c.heals == heals {
+			c.drop()
+		}
+	}))
+}
+
+// letIn passes client on to the server, unless the database is away.
+func (c *Counter) letIn(client net.Conn, server string) {
+	c.gate.Lock()
+	defer c.gate.Unlock()
+	if c.away.Load() {
+		_ = client.Close()
+		return
+	}
+	upstream, err := net.Dial("tcp", server)
+	if err != nil {
+		_ = client.Close()
+		return
+	}
+	c.open.Store(client, true)
+	c.open.Store(upstream, true)
+	go func() { _, _ = io.Copy(mutedWriter{client, c}, upstream); _ = client.Close() }()
+	go func() { _ = c.forward(upstream, client); _ = upstream.Close() }()
 }
 
 // Statements is how many statements have been run since the relay started.
@@ -105,19 +156,7 @@ func Relay(t testing.TB, dsn string) (string, *Counter) {
 			if err != nil {
 				return
 			}
-			if counter.away.Load() {
-				_ = client.Close()
-				continue
-			}
-			upstream, err := net.Dial("tcp", server)
-			if err != nil {
-				_ = client.Close()
-				continue
-			}
-			counter.open.Store(client, true)
-			counter.open.Store(upstream, true)
-			go func() { _, _ = io.Copy(mutedWriter{client, counter}, upstream); _ = client.Close() }()
-			go func() { _ = counter.forward(upstream, client); _ = upstream.Close() }()
+			counter.letIn(client, server)
 		}
 	}()
 	parsed.Host = listener.Addr().String()
@@ -136,12 +175,13 @@ func (c *Counter) forward(server io.Writer, client io.Reader) error {
 			return err
 		}
 		if kind[0] == simpleQuery || kind[0] == execute {
-			if n := c.statements.Add(1); c.cutAt.Load() != 0 && n >= c.cutAt.Load() {
-				c.drop()
+			n := c.statements.Add(1)
+			if c.cutReached(n) {
 				return io.ErrClosedPipe
-			} else if at := c.loseAt.Load(); at != 0 && n == at {
+			}
+			if at := c.loseAt.Load(); at != 0 && n == at {
 				c.mute.Store(true)
-				c.losing.Store(time.AfterFunc(200*time.Millisecond, c.drop))
+				c.loseSoon()
 			}
 		}
 		if err := copyMessage(server, client, kind); err != nil {

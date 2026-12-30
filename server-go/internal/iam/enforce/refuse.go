@@ -1,6 +1,7 @@
 package enforce
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -38,6 +39,7 @@ func refuse(w http.ResponseWriter, status int) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	if status == http.StatusServiceUnavailable {
+		overbreak.NothingRan(w)
 		w.Header().Set("Retry-After", retryAfter)
 	}
 	w.WriteHeader(status)

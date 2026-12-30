@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"io"
 	"log"
 	"net"
@@ -559,10 +560,12 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.orgGuard.CheckProject(r.Context(), projectID); err != nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, err)
 		return
 	}
 	if err := h.containerGate.CheckProject(r.Context(), projectID); err != nil {
+		overbreak.NothingRan(w)
 		writeStartRefusal(w, err)
 		return
 	}
@@ -596,7 +599,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// A record that cannot be read is deployed over, with no version to go back to.
 	previous, err := h.store.Get(projectID, fn.ID)
 	if err != nil && !errors.Is(err, edgefn.ErrUnreadableRecord) {
-		writeLookupFailed(w, projectID, err)
+		writeLookupNotStarted(w, projectID, err)
 		return
 	}
 	// The runtime loads the new version first and the record is stored only after it said yes (EXC-31), so nothing
@@ -1173,12 +1176,13 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 
 	client, err := h.runtimeClient(r.Context(), fn.ProjectID, forCall)
 	if err != nil {
+		overbreak.NothingRan(w)
 		writeRuntimeUnavailable(w, "invoke "+fn.RuntimeID(), err)
 		return
 	}
 	resp, err := h.invokeLogged(r.Context(), client, fn, invokeReq)
 	if errors.Is(err, errLookupFailed) {
-		writeLookupFailed(w, fn.ProjectID, err)
+		writeLookupNotStarted(w, fn.ProjectID, err)
 		return
 	}
 	if err != nil {

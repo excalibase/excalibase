@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"runtime/debug"
@@ -61,6 +62,7 @@ func (h *AdminHandler) RevokeOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	org, err := h.orgStore.FindOrgByID(r.Context(), orgID)
 	if err != nil || org == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, "org not found", goneOrg...)
 		return
 	}

@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"time"
 
@@ -58,7 +59,7 @@ func (h *FunctionHandler) namedFunction(w http.ResponseWriter, projectID, fnID s
 		return edgefn.BrokenFunction(projectID, fnID), true
 	}
 	if err != nil {
-		writeLookupFailed(w, projectID, err)
+		writeLookupNotStarted(w, projectID, err)
 		return nil, false
 	}
 	if fn == nil {
@@ -66,6 +67,12 @@ func (h *FunctionHandler) namedFunction(w http.ResponseWriter, projectID, fnID s
 		return nil, false
 	}
 	return fn, true
+}
+
+// writeLookupNotStarted is writeLookupFailed where the call was not made and nothing was changed.
+func writeLookupNotStarted(w http.ResponseWriter, projectID string, err error) {
+	overbreak.NothingRan(w)
+	writeLookupFailed(w, projectID, err)
 }
 
 // writeLookupFailed tells the caller to try again; only the log says what failed.

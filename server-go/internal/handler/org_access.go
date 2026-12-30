@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
@@ -45,6 +46,7 @@ func policiesUnreadable(w http.ResponseWriter, r *http.Request, userID, orgID st
 	if _, err := standing.Member(); err == nil {
 		return false
 	}
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	httpError(w, "service temporarily unavailable", http.StatusServiceUnavailable)
 	return true

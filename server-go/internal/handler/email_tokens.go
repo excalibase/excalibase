@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"net/url"
@@ -360,6 +361,7 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 	}
 	user, err := h.store.FindUserByID(r.Context(), userID)
 	if err != nil || user == nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusBadRequest, errNoSuchUser)
 		return
 	}

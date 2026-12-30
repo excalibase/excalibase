@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"strconv"
@@ -256,6 +257,7 @@ func SharedRateLimit(keyFn KeyFunc, limiter *ratelimit.Limiter) func(http.Handle
 			taken, err := limiter.Take(r.Context(), key)
 			if err != nil {
 				log.Printf("ERROR: rate limit counter unavailable, refusing: %v", err)
+				overbreak.NothingRan(w)
 				w.Header().Set(headerRetryAfter, sharedLimitUnavailableRetryAfter)
 				http.Error(w, `{"error":"temporarily unavailable"}`, http.StatusServiceUnavailable)
 				return

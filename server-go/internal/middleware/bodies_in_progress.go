@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"encoding/json"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"strconv"
 	"sync"
@@ -58,6 +59,7 @@ func LimitBodiesInProgress(limit int, address func(*http.Request) string) func(h
 // refuseBusy answers 503 and drops the connection. Left to the server it would
 // stay a while with the unread body in memory.
 func refuseBusy(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	body, _ := json.Marshal(map[string]any{jsonErrorKey: "server is busy; try again shortly", "status": http.StatusServiceUnavailable})
 	writeAndDrop(w, body)
 }

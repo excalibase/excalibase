@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net"
 	"net/http"
@@ -85,6 +86,7 @@ func (h *WakerHandler) requireWaker(next http.Handler) http.Handler {
 		})
 		if err != nil || node == "" {
 			log.Printf("waker: refused a token: %v", err)
+			overbreak.NothingRan(w)
 			writeReadRefusal(w, err, http.StatusUnauthorized, errUnauthorized, k8s.ErrWakerTokenRefused)
 			return
 		}

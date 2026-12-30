@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"io"
 	"log"
 	"net/http"
@@ -142,6 +143,7 @@ func (h *StorageHandler) serveTusScoped(w http.ResponseWriter, r *http.Request, 
 		// one of the same slots, is bounded, and has a minute to send each next piece.
 		release, err := h.svc.TryAcquireUploadSlot()
 		if err != nil {
+			overbreak.NothingRan(w)
 			w.Header().Set(headerRetryAfter, "5")
 			httpError(w, storagesvc.ErrUploadBusy.Error(), http.StatusServiceUnavailable)
 			return

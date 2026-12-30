@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"strconv"
@@ -450,6 +451,7 @@ var verifyPassword = auth.VerifyPassword
 // and Retry-After; any other error is an internal one.
 func writePasswordBusy(w http.ResponseWriter, err error) {
 	if errors.Is(err, auth.ErrBusy) {
+		overbreak.NothingRan(w)
 		w.Header().Set(headerRetryAfter, strconv.Itoa(passwordBusyRetrySeconds))
 		httpError(w, "server is busy; try again shortly", http.StatusServiceUnavailable)
 		return
@@ -525,6 +527,7 @@ func (h *AuthHandler) forgetAttempts(ctx context.Context, attempt *signInAttempt
 // writeAttemptsUnavailable answers a sign-in the counters could not judge. It is refused, not
 // waved through: guesses must stay bounded while the count is unreadable.
 func writeAttemptsUnavailable(w http.ResponseWriter, err error) {
+	overbreak.NothingRan(w)
 	log.Printf("ERROR: sign-in counters unavailable, refusing: %v", err)
 	w.Header().Set(headerRetryAfter, strconv.Itoa(passwordBusyRetrySeconds))
 	httpError(w, "sign-in is unavailable; try again shortly", http.StatusServiceUnavailable)

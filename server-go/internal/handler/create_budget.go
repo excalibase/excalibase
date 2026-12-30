@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"strconv"
@@ -115,6 +116,7 @@ func (h *ProvisioningHandler) allowCreateFor(w http.ResponseWriter, r *http.Requ
 	}
 	inst, err := h.svc.GetInstance(projectID)
 	if err != nil {
+		overbreak.NothingRan(w)
 		writeReadRefusal(w, err, http.StatusNotFound, errProjectNotFound, service.ErrProjectNotFound)
 		return false
 	}

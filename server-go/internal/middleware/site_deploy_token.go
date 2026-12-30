@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"net/http"
 	"regexp"
@@ -96,6 +97,7 @@ func deployTokenContext(w http.ResponseWriter, r *http.Request, tokens DeployTok
 	if err != nil {
 		log.Printf("deploy token: %v", err)
 		if storage.IsUnavailable(err) {
+			overbreak.NothingRan(w)
 			w.Header().Set("Retry-After", "5")
 			writeGateError(w, http.StatusServiceUnavailable, "service temporarily unavailable")
 			return nil, false

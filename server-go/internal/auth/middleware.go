@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"strings"
 	"time"
@@ -146,6 +147,7 @@ const lookupTimeout = 5 * time.Second
 
 // writeUnavailable answers 503: the token was not judged.
 func writeUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerContentType, contentTypeJSON)
 	w.Header().Set("Retry-After", "5")
 	w.WriteHeader(http.StatusServiceUnavailable)

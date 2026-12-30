@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"regexp"
 	"time"
@@ -58,6 +59,7 @@ func RequireVerifiedForContainers(gate *trust.Gate) func(http.Handler) http.Hand
 				return gate.CheckProject(ctx, projectID)
 			})
 			if err != nil {
+				overbreak.NothingRan(w)
 				trust.WriteRefusal(w, err)
 				return
 			}

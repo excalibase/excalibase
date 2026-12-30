@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"strings"
 	"time"
@@ -474,6 +475,7 @@ func RequireProjectRoleForWrites(minRole string, instStore storage.InstanceStore
 const errBodyUnavailable = `{"error":"service temporarily unavailable","code":"unavailable"}`
 
 func writeUnavailable(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	w.Header().Set(headerContentType, jsonContentType)
 	w.WriteHeader(http.StatusServiceUnavailable)

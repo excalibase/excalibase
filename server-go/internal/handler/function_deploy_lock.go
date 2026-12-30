@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"log"
 	"math/big"
 	"net/http"
@@ -216,6 +217,7 @@ func (d *deployLocks) forget(key string, lock *deployLock) {
 
 // writeTurnError answers a caller that could not get the function's turn.
 func writeTurnError(w http.ResponseWriter, err error) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	if errors.Is(err, ErrFunctionBusy) {
 		httpError(w, ErrFunctionBusy.Error()+"; try again in a moment", http.StatusServiceUnavailable)

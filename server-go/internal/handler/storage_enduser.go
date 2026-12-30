@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"strconv"
 	"strings"
@@ -186,6 +187,7 @@ func (h *EndUserStorageHandler) verifyCaller(w http.ResponseWriter, r *http.Requ
 			return storagesvc.EndUser{}, false
 		}
 		if isVaultUnavailableError(err) {
+			overbreak.NothingRan(w)
 			w.Header().Set(headerRetryAfter, lookupRetryAfter)
 			httpError(w, "auth temporarily unavailable", http.StatusServiceUnavailable)
 			return storagesvc.EndUser{}, false

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"time"
 
@@ -107,6 +108,7 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := h.guard.CheckOrg(r.Context(), req.OrgID); err != nil {
+		overbreak.NothingRan(w)
 		writeOrgGuardError(w, err)
 		return
 	}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 	"strings"
 
@@ -119,6 +120,7 @@ func (h *OrgHandler) refuseSuspendedIAMDeletes(next http.Handler) http.Handler {
 		case membership.IsAbsent(err), err == nil && member == nil:
 			next.ServeHTTP(w, r)
 		case err != nil:
+			overbreak.NothingRan(w)
 			writeOrgGuardError(w, fmt.Errorf("%w: read the membership: %w", orgguard.ErrCheckUnavailable, err))
 		case h.orgAllowsChange(w, r, orgID):
 			next.ServeHTTP(w, r)

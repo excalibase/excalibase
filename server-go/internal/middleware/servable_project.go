@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/overbreak"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -95,6 +96,7 @@ func refuseSuspendedServing(w http.ResponseWriter, r *http.Request, projectID st
 // refuseUnread answers for a project that could not be read: never the 404 that
 // says it is gone, which a browser or CDN may keep.
 func refuseUnread(w http.ResponseWriter) {
+	overbreak.NothingRan(w)
 	w.Header().Set(headerRetryAfter, "5")
 	writeSuspendedBody(w, http.StatusServiceUnavailable, errBodyUnavailable)
 }
