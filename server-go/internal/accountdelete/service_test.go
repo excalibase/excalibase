@@ -221,6 +221,8 @@ type fakeProjects struct {
 	status    map[string]string
 	scheduled []string
 	restored  []string
+	// unprotected are the ones brought back with deletion protection left off.
+	unprotected []string
 	// duringSchedule runs while a project's stop is still running, before it is marked scheduled.
 	duringSchedule func()
 	// afterSchedule runs once a project is scheduled.

@@ -17,11 +17,10 @@ import (
 
 const (
 	// The deletions the stuck list shows as past their cancel link (postgres_stuck.go): a cancel needs due_at
-	// ahead or an owed link, so none of these can still be taken back.
-	stuckDeletionWhere = ` FROM account_deletions d WHERE d.user_id = $1 AND d.status = 'pending' AND d.due_at < now() - make_interval(secs => $2) AND NOT (d.requested_by = 'self' AND NOT d.delete_now AND d.link_owed)`
-	isStuckSQL         = `SELECT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id)` + stuckDeletionWhere
-	lockStuckSQL       = `SELECT 1` + stuckDeletionWhere + ` AND d.busy_token = $3 FOR UPDATE OF d`
-	handOverOrgSQL     = `SELECT name, tier, owner_id FROM orgs WHERE id = $1`
+	// ahead or an owed link, so none of these can still be taken back. Both statements carry the same condition.
+	isStuckSQL     = `SELECT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id) FROM account_deletions d WHERE d.user_id = $1 AND d.status = 'pending' AND d.due_at < now() - make_interval(secs => $2) AND NOT (d.requested_by = 'self' AND NOT d.delete_now AND d.link_owed)`
+	lockStuckSQL   = `SELECT 1 FROM account_deletions d WHERE d.user_id = $1 AND d.status = 'pending' AND d.due_at < now() - make_interval(secs => $2) AND NOT (d.requested_by = 'self' AND NOT d.delete_now AND d.link_owed) AND d.busy_token = $3 FOR UPDATE OF d`
+	handOverOrgSQL = `SELECT name, tier, owner_id FROM orgs WHERE id = $1`
 	// Who targetMemberSQL takes, among the people membership says can run the org.
 	handOverPeopleSQL = `SELECT u.id, u.email FROM users u WHERE u.id = ANY($1) AND u.id <> $2 AND u.active AND u.kind <> 'service' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = u.id)`
 	// What the hand over brought back is protected from deletion once it is the new owner's, as after a cancel.
@@ -155,8 +154,8 @@ func (s *PostgresStore) takeFromDeletion(ctx context.Context, tx *sql.Tx, claim 
 		return err
 	}
 	// As a cancel does: copies the deletion cut to day 20 get their own date back.
-	for _, query := range []string{restoreKeptDatabasesSQL, restoreKeptServicesSQL} {
-		if _, err := tx.ExecContext(ctx, query+` AND o.id = $3`, claim.UserID, storage.RetainedServiceBackupPeriod.Seconds(), orgID); err != nil {
+	for _, query := range []string{restoreOrgKeptDatabasesSQL, restoreOrgKeptServicesSQL} {
+		if _, err := tx.ExecContext(ctx, query, claim.UserID, storage.RetainedServiceBackupPeriod.Seconds(), orgID); err != nil {
 			return fmt.Errorf("give the kept backups their date back: %w", err)
 		}
 	}

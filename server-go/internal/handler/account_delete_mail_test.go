@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+	"github.com/excalibase/provisioning-poc/internal/emailhash"
 )
 
 func newTestDeletionMailer(sender *recordingSender, studioURL string) *AccountDeletionMailer {
@@ -80,5 +84,19 @@ func TestAccountDeletionMailer_DeleteNowLinkGoesToItsOwnPageWithTheTokenInTheFra
 	}
 	if err := newTestDeletionMailer(&recordingSender{}, "").DeletionNowConfirm(context.Background(), "dev@example.test", "tok"); err == nil {
 		t.Fatal("a link was mailed with no Studio address")
+	}
+}
+
+// A deletion stuck long enough has the leaver's address hashed: only the new owner is mailed (EXC-1324).
+func TestAccountDeletionMailer_AHashedAddressIsNotMailed(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	sender := &recordingSender{}
+	newTestDeletionMailer(sender, "https://studio.example.test").OwnershipTransferred(
+		&accountdelete.Transfer{OrgName: "Team", FromEmail: emailhash.Prefix + "ab12", ToEmail: "new@example.test"})
+	// Skipped, not tried and refused: nothing is logged as an error.
+	if len(sender.sent) != 1 || sender.sent[0].To[0] != "new@example.test" || strings.Contains(logged.String(), "ERROR") {
+		t.Fatalf("mails %+v, logged %s", sender.sent, logged.String())
 	}
 }
