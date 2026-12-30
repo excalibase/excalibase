@@ -117,6 +117,7 @@ func newHandOverWorld(t *testing.T) *handOverWorld {
 	}
 	w.person(staff, "platform_admin")
 	w.person(staffTwo, "platform_admin")
+	w.exec(`UPDATE database_instances SET project_name = 'billing' WHERE project_id = $1`, leaverDB)
 	w.askToLeave()
 	w.accounts.RunDue(context.Background())
 	w.finish()
