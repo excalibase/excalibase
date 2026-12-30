@@ -195,6 +195,8 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	}
 	// a refusal names another project only to a caller who may see it (EXC-1059).
 	r.Use(custommw.ProjectSight(store, sqlStore))
+	// No route reads a body without a limit (EXC-1457). Last, so that the gates above have answered first.
+	r.Use(custommw.BoundBody(signedIn))
 
 	// Scrapes come from inside the cluster; the edge never reaches /metrics.
 	r.Group(func(r chi.Router) {
@@ -238,6 +240,12 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.With(bodies, functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
 	mountRuntimeCallbacks(r, d)
 	return r
+}
+
+// signedIn is a request whose credential has been checked: a user, a service account or a platform service.
+func signedIn(r *http.Request) bool {
+	_, ok := auth.GetPrincipal(r.Context())
+	return ok
 }
 
 // mountRuntimeCallbacks serves a project's function runtime, authenticated by

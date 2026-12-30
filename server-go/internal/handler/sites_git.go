@@ -18,6 +18,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
+	"github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
@@ -31,7 +32,7 @@ const (
 const (
 	maxGitSettingsBytes = 128 << 10
 	// maxWebhookBytes bounds an unauthenticated body before its signature is checked.
-	maxWebhookBytes = 5 << 20
+	maxWebhookBytes = middleware.WebhookBodyLimit
 )
 
 // SiteGitHandler serves git builds of sites.
