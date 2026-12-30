@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
@@ -29,7 +30,8 @@ const (
 	shownOwner        = "owner"
 	shownAdmin        = "admin"
 	readTakersFailed  = "read who can take the org: %w"
-	heldProjectsSQL   = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
+	heldProjectsSQL   = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), ARRAY(SELECT COALESCE(NULLIF(i.project_name, ''), i.project_id) FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
+	stillScheduledSQL = `SELECT ARRAY_AGG(COALESCE(NULLIF(project_name, ''), project_id) ORDER BY project_id), MAX(deletion_due_at) FROM database_instances WHERE org_id = $1 AND status = $2`
 	dropOrgProjectSQL = `UPDATE account_deletions SET queued_projects = ARRAY(SELECT p FROM unnest(queued_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)), scheduled_projects = ARRAY(SELECT p FROM unnest(scheduled_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)) WHERE user_id = $1`
 )
 
@@ -105,9 +107,14 @@ func (s *PostgresStore) HeldProjects(ctx context.Context, userID, orgID string) 
 	held := &Held{}
 	var due []byte
 	var before sql.NullTime
-	err := s.db.QueryRowContext(ctx, heldProjectsSQL, userID, orgID, s.leaseSeconds()).Scan(pq.Array(&held.Queued), &due, &before)
+	var names []string
+	err := s.db.QueryRowContext(ctx, heldProjectsSQL, userID, orgID, s.leaseSeconds()).Scan(pq.Array(&held.Queued), pq.Array(&names), &due, &before)
 	if err != nil {
 		return nil, fmt.Errorf("read what the deletion scheduled: %w", err)
+	}
+	held.Names = map[string]string{}
+	for i, projectID := range held.Queued {
+		held.Names[projectID] = names[i]
 	}
 	held.UnrecordedBefore = before.Time
 	held.RestoreDue, err = decodeRestoreDue(due)
@@ -144,6 +151,9 @@ func (s *PostgresStore) takeFromDeletion(ctx context.Context, tx *sql.Tx, claim 
 	if !runs {
 		return ErrTargetNotEligible
 	}
+	if err := refuseStillScheduled(ctx, tx, orgID); err != nil {
+		return err
+	}
 	// As a cancel does: copies the deletion cut to day 20 get their own date back.
 	for _, query := range []string{restoreKeptDatabasesSQL, restoreKeptServicesSQL} {
 		if _, err := tx.ExecContext(ctx, query+` AND o.id = $3`, claim.UserID, storage.RetainedServiceBackupPeriod.Seconds(), orgID); err != nil {
@@ -157,4 +167,20 @@ func (s *PostgresStore) takeFromDeletion(ctx context.Context, tx *sql.Tx, claim 
 		return fmt.Errorf("take the org's projects off the deletion: %w", err)
 	}
 	return nil
+}
+
+// refuseStillScheduled reads the org's projects again with the org locked: the move would leave the deletion of
+// one that is still scheduled running under the new owner.
+func refuseStillScheduled(ctx context.Context, tx *sql.Tx, orgID string) error {
+	still := &StillScheduledError{}
+	var due sql.NullTime
+	err := tx.QueryRowContext(ctx, stillScheduledSQL, orgID, string(domain.StatusPendingDeletion)).Scan(pq.Array(&still.Projects), &due)
+	if err != nil {
+		return fmt.Errorf("read the org's scheduled deletions: %w", err)
+	}
+	if len(still.Projects) == 0 {
+		return nil
+	}
+	still.DueAt = due.Time
+	return still
 }

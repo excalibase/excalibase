@@ -66,12 +66,12 @@ func TestStaffHandOver_TwoProjectsOneCannotComeBack(t *testing.T) {
 	w.exec(`UPDATE database_instances SET status = 'PENDING_DELETION', deletion_scheduled_at = now(), deletion_due_at = now() + interval '7 days' WHERE project_id = $1`, reportsDB)
 	w.exec(`UPDATE account_deletions SET queued_projects = array_append(queued_projects, $2) WHERE user_id = $1`, leaver, reportsDB)
 	res := w.handOver(staff, colleague)
-	// The projects are brought back in the deletion's order: billing takes the one slot.
-	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "“reports”") {
+	// Brought back in the order of their ids: reports takes the one slot.
+	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "“billing”") {
 		t.Fatalf("%d %s", res.Code, res.Body.String())
 	}
 	w.unchanged()
-	if !w.scheduled(reportsDB) {
+	if !w.scheduled(leaverDB) {
 		t.Fatal("setup: the second project came back")
 	}
 	w.exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, leaverOrg)

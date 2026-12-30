@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // A deletion that stopped because somebody else uses the account's org (EXC-1324): after the end of the cancel
@@ -28,6 +31,27 @@ type PlanFullError struct{ Reason string }
 
 func (e *PlanFullError) Error() string { return e.Reason }
 
+// ProjectNotBackError names the project that could not be brought back.
+type ProjectNotBackError struct {
+	Project string
+	Err     error
+}
+
+func (e *ProjectNotBackError) Error() string { return "project " + e.Project + ": " + e.Err.Error() }
+
+func (e *ProjectNotBackError) Unwrap() error { return e.Err }
+
+// StillScheduledError means projects of the org are scheduled for deletion by somebody other than the account's
+// deletion; DueAt is when the last of them is due.
+type StillScheduledError struct {
+	Projects []string
+	DueAt    time.Time
+}
+
+func (e *StillScheduledError) Error() string {
+	return "projects still scheduled for deletion: " + strings.Join(e.Projects, ", ")
+}
+
 // HandOverChoice is what staff see before they hand an org over.
 type HandOverChoice struct {
 	OrgName string          `json:"orgName"`
@@ -45,6 +69,7 @@ type HandOverTaker struct {
 // Held is the deletion's own list of what it scheduled in one org.
 type Held struct {
 	Queued           []string
+	Names            map[string]string
 	RestoreDue       map[string]time.Time
 	UnrecordedBefore time.Time
 }
@@ -110,15 +135,28 @@ func (s *Service) handOverLeased(ctx context.Context, claim *SchedulingClaim, st
 	asCancel := &Cancelled{UserID: claim.UserID, RequestedAt: claim.RequestedAt, Queued: held.Queued,
 		RestoreDue: held.RestoreDue, UnrecordedBefore: held.UnrecordedBefore, LeaveUnprotected: true}
 	for _, projectID := range held.Queued {
-		// One that is gone, or that somebody else deleted since, stays as it is.
-		err := s.restore(ctx, asCancel, projectID)
-		var full *PlanFullError
-		if errors.As(err, &full) {
-			return nil, full
-		}
-		if err != nil && !errors.Is(err, errNotRestorable) {
-			return nil, fmt.Errorf("%w: project %s: %w", ErrProjectsNotBack, projectID, err)
+		if err := s.bringBackHeld(ctx, asCancel, projectID); err != nil {
+			var full *PlanFullError
+			if !errors.As(err, &full) {
+				err = fmt.Errorf("%w: %w", ErrProjectsNotBack, err)
+			}
+			return nil, &ProjectNotBackError{Project: held.Names[projectID], Err: err}
 		}
 	}
 	return s.deps.HandOver.HandOverStuck(ctx, claim, staffID, orgID, toUserID)
+}
+
+// bringBackHeld restores a project the deletion holds. One still scheduled with another date than the recorded
+// one is brought back too: its teardown is held while the org is shared, so nothing else would end it. One that
+// is gone or being deleted stays as it is.
+func (s *Service) bringBackHeld(ctx context.Context, asCancel *Cancelled, projectID string) error {
+	err := s.restore(ctx, asCancel, projectID)
+	if !errors.Is(err, errNotRestorable) {
+		return err
+	}
+	status, err := s.deps.Projects.ProjectStatus(ctx, projectID)
+	if err != nil || status != string(domain.StatusPendingDeletion) {
+		return err
+	}
+	return s.takeBack(ctx, asCancel, projectID)
 }
