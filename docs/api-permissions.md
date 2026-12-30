@@ -82,6 +82,10 @@ judges both writes with the engine's own rules, and saves nothing that fails.
   for reading and writing. The first switch is `409` while the API serves SQL tables, views or tracked
   functions (tables an edge function made in `nosql` count); it removes rules left over for tables that
   no longer exist.
+- **Fields** of a live collection are changed with `PATCH documentdb/collections/{collection}` and
+  `{"add":{name:type},"remove":[name]}` (Admin). It is applied to what is stored, so two callers do not
+  undo each other; a name in both gets the new type, and adding a name that is declared with another
+  type is `409`. Read rules are not changed: a rule with `"columns":"*"` covers an added field.
 - **Who reads** a live collection is one call, `PUT documentdb/collections/{collection}/readers/` with
   `{"readers":"nobody"|"users"|"public"}` (Developer, like the rule routes). It replaces every `select`
   rule of the collection in one transaction; `nobody` removes them all. Write rules are left alone.

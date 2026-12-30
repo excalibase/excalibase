@@ -16,6 +16,11 @@ func (r *recordingPublisher) PublishPolicyChange(_ context.Context, evt domain.P
 	r.events = append(r.events, evt)
 }
 
+func (r *recordingPublisher) PublishConfirmed(ctx context.Context, evt domain.PolicyChangeEvent) error {
+	r.PublishPolicyChange(ctx, evt)
+	return nil
+}
+
 // EXC-437: the engine caches a project's schema for 30 minutes and evicts it on
 // policies.<projectId>.changed. Policy and grant writes publish that; DDL never
 // did, so a table created through the API stayed invisible for half an hour.

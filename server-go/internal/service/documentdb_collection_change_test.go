@@ -40,7 +40,10 @@ type versionedDocs struct {
 	replaceErr error
 }
 
-func (v *versionedDocs) BumpPermissionVersion(context.Context, string) error {
+func (v *versionedDocs) BumpPermissionVersion(ctx context.Context, _ string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	v.raised++
 	if v.raised == v.failRaise {
 		return errors.New("store down")

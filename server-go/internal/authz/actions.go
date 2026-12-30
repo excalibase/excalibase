@@ -109,6 +109,7 @@ const (
 
 // A project's document database.
 const (
+	DocumentDBCheckLiveCollections    Action = "documentdb:CheckLiveCollections"
 	DocumentDBDeclareCollections      Action = "documentdb:DeclareCollections"
 	DocumentDBListDeclaredCollections Action = "documentdb:ListDeclaredCollections"
 	DocumentDBListUsers               Action = "documentdb:ListUsers"
