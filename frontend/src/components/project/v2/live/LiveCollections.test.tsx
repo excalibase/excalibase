@@ -206,7 +206,7 @@ describe('a live collection', () => {
     const who = await screen.findByRole('combobox', { name: 'Who can read orders' });
     expect(screen.getByText(/Every signed-in user reads every document/)).toBeInTheDocument();
     await userEvent.selectOptions(who, 'nobody');
-    expect(await screen.findByText(/another operation is running on this project/)).toBeInTheDocument();
+    expect(await screen.findByText('another operation is running on this project', { exact: false })).toBeInTheDocument();
     await waitFor(() => expect(who).toHaveValue('users'));
   });
 
