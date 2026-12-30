@@ -232,8 +232,10 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// A successful invoke is end-user traffic, the strongest "this project is
 	// alive" signal the platform sees — so it feeds project_activity too.
 	functionsOffered := d.fnHandler.PublicRequireFunctions(cfg.FunctionsAvailable())
-	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
-	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
+	// A public function takes a body from anybody, so what bodies still arriving can hold is bounded.
+	bodies := custommw.LimitBodyBytesInProgress(functionBodyRoom, custommw.PerIP)
+	r.With(bodies, functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
+	r.With(bodies, functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
 	mountRuntimeCallbacks(r, d)
 	return r
 }

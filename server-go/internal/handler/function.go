@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -1153,12 +1152,8 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	// Defense-in-depth: MaxBytesReader enforces the cap for chunked
-	// transfer-encoded requests that lack Content-Length.
-	r.Body = http.MaxBytesReader(w, r.Body, maxInvokeBodyBytes)
-	bodyBytes, err := io.ReadAll(r.Body)
-	if err != nil {
-		httpError(w, "failed to read body", http.StatusBadRequest)
+	bodyBytes, ok := readCallBody(w, r)
+	if !ok {
 		return
 	}
 
