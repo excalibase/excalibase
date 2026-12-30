@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+
 	"github.com/lib/pq"
 )
 
@@ -53,6 +55,7 @@ type PostgresStore struct {
 	db         *sql.DB
 	lease      time.Duration
 	grantOwner OwnerGrant
+	members    membership.RunnerSource
 	// stuckLimit overrides stuckListLimit in tests.
 	stuckLimit int
 }
