@@ -126,6 +126,65 @@ describe('the fields of a live collection', () => {
   });
 });
 
+describe('who reads and writes an added field', () => {
+  const panel = () => screen.getByTestId('field-consequences');
+  const rule = (role: string, extra: object) => ({ table: 'app.orders', role, ...extra });
+  const writes = (columns: '*' | string[]) => ({ insert: { check: {}, columns }, update: { filter: {}, columns } });
+
+  test('a public collection with an insert rule for all fields names the public and the rule', async () => {
+    plane.routes[RULES] = { tables: [full('anon'), full('user'), rule('anon', { insert: { check: {}, columns: '*' }, delete: { filter: {} } })] };
+    await openFields();
+    await waitFor(() => expect(panel()).toHaveTextContent('Who reads it now: Anyone with the public key. They read an added field too.'));
+    expect(panel()).toHaveTextContent('Write rules for all fields, so an added field can be written at once: anon insert.');
+    expect(panel()).not.toHaveTextContent('anon delete');
+  });
+
+  test('nobody reading and no write rule are both said', async () => {
+    await openFields();
+    await waitFor(() => expect(panel()).toHaveTextContent('Who reads it now: Nobody (secret keys only).'));
+    expect(panel()).toHaveTextContent('No write rule covers an added field.');
+  });
+
+  test('rules for named fields only do not cover an added field', async () => {
+    plane.routes[RULES] = { tables: [rule('user', { select: { filter: {}, columns: ['title'] }, ...writes(['title']) })] };
+    await openFields();
+    await waitFor(() => expect(panel()).toHaveTextContent('Who reads it now: Custom rules (set through the API). No read rule covers an added field.'));
+    expect(panel()).toHaveTextContent('No write rule covers an added field.');
+  });
+
+  test('of custom rules, those for all fields are named', async () => {
+    plane.routes[RULES] = { tables: [
+      rule('member', { select: { filter: { owner: { _eq: 'x' } }, columns: '*' }, ...writes('*') }),
+      rule('user', { select: { filter: {}, columns: ['title'] } }),
+      { ...rule('anon', writes('*')), table: 'app.items' },
+    ] };
+    await openFields();
+    await waitFor(() => expect(panel()).toHaveTextContent('An added field is read under the rules of: member.'));
+    expect(panel()).toHaveTextContent('can be written at once: member insert, member update.');
+    expect(panel()).not.toHaveTextContent('anon');
+  });
+
+  test('while the rules cannot be read a field cannot be added, and can still be taken out', async () => {
+    plane.failing.add(RULES);
+    await openFields();
+    await waitFor(() => expect(panel()).toHaveTextContent('who would read or write an added field is not known'));
+    await userEvent.click(screen.getByRole('checkbox', { name: /note/ }));
+    expect(save()).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: /note/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /total/ }));
+    expect(save()).toBeEnabled();
+  });
+
+  test('rules that have not answered yet are said to be on their way, and nothing is added meanwhile', async () => {
+    const get = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(((url: string) => (url === RULES ? new Promise(() => {}) : get(url))) as never);
+    await openFields();
+    expect(panel()).toHaveTextContent('Reading who may read and write');
+    await userEvent.click(screen.getByRole('checkbox', { name: /note/ }));
+    expect(save()).toBeDisabled();
+  });
+});
+
 describe('a page that was open for a while', () => {
   test('it reads the rules again by itself, and Nobody is then sent', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
