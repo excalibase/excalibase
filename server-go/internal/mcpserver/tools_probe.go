@@ -157,7 +157,7 @@ func probeTarget(readOnly bool, projectID string, in probeArgs) (probeRequest, e
 	var target probeRequest
 	switch in.API {
 	case "graphql":
-		target, err = graphQLTarget(readOnly, projectID, in.Body)
+		target, err = graphQLTarget(readOnly, projectID, in.Body, in.Prefer)
 	case "", "rest":
 		target, err = restTarget(readOnly, projectID, in)
 	default:
@@ -195,7 +195,7 @@ func probeOrigin(raw string) (string, error) {
 // graphQLTarget sends a re-encoded document, so the engine reads exactly what
 // was checked. Keys must be named exactly: Go matches field names without
 // case, and the engine would read a different "query".
-func graphQLTarget(readOnly bool, projectID, body string) (probeRequest, error) {
+func graphQLTarget(readOnly bool, projectID, body, prefer string) (probeRequest, error) {
 	refused := errors.New(`body must be one {"query": ..., "variables": ...} object`)
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(body), &fields); err != nil {
@@ -216,6 +216,11 @@ func graphQLTarget(readOnly bool, projectID, body string) (probeRequest, error) 
 	}
 	if readOnly && graphQLMutation.MatchString(document.Query) {
 		return probeRequest{}, errors.New("this connection is read-only: a GraphQL mutation is refused")
+	}
+	// The engine's GraphQL does not read Prefer. A document naming a mutation anywhere counts, whatever
+	// operationName says: the SQL engines run the first operation.
+	if holdsWriteBack(prefer) && graphQLMutation.MatchString(document.Query) {
+		return probeRequest{}, errors.New("nothing was sent: GraphQL does not read Prefer, so this write would be saved, not tried or capped; use api=rest to try a write")
 	}
 	canonical, err := json.Marshal(document)
 	if err != nil {
