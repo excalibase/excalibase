@@ -48,9 +48,9 @@ func pauseRetryingError(reason string) error {
 // recordDeletionRequest writes what the customer asked for before anything stops. The pause reason says a
 // deletion is under way only once its stop is recorded, so this alone changes nothing.
 func (s *ProvisioningService) recordDeletionRequest(projectID string, opts DeprovisionOptions) error {
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return err
 	}
 	at := s.deletionClock().UTC()
 	if first := s.keptAccountRequest(inst); first != nil {
@@ -105,9 +105,9 @@ func (s *ProvisioningService) scheduleRecordedDeletion(ctx context.Context, proj
 		return err
 	}
 	defer release()
-	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
-		return fmt.Errorf(namedFormat, ErrProjectNotFound, projectID)
+	inst, err := foundProject(s.store, projectID)
+	if err != nil {
+		return err
 	}
 	if inst.Status != string(domain.StatusPaused) || !deletionRecorded(inst) {
 		return nil

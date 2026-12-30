@@ -149,6 +149,9 @@ func CustomerWords(err error) (string, bool) {
 	if errors.Is(err, storage.ErrPoolBusy) {
 		return domain.MsgPlatformBusy, true
 	}
+	if errors.Is(err, storage.ErrReadFailed) {
+		return domain.MsgNotJudged, true
+	}
 	if strings.HasPrefix(err.Error(), "read the pull credential for ") {
 		return pullCredUnread, true
 	}

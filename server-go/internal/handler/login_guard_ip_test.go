@@ -124,14 +124,15 @@ func TestLoginAccountFailureCapRefusesAParallelFlood(t *testing.T) {
 	r, h, _, user, password := slowedLoginHandler(t)
 	h.SetAccountFailureCap(100)
 	h.SetLoginSleep(func(context.Context, time.Duration) error { return nil })
-	// Room for every goroutine: this pins the failure cap, not load shedding.
-	restoreGate := auth.ConfigurePasswordGate(64, time.Minute)
+	// A long wait, so nobody is shed: this pins the failure cap. Few places,
+	// because every refused check takes 83 MiB.
+	restoreGate := auth.ConfigurePasswordGate(8, time.Minute)
 	t.Cleanup(restoreGate)
 	var wg sync.WaitGroup
 	var checked atomic.Int64
 	restore := verifyPassword
-	verifyPassword = func(p, hash, client string) (bool, error) {
-		matched, err := restore(p, hash, client)
+	verifyPassword = func(ctx context.Context, p, hash, client string) (bool, error) {
+		matched, err := restore(ctx, p, hash, client)
 		if err == nil { // a check the gate refused guessed nothing
 			checked.Add(1)
 		}

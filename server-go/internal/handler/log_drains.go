@@ -160,6 +160,9 @@ func (h *LogDrainsHandler) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeLogDrainError(w http.ResponseWriter, projectID string, err error) {
+	if writeIfCountFailed(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, logdrain.ErrInvalidDrain):
 		httpError(w, strings.TrimPrefix(err.Error(), logdrain.ErrInvalidDrain.Error()+": "), http.StatusBadRequest)

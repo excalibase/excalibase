@@ -129,6 +129,10 @@ type failingCounter struct{}
 
 var errDown = errors.New("db down")
 
+func (c failingCounter) Peek(ctx context.Context, key string, limit int, window time.Duration) (Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (failingCounter) Take(context.Context, string, int, time.Duration) (Result, error) {
 	return Result{}, errDown
 }
@@ -368,6 +372,10 @@ func TestPrefilterIgnoresARefusalThatNamesNoWindow(t *testing.T) {
 
 type noWindowRefusal struct{ Counter }
 
+func (c noWindowRefusal) Peek(ctx context.Context, key string, limit int, window time.Duration) (Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (noWindowRefusal) Take(context.Context, string, int, time.Duration) (Result, error) {
 	return Result{Hits: 5}, nil
 }
@@ -412,6 +420,35 @@ func TestRetryAfterIsTheRestOfTheWindowInWholeSeconds(t *testing.T) {
 	for name, c := range cases {
 		if got := limiter.RetryAfter(Result{WindowStart: c.window}, c.now); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+func TestPeekCountsNothingAndSeesASpentBudget(t *testing.T) {
+	for name, counter := range map[string]Counter{"memory": NewMemory(), "prefiltered": NewPrefiltered(NewMemory())} {
+		t.Run(name, func(t *testing.T) { peekCountsNothing(t, NewLimiter(counter, "peek", 2, time.Minute)) })
+	}
+	if _, err := NewLimiter(NewPrefiltered(failingCounter{}), "peek", 1, time.Minute).Peek(context.Background(), "a"); err == nil {
+		t.Fatal("a counter that cannot read must say so")
+	}
+}
+
+func peekCountsNothing(t *testing.T, limit *Limiter) {
+	ctx := context.Background()
+	for range 5 {
+		if res, err := limit.Peek(ctx, "a"); err != nil || !res.Allowed {
+			t.Fatalf("unspent budget: %+v %v", res, err)
+		}
+	}
+	for range 2 {
+		if ok, _ := limit.Allow(ctx, "a"); !ok {
+			t.Fatal("peeking spent the budget")
+		}
+	}
+	for range 2 {
+		res, err := limit.Peek(ctx, "a")
+		if err != nil || res.Allowed || res.WindowStart.IsZero() {
+			t.Fatalf("spent budget: %+v %v", res, err)
 		}
 	}
 }

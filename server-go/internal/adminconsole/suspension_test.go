@@ -77,7 +77,12 @@ func (f *fakeSuspensions) OwnedProjects(_ context.Context, userID string) ([]str
 func (f *fakeSuspensions) RecordSuspendedApps(_ context.Context, userID string, apps []SuspendedApp) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.recorded[userID] = apps
+	// One row for each app, as the real table has.
+	for _, app := range apps {
+		if !includes(f.recorded[userID], app.ProjectID, app.AppID) {
+			f.recorded[userID] = append(f.recorded[userID], app)
+		}
+	}
 	return nil
 }
 
@@ -171,8 +176,10 @@ func (f *fakeSuspensions) ForgetSuspendedApp(_ context.Context, userID, projectI
 type fakeControl struct {
 	mu              sync.Mutex
 	paused, resumed []string
-	failPause       map[string]error
-	failResume      map[string]error
+	// askedPaused are the calls for the paused app "a2": as the lifecycle, StopApp changes nothing on it.
+	askedPaused []string
+	failPause   map[string]error
+	failResume  map[string]error
 }
 
 func (c *fakeControl) StopApp(_ context.Context, projectID, appID string) (*apphost.App, error) {
@@ -181,6 +188,10 @@ func (c *fakeControl) StopApp(_ context.Context, projectID, appID string) (*apph
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if appID == "a2" {
+		c.askedPaused = append(c.askedPaused, projectID+"/"+appID)
+		return &apphost.App{ID: appID, Status: apphost.StatusStopped}, nil
+	}
 	c.paused = append(c.paused, projectID+"/"+appID)
 	return &apphost.App{ID: appID}, nil
 }
@@ -419,5 +430,31 @@ func TestUnsuspendWithNothingHeldResumesEveryApp(t *testing.T) {
 	}
 	if len(control.resumed) != 2 {
 		t.Fatalf("%v", control.resumed)
+	}
+}
+
+// A paused app is handed to the lifecycle too, which ends a deploy still rolling on it (EXC-1433). It is
+// neither reported as stopped nor recorded, so the unsuspend leaves it paused.
+func TestSuspendHandsAPausedAppToTheLifecycleWithoutRecordingIt(t *testing.T) {
+	svc, store, control, _ := newSuspensionFixture()
+
+	result, err := svc.Suspend(context.Background(), admin, "victim", Reason{Text: "proxy abuse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(control.askedPaused, []string{"p1/a2"}) {
+		t.Fatalf("asked about %v, want the paused app", control.askedPaused)
+	}
+	for _, app := range append(result.AppsStopped, store.recorded["victim"]...) {
+		if app.AppID == "a2" {
+			t.Fatalf("stopped %v recorded %v: a paused app belongs in neither", result.AppsStopped, store.recorded["victim"])
+		}
+	}
+
+	control.failPause = map[string]error{"a2": errors.New("the cluster is away")}
+	again, err := svc.Suspend(context.Background(), admin, "victim", Reason{Text: "proxy abuse"})
+	if err != nil || len(again.AppsFailed) != 1 || again.AppsFailed[0].AppID != "a2" || again.AppsFailed[0].AppName != "idle" {
+		t.Fatalf("failed = %+v, %v; want the paused app named", again, err)
 	}
 }

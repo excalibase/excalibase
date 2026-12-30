@@ -973,7 +973,7 @@ unauthenticated routes, the per-user mail sends, the vault lifecycle calls and
 the token and organization creates. One statement per hit. When the database
 cannot be read these refuse (503 with `Retry-After`) rather than let requests
 through; sign-in, which needs the database anyway, fails the same way. The
-leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Limits that protect the platform's capacity or other customers are divided
+leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that register, the two-step code and provider sign-in share. Password sign-in (`/api/auth/login`) has no limit on all requests: a network may send 100 wrong passwords in 10 minutes, right ones are not counted. Sign-ins wait their turn for a password check, at most 10 seconds, networks taking turns; a full line answers `503` with `Retry-After`. Limits that protect the platform's capacity or other customers are divided
 between the replicas (`PROVISIONING_REPLICAS`, set by the chart): function calls
 per project (100 a second), and scheduled functions running at once, per project
 and in all. A limit smaller than the replica count stays 1 on each, and a rolling

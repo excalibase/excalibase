@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"log"
 	"slices"
 	"strings"
@@ -290,8 +291,12 @@ func (r *Runtime) reconcileNetworks(ctx context.Context) error {
 		routed[record.Project] = routed[record.Project] || rendered != ""
 	}
 	for project, routed := range previewPublic {
-		// A project that is gone has no database to put on the network; its previews are still seen to.
-		database, _ := r.opts.Projects.NamespaceOf(project)
+		// A project that is gone has no database to put on the network; its previews are still seen to. One that
+		// cannot be looked up says nothing, so its database is left to the next pass and the failure reported.
+		database, err := r.opts.Projects.NamespaceOf(project)
+		if errors.Is(err, storage.ErrReadFailed) {
+			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
+		}
 		if err := r.ensurePreviewNetwork(ctx, project, database, routed); err != nil {
 			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
 		}

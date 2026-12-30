@@ -176,7 +176,7 @@ func (h *StudioAccountHandler) ChangePassword(w http.ResponseWriter, r *http.Req
 		h.fresh.RefuseReauth(w, err)
 		return
 	}
-	hashed, err := auth.HashPassword(body.NewPassword)
+	hashed, err := auth.HashPassword(r.Context(), body.NewPassword)
 	if err != nil {
 		if errors.Is(err, auth.ErrBusy) {
 			writePasswordBusy(w, err)

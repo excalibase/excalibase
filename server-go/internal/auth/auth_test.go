@@ -23,7 +23,7 @@ const (
 
 func TestHashAndVerifyPassword(t *testing.T) {
 	pwd := testutil.FixturePassword("hash-verify")
-	hash, err := HashPassword(pwd)
+	hash, err := HashPassword(context.Background(), pwd)
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestHashAndVerifyPassword(t *testing.T) {
 }
 
 func TestHashPasswordUsesArgon2id(t *testing.T) {
-	hash, err := HashPassword(testutil.FixturePassword("argon2-format"))
+	hash, err := HashPassword(context.Background(), testutil.FixturePassword("argon2-format"))
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
@@ -52,19 +52,19 @@ func TestHashPasswordUsesArgon2id(t *testing.T) {
 // The one test of the production cost: handler tests hash at a tiny cost on
 // purpose (testutil.FixtureVerifiableHash), so this pins what production uses.
 func TestHashPasswordUsesTheProductionCost(t *testing.T) {
-	hash, err := HashPassword(testutil.FixturePassword("prod-cost"))
+	hash, err := HashPassword(context.Background(), testutil.FixturePassword("prod-cost"))
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	if !strings.HasPrefix(hash, "$argon2id$v=19$m=65536,t=3,p=4$") {
-		t.Errorf("production hashes are argon2id at 64 MiB, 3 passes, 4 threads; got %.40s", hash)
+	if !strings.HasPrefix(hash, "$argon2id$v=19$m=19456,t=2,p=1$") {
+		t.Errorf("production hashes are argon2id at 19 MiB, 2 passes, 1 thread; got %.40s", hash)
 	}
 }
 
 func TestHashPasswordUniquePerCall(t *testing.T) {
 	sharedPwd := testutil.FixturePassword("unique-salt")
-	h1, _ := HashPassword(sharedPwd)
-	h2, _ := HashPassword(sharedPwd)
+	h1, _ := HashPassword(context.Background(), sharedPwd)
+	h2, _ := HashPassword(context.Background(), sharedPwd)
 	if h1 == h2 {
 		t.Error("same password should produce different hashes (unique salt)")
 	}
@@ -362,6 +362,7 @@ func (m *mockUserStore) DeleteUser(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *mockUserStore) RenewPasswordHash(context.Context, string, string, string) error { return nil }
 func (m *mockUserStore) ChangeUserPassword(context.Context, string, string, int64) (int64, error) {
 	return 0, nil
 }

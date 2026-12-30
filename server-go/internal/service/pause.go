@@ -274,7 +274,10 @@ func (r *stuckRetry) confirm(instances storage.InstanceStore, projectID string) 
 		return nil
 	}
 	inst, err := instances.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return fmt.Errorf("project not found: %s", projectID)
 	}
 	if inst.Status != string(r.expect) {
@@ -351,7 +354,10 @@ func (s *PauseService) beginPause(ctx context.Context, projectID, reason string,
 
 func (s *PauseService) admitPause(ctx context.Context, projectID, reason string, stopApps appsStopper) (func() error, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
 	}
 	if inst.NoDatabase {
@@ -652,7 +658,10 @@ func (s *PauseService) beginResume(ctx context.Context, projectID string, retry 
 
 func (s *PauseService) admitResume(ctx context.Context, projectID string, dropped bool) (func() error, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
 	}
 	if inst.NoDatabase {

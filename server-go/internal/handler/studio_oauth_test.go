@@ -282,7 +282,7 @@ func TestOAuthLinksAnExistingAccountWithTheSameEmail(t *testing.T) {
 // with a password and holds one live session.
 func seedPasswordAccount(t *testing.T, h *oauthHarness, verified bool) {
 	t.Helper()
-	hash, err := auth.HashPassword("registered-pass")
+	hash, err := auth.HashPassword(context.Background(), "registered-pass")
 	if err != nil {
 		t.Fatal(err)
 	}

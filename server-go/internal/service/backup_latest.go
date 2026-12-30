@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -44,7 +45,10 @@ func newestCompletedBackup(refs []BackupRef) (BackupRef, bool) {
 // it has none: what a restore with nothing chosen goes back to.
 func (s *BackupService) LatestRestorePoint(ctx context.Context, projectID string) (*BackupRef, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 	adapter, err := s.adapterFor(inst)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 )
 
@@ -16,7 +17,7 @@ import (
 var errLookupFailed = errors.New("a platform record could not be read")
 
 const (
-	msgNotJudged     = "service temporarily unavailable; try again"
+	msgNotJudged     = domain.MsgNotJudged
 	lookupRetryAfter = "5"
 	// callLookupTimeout bounds the reads of a call that have no deadline of their own.
 	callLookupTimeout = 5 * time.Second

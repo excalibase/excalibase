@@ -62,6 +62,10 @@ func TestSharedRateLimitEmptyKeyPassesThrough(t *testing.T) {
 
 type downCounter struct{}
 
+func (c downCounter) Peek(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (downCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{Allowed: true, Hits: 1}, context.DeadlineExceeded
 }

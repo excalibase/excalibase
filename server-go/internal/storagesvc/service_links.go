@@ -191,8 +191,11 @@ func (s *Service) ReceiveUpload(ctx context.Context, projectID, bucketName strin
 		return ErrObjectNotFound
 	}
 	bucket, err := s.uploadTarget(ctx, projectID, bucketName)
-	if err != nil {
+	if errors.Is(err, ErrBucketNotFound) || errors.Is(err, ErrBucketDeleting) {
 		return ErrObjectNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBucketUnread, err)
 	}
 	if up.Size <= 0 || up.Size > MaxOwnHostPutBytes ||
 		s.links.VerifyUpload(projectID, bucket.ID, up.UploadID, up.MimeType, up.Size, up.Exp, up.Sig) != nil {

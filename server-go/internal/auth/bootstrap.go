@@ -27,7 +27,7 @@ func Bootstrap(ctx context.Context, userStore storage.UserStore) error {
 	rand.Read(passBytes)
 	adminPass := hex.EncodeToString(passBytes)
 
-	hash, err := HashPassword(adminPass)
+	hash, err := HashPassword(ctx, adminPass)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}

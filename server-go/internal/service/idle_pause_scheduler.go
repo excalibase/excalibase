@@ -509,7 +509,10 @@ func (s *IdlePauseScheduler) pause(ctx context.Context, inst *domain.DatabaseIns
 func (s *IdlePauseScheduler) stillIdle(ctx context.Context, projectID string) func() error {
 	return func() error {
 		inst, err := s.instances.FindByProjectID(projectID)
-		if err != nil || inst == nil {
+		if err != nil {
+			return storage.ReadFailed(theProject, err)
+		}
+		if inst == nil {
 			return fmt.Errorf("project not found: %s", projectID)
 		}
 		pauseAfterDays, tiered := s.autoPauseDays(ctx, inst)

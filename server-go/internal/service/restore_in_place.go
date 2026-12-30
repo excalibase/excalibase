@@ -770,8 +770,11 @@ func (r *InPlaceRestore) tryClose(projectID string, status domain.ProvisioningSt
 
 func (r *InPlaceRestore) projectRow(projectID string) (*domain.DatabaseInstance, error) {
 	row, err := r.instances.FindByProjectID(projectID)
-	if err != nil || row == nil {
-		return nil, fmt.Errorf(readProjectFailed, projectID, errors.Join(err, storage.ErrProjectNotFound))
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if row == nil {
+		return nil, fmt.Errorf(readProjectFailed, projectID, storage.ErrProjectNotFound)
 	}
 	return row, nil
 }

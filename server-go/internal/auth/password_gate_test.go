@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -32,34 +33,16 @@ func TestGateSlotsAreAShareOfMemoryAndCPU(t *testing.T) {
 	}
 }
 
-func TestGateRefusesWhenEverySlotStaysTaken(t *testing.T) {
-	g := newHashGate(1, 20*time.Millisecond)
-	release := make(chan struct{})
-	started := make(chan struct{})
-	go func() { _ = g.run(func() { close(started); <-release }) }()
-	<-started
-
-	begin := time.Now()
-	err := g.run(func() { t.Error("ran past a full gate") })
-	if !errors.Is(err, ErrBusy) {
-		t.Fatalf("got %v, want ErrBusy", err)
-	}
-	if time.Since(begin) > time.Second {
-		t.Errorf("refusal took %v, must be fast", time.Since(begin))
-	}
-	close(release)
-}
-
 func TestGateNeverRunsMoreThanItsSlots(t *testing.T) {
 	const slots = 3
-	g := newHashGate(slots, time.Second)
+	line := NewLine(slots, 100, time.Minute)
 	var running, peak atomic.Int32
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = g.run(func() {
+			_ = runIn(context.Background(), line, "203.0.113.1", func() {
 				now := running.Add(1)
 				for {
 					old := peak.Load()
@@ -78,64 +61,33 @@ func TestGateNeverRunsMoreThanItsSlots(t *testing.T) {
 	}
 }
 
+// A hash that panics must not keep its place for good.
+func TestGateGivesThePlaceBackAfterAPanic(t *testing.T) {
+	line := NewLine(1, 10, time.Minute)
+	func() {
+		defer func() { _ = recover() }()
+		_ = runIn(context.Background(), line, "", func() { panic("hash") })
+	}()
+	release, ok := line.TryEnter()
+	if !ok {
+		t.Fatal("the place was lost")
+	}
+	release()
+}
+
 // The same bound covers hashing and verifying: a saturated gate refuses both.
 func TestPasswordFunctionsRefuseWhenTheGateIsFull(t *testing.T) {
-	hash, err := HashPassword(testutil.FixturePassword("gate-seed"))
+	hash, err := HashPassword(context.Background(), testutil.FixturePassword("gate-seed"))
 	if err != nil {
 		t.Fatalf("seed hash: %v", err)
 	}
 	restore := ConfigurePasswordGate(0, time.Millisecond)
 	defer restore()
 
-	if _, err := HashPassword(testutil.FixturePassword("gate-hash")); !errors.Is(err, ErrBusy) {
+	if _, err := HashPassword(context.Background(), testutil.FixturePassword("gate-hash")); !errors.Is(err, ErrBusy) {
 		t.Errorf("HashPassword: got %v, want ErrBusy", err)
 	}
-	if _, err := VerifyPassword(testutil.FixturePassword("gate-seed"), hash, "203.0.113.5"); !errors.Is(err, ErrBusy) {
+	if _, err := VerifyPassword(context.Background(), testutil.FixturePassword("gate-seed"), hash, "203.0.113.5"); !errors.Is(err, ErrBusy) {
 		t.Errorf("VerifyPassword: got %v, want ErrBusy", err)
-	}
-}
-
-// One client can hold only a share of the gate, whatever it asks about, so a
-// few addresses cannot fill it (EXC-749). The cap never looks at the account.
-func TestGateCapsInFlightHashesPerClient(t *testing.T) {
-	g := newHashGate(4, 20*time.Millisecond)
-	release := make(chan struct{})
-	started := make(chan struct{})
-	go func() { _ = g.runFor("203.0.113.1", func() { close(started); <-release }) }()
-	<-started
-
-	if err := g.runFor("203.0.113.1", func() { t.Error("one client took a second slot") }); !errors.Is(err, ErrBusy) {
-		t.Fatalf("same client, second hash: got %v, want ErrBusy", err)
-	}
-	ran := false
-	if err := g.runFor("203.0.113.2", func() { ran = true }); err != nil || !ran {
-		t.Fatalf("another client refused while slots are free: err=%v ran=%v", err, ran)
-	}
-	close(release)
-}
-
-func TestGateClientShareIsAQuarterAtLeastOne(t *testing.T) {
-	cases := map[int]int{1: 1, 2: 1, 4: 1, 8: 2, 16: 4}
-	for slots, want := range cases {
-		if got := clientShare(slots); got != want {
-			t.Errorf("%d slots: share %d, want %d", slots, got, want)
-		}
-	}
-}
-
-// Work with no client (a hash made for the platform itself) is bounded by the
-// gate alone, and a finished client leaves nothing behind.
-func TestGateWithoutAClientIsOnlyBoundedByTheGateAndForgetsClients(t *testing.T) {
-	g := newHashGate(2, 20*time.Millisecond)
-	for i := 0; i < 2; i++ {
-		if err := g.runFor("", func() {}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := g.runFor("203.0.113.9", func() {}); err != nil {
-		t.Fatal(err)
-	}
-	if n := g.trackedClients(); n != 0 {
-		t.Fatalf("%d clients still tracked after their work finished", n)
 	}
 }

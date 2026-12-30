@@ -203,7 +203,10 @@ func (s *AuditService) libraryLoaded(ctx context.Context, inst *domain.DatabaseI
 // others as "AUDIT:" messages.
 func (s *AuditService) GetAuditLogs(ctx context.Context, projectID string, lines int) (string, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return "", storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return "", fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 	primary, err := s.prov.currentPrimary(ctx, inst)
@@ -234,7 +237,10 @@ func auditTrail(podLog string, singleHost bool, lines int) string {
 
 func (s *AuditService) GetAuditConfig(ctx context.Context, projectID string) (*domain.AuditConfig, error) {
 	inst, err := s.store.FindByProjectID(projectID)
-	if err != nil || inst == nil {
+	if err != nil {
+		return nil, storage.ReadFailed(theProject, err)
+	}
+	if inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 	primary, err := s.prov.currentPrimary(ctx, inst)
