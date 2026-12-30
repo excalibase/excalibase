@@ -226,3 +226,18 @@ func TestReusableRoomQuestionTurnsTheOwnersTransactionTimeoutOff(t *testing.T) {
 		t.Fatal("nothing was measured")
 	}
 }
+
+// Two repairs of one project never run together: the second finds it held.
+func TestASecondRepairOfAHeldProjectSendsNothing(t *testing.T) {
+	h := newRotationHarness(t)
+	h.seedPreSchedulerCluster(t)
+	_, release, err := h.svc.holdProject(context.Background(), rotProject, OperationRoleReconcile, requireActive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	h.svc.ReconcileProjectRoles(context.Background())
+	if len(h.kube.ExecStdin) != 0 {
+		t.Fatalf("role SQL ran beside the first repair: %d scripts", len(h.kube.ExecStdin))
+	}
+}
