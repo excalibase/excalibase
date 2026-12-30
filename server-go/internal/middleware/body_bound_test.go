@@ -91,7 +91,7 @@ func TestADeclaredLengthThatLiesIsNotBelieved(t *testing.T) {
 	}
 }
 
-func post(server *httptest.Server, client *http.Client, path string, size int64) (int, string, error) {
+func postChunked(server *httptest.Server, client *http.Client, path string, size int64) (int, string, error) {
 	// A reader with no known length, so the body goes out chunked.
 	answer, err := client.Post(server.URL+path, "application/json", io.MultiReader(bytes.NewReader(make([]byte, size))))
 	if err != nil {
@@ -109,7 +109,7 @@ func TestTwentyTooLargeBodiesAtOnceEachGetAWholeRefusal(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			status, text, err := post(server, server.Client(), "/api/x", SchemaBodyLimit+1)
+			status, text, err := postChunked(server, server.Client(), "/api/x", SchemaBodyLimit+1)
 			if err != nil || status != http.StatusRequestEntityTooLarge || !strings.Contains(text, "the limit is 4194304 bytes") {
 				t.Errorf("got %d %q %v", status, text, err)
 			}
@@ -124,11 +124,11 @@ func TestTwentyTooLargeBodiesAtOnceEachGetAWholeRefusal(t *testing.T) {
 func TestARefusalLeavesTheNextRequestWorking(t *testing.T) {
 	server, _, got := boundServer(t, true)
 	for i := range 2 {
-		status, _, err := post(server, server.Client(), "/api/x", SchemaBodyLimit+1)
+		status, _, err := postChunked(server, server.Client(), "/api/x", SchemaBodyLimit+1)
 		if err != nil || status != http.StatusRequestEntityTooLarge {
 			t.Fatalf("large %d: %d %v", i, status, err)
 		}
-		status, _, err = post(server, server.Client(), "/api/x", 7)
+		status, _, err = postChunked(server, server.Client(), "/api/x", 7)
 		if err != nil || status != http.StatusOK || got.Load() != 7 {
 			t.Fatalf("small %d: %d, read %d, %v", i, status, got.Load(), err)
 		}
@@ -137,7 +137,7 @@ func TestARefusalLeavesTheNextRequestWorking(t *testing.T) {
 
 func TestACallerWithoutASignInIsStillCapped(t *testing.T) {
 	server, _, got := boundServer(t, false)
-	status, _, err := post(server, server.Client(), "/internal/x", SchemaBodyLimit+1)
+	status, _, err := postChunked(server, server.Client(), "/internal/x", SchemaBodyLimit+1)
 	if err != nil || status != http.StatusTeapot || got.Load() > SchemaBodyLimit {
 		t.Errorf("got %d, handler read %d, %v; want the read to fail at the limit", status, got.Load(), err)
 	}
