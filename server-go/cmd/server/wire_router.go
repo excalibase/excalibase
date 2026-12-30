@@ -18,6 +18,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/mcpserver"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/pgkeepalive"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -160,6 +161,9 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Use(adminaccess.Gate(adminGate(cfg, d)))
 	r.Use(metrics.Middleware)
 	r.Use(custommw.SecurityHeaders)
+	// A project's own function answers for itself; every other answer given while
+	// the platform database broke is "try again".
+	r.Use(custommw.ExceptPathPrefix("/functions/v1/", custommw.TryAgainWhenDatabaseBreaks(pgkeepalive.Breaks)))
 	// A project's public functions answer CORS from that project's own
 	// allowlist (the handler does it); the Studio list is for everything else.
 	r.Use(custommw.ExceptPathPrefix("/functions/v1/", custommw.ExceptPathPrefix("/storage/v1/", custommw.CORS(cfg.CORSOrigins))))

@@ -22,6 +22,28 @@ const (
 // Counter is a running relay and what has passed through it.
 type Counter struct {
 	statements atomic.Int64
+	// cutAt is the statement at which the database goes away; 0 is never.
+	cutAt atomic.Int64
+	away  atomic.Bool
+	open  sync.Map
+}
+
+// CutAt makes the database go away as the k-th statement from here is sent: every connection ends and
+// none is let in until Heal.
+func (c *Counter) CutAt(k int64) { c.cutAt.Store(c.statements.Load() + k) }
+
+// Cut reports whether the database is away.
+func (c *Counter) Cut() bool { return c.away.Load() }
+
+// Heal brings the database back.
+func (c *Counter) Heal() {
+	c.cutAt.Store(0)
+	c.away.Store(false)
+}
+
+func (c *Counter) drop() {
+	c.away.Store(true)
+	c.open.Range(func(conn, _ any) bool { _ = conn.(net.Conn).Close(); return true })
 }
 
 // Statements is how many statements have been run since the relay started.
@@ -47,10 +69,9 @@ func Relay(t testing.TB, dsn string) (string, *Counter) {
 		t.Fatalf("querycount: listen: %v", err)
 	}
 	counter, server := &Counter{}, parsed.Host
-	var open sync.Map
 	t.Cleanup(func() {
 		_ = listener.Close()
-		open.Range(func(conn, _ any) bool { _ = conn.(net.Conn).Close(); return true })
+		counter.open.Range(func(conn, _ any) bool { _ = conn.(net.Conn).Close(); return true })
 	})
 	go func() {
 		for {
@@ -58,13 +79,17 @@ func Relay(t testing.TB, dsn string) (string, *Counter) {
 			if err != nil {
 				return
 			}
+			if counter.away.Load() {
+				_ = client.Close()
+				continue
+			}
 			upstream, err := net.Dial("tcp", server)
 			if err != nil {
 				_ = client.Close()
 				continue
 			}
-			open.Store(client, true)
-			open.Store(upstream, true)
+			counter.open.Store(client, true)
+			counter.open.Store(upstream, true)
 			go func() { _, _ = io.Copy(client, upstream); _ = client.Close() }()
 			go func() { _ = counter.forward(upstream, client); _ = upstream.Close() }()
 		}
@@ -85,7 +110,10 @@ func (c *Counter) forward(server io.Writer, client io.Reader) error {
 			return err
 		}
 		if kind[0] == simpleQuery || kind[0] == execute {
-			c.statements.Add(1)
+			if n := c.statements.Add(1); c.cutAt.Load() != 0 && n >= c.cutAt.Load() {
+				c.drop()
+				return io.ErrClosedPipe
+			}
 		}
 		if err := copyMessage(server, client, kind); err != nil {
 			return err
