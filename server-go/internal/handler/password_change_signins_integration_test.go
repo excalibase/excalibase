@@ -63,9 +63,9 @@ func duringNextCheck(t *testing.T, then func()) {
 	t.Helper()
 	original := verifyPassword
 	t.Cleanup(func() { verifyPassword = original })
-	verifyPassword = func(password, hash, client string) (bool, error) {
+	verifyPassword = func(ctx context.Context, password, hash, client string) (bool, error) {
 		verifyPassword = original
-		matched, err := original(password, hash, client)
+		matched, err := original(ctx, password, hash, client)
 		then()
 		return matched, err
 	}

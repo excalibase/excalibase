@@ -256,6 +256,10 @@ func (m *memStore) eventList() []AuthEvent {
 // failingCounter cannot count.
 type failingCounter struct{}
 
+func (c failingCounter) Peek(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	return c.Take(ctx, key, limit, window)
+}
+
 func (failingCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{}, errStoreDown
 }

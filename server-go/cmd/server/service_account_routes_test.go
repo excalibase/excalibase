@@ -104,7 +104,7 @@ func TestServiceAccountPrincipalReachesTheGate(t *testing.T) {
 // account's key secret is no password for either of them, and no name of an account is a username.
 func TestServiceAccountCannotSignIn(t *testing.T) {
 	const userPassword = "fake-user-password-1"
-	hash, err := auth.HashPassword(userPassword)
+	hash, err := auth.HashPassword(context.Background(), userPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

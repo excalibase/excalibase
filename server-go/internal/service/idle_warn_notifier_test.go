@@ -25,10 +25,11 @@ func (f *fakeUserStore) FindUserByUsername(context.Context, string) (*domain.Use
 func (f *fakeUserStore) FindUserByEmail(context.Context, string) (*domain.User, error) {
 	return nil, nil
 }
-func (f *fakeUserStore) FindAllUsers(context.Context) ([]*domain.User, error)     { return nil, nil }
-func (f *fakeUserStore) HasHumanUser(context.Context) (bool, error)               { return false, nil }
-func (f *fakeUserStore) DeleteUser(context.Context, string) error                 { return nil }
-func (f *fakeUserStore) UpdateUserPassword(context.Context, string, string) error { return nil }
+func (f *fakeUserStore) FindAllUsers(context.Context) ([]*domain.User, error)            { return nil, nil }
+func (f *fakeUserStore) HasHumanUser(context.Context) (bool, error)                      { return false, nil }
+func (f *fakeUserStore) DeleteUser(context.Context, string) error                        { return nil }
+func (f *fakeUserStore) RenewPasswordHash(context.Context, string, string, string) error { return nil }
+func (f *fakeUserStore) UpdateUserPassword(context.Context, string, string) error        { return nil }
 func (f *fakeUserStore) ChangeUserPassword(context.Context, string, string, int64) (int64, error) {
 	return 0, nil
 }

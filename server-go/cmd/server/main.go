@@ -94,17 +94,6 @@ func checkListenerConfig(cfg config.AppConfig) {
 	}
 }
 
-// runtimeSettingsError is the first function-runtime or abuse-triage setting that cannot work.
-func runtimeSettingsError(cfg config.AppConfig) error {
-	if err := cfg.CheckDenoRuntimeImage(); err != nil {
-		return err
-	}
-	if err := cfg.CheckDenoProvisioningURL(); err != nil {
-		return err
-	}
-	return nil
-}
-
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
 func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	if err := bootPolicyError(cfg, sqlStore); err != nil {
@@ -135,6 +124,7 @@ func verifyHostingRuntime(cfg config.AppConfig, k8sClient k8s.KubeClient) {
 
 // runServer initialises all dependencies and starts the HTTP server.
 func runServer(cfg config.AppConfig) {
+	applyMemoryLimit(os.Getenv)
 	checkListenerConfig(cfg)
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
@@ -572,6 +562,8 @@ type handlerDeps struct {
 	// rateTable holds the shared rate-limit windows; the leader sweeps the expired ones.
 	rateTable *ratelimit.Postgres
 	rlUnauth  func(http.Handler) http.Handler
+	// rlProviderSignIn limits a provider sign-in's start and callback, which an office makes many of at once.
+	rlProviderSignIn func(http.Handler) http.Handler
 	// rlStatus limits the anonymous status reads (setup and setup-status) in a bucket of their own, so polling them never spends the credential budget of rlUnauth.
 	rlStatus func(http.Handler) http.Handler
 	rlAuthed func(http.Handler) http.Handler
@@ -1049,6 +1041,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		},
 		rateTable:              rateTable,
 		rlUnauth:               sharedLimit(rateCounter, "unauth", custommw.PerIP, 30, time.Minute),
+		rlProviderSignIn:       newProviderSignInLimiter(rateCounter),
 		rlStatus:               sharedLimit(rateCounter, "status-reads", custommw.PerIP, statusReadsPerMinute, time.Minute),
 		rlAuthed:               custommw.RateLimit(custommw.PerUser, 600, time.Minute),
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),

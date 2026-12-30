@@ -116,10 +116,16 @@ func Middleware(trusted []*net.IPNet) func(http.Handler) http.Handler {
 // FromRequest returns the address Middleware recorded, or the peer address
 // when the middleware did not run. It never reads X-Forwarded-For itself.
 func FromRequest(r *http.Request) string {
-	if addr, ok := r.Context().Value(ctxKey{}).(string); ok {
+	if addr := FromContext(r.Context()); addr != "" {
 		return addr
 	}
 	return peerIP(r.RemoteAddr)
+}
+
+// FromContext is the address Middleware recorded, empty when it did not run.
+func FromContext(ctx context.Context) string {
+	addr, _ := ctx.Value(ctxKey{}).(string)
+	return addr
 }
 
 func forwardedHops(lines []string) []string {

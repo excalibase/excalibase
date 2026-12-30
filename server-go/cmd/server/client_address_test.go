@@ -15,6 +15,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
+// The requests are sign-ups: sign-in has no limit on all requests (EXC-1419).
+//
 // listenersWithLoginLimit builds both listeners over one router whose
 // unauthenticated routes allow burst requests per client per minute.
 func listenersWithLoginLimit(t *testing.T, burst int) (public, internal *http.Server) {
@@ -33,7 +35,7 @@ func listenersWithLoginLimit(t *testing.T, burst int) (public, internal *http.Se
 }
 
 func loginRequest(peer, forwardedFor string) *http.Request {
-	req := httptest.NewRequest(http.MethodPost, "/api/auth/login",
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/register",
 		strings.NewReader(`{"username":"nobody@example.test","password":"guess"}`))
 	req.RemoteAddr = peer
 	if forwardedFor != "" {

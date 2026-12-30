@@ -399,7 +399,7 @@ func (h *StudioOAuthHandler) linkExisting(ctx context.Context, user *domain.User
 // of an account whose address was never proven: whoever registered it may not
 // own the address the provider has just proven.
 func (h *StudioOAuthHandler) discardUnprovenCredentials(ctx context.Context, user *domain.User) error {
-	hash, err := unusablePasswordHash()
+	hash, err := unusablePasswordHash(ctx)
 	if err != nil {
 		return err
 	}
@@ -436,12 +436,12 @@ func (h *StudioOAuthHandler) markPasswordless(ctx context.Context, userID string
 
 // unusablePasswordHash hashes a random secret nobody holds, so the account
 // signs in only through its provider until a reset sets a password.
-func unusablePasswordHash() (string, error) {
+func unusablePasswordHash(ctx context.Context) (string, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return "", err
 	}
-	return auth.HashPassword(hex.EncodeToString(secret))
+	return auth.HashPassword(ctx, hex.EncodeToString(secret))
 }
 
 func (h *StudioOAuthHandler) createFromIdentity(ctx context.Context, identity studiooauth.Identity, inviteHash string) (*domain.User, bool, error) {
@@ -507,7 +507,7 @@ func (h *StudioOAuthHandler) newUser(ctx context.Context, address string) (*doma
 	if err != nil {
 		return nil, err
 	}
-	hash, err := unusablePasswordHash()
+	hash, err := unusablePasswordHash(ctx)
 	if err != nil {
 		return nil, err
 	}
