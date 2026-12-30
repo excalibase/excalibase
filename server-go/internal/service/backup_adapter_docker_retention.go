@@ -37,16 +37,29 @@ func (a *DockerBackupAdapter) noteStartSegment(ctx context.Context, inst *domain
 	if dc == nil {
 		return
 	}
-	out, err := dc.ExecInContainerStdin(ctx, inst.Namespace,
-		[]string{"psql", "-U", "postgres", "-tAc", "SELECT pg_walfile_name(pg_current_wal_lsn())"}, "")
+	asking, cancel := context.WithTimeout(ctx, walQuestionLimit)
+	defer cancel()
+	out, err := dc.ExecInContainerStdin(asking, inst.Namespace,
+		[]string{"psql", "-U", defaultPostgresSuperuser, "-d", superuserConnection, "-tAc", "SELECT pg_walfile_name(pg_current_wal_lsn())"}, "")
 	segment := strings.TrimSpace(out)
 	if err != nil || !walSegment.MatchString(segment) {
 		log.Printf("WARN: backup %s of %s: start segment unknown (%v); its WAL is kept", backupID, inst.ProjectID, err)
 		return
 	}
-	if _, err := a.uploader.Upload(ctx, a.bucket, a.startSegmentKey(inst.ProjectID, backupID), strings.NewReader(segment)); err != nil {
+	if err := a.noteSegment(ctx, a.startSegmentKey(inst.ProjectID, backupID), segment); err != nil {
 		log.Printf("WARN: backup %s of %s: note its start segment: %v", backupID, inst.ProjectID, err)
 	}
+}
+
+// noteSegment stores the few bytes of a start segment. The backup waits for it, so it is given little time.
+func (a *DockerBackupAdapter) noteSegment(ctx context.Context, key, segment string) error {
+	if store, ok := a.uploader.(*AWSS3Uploader); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = store.shortly(ctx)
+		defer cancel()
+	}
+	_, err := a.uploader.Upload(ctx, a.bucket, key, strings.NewReader(segment))
+	return err
 }
 
 // datedBackup is a completed base backup and when it started.

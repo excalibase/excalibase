@@ -60,3 +60,30 @@ func TestHostPostgresWALSweep_WithoutAlertsStillSweeps(t *testing.T) {
 		t.Fatalf("shipped %v", uploader.objects)
 	}
 }
+
+// EXC-1284: a pass that finds the project held, by its backup or a restore, learned nothing about it.
+func TestHostPostgresWALSweep_LeavesTheAlertOfAHeldProjectAsItIs(t *testing.T) {
+	adapter, store, _, _, _ := setupDockerAdapter(t)
+	adapter.SetDockerClient(&fakeDockerClientForAdapter{failOn: "copyFrom"})
+	on := true
+	_ = store.Create(&domain.DatabaseInstance{ProjectID: "live", OrgID: "org", Namespace: "live", Status: "ACTIVE",
+		DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, BackupEnabled: &on})
+	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	alerts, notifier := NewAlertingService(t.TempDir()), &walNotifier{}
+	sweep := NewHostPostgresWALSweep(adapter, store, leadsAlways{})
+	sweep.SetAlerts(alerts, notifier, 30*time.Minute, func() time.Time { return now })
+	ctx := context.Background()
+	sweep.Sweep(ctx)
+	now = now.Add(31 * time.Minute)
+	sweep.Sweep(ctx)
+
+	lock := adapter.shippingLock("live")
+	lock.Lock()
+	now = now.Add(time.Minute)
+	sweep.Sweep(ctx)
+	lock.Unlock()
+
+	if len(alerts.GetActiveAlerts()) != 1 || len(notifier.changes) != 1 {
+		t.Fatalf("open %d, told %d times: want the one raise left as it is", len(alerts.GetActiveAlerts()), len(notifier.changes))
+	}
+}

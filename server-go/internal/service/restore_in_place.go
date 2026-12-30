@@ -323,7 +323,7 @@ func (r *InPlaceRestore) run(ctx context.Context, cluster InPlaceCluster, inst *
 		return err
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepReplacing)
-	cause := r.replace(ctx, cluster, inst, target, false)
+	cause := r.replace(replacingWith(ctx, rollback), cluster, inst, target, false)
 	// Read after the replace, which records where the database stands now; the
 	// row's sentence is from here the one that names this try's copy.
 	row := *inst
@@ -508,7 +508,7 @@ func (r *InPlaceRestore) resumeUnchanged(ctx context.Context, inst *domain.Datab
 	if err := r.closeAs(inst.ProjectID, status, step, reason); err != nil {
 		return err
 	}
-	return &InPlaceRestoreError{Public: RestoreNotStarted, Cause: cause}
+	return &InPlaceRestoreError{Public: notStartedWords(cause), Cause: cause}
 }
 
 // reopen ends a restore that replaced nothing of a running project: the
@@ -645,7 +645,7 @@ func (r *InPlaceRestore) rollBack(ctx context.Context, cluster InPlaceCluster, i
 	case err != nil:
 		return r.stopKept(ctx, inst, safety, errors.Join(cause, err))
 	}
-	err = r.replace(ctx, cluster, inst, safety.target, true)
+	err = r.replace(withExpendableLastWAL(ctx), cluster, inst, safety.target, true)
 	if errors.Is(err, ErrDatabaseUnverified) {
 		return r.stopUnverified(ctx, inst, errors.Join(cause, err))
 	} else if errors.Is(err, errOpenedUnfinished) {

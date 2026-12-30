@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,11 +152,52 @@ func (h *restoredHistory) run(t *testing.T) {
 
 func TestARestoreToAMomentFollowsTheLiveHistory_Postgres(t *testing.T) {
 	for _, documentDB := range []bool{false, true} {
-		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { postgresRestoreHistory(t, documentDB) })
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { postgresRestoreHistory(t, documentDB, 0) })
 	}
 }
 
-func postgresRestoreHistory(t *testing.T, documentDB bool) {
+// The same history on a disk that archives a closed segment well after pg_switch_wal has answered: what the store
+// is told to hold must still hold it.
+func TestARestoreToAMomentFollowsAHistoryArchivedLate_Postgres(t *testing.T) {
+	for _, documentDB := range []bool{false, true} {
+		t.Run(fmt.Sprintf("documentdb=%v", documentDB), func(t *testing.T) { postgresRestoreHistory(t, documentDB, 2) })
+	}
+}
+
+// requireStored fails the test when the store holds no copy of a WAL segment.
+func requireStored(t *testing.T, store *fakeS3Uploader, segment string) {
+	t.Helper()
+	objects, err := store.List(t.Context(), "it", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(objects, func(o S3Object) bool { return strings.HasSuffix(o.Key, "/wals/"+segment+".gz") }) {
+		t.Errorf("shipped, yet the store has no segment %s", segment)
+	}
+}
+
+// delayArchiving puts a wait in front of the database's own archive_command, and returns once it is in force.
+func delayArchiving(t *testing.T, seconds int, psql func(statement string) (string, error)) {
+	t.Helper()
+	wait := fmt.Sprintf("sleep %d; ", seconds)
+	alter := "SELECT format('ALTER SYSTEM SET archive_command = %L', '" + wait + "' || current_setting('archive_command')) \\gexec\nSELECT pg_reload_conf();\n"
+	if out, err := psql(alter); err != nil {
+		t.Fatalf("slow the archive: %v: %s", err, out)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		out, err := psql("SHOW archive_command;")
+		if err == nil && strings.HasPrefix(out, wait) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the slow archive_command is not in force: %v: %s", err, out)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func postgresRestoreHistory(t *testing.T, documentDB bool, archiveDelay int) {
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
 	if err != nil {
 		t.Skipf("no docker daemon available: %v", err)
@@ -185,11 +227,15 @@ func postgresRestoreHistory(t *testing.T, documentDB bool) {
 	if out, err := psql(result.Namespace, setup); err != nil {
 		t.Fatalf("setup: %v: %s", err, out)
 	}
+	if archiveDelay > 0 {
+		delayArchiving(t, archiveDelay, func(statement string) (string, error) { return psql(result.Namespace, statement) })
+	}
 	world, restorer := newInPlaceWorld(t, &domain.DatabaseInstance{ProjectID: project, OrgID: "org", DBType: domain.PostgreSQL,
 		DeploymentMode: domain.ModeDocker, Tier: domain.Standard, Status: string(domain.StatusActive), Namespace: result.Namespace,
 		DatabaseName: result.DatabaseName, Username: result.Username, PostgresVersion: "17", DocumentDB: documentDB,
 		StorageSize: "50Gi", BackupEnabled: boolPtr(true)})
-	adapter := NewDockerBackupAdapter(DockerBackupAdapterConfig{Runner: newRealDockerRunnerForTest(t), Uploader: newFakeS3Uploader(),
+	store := newFakeS3Uploader()
+	adapter := NewDockerBackupAdapter(DockerBackupAdapterConfig{Runner: newRealDockerRunnerForTest(t), Uploader: store,
 		Records: &fakeBackupRecordStore{}, Bucket: "it", Instances: world.instances})
 	adapter.SetDockerClient(docker)
 	adapter.SetStreamer(NewDockerStreamer(docker.RawClient()))
@@ -203,9 +249,16 @@ func postgresRestoreHistory(t *testing.T, documentDB bool) {
 	h := &restoredHistory{ctx: func() context.Context { return ctx }, adapter: adapter, world: world, restorer: restorer, project: project, remove: remove,
 		rows: func(id string) map[int]bool { return stored(provisioner.DatabaseContainerName(id)) },
 		ship: func(source *domain.DatabaseInstance) {
+			container := provisioner.DatabaseContainerName(source.ProjectID)
+			segment, err := psql(container, "SELECT pg_walfile_name(pg_current_wal_lsn());")
+			if err != nil {
+				t.Fatalf("name the segment: %v: %s", err, segment)
+			}
 			if err := adapter.RefreshWALArchive(ctx, source); err != nil {
 				t.Fatalf("ship: %v", err)
 			}
+			// Looked at now: a later pass may carry a segment this one left behind, and hide that it did.
+			requireStored(t, store, strings.TrimSpace(segment))
 		}}
 	h.insert = func(id int) {
 		if err := insert(provisioner.DatabaseContainerName(project), id); err != nil {

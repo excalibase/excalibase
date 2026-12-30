@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -24,7 +25,8 @@ import (
 // the manager calls AbortMultipartUpload internally so we don't
 // pay for orphaned bytes.
 type AWSS3Uploader struct {
-	client *s3.Client
+	client  *s3.Client
+	silence time.Duration
 }
 
 // AWSS3UploaderConfig configures the uploader. Region is required by
@@ -41,6 +43,8 @@ type AWSS3UploaderConfig struct {
 	// account endpoint, not per-bucket subdomains. Match the existing
 	// storagesvc.R2Client behaviour. Default in production is true.
 	UsePathStyle bool
+	// silence is how long a connection may move nothing; zero is storeSilenceLimit.
+	silence time.Duration
 }
 
 func NewAWSS3Uploader(ctx context.Context, c AWSS3UploaderConfig) (*AWSS3Uploader, error) {
@@ -58,20 +62,26 @@ func NewAWSS3Uploader(ctx context.Context, c AWSS3UploaderConfig) (*AWSS3Uploade
 	if err != nil {
 		return nil, fmt.Errorf("aws config: %w", err)
 	}
+	silence := c.silence
+	if silence == 0 {
+		silence = storeSilenceLimit
+	}
 	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.HTTPClient = endingSilentConnections(cfg.HTTPClient, silence)
 		if c.Endpoint != "" {
 			o.BaseEndpoint = aws.String(c.Endpoint)
 		}
 		o.UsePathStyle = c.UsePathStyle
 	})
-	return &AWSS3Uploader{client: client}, nil
+	return &AWSS3Uploader{client: client, silence: silence}, nil
 }
 
 func (u *AWSS3Uploader) Upload(ctx context.Context, bucket, key string, body io.Reader) (int64, error) {
-	uploader := manager.NewUploader(u.client, func(opts *manager.Uploader) {
+	uploader := manager.NewUploader(checkedStarts{u.client}, func(opts *manager.Uploader) {
 		// 5MiB part — R2's minimum-but-not-maximum. Smaller parts give
 		// finer cancellation granularity at the cost of extra requests.
 		opts.PartSize = 5 * 1024 * 1024
+		opts.LeavePartsOnError = true // giveUpParts drops them
 	})
 	_, err := uploader.Upload(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(bucket),
@@ -79,6 +89,7 @@ func (u *AWSS3Uploader) Upload(ctx context.Context, bucket, key string, body io.
 		Body:   body,
 	})
 	if err != nil {
+		u.giveUpParts(ctx, bucket, key, err)
 		return 0, fmt.Errorf("s3 upload %s/%s: %w", bucket, key, err)
 	}
 	// HeadObject is the only way to get the final object size cheaply
@@ -96,6 +107,18 @@ func (u *AWSS3Uploader) Upload(ctx context.Context, bucket, key string, body io.
 	return *head.ContentLength, nil
 }
 
+// checkedStarts fails a start the store answered with no upload id: the manager reads it unchecked and panics.
+type checkedStarts struct{ *s3.Client }
+
+func (c checkedStarts) CreateMultipartUpload(ctx context.Context, in *s3.CreateMultipartUploadInput,
+	opts ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error) {
+	out, err := c.Client.CreateMultipartUpload(ctx, in, opts...)
+	if err == nil && out.UploadId == nil {
+		return nil, errors.New("the store answered the start of an upload with no upload id")
+	}
+	return out, err
+}
+
 func (u *AWSS3Uploader) Download(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
 	out, err := u.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(bucket),
@@ -108,6 +131,9 @@ func (u *AWSS3Uploader) Download(ctx context.Context, bucket, key string) (io.Re
 }
 
 func (u *AWSS3Uploader) Delete(ctx context.Context, bucket, key string) error {
+	// A failed backup deletes what it left while the pause lock is held.
+	ctx, cancel := u.shortly(ctx)
+	defer cancel()
 	_, err := u.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(key),

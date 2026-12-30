@@ -19,6 +19,19 @@ import (
 // that destroys data.
 
 // notReplaced marks a failure that left the old database where it was.
+type expendableLastWALKey struct{}
+
+// withExpendableLastWAL marks a replace of a database whose newest WAL may be given up: one with nothing to
+// keep, or the one a failed restore built, on the way back.
+func withExpendableLastWAL(ctx context.Context) context.Context {
+	return context.WithValue(ctx, expendableLastWALKey{}, true)
+}
+
+func lastWALExpendable(ctx context.Context) bool {
+	expendable, _ := ctx.Value(expendableLastWALKey{}).(bool)
+	return expendable
+}
+
 func notReplaced(err error) error { return fmt.Errorf(wrappedPair, ErrDatabaseNotReplaced, err) }
 
 // ErrDatabaseUnverified is a failed replace after which the database could not
@@ -141,4 +154,25 @@ func savedTemplate(ctx context.Context, kube k8s.KubeClient, namespace, name str
 		return nil, fmt.Errorf("read the saved cluster definition: %w", err)
 	}
 	return template, nil
+}
+
+// RestoreLastWALNotStored is a restore that left a database alone because its latest changes are in no backup.
+const RestoreLastWALNotStored = "The restore did not start, and nothing was changed: the latest changes of this " +
+	"database could not be saved to its backups, so replacing it would have lost them. To get data back, restore " +
+	"into a new project instead: that works for a moment that is already in the backups."
+
+// notStartedWords is what the customer reads of a replace that changed nothing.
+func notStartedWords(cause error) string {
+	if errors.Is(cause, ErrWALNotArchived) {
+		return RestoreLastWALNotStored
+	}
+	return RestoreNotStarted
+}
+
+// replacingWith marks a replace with no safety backup: there was nothing to keep.
+func replacingWith(ctx context.Context, safety *safetyBackup) context.Context {
+	if safety == nil {
+		return withExpendableLastWAL(ctx)
+	}
+	return ctx
 }
