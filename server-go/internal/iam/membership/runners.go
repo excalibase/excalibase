@@ -15,11 +15,15 @@ type RunnerSource interface {
 // Runner is a member who can run the org as an Admin or an Owner does.
 type Runner struct {
 	UserID string
-	Role   string
+	// Owns is whether they may also hand the org on.
+	Owns bool
 }
 
 // runsAnOrg is an action Admins and Owners hold and Developers do not; it answers by role or by policy alike.
 const runsAnOrg = authz.DatabaseCreate
+
+// ownsAnOrg is an action only Owners hold: it names which runner is one.
+const ownsAnOrg = authz.OrgTransferOwnership
 
 // Runs reports whether the person can run the org. Someone who is no member cannot; an error is "could not tell".
 func Runs(ctx context.Context, src Getter, orgID, userID string) (bool, error) {
@@ -49,7 +53,7 @@ func Runners(ctx context.Context, src RunnerSource, orgID string) ([]Runner, err
 			return nil, err
 		}
 		if member != nil && member.Holds(runsAnOrg) {
-			runners = append(runners, Runner{UserID: row.UserID, Role: member.Grants.Role})
+			runners = append(runners, Runner{UserID: row.UserID, Owns: member.Holds(ownsAnOrg)})
 		}
 	}
 	return runners, nil

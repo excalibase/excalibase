@@ -35,7 +35,7 @@ func (o orgRows) GetOrgMember(_ context.Context, _, userID string) (*domain.OrgM
 func TestRunnersAreTheAdminsAndOwners(t *testing.T) {
 	src := orgRows{roles: map[string]string{"viewer": "viewer", "developer": "developer", "admin": "admin", "owner": "owner"}}
 	runners, err := Runners(t.Context(), src, "o")
-	if err != nil || len(runners) != 2 || runners[0] != (Runner{"admin", "admin"}) || runners[1] != (Runner{"owner", "owner"}) {
+	if err != nil || len(runners) != 2 || runners[0] != (Runner{UserID: "admin"}) || runners[1] != (Runner{UserID: "owner", Owns: true}) {
 		t.Fatalf("%+v %v", runners, err)
 	}
 	for userID, want := range map[string]bool{"viewer": false, "developer": false, "admin": true, "owner": true, "gone": false} {

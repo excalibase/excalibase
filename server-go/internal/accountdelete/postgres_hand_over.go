@@ -25,8 +25,11 @@ const (
 	handOverPeopleSQL = `SELECT u.id, u.email FROM users u WHERE u.id = ANY($1) AND u.id <> $2 AND u.active AND u.kind <> 'service' AND NOT EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = u.id)`
 	// What the hand over brought back is protected from deletion once it is the new owner's, as after a cancel.
 	protectHandedOverSQL = `UPDATE database_instances SET deletion_protection = true WHERE org_id = $2 AND status NOT IN ('PENDING_DELETION', 'DELETING', 'BACKUPS_PENDING_DELETE') AND project_id IN (SELECT unnest(queued_projects) FROM account_deletions WHERE user_id = $1)`
-	heldProjectsSQL      = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
-	dropOrgProjectSQL    = `UPDATE account_deletions SET queued_projects = ARRAY(SELECT p FROM unnest(queued_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)), scheduled_projects = ARRAY(SELECT p FROM unnest(scheduled_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)) WHERE user_id = $1`
+	// How the list names what a taker is now.
+	shownOwner        = "owner"
+	shownAdmin        = "admin"
+	heldProjectsSQL   = `SELECT ARRAY(SELECT i.project_id FROM database_instances i WHERE i.org_id = $2 AND i.project_id = ANY(d.queued_projects) ORDER BY i.project_id), d.restore_due, d.busy_since + make_interval(secs => 2 * $3) FROM account_deletions d WHERE d.user_id = $1`
+	dropOrgProjectSQL = `UPDATE account_deletions SET queued_projects = ARRAY(SELECT p FROM unnest(queued_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)), scheduled_projects = ARRAY(SELECT p FROM unnest(scheduled_projects) p WHERE p NOT IN (SELECT project_id FROM database_instances WHERE org_id = $2)) WHERE user_id = $1`
 )
 
 // HandOverChoice reads, without changing anything, whether the org can be handed over and to whom.
@@ -70,9 +73,12 @@ func (s *PostgresStore) readTakers(ctx context.Context, tx *sql.Tx, orgID, userI
 	if err != nil {
 		return fmt.Errorf("read who can take the org: %w", err)
 	}
-	ids, roles := []string{}, map[string]string{}
+	ids, shown := []string{}, map[string]string{}
 	for _, runner := range runners {
-		ids, roles[runner.UserID] = append(ids, runner.UserID), runner.Role
+		ids, shown[runner.UserID] = append(ids, runner.UserID), shownAdmin
+		if runner.Owns {
+			shown[runner.UserID] = shownOwner
+		}
 	}
 	rows, err := tx.QueryContext(ctx, handOverPeopleSQL, pq.Array(ids), userID)
 	if err != nil {
@@ -84,7 +90,7 @@ func (s *PostgresStore) readTakers(ctx context.Context, tx *sql.Tx, orgID, userI
 		if err := rows.Scan(&taker.UserID, &taker.Email); err != nil {
 			return fmt.Errorf("read who can take the org: %w", err)
 		}
-		taker.Role = roles[taker.UserID]
+		taker.Role = shown[taker.UserID]
 		choice.People = append(choice.People, taker)
 	}
 	slices.SortFunc(choice.People, func(a, b HandOverTaker) int {
