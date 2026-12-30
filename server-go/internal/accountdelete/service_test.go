@@ -218,11 +218,10 @@ func (f *fakeStore) PurgeAccount(context.Context, string) (*Purged, error) {
 }
 
 type fakeProjects struct {
-	status    map[string]string
-	scheduled []string
-	restored  []string
-	// unprotected are the ones brought back with deletion protection left off.
-	unprotected []string
+	status      map[string]string
+	scheduled   []string
+	restored    []string
+	unprotected []string // brought back with deletion protection left off
 	// duringSchedule runs while a project's stop is still running, before it is marked scheduled.
 	duringSchedule func()
 	// afterSchedule runs once a project is scheduled.
